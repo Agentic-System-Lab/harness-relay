@@ -2864,6 +2864,127 @@ export interface TeamPreset {
   builtin?: boolean;
   agents: AgentConfig[];
   settings: Omit<ConversationSettings, 'cwd' | 'extraCwds'>;
+  /** Where a template of the user's was loaded from (absent: made here). */
+  source?: TemplateSource;
+  /** This template is in the template gallery, sent from here: its id there and the author name shown. */
+  published?: { galleryId: string; author: string };
+}
+
+// --- Shared templates and the template gallery ------------------------------------------------
+
+/** What a shared template's file says it is (`SharedTemplate.format`). */
+export const SHARED_TEMPLATE_FORMAT = 'harness-relay/template';
+/** The version of that format this Harness Relay writes and reads; a newer one is refused. */
+export const SHARED_TEMPLATE_VERSION = 1;
+/** What the template gallery's index says it is (`GalleryIndex.format`). */
+export const GALLERY_INDEX_FORMAT = 'harness-relay/gallery';
+/** The most a shared template may hold, as JSON (the gallery takes the same). */
+export const SHARED_TEMPLATE_MAX_BYTES = 60_000;
+/** A gallery template's id (the gallery makes 12 of [a-z2-7]): lower case, digits and `-`. */
+export const GALLERY_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$/;
+/** The longest name an author is shown by in the gallery. */
+export const GALLERY_AUTHOR_MAX = 40;
+/** The gallery answered the template's id with nothing (404), for the dialog to say so. */
+export const GALLERY_NOT_FOUND = 'gallery-not-found';
+
+/** A member of a shared template: who it is and what it does, nothing of the computer it was made on. */
+export interface SharedTemplateAgent {
+  name: string;
+  provider: Provider;
+  role: string;
+  model?: string;
+  effort?: string;
+}
+
+/**
+ * A template as it is shared, in a file or in the template gallery: its members and how they take
+ * turns. Nothing of the computer it was made on goes along: no accounts, no tool library exceptions,
+ * no file permission or working directory (the conversation decides those).
+ */
+export interface SharedTemplate {
+  format: typeof SHARED_TEMPLATE_FORMAT;
+  version: number;
+  name: string;
+  description?: string;
+  /** The language it is written in. */
+  lang?: Lang;
+  settings: Pick<ConversationSettings, 'mode' | 'rounds' | 'maxHops'>;
+  agents: SharedTemplateAgent[];
+  /** Set by the gallery when it publishes the template: its id there, its author's name, when. */
+  id?: string;
+  author?: string;
+  publishedAt?: string;
+}
+
+/** Where a template was loaded from: the gallery (its id and author there) or a file. */
+export interface TemplateSource {
+  kind: 'gallery' | 'file';
+  /** The template's id in the gallery. */
+  id?: string;
+  /** Its author's name, as the gallery shows it. */
+  author?: string;
+  /** The template's page in the gallery. */
+  url?: string;
+  importedAt: number;
+}
+
+/** One template in the gallery's index: enough for its card. */
+export interface GalleryEntry {
+  id: string;
+  name: string;
+  description?: string;
+  author: string;
+  lang?: Lang;
+  publishedAt: string;
+  mode: Mode;
+  agents: Pick<SharedTemplateAgent, 'name' | 'provider'>[];
+}
+
+/** The template gallery as Harness Relay reads it (`GET /api/templates/gallery`). */
+export interface TemplateGallery {
+  /** The gallery's website. */
+  url: string;
+  templates: GalleryEntry[];
+}
+
+/** A template to load, as `POST /api/templates/preview` and `/api/templates/import` take it. */
+export type TemplateImportInput =
+  /** A link to a template in the gallery (its page, or its file there), or the gallery id alone. */
+  | { url: string }
+  /** A shared template's file, as text. */
+  | { text: string };
+
+/** A template to load, read but not saved yet (`POST /api/templates/preview`). */
+export interface TemplatePreview {
+  template: SharedTemplate;
+  source: TemplateSource;
+}
+
+/** Where a template sent to the gallery stands there, as the gallery tells its author. */
+export interface GalleryState {
+  /** A revision of it is published. */
+  published: boolean;
+  /** A revision of it waits for review (the first, or an update to the published one). */
+  pending: boolean;
+  publishedAt?: string;
+  /** Why the last revision reviewed was not accepted. */
+  rejected?: string;
+  /** Why a maintainer took the published revision down. */
+  removed?: string;
+}
+
+/**
+ * A template of the user's in the gallery, sent from here (`GET /api/presets/:id/publication`, and
+ * what publishing answers). The key that lets this computer change it stays on the server.
+ */
+export interface TemplatePublication {
+  galleryId: string;
+  author: string;
+  /** Its page in the gallery (there once it is published). */
+  url: string;
+  /** As the gallery says now; absent when it could not be asked (`stateError` says why). */
+  state?: GalleryState;
+  stateError?: string;
 }
 
 export type Author = { kind: 'user' } | { kind: 'agent'; agentId: string } | { kind: 'system' };

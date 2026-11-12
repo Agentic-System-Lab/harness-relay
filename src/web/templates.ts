@@ -1,4 +1,14 @@
-import { PROVIDERS, accountUsable, type AgentConfig, type ConversationSettings, type Provider, type ProviderStatus } from '../shared/types';
+import {
+  PROVIDERS,
+  PROVIDER_LABEL,
+  accountUsable,
+  type AgentConfig,
+  type ConversationSettings,
+  type GalleryEntry,
+  type Provider,
+  type ProviderStatus,
+  type SharedTemplate,
+} from '../shared/types';
 import type { Messages } from './i18n';
 import { limitsKey } from './memberLimits';
 import { newAgent, readyAccount } from './util';
@@ -101,4 +111,47 @@ export function templateTextChanges(
     ...(after.name.trim() !== before.name.trim() ? [t.templateDraft.renamed(after.name.trim())] : []),
     ...(after.description.trim() !== before.description.trim() ? [t.templateDraft.described] : []),
   ];
+}
+
+/**
+ * The gallery's templates a search matches: every word of it is in the name, the description, the
+ * author's name, a member's name or a member's CLI (ignoring case). An empty search matches all.
+ */
+export function filterGallery(entries: GalleryEntry[], query: string): GalleryEntry[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return entries;
+  return entries.filter((e) => {
+    const text = [
+      e.name,
+      e.description ?? '',
+      e.author,
+      ...e.agents.flatMap((a) => [a.name, `@${a.name}`, PROVIDER_LABEL[a.provider] ?? a.provider]),
+    ]
+      .join('\n')
+      .toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/** Characters no file name may have on any system, and those that end one badly. */
+const BAD_FILE_CHARS = /[\u0000-\u001f\u007f<>:"/\\|?*]+/g;
+
+/** Where the author name last used to publish a template is kept (this browser's), to offer it again. */
+export const AUTHOR_KEY = 'relay:templateAuthor';
+
+/** The name a template's file downloads as: its name, made safe for every system, then `.relay-template.json`. */
+export function templateFileName(name: string): string {
+  const stem = name
+    .replace(BAD_FILE_CHARS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 80)
+    .trim();
+  return `${stem || 'template'}.relay-template.json`;
+}
+
+/** A shared template as its file holds it. */
+export function templateFileText(template: SharedTemplate): string {
+  return `${JSON.stringify(template, null, 2)}\n`;
 }

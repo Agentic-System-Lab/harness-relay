@@ -1878,7 +1878,8 @@ p {
   white-space: nowrap;
 }
 
-.preset-card.new-template {
+.preset-card.new-template,
+.preset-card.load-template {
   border-style: dashed;
 }
 
@@ -1953,6 +1954,198 @@ p {
        wide font makes more than a narrow phone has. */
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Where a loaded template came from, or who made a gallery template, on its card: a long name ends in
+   "…", and on a card with a delete button it stops short of it. */
+.preset-tag-source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preset-card:has(.preset-delete) .preset-tag-source {
+  margin-right: 24px;
+}
+
+/* Loading a template: the gallery's templates (cards as on the New chat page), a link, a file. */
+.modal.template-import {
+  width: min(900px, 100%);
+}
+
+.template-gallery .section-head {
+  margin-bottom: 10px;
+}
+
+.template-search {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.template-import-other {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.template-import-other h3 {
+  margin: 0;
+}
+
+.template-link-row {
+  display: flex;
+  gap: 8px;
+}
+
+.template-link-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.template-import-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 0;
+}
+
+/* Someone else's positions become the agents' instructions: read them first. */
+.template-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+/* A shared template, read-only: its head, then each member and its position in full. */
+.template-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.template-view-head h3 {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.template-view-head p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.template-view-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
+}
+
+.template-view-meta span + span::before {
+  content: '·';
+  padding: 0 7px;
+}
+
+.template-view-members {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.template-view-member {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.template-view-who {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.template-view-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.template-view-role,
+.template-view-member > .muted {
+  margin: 0;
+}
+
+.template-view-role {
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Sharing a template: the author's name, where it stands in the gallery, and its buttons. */
+.template-share-publish {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.template-share-publish p {
+  margin: 0;
+}
+
+.template-share .field {
+  margin: 0;
+}
+
+.template-share-state {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.template-share-state.warn {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.template-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Sharing a template: what goes along, folded until asked for. */
+.template-share-contents {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.template-share-contents summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.template-share-contents[open] summary {
+  margin-bottom: 12px;
+}
+
+.template-share .template-view-members {
+  grid-template-columns: 1fr;
 }
 
 /* The team settings while the lead agent's design waits: saving settles it. */

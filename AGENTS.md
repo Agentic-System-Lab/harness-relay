@@ -65,6 +65,7 @@ The developer guide's [Project layout](docs/developer-guide.md#project-layout) l
 | Routes, security middleware, SSE | `src/server/app.ts` (`createApp()`, testable with `app.request()`) | [HTTP API](docs/developer-guide.md#http-api), [Security](docs/architecture.md#security) |
 | Team runs: who speaks next, queue, steering, pauses, retries | `orchestrator.ts`, `turnRecovery.ts`, `skillMenu.ts` | [Turn scheduling](docs/architecture.md#turn-scheduling-modes), [Failed turns](docs/architecture.md#failed-turns-and-a-stopped-server) |
 | The lead agent: auto team, review, Approve for me, drafts, groups | `planner.ts`, `prompt.ts`, `roleGuides.ts`, `reviewer.ts`, `approvalReview.ts`, `leadDrafts.ts`, `grouping.ts` | [Auto team](docs/architecture.md#auto-team), [Lead review](docs/architecture.md#lead-review), [Approvals](docs/architecture.md#approvals), [Changing prompts](docs/developer-guide.md#changing-prompts) |
+| Shared templates and the template gallery | `gallery.ts`, `published.ts` | [Sharing templates](docs/architecture.md#sharing-templates-and-the-template-gallery) |
 | Team checks | `checks.ts`, `checkCommands.ts`, `writeGuard.ts`, `hooks.ts` | [Team checks](docs/architecture.md#team-checks) |
 | Projects | `taskGroups.ts`, `projectFolders.ts`, `projectPlan.ts`, `adjustmentReviews.ts`; `src/web/components/TaskBoard.tsx`, `TaskMap.tsx` | [Projects](docs/architecture.md#projects), [Project folders](docs/architecture.md#project-folders) |
 | Automations | `scheduler.ts`, `watch.ts`, `idle.ts` | [Schedules](docs/architecture.md#schedules) |

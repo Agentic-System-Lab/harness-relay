@@ -2620,6 +2620,296 @@ describe('POST /api/presets', () => {
   });
 });
 
+describe('shared templates and the template gallery', () => {
+  const BASE = 'https://gallery.example/';
+  const ID = 'abcdefghijk2';
+  const template = (o: Record<string, unknown> = {}) => ({
+    format: 'harness-relay/template',
+    version: 1,
+    name: 'Shared team',
+    settings: { mode: 'roundtable', rounds: 2 },
+    agents: [{ name: 'Writer', provider: 'claude', role: 'Write it.' }],
+    ...o,
+  });
+
+  /** The gallery's side: its templates (published), those sent from here (by id, with their key), and every call. */
+  let remote: {
+    calls: { method: string; url: string; auth?: string; body?: { author: string; template: Record<string, unknown> } }[];
+    sent: Map<string, { key: string; author: string; template: Record<string, unknown>; state: Record<string, unknown> }>;
+    down: boolean;
+  };
+  let keyring: Map<string, string>;
+
+  /**
+   * The app with a gallery at BASE whose fetch is a fake answering as the gallery's Worker does (the
+   * gallery repository's src/api.mjs), and a credential store in memory.
+   */
+  async function galleryApp(o: { keyring?: boolean } = {}) {
+    const { Gallery } = await import('../src/server/gallery');
+    remote = { calls: [], sent: new Map(), down: false };
+    keyring = new Map();
+    const db = openDatabase(':memory:');
+    const secrets = {
+      storage: 'keychain' as const,
+      get: (n: string) => keyring.get(n) ?? null,
+      set: (n: string, v: string) => void keyring.set(n, v),
+      delete: (n: string) => void keyring.delete(n),
+    };
+    const settings = new SettingsStore(db, o.keyring === false ? undefined : secrets);
+    store = new Store(db);
+    const hub = new Hub();
+    const reply = (status: number, body?: unknown) => new Response(body === undefined ? '' : JSON.stringify(body), { status });
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (remote.down) throw new TypeError('fetch failed');
+      const method = init?.method ?? 'GET';
+      const auth = ((init?.headers ?? {}) as Record<string, string>).authorization?.replace(/^Bearer /, '');
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      remote.calls.push({ method, url: String(url), auth, body });
+      const path = String(url).slice(BASE.length);
+      if (path === 'api/templates' && method === 'GET') {
+        return reply(200, {
+          format: 'harness-relay/gallery',
+          version: 1,
+          templates: [
+            {
+              id: ID,
+              name: 'Shared team',
+              author: 'Someone',
+              publishedAt: '2026-11-01T00:00:00Z',
+              mode: 'roundtable',
+              agents: [{ name: 'Writer', provider: 'claude' }],
+            },
+          ],
+        });
+      }
+      if (path === `api/templates/${ID}` && method === 'GET')
+        return reply(200, { ...template(), id: ID, author: 'Someone', publishedAt: '2026-11-01T00:00:00Z' });
+      if (path === 'api/templates' && method === 'POST') {
+        const id = `sent${remote.sent.size + 1}`.padEnd(12, 'x');
+        remote.sent.set(id, {
+          key: `key-${id}-${'k'.repeat(30)}`,
+          author: body.author,
+          template: body.template,
+          state: { published: false, pending: true },
+        });
+        return reply(201, { id, editKey: remote.sent.get(id)!.key, state: { published: false, pending: true } });
+      }
+      const m = /^api\/templates\/([a-z0-9]+)(\/state)?$/.exec(path);
+      const mine = m && remote.sent.get(m[1]!);
+      if (!mine) return reply(404, { error: 'not-found' });
+      if (auth !== mine.key) return reply(401, { error: 'unauthorized' });
+      if (m[2] && method === 'GET') return reply(200, { id: m[1], state: mine.state });
+      if (method === 'PUT') {
+        Object.assign(mine, { author: body.author, template: body.template, state: { ...mine.state, pending: true } });
+        return reply(200, { id: m[1], state: mine.state });
+      }
+      if (method === 'DELETE') {
+        remote.sent.delete(m[1]!);
+        return reply(200, { ok: true });
+      }
+      return reply(404, { error: 'not-found' });
+    }) as typeof fetch;
+    const gallery = new Gallery({ url: BASE, fetch: fetchFn });
+    app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator: new Orchestrator(store, hub, settings),
+      providers: new ProviderService(settings),
+      folderPicker: noPicker,
+      gallery,
+    });
+    return { settings, db };
+  }
+
+  const presets = async () =>
+    (await (await get('/api/presets')).json()) as {
+      id: string;
+      name: string;
+      source?: unknown;
+      published?: unknown;
+      settings: { permission: string };
+    }[];
+  const mine = async (agents: unknown[] = [{ name: 'A', provider: 'claude', role: 'Do it.', account: 'work', tools: { memory: true } }]) =>
+    (await (await app.request('/api/presets', json('POST', { name: 'Mine', agents }))).json()) as { id: string };
+
+  it("lists the gallery's templates", async () => {
+    await galleryApp();
+    const res = await get('/api/templates/gallery');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ url: BASE, templates: [{ id: ID, author: 'Someone' }] });
+  });
+
+  it('reads a template to show it, saving nothing', async () => {
+    await galleryApp();
+    const before = (await presets()).length;
+    const res = await app.request('/api/templates/preview', json('POST', { url: `${BASE}t/?id=${ID}` }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      template: { id: ID, author: 'Someone', name: 'Shared team', agents: [{ name: 'Writer', role: 'Write it.' }] },
+      source: { kind: 'gallery', id: ID, author: 'Someone', url: `${BASE}t/?id=${ID}` },
+    });
+    expect(await presets()).toHaveLength(before);
+    // A file that is not a template, a link that is not into the gallery, one the gallery lacks.
+    expect((await app.request('/api/templates/preview', json('POST', { text: '{"format":"other"}' }))).status).toBe(400);
+    expect((await app.request('/api/templates/preview', json('POST', { url: 'https://evil.example/t/?id=x-1' }))).status).toBe(400);
+    expect((await app.request('/api/templates/preview', json('POST', { url: `${BASE}t/?id=gone1` }))).status).toBe(404);
+  });
+
+  it("loads a template as a copy of the user's own, which keeps where it came from", async () => {
+    await galleryApp();
+    const res = await app.request('/api/templates/import', json('POST', { url: ID }));
+    expect(res.status).toBe(200);
+    const loaded = (await res.json()) as { id: string; source: { kind: string; author: string } };
+    expect(loaded.id).toMatch(/^user-/);
+    expect(loaded.source).toMatchObject({ kind: 'gallery', id: ID, author: 'Someone' });
+    expect((await presets()).find((p) => p.id === loaded.id)).toMatchObject({
+      name: 'Shared team',
+      settings: { permission: 'read-only' },
+      source: { author: 'Someone' },
+    });
+
+    // Changed and saved again in the editor (which sends no source): still from the gallery.
+    const saved = await app.request(
+      '/api/presets',
+      json('POST', { id: loaded.id, name: 'Mine now', agents: [{ name: 'Writer', provider: 'claude', role: 'Edit it.' }] }),
+    );
+    expect(await saved.json()).toMatchObject({ id: loaded.id, name: 'Mine now', source: { kind: 'gallery', author: 'Someone' } });
+
+    const fromFile = await app.request('/api/templates/import', json('POST', { text: JSON.stringify(template({ name: 'From a file' })) }));
+    expect(await fromFile.json()).toMatchObject({ name: 'From a file', source: { kind: 'file' } });
+    // A source the browser sends is not taken.
+    const made = await app.request(
+      '/api/presets',
+      json('POST', {
+        name: 'Made here',
+        source: { kind: 'gallery', author: 'famous', importedAt: 1 },
+        agents: [{ name: 'A', provider: 'claude', role: '' }],
+      }),
+    );
+    expect(await made.json()).not.toHaveProperty('source');
+  });
+
+  it("exports a template of the user's as its file, never a built-in one", async () => {
+    await galleryApp();
+    const { id } = await mine();
+    const exported = await get(`/api/presets/${id}/export`, { 'x-relay-lang': 'en' });
+    expect(await exported.json()).toEqual({
+      format: 'harness-relay/template',
+      version: 1,
+      name: 'Mine',
+      lang: 'en',
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 8 },
+      agents: [{ name: 'A', provider: 'claude', role: 'Do it.' }],
+    });
+    expect((await get('/api/presets/builtin-general/export')).status).toBe(400);
+    expect((await get('/api/presets/user-missing/export')).status).toBe(404);
+  });
+
+  it('publishes a template without an account, keeps its key in the credential store, updates it and takes it down', async () => {
+    const { db } = await galleryApp();
+    const { id } = await mine();
+    expect(await (await get(`/api/presets/${id}/publication`)).json()).toBeNull();
+
+    const sent = await app.request(`/api/presets/${id}/publish`, json('POST', { author: '  Mei   Lin ' }));
+    expect(sent.status).toBe(200);
+    const pub = (await sent.json()) as { galleryId: string; author: string; url: string; state: unknown };
+    expect(pub).toEqual({
+      galleryId: pub.galleryId,
+      author: 'Mei Lin',
+      url: `${BASE}t/?id=${pub.galleryId}`,
+      state: { published: false, pending: true },
+    });
+    const there = remote.sent.get(pub.galleryId)!;
+    // What went: the template as its file holds it, without the account or tools; under the author name.
+    expect(remote.calls.at(-1)).toMatchObject({
+      method: 'POST',
+      url: `${BASE}api/templates`,
+      auth: undefined,
+      body: { author: 'Mei Lin' },
+    });
+    expect(JSON.stringify(there.template)).not.toMatch(/work|memory|permission/);
+    // The key: in the credential store, never in the database or the answers.
+    expect(keyring.get(`template-${pub.galleryId}`)).toBe(there.key);
+    expect(JSON.stringify(db.prepare('SELECT * FROM published_templates').all())).not.toContain(there.key);
+    expect(JSON.stringify(pub)).not.toContain(there.key);
+    expect((await presets()).find((p) => p.id === id)).toMatchObject({ published: { galleryId: pub.galleryId, author: 'Mei Lin' } });
+
+    // Where it stands, asked with its key.
+    there.state = { published: false, pending: false, rejected: 'Empty roles.' };
+    expect(await (await get(`/api/presets/${id}/publication`)).json()).toMatchObject({
+      galleryId: pub.galleryId,
+      state: { rejected: 'Empty roles.' },
+    });
+    expect(remote.calls.at(-1)).toMatchObject({ method: 'GET', url: `${BASE}api/templates/${pub.galleryId}/state`, auth: there.key });
+
+    // An update: the saved template, under the name given now.
+    await app.request(
+      '/api/presets',
+      json('POST', { id, name: 'Mine', agents: [{ name: 'A', provider: 'claude', role: 'Do it better.' }] }),
+    );
+    const updated = await app.request(`/api/presets/${id}/publish`, json('POST', { author: 'Mei' }));
+    expect(await updated.json()).toMatchObject({ galleryId: pub.galleryId, author: 'Mei', state: { pending: true } });
+    expect(remote.calls.at(-1)).toMatchObject({
+      method: 'PUT',
+      auth: there.key,
+      body: { author: 'Mei', template: { agents: [{ role: 'Do it better.' }] } },
+    });
+
+    // Taken down: out of the gallery, and forgotten here with its key.
+    expect(await (await app.request(`/api/presets/${id}/publish`, json('DELETE', {}))).json()).toEqual({ ok: true, removed: true });
+    expect(remote.sent.has(pub.galleryId)).toBe(false);
+    expect(keyring.size).toBe(0);
+    expect(await (await get(`/api/presets/${id}/publication`)).json()).toBeNull();
+    expect((await app.request(`/api/presets/${id}/publish`, json('DELETE', {}))).status).toBe(404);
+  });
+
+  it('needs an author name, and never publishes a built-in template', async () => {
+    await galleryApp();
+    const { id } = await mine();
+    for (const author of [undefined, '', '   ', 'x'.repeat(41), 'a\u0007b']) {
+      expect((await app.request(`/api/presets/${id}/publish`, json('POST', { author }))).status).toBe(400);
+    }
+    expect((await app.request('/api/presets/builtin-general/publish', json('POST', { author: 'Mei' }))).status).toBe(400);
+    expect(remote.calls).toHaveLength(0);
+  });
+
+  it('takes a published template out of the gallery before deleting it, and deletes nothing when the gallery is down', async () => {
+    await galleryApp();
+    const { id } = await mine();
+    const pub = (await (await app.request(`/api/presets/${id}/publish`, json('POST', { author: 'Mei' }))).json()) as { galleryId: string };
+    remote.down = true;
+    const refused = await app.request(`/api/presets/${id}`, json('DELETE', {}));
+    expect(refused.status).toBe(502);
+    expect((await presets()).some((p) => p.id === id)).toBe(true);
+    // While the gallery is down, where it stands says why it is not known.
+    expect(await (await get(`/api/presets/${id}/publication`)).json()).toMatchObject({
+      galleryId: pub.galleryId,
+      stateError: expect.stringMatching(/fetch failed/),
+    });
+    remote.down = false;
+    expect((await app.request(`/api/presets/${id}`, json('DELETE', {}))).status).toBe(200);
+    expect(remote.sent.size).toBe(0);
+    expect(keyring.size).toBe(0);
+    expect((await presets()).some((p) => p.id === id)).toBe(false);
+  });
+
+  it('keeps the key in the database without a credential store, and only forgets a template whose key the gallery refuses', async () => {
+    const { db } = await galleryApp({ keyring: false });
+    const { id } = await mine();
+    const pub = (await (await app.request(`/api/presets/${id}/publish`, json('POST', { author: 'Mei' }))).json()) as { galleryId: string };
+    const there = remote.sent.get(pub.galleryId)!;
+    expect(db.prepare('SELECT edit_key FROM published_templates').get()).toEqual({ edit_key: there.key });
+
+    there.key = 'changed-on-the-gallery-side-xxxxxxxxxx';
+    expect((await app.request(`/api/presets/${id}/publish`, json('POST', { author: 'Mei' }))).status).toBe(409);
+    expect(await (await app.request(`/api/presets/${id}/publish`, json('DELETE', {}))).json()).toEqual({ ok: true, removed: false });
+    expect(remote.sent.has(pub.galleryId)).toBe(true);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM published_templates').get()).toEqual({ n: 0 });
+  });
+});
+
 describe('images, videos and audio in replies', () => {
   async function replyIn(): Promise<{ conv: Conversation; base: string }> {
     const conv = await createConversation({ permission: 'read-only' });

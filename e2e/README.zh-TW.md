@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 68 個 spec 檔、850 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 69 個 spec 檔、855 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -43,6 +43,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首頁](#首頁) | [`home.spec.ts`](specs/home.spec.ts) | 13 | [使用者說明 → 開始對話](../docs/user-guide.zh-TW.md#對話規則) |
 | [新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊) | [`chat.spec.ts`](specs/chat.spec.ts) | 20 | [使用者說明 → 自動組隊](../docs/user-guide.zh-TW.md#自動組隊)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
+| [範本網站](#範本網站) | [`template-gallery.spec.ts`](specs/template-gallery.spec.ts) | 5 | [使用者說明 → 分享與載入範本](../docs/user-guide.zh-TW.md#分享與載入範本)、[架構 → 分享範本](../docs/architecture.zh-TW.md#分享範本與範本網站) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
 | [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 13 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
@@ -191,6 +192,18 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 有修改就關閉的範本會留成草稿，範本庫提供繼續填寫或放棄 | — | 在**＋ 新增範本**按 **Write, then check**，會填好說明，並把職責交給兩位成員，它們的列上看得到；摘要寫著 *First @Claude (Write a first draft), then @Codex (Check the content and the details).* 命名為「Draft pair」後按 Esc 關閉，不會詢問：**管理團隊範本**顯示 **1 unfinished draft**，卡片寫出名稱和第 3 步；**Continue** 帶回名稱。打開另一個範本會先問 *Discard this unfinished draft? It cannot be undone.*：拒絕時什麼都不會打開，草稿還在。繼續並按 **Create** 建立後，「Draft pair」成為範本，草稿也消失。 |
 | 首席 agent 直接使用範本 | Claude Code、Codex、Grok | 卡片寫著使用「三方辯論」；兩輪中每位成員先以自己的 CLI 回答，再 PASS（共六則回答）。 |
 | 把首席 agent 設計的團隊存成範本 | Claude Code、Grok | **存成範本**（Save as template）預設帶入團隊的名稱，卡片顯示已儲存，新對話頁也出現這個範本。 |
+
+## 範本網站
+
+[`template-gallery.spec.ts`](specs/template-gallery.spec.ts)：連到測試自己在 `127.0.0.1` 上的範本網站（`RELAY_TEMPLATE_GALLERY_URL`），它的回應方式與範本網站的 API 相同，有一個已公開的範本，以及送到它那裡的範本；審核由測試扮演。不會連到真正的範本網站。
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 範本網站的範本先完整顯示，再以副本加入成使用者自己的範本 | — | 新對話頁的**載入範本**（Load a template）列出範本網站的範本與它的作者，並連到範本網站；搜尋可以用成員名稱找到它，沒有範本符合時顯示**沒有符合的範本。**（No template matches.）。打開後顯示每位成員的定位、定位會成為 agent 指示的警告，以及原始範本的連結。按**加入我的範本**（Add to my templates）後加入，標示**來自 Someone**（By Someone），編輯器也寫著它是從範本網站載入、作者是 Someone。 |
+| 範本網站的連結打開它的範本來載入 | — | `#/template/<id>` 會在那個範本上打開**載入範本**；按**取消**（Cancel）後網址是一般的新對話（`#/new`）。 |
+| 載入範本檔，並把自己的範本分享成檔案 | — | `.relay-template.json` 檔會連同檔名一起顯示，加入後標示**已載入**（Loaded）；它的**分享…**（Share…）會下載內容相同的 `<名稱>.relay-template.json`；關掉分享對話框後編輯器仍開著。 |
+| 不需要帳號就能發表範本，接著經過審核、送出更新、撤下 | — | 編輯器有未儲存的修改時**分享…**不能按；**會分享的內容**（What is shared）顯示成員的定位；**發表**（Publish）需要作者名稱，送出前會整理好（`  Mei   Lin ` 送成 `Mei Lin`）；接著顯示審核中，審核通過後顯示**已公開。**（Published.），附上它的頁面連結，並記住作者名稱；**送出更新**（Send update）讓更新進入審核；**撤下**（Take down）確認後從範本網站撤下，並再次提供**發表**。 |
+| 刪除已發表的範本時，也會從範本網站撤下 | — | 刪除前的詢問寫著它也會從範本網站撤下；卡片消失，範本網站上也不再有它。 |
 
 ## 修改對話的團隊
 
@@ -1304,6 +1317,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - **CLI 真正的方案用量。**[方案用量](#方案用量)用替身的回答檢查 Harness Relay 這一邊；真正 CLI 的回答由 `test/usage.test.ts` 中從它們錄下的回答涵蓋（Antigravity 的照 agy 1.5.8 的型別，以及 agy 1.5.14 對一個額度都還沒用的 Google AI Pro 帳號的回答），沒有 live 測試問真正的 CLI。未登入時替身 agy 會立刻以錯誤回答 `/usage`，真正的則會在 stderr 要求登入並等待（單元測試的替身會這樣做）。錯誤訊息與面板的 zh-TW 文字由 `test/usage-web.test.ts` 涵蓋，不在這裡。
 - **捲到對話最後的平滑捲動。**[捲動對話](#捲動對話)檢查箭頭把對話帶到哪裡，以及減少動態效果時立刻到達，不檢查平滑捲動途中的樣子。在最後展開訊息的某個部分、底下又多了內容時出現的箭頭，只有 `test/chat.test.ts` 測到；手機上的對話是用程式捲動，不是用手指。
 - **使用導覽各張圖的樣子。**[使用導覽與主題](#使用導覽與主題)檢查歡迎圖的各個部分、尺寸、動畫與最後的狀態，以及每個主題都有一張沒有文字、最後會靜止的圖；它在淺色與深色、兩種語言、桌面與手機上的樣子，以及逐格的動畫，則是用眼睛確認的。
+- **真正的範本網站。**[範本網站](#範本網站)連到的是代替它 API 的測試網站；真正的範本網站（private repository 裡的 Cloudflare Worker）、它自己的頁面與維護者的審核都沒有測到。只從它自己的網址讀取、不跟隨重新導向、有大小上限，由 `test/gallery.test.ts` 以假的 fetch 測試；逾時則沒有測到。
 - **首頁 logo 動畫的流暢度。**[首頁](#首頁)檢查它只動 `transform` 與 `opacity`、只播一次；它由 Chrome 的 compositor 執行、頁面畫好之後不再重新排版或繪製，則是在 Chrome 的 trace 中手動確認的。團隊設計卡片上、組隊完成前不停旋轉的 logo 也一樣（[新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊)檢查它沒有任何元素同時有兩個 `transform` 動畫，那樣 Chrome 兩個都不會交給 compositor）：它不再每一格都重新計算樣式，是手動量測的（Chrome 的 `RecalcStyleCount`，兩圈旋轉放在同一個元素上時每秒約 60 次）。app 的載入標示（`LogoSpinner`）也一樣：[agent 回答前做了什麼](#agent-回答前做了什麼)檢查只有它軌道的旋轉在動；同時十個時，頁面重新計算樣式的次數和沒有時差不多、也不重新排版，是手動量測的（兩秒內的 `RecalcStyleCount` 與 `LayoutCount`）。
 - **推播通知與系統本身的通知。**[通知與提示音](#通知與提示音)用替身記錄它們；推播需要真正的推播服務（Google、Apple 的…），所以伺服器這一端（訂閱、加密、簽章、送出與保留什麼）由單元測試涵蓋（`test/push.test.ts`、`test/alerts.test.ts`、`test/push-api.test.ts`），頁面這一端由 `test/alerts-web.test.ts` 涵蓋，service worker 的處理程序則以替身的 `self` 由 `test/sw.test.ts` 涵蓋；瀏覽器向推播服務訂閱、真正的推播送到手機，則沒有任何測試走過。
 - **OpenCode 與 Goose 的 token 和費用。** Harness Relay 從這兩個 CLI 自己的 SQLite 資料庫（`opencode.db`、`sessions.db`）讀取，它們的假 CLI 不保存這些資料庫，所以在這裡它們的回覆不顯示用量；轉接器的測試（`test/opencode.test.ts`、`test/goose.test.ts`）會對照真正 CLI 寫法寫成的資料庫跑完整的回合。

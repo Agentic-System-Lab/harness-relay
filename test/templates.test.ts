@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { PROVIDERS, type AgentConfig, type Provider, type ProviderStatus } from '../src/shared/types';
-import { blankAgents, fitTemplateAgents, readyProviders, templateKey, templateTextChanges, type TemplateDraft } from '../src/web/templates';
+import { PROVIDERS, type AgentConfig, type GalleryEntry, type Provider, type ProviderStatus } from '../src/shared/types';
+import {
+  blankAgents,
+  filterGallery,
+  fitTemplateAgents,
+  readyProviders,
+  templateFileName,
+  templateFileText,
+  templateKey,
+  templateTextChanges,
+  type TemplateDraft,
+} from '../src/web/templates';
 import { en } from '../src/web/locales/en';
 
 /** Every CLI's status, as the server lists them: `ready` installed and signed in, `installed` only installed. */
@@ -117,5 +127,58 @@ describe("the lead agent's template in the editor", () => {
       'rewrote the description',
     ]);
     expect(templateTextChanges({ name: 'Same', description: 'a' }, { name: 'Same', description: ' a ' }, en)).toEqual([]);
+  });
+});
+
+describe("searching the gallery's templates", () => {
+  const entry = (id: string, o: Partial<GalleryEntry> = {}): GalleryEntry => ({
+    id,
+    name: `Team ${id}`,
+    author: 'Some One',
+    publishedAt: '2026-11-01T00:00:00Z',
+    mode: 'roundtable',
+    agents: [{ name: 'Writer', provider: 'claude' }],
+    ...o,
+  });
+  const all = [
+    entry('a', { name: '前後端分工', description: 'Frontend and backend' }),
+    entry('b', { author: '林小美', agents: [{ name: 'Tester', provider: 'codex' }] }),
+    entry('c', { agents: [{ name: 'Critic', provider: 'grok' }] }),
+  ];
+  const ids = (q: string) => filterGallery(all, q).map((e) => e.id);
+
+  it('matches every word, in the name, description, author, members and their CLIs', () => {
+    expect(ids('')).toEqual(['a', 'b', 'c']);
+    expect(ids('  ')).toEqual(['a', 'b', 'c']);
+    expect(ids('前後端')).toEqual(['a']);
+    expect(ids('FRONTEND backend')).toEqual(['a']);
+    expect(ids('林小美')).toEqual(['b']);
+    expect(ids('some one')).toEqual(['a', 'c']);
+    expect(ids('codex')).toEqual(['b']);
+    expect(ids('@critic')).toEqual(['c']);
+    expect(ids('grok tester')).toEqual([]);
+  });
+});
+
+describe("a template file's name", () => {
+  it('is the template name made safe on every system', () => {
+    expect(templateFileName('Plan and build')).toBe('Plan and build.relay-template.json');
+    expect(templateFileName('架構師 → 實作者')).toBe('架構師 → 實作者.relay-template.json');
+    expect(templateFileName('a/b\\c: "d"?*<>|')).toBe('a b c d.relay-template.json');
+    expect(templateFileName('..hidden..')).toBe('hidden.relay-template.json');
+    expect(templateFileName(' / ')).toBe('template.relay-template.json');
+    expect(templateFileName('x'.repeat(200))).toBe(`${'x'.repeat(80)}.relay-template.json`);
+  });
+
+  it('holds the template as indented JSON', () => {
+    const template = {
+      format: 'harness-relay/template' as const,
+      version: 1,
+      name: 'T',
+      settings: { mode: 'relay' as const, rounds: 1, maxHops: 8 },
+      agents: [],
+    };
+    expect(JSON.parse(templateFileText(template))).toEqual(template);
+    expect(templateFileText(template).endsWith('}\n')).toBe(true);
   });
 });

@@ -125,7 +125,16 @@ export interface ServerConfig extends ServerLimits {
    * headless, so that a test runs them without a display. false = where this computer can show one, for real.
    */
   headlessWindows: boolean;
+  /** The template gallery's website and API, ending in `/` (DEFAULT_TEMPLATE_GALLERY unless set). */
+  templateGalleryUrl: string;
 }
+
+/**
+ * The template gallery: a website of its own (a Cloudflare Worker; its code in the repository
+ * Agentic-System-Lab/harness-relay-templates) where people share the templates they made and read
+ * others'. Another one (a fork's, or one tried out locally) is RELAY_TEMPLATE_GALLERY_URL.
+ */
+export const DEFAULT_TEMPLATE_GALLERY = 'https://harness-relay-templates.agentic-system-lab.workers.dev/';
 
 /**
  * The whole numbers each limit may be set to: from one (from none for the automatic retries, model switches and
@@ -348,7 +357,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
       previewDomain.endsWith('.localhost'))
   )
     problems.push('RELAY_PREVIEW_DOMAIN must be a DNS domain for the dedicated HTTPS preview hosts.');
-
+  const galleryUrl = secure('RELAY_TEMPLATE_GALLERY_URL');
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
@@ -391,6 +400,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     neonApiUrl: local('RELAY_NEON_API_URL'),
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
+    templateGalleryUrl: galleryUrl ? `${galleryUrl}/` : DEFAULT_TEMPLATE_GALLERY,
   };
   return { config, problems };
 }

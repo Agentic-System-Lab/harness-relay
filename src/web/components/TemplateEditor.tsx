@@ -10,6 +10,7 @@ import { blankAgents, fitTemplateAgents, templateKey, templateTextChanges } from
 import { FlowBack, FlowFill, FlowHead, FlowMore, FlowNext, FlowPills, FlowSummary } from './Flow';
 import { LeadAsk } from './LeadAsk';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
+import { TemplateShare } from './TemplateShare';
 import { useDialog } from './useDialog';
 import { DialogClose } from './DialogShell';
 
@@ -49,6 +50,8 @@ interface Props {
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   onSaved: (p: TeamPreset) => void;
+  /** The template was published to the gallery from its share dialog, or taken down. */
+  onPublished?: (published: TeamPreset['published']) => void;
   onClose: () => void;
 }
 
@@ -60,7 +63,7 @@ interface Props {
  * changes, it is kept as a draft the template library offers again. The user designs teams here; the
  * lead picks, adapts or replaces them per question.
  */
-export function TemplateEditor({ preset, resume, providers, catalog, onSaved, onClose }: Props) {
+export function TemplateEditor({ preset, resume, providers, catalog, onSaved, onPublished, onClose }: Props) {
   const t = useT();
   const f = t.template.flow;
   const { maxTeamAgents } = useLimits();
@@ -118,6 +121,9 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
   /** The template now, for the lead agent's answer: the user may change it while it works. */
   const latest = useRef({ name, description, team });
   latest.current = { name, description, team };
+  // The share dialog, over this one: only for a template of the user's, as it is saved.
+  const [sharing, setSharing] = useState(false);
+  const source = preset?.source;
   const teamIssues = teamProblems(team, t, { members: true, template: true, maxAgents: maxTeamAgents });
   const problems = [...(name.trim() ? [] : [t.template.needName]), ...teamIssues];
   // The description is optional: the first step always goes on; the members must be right to leave the second.
@@ -300,6 +306,23 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
         </header>
         <div className="template-editor-body">
           {builtin && <p className="muted small">{t.template.builtinNote}</p>}
+          {source && (
+            <p className="muted small">
+              {source.kind === 'file'
+                ? t.template.fromFile
+                : source.author
+                  ? t.template.fromGallery(source.author)
+                  : t.template.fromGalleryNoAuthor}
+              {source.url && (
+                <>
+                  {' '}
+                  <a href={source.url} target="_blank" rel="noreferrer">
+                    {t.template.viewOriginal}
+                  </a>
+                </>
+              )}
+            </p>
+          )}
           {moved.length > 0 && <p className="muted small template-moved">{t.template.moved(moved.join(t.common.listSeparator))}</p>}
           <section className="flow-step">
             <FlowHead
@@ -322,6 +345,18 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
           ) : (
             unchanged && <span className="muted small">{builtin ? t.template.unchangedBuiltin : t.template.unchanged}</span>
           )}
+          {preset && !builtin && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={changed || saving || drafting || checksDrafting}
+              title={changed ? t.template.shareSaveFirst : undefined}
+              aria-haspopup="dialog"
+              onClick={() => setSharing(true)}
+            >
+              {t.template.share}
+            </button>
+          )}
           {!last && <FlowNext secondary={existing} disabled={stepProblems.length > 0} onClick={() => setStep((step + 1) as FlowStep)} />}
           {(existing || last) && (
             <button
@@ -335,6 +370,7 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
           )}
         </footer>
       </div>
+      {sharing && preset && <TemplateShare preset={preset} onPublished={onPublished} onClose={() => setSharing(false)} />}
     </div>
   );
 }

@@ -117,7 +117,7 @@ import { endpointProblem, subscriptionKeys } from './push';
 import { MODEL_LIMIT_RANGE, validContext, validOutput } from '../shared/modelLimits';
 import type { TokenLimits } from '../shared/types';
 
-const MODES: Mode[] = ['roundtable', 'parallel', 'relay'];
+export const MODES: Mode[] = ['roundtable', 'parallel', 'relay'];
 const PERMISSIONS: Permission[] = ['read-only', 'edit', 'full'];
 export const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
 

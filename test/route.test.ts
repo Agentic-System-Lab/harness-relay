@@ -59,6 +59,14 @@ describe('client routes', () => {
     expect(routeFromHash('#/settings/nope')).toEqual({ page: 'settings' });
   });
 
+  it('reads a link from the template gallery as a new chat loading that template', () => {
+    expect(routeFromHash('#/template/someone-1a2b3c4d')).toEqual({ page: 'new', template: 'someone-1a2b3c4d' });
+    expect(hashFor({ page: 'new', template: 'someone-1a2b3c4d' })).toBe('#/template/someone-1a2b3c4d');
+    // Only a gallery id: anything else is a plain new chat.
+    expect(routeFromHash('#/template/..%2Fx')).toEqual({ page: 'new' });
+    expect(routeFromHash('#/template/')).toEqual({ page: 'new' });
+  });
+
   it('writes it back the same way', () => {
     for (const hash of [
       '#/',

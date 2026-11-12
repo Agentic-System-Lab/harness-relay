@@ -52,6 +52,7 @@ import type {
   ScheduleWatch,
   TeamPlan,
   TeamPreset,
+  TemplateSource,
   ToolCallKind,
   ToolStatus,
   MessageStatus,
@@ -612,6 +613,26 @@ function parseTools(json: string | null): Record<string, boolean> | undefined {
     return Object.keys(out).length ? out : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Where a template was loaded from, as `presets.source` holds it (anything else: made here). */
+function sourceOf(json: string | null): { source?: TemplateSource } {
+  if (!json) return {};
+  try {
+    const s = JSON.parse(json) as Partial<TemplateSource>;
+    if ((s.kind !== 'gallery' && s.kind !== 'file') || typeof s.importedAt !== 'number') return {};
+    return {
+      source: {
+        kind: s.kind,
+        ...(typeof s.id === 'string' ? { id: s.id } : {}),
+        ...(typeof s.author === 'string' ? { author: s.author } : {}),
+        ...(typeof s.url === 'string' ? { url: s.url } : {}),
+        importedAt: s.importedAt,
+      },
+    };
+  } catch {
+    return {};
   }
 }
 
@@ -4504,9 +4525,19 @@ export class Store {
       max_hops: number;
       permission: Permission;
       checks: string | null;
+      source: string | null;
     }[];
     const agentStmt = this.db.prepare(
       'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission FROM preset_agents WHERE preset_id = ? ORDER BY position',
+    );
+    const published = new Map(
+      (
+        this.db.prepare('SELECT preset_id, gallery_id, author FROM published_templates').all() as {
+          preset_id: string;
+          gallery_id: string;
+          author: string;
+        }[]
+      ).map((p) => [p.preset_id, { galleryId: p.gallery_id, author: p.author }]),
     );
     const user = rows.map<TeamPreset>((r) => ({
       id: r.id,
@@ -4514,19 +4545,26 @@ export class Store {
       description: opt(r.description),
       agents: (agentStmt.all(r.id) as unknown as AgentRow[]).map(toAgent),
       settings: { mode: r.mode, rounds: r.rounds, maxHops: r.max_hops, permission: r.permission, ...checkListOf(r.checks) },
+      ...sourceOf(r.source),
+      ...(published.has(r.id) ? { published: published.get(r.id)! } : {}),
     }));
     return [...builtinPresets(currentLang()), ...user];
   }
 
+  /**
+   * Saves a template of the user's. One saved again keeps where it was loaded from, unless `p` says (a
+   * template loaded again into the same id).
+   */
   savePreset(p: TeamPreset): void {
     transaction(this.db, () => {
       const s = p.settings;
       this.db
         .prepare(
-          `INSERT INTO presets (id, name, description, mode, rounds, max_hops, permission, created_at, checks)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO presets (id, name, description, mode, rounds, max_hops, permission, created_at, checks, source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, mode = excluded.mode,
-             rounds = excluded.rounds, max_hops = excluded.max_hops, permission = excluded.permission, checks = excluded.checks`,
+             rounds = excluded.rounds, max_hops = excluded.max_hops, permission = excluded.permission, checks = excluded.checks,
+             source = COALESCE(excluded.source, presets.source)`,
         )
         .run(
           p.id,
@@ -4538,6 +4576,7 @@ export class Store {
           s.permission,
           Date.now(),
           s.checks ? JSON.stringify(s.checks) : null,
+          p.source ? JSON.stringify(p.source) : null,
         );
       this.db.prepare('DELETE FROM preset_agents WHERE preset_id = ?').run(p.id);
       const insert = this.db.prepare(

@@ -23,6 +23,7 @@ import type { SecretStore } from '../src/server/secrets';
 import { ACCOUNTS_DIR, OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
 import { envSignIn, MODEL_KEY_VARS } from '../src/server/agentEnv';
 import { Store } from '../src/server/store';
+import { PublishedTemplates } from '../src/server/published';
 
 let dir: string;
 let file: string;
@@ -49,9 +50,13 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 78 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_78 =
+/** What a rewind to before schema 80 takes away: its table and column, which cannot be added twice. */
+const UNDO_SCHEMA_80 = 'DROP TABLE published_templates; ALTER TABLE presets DROP COLUMN source;';
+/** What a rewind to before schema 78 takes away: its columns (without schema 80, for gallery-upgrade tests). */
+const UNDO_SCHEMA_78_TO_79 =
   'ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;';
+/** What a rewind to before schema 78 takes away: its columns, and what came after (80), which cannot be added twice. */
+const UNDO_SCHEMA_78 = `${UNDO_SCHEMA_80} ${UNDO_SCHEMA_78_TO_79}`;
 /** What a rewind to before schema 77 takes away: its columns and index, and what came after (78), which cannot be added twice. */
 const UNDO_SCHEMA_77 = `${UNDO_SCHEMA_78} DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;`;
 /** What a rewind to before schema 76 takes away: its columns, and what came after (77), which cannot be added twice. */
@@ -69,8 +74,8 @@ const UNDO_SINCE_SCHEMA_72 = `ALTER TABLE schedules DROP COLUMN held_event; ${UN
 const UNDO_FROM_SCHEMA_70 = `${UNDO_SINCE_SCHEMA_72} DROP TABLE task_openings; DROP INDEX task_messages_held; ALTER TABLE task_messages DROP COLUMN held; ALTER TABLE conversation_groups DROP COLUMN task_review; ALTER TABLE conversation_groups DROP COLUMN task_start;`;
 
 /** Restore the project tables from schema 54 before replaying migrations against older databases. */
-function restoreProjectSchema54(): void {
-  db.exec(UNDO_FROM_SCHEMA_70);
+function restoreProjectSchema54(keepGallery = false): void {
+  db.exec(keepGallery ? UNDO_FROM_SCHEMA_70.replace(UNDO_SCHEMA_80, '') : UNDO_FROM_SCHEMA_70);
   const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'task_updated_*'").all();
   for (const { name } of triggers) db.exec(`DROP TRIGGER "${String(name).replace(/"/g, '""')}"`);
   db.exec(`DROP TRIGGER project_goal_review;
@@ -1510,6 +1515,64 @@ describe('Store (SQLite)', () => {
     expect(migrated.messages[0]!.changes).toEqual(turn.changes);
   });
 
+  it.each(['main-38', 'gallery-38', 'gallery-39'] as const)(
+    'upgrades a %s database to the latest schema, keeping gallery templates and adding main-branch tables',
+    (kind) => {
+      const store = new Store(db);
+      const latestVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      if (kind !== 'main-38') {
+        store.savePreset({
+          id: 'user-kept',
+          name: 'Kept',
+          agents: [{ id: 'a1', name: 'A', provider: 'claude', role: 'Do it.' }],
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'read-only' },
+          source: { kind: 'file', importedAt: 42 },
+        });
+        new PublishedTemplates(db).save(
+          {
+            presetId: 'user-kept',
+            galleryUrl: 'https://gallery.example/',
+            galleryId: 'abcdefghijk2',
+            author: 'Mei',
+            sentAt: 10,
+            updatedAt: 20,
+          },
+          'k-secret',
+        );
+      }
+      transaction(db, () => {
+        restoreProjectSchema54(kind !== 'main-38');
+        db.exec(`DROP TABLE project_attachments;
+                 ALTER TABLE conversations DROP COLUMN task_unshared; ALTER TABLE messages DROP COLUMN task_wake; ALTER TABLE conversation_groups DROP COLUMN task_root; ALTER TABLE conversation_groups DROP COLUMN task_plan; DROP TABLE task_cards; DROP TABLE task_messages; ALTER TABLE conversation_groups DROP COLUMN task_since; ALTER TABLE conversation_groups DROP COLUMN task_goal; ALTER TABLE conversations DROP COLUMN task_purpose; ALTER TABLE conversations DROP COLUMN task_purpose_by; ALTER TABLE conversations DROP COLUMN task_read_seq; ALTER TABLE conversations DROP COLUMN task_joined_seq; DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id;
+                 ALTER TABLE messages DROP COLUMN auto_fix;
+                 ALTER TABLE provider_settings DROP COLUMN native_on;
+                 ALTER TABLE provider_accounts DROP COLUMN native_on;
+                 ALTER TABLE model_backends DROP COLUMN model_limits;
+                 ALTER TABLE conversations DROP COLUMN steer;
+                 ALTER TABLE messages DROP COLUMN steered;
+                 ALTER TABLE conversation_agents DROP COLUMN limits;
+                 ALTER TABLE preset_agents DROP COLUMN limits;
+                 DROP TABLE memories;
+                 ALTER TABLE schedules DROP COLUMN command;
+                 ALTER TABLE schedules DROP COLUMN command_only;
+                 DROP INDEX IF EXISTS schedule_files_by_folder;
+                 ALTER TABLE schedule_attachments DROP COLUMN folder;`);
+        if (kind === 'gallery-38') db.exec('DROP TABLE schedule_attachments');
+        db.exec(`PRAGMA user_version = ${kind === 'gallery-39' ? 39 : 38}`);
+      });
+      reopen();
+      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: latestVersion });
+      expect(db.prepare('SELECT data FROM schedule_attachments').all()).toEqual([]);
+      expect(db.prepare('SELECT edit_key FROM published_templates').all()).toHaveLength(kind === 'main-38' ? 0 : 1);
+      if (kind !== 'main-38') {
+        expect(new Store(db).listPresets().find((p) => p.id === 'user-kept')).toMatchObject({
+          source: { kind: 'file', importedAt: 42 },
+          published: { galleryId: 'abcdefghijk2', author: 'Mei' },
+        });
+      }
+    },
+  );
+
   // backendThrough uses main's numbering: 21 has no model backends, 22–26 add them in stages.
   // Unreleased builds used the same version numbers for different schemas.
   it.each([
@@ -2166,6 +2229,86 @@ describe('Store (SQLite)', () => {
     expect(loaded.slice(0, -1).every((p) => p.builtin)).toBe(true);
     new Store(db).deletePreset('user-1');
     expect(new Store(db).listPresets().some((p) => p.id === 'user-1')).toBe(false);
+  });
+
+  it('keeps where a loaded template came from, also when it is saved again', () => {
+    const store = new Store(db);
+    const source = {
+      kind: 'gallery' as const,
+      id: 'someone-1a2b3c4d',
+      author: 'someone',
+      url: 'https://example.github.io/t/?id=someone-1a2b3c4d',
+      importedAt: 5,
+    };
+    const preset: TeamPreset = {
+      id: 'user-2',
+      name: 'Loaded',
+      agents: sampleConversation().agents,
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'read-only' },
+      source,
+    };
+    store.savePreset(preset);
+    expect(new Store(reopen()).listPresets().find((p) => p.id === 'user-2')).toEqual(preset);
+    // The editor saves it without a source: it keeps the one it has.
+    const { source: _source, ...edited } = { ...preset, name: 'Changed' };
+    new Store(db).savePreset(edited);
+    expect(new Store(reopen()).listPresets().find((p) => p.id === 'user-2')).toEqual({ ...preset, name: 'Changed' });
+    // Anything else in the column counts as made here.
+    db.prepare('UPDATE presets SET source = \'{"kind":"elsewhere"}\' WHERE id = \'user-2\'').run();
+    expect(new Store(db).listPresets().find((p) => p.id === 'user-2')).not.toHaveProperty('source');
+  });
+
+  it("keeps the user's templates sent to the gallery, their keys in the credential store or else the database", () => {
+    const store = new Store(db);
+    const preset = (id: string): TeamPreset => ({
+      id,
+      name: id,
+      agents: sampleConversation().agents,
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'read-only' },
+    });
+    store.savePreset(preset('user-a'));
+    store.savePreset(preset('user-b'));
+    const data = new Map<string, string>();
+    let broken = false;
+    const keyring: SecretStore = {
+      storage: 'keychain',
+      get: (n) => data.get(n) ?? null,
+      set: (n, v) => {
+        if (broken) throw new Error('locked');
+        data.set(n, v);
+      },
+      delete: (n) => void data.delete(n),
+    };
+    const published = new PublishedTemplates(db, keyring);
+    const record = (presetId: string, galleryId: string) => ({
+      presetId,
+      galleryUrl: 'https://gallery.example/',
+      galleryId,
+      author: 'Mei',
+      sentAt: 1,
+      updatedAt: 1,
+    });
+    published.save(record('user-a', 'aaaaaaaaaaaa'), 'key-a');
+    expect(data.get('template-aaaaaaaaaaaa')).toBe('key-a');
+    expect(db.prepare("SELECT edit_key FROM published_templates WHERE preset_id = 'user-a'").get()).toEqual({ edit_key: null });
+    // A credential store that cannot take it: the database.
+    broken = true;
+    published.save(record('user-b', 'bbbbbbbbbbbb'), 'key-b');
+    expect(published.key('user-b')).toBe('key-b');
+    expect(published.key('user-a')).toBe('key-a');
+
+    // Saved again (an update): the author and when change, the key stays.
+    published.save({ ...record('user-a', 'aaaaaaaaaaaa'), author: 'Mei Lin', updatedAt: 2 });
+    expect(published.get('user-a')).toEqual({ ...record('user-a', 'aaaaaaaaaaaa'), author: 'Mei Lin', updatedAt: 2 });
+    expect(published.key('user-a')).toBe('key-a');
+    expect(new Store(db).listPresets().find((p) => p.id === 'user-a')?.published).toEqual({ galleryId: 'aaaaaaaaaaaa', author: 'Mei Lin' });
+
+    published.forget('user-a');
+    expect(published.get('user-a')).toBeUndefined();
+    expect(data.has('template-aaaaaaaaaaaa')).toBe(false);
+    // Deleting the template forgets it too (the server takes it out of the gallery first).
+    store.deletePreset('user-b');
+    expect(published.list()).toEqual([]);
   });
 });
 

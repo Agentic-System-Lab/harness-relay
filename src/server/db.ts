@@ -1075,6 +1075,23 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_thread ON side_follow_up_messages(thread_id, seq);
   CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_conv ON side_follow_up_messages(conversation_id, thread_id, seq);`,
+  // 80: shared templates. presets.source: where a template of the user's was loaded from (JSON: kind
+  // 'gallery' or 'file', the gallery's id, author and page, when; NULL: made here).
+  // published_templates: the user's templates sent to the template gallery from here: the gallery
+  // (gallery_url) and the template's id there, the author name shown, and the key that lets this
+  // computer change it (edit_key only without a credential store; else it is there, as API keys are).
+  `
+  ALTER TABLE presets ADD COLUMN source TEXT;
+  CREATE TABLE published_templates (
+    preset_id   TEXT PRIMARY KEY REFERENCES presets(id) ON DELETE CASCADE,
+    gallery_url TEXT NOT NULL,
+    gallery_id  TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    edit_key    TEXT,
+    sent_at     INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+  `,
 ];
 
 /**
@@ -1128,7 +1145,19 @@ function repairEarlyMeetingsNumbering(db: Database, version: number): number {
 
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial));
+  let current = repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial));
+  // Earlier gallery builds applied migration 80 as version 28, 38 or 39. Their gallery tables
+  // already hold user data. Apply only the main-branch migrations those builds missed.
+  if (
+    (current === 28 || current === 38 || current === 39) &&
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'published_templates'").get()
+  ) {
+    transaction(db, () => {
+      for (let v = current - 1; v < 79; v++) db.exec(MIGRATIONS[v]!);
+      db.exec('PRAGMA user_version = 80');
+    });
+    current = 80;
+  }
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]!);

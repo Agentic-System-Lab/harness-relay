@@ -65,6 +65,7 @@ import { transaction, type Database } from './db';
 import { onWindowsDrive, wslDrives } from './executable';
 import { t } from './i18n';
 import { devRunVars } from './ports';
+import { PublishedTemplates } from './published';
 import { maskSecret, type SecretStore } from './secrets';
 import { PublishStore } from './publish/store';
 import { googleOwnModel } from './roleGuides';
@@ -489,6 +490,8 @@ export class SettingsStore {
   readonly mcpOAuth: McpOAuth;
   /** The open agents' model backends (API keys and the user's own endpoints). */
   readonly backends: ModelBackendStore;
+  /** The user's templates sent to the template gallery from here, and their keys (`published.ts`). */
+  readonly published: PublishedTemplates;
 
   constructor(
     private db: Database,
@@ -632,6 +635,7 @@ export class SettingsStore {
     this.oauth = new OAuthService(new OAuthStore(db, keyring), this.connectors);
     this.mcpOAuth = new McpOAuth(this.tools, this.oauth.signIns);
     this.backends = new ModelBackendStore(db, keyring);
+    this.published = new PublishedTemplates(db, keyring);
   }
 
   /** Reads the keys from the keyring, moving any still in the database (saved before) into it. */

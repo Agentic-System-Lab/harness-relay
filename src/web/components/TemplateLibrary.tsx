@@ -11,17 +11,36 @@ import { Loading } from './Loading';
 
 const TemplateEditor = lazyPart(() => import('./TemplateEditor').then((m) => m.TemplateEditor));
 
+const TemplateImport = lazyPart(() => import('./TemplateImport').then((m) => m.TemplateImport));
+
+interface Props {
+  providers: ProviderStatus[];
+  catalog: ProviderModels[];
+  importTemplate?: string;
+  onImportClosed?: () => void;
+}
+
 type Editing = { key: string; preset?: TeamPreset; resume?: TemplateFlowDraft };
 
 /** The same saved teams are available when starting a chat or an automation. */
-export function TemplateLibrary({ providers, catalog }: { providers: ProviderStatus[]; catalog: ProviderModels[] }) {
+export function TemplateLibrary({ providers, catalog, importTemplate, onImportClosed }: Props) {
   const { t, lang } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [presets, setPresets] = useState<TeamPreset[]>();
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [loadTemplate, setLoadTemplate] = useState(false);
   const [error, setError] = useState('');
   /** A template's editor closed with changes: kept, and offered here until it is saved or discarded. */
   const kept = useSyncExternalStore(templateDrafts.subscribe, templateDrafts.get);
+
+  useEffect(() => {
+    if (importTemplate) setExpanded(true);
+  }, [importTemplate]);
+
+  const closeImport = () => {
+    setLoadTemplate(false);
+    if (importTemplate) onImportClosed?.();
+  };
 
   // The built-in names and descriptions follow the current language.
   useEffect(() => {
@@ -62,7 +81,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
   };
 
   const deletePreset = async (p: TeamPreset) => {
-    if (!confirm(t.newChat.confirmDeleteTemplate(p.name))) return;
+    if (!confirm(p.published ? t.newChat.confirmDeletePublished(p.name) : t.newChat.confirmDeleteTemplate(p.name))) return;
     try {
       await api.deletePreset(p.id);
       setPresets((ps) => ps?.filter((x) => x.id !== p.id));
@@ -75,7 +94,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
 
   return (
     <>
-      <details className="template-library" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+      <details className="template-library" open={expanded} onToggle={(e) => setExpanded(e.currentTarget.open)}>
         <summary>
           {t.newChat.templates}
           {kept && <span className="muted small template-draft-note"> · {t.flow.draftKept}</span>}
@@ -105,7 +124,15 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
                 <button className="preset-main" onClick={() => open(p)} aria-haspopup="dialog">
                   <span className="preset-top">
                     <MemberDots agents={p.agents} className="preset-dots" max={6} />
-                    {p.builtin && <span className="preset-tag">{t.newChat.builtin}</span>}
+                    {p.builtin ? (
+                      <span className="preset-tag">{t.newChat.builtin}</span>
+                    ) : (
+                      p.source && (
+                        <span className="preset-tag preset-tag-source">
+                          {p.source.author ? t.newChat.importedFrom(p.source.author) : t.newChat.imported}
+                        </span>
+                      )
+                    )}
                   </span>
                   <strong className="preset-name" title={p.name}>
                     {p.name}
@@ -129,6 +156,12 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
                 <span className="muted small preset-desc">{t.newChat.newTemplateDescription}</span>
               </button>
             </div>
+            <div className="preset-card load-template">
+              <button className="preset-main" onClick={() => setLoadTemplate(true)} aria-haspopup="dialog">
+                <strong className="preset-name">↓ {t.newChat.loadTemplate}</strong>
+                <span className="muted small preset-desc">{t.newChat.loadTemplateDescription}</span>
+              </button>
+            </div>
           </div>
         ) : (
           !error && <Loading />
@@ -144,7 +177,25 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
               providers={providers}
               catalog={catalog}
               onSaved={saved}
+              onPublished={(published) => {
+                setPresets((ps) => ps?.map((p) => (p.id === editing.preset?.id ? { ...p, published } : p)));
+              }}
               onClose={() => setEditing(null)}
+            />
+          </Deferred>,
+          document.body,
+        )}
+      {(loadTemplate || importTemplate) &&
+        createPortal(
+          <Deferred onClose={closeImport}>
+            <TemplateImport
+              key={importTemplate}
+              initialId={importTemplate}
+              onImported={(p) => {
+                saved(p);
+                closeImport();
+              }}
+              onClose={closeImport}
             />
           </Deferred>,
           document.body,

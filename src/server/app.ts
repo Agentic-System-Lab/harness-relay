@@ -85,6 +85,8 @@ import {
   type ShareLink,
   type SharedPage,
   type TeamPreset,
+  type TemplatePublication,
+  GALLERY_AUTHOR_MAX,
   type WorkingDirectories,
   type ZipCheck,
   PERMISSION_LEVELS,
@@ -227,6 +229,7 @@ import { eventFromPayload, eventRefusal, nextRun, validTimeZone, watchOf, type E
 import { proposalUpdate } from '../shared/scheduleProposal';
 import { checkReorganize } from './grouping';
 import { cardStatus, changesTask, projectFolderOf, taskText, threadOf } from './taskGroups';
+import { Gallery, authorName, galleryPageUrl, presetFromShared, toSharedTemplate } from './gallery';
 import { currentLang, parseLang, t, withLang } from './i18n';
 import { testPayload, type AlertWatcher } from './alerts';
 import type { PushService } from './push';
@@ -321,6 +324,8 @@ export interface AppDeps {
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
    */
   labsUnavailable?: () => Promise<string | undefined>;
+  /** The template gallery: its templates read, and the user's sent, through its API (a fake fetch in tests). */
+  gallery?: Gallery;
 }
 
 /** A recording of the longest allowed length (16 kHz, 16-bit mono WAV) in base64, with room to spare. */
@@ -467,6 +472,7 @@ export function createApp({
     const sandbox = await sandboxAvailable();
     return sandbox.ok ? undefined : sandbox.reason;
   },
+  gallery = new Gallery({ url: CONFIG.templateGalleryUrl }),
 }: AppDeps): Hono {
   const app = new Hono();
   const baseLimits = limits ?? limitsOf(CONFIG);
@@ -1835,6 +1841,45 @@ export function createApp({
       settings: { mode: s.mode, rounds: s.rounds, maxHops: s.maxHops, permission: s.permission, ...ownChecks(s.checks) },
     };
     store.savePreset(preset);
+    // As saved: one loaded from the gallery or a file keeps where it came from.
+    return c.json(store.listPresets().find((p) => p.id === preset.id) ?? preset);
+  });
+
+  // A template published from here is taken out of the gallery first (one the gallery no longer has,
+  // or whose key is lost or refused, is only forgotten here); if the gallery cannot be reached, nothing
+  // is deleted.
+  app.delete('/api/presets/:id', async (c) => {
+    const id = c.req.param('id');
+    if (settings.published.get(id)) await unpublish(id);
+    store.deletePreset(id);
+    return c.json({ ok: true });
+  });
+
+  // --- Shared templates and the template gallery -----------------------------------------
+  // A template goes to other people as a file of its own, or through the template gallery (a public
+  // website); one loaded from either becomes a copy of the user's own (`gallery.ts`).
+
+  /** A template of the user's (a built-in one is everyone's already). */
+  function userPreset(id: string): TeamPreset {
+    const preset = store.listPresets().find((p) => p.id === id);
+    if (!preset) throw new HttpError(404, t().presetNotFound);
+    if (preset.builtin) throw new HttpError(400, t().templateBuiltinShare);
+    return preset;
+  }
+
+  // The gallery's templates, newest first, for the dialog that loads one.
+  app.get('/api/templates/gallery', async (c) => c.json(await gallery.list()));
+
+  // A template to load (a link into the gallery, or a file's text), read and checked but not saved,
+  // for the user to read before adding it.
+  app.post('/api/templates/preview', async (c) => c.json(await gallery.resolve(await body(c), getLimits().maxTeamAgents)));
+
+  // The same, read again and saved as a new template of the user's: a copy, which the original's
+  // changes do not reach.
+  app.post('/api/templates/import', async (c) => {
+    const { template, source } = await gallery.resolve(await body(c), getLimits().maxTeamAgents);
+    const preset = presetFromShared(template, source, `user-${randomUUID()}`);
+    store.savePreset(preset);
     return c.json(preset);
   });
 
@@ -1845,10 +1890,89 @@ export function createApp({
     c.json(await orchestrator.drafts.template(await body<Record<string, unknown>>(c), c.req.raw.signal)),
   );
 
-  app.delete('/api/presets/:id', (c) => {
-    store.deletePreset(c.req.param('id'));
-    return c.json({ ok: true });
+  // A template of the user's as its file holds it, to download and pass on.
+  app.get('/api/presets/:id/export', (c) => c.json(toSharedTemplate(userPreset(c.req.param('id')), currentLang())));
+
+  /** A template of the user's in the gallery, with where it stands there (asked now, when it can be). */
+  async function publication(presetId: string): Promise<TemplatePublication | null> {
+    const r = settings.published.get(presetId);
+    if (!r) return null;
+    const out: TemplatePublication = { galleryId: r.galleryId, author: r.author, url: galleryPageUrl(r.galleryUrl, r.galleryId) };
+    const key = settings.published.key(presetId);
+    if (!key) return { ...out, stateError: t().templateKeyLost };
+    try {
+      return { ...out, state: await gallery.state(r.galleryUrl, r.galleryId, key) };
+    } catch (err) {
+      if (err instanceof HttpError) return { ...out, stateError: err.message };
+      throw err;
+    }
+  }
+
+  /**
+   * Takes a template published from here out of the gallery and forgets it. Whether the gallery took it
+   * out: not when its key is lost or refused, then it is only forgotten here (a maintainer can take it
+   * down). A gallery that cannot be reached throws, and nothing is forgotten.
+   */
+  async function unpublish(presetId: string): Promise<boolean> {
+    const r = settings.published.get(presetId);
+    if (!r) throw new HttpError(404, t().templateNotPublished);
+    const key = settings.published.key(presetId);
+    let removed = false;
+    if (key) {
+      try {
+        await gallery.remove(r.galleryUrl, r.galleryId, key);
+        removed = true;
+      } catch (err) {
+        // The key is refused (409): it cannot be taken out from here.
+        if (!(err instanceof HttpError && err.status === 409)) throw err;
+      }
+    }
+    settings.published.forget(presetId);
+    return removed;
+  }
+
+  // Where a template of the user's stands in the gallery (null: not sent from here).
+  app.get('/api/presets/:id/publication', async (c) => c.json(await publication(userPreset(c.req.param('id')).id)));
+
+  // Sends a template of the user's to the gallery, as it is saved, under the author name given: the
+  // first time a new template there (its key kept in the credential store), then an update. Either
+  // waits for a maintainer's review before it is published.
+  app.post('/api/presets/:id/publish', async (c) => {
+    const preset = userPreset(c.req.param('id'));
+    const b = await body<{ author?: unknown }>(c);
+    const author = authorName(b.author);
+    if (!author) throw new HttpError(400, t().templateBadAuthor(GALLERY_AUTHOR_MAX));
+    const template = toSharedTemplate(preset, currentLang());
+    const before = settings.published.get(preset.id);
+    const now = Date.now();
+    if (before) {
+      const key = settings.published.key(preset.id);
+      if (!key) throw new HttpError(409, t().templateKeyLost);
+      const state = await gallery.update(before.galleryUrl, before.galleryId, key, template, author);
+      settings.published.save({ ...before, author, updatedAt: now });
+      return c.json({
+        galleryId: before.galleryId,
+        author,
+        url: galleryPageUrl(before.galleryUrl, before.galleryId),
+        state,
+      } satisfies TemplatePublication);
+    }
+    const sent = await gallery.send(template, author);
+    settings.published.save(
+      { presetId: preset.id, galleryUrl: gallery.url, galleryId: sent.id, author, sentAt: now, updatedAt: now },
+      sent.key,
+    );
+    return c.json({
+      galleryId: sent.id,
+      author,
+      url: galleryPageUrl(gallery.url, sent.id),
+      state: sent.state,
+    } satisfies TemplatePublication);
   });
+
+  // Takes a template of the user's out of the gallery. `removed: false`: its key was lost or refused,
+  // so it was only forgotten here.
+  app.delete('/api/presets/:id/publish', async (c) => c.json({ ok: true, removed: await unpublish(userPreset(c.req.param('id')).id) }));
 
   // --- Sidebar groups -------------------------------------------------------------
 

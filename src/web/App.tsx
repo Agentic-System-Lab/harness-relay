@@ -840,6 +840,8 @@ function RelayApp() {
               setError={setChatError}
               providers={providers}
               catalog={catalog}
+              importTemplate={route.template}
+              onImportClosed={() => route.template && navigate({ page: 'new' })}
               onCreated={(conv) => {
                 setChatDraft(emptyChatDraft);
                 showCreated('new', conv.id);

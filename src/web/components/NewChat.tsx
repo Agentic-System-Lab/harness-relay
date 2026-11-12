@@ -65,6 +65,10 @@ interface Props {
   project?: ConversationGroup;
   /** That project's tasks, in its order: the new one may depend on them. */
   tasks?: readonly { id: string; title: string }[];
+  /** A gallery template to load: the page was opened from a link on the gallery's website. */
+  importTemplate?: string;
+  /** The dialog that loads a template closed (the page's address then drops the template's id). */
+  onImportClosed?: () => void;
 }
 
 export function NewChat({
@@ -80,9 +84,15 @@ export function NewChat({
   onCreated,
   project,
   tasks = [],
+  importTemplate,
+  onImportClosed,
 }: Props) {
   const { t, lang } = useI18n();
   const { maxTeamAgents } = useLimits();
+  const [optionsOpen, setOptionsOpen] = useState(Boolean(importTemplate));
+  useEffect(() => {
+    if (importTemplate) setOptionsOpen(true);
+  }, [importTemplate]);
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
   const [defaults, setDefaults] = useState<Team | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -251,7 +261,7 @@ export function NewChat({
         />
       )}
       {/* The defaults answer a first question as it is: the rest waits here, folded. */}
-      <details className="chat-options more-settings">
+      <details className="chat-options more-settings" open={optionsOpen} onToggle={(e) => setOptionsOpen(e.currentTarget.open)}>
         <summary>
           <strong>{t.newChat.options}</strong>
           <span className="muted small" title={cwdsOf(team.settings).join('\n')}>
@@ -280,7 +290,7 @@ export function NewChat({
           automaticLabel={t.newChat.startImmediately}
         />
         <BudgetFields value={budgetDraft} onChange={(budget) => update({ budget })} disabled={busy} error={parsedBudget.error} />
-        <TemplateLibrary providers={providers} catalog={catalog} />
+        <TemplateLibrary providers={providers} catalog={catalog} importTemplate={importTemplate} onImportClosed={onImportClosed} />
         <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next, teamFor: teamKey })}

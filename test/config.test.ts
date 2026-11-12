@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CONFIG, CONFIG_PROBLEMS, ENV_LIMITS, limitsOf, readConfig, readEnvLimits } from '../src/server/config';
+import { CONFIG, CONFIG_PROBLEMS, DEFAULT_TEMPLATE_GALLERY, ENV_LIMITS, limitsOf, readConfig, readEnvLimits } from '../src/server/config';
 import { DEFAULT_LIMITS } from '../src/shared/types';
 
 describe('server configuration from the environment', () => {
@@ -39,6 +39,7 @@ describe('server configuration from the environment', () => {
       backgroundJobs: true,
       generativeUi: true,
       headlessWindows: false,
+      templateGalleryUrl: DEFAULT_TEMPLATE_GALLERY,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
     const blank = readConfig({
@@ -481,6 +482,24 @@ describe('server configuration from the environment', () => {
     expect(wrong.config.voiceProvided).toBe(false);
     expect(wrong.problems).toHaveLength(1);
     expect(wrong.problems[0]).toContain('RELAY_VOICE_PROVIDED');
+  });
+
+  it('takes another template gallery: over https, or http on this computer only', () => {
+    const own = readConfig({ RELAY_TEMPLATE_GALLERY_URL: 'https://templates.example.org/gallery' });
+    expect(own.problems).toEqual([]);
+    expect(own.config.templateGalleryUrl).toBe('https://templates.example.org/gallery/');
+    expect(readConfig({ RELAY_TEMPLATE_GALLERY_URL: 'http://127.0.0.1:4181/' }).config.templateGalleryUrl).toBe('http://127.0.0.1:4181/');
+    expect(readConfig({ RELAY_TEMPLATE_GALLERY_URL: 'http://localhost:4181' }).config.templateGalleryUrl).toBe('http://localhost:4181/');
+
+    for (const [value, why] of [
+      ['http://templates.lan/', /must be an https URL/],
+      ['https://templates.example.org/?x=1', /without \? or #/],
+      ['not a url', /is not a URL/],
+    ] as const) {
+      const { config, problems } = readConfig({ RELAY_TEMPLATE_GALLERY_URL: value });
+      expect(problems).toEqual([expect.stringMatching(why)]);
+      expect(config.templateGalleryUrl).toBe(DEFAULT_TEMPLATE_GALLERY);
+    }
   });
 
   it("reads this server's environment once, which the tests leave unset", () => {

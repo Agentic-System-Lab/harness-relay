@@ -138,6 +138,11 @@ import type {
   TemplateRevision,
   TeamPreset,
   TeamRevision,
+  TemplateGallery,
+  TemplateImportInput,
+  TemplatePreview,
+  TemplatePublication,
+  SharedTemplate,
   ToolLibraryUpdate,
   ToolLibraryView,
   MemoryNoteCreate,
@@ -986,6 +991,19 @@ export const api = {
   /** Have the lead agent draft the template editor's template; nothing is saved. */
   draftTemplate: (b: TemplateDraftRequest, signal?: AbortSignal) => request<TemplateRevision>('POST', '/api/presets/draft', b, signal),
   deletePreset: (id: string) => request<{ ok: true }>('DELETE', `/api/presets/${id}`),
+  /** A template of the user's as its file holds it, to download. */
+  exportPreset: (id: string) => request<SharedTemplate>('GET', `/api/presets/${id}/export`),
+  /** Where a template of the user's stands in the template gallery (null: not sent from here). */
+  presetPublication: (id: string) => request<TemplatePublication | null>('GET', `/api/presets/${id}/publication`),
+  /** Sends a template of the user's to the template gallery (the first time, or an update), under `author`. */
+  publishPreset: (id: string, author: string) => request<TemplatePublication>('POST', `/api/presets/${id}/publish`, { author }),
+  /** Takes it out of the gallery; `removed: false` when it could only be forgotten here. */
+  unpublishPreset: (id: string) => request<{ ok: true; removed: boolean }>('DELETE', `/api/presets/${id}/publish`),
+
+  // shared templates and the template gallery
+  templateGallery: () => request<TemplateGallery>('GET', '/api/templates/gallery'),
+  previewTemplate: (input: TemplateImportInput) => request<TemplatePreview>('POST', '/api/templates/preview', input),
+  importTemplate: (input: TemplateImportInput) => request<TeamPreset>('POST', '/api/templates/import', input),
 
   // settings & providers
   // Tool library

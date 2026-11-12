@@ -1,15 +1,16 @@
 // The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/new/<group id> (a new chat in a
-// project, from its board), #/schedule (new schedule), #/c/<id>,
+// project, from its board), #/template/<id> (new chat, loading a template from the template gallery: its
+// website links here), #/schedule (new schedule), #/c/<id>,
 // #/task/<group id> (a project's page; #/task/<group id>/<section> opens it at a section), #/settings, #/settings/<section>, and #/settings/apps/<item> or
 // #/settings/tools/<item> for one row of Apps and tools.
 
-import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';
+import { GALLERY_ID_RE, OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';
 import { prefersReducedMotion, scrollInContainer } from './scroll';
 
-/** `section`: the card of the settings page to scroll to; `item`: the row of Apps and tools in it, opened. */
+/** `template`: a gallery template to load (its id there). `section`: the card of the settings page to scroll to; `item`: the row of Apps and tools in it, opened. */
 export type Route =
   | { page: 'home' }
-  | { page: 'new'; group?: string }
+  | { page: 'new'; group?: string; template?: string }
   | { page: 'schedule' }
   | { page: 'newProject' }
   | { page: 'chat'; id: string; messageId?: string }
@@ -160,6 +161,10 @@ export function routeFromHash(hash: string): Route {
       return { page: 'new' };
     }
   }
+  if (h.startsWith('template/')) {
+    const id = h.slice('template/'.length);
+    return GALLERY_ID_RE.test(id) ? { page: 'new', template: id } : { page: 'new' };
+  }
   if (h === 'schedule') return { page: 'schedule' };
   if (h === 'new-project') return { page: 'newProject' };
   if (h === 'settings') return { page: 'settings' };
@@ -183,7 +188,7 @@ export function hashFor(r: Route): string {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';
   }
-  if (r.page === 'new') return r.group ? `#/new/${encodeURIComponent(r.group)}` : '#/new';
+  if (r.page === 'new') return r.template ? `#/template/${r.template}` : r.group ? `#/new/${encodeURIComponent(r.group)}` : '#/new';
   if (r.page === 'schedule') return '#/schedule';
   if (r.page === 'newProject') return '#/new-project';
   return '#/';
