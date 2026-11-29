@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { cardUrl } from '../scripts/social-cards';
 import { DOC_PAGES, markupText, PAGE_FILES, SITE, SITE_PAGES, VIEWER_FILE, type SitePage } from './site-pages';
 
 // The docs (site/docs/ and site/zh-TW/docs/; site/DESIGN-GUIDELINES.md, "The docs"): a page per task for people who
@@ -129,7 +130,7 @@ describe('the docs', () => {
       ).toEqual([`en ${en.url}`, `zh-TW ${zh.url}`, `x-default ${en.url}`]);
       expect(page.meta('property', 'og:url'), page.file).toBe(page.url);
       expect(text(page.meta('property', 'og:title')), page.file).toBe(page.title);
-      expect(page.meta('property', 'og:image'), page.file).toBe(`${SITE}assets/media/og-${page.lang}.png`);
+      expect(page.meta('property', 'og:image'), page.file).toBe(cardUrl(page.lang));
       // The title names the docs; the description starts with them and fits in a search result.
       const name = page.lang === 'en' ? 'Harness Relay docs' : 'Harness Relay 文件';
       if (page.path === 'docs/') expect(page.title.startsWith(`${name}${page.lang === 'en' ? ': ' : '：'}`), page.title).toBe(true);

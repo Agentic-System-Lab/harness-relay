@@ -57,7 +57,7 @@ test.describe('the home page', () => {
     // Three examples while the box is empty: one puts its whole question in the box.
     const examples = page.getByRole('group', { name: 'Example questions' }).getByRole('button');
     // Each one the team can finish without the user's files or accounts.
-    await expect(examples).toHaveText(['Plan a Tokyo trip', 'Make a focus timer', 'Explain compound interest']);
+    await expect(examples).toHaveText(['Plan a Tokyo trip', 'Decline an invitation', 'Explain compound interest']);
     await examples.first().click();
     await expect(question).toHaveValue('Plan a three-day trip to Tokyo and put it on one page');
     await expect(question).toBeFocused();

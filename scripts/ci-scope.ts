@@ -123,6 +123,8 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'playwright.live.config.ts',
     'vitest.config.ts',
     'scripts/demo/**',
+    // The website's social cards.
+    'scripts/social-cards.ts',
     'scripts/dev.ts',
     'scripts/dev/**',
     'scripts/login.ts',

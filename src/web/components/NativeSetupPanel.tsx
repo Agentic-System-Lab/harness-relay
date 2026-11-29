@@ -215,7 +215,7 @@ export function NativeSetupPanel({
                 {count !== undefined && (
                   <>
                     {' '}
-                    <span className="native-tab-name">({count})</span>
+                    <span className="native-tab-count">({count})</span>
                   </>
                 )}
                 {(tabOff || n > 0) && <span className="native-tab-off">{tabOff ? t.native.tabOff : t.native.tabPicked(n)}</span>}

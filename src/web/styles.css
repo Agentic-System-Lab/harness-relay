@@ -8587,8 +8587,8 @@ summary + .checks-editor-body {
   padding: 4px 4px 14px;
   overflow-wrap: anywhere;
 }
-.app-row-body > div,
-.app-row-body > details {
+/* Nothing in it wider than the row: a form (Slack's posting settings) wraps inside it on a phone. */
+.app-row-body > * {
   max-width: 100%;
 }
 .common-apps p {
@@ -9894,7 +9894,8 @@ a.settings-member-row:hover {
   grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr));
 }
 
-.native-tab-name {
+.native-tab-name,
+.native-tab-count {
   white-space: nowrap;
 }
 
@@ -10051,7 +10052,7 @@ a.settings-member-row:hover {
 }
 
 /* Segmented tabs whose labels do not fit a phone: the buttons shrink and their labels wrap, instead of running
-   past the edge (the native tabs between a name and its count only: .native-tab-name). */
+   past the edge (the native tabs between a name and its count only: .native-tab-name, .native-tab-count). */
 .native-tabs button,
 .mcp-form .segmented button {
   min-width: 0;
@@ -11916,13 +11917,15 @@ a.share-action {
 }
 
 .computer-list li {
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
 }
 
-/* The folder's name, path and state take the room the Delete button leaves, on more lines when they need them. */
+/* The folder's name, path and state take the room the Delete button leaves, on more lines when they need them;
+   at least 12rem of it (about twelve Chinese characters), else the button goes under them (design language, 4). */
 .computer-list li > div {
-  flex: 1;
+  flex: 1 1 12rem;
   display: grid;
   gap: 2px;
   min-width: 0;

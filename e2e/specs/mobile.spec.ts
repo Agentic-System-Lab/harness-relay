@@ -1059,6 +1059,38 @@ test.describe('on a phone', () => {
           expect(all.length, what).toBeGreaterThan(0);
           for (const c of all) expect(await lines(c), `${what} at ${width}px: ${await c.textContent()}`).toBe(1);
         };
+        // The words beside a button keep 12rem (192px) at least, or the button goes under them.
+        const roomBeside = async (row: Locator, words: string, what: string, width: number) => {
+          for (const r of await row.all()) {
+            const { text, button } = await r.evaluate((el, words) => {
+              const box = (e: Element) => e.getBoundingClientRect();
+              return { text: box(el.querySelector(words)!), button: box(el.querySelector('button')!) };
+            }, words);
+            expect(
+              text.width >= 191 || button.top >= text.bottom - 1,
+              `${what} at ${width}px: ${Math.round(text.width)}px of words beside it`,
+            ).toBe(true);
+          }
+        };
+        // Nothing scrolls sideways: the page, nor any box in it (Settings' scroller is not the document), but for
+        // the rows made to (Settings' categories).
+        const sideways = (where: string) =>
+          expect
+            .poll(
+              () =>
+                page.evaluate(() =>
+                  [document.documentElement, ...document.querySelectorAll<HTMLElement>('*')]
+                    .filter(
+                      (el) =>
+                        !el.matches('.settings-categories > ul, .cli-picker, textarea, pre') &&
+                        el.scrollWidth > el.clientWidth + 1 &&
+                        (el === document.documentElement || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)),
+                    )
+                    .map((el) => `${el.className || el.tagName} +${el.scrollWidth - el.clientWidth}`),
+                ),
+              { message: `${where} scrolls sideways` },
+            )
+            .toEqual([]);
         for (const width of [320, 390]) {
           await page.setViewportSize({ width, height: 844 });
           // Settings → Apps: the computers' Delete, beside the folder's name and path.
@@ -1067,10 +1099,13 @@ test.describe('on a phone', () => {
           await expect(computers).toHaveCount(2);
           await oneLine(computers.getByRole('button', { name: t.apps.computerRow.removeLabel(folder) }), 'Delete', width);
           await oneLine(computers.getByRole('button'), 'Delete', width);
-          // The sign-in settings' Disconnect account, beside the account's address.
+          await roomBeside(computers, ':scope > div', 'A folder', width);
+          // The sign-in settings' Disconnect account, beside the account's address, which does not break a few letters a line.
           const signIns = page.locator('#oauth-client-settings');
           if (!(await signIns.evaluate((d) => (d as HTMLDetailsElement).open))) await signIns.locator('summary').tap();
           await oneLine(signIns.getByRole('button', { name: t.connectors.oauth.disconnectAccount }), 'Disconnect account', width);
+          await roomBeside(signIns.locator('.oauth-client-accounts .lib-row'), '.lib-row-main', 'An account', width);
+          await sideways(`Computers and sign-ins at ${width}px`);
           // The browser's path: its Save stays inside the row, under the field where both do not fit beside each other.
           await page.goto(`${relay.base}/#/settings/apps/browser`);
           const browserPath = page.locator('details.browser-path');
@@ -1080,19 +1115,24 @@ test.describe('on a phone', () => {
           const browserRow = (await page.locator('.app-row').filter({ has: browserPath }).boundingBox())!;
           const saveBox = (await save.boundingBox())!;
           expect(saveBox.x + saveBox.width, `Save at ${width}px`).toBeLessThanOrEqual(browserRow.x + browserRow.width + 1);
+          await sideways(`The browser's path at ${width}px`);
+          // Slack's posting settings: its form stays inside its row.
+          await page.goto(`${relay.base}/#/settings/apps/slack`);
+          const posting = page.locator('.app-row details.app-secondary').filter({ hasText: t.apps.posting });
+          if (!(await posting.evaluate((d) => (d as HTMLDetailsElement).open))) await posting.locator('summary').tap();
+          await expect(posting.locator('form')).toBeVisible();
+          await sideways(`Slack's posting settings at ${width}px`);
           // Notifications → Home screen: each platform's name.
           await page.goto(`${relay.base}/#/settings/notifications`);
           await oneLine(page.locator('.guide-platforms button'), 'Platform', width);
+          await sideways(`Notifications at ${width}px`);
           // A CLI's card: each tab's name of what it loads by itself.
           await page.goto(`${relay.base}/#/settings/claude`);
           const native = page.locator('#settings-claude details.native-setup').first();
           if (!(await native.evaluate((d) => (d as HTMLDetailsElement).open))) await native.locator('summary').first().tap();
           await oneLine(native.locator('.native-tab-name'), 'Tab', width);
+          await sideways(`A CLI's card at ${width}px`);
         }
-        // Nothing reaches past the phone's edge.
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(
-          1,
-        );
       });
 
       test(`a member that failed keeps "Couldn't finish." and Retry on one line in the status row; a long name gives way (${lang})`, async ({

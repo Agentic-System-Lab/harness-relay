@@ -231,6 +231,14 @@
 .oauth-client-accounts {
   margin-top: 8px;
 }
+/* An account's address and services keep at least 12rem beside Disconnect account, else it goes under them,
+   rather than the address breaking a few letters a line (design language, 4). */
+.oauth-client-accounts .lib-row {
+  flex-wrap: wrap;
+}
+.oauth-client-accounts .lib-row-main {
+  flex: 1 1 12rem;
+}
 .oauth-setup-hint > .form-actions {
   margin: 0;
 }

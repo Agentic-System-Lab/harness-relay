@@ -11,12 +11,17 @@
  * card says what its page says. Chinese takes the system's fonts, as the page does: draw it where PingFang TC
  * or Noto Sans TC / Noto Sans CJK TC is installed.
  *
+ * Social media and chat apps keep a picture by its address, so the pages name each card with a version, a
+ * digest of the picture itself (`og-en.png?v=…`): a card drawn differently is a new address, which they fetch
+ * again. Drawn into the site's own folder, the script writes that address into every page of its language
+ * (`og:image` and the landing page's structured data); the tests check that each page names the card as it is.
+ *
  * Options: --lang en|zh-TW (repeatable; default both), --out <dir> (default site/assets/media),
  * --chrome <path> (a Chromium of your own; also DEMO_CHROME).
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { withPngText } from './demo/stills';
@@ -28,19 +33,50 @@ export const CARD_SIZE = { width: 1200, height: 630 };
 
 /** The landing page each card is made from. */
 export const cardPage = (lang: CardLang): string => join(ROOT, lang === 'en' ? 'site/index.html' : 'site/zh-TW/index.html');
-export const cardFile = (lang: CardLang, out = join(ROOT, 'site/assets/media')): string => join(out, `og-${lang}.png`);
+const MEDIA = join(ROOT, 'site/assets/media');
+export const cardFile = (lang: CardLang, out = MEDIA): string => join(out, `og-${lang}.png`);
 
-/** What a card says: the page's headline, its sentence, and the question in its ask box. */
+/** Where the site is published: the cards' addresses are absolute, as social media needs them. */
+export const SITE = 'https://agentic-system-lab.github.io/harness-relay/';
+
+/** The card's version: a digest of the picture, so that a card drawn differently has a new address. */
+export const cardVersion = (png: Buffer): string => createHash('sha256').update(png).digest('hex').slice(0, 10);
+
+/** The address every page of the card's language names it by (`og:image`, structured data). */
+export const cardUrl = (lang: CardLang, png: Buffer = readFileSync(cardFile(lang))): string =>
+  `${SITE}assets/media/og-${lang}.png?v=${cardVersion(png)}`;
+
+/** Writes `url` for the card of `lang` into every page of the site that names it. Returns the pages changed. */
+export function stampPages(lang: CardLang, url: string, folder = join(ROOT, 'site')): string[] {
+  // Every special character of the address escaped, then the card's file with any version it had.
+  const site = SITE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const named = new RegExp(`${site}assets/media/og-${lang}\\.png(?:\\?v=[0-9a-f]+)?`, 'g');
+  const changed: string[] = [];
+  for (const name of readdirSync(folder, { recursive: true, encoding: 'utf8' })) {
+    if (!name.endsWith('.html')) continue;
+    const file = join(folder, name);
+    const html = readFileSync(file, 'utf8');
+    const next = html.replace(named, () => url);
+    if (next === html) continue;
+    writeFileSync(file, next);
+    changed.push(relative(ROOT, file));
+  }
+  return changed;
+}
+
+/** What a card says: the page's headline, its sentence, the question in its ask box, and its result and decision cards' words. */
 export interface CardText {
   title: string;
   lead: string;
   question: string;
+  result: string;
+  decision: string;
 }
 
 /** A short digest of what a card says, kept in its PNG (whose text is Latin-1): a page that says something else no longer matches it. */
 export const cardDigest = (text: CardText): string =>
   createHash('sha256')
-    .update(JSON.stringify([text.title, text.lead, text.question]))
+    .update(JSON.stringify([text.title, text.lead, text.question, text.result, text.decision]))
     .digest('hex')
     .slice(0, 16);
 
@@ -65,7 +101,9 @@ html, body { margin: 0; width: ${CARD_SIZE.width}px; height: ${CARD_SIZE.height}
 .og-text h1 { font-size: 76px; line-height: 88px; text-align: left; text-wrap: balance; }
 :lang(zh) .og-text h1 { font-size: 80px; line-height: 96px; }
 .og-text h1 .phrase { display: inline-block; }
-.og-text .lead { font-size: 27px; line-height: 1.5; max-width: 480px; text-align: left; }
+.og-text .lead { font-size: 27px; line-height: 1.5; max-width: 520px; text-align: left; }
+/* Chinese breaks at its punctuation, not inside a word (做/好). */
+:lang(zh) .og-text .lead { word-break: keep-all; }
 /* The app's parts at the page's size, scaled to fit the card with room around them (510px wide). */
 .og-stage { display: grid; align-content: start; gap: 14px; width: 600px; padding-top: 6px; zoom: 0.85; }
 .og-stage .ask { margin: 0; width: 100%; max-width: none; }
@@ -110,12 +148,16 @@ const BUILD_CARD = `(() => {
   document.documentElement.setAttribute('data-theme', 'light');
   document.body.replaceChildren(...(sprite ? [sprite] : []), card);
   const words = (el) => el.textContent.replace(/\\s+/g, ' ').trim();
-  return { title: words(title), lead: words(lead), question };
+  return { title: words(title), lead: words(lead), question, result: words(result), decision: words(decision) };
 })()`;
 
-export async function drawCards(langs: readonly CardLang[], out: string, chrome?: string): Promise<Record<string, CardText>> {
+export async function drawCards(
+  langs: readonly CardLang[],
+  out: string,
+  chrome?: string,
+): Promise<Record<string, CardText & { url: string; pages: string[] }>> {
   const browser = await chromium.launch({ executablePath: chrome || undefined });
-  const said: Record<string, CardText> = {};
+  const said: Record<string, CardText & { url: string; pages: string[] }> = {};
   try {
     for (const lang of langs) {
       const context = await browser.newContext({
@@ -129,12 +171,16 @@ export async function drawCards(langs: readonly CardLang[], out: string, chrome?
       // The page as it is without its scripts (its inline ones only pick a theme and a language).
       await page.route(/\.js$/, (route) => route.abort());
       await page.goto(pathToFileURL(cardPage(lang)).href);
-      said[lang] = (await page.evaluate(BUILD_CARD)) as CardText;
+      const text = (await page.evaluate(BUILD_CARD)) as CardText;
       await page.addStyleTag({ content: CARD_CSS });
       await page.evaluate('document.fonts.ready');
-      const png = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, ...CARD_SIZE } });
+      const shot = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, ...CARD_SIZE } });
+      const png = withPngText(shot, 'impeccable:prompt', cardOrigin(lang, text));
       mkdirSync(out, { recursive: true });
-      writeFileSync(cardFile(lang, out), withPngText(png, 'impeccable:prompt', cardOrigin(lang, said[lang]!)));
+      writeFileSync(cardFile(lang, out), png);
+      // Into the site's own folder: the pages name the card by its new address.
+      const url = cardUrl(lang, png);
+      said[lang] = { ...text, url, pages: resolve(out) === MEDIA ? stampPages(lang, url) : [] };
       await context.close();
     }
   } finally {
@@ -145,7 +191,7 @@ export async function drawCards(langs: readonly CardLang[], out: string, chrome?
 
 function parseArgs(argv: string[]): { langs: CardLang[]; out: string; chrome?: string } {
   const langs: CardLang[] = [];
-  let out = join(ROOT, 'site/assets/media');
+  let out = MEDIA;
   let chrome = process.env.DEMO_CHROME;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -169,7 +215,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { langs, out, chrome } = parseArgs(process.argv.slice(2));
   drawCards(langs, out, chrome).then(
     (said) => {
-      for (const lang of langs) console.log(`${cardFile(lang, out)}: “${said[lang]!.title}”`);
+      for (const lang of langs) {
+        const card = said[lang]!;
+        console.log(
+          `${cardFile(lang, out)}: “${card.title}”, ${card.url}${card.pages.length ? ` (named so in ${card.pages.length} pages)` : ''}`,
+        );
+      }
     },
     (e: Error) => {
       console.error(e.message);

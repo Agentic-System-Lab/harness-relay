@@ -200,10 +200,11 @@ export const en: Messages = {
     scrollDown: 'Scroll down to see more',
     sendQuestion: 'Send question',
     examplesLabel: 'Example questions',
-    // Sent to the team for real: only questions it can finish without the user's files or accounts (design language, section 4).
+    // Sent to the team for real, which starts read-only: only questions it can answer in the chat, without the
+    // user's files or accounts (design language, section 4).
     examples: [
       { label: 'Plan a Tokyo trip', text: 'Plan a three-day trip to Tokyo and put it on one page' },
-      { label: 'Make a focus timer', text: 'Make a 25-minute focus timer web page that works as soon as I open it' },
+      { label: 'Decline an invitation', text: "Write a short, polite email declining next month's speaking invitation" },
       { label: 'Explain compound interest', text: 'Explain compound interest on one page, with a worked example' },
     ],
     options: 'More settings',
