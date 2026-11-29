@@ -6,7 +6,7 @@ import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
 
 export type Database = DatabaseSyncType;
 
-// node:sqlite is stable enough for us but still prints an ExperimentalWarning on load (Node 22).
+// node:sqlite is stable enough for us but may still print an ExperimentalWarning on load.
 // Load it with that one warning filtered instead of passing a global --no-warnings flag.
 const { DatabaseSync } = (() => {
   const emit = process.emitWarning;

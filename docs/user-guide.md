@@ -6,7 +6,7 @@ This guide walks through installing Harness Relay, signing in to the agents (or 
 
 ## 1. Install and start
 
-You need Node.js 22.13 or newer and at least one of the agent CLIs installed: `claude`, `codex`, `grok`, `cursor-agent` (Cursor), `agy` (Antigravity), `copilot` (GitHub Copilot), `muse` (Muse Code), or one of the five open-source agents (`opencode`, `goose`, `cline`, `openhands`, `pi`). [Installing the agent CLIs](#installing-the-agent-clis) below says where to get each one and which versions Harness Relay was checked with. Allow file changes and parallel mode also need [Git](https://git-scm.com/downloads), which Harness Relay uses for snapshots and worktrees.
+You need Node.js 24.11 or newer (Node 24 LTS) and at least one of the agent CLIs installed: `claude`, `codex`, `grok`, `cursor-agent` (Cursor), `agy` (Antigravity), `copilot` (GitHub Copilot), `muse` (Muse Code), or one of the five open-source agents (`opencode`, `goose`, `cline`, `openhands`, `pi`). [Installing the agent CLIs](#installing-the-agent-clis) below says where to get each one and which versions Harness Relay was checked with. Allow file changes and parallel mode also need [Git](https://git-scm.com/downloads), which Harness Relay uses for snapshots and worktrees.
 
 ```bash
 npm install

@@ -35,7 +35,7 @@ Adding a coding agent? Follow [Adding a coding agent](docs/adding-a-coding-agent
 
 ## Setting up
 
-You need Node.js **22.13 or later**. The agent CLIs (`claude`, `codex`, `grok`, `cursor-agent`, `agy`, `copilot`, `muse`, and the open-source `opencode`, `goose`, `cline`, `openhands`, `pi`) are only needed to try the app by hand; the tests never run them, and never start a real sandbox (`scripts/sandbox-check.ts` does that, by hand).
+You need Node.js **24.11 or later** (Node 24 LTS). The agent CLIs (`claude`, `codex`, `grok`, `cursor-agent`, `agy`, `copilot`, `muse`, and the open-source `opencode`, `goose`, `cline`, `openhands`, `pi`) are only needed to try the app by hand; the tests never run them, and never start a real sandbox (`scripts/sandbox-check.ts` does that, by hand).
 
 ```bash
 git clone https://github.com/Agentic-System-Lab/harness-relay.git
@@ -134,7 +134,7 @@ If you changed the desktop app, also run `npm run desktop:typecheck`, and try it
 
 Releases are made by maintainers with the Release workflow only (**Actions → Release**, from `main`, today's date as the version): never tag a version by hand. See [Releasing](docs/developer-guide.md#releasing) in the developer guide.
 
-[CI](.github/workflows/ci.yml) checks the formatting, and runs the typecheck, the tests and the build on Node 22 and 24 for every pull request and every push to `main`, and on Windows with Node 24. It also typechecks and builds the desktop app, runs its bundled server as the app does, and packages it for Linux to check it as a release is checked. [Another workflow](.github/workflows/e2e.yml) runs the end-to-end tests on Linux, macOS and Windows: for your pull request, and for every release candidate before it is published (a maintainer's own pull requests leave them to the release candidate). On a pull request, the tests on Windows, the packaged app and the end-to-end tests run only when it touches a file they depend on ([`scripts/ci-scope.ts`](scripts/ci-scope.ts)): the run's summary says which ran and why. A push to `main` runs the first two, not the end-to-end tests. If you make one of them read, import or ship a file its `IGNORES` list names, take the file off the list. Each workflow's last check (**CI passed**, **End-to-end passed**) stands for all its jobs.
+[CI](.github/workflows/ci.yml) checks the formatting, and runs the typecheck, the tests and the build on Node 24 for every pull request and every push to `main`, on Linux and on Windows. It also typechecks and builds the desktop app, runs its bundled server as the app does, and packages it for Linux to check it as a release is checked. [Another workflow](.github/workflows/e2e.yml) runs the end-to-end tests on Linux, macOS and Windows: for your pull request, and for every release candidate before it is published (a maintainer's own pull requests leave them to the release candidate). On a pull request, the tests on Windows, the packaged app and the end-to-end tests run only when it touches a file they depend on ([`scripts/ci-scope.ts`](scripts/ci-scope.ts)): the run's summary says which ran and why. A push to `main` runs the first two, not the end-to-end tests. If you make one of them read, import or ship a file its `IGNORES` list names, take the file off the list. Each workflow's last check (**CI passed**, **End-to-end passed**) stands for all its jobs.
 
 If your change affects what agents see or do, also try it in the app with at least one real CLI, and say which ones you used.
 

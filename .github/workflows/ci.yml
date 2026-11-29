@@ -56,8 +56,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest supported major (package.json engines: >=22.13) and the current LTS.
-        node: [22, 24]
+        # The one supported major (package.json engines: >=24.11, Node 24 LTS; the desktop app's Electron
+        # runs the server on Node 24 too). A matrix of one, so that the job keeps its name: a required check.
+        node: [24]
     steps:
       - uses: actions/checkout@v7
 
@@ -79,7 +80,6 @@ jobs:
         run: npm test
 
       - name: Exercise app previews with real Linux containers
-        if: matrix.node == 24
         run: npx tsx scripts/preview-runtime-check.ts
 
       - name: Build

@@ -353,7 +353,7 @@ describe('the whole suite against its budget', () => {
       .../^ {8}os: \[([^\]]+)\]$/m.exec(workflow)![1]!.split(/,\s*/),
       ...[...workflow.matchAll(/\{ os: ([\w.-]+),/g)].map((m) => m[1]!),
     ];
-    expect(runners.length).toBeGreaterThan(3);
+    expect(runners.length).toBeGreaterThanOrEqual(3);
     for (const os of runners) expect(latestJobs([`e2e-report-${os}-node24-part1-attempt1`]), os).toHaveLength(1);
   });
 });

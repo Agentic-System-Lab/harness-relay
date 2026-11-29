@@ -6,7 +6,7 @@
 
 ## 1. 安裝與啟動
 
-需要 Node.js 22.13 以上，以及至少一個 agent CLI：`claude`、`codex`、`grok`、`cursor-agent`（Cursor）、`agy`（Antigravity）、`copilot`（GitHub Copilot）、`muse`（Muse Code），或五個開源 agent 之一（`opencode`、`goose`、`cline`、`openhands`、`pi`）。各自去哪裡取得、Harness Relay 以哪些版本驗證過，見下方的[安裝 agent 的 CLI](#安裝-agent-的-cli)。編輯與平行模式還需要 [Git](https://git-scm.com/downloads)，Harness Relay 用它做快照與 worktree。
+需要 Node.js 24.11 以上（Node 24 LTS），以及至少一個 agent CLI：`claude`、`codex`、`grok`、`cursor-agent`（Cursor）、`agy`（Antigravity）、`copilot`（GitHub Copilot）、`muse`（Muse Code），或五個開源 agent 之一（`opencode`、`goose`、`cline`、`openhands`、`pi`）。各自去哪裡取得、Harness Relay 以哪些版本驗證過，見下方的[安裝 agent 的 CLI](#安裝-agent-的-cli)。編輯與平行模式還需要 [Git](https://git-scm.com/downloads)，Harness Relay 用它做快照與 worktree。
 
 ```bash
 npm install

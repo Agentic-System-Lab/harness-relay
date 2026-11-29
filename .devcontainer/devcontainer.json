@@ -1,7 +1,7 @@
 // Harness Relay in GitHub Codespaces (or any dev container): see docs/codespaces.md.
 {
   "name": "Harness Relay",
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24-bookworm",
   "features": {
     // For `gh codespace ssh`, and for signing the CLIs in from a terminal of your own.
     "ghcr.io/devcontainers/features/sshd:1": {},
