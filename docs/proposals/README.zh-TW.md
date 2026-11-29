@@ -17,6 +17,7 @@ Harness Relay 還沒有的功能的設計。這個資料夾裡的東西都還沒
 | [只有使用者能做的步驟](user-handoffs.zh-TW.md) | 已完成密鑰卡、固定指令（試跑、待送出匣、自動任務）、互動指令、交出瀏覽器（視窗、畫面串流）、檔案面板的編輯，以及步驟卡；要一直執行的程式和接收外部 webhook 還沒做 | 用卡片提供密鑰，值不進聊天也不給 agent；Relay 帶著密鑰執行固定指令（試跑、定時執行，或在待送出匣核准後執行）；以及由使用者接手的步驟：互動指令和瀏覽器。 |
 | [會議筆記](meetings.zh-TW.md) | 尚未開始；一份調查（2026-11-23） | 像 Grok Bot 的會議功能那樣替 Meet、Zoom 與 Teams 通話做筆記，但不用 bot：在這台電腦上擷取使用者的麥克風與會議的聲音，由語音輸入的 whisper.cpp 轉寫，進行中把逐字稿交給團隊，結束時給出摘要與待辦事項；接著是會後讀平台自己的逐字稿，以及透過待送出匣在 Teams 的會議聊天發文。 |
 | [跨數天的任務](multi-day-runs.zh-TW.md) | 尚未開始；一份盤點（2026-11-24） | 現在能不能讓 agent 穩定地跨數天執行任務（自動任務加上追蹤目標、重試、重啟恢復），以及還有什麼會讓這種任務停下、漏掉 run 或變差：額度用完和登入失效沒有處理、重試與恢復的缺口、卡住的 turn、全新 session 送出的完整歷史、只增不減的資源；以及建議的處理順序。 |
+| [可攜的 harness](portable-harness.zh-TW.md) | 尚未開始；一份調查（2026-11-29）。調查中發現的「Claude Code 不經詢問就執行專案自己的 hook、`apiKeyHelper` 與 `.mcp.json` 伺服器」已修正：低於完全存取時會先問 | Harness Relay 該不該整合 [agentic-stack](https://github.com/codejunkie99/agentic-stack)（放在專案裡的 `.agent/` 資料夾，裝著記憶、skill 與 hook）：不建議，它的記憶與 hook 和 Relay 的沙盒、快照衝突。改為借用它的做法：匯入 Agent Skills 資料夾與長期記憶；一份可以放進 git 帶著走的 Relay 設定包，裝著範本、工具庫、記憶與檢查；並寫成 `AGENTS.md` 與 `.agents/skills`，讓 Relay 之外的 CLI 也能用。 |
 
 ## 這個資料夾的用法
 
