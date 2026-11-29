@@ -16,6 +16,7 @@ import { keyArrived } from './auth';
 import { ChatView } from './components/ChatView';
 import { Deferred, lazyPart } from './components/Deferred';
 import { DraftAppStatus } from './draftAppStatus';
+import { startingPermission } from './autoTeam';
 import { Home } from './components/Home';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
@@ -269,8 +270,11 @@ function RelayApp() {
     return () => window.removeEventListener('hashchange', onHash);
   }, [appStatus]);
 
+  // Common apps' answers for the permission New chat and New automation usually start with (Approve for me's
+  // Edit, `startingPermission()`), ready before either opens, without asking the server for its settings first;
+  // where the default folders refuse edit mode, they start read-only and ask for its answers when they open.
   useEffect(() => {
-    const timer = setTimeout(() => appStatus.warm('read-only'), 0);
+    const timer = setTimeout(() => appStatus.warm(startingPermission()), 0);
     return () => {
       clearTimeout(timer);
       appStatus.clear();

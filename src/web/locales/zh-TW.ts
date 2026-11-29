@@ -214,11 +214,11 @@ export const zhTW = {
     scrollDown: '向下捲動以查看更多內容',
     sendQuestion: '送出問題',
     examplesLabel: '範例問題',
-    // Sent to the team for real, which starts read-only: only questions it can answer in the chat, without the
-    // user's files or accounts (design language, section 4).
+    // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
+    // without the user's files or accounts (design language, section 4).
     examples: [
       { label: '規劃東京行程', text: '幫我規劃三天兩夜的東京行程，整理成一頁' },
-      { label: '寫一封婉拒信', text: '幫我寫一封客氣的信，婉拒下個月的演講邀請' },
+      { label: '做一個番茄鐘', text: '幫我做一個 25 分鐘的番茄鐘網頁，打開就能用' },
       { label: '解釋複利', text: '用一頁跟我解釋什麼是複利，附上一個算例' },
     ],
     options: '更多設定',
@@ -795,8 +795,8 @@ export const zhTW = {
       whenTitle: '什麼時候做？',
       confirmTitle: '確認後才會開始',
       examplesLabel: '範例',
-      // Tasks that recur and that a team which starts read-only answers in the chat, without the user's files or
-      // accounts (design language, section 4).
+      // Tasks that recur and that the team can do each time without the user's files or accounts (design
+      // language, section 4).
       examples: [
         { label: '每日英文單字', text: '給我一個實用的英文單字，附上意思、發音和兩個例句' },
         { label: '規劃一週晚餐', text: '幫我規劃下週五天的晚餐菜單，附上採買清單' },

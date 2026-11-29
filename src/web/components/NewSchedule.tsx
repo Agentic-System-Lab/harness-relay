@@ -18,7 +18,7 @@ import { leadLabel } from '../util';
 import { folderName } from '../memory';
 import { routeFromHash } from '../route';
 import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
-import { autoTeam } from './NewChat';
+import { autoTeam } from '../autoTeam';
 import { readUploads } from './MessageFiles';
 import { ScheduleForm } from './ScheduleForm';
 import { TemplateLibrary } from './TemplateLibrary';
@@ -112,7 +112,12 @@ export function NewSchedule({
         setLead(settings.lead);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         setDefaults(
-          autoTeam(cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }), lastAutoConfirm(), settings.checksDefault),
+          autoTeam(
+            cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
+            lastAutoConfirm(),
+            settings.checksDefault,
+            settings.defaultEditRefused,
+          ),
         );
       })
       .catch((e) => {

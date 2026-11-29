@@ -1131,7 +1131,23 @@ test.describe('on a phone', () => {
           const native = page.locator('#settings-claude details.native-setup').first();
           if (!(await native.evaluate((d) => (d as HTMLDetailsElement).open))) await native.locator('summary').first().tap();
           await oneLine(native.locator('.native-tab-name'), 'Tab', width);
+          // Its subagents' and workflows' badge goes under the summary's words rather than past the card's edge.
+          const features = page.locator('#settings-claude details.cli-features').first();
+          const badge = await features.evaluate((d) => {
+            const b = d.querySelector('summary .badge')!.getBoundingClientRect();
+            const r = d.getBoundingClientRect();
+            return { right: b.right - r.right, left: r.left - b.left };
+          });
+          expect(Math.max(badge.right, badge.left), `The subagents' badge at ${width}px`).toBeLessThanOrEqual(1);
           await sideways(`A CLI's card at ${width}px`);
+          // Signed-in browsers: this one's name may be cut, "· this browser" never.
+          await page.goto(`${relay.base}/#/settings/browsers`);
+          const mine = page.locator('#settings-browsers .browser-row-title').filter({ hasText: t.browsers.current });
+          const marker = await mine.evaluate((title) => {
+            const m = title.querySelector('.muted')!.getBoundingClientRect();
+            return m.right - title.getBoundingClientRect().right;
+          });
+          expect(marker, `"${t.browsers.current}" at ${width}px`).toBeLessThanOrEqual(1);
         }
       });
 

@@ -9879,11 +9879,18 @@ a.settings-member-row:hover {
   transform: translateX(calc(13px * -3 / 24)) rotate(90deg);
 }
 
-/* What a CLI loads by itself, and its subagents and workflows (Settings, in each CLI's card) */
+/* What a CLI loads by itself, and its subagents and workflows (Settings, in each CLI's card). The badge goes
+   under the summary's words where both do not fit on one line, rather than past the card's edge (a badge is
+   kept on one line, and nothing broke the line between it and the last word); longer than the whole line, its
+   own words wrap. */
 .native-setup > summary .badge,
 .cli-features > summary .badge {
+  display: inline-block;
+  max-width: 100%;
   margin-left: 8px;
   vertical-align: 1px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Wrap the tabs into rows on narrower screens, in columns as wide as the longest name ("Built-in tools"): a
@@ -10408,6 +10415,23 @@ a.share-action {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A signed-in browser's name is cut with an ellipsis where it does not fit, "· this browser" never. */
+.browser-row-title {
+  display: flex;
+  min-width: 0;
+}
+
+.browser-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser-row-title > .muted {
+  flex-shrink: 0;
+  white-space: pre;
 }
 
 .share-row-title:hover {

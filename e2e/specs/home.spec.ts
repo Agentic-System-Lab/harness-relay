@@ -57,7 +57,7 @@ test.describe('the home page', () => {
     // Three examples while the box is empty: one puts its whole question in the box.
     const examples = page.getByRole('group', { name: 'Example questions' }).getByRole('button');
     // Each one the team can finish without the user's files or accounts.
-    await expect(examples).toHaveText(['Plan a Tokyo trip', 'Decline an invitation', 'Explain compound interest']);
+    await expect(examples).toHaveText(['Plan a Tokyo trip', 'Make a focus timer', 'Explain compound interest']);
     await examples.first().click();
     await expect(question).toHaveValue('Plan a three-day trip to Tokyo and put it on one page');
     await expect(question).toBeFocused();
@@ -331,6 +331,30 @@ test.describe('the home page', () => {
       }
     });
   }
+
+  test('New chat and New automation start with Approve for me, and read-only where the default folder may not be changed', async ({
+    page,
+    relay,
+  }) => {
+    // A project's folder (the test server's default), then the home folder, whose settings decide how the agents run.
+    for (const [folder, level] of [
+      [relay.workDir, 'Approve for me'],
+      [relay.home, 'Read-only'],
+    ] as const) {
+      await relay.api('/api/settings', { method: 'PUT', body: { defaultCwd: folder } });
+      // A window of its own each time: no draft kept from the last.
+      const tab = await page.context().newPage();
+      await tab.goto(`${relay.base}/#/new`);
+      await expect(tab.locator('.chat-options > summary')).toContainText(level);
+      // New automation: its last step's More settings say the same.
+      await tab.goto(`${relay.base}/#/schedule`);
+      await tab.locator('.task-input').fill('Give me one useful word');
+      await flowNext(tab).click();
+      await flowNext(tab).click();
+      await expect(tab.locator('.chat-options.more-settings > summary')).toContainText(level);
+      await tab.close();
+    }
+  });
 
   test('the logo plays its animation once on each visit, with transform and opacity alone, and not with reduced motion', async ({
     page,

@@ -32,7 +32,8 @@ test('signed-in startup checks common apps before either composer opens and shar
   });
   await page.goto(relay.base + '/#/');
   try {
-    const expected = ['read-only/github', 'read-only/local', 'read-only/slack', 'read-only/teams'];
+    // For the permission both start with: Approve for me's Edit, the default folder allowing changes.
+    const expected = ['edit/github', 'edit/local', 'edit/slack', 'edit/teams'];
     await expect.poll(() => requests.slice().sort()).toEqual(expected);
     await expect(page.locator('.draft-app-toggle')).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -75,6 +76,9 @@ test('New chat enables only verified apps and refreshes connections and team acc
     });
   });
   await page.goto(relay.base + '/#/new');
+  // New chat starts with Approve for me (Edit): Read-only first, so that the browser needs installing.
+  await page.locator('.chat-options > summary').click();
+  await page.getByRole('button', { name: 'Read-only', exact: true }).click();
   await page.locator('.task-input').fill('Prepare the agenda');
   await page.locator('.draft-app-toggle').click();
   const choices = page.getByRole('group', { name: 'Common apps', exact: true });
@@ -100,7 +104,6 @@ test('New chat enables only verified apps and refreshes connections and team acc
   await page.locator('.draft-app-toggle').click();
   await expect(choices.getByRole('checkbox', { name: 'Mail', exact: true })).toBeEnabled();
   await expect(drive).toBeChecked();
-  await page.locator('.chat-options > summary').click();
   await page.getByRole('button', { name: 'Allow file changes', exact: true }).click();
   await expect(browser).toBeEnabled();
   await browser.check();
@@ -133,10 +136,12 @@ for (const age of [1_000, 61_000]) {
     });
     try {
       await page.goto(relay.base + '/#/new');
+      // New chat starts with Approve for me (Edit): Read-only first, where Drive is ready.
+      await page.locator('.chat-options > summary').click();
+      await page.getByRole('button', { name: 'Read-only', exact: true }).click();
       await page.locator('.draft-app-toggle').click();
       const drive = page.getByRole('checkbox', { name: 'Google Drive' });
       await expect(drive).toBeEnabled();
-      await page.locator('.chat-options > summary').click();
       const edit = page.getByRole('button', { name: 'Allow file changes', exact: true });
       await edit.click();
       await expect(drive).toHaveAccessibleDescription('Enable for a member');
@@ -205,7 +210,8 @@ test('Slack profile verification requires an explicit choice and the selected co
     return route.fulfill({ json: states });
   });
   await page.route('**/api/apps/availability/slack/verify', async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ permission: 'read-only' });
+    // For the permission New chat starts with: Approve for me's Edit.
+    expect(route.request().postDataJSON()).toEqual({ permission: 'edit' });
     checks++;
     if (checks === 1) await waiting;
     states.slack = checks === 1 ? 'ready' : 'needs-connection';

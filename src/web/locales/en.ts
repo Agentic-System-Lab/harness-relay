@@ -200,11 +200,11 @@ export const en: Messages = {
     scrollDown: 'Scroll down to see more',
     sendQuestion: 'Send question',
     examplesLabel: 'Example questions',
-    // Sent to the team for real, which starts read-only: only questions it can answer in the chat, without the
-    // user's files or accounts (design language, section 4).
+    // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
+    // without the user's files or accounts (design language, section 4).
     examples: [
       { label: 'Plan a Tokyo trip', text: 'Plan a three-day trip to Tokyo and put it on one page' },
-      { label: 'Decline an invitation', text: "Write a short, polite email declining next month's speaking invitation" },
+      { label: 'Make a focus timer', text: 'Make a 25-minute focus timer web page that works as soon as I open it' },
       { label: 'Explain compound interest', text: 'Explain compound interest on one page, with a worked example' },
     ],
     options: 'More settings',
@@ -771,8 +771,8 @@ export const en: Messages = {
       whenTitle: 'When should it run?',
       confirmTitle: 'It starts only once you confirm',
       examplesLabel: 'Examples',
-      // Tasks that recur and that a team which starts read-only answers in the chat, without the user's files or
-      // accounts (design language, section 4).
+      // Tasks that recur and that the team can do each time without the user's files or accounts (design
+      // language, section 4).
       examples: [
         { label: 'Word of the day', text: 'Give me one useful word I may not know, with its meaning and two example sentences' },
         { label: "Plan the week's dinners", text: 'Plan five dinners for next week, with a shopping list' },

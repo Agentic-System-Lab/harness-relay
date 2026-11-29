@@ -48,15 +48,18 @@ export const cardUrl = (lang: CardLang, png: Buffer = readFileSync(cardFile(lang
 
 /** Writes `url` for the card of `lang` into every page of the site that names it. Returns the pages changed. */
 export function stampPages(lang: CardLang, url: string, folder = join(ROOT, 'site')): string[] {
-  // Every special character of the address escaped, then the card's file with any version it had.
-  const site = SITE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const named = new RegExp(`${site}assets/media/og-${lang}\\.png(?:\\?v=[0-9a-f]+)?`, 'g');
+  // The card's address as the pages write it, then any version it had: plain text, no address in a pattern.
+  const card = `${SITE}assets/media/og-${lang}.png`;
+  const stamp = (html: string) => {
+    const [first, ...rest] = html.split(card);
+    return first + rest.map((after) => url + after.replace(/^\?v=[0-9a-f]+/, '')).join('');
+  };
   const changed: string[] = [];
   for (const name of readdirSync(folder, { recursive: true, encoding: 'utf8' })) {
     if (!name.endsWith('.html')) continue;
     const file = join(folder, name);
     const html = readFileSync(file, 'utf8');
-    const next = html.replace(named, () => url);
+    const next = stamp(html);
     if (next === html) continue;
     writeFileSync(file, next);
     changed.push(relative(ROOT, file));
