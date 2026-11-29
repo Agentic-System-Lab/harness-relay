@@ -388,8 +388,10 @@ test.describe('a new chat', () => {
             fits: el.scrollWidth <= el.clientWidth + 1,
           }));
           expect(r.lines, `${width}px`).toBe(1);
-          // The three Chinese ones fit a phone's width; the English ones from a tablet's.
-          if ((lang === 'zh-TW' && width >= 390) || width >= 820) expect(r.fits, `${width}px`).toBe(true);
+          // All three fit from a tablet's width. On a phone they may not, by a few pixels or more, as the
+          // system's fonts have them (the Chinese ones fit 390px exactly on one Mac, not on CI's): the line
+          // scrolls sideways then, by design.
+          if (width >= 820) expect(r.fits, `${width}px`).toBe(true);
         }
       });
     });

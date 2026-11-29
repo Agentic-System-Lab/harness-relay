@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、708 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、710 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -92,7 +92,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 24 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 26 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -154,7 +154,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 還在載入的東西顯示旋轉的標誌，不顯示文字 | — | 通知被擋住時，通知匣顯示 app 的旋轉標誌，是螢幕閱讀器讀作 *Loading…* 的狀態，畫面上沒有 *Loading* 字樣；通知送到後改顯示它的空白說明。 |
 | 使用者確認的團隊立刻收合 | Claude Code | 等**確認團隊**（Confirm team）時卡片保持展開；確認後收合成一行（*Team confirmed: @Claude · View team*，接著 *Answering: @Claude*），按 **View team**（查看團隊）展開（*Team confirmed*），按 **Hide**（收合）再收起來。 |
 | 問題用量明細貼在它的問題下方（2 個情境：桌面、手機寬度） | Claude Code | 團隊回答後，**Question usage**（問題用量明細）離問題 8px、離團隊卡片 12px，在 1280px（訊息間距 26px）和 390px（間距 22px）都一樣。 |
-| 新對話的範例膠囊在任何寬度都排成一行（2 個情境：英文、中文） | — | 在 320、390、820 和 1280px，三個膠囊都在同一行；中文從 390px 起放得下，英文從 820px 起，放不下時在那一行裡橫向捲動。 |
+| 新對話的範例膠囊在任何寬度都排成一行（2 個情境：英文、中文） | — | 在 320、390、820 和 1280px，三個膠囊都在同一行；820px 起放得下，手機寬度時可能放不下（看系統的字型），這時在那一行裡橫向捲動。 |
 | 首席 agent 為下一題組隊時，輸入框上方不顯示由誰回答，「還在處理」那行和輸入框對齊 | Claude Code | 一位成員單獨回答後（*@Claude answers next*），用 `e2e:slowplan=30` 再問全隊：組隊期間輸入框說明訊息會和問題一起交給團隊，不顯示由誰回答；十秒後（頁面的時鐘往前撥），*Still working on it…* 從輸入框的左緣開始。 |
 | 所有 CLI 組成的團隊依序回答 | 兩個團隊 | 每位成員帶著自己 CLI 的標籤回答，依圓桌順序：Claude Code、Codex、Grok、Cursor；Antigravity、Copilot、Muse Code；以及 OpenCode、Goose、Cline、OpenHands、Pi（團隊裡有在這裡只能以完全存取執行的 CLI 時，對話以完全存取執行）。首席 agent 為新問題組的團隊最多五位成員，所以有登入的七個分成四人與三人的兩個團隊，各在自己的對話中回答。 |
 | 追問時再組一次團隊 | Claude Code、Codex | 第二個問題改問全隊（**Ask the whole team**，成員單獨回答過時 `askAndConfirm()` 會這樣做），有自己的團隊，只有那位成員回答。 |
@@ -344,7 +344,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 編輯模式下 agent 修改檔案，聊天中顯示改了什麼 | Claude Code | 檔案在工作目錄裡，工作目錄也變成 git repository；變更卡片列出它，並能打開這一回合的 diff：檔案一個區塊，預設收合（顯示狀態、路徑與 `+1`，看不到它的行；只有一個檔案時沒有「Expand all」），點一下展開顯示新增的那一行，再點一下收合。在**檔案**裡，麵包屑只寫資料夾名稱（工作目錄自己的名稱，再來是 `notes`），不顯示完整路徑；`notes` 寫著 Claude 剛剛修改了裡面的檔案，`README.md` 寫著尚未修改，`plan.md` 寫著剛剛由 Claude 修改，前面一顆 Claude 顏色的點；**⋯ → 複製路徑**（Copy path）複製資料夾的完整路徑，按 Escape 先關掉選單（焦點回到 ⋯），再關掉「檔案」。 |
-| 回覆做出的文件有成果卡，程式碼沒有 | Claude Code | `e2e:write=notes/summary.md`：在修改清單上方，一張名為 *summary.md* 的卡片，寫著 *MD · 33 B* 與開頭一行（*Written by Claude (Claude Code).*），有**下載**（Download，「檔案」對 `notes/summary.md` 的下載）和**開啟**（Open），按了在「檔案」面板打開它。之後只寫了 `src/fix.ts` 的回合，修改清單列出它，但沒有卡片。 |
+| 回覆做出的文件有成果卡，程式碼沒有 | Claude Code | `e2e:write=notes/summary.md`：在修改清單上方，一張名為 *summary.md* 的卡片，寫著 *MD · 33 B* 與開頭一行（*Written by Claude (Claude Code).*；比卡片長得多的一行留在卡片內、以 … 截斷，1280 與 390px 都一樣），有**下載**（Download，「檔案」對 `notes/summary.md` 的下載）和**開啟**（Open），按了在「檔案」面板打開它。之後只寫了 `src/fix.ts` 的回合，修改清單列出它，但沒有卡片。 |
 | PDF 在「檔案」裡逐頁顯示，回覆做出的 PDF 在成果卡上顯示開頭幾行 | Claude Code | `e2e:pdf=notes/report.pdf`（假 CLI 寫的兩頁 PDF，`e2e/fake-cli/lib/pdf.cjs`）：成果卡預覽第一頁的三行，由 pdf.js 讀出，寫著 *PDF ·*；按**開啟**（Open）顯示 *2 pages*，兩頁都是 canvas，第一頁畫上了文字，沒有**編輯**（Edit）。不是 PDF 的 `broken.pdf` 說明無法在這裡看，附**下載**（Download）。 |
 | 唯讀對話中不會寫入任何檔案 | 各一 | Claude Code、Muse Code 與 Pi 執行時沒有檔案工具，Cursor 的寫入被它自己的規則拒絕，Copilot 的被它的沙箱拒絕（唯讀對話中每個工作目錄在那裡都是唯讀），都沒有卡片；其他的會詢問，然後被拒絕（Antigravity 接著結束它的回合）；沒有寫入檔案，也沒有變更卡片。CLI 只能以完全存取執行的地方跳過。（使用者允許的寫入仍然寫不進資料夾：見 [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱)。） |
 | 自動拒絕的唯讀對話中，Grok 說明原因 | Grok | 工具的錯誤寫著唯讀模式下不允許。 |
@@ -909,6 +909,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 用觸控時，輸入框的文字在按鈕的垂直中線上（2 個情境，英文與中文） | Claude Code | 按鈕是手指大小的 44px，那一行字和同一列每個按鈕的中線相差不超過 1px：空白時（placeholder 在**讓團隊繼續**旁）、輸入後，以及團隊工作時（在**停止**與**送出**旁，用點的：觸控時 Enter 是換行）。 |
+| 「檔案」裡檔案的動作排成一行，⋯ 的「複製路徑」在畫面內打開（2 個情境，英文與中文） | — | 在 412 與 360px 打開 Markdown 檔：編輯、預覽／原始內容、下載、重新整理與 ⋯ 在同一行（編輯與下載只顯示圖示，螢幕閱讀器仍讀得到名稱），預覽與原始內容完整顯示；⋯ 的選單（有**複製路徑**）在畫面內打開。 |
 | 從電腦首頁連接手機 | — | 側欄和收合後的首頁入口可直達「連接手機」內的配對操作。登出仍在「已登入的瀏覽器」中。手機能切換 Android／iPhone 圖解並開啟通知設定，關閉網頁、登出後電腦端狀態會更新。 |
 | 安裝 Tailscale 後配對 | — | 下載碼與登入碼分開；用帶有 8443 port 的模擬分享位址產生連結，獨立瀏覽器用真實代碼登入一次。 |
 | 遺失送出回應、核准與下載 | Claude Code | 任務送達後切斷回應，重新送出只執行一次。手機斷線時另一個用戶端核准，模擬通知開啟後取得最新結果並下載報告。 |

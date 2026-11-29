@@ -3721,11 +3721,14 @@ a.branch-source:hover {
    kind and size, three lines of it or a picture, Open and Download. */
 .result-cards {
   display: grid;
+  /* One column that never grows past the reply: a long line inside is cut (an ellipsis), not spilled. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
 .result-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 14px 16px;
   border: 1px solid var(--border);
@@ -3761,6 +3764,7 @@ a.branch-source:hover {
 }
 
 .result-card-preview {
+  min-width: 0;
   padding-left: 12px;
   border-left: 2px solid var(--border);
   font-size: 14px;
@@ -9260,6 +9264,49 @@ summary + .checks-editor-body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* A phone: the file's actions on one line (design language 4: one row), so that ⋯ stays at its end and its
+   menu opens on the screen. Edit, Download, Open and Open in new tab show their icons alone, their names
+   kept for screen readers and in their titles; Rendered / Source takes the room left, cut if it must. */
+@media (max-width: 560px) {
+  .preview-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .preview-actions .action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .preview-actions > .small-button {
+    flex: none;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+  }
+
+  .preview-actions .segmented {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .preview-actions .segmented button {
+    /* As wide as its word, shrunk (and cut) only where a phone has less room than that. */
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 /* The CLIs a library item is given to by default */

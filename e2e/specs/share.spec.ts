@@ -39,6 +39,15 @@ async function shareChat(page: Page) {
 }
 
 /** What the fake gh keeps of a gist it made (`e2e/fake-cli/fake-gh.cjs`): its gist.json, and its files' folder. */
+/**
+ * The gists the fake gh has made, each counted once its gist.json is written (it makes the folder first:
+ * read at once, a slow disk's gist had no gist.json yet, as on Windows' runners).
+ */
+function madeGists(relay: RelayServer): string[] {
+  const root = join(fakeGithub(relay), 'gists');
+  return existsSync(root) ? readdirSync(root).filter((id) => existsSync(join(root, id, 'gist.json'))) : [];
+}
+
 function fakeGist(relay: RelayServer, id: string) {
   const dir = join(relay.root, 'fake-github', 'gists', id);
   const meta = JSON.parse(readFileSync(join(dir, 'gist.json'), 'utf8')) as { description: string; public: boolean; files: string[] };
@@ -216,7 +225,7 @@ test.describe('sharing as a secret gist', () => {
 
     const dialog = await shareChat(page);
     await dialog.getByRole('button', { name: /^Create (share )?link$/ }).click();
-    const gists = () => (existsSync(join(fakeGithub(relay), 'gists')) ? readdirSync(join(fakeGithub(relay), 'gists')) : []);
+    const gists = () => madeGists(relay);
     await expect.poll(gists).toHaveLength(1);
     const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gists()[0]!));
     const fold = shared.frame.locator('details.plan-share-fold');
@@ -258,7 +267,7 @@ test.describe('sharing as a secret gist', () => {
 
     const dialog = await shareChat(page);
     await dialog.getByRole('button', { name: /^Create (share )?link$/ }).click();
-    const gists = () => (existsSync(join(fakeGithub(relay), 'gists')) ? readdirSync(join(fakeGithub(relay), 'gists')) : []);
+    const gists = () => madeGists(relay);
     await expect.poll(gists).toHaveLength(1);
     const gistId = gists()[0]!;
     const html = readFileSync(join(fakeGist(relay, gistId).dir, 'index.html'), 'utf8');

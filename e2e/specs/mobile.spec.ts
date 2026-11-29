@@ -715,6 +715,61 @@ test.describe('on a phone', () => {
     expect(await sideways()).toBeLessThanOrEqual(1);
   });
 
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`a file's actions in Files stay on one line, and ⋯'s Copy path opens on the screen (${lang})`, async ({ page, relay }) => {
+        writeFileSync(join(relay.workDir, 'critic-final.md'), '# E1b review\n\nPassed.\n');
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+        const files = lang === 'en' ? 'Files' : '檔案';
+        await page
+          .locator('.chat-head')
+          .getByRole('button', { name: lang === 'en' ? 'More' : '更多' })
+          .tap();
+        await page.locator('.chat-head').getByRole('button', { name: files }).tap();
+        const panel = page.getByRole('dialog', { name: files });
+        await panel.getByTitle('critic-final.md', { exact: true }).tap();
+        const actions = panel.locator('.preview-actions');
+        // Edit, Rendered / Source, Download, refresh and ⋯: the most a file has.
+        await expect(actions.locator('.segmented')).toBeVisible();
+        for (const width of [412, 360]) {
+          await page.setViewportSize({ width, height: 844 });
+          const r = await actions.evaluate((row) => {
+            const kids = [...row.children].filter((c) => (c as HTMLElement).offsetParent);
+            // Their middles (they differ in height, centred on one line), to within 2px.
+            const tops = new Set(
+              kids.map((c) => {
+                const b = c.getBoundingClientRect();
+                return Math.round((b.top + b.height / 2) / 4);
+              }),
+            );
+            return {
+              lines: tops.size,
+              right: row.getBoundingClientRect().right,
+              fits:
+                Math.round(Math.max(...kids.map((c) => c.getBoundingClientRect().right))) <= Math.round(row.getBoundingClientRect().right),
+            };
+          });
+          expect(r.lines, `${width}px`).toBe(1);
+          expect(r.fits, `${width}px`).toBe(true);
+          // Rendered / Source whole, not cut.
+          for (const b of await actions.locator('.segmented button').all())
+            expect(await b.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}px`).toBe(true);
+          // Named for a screen reader though shown as icons.
+          await expect(actions.getByRole('button', { name: lang === 'en' ? 'Edit' : '編輯', exact: true })).toBeVisible();
+          await expect(actions.getByRole('link', { name: lang === 'en' ? 'Download' : '下載', exact: true })).toBeVisible();
+          // ⋯ at the line's end: its menu opens inside the screen.
+          await actions.locator('.more-menu-button').tap();
+          const copy = actions.getByRole('button', { name: lang === 'en' ? 'Copy path' : '複製路徑' });
+          await expect(copy).toBeVisible();
+          const box = (await actions.locator('.more-menu-list').boundingBox())!;
+          expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
+          await actions.locator('.more-menu-button').tap();
+        }
+      });
+    });
+
   test('a row is added to a CSV file from Files by touch, and nothing scrolls sideways', async ({ page, relay }) => {
     writeFileSync(
       join(relay.workDir, 'queue.csv'),

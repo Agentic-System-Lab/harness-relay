@@ -156,6 +156,19 @@ test.describe('files and changes', () => {
     const card = reply.getByRole('region', { name: 'summary.md' });
     await expect(card.locator('.result-card-preview')).toHaveText('Written by Claude (Claude Code).');
     await expect(card.locator('.result-card-head')).toContainText('MD · 33 B');
+    // A line longer than the card stays inside it, cut with an ellipsis, on a desktop and on a phone.
+    const line = card.locator('.result-card-preview p').first();
+    await line.evaluate((p) => (p.textContent = 'A very long first line of a document '.repeat(12)));
+    const inside = () =>
+      line.evaluate((p) => {
+        const [text, box] = [p.getBoundingClientRect(), p.closest('.result-card')!.getBoundingClientRect()];
+        return { inside: text.right <= box.right && text.left >= box.left, cut: p.scrollWidth > p.clientWidth };
+      });
+    expect(await inside()).toEqual({ inside: true, cut: true });
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await inside()).toEqual({ inside: true, cut: true });
+    await page.setViewportSize(size);
     const download = card.getByRole('link', { name: 'Download' });
     await expect(download).toHaveAttribute('download', 'summary.md');
     await expect(download).toHaveAttribute('href', /\/files\/download\?root=cwd&path=notes%2Fsummary\.md$/);
