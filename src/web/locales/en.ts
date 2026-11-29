@@ -1904,6 +1904,13 @@ export const en: Messages = {
     binary: 'binary',
   },
 
+  results: {
+    open: 'Open',
+    download: 'Download',
+    more: (n) => `${n} more ${n === 1 ? 'file' : 'files'}, in Files`,
+    missing: 'This file is no longer in the folder.',
+  },
+
   composer: {
     memberRoute: (name: string) => `Answered by @${name}`,
     askTeam: 'Ask the whole team',

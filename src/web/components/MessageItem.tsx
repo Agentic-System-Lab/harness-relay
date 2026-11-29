@@ -81,6 +81,7 @@ import { RoleText } from './RoleText';
 import { markQuotes, replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
 import { browserTimeZone, describeRepeat, shownEvent } from '../schedule';
 import { proposalGaps, proposalUpdate, withoutScheduleBlocks } from '../../shared/scheduleProposal';
+import { ResultCards, type FilePlace } from './ResultCard';
 
 /**
  * A tool call's detail on one line. A path too long for it loses its start, not its file name: it is
@@ -855,6 +856,8 @@ interface Props {
   onPreview?: (messageId: string, agentName: string, path: string) => void;
   onDiff: (msg: ChatMessage, scope: 'turn' | 'agent') => void;
   onApply: (agentId: string) => Promise<void>;
+  /** Opens the Files panel on a file a reply made (its result card's Open). */
+  onOpenFile?: (place: FilePlace) => void;
   /** Replace a user message and run the team again from it; resolves true once sent. */
   onResend: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
@@ -1637,6 +1640,7 @@ export const MessageItem = memo(function MessageItem({
   running,
   onDiff,
   onApply,
+  onOpenFile,
   onResend,
   onConfirmPlan,
   onDeclinePlan,
@@ -1754,6 +1758,7 @@ export const MessageItem = memo(function MessageItem({
       running={running}
       onDiff={onDiff}
       onApply={onApply}
+      onOpenFile={onOpenFile}
       onApproval={onApproval}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
@@ -1797,6 +1802,7 @@ function AgentMessage({
   onEditProposal,
   hasSchedule,
   commandsKey,
+  onOpenFile,
 }: Pick<
   Props,
   | 'msg'
@@ -1808,6 +1814,7 @@ function AgentMessage({
   | 'running'
   | 'onDiff'
   | 'onApply'
+  | 'onOpenFile'
   | 'onApproval'
   | 'onRetry'
   | 'waitingAnswer'
@@ -1970,6 +1977,8 @@ function AgentMessage({
             <LogoSpinner size={16} />
           </div>
         )}
+        {/* What the reply made: a card for each document its turn added or changed (not while it streams). */}
+        {msg.status === 'done' && onOpenFile && <ResultCards convId={convId} changes={msg.changes} onOpen={onOpenFile} />}
         {msg.changes?.some((c) => c.files.length > 0) && (
           <ChangesCard
             changes={msg.changes}

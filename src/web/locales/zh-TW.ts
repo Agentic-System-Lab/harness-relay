@@ -1925,6 +1925,13 @@ export const zhTW = {
     binary: '二進位檔',
   },
 
+  results: {
+    open: '開啟',
+    download: '下載',
+    more: (n: number) => `還有 ${n} 個檔案，在「檔案」裡查看`,
+    missing: '這個檔案已經不在資料夾裡了。',
+  },
+
   composer: {
     memberRoute: (name: string) => `由 @${name} 回答`,
     askTeam: '改問全隊',

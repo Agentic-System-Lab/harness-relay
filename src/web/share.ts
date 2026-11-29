@@ -39,6 +39,8 @@ export const SHARE_DROP = [
   '.memory-card',
   '.event-block',
   '.changes-card',
+  // A result card keeps its file and preview: Open and Download are the app's own.
+  '.result-card-actions',
   '.ask-card',
   // A steps card keeps its steps and how the user left them: not what it asks of the user in the chat.
   '.steps-wait',
@@ -59,8 +61,6 @@ export const SHARE_DROP = [
   '.more-button',
   '.plan-ask-save',
   '.plan-review',
-  // A folded team design's "·" before its View team (the button goes as every button does).
-  '.plan-fold-sep',
   // A team checks card's Ask a member to fix it (its buttons go as every button does).
   '.checks-fix',
   // A stopped or failed review card's word on the next review: the chat's state, not the page's.

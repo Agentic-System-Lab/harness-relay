@@ -345,9 +345,11 @@ test('GitHub sign-out confirms the shared CLI account and permits signing back i
   expect(await relay.api('/api/apps/github')).toMatchObject({ login: 'relay-test' });
   const accept = page.waitForEvent('dialog').then((dialog) => dialog.accept());
   await Promise.all([accept, signOut.click()]);
-  await expect(row.getByRole('status')).toHaveText('Signed out of relay-test on this computer.');
+  // The message (the row reloads the account meanwhile, its spinner a status too, until Sign in shows).
+  await expect(row.getByRole('status').filter({ hasText: 'Signed out' })).toHaveText('Signed out of relay-test on this computer.');
   const signIn = row.getByRole('button', { name: 'Sign in to GitHub' });
   await expect(signIn).toBeVisible();
+  await expect(row.locator('.loading-spinner')).toHaveCount(0);
   expect(await relay.api('/api/apps/github')).toEqual({ status: 'signed-out' });
   await page.reload();
   await summary.click();
