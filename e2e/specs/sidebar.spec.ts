@@ -183,7 +183,7 @@ test.describe('the sidebar', () => {
   test('a conversation started in the UI is named by its first question: New chat asks for no title', async ({ page }) => {
     await openNewChat(page);
     await openMoreSettings(page);
-    await expect(page.locator('.title-input')).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: /title/i })).toHaveCount(0);
     await startChat(page, 'Plan the spring offsite');
     await confirmTeam(page);
     await finishedReply(page, 'Claude');

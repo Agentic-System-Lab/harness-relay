@@ -130,9 +130,9 @@ export function scheduleSummary(
 }
 
 /** Whether a kept automation draft has anything the user would miss: typed, attached or gone past the first step. */
-export function automationStarted(d: { form: ScheduleDraft; title: string; step?: number }): boolean {
+export function automationStarted(d: { form: ScheduleDraft; step?: number }): boolean {
   const f = d.form;
-  return Boolean(f.text.trim() || f.files.length || f.goal.trim() || d.title.trim() || flowStep(d.step) > 0);
+  return Boolean(f.text.trim() || f.files.length || f.goal.trim() || flowStep(d.step) > 0);
 }
 
 // Teams and templates -------------------------------------------------------

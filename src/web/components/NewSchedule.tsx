@@ -28,7 +28,7 @@ import type { DraftAppStatus } from '../draftAppStatus';
 import { useDraftApps } from '../useDraftApps';
 import { settingsHref } from '../route';
 import { CreationPage } from './CreationPage';
-import { CreationOptions, CreationTeamOptions } from './CreationOptions';
+import { CreationChecks, CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { FlowBack, FlowDraftNotice } from './Flow';
 import { teamProblems, type Team } from './TeamEditor';
 import { Loading } from './Loading';
@@ -36,7 +36,6 @@ import { Loading } from './Loading';
 export interface NewAutomationDraft {
   apps?: DraftApp[];
   form: ScheduleDraft;
-  title: string;
   withHook: boolean;
   team?: Team;
   /** The step of the flow it is at. */
@@ -58,7 +57,7 @@ interface Props {
   onCreated: (c: Conversation) => void;
 }
 
-const freshDraft = (): NewAutomationDraft => ({ form: newAutomationForm(draftFrom(undefined, Date.now())), title: '', withHook: false });
+const freshDraft = (): NewAutomationDraft => ({ form: newAutomationForm(draftFrom(undefined, Date.now())), withHook: false });
 
 /**
  * A new schedule (New automation in the sidebar), in three steps: what the team is sent, when, and the
@@ -84,7 +83,7 @@ export function NewSchedule({
   const [defaults, setDefaults] = useState<Team | null>(null);
   const [initial] = useState<NewAutomationDraft>(freshDraft);
   const current = savedDraft ?? initial;
-  const { form: draft, title, withHook } = current;
+  const { form: draft, withHook } = current;
   const step = flowStep(current.step);
   /** The draft now: what the lead agent writes (or its Undo) lands on it, not on the draft as it was when it was asked. */
   const latest = useRef(current);
@@ -174,10 +173,7 @@ export function NewSchedule({
           </button>
         }
       >
-        <FlowDraftNotice
-          what={draft.text.trim().split('\n')[0] || title.trim() || undefined}
-          stoppedAt={t.flow.stoppedAt(step + 1, titles[step]!)}
-        />
+        <FlowDraftNotice what={draft.text.trim().split('\n')[0] || undefined} stoppedAt={t.flow.stoppedAt(step + 1, titles[step]!)} />
       </CreationPage>
     );
   }
@@ -209,8 +205,8 @@ export function NewSchedule({
       const { newHook, ...conv } = await orCreateCwd(
         async (createCwd) => {
           await appChoices.verify();
+          // No title: the message's first line names it.
           return api.createSchedule({
-            title: title.trim() || undefined,
             settings: team.settings,
             createCwd,
             schedule: { ...toUpdate(task), ...(attachments.length ? { attachments } : {}) },
@@ -264,22 +260,29 @@ export function NewSchedule({
           t.permissions[permissionLevel(team.settings)].label,
           ...cwdsOf(team.settings).map(folderName),
           team.settings.autoConfirm ? t.newSchedule.useTeam : t.newChat.waitForMe,
+          team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
         ].join(' · ')}
       >
         <CreationOptions
-          bare
           team={team}
           onTeam={(next) => update({ team: next })}
           providers={providers}
           catalog={catalog}
-          title={title}
-          onTitle={(next) => update({ title: next })}
-          titlePlaceholder={t.newSchedule.titlePlaceholder}
+          schedule={schedule}
+          onDrafting={setChecksDrafting}
+          checksApart
+        />
+        {/* How the team starts and its review, then its templates, then the team checks. */}
+        <CreationTeamOptions team={team} onTeam={(next) => update({ team: next })} automaticLabel={t.newSchedule.useTeam} />
+        <TemplateLibrary providers={providers} catalog={catalog} />
+        <CreationChecks
+          team={team}
+          onTeam={(next) => update({ team: next })}
+          providers={providers}
+          catalog={catalog}
           schedule={schedule}
           onDrafting={setChecksDrafting}
         />
-        <TemplateLibrary providers={providers} catalog={catalog} />
-        <CreationTeamOptions team={team} onTeam={(next) => update({ team: next })} automaticLabel={t.newSchedule.useTeam} />
       </ScheduleForm>
     </CreationPage>
   );

@@ -356,6 +356,43 @@ test.describe('the home page', () => {
     }
   });
 
+  test('More settings: how the team starts and its lead review, then the templates, then the team checks, and no title; its line says whether the lead member reviews', async ({
+    page,
+    relay,
+  }) => {
+    // Lead review off by default: the line says so after how the team starts.
+    for (const route of ['#/new', '#/schedule'] as const) {
+      const tab = await page.context().newPage();
+      await tab.goto(`${relay.base}/${route}`);
+      if (route === '#/schedule') {
+        await tab.locator('.task-input').fill('Give me one useful word');
+        await flowNext(tab).click();
+        await flowNext(tab).click();
+      }
+      const more = tab.locator('details.chat-options').first();
+      const line = more.locator('> summary');
+      await expect(line).toContainText(
+        /(Start answering right away|Accept the team automatically|Wait for my confirmation) · No lead review$/,
+      );
+      await line.click();
+      // In this order, with no line between them.
+      const parts = ['team-confirmation', 'lead-review', 'template-library', 'checks-editor'];
+      const order = await more.evaluate(
+        (d, names) => [...d.querySelectorAll(names.map((n) => '.' + n).join(', '))].map((e) => names.find((n) => e.classList.contains(n))),
+        parts,
+      );
+      expect(order, route).toEqual(parts);
+      await expect(more.locator('.checks-editor > summary')).toContainText('Advanced settings');
+      expect(await more.locator('.creation-team-options').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('none');
+      // Neither page asks for a title: the first question, or the message's first line, names the chat.
+      await expect(more.getByRole('textbox', { name: /title/i })).toHaveCount(0);
+      // Ticked, the line says the lead member reviews.
+      await more.getByRole('checkbox', { name: "Have the lead member review the team's replies" }).check();
+      await expect(line).toContainText(/ · Lead member reviews$/);
+      await tab.close();
+    }
+  });
+
   test('the logo plays its animation once on each visit, with transform and opacity alone, and not with reduced motion', async ({
     page,
   }) => {

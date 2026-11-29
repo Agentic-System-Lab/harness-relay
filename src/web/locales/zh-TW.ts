@@ -222,7 +222,6 @@ export const zhTW = {
       { label: '解釋複利', text: '用一頁跟我解釋什麼是複利，附上一個算例' },
     ],
     options: '更多設定',
-    optionalTitle: '對話標題（選填）',
     afterDesign: '本次組隊後',
     startImmediately: '直接開始回答',
     waitForMe: '等我確認團隊',
@@ -319,6 +318,8 @@ export const zhTW = {
       on: '團隊每次回答完，首席成員會讀過新的回覆，標出你需要特別注意的地方，並建議接下來的步驟。',
       off: '團隊回答完就結束；首席成員不會審閱回覆。',
     },
+    /** In New chat's and New automation's More settings line: whether the lead member reviews the replies. */
+    leadReviewLine: { on: '首席成員審閱', off: '首席成員不審閱' },
     steer: '團隊工作時，把訊息直接送進進行中的回合',
     steerHint: {
       on: '團隊工作時你送出的訊息，會直接送進正在發言那位成員的回合；平行模式下則送進這一輪每位成員的回合（前提是他們都還在進行，也都能接收）。成員在這一回合裡就會看到並回應。做不到時，訊息照常排隊，在下一回合前送達；附有檔案的訊息一律排隊。',
@@ -743,7 +744,6 @@ export const zhTW = {
     returnToDraft: '返回自動任務草稿',
     openCreated: '開啟已建立的自動任務',
     useTeam: '自動採用團隊',
-    titlePlaceholder: '對話名稱（選填，預設用訊息的第一行）',
     create: '建立',
     creating: '建立中…',
     withHook: '同時建立 webhook',

@@ -71,6 +71,8 @@ interface Props {
   leadLabel?: string;
   /** The creation pages display confirmation and lead review beside the submit button. */
   teamOptionsInEditor?: boolean;
+  /** The team checks ("Advanced settings") here, after the permission; the creation pages show them apart, last. */
+  checksInEditor?: boolean;
   /** The conversation's schedule: its runs may have nobody watching. */
   schedule?: ConversationSchedule;
   /** The conversation being edited (Team settings): its team checks' commands can be tried there. */
@@ -164,6 +166,7 @@ export function TeamEditor({
   proposed = false,
   leadLabel,
   teamOptionsInEditor = true,
+  checksInEditor = true,
   schedule,
   convId,
   checksEditorVersion,
@@ -675,7 +678,7 @@ export function TeamEditor({
             )}
           </div>
         )}
-        {!template && checksEditor}
+        {!template && checksInEditor && checksEditor}
       </section>
     </div>
   );

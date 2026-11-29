@@ -1,62 +1,75 @@
-import { cwdsOf, permissionLevel, type ConversationSchedule, type ProviderModels, type ProviderStatus } from '../../shared/types';
+import type { ConversationSchedule, ProviderModels, ProviderStatus } from '../../shared/types';
 import { useT } from '../i18n';
 import { LeadReviewOption, TeamEditor, type Team } from './TeamEditor';
 
+/**
+ * The team's options under New chat's and New automation's "More settings" (the pages' own disclosure):
+ * its permission, working directories and so on. Each page names its chat by itself (New chat by its first
+ * question, then the lead member; New automation by its message's first line), so neither asks for a title.
+ */
 export function CreationOptions({
   team,
   onTeam,
   providers,
   catalog,
-  title,
-  onTitle,
-  titlePlaceholder,
   schedule,
   onDrafting,
-  bare,
+  checksApart,
 }: {
   team: Team;
   onTeam: (team: Team) => void;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
-  /** Its title field (New automation's); New chat has none: the first question names it, then the lead member. */
-  title?: string;
-  onTitle?: (title: string) => void;
-  titlePlaceholder?: string;
   schedule?: ConversationSchedule;
   /** Told while the lead agent writes the team checks: the page holds its submit button meanwhile. */
   onDrafting?: (busy: boolean) => void;
-  /** Inside a disclosure of the page's own (New chat's "More settings"): the fields alone. */
-  bare?: boolean;
+  /** The team checks left out, for the page to show them apart (`CreationChecks`), after its other options. */
+  checksApart?: boolean;
 }) {
-  const t = useT();
-  const fields = (
-    <>
-      <TeamEditor
-        value={team}
-        onChange={onTeam}
-        providers={providers}
-        catalog={catalog}
-        teamOptionsInEditor={false}
-        schedule={schedule}
-        onDrafting={onDrafting}
-      />
-      {onTitle && (
-        <label className="field">
-          <span>{t.newChat.optionalTitle}</span>
-          <input className="title-input" value={title ?? ''} placeholder={titlePlaceholder} onChange={(e) => onTitle(e.target.value)} />
-        </label>
-      )}
-    </>
-  );
-  if (bare) return fields;
   return (
-    <details className="chat-options">
-      <summary>
-        <strong>{t.newChat.options}</strong>
-        <span className="muted small">{[t.permissions[permissionLevel(team.settings)].label, ...cwdsOf(team.settings)].join(' · ')}</span>
-      </summary>
-      {fields}
-    </details>
+    <TeamEditor
+      value={team}
+      onChange={onTeam}
+      providers={providers}
+      catalog={catalog}
+      teamOptionsInEditor={false}
+      checksInEditor={!checksApart}
+      schedule={schedule}
+      onDrafting={onDrafting}
+    />
+  );
+}
+
+/**
+ * New chat's and New automation's team checks ("Advanced settings"), last under More settings: after the
+ * team's confirmation and lead review, and the team templates (`CreationOptions` with `checksApart`).
+ */
+export function CreationChecks({
+  team,
+  onTeam,
+  providers,
+  catalog,
+  schedule,
+  onDrafting,
+}: {
+  team: Team;
+  onTeam: (team: Team) => void;
+  providers: ProviderStatus[];
+  catalog: ProviderModels[];
+  schedule?: ConversationSchedule;
+  onDrafting?: (busy: boolean) => void;
+}) {
+  return (
+    <TeamEditor
+      only="checks"
+      value={team}
+      onChange={onTeam}
+      providers={providers}
+      catalog={catalog}
+      teamOptionsInEditor={false}
+      schedule={schedule}
+      onDrafting={onDrafting}
+    />
   );
 }
 

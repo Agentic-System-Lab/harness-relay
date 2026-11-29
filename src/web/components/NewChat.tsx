@@ -23,7 +23,7 @@ import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
 import { TemplateLibrary } from './TemplateLibrary';
 import { CreationPage } from './CreationPage';
-import { CreationOptions, CreationTeamOptions } from './CreationOptions';
+import { CreationChecks, CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
 import { Loading } from './Loading';
 
@@ -187,19 +187,28 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
               t.permissions[permissionLevel(team.settings)].label,
               ...cwdsOf(team.settings).map(folderName),
               team.settings.autoConfirm ? t.newChat.startImmediately : t.newChat.waitForMe,
+              team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
             ].join(' · ')}
           </span>
         </summary>
         <CreationOptions
-          bare
+          team={team}
+          onTeam={(next) => update({ team: next })}
+          providers={providers}
+          catalog={catalog}
+          onDrafting={setDrafting}
+          checksApart
+        />
+        {/* How the team starts and its review, then its templates, then the team checks. */}
+        <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />
+        <TemplateLibrary providers={providers} catalog={catalog} />
+        <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next })}
           providers={providers}
           catalog={catalog}
           onDrafting={setDrafting}
         />
-        <TemplateLibrary providers={providers} catalog={catalog} />
-        <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />
       </details>
     </CreationPage>
   );

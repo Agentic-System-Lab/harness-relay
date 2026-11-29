@@ -1140,7 +1140,7 @@ test.describe('on a phone', () => {
           });
           expect(Math.max(badge.right, badge.left), `The subagents' badge at ${width}px`).toBeLessThanOrEqual(1);
           await sideways(`A CLI's card at ${width}px`);
-          // Signed-in browsers: this one's name may be cut, "· this browser" never.
+          // Signed-in browsers: this one's name and "· this browser" go on more lines rather than being cut.
           await page.goto(`${relay.base}/#/settings/browsers`);
           const mine = page.locator('#settings-browsers .browser-row-title').filter({ hasText: t.browsers.current });
           const marker = await mine.evaluate((title) => {
@@ -1148,6 +1148,7 @@ test.describe('on a phone', () => {
             return m.right - title.getBoundingClientRect().right;
           });
           expect(marker, `"${t.browsers.current}" at ${width}px`).toBeLessThanOrEqual(1);
+          await roomBeside(page.locator('#settings-browsers .share-row'), '.share-row-text', 'A browser', width);
         }
       });
 

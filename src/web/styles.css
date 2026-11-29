@@ -2684,8 +2684,6 @@ details.sub .model-picker {
   display: grid;
   gap: 16px;
   min-width: 0;
-  border-top: 1px solid var(--border);
-  padding-top: 14px;
 }
 .creation-team-options .lead-review {
   margin: 0;
@@ -2747,13 +2745,6 @@ details.sub .model-picker {
   align-items: center;
   padding: 14px 0;
   border-top: 1px solid var(--border);
-}
-
-/* One line on every screen: the field gives way, the button keeps its size. */
-.title-input {
-  flex: 1;
-  min-width: 0;
-  text-overflow: ellipsis;
 }
 
 .start-bar .primary {
@@ -10380,8 +10371,10 @@ a.share-action {
   overflow: hidden;
 }
 
+/* Its words keep at least 12rem beside its buttons, else the buttons go under them (design language, 4). */
 .share-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
@@ -10404,7 +10397,7 @@ a.share-action {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  flex: 1;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 
@@ -10417,21 +10410,16 @@ a.share-action {
   white-space: nowrap;
 }
 
-/* A signed-in browser's name is cut with an ellipsis where it does not fit, "· this browser" never. */
-.browser-row-title {
-  display: flex;
-  min-width: 0;
-}
-
-.browser-row-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* A signed-in browser's name and "· this browser" go on more lines where they do not fit on one: neither is
+   cut (a share's title is, by its ellipsis), and "· this browser" stays in one piece. */
+.share-row-title.browser-row-title {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .browser-row-title > .muted {
-  flex-shrink: 0;
-  white-space: pre;
+  white-space: nowrap;
 }
 
 .share-row-title:hover {

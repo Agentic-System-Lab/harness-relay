@@ -208,7 +208,6 @@ export const en: Messages = {
       { label: 'Explain compound interest', text: 'Explain compound interest on one page, with a worked example' },
     ],
     options: 'More settings',
-    optionalTitle: 'Conversation title (optional)',
     afterDesign: 'Once the team is ready',
     startImmediately: 'Start answering right away',
     waitForMe: 'Wait for my confirmation',
@@ -307,6 +306,7 @@ export const en: Messages = {
       on: 'Each time the team has answered, the lead member reads the new replies, marks what needs your close attention and suggests the next steps.',
       off: "The team's answer is the end of it; the lead member does not review the replies.",
     },
+    leadReviewLine: { on: 'Lead member reviews', off: 'No lead review' },
     steer: 'Send messages into running turns while the team works',
     steerHint: {
       on: 'A message you send while members are working goes into the turn of the member speaking now; in parallel mode, into every turn of the round, when all of them are still running and can take it. The member sees it and answers it in that turn. When that cannot be done, it waits in the queue for the next turn as usual; a message with files always waits.',
@@ -713,7 +713,6 @@ export const en: Messages = {
     returnToDraft: 'Return to automation draft',
     openCreated: 'Open created automation',
     useTeam: 'Accept the team automatically',
-    titlePlaceholder: 'Chat name (optional; the first line of the message by default)',
     create: 'Create',
     creating: 'Creating…',
     withHook: 'Create a webhook too',

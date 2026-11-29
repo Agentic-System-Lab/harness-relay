@@ -480,7 +480,8 @@ test.describe('team checks', () => {
     await openNewChat(page);
     const options = page.locator('.chat-options > summary');
     await options.click();
-    const editor = lastTeamField(page);
+    // Last under More settings, after the team's confirmation and the templates.
+    const editor = page.locator('.chat-options details.checks-editor');
     await expect(editor.locator(':scope > summary')).toContainText('Advanced settings');
     await expect(editor.locator('.flow-summary')).toContainText('.env, *.pem');
     await submitFirstQuestion(page, 'Review the protected files');
