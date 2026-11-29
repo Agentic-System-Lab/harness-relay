@@ -261,8 +261,14 @@ describe('npm run dev: ports on this computer', () => {
     let taken = 0;
     for (let i = 0; i < 20 && !taken; i++) {
       const port = await listen('127.0.0.1');
-      const next = await Promise.all(LOCAL_BINDS.map((host) => tryListen(port + 1, host).catch(() => 'refused')));
-      if (!next.includes('refused') && !next.includes('taken')) taken = port;
+      // One address at a time, as the dev script looks (at the same time, they would find each other on Linux).
+      let usable = true;
+      for (const host of LOCAL_BINDS) {
+        const found = await tryListen(port + 1, host).catch(() => 'refused' as const);
+        if (found === 'refused' || found === 'taken') usable = false;
+        if (!usable) break;
+      }
+      if (usable) taken = port;
     }
     expect(taken, 'a port whose next one is free').toBeGreaterThan(0);
     const port = await pickPort({ label: 'Vite', name: 'RELAY_DEV_WEB_PORT', from: taken, hosts: LOCAL_BINDS, avoid: new Map() });
