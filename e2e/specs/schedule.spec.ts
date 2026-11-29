@@ -298,7 +298,7 @@ test.describe('schedules', () => {
     });
     await page.getByRole('button', { name: 'New automation' }).click();
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
-    await expect(task).toHaveAttribute('placeholder', "For example: turn this week's meeting notes into a one-page summary");
+    await expect(task).toHaveAttribute('placeholder', 'For example: give me one useful word and two example sentences every day');
     await expect(task).toBeEmpty();
     await expect(page.locator('.flow-counter')).toHaveText('1 / 3');
     const goal = page.getByPlaceholder(en.schedule.goalPlaceholder);

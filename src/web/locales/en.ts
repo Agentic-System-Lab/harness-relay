@@ -708,7 +708,7 @@ export const en: Messages = {
         ? `${lead} designs the team when you create the automation. It is accepted automatically and runs when triggered.`
         : `${lead} designs the team when you create the automation. Once you confirm the team, it runs when triggered.`,
     task: 'What should the team do?',
-    example: "For example: turn this week's meeting notes into a one-page summary",
+    example: 'For example: give me one useful word and two example sentences every day',
     goalHint: 'Each run reports progress. The automation turns off when a member reports that the goal is met.',
     returnToDraft: 'Return to automation draft',
     openCreated: 'Open created automation',
@@ -771,10 +771,12 @@ export const en: Messages = {
       whenTitle: 'When should it run?',
       confirmTitle: 'It starts only once you confirm',
       examplesLabel: 'Examples',
+      // Tasks that recur and that a team which starts read-only answers in the chat, without the user's files or
+      // accounts (design language, section 4).
       examples: [
-        { label: 'Sum up meeting notes', text: "Turn this week's meeting notes into a one-page summary and send it to the team" },
-        { label: 'Compare three quotes', text: 'Compare the new quotes and show on one page how they differ' },
-        { label: 'Friday reminder', text: 'List what has to be done by this Friday' },
+        { label: 'Word of the day', text: 'Give me one useful word I may not know, with its meaning and two example sentences' },
+        { label: "Plan the week's dinners", text: 'Plan five dinners for next week, with a shopping list' },
+        { label: 'Five-minute stretch', text: 'Give me a five-minute desk stretch routine, step by step' },
       ],
       choices: {
         daily: { label: 'Every day', hint: 'At the same time every day.' },

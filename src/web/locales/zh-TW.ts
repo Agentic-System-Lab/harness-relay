@@ -738,7 +738,7 @@ export const zhTW = {
         ? `建立時由 ${lead} 組隊並自動採用；任務會在你設定的條件觸發時執行。`
         : `建立時由 ${lead} 組隊。等你確認後，任務才會在觸發時執行。`,
     task: '要讓團隊做什麼？',
-    example: '例如：把這週的會議筆記整理成一頁摘要',
+    example: '例如：每天給我一個實用的英文單字和例句',
     goalHint: '每次執行都會回報進度。有成員回報達標時，自動任務就會關閉。',
     returnToDraft: '返回自動任務草稿',
     openCreated: '開啟已建立的自動任務',
@@ -795,10 +795,12 @@ export const zhTW = {
       whenTitle: '什麼時候做？',
       confirmTitle: '確認後才會開始',
       examplesLabel: '範例',
+      // Tasks that recur and that a team which starts read-only answers in the chat, without the user's files or
+      // accounts (design language, section 4).
       examples: [
-        { label: '整理會議筆記', text: '把這週的會議筆記整理成一頁摘要，寄給團隊' },
-        { label: '比較三家報價', text: '比較新到的報價，用一頁說出差在哪裡' },
-        { label: '週五前提醒', text: '列出這週五前要完成的事' },
+        { label: '每日英文單字', text: '給我一個實用的英文單字，附上意思、發音和兩個例句' },
+        { label: '規劃一週晚餐', text: '幫我規劃下週五天的晚餐菜單，附上採買清單' },
+        { label: '五分鐘伸展', text: '給我一組五分鐘的辦公室伸展動作，一步一步說明' },
       ],
       choices: {
         daily: { label: '每天', hint: '每天在同一個時間做。' },
