@@ -852,7 +852,7 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
   });
 
-  test('the lines over the message box sit close to it, in the middle between the last message and the box, by touch', async ({
+  test('the lines over the message box run down to it, their words in the middle from the top edge of a line to the box, by touch', async ({
     page,
     relay,
   }) => {
@@ -867,11 +867,24 @@ test.describe('on a phone', () => {
     await finishedReply(page, 'Claude');
     await expect(page.locator('.composer-context')).toContainText('@Claude answers next');
     const close = async (what: string) => {
-      const { above, below } = await linesOverBoxRoom(page);
-      expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(13);
-      // As the eye sees it, within 3px: the engines draw a script's glyphs up to 1.5px apart, Chinese and
-      // English sit differently in their line, and the list's end lands on a whole pixel when scrolled.
-      expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(3);
+      // From the last line's top edge to the box its words are in the middle, as the eye sees them: the line
+      // runs down to the box, none of the lines has a margin (a browser's inspector outlines the same box), and
+      // its words are in its middle. WebKit draws glyphs and underlines about 1.5px lower than Chromium.
+      const { gap, inLine } = await linesOverBoxRoom(page);
+      expect(gap, what).toBeLessThanOrEqual(0.5);
+      const margins = await page.evaluate(() =>
+        [...document.querySelectorAll('.composer-context, .still-working, .team-status')].map(
+          (l) => `${getComputedStyle(l).marginTop} ${getComputedStyle(l).marginBottom}`,
+        ),
+      );
+      expect(
+        margins.every((m) => m === '0px 0px'),
+        `${what}: ${margins.join(', ')}`,
+      ).toBe(true);
+      expect(Math.abs(inLine.above - inLine.below), `${what}: ${inLine.above} over, ${inLine.below} under its words`).toBeLessThanOrEqual(
+        test.info().project.name === 'webkit' ? 4 : 2,
+      );
+      expect(inLine.below, `${what}: close to the box`).toBeLessThanOrEqual(12);
     };
     await close('who answers next');
     // A finger's size (44px) to tap "Ask the whole team" though the line is 24px: where a tap lands on it.

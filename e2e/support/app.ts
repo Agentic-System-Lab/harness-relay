@@ -359,12 +359,12 @@ export async function composerRowOffset(page: Page): Promise<number> {
 }
 
 /**
- * The room around the lines over the message box (who works now, still working, who answers next, a decision
- * waiting), as the eye sees it: read from a screenshot's pixels, from what the messages show last (a reply's
- * icons or text, a card's edge) to the first line's words, and from the last line's words to the box's edge.
- * The page decodes its own screenshot (a canvas), so no image library is needed.
+ * Where the words of the last line over the message box (who works now, still working, who answers next, a
+ * decision waiting) sit between its top edge and the box, as the eye sees them: read from a screenshot's
+ * pixels, decoded by the page itself (a canvas), so no image library is needed. `gap` is the room between
+ * the line's bottom edge and the box; `inLine` the room over and under its words.
  */
-export async function linesOverBoxRoom(page: Page): Promise<{ above: number; below: number }> {
+export async function linesOverBoxRoom(page: Page): Promise<{ gap: number; inLine: { above: number; below: number } }> {
   // Messages enough to fill the list, scrolled to their end: else the room above is the screen's.
   await expect
     .poll(() =>
@@ -410,10 +410,12 @@ export async function linesOverBoxRoom(page: Page): Promise<{ above: number; bel
     },
     { data: shot.toString('base64'), top },
   );
-  const theirs = ink.rows.filter((y) => y < lines[0]!.top);
-  const words = ink.rows.filter((y) => y >= lines[0]!.top);
+  // Not the box's own edge and shadow, which reach a few pixels over its top.
+  const rows = ink.rows.filter((y) => y < box - 5);
+  const last = lines[lines.length - 1]!;
+  const words = rows.filter((y) => y >= last.top && y < last.bottom);
   return {
-    above: Math.min(...words) - (theirs.length ? Math.max(...theirs) + ink.pixel : top),
-    below: box - (Math.max(...words) + ink.pixel),
+    gap: box - last.bottom,
+    inLine: { above: Math.min(...words) - last.top, below: last.bottom - (Math.max(...words) + ink.pixel) },
   };
 }

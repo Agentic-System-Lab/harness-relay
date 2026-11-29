@@ -4400,10 +4400,11 @@ video.chat-media {
 
 /* Above the home indicator on phones (index.html sets viewport-fit=cover). */
 .composer-dock {
-  /* The one line over the message box (who answers next, the decision reminder, still working), whichever
-     shows: one height, its content centred (design language, section 3), so the box never moves between them;
-     close to the box (its words 10px above it), with a mouse or by touch. */
-  --context-line: 24px;
+  /* The lines over the message box (who answers next, the decision reminder, still working, who works now):
+     one height, whichever shows, so the box never moves between them, with a mouse or by touch. Each runs
+     from its top edge to what follows it (the box, or the next line), with no room between, its words in
+     its middle: from a line's top edge to the box, its words are centred (design language, section 3). */
+  --context-line: 32px;
   position: relative;
   padding: 0 20px max(10px, env(safe-area-inset-bottom));
 }
@@ -12468,11 +12469,6 @@ summary:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
-  /* Its words 1px over the middle: as the eye sees them (their glyphs sit low, an underline under some),
-     as far from the messages above as from the box below, in Chinese and English, Chromium and Safari. */
-  box-sizing: border-box;
-  padding-bottom: 2px;
   min-height: var(--context-line);
   font-size: 14px;
 }
@@ -12588,7 +12584,8 @@ summary:focus-visible,
     content: '';
     position: absolute;
     right: -4px;
-    bottom: -6px;
+    /* Down to the line's bottom edge (the box's top), and up from there. */
+    bottom: calc((100% - var(--context-line)) / 2);
     left: -4px;
     height: 44px;
   }
@@ -12803,14 +12800,17 @@ summary:focus-visible,
 .team-status {
   list-style: none;
   max-width: 840px;
-  /* Its room above is the messages' (6px, then the line's own): see `.chat:has(…) .messages-inner`. */
-  margin: 0 auto 8px;
+  /* A line over the box (see --context-line): its members in its middle, down to what follows it. */
+  margin: 0 auto;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  min-height: var(--context-line);
   gap: 4px 16px;
   font-size: 14px;
-  line-height: var(--context-line);
+  line-height: 22px;
 }
 
 .member-state {
@@ -12885,12 +12885,8 @@ summary:focus-visible,
   min-height: 32px;
 }
 
-/* The lines over the message box (who works now, still working, who answers next, a decision waiting): close
-   to the box and in the middle of the room between the messages and it, as the eye sees it (design language,
-   section 3). Each line has as much room above its words as below them, then 8px to what follows, the
-   messages ending 6px above the first: words sit about 2px low in their line (Chinese and Latin alike),
-   so that its words are as far from what the messages show last (a reply's text, a card's edge) as the
-   last line's are from the box, about 11px as the eye sees it. */
+/* The lines over the message box (who works now, still working, who answers next, a decision waiting) start
+   where the messages end: 6px under what they show last (a reply's text, a card's edge). */
 .chat:has(.composer-dock > :is(.team-status, .still-working, .preparing-line, .error-line), .composer-dock .composer-context)
   .messages-inner {
   padding-bottom: 6px;
@@ -12903,6 +12899,14 @@ summary:focus-visible,
   padding-bottom: 0;
 }
 
+/* Words sit about 1px low in their line (Chinese and English alike, an underline under some): lifted, they
+   are in its middle as the eye sees it, and as far from the messages above as from the box below. */
+.composer-context > *,
+.still-working > *,
+.team-status > * {
+  translate: 0 -1px;
+}
+
 /* After 10 seconds of work (9.3): one quiet line above the message box, which stays usable. */
 .still-working {
   /* Lined up with the message box and the line above it. As tall as the decision reminder's line, which
@@ -12910,7 +12914,7 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   min-height: var(--context-line);
-  margin: 0 auto 8px;
+  margin: 0 auto;
   max-width: 840px;
   width: 100%;
   padding: 0;
