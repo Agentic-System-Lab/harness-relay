@@ -223,6 +223,8 @@ test.describe('sharing as a secret gist', () => {
     const line = fold.locator('summary');
     // Folded, as the app showed it: the line, and View team.
     await expect(line).toContainText('Answered: @Claude');
+    // As the app shows it: a "·" before View team, which opens it here too.
+    await expect(line.locator('.plan-fold-sep')).toHaveText('·');
     await expect(line).toContainText('View team', { useInnerText: true });
     await expect(line).not.toContainText('Hide', { useInnerText: true });
     await expect(fold.locator('.plan-members')).toBeHidden();
