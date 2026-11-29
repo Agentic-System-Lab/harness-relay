@@ -35,7 +35,7 @@
 
 ## 建立開發環境
 
-需要 Node.js **24.11 以上**（Node 24 LTS）。agent CLI（`claude`、`codex`、`grok`、`cursor-agent`、`agy`、`copilot`、`muse`，以及開源的 `opencode`、`goose`、`cline`、`openhands`、`pi`）只有在手動試用 app 時才需要；測試從不執行它們，也從不啟動真正的沙箱（那是手動執行的 `scripts/sandbox-check.ts` 做的事）。
+需要 Node.js **24.11 以上**（Node 24 LTS；用 nvm 的話，`nvm install` 與 `nvm use` 會從 `.nvmrc` 取得版本）。agent CLI（`claude`、`codex`、`grok`、`cursor-agent`、`agy`、`copilot`、`muse`，以及開源的 `opencode`、`goose`、`cline`、`openhands`、`pi`）只有在手動試用 app 時才需要；測試從不執行它們，也從不啟動真正的沙箱（那是手動執行的 `scripts/sandbox-check.ts` 做的事）。
 
 ```bash
 git clone https://github.com/Agentic-System-Lab/harness-relay.git

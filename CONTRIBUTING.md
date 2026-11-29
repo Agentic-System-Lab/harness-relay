@@ -35,7 +35,7 @@ Adding a coding agent? Follow [Adding a coding agent](docs/adding-a-coding-agent
 
 ## Setting up
 
-You need Node.js **24.11 or later** (Node 24 LTS). The agent CLIs (`claude`, `codex`, `grok`, `cursor-agent`, `agy`, `copilot`, `muse`, and the open-source `opencode`, `goose`, `cline`, `openhands`, `pi`) are only needed to try the app by hand; the tests never run them, and never start a real sandbox (`scripts/sandbox-check.ts` does that, by hand).
+You need Node.js **24.11 or later** (Node 24 LTS; with nvm, `nvm install` and `nvm use` take it from `.nvmrc`). The agent CLIs (`claude`, `codex`, `grok`, `cursor-agent`, `agy`, `copilot`, `muse`, and the open-source `opencode`, `goose`, `cline`, `openhands`, `pi`) are only needed to try the app by hand; the tests never run them, and never start a real sandbox (`scripts/sandbox-check.ts` does that, by hand).
 
 ```bash
 git clone https://github.com/Agentic-System-Lab/harness-relay.git

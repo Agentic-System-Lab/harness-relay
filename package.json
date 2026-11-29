@@ -72,5 +72,11 @@
   },
   "overrides": {
     "zod": "^4.6.6"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "fsevents": true,
+    "koffi": true,
+    "node-pty": true
   }
 }

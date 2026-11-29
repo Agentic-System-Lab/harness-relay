@@ -370,6 +370,8 @@ The web app manifest and the icons a phone puts on its home screen (or a browser
 
 `npm run dev` restarts the server on every file change. A restart aborts any running agent turn (its message is marked aborted), so avoid editing server files while a long turn is running.
 
+With Node 24's npm (11), `npm install` names each dependency whose install script the `allowScripts` field of its `package.json` does not approve (it still runs the script for now; a later npm, or `strict-allow-scripts`, will not). The root's approves esbuild, fsevents, koffi and node-pty, `desktop/`'s esbuild and electron-winstaller, by name, so that an update keeps them. When a new dependency is named there, read what its script does, then run `npm install-scripts approve --no-allow-scripts-pin <name>` (in `desktop/` for the app's), or `npm install-scripts deny <name>` when it needs none, and commit the `package.json` it changed.
+
 ### Environment variables
 
 | Variable | Default | Purpose |

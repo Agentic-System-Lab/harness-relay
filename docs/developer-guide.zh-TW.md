@@ -367,6 +367,8 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 
 `npm run dev` 會在每次檔案變更時重啟伺服器。重啟會中止正在執行的 agent 回合（訊息會標為已中斷），所以長回合執行中請避免修改伺服器檔案。
 
+用 Node 24 的 npm（11）時，`npm install` 會列出 `package.json` 的 `allowScripts` 沒有核准其安裝 script 的每個依賴套件（目前仍會執行那個 script；之後的 npm，或開了 `strict-allow-scripts`，就不會）。根目錄的核准 esbuild、fsevents、koffi 與 node-pty，`desktop/` 的核准 esbuild 與 electron-winstaller，都以名稱核准，所以套件更新後仍然有效。有新的依賴套件被列出時，先看它的 script 做什麼，再執行 `npm install-scripts approve --no-allow-scripts-pin <名稱>`（app 的在 `desktop/` 裡執行），不需要的話執行 `npm install-scripts deny <名稱>`，並 commit 它改過的 `package.json`。
+
 ### 環境變數
 
 | 變數 | 預設值 | 用途 |
