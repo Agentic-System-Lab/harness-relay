@@ -121,7 +121,6 @@ test.describe('the home page', () => {
     expect(await relay.api('/api/conversations')).toEqual([]);
     await page.setViewportSize(viewport);
     await openMoreSettings(page);
-    await page.getByPlaceholder(/Conversation title/).fill('Release notes');
     const extra = relay.addProject('release');
     const folders = page.getByRole('combobox', { name: 'Folders' });
     const folderLabel = page.locator('.settings-grid label', { hasText: 'Folders' });
@@ -142,7 +141,6 @@ test.describe('the home page', () => {
     // The folders by name; their paths in its title.
     await expect(options).toContainText(basename(extra));
     await openMoreSettings(page);
-    await expect(page.getByPlaceholder(/Conversation title/)).toHaveValue('Release notes');
     await wait.check();
     await expect(page.locator('.page-head')).toContainText('wait for your confirmation');
     await submit.click();
@@ -153,7 +151,8 @@ test.describe('the home page', () => {
     await expect(page.locator('.msg-user')).toContainText('Please use Google Drive for this task.');
     await page.getByRole('button', { name: 'Expand sidebar' }).click();
     await page.getByRole('link', { name: 'Harness Relay', exact: true }).click();
-    await page.getByRole('link', { name: 'Confirm the team for “Release notes”' }).click();
+    // Named by its question: New chat asks for no title.
+    await page.getByRole('link', { name: 'Confirm the team for “Prepare a release summary”' }).click();
     await expect(page.locator('.plan-card.awaiting')).toBeVisible();
     await openNewChat(page);
     await expect(question).toHaveValue('');

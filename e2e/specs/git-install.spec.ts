@@ -24,24 +24,26 @@ test('offers Git only when an edit action needs it, and preserves the chat form 
   await openNewChat(page);
   await page.locator('.chat-options > summary').click();
   const dialog = page.getByRole('dialog', { name: 'Git is required' });
-  const title = page.getByPlaceholder(/Conversation title/);
+  // The draft kept through it all: the question, and the permission chosen under More settings.
+  const options = page.locator('.chat-options > summary');
   const question = page.getByLabel('What would you like the team to do?');
   await question.fill('Review this project');
   const start = page.getByRole('button', { name: 'Send question' });
   await expect(dialog).toHaveCount(0);
-  await title.fill('Keep this title');
   await page.getByRole('button', { name: 'Allow file changes', exact: true }).click();
+  await expect(options).toContainText('Allow file changes');
   await start.click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Not now' }).click();
-  await expect(title).toHaveValue('Keep this title');
+  await expect(options).toContainText('Allow file changes');
+  await expect(question).toHaveValue('Review this project');
   expect(installs).toBe(0);
 
   await start.click();
   await dialog.getByRole('button', { name: 'Install Git', exact: true }).click();
   await expect(dialog).toContainText('Git is ready.');
   await dialog.locator('footer').getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(title).toHaveValue('Keep this title');
+  await expect(options).toContainText('Allow file changes');
   await expect(question).toHaveValue('Review this project');
   expect(installs).toBe(1);
   expect(attempts).toBe(2);
