@@ -1808,6 +1808,20 @@ describe('settings', () => {
     expect(await refused.json()).toMatchObject({ code: 'relay-folder' });
   });
 
+  it('says when edit mode is refused in the default working directories, where New chat and New automation start read-only', async () => {
+    const put = (body: unknown) => app.request('/api/settings', json('PUT', body));
+    // A project's folder: nothing said, so they start with Approve for me.
+    expect(await (await put({ defaultCwd: project })).json()).not.toHaveProperty('defaultEditRefused');
+    expect(await (await get('/api/settings')).json()).not.toHaveProperty('defaultEditRefused');
+    // The home folder, where the agents' own settings are (the desktop app's default).
+    expect(await (await put({ defaultCwd: homedir() })).json()).toMatchObject({ defaultEditRefused: true });
+    expect(await (await get('/api/settings')).json()).toMatchObject({ defaultEditRefused: true });
+    // One after the first that holds Harness Relay is enough.
+    const { RELAY_ROOT } = await import('../src/server/protect');
+    expect(await (await put({ defaultCwd: project, defaultExtraCwds: [RELAY_ROOT] })).json()).toMatchObject({ defaultEditRefused: true });
+    expect(await (await put({ defaultCwd: project, defaultExtraCwds: [] })).json()).not.toHaveProperty('defaultEditRefused');
+  });
+
   it('keeps several default working directories, which new conversations and the list get', async () => {
     const put = (body: unknown) => app.request('/api/settings', json('PUT', body));
     const docs = join(project, 'docs');

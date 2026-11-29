@@ -923,6 +923,39 @@ test.describe('on a phone', () => {
     await close('still working');
   });
 
+  test('the team status row on two lines keeps the room one line has above and below its members', async ({ page, relay }) => {
+    await openTeamChat(page, relay, [
+      { name: 'Analyst', provider: 'claude' },
+      { name: 'Critic', provider: 'claude' },
+      { name: 'Synthesizer', provider: 'claude' },
+    ]);
+    await composer(page).fill('Take your time e2e:slow=40');
+    await page.locator('.composer .send').tap();
+    const row = page.getByRole('list', { name: 'Team progress' });
+    await expect(row.locator('.member-state')).toHaveCount(3);
+    await expect(row.locator('.member-state.work')).toHaveCount(1);
+    // From the row's edges to its members (their avatars, the tallest thing in them), and on how many lines.
+    const room = () =>
+      row.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const avatars = [...el.querySelectorAll('.member-state .avatar')].map((a) => a.getBoundingClientRect());
+        return {
+          lines: new Set(avatars.map((a) => Math.round(a.top))).size,
+          above: Math.min(...avatars.map((a) => a.top)) - r.top,
+          below: r.bottom - Math.max(...avatars.map((a) => a.bottom)),
+        };
+      });
+    const wrapped = await room();
+    expect(wrapped.lines).toBe(2);
+    // On a tablet's width the three fit on one line: the room it has is the room two lines keep.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const one = await room();
+    expect(one.lines).toBe(1);
+    expect(one.above).toBeGreaterThan(2);
+    expect(Math.abs(wrapped.above - one.above), `above: ${wrapped.above} on two lines, ${one.above} on one`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(wrapped.below - one.below), `below: ${wrapped.below} on two lines, ${one.below} on one`).toBeLessThanOrEqual(0.5);
+  });
+
   for (const lang of ['en', 'zh-TW'] as const)
     test.describe(lang, () => {
       test.use({ lang });
@@ -965,6 +998,197 @@ test.describe('on a phone', () => {
         // A finger's height to tap.
         expect((await view.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await expect(folded.locator('.plan-folded-text')).toContainText(answered);
+      });
+    });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`a button beside long words keeps its label on one line: the words give way (${lang})`, async ({ page, relay }) => {
+        const t = lang === 'en' ? en : zhTW;
+        const folder = '/home/someone/kaggle-generalist-gaming-agent-with-a-longer-name';
+        // Two computers, one of a folder with a long name; a Google account with a long address.
+        await page.route('**/api/computer', (route) =>
+          route.fulfill({
+            json: {
+              cua: { version: '0.31.2', own: true, path: '/x/cua' },
+              installs: '0.31.2',
+              image: { downloadedAt: Date.now() },
+              computers: [
+                { name: 'a', folder: '/home/someone/chats', chats: ['c1'], status: 'off' },
+                { name: 'b', folder, chats: ['c2'], status: 'off' },
+              ],
+            },
+          }),
+        );
+        await page.route('**/api/oauth', (route) =>
+          route.fulfill({
+            json: {
+              clients: [
+                { provider: 'google', clientId: 'relay.apps.googleusercontent.com', builtIn: false, secret: '••••', device: false },
+              ],
+              accounts: [
+                {
+                  id: 'g1',
+                  provider: 'google',
+                  email: 'finance.approvals.and.purchasing@example-industries.test',
+                  uses: ['mail'],
+                  status: 'connected',
+                  connectedAt: Date.now(),
+                },
+              ],
+              secretStorage: 'encrypted',
+            },
+          }),
+        );
+        // How many lines a control's words take (its icons left out).
+        const lines = (control: Locator) =>
+          control.evaluate((el) => {
+            const tops = new Set<number>();
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+              if (!n.textContent?.trim()) continue;
+              const range = document.createRange();
+              range.selectNodeContents(n);
+              for (const r of range.getClientRects()) if (r.width > 0.5) tops.add(Math.round(r.top / 4));
+            }
+            return tops.size;
+          });
+        const oneLine = async (controls: Locator, what: string, width: number) => {
+          const all = await controls.all();
+          expect(all.length, what).toBeGreaterThan(0);
+          for (const c of all) expect(await lines(c), `${what} at ${width}px: ${await c.textContent()}`).toBe(1);
+        };
+        // The words beside a button keep 12rem (192px) at least, or the button goes under them.
+        const roomBeside = async (row: Locator, words: string, what: string, width: number) => {
+          for (const r of await row.all()) {
+            const { text, button } = await r.evaluate((el, words) => {
+              const box = (e: Element) => e.getBoundingClientRect();
+              return { text: box(el.querySelector(words)!), button: box(el.querySelector('button')!) };
+            }, words);
+            expect(
+              text.width >= 191 || button.top >= text.bottom - 1,
+              `${what} at ${width}px: ${Math.round(text.width)}px of words beside it`,
+            ).toBe(true);
+          }
+        };
+        // Nothing scrolls sideways: the page, nor any box in it (Settings' scroller is not the document), but for
+        // the rows made to (Settings' categories).
+        const sideways = (where: string) =>
+          expect
+            .poll(
+              () =>
+                page.evaluate(() =>
+                  [document.documentElement, ...document.querySelectorAll<HTMLElement>('*')]
+                    .filter(
+                      (el) =>
+                        !el.matches('.settings-categories > ul, .cli-picker, textarea, pre') &&
+                        el.scrollWidth > el.clientWidth + 1 &&
+                        (el === document.documentElement || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)),
+                    )
+                    .map((el) => `${el.className || el.tagName} +${el.scrollWidth - el.clientWidth}`),
+                ),
+              { message: `${where} scrolls sideways` },
+            )
+            .toEqual([]);
+        for (const width of [320, 390]) {
+          await page.setViewportSize({ width, height: 844 });
+          // Settings → Apps: the computers' Delete, beside the folder's name and path.
+          await page.goto(`${relay.base}/#/settings/apps/computer`);
+          const computers = page.locator('.computer-list .lib-row');
+          await expect(computers).toHaveCount(2);
+          await oneLine(computers.getByRole('button', { name: t.apps.computerRow.removeLabel(folder) }), 'Delete', width);
+          await oneLine(computers.getByRole('button'), 'Delete', width);
+          await roomBeside(computers, ':scope > div', 'A folder', width);
+          // The sign-in settings' Disconnect account, beside the account's address, which does not break a few letters a line.
+          const signIns = page.locator('#oauth-client-settings');
+          if (!(await signIns.evaluate((d) => (d as HTMLDetailsElement).open))) await signIns.locator('summary').tap();
+          await oneLine(signIns.getByRole('button', { name: t.connectors.oauth.disconnectAccount }), 'Disconnect account', width);
+          await roomBeside(signIns.locator('.oauth-client-accounts .lib-row'), '.lib-row-main', 'An account', width);
+          await sideways(`Computers and sign-ins at ${width}px`);
+          // The browser's path: its Save stays inside the row, under the field where both do not fit beside each other.
+          await page.goto(`${relay.base}/#/settings/apps/browser`);
+          const browserPath = page.locator('details.browser-path');
+          if (!(await browserPath.evaluate((d) => (d as HTMLDetailsElement).open))) await browserPath.locator('summary').tap();
+          const save = browserPath.getByRole('button', { name: t.common.save, exact: true });
+          await oneLine(save, 'Save', width);
+          const browserRow = (await page.locator('.app-row').filter({ has: browserPath }).boundingBox())!;
+          const saveBox = (await save.boundingBox())!;
+          expect(saveBox.x + saveBox.width, `Save at ${width}px`).toBeLessThanOrEqual(browserRow.x + browserRow.width + 1);
+          await sideways(`The browser's path at ${width}px`);
+          // Slack's posting settings: its form stays inside its row.
+          await page.goto(`${relay.base}/#/settings/apps/slack`);
+          const posting = page.locator('.app-row details.app-secondary').filter({ hasText: t.apps.posting });
+          if (!(await posting.evaluate((d) => (d as HTMLDetailsElement).open))) await posting.locator('summary').tap();
+          await expect(posting.locator('form')).toBeVisible();
+          await sideways(`Slack's posting settings at ${width}px`);
+          // Notifications → Home screen: each platform's name.
+          await page.goto(`${relay.base}/#/settings/notifications`);
+          await oneLine(page.locator('.guide-platforms button'), 'Platform', width);
+          await sideways(`Notifications at ${width}px`);
+          // A CLI's card: each tab's name of what it loads by itself.
+          await page.goto(`${relay.base}/#/settings/claude`);
+          const native = page.locator('#settings-claude details.native-setup').first();
+          if (!(await native.evaluate((d) => (d as HTMLDetailsElement).open))) await native.locator('summary').first().tap();
+          await oneLine(native.locator('.native-tab-name'), 'Tab', width);
+          // Its subagents' and workflows' badge goes under the summary's words rather than past the card's edge.
+          const features = page.locator('#settings-claude details.cli-features').first();
+          const badge = await features.evaluate((d) => {
+            const b = d.querySelector('summary .badge')!.getBoundingClientRect();
+            const r = d.getBoundingClientRect();
+            return { right: b.right - r.right, left: r.left - b.left };
+          });
+          expect(Math.max(badge.right, badge.left), `The subagents' badge at ${width}px`).toBeLessThanOrEqual(1);
+          await sideways(`A CLI's card at ${width}px`);
+          // Signed-in browsers: this one's name and "· this browser" go on more lines rather than being cut.
+          await page.goto(`${relay.base}/#/settings/browsers`);
+          const mine = page.locator('#settings-browsers .browser-row-title').filter({ hasText: t.browsers.current });
+          const marker = await mine.evaluate((title) => {
+            const m = title.querySelector('.muted')!.getBoundingClientRect();
+            return m.right - title.getBoundingClientRect().right;
+          });
+          expect(marker, `"${t.browsers.current}" at ${width}px`).toBeLessThanOrEqual(1);
+          await roomBeside(page.locator('#settings-browsers .share-row'), '.share-row-text', 'A browser', width);
+        }
+      });
+
+      test(`a member that failed keeps "Couldn't finish." and Retry on one line in the status row; a long name gives way (${lang})`, async ({
+        page,
+        relay,
+      }) => {
+        const t = lang === 'en' ? en : zhTW;
+        const long = 'Synthesizer-with-a-long-name';
+        await page.setViewportSize({ width: 320, height: 700 });
+        await openTeamChat(page, relay, [
+          { name: 'Claude', provider: 'claude' },
+          { name: long, provider: 'claude' },
+        ]);
+        await composer(page).fill('Go e2e:error');
+        await page.locator('.composer .send').tap();
+        const row = page.getByRole('list', { name: t.chat.teamStatus });
+        await expect(row.locator('.member-state.error')).toHaveCount(2, { timeout: TURN_MS * 2 });
+        const member = row.locator('.member-state').filter({ hasText: long });
+        await expect(member.getByRole('button', { name: t.message.retry })).toBeVisible();
+        const parts = await member.evaluate((el) => {
+          const height = (s: string) => el.querySelector(s)!.getBoundingClientRect().height;
+          const name = el.querySelector('b')!;
+          const dot = el.querySelector('.member-state-dot')!.getBoundingClientRect();
+          return {
+            text: height('.member-state-text'),
+            retry: height('.member-retry'),
+            name: name.getBoundingClientRect().height,
+            cut: name.scrollWidth > name.clientWidth,
+            dot: [dot.width, dot.height],
+            inside: Math.round(el.getBoundingClientRect().right) <= Math.round(el.parentElement!.getBoundingClientRect().right),
+          };
+        });
+        // One line each (22px), the name cut with an ellipsis, the dot whole, all inside the row.
+        expect(parts.text).toBeLessThanOrEqual(23);
+        expect(parts.retry).toBeLessThanOrEqual(23);
+        expect(parts.name).toBeLessThanOrEqual(23);
+        expect(parts.cut).toBe(true);
+        expect(parts.dot).toEqual([8, 8]);
+        expect(parts.inside).toBe(true);
       });
     });
 

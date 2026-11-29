@@ -1,8 +1,8 @@
 /**
  * The stills cut from a frame of the demo video: the site's poster (WebP, with its origin in a
- * `.json` sidecar), the README and org screenshot (PNG, its origin in a text chunk) and the social
- * card (its screen, which shows the poster, swapped for the new frame). FFmpeg decodes, scales and
- * encodes; cwebp encodes the poster.
+ * `.json` sidecar) and the README and org screenshot (PNG, its origin in a text chunk). FFmpeg
+ * decodes, scales and encodes; cwebp encodes the poster. The social cards are drawn from the landing
+ * page itself, not from the demo: scripts/social-cards.ts.
  */
 import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -88,74 +88,12 @@ function encodePng(pixels: Buffer, w: number, h: number): Buffer {
   );
 }
 
-/** Whether pixel (x, y) of a w×h screen lies outside its rounded corners (radius r), its centre beyond the arc. */
-function outsideCorner(x: number, y: number, w: number, h: number, r: number): boolean {
-  const px = x + 0.5;
-  const py = y + 0.5;
-  const cx = px < r ? r : px > w - r ? w - r : px;
-  const cy = py < r ? r : py > h - r ? h - r : py;
-  return (px - cx) ** 2 + (py - cy) ** 2 > r * r;
-}
-
-/**
- * Draws `next` (an image at the box's size, RGB) into `card` (w×h RGB) inside `box`, all but the
- * screen's rounded corners (radius `radius`), where the frame around it shows. What the screen
- * showed before does not matter. Returns how many pixels were drawn.
- */
-export function swapScreen(
-  card: Buffer,
-  cardWidth: number,
-  box: { x: number; y: number; w: number; h: number },
-  next: Buffer,
-  radius = 0,
-): number {
-  const cardHeight = card.length / 3 / cardWidth;
-  const visW = Math.min(box.w, cardWidth - box.x);
-  const visH = Math.min(box.h, cardHeight - box.y);
-  let changed = 0;
-  for (let y = 0; y < visH; y++) {
-    for (let x = 0; x < visW; x++) {
-      if (radius > 0 && outsideCorner(x, y, box.w, box.h, radius)) continue;
-      const c = ((box.y + y) * cardWidth + box.x + x) * 3;
-      const s = (y * box.w + x) * 3;
-      for (let k = 0; k < 3; k++) card[c + k] = next[s + k];
-      changed++;
-    }
-  }
-  return changed;
-}
-
-/**
- * Where the social card shows its screen: 600×375 at (650, 80), cut off by the card's right edge,
- * with corners of a 6-pixel radius inside the frame.
- */
-const OG_SCREEN = { x: 650, y: 80, w: 600, h: 375, radius: 6 };
-const OG_SIZE = { w: 1200, h: 630 };
-
-/**
- * The social card for `lang` with `screen` (any image file, scaled to the screen) drawn into its
- * screen, and `origin` as its PNG text. Returns how many pixels were drawn.
- */
-export function drawCardScreen(lang: DemoLang, screen: string, origin: string): number {
-  const ogPath = join(ROOT, `site/assets/media/og-${lang}.png`);
-  const card = rgb(ogPath, OG_SIZE.w, OG_SIZE.h);
-  const changed = swapScreen(card, OG_SIZE.w, OG_SCREEN, rgb(screen, OG_SCREEN.w, OG_SCREEN.h), OG_SCREEN.radius);
-  writeFileSync(ogPath, withPngText(encodePng(card, OG_SIZE.w, OG_SIZE.h), 'impeccable:prompt', origin));
-  return changed;
-}
-
 /** Re-cuts every still for `lang` from the frame at `at` seconds of docs/media/demo-<lang>.mp4. */
 export function cutStills(lang: DemoLang, at: number, workDir: string, log: (...a: unknown[]) => void): void {
   const video = `docs/media/demo-${lang}.mp4`;
   const when = stamp(at);
   const frame = join(workDir, 'still.png');
   ffmpeg(['-ss', at.toFixed(3), '-i', join(ROOT, video), '-frames:v', '1', frame]);
-
-  // The social card's screen.
-  const ogText =
-    'Origin: social preview card rendered with Playwright from an HTML card using site/assets/site.css; ' +
-    `its screen the frame at ${when} of ${video} (the poster's), drawn in by scripts/demo/stills.ts; no generated imagery.\n`;
-  log(`og-${lang}.png: ${drawCardScreen(lang, frame, ogText)} screen pixels drawn`);
 
   // The poster, and where it came from.
   const posterPath = join(ROOT, `site/assets/media/poster-${lang}.webp`);

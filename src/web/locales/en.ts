@@ -200,13 +200,14 @@ export const en: Messages = {
     scrollDown: 'Scroll down to see more',
     sendQuestion: 'Send question',
     examplesLabel: 'Example questions',
+    // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
+    // without the user's files or accounts (design language, section 4).
     examples: [
-      { label: 'Summarize meeting notes', text: "Turn this week's meeting notes into a one-page summary and send it to the team" },
-      { label: 'Compare three quotes', text: 'Compare these three quotes and show on one page how they differ' },
-      { label: 'Write my weekly report', text: 'Turn what I finished this week into a one-page weekly report' },
+      { label: 'Plan a Tokyo trip', text: 'Plan a three-day trip to Tokyo and put it on one page' },
+      { label: 'Make a focus timer', text: 'Make a 25-minute focus timer web page that works as soon as I open it' },
+      { label: 'Explain compound interest', text: 'Explain compound interest on one page, with a worked example' },
     ],
     options: 'More settings',
-    optionalTitle: 'Conversation title (optional)',
     afterDesign: 'Once the team is ready',
     startImmediately: 'Start answering right away',
     waitForMe: 'Wait for my confirmation',
@@ -305,6 +306,7 @@ export const en: Messages = {
       on: 'Each time the team has answered, the lead member reads the new replies, marks what needs your close attention and suggests the next steps.',
       off: "The team's answer is the end of it; the lead member does not review the replies.",
     },
+    leadReviewLine: { on: 'Lead member reviews', off: 'No lead review' },
     steer: 'Send messages into running turns while the team works',
     steerHint: {
       on: 'A message you send while members are working goes into the turn of the member speaking now; in parallel mode, into every turn of the round, when all of them are still running and can take it. The member sees it and answers it in that turn. When that cannot be done, it waits in the queue for the next turn as usual; a message with files always waits.',
@@ -706,12 +708,11 @@ export const en: Messages = {
         ? `${lead} designs the team when you create the automation. It is accepted automatically and runs when triggered.`
         : `${lead} designs the team when you create the automation. Once you confirm the team, it runs when triggered.`,
     task: 'What should the team do?',
-    example: "For example: turn this week's meeting notes into a one-page summary",
+    example: 'For example: give me one useful word and two example sentences every day',
     goalHint: 'Each run reports progress. The automation turns off when a member reports that the goal is met.',
     returnToDraft: 'Return to automation draft',
     openCreated: 'Open created automation',
     useTeam: 'Accept the team automatically',
-    titlePlaceholder: 'Chat name (optional; the first line of the message by default)',
     create: 'Create',
     creating: 'Creating…',
     withHook: 'Create a webhook too',
@@ -769,10 +770,12 @@ export const en: Messages = {
       whenTitle: 'When should it run?',
       confirmTitle: 'It starts only once you confirm',
       examplesLabel: 'Examples',
+      // Tasks that recur and that the team can do each time without the user's files or accounts (design
+      // language, section 4).
       examples: [
-        { label: 'Sum up meeting notes', text: "Turn this week's meeting notes into a one-page summary and send it to the team" },
-        { label: 'Compare three quotes', text: 'Compare the new quotes and show on one page how they differ' },
-        { label: 'Friday reminder', text: 'List what has to be done by this Friday' },
+        { label: 'Word of the day', text: 'Give me one useful word I may not know, with its meaning and two example sentences' },
+        { label: "Plan the week's dinners", text: 'Plan five dinners for next week, with a shopping list' },
+        { label: 'Five-minute stretch', text: 'Give me a five-minute desk stretch routine, step by step' },
       ],
       choices: {
         daily: { label: 'Every day', hint: 'At the same time every day.' },

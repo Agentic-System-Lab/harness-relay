@@ -218,7 +218,7 @@ function TeamStatus({
           <span className="avatar xs" aria-hidden>
             {initials(agent.name)}
           </span>
-          <b>{agent.name}</b>
+          <b title={agent.name}>{agent.name}</b>
           <span className="member-state-text">{t.chat.memberState[state]}</span>
           {/* Failed: Retry, once the rest of the team is done (9.3). */}
           {state === 'error' && messageId && !running && (

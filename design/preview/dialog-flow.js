@@ -125,7 +125,7 @@ function wireModals(deck) {
 }
 
 const flowSpecs={
-  schedule:{name:'自動任務',titles:['要讓團隊做什麼？','什麼時候做？','確認後才會開始'],chips:['整理會議筆記','比較三家報價','週五前提醒'],examples:['把這週的會議筆記整理成一頁摘要，寄給團隊','比較新到的報價，用一頁說出差在哪裡','列出下週三前要完成的事']},
+  schedule:{name:'自動任務',titles:['要讓團隊做什麼？','什麼時候做？','確認後才會開始'],chips:['每日英文單字','規劃一週晚餐','五分鐘伸展'],examples:['給我一個實用的英文單字，附上意思、發音和兩個例句','幫我規劃下週五天的晚餐菜單，附上採買清單','給我一組五分鐘的辦公室伸展動作，一步一步說明']},
   team:{name:'團隊與範本',titles:['這個團隊要一起做什麼？','誰先做？','確認這個團隊'],chips:['整理再摘要','先寫再核對','只要一位'],examples:['整理再摘要','先寫再核對','只要一位']},
   checks:{name:'團隊檢查',titles:['每次回答完，要確認什麼？','沒過的時候誰來改？','確認這些規則'],chips:['不要改密鑰','摘要要能打開','先跑測試'],examples:['沒有改到密鑰檔','成果檔打得開','測試有過']}
 };
@@ -164,7 +164,7 @@ function wireFlow(root){
   function edit(focus=true){
     view='edit';
     let fields;
-    if(f.step===0)fields=formLabel(spec.titles[0],'<textarea name="text" rows="2" placeholder="'+(type==='schedule'?'例如：把這週的會議筆記整理成一頁摘要':'')+'">'+safeText(f.text)+'</textarea>')+
+    if(f.step===0)fields=formLabel(spec.titles[0],'<textarea name="text" rows="2" placeholder="'+(type==='schedule'?'例如：每天給我一個實用的英文單字和例句':'')+'">'+safeText(f.text)+'</textarea>')+
       '<div class="fc-tools">'+spec.chips.map((c,i)=>'<button class="fc-chip" data-chip="'+i+'">'+c+'</button>').join('')+'</div>';
     else if(f.step===1) fields=type==='team'?membersEditor(f):type==='schedule'?scheduleFields(f):formLabel('沒過的時候','<select name="owner">'+optionsOf(['請剛剛那位成員重試','先問我'],f.owner)+'</select>');
     else fields=flowSummary(type,f)+(type==='team'?'<label class="fc-tick"><input type="checkbox" name="template" '+(f.template?'checked':'')+'>存成範本</label>'+

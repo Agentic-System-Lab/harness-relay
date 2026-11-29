@@ -214,13 +214,14 @@ export const zhTW = {
     scrollDown: '向下捲動以查看更多內容',
     sendQuestion: '送出問題',
     examplesLabel: '範例問題',
+    // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
+    // without the user's files or accounts (design language, section 4).
     examples: [
-      { label: '整理會議筆記', text: '幫我把這週的會議筆記整理成一頁摘要，寄給團隊' },
-      { label: '比較三家報價', text: '幫我比較這三份報價，用一頁說出差在哪裡' },
-      { label: '幫我寫週報', text: '幫我把這週做完的事寫成一頁週報' },
+      { label: '規劃東京行程', text: '幫我規劃三天兩夜的東京行程，整理成一頁' },
+      { label: '做一個番茄鐘', text: '幫我做一個 25 分鐘的番茄鐘網頁，打開就能用' },
+      { label: '解釋複利', text: '用一頁跟我解釋什麼是複利，附上一個算例' },
     ],
     options: '更多設定',
-    optionalTitle: '對話標題（選填）',
     afterDesign: '本次組隊後',
     startImmediately: '直接開始回答',
     waitForMe: '等我確認團隊',
@@ -317,6 +318,8 @@ export const zhTW = {
       on: '團隊每次回答完，首席成員會讀過新的回覆，標出你需要特別注意的地方，並建議接下來的步驟。',
       off: '團隊回答完就結束；首席成員不會審閱回覆。',
     },
+    /** In New chat's and New automation's More settings line: whether the lead member reviews the replies. */
+    leadReviewLine: { on: '首席成員審閱', off: '首席成員不審閱' },
     steer: '團隊工作時，把訊息直接送進進行中的回合',
     steerHint: {
       on: '團隊工作時你送出的訊息，會直接送進正在發言那位成員的回合；平行模式下則送進這一輪每位成員的回合（前提是他們都還在進行，也都能接收）。成員在這一回合裡就會看到並回應。做不到時，訊息照常排隊，在下一回合前送達；附有檔案的訊息一律排隊。',
@@ -736,12 +739,11 @@ export const zhTW = {
         ? `建立時由 ${lead} 組隊並自動採用；任務會在你設定的條件觸發時執行。`
         : `建立時由 ${lead} 組隊。等你確認後，任務才會在觸發時執行。`,
     task: '要讓團隊做什麼？',
-    example: '例如：把這週的會議筆記整理成一頁摘要',
+    example: '例如：每天給我一個實用的英文單字和例句',
     goalHint: '每次執行都會回報進度。有成員回報達標時，自動任務就會關閉。',
     returnToDraft: '返回自動任務草稿',
     openCreated: '開啟已建立的自動任務',
     useTeam: '自動採用團隊',
-    titlePlaceholder: '對話名稱（選填，預設用訊息的第一行）',
     create: '建立',
     creating: '建立中…',
     withHook: '同時建立 webhook',
@@ -793,10 +795,12 @@ export const zhTW = {
       whenTitle: '什麼時候做？',
       confirmTitle: '確認後才會開始',
       examplesLabel: '範例',
+      // Tasks that recur and that the team can do each time without the user's files or accounts (design
+      // language, section 4).
       examples: [
-        { label: '整理會議筆記', text: '把這週的會議筆記整理成一頁摘要，寄給團隊' },
-        { label: '比較三家報價', text: '比較新到的報價，用一頁說出差在哪裡' },
-        { label: '週五前提醒', text: '列出這週五前要完成的事' },
+        { label: '每日英文單字', text: '給我一個實用的英文單字，附上意思、發音和兩個例句' },
+        { label: '規劃一週晚餐', text: '幫我規劃下週五天的晚餐菜單，附上採買清單' },
+        { label: '五分鐘伸展', text: '給我一組五分鐘的辦公室伸展動作，一步一步說明' },
       ],
       choices: {
         daily: { label: '每天', hint: '每天在同一個時間做。' },

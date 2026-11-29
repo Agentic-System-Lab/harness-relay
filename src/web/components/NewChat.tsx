@@ -1,10 +1,8 @@
 import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { useEffect, useRef, useState } from 'react';
 import {
-  cwdSettings,
   cwdsOf,
   permissionLevel,
-  type CheckList,
   type Conversation,
   type LeadAgentSettings,
   type ProviderModels,
@@ -15,7 +13,7 @@ import type { DraftApp } from '../../shared/apps';
 import { taskWithApps } from '../draftApps';
 import type { DraftAppStatus } from '../draftAppStatus';
 import { useDraftApps } from '../useDraftApps';
-import { startingChecks } from '../checks';
+import { autoTeam } from '../autoTeam';
 import { useI18n } from '../i18n';
 import { useLimits } from '../limits';
 import { settingsHref } from '../route';
@@ -25,32 +23,9 @@ import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
 import { TemplateLibrary } from './TemplateLibrary';
 import { CreationPage } from './CreationPage';
-import { CreationOptions, CreationTeamOptions } from './CreationOptions';
+import { CreationChecks, CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
 import { Loading } from './Loading';
-
-/**
- * A new conversation: the lead agent designs the team for each question, so only the settings are
- * chosen here. It starts in the default working directories (`cwds`, the first where agents start),
- * with lead review off (the box unticked each time: only the user turns it on, here or later in the chat),
- * and with Settings' default team checks (`checksDefault`), there to change or remove.
- */
-export function autoTeam(cwds: string[], autoConfirm: boolean, checksDefault?: CheckList): Team {
-  const checks = startingChecks(checksDefault);
-  return {
-    agents: [],
-    settings: {
-      mode: 'roundtable',
-      rounds: 1,
-      maxHops: 8,
-      permission: 'read-only',
-      ...cwdSettings(cwds),
-      autoTeam: true,
-      ...(autoConfirm ? { autoConfirm } : {}),
-      ...(checks ? { checks } : {}),
-    },
-  };
-}
 
 /** Kept by the signed-in application while the user visits settings or another chat. */
 export interface NewChatDraft {
@@ -103,7 +78,12 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
         setLead(settings.lead);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         setDefaults(
-          autoTeam(cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }), lastAutoConfirm(), settings.checksDefault),
+          autoTeam(
+            cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
+            lastAutoConfirm(),
+            settings.checksDefault,
+            settings.defaultEditRefused,
+          ),
         );
       })
       .catch((e) => {
@@ -207,19 +187,28 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
               t.permissions[permissionLevel(team.settings)].label,
               ...cwdsOf(team.settings).map(folderName),
               team.settings.autoConfirm ? t.newChat.startImmediately : t.newChat.waitForMe,
+              team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
             ].join(' · ')}
           </span>
         </summary>
         <CreationOptions
-          bare
+          team={team}
+          onTeam={(next) => update({ team: next })}
+          providers={providers}
+          catalog={catalog}
+          onDrafting={setDrafting}
+          checksApart
+        />
+        {/* How the team starts and its review, then its templates, then the team checks. */}
+        <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />
+        <TemplateLibrary providers={providers} catalog={catalog} />
+        <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next })}
           providers={providers}
           catalog={catalog}
           onDrafting={setDrafting}
         />
-        <TemplateLibrary providers={providers} catalog={catalog} />
-        <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />
       </details>
     </CreationPage>
   );

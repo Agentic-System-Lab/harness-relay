@@ -56,9 +56,10 @@ test.describe('the home page', () => {
     await expect(submit).toBeDisabled();
     // Three examples while the box is empty: one puts its whole question in the box.
     const examples = page.getByRole('group', { name: 'Example questions' }).getByRole('button');
-    await expect(examples).toHaveText(['Summarize meeting notes', 'Compare three quotes', 'Write my weekly report']);
+    // Each one the team can finish without the user's files or accounts.
+    await expect(examples).toHaveText(['Plan a Tokyo trip', 'Make a focus timer', 'Explain compound interest']);
     await examples.first().click();
-    await expect(question).toHaveValue("Turn this week's meeting notes into a one-page summary and send it to the team");
+    await expect(question).toHaveValue('Plan a three-day trip to Tokyo and put it on one page');
     await expect(question).toBeFocused();
     await expect(examples).toHaveCount(0);
     await question.clear();
@@ -330,6 +331,85 @@ test.describe('the home page', () => {
       }
     });
   }
+
+  test('New chat and New automation start with Approve for me, and read-only where the default folder may not be changed', async ({
+    page,
+    relay,
+  }) => {
+    // A project's folder (the test server's default), then the home folder, whose settings decide how the agents run.
+    for (const [folder, level] of [
+      [relay.workDir, 'Approve for me'],
+      [relay.home, 'Read-only'],
+    ] as const) {
+      await relay.api('/api/settings', { method: 'PUT', body: { defaultCwd: folder } });
+      // A window of its own each time: no draft kept from the last.
+      const tab = await page.context().newPage();
+      await tab.goto(`${relay.base}/#/new`);
+      await expect(tab.locator('.chat-options > summary')).toContainText(level);
+      // New automation: its last step's More settings say the same.
+      await tab.goto(`${relay.base}/#/schedule`);
+      await tab.locator('.task-input').fill('Give me one useful word');
+      await flowNext(tab).click();
+      await flowNext(tab).click();
+      await expect(tab.locator('.chat-options.more-settings > summary')).toContainText(level);
+      await tab.close();
+    }
+  });
+
+  test('More settings: how the team starts and its lead review, then the templates, then the team checks, and no title; its line says whether the lead member reviews', async ({
+    page,
+    relay,
+  }) => {
+    // Lead review off by default: the line says so after how the team starts.
+    for (const route of ['#/new', '#/schedule'] as const) {
+      const tab = await page.context().newPage();
+      await tab.goto(`${relay.base}/${route}`);
+      if (route === '#/schedule') {
+        await tab.locator('.task-input').fill('Give me one useful word');
+        await flowNext(tab).click();
+        await flowNext(tab).click();
+      }
+      const more = tab.locator('details.chat-options').first();
+      const line = more.locator('> summary');
+      await expect(line).toContainText(
+        /(Start answering right away|Accept the team automatically|Wait for my confirmation) · No lead review$/,
+      );
+      await line.click();
+      // In this order, with no line between them.
+      const parts = ['team-confirmation', 'lead-review', 'template-library', 'checks-editor'];
+      const order = await more.evaluate(
+        (d, names) => [...d.querySelectorAll(names.map((n) => '.' + n).join(', '))].map((e) => names.find((n) => e.classList.contains(n))),
+        parts,
+      );
+      expect(order, route).toEqual(parts);
+      await expect(more.locator('.checks-editor > summary')).toContainText('Advanced settings');
+      expect(await more.locator('.creation-team-options').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('none');
+      // The lead review's hint, the templates and the team checks: their words evenly apart, none far off
+      // (New automation's once had 60px between them) nor squeezed (New chat's templates once had 10).
+      const room = await more.evaluate((d) => {
+        const words = (selector: string) => {
+          const range = document.createRange();
+          range.selectNodeContents(d.querySelector(selector)!);
+          return range.getBoundingClientRect();
+        };
+        const [hint, templates, checks] = [
+          words('.creation-team-options .lead-review > :last-child'),
+          words('.template-library > summary'),
+          words('.checks-editor > summary'),
+        ];
+        return [templates.top - hint.bottom, checks.top - templates.bottom];
+      });
+      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeGreaterThanOrEqual(20);
+      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(32);
+      expect(Math.abs(room[0]! - room[1]!), `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(4);
+      // Neither page asks for a title: the first question, or the message's first line, names the chat.
+      await expect(more.getByRole('textbox', { name: /title/i })).toHaveCount(0);
+      // Ticked, the line says the lead member reviews.
+      await more.getByRole('checkbox', { name: "Have the lead member review the team's replies" }).check();
+      await expect(line).toContainText(/ · Lead member reviews$/);
+      await tab.close();
+    }
+  });
 
   test('the logo plays its animation once on each visit, with transform and opacity alone, and not with reduced motion', async ({
     page,

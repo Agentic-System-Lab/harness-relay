@@ -653,7 +653,13 @@ export function createApp({
   const settingsView = () => {
     const v = settings.view();
     const error = agentsView?.error;
-    return error ? { ...v, agentsViewError: error } : v;
+    // As a new conversation's settings are checked (`~` expanded): where edit mode would be refused, New chat
+    // and New automation start read-only rather than with Approve for me.
+    const refused = relayFolderRefusal(
+      { permission: 'edit', cwd: expandPath(v.defaultCwd), extraCwds: v.defaultExtraCwds.map(expandPath) },
+      agentFolderOptions(settings),
+    );
+    return { ...v, ...(refused ? { defaultEditRefused: true as const } : {}), ...(error ? { agentsViewError: error } : {}) };
   };
 
   app.get('/api/settings', (c) => c.json(settingsView()));

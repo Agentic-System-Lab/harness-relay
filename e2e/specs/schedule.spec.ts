@@ -298,11 +298,10 @@ test.describe('schedules', () => {
     });
     await page.getByRole('button', { name: 'New automation' }).click();
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
-    await expect(task).toHaveAttribute('placeholder', "For example: turn this week's meeting notes into a one-page summary");
+    await expect(task).toHaveAttribute('placeholder', 'For example: give me one useful word and two example sentences every day');
     await expect(task).toBeEmpty();
     await expect(page.locator('.flow-counter')).toHaveText('1 / 3');
     const goal = page.getByPlaceholder(en.schedule.goalPlaceholder);
-    const title = page.getByPlaceholder(en.newSchedule.titlePlaceholder);
     const next = flowNext(page);
     const create = page.getByRole('button', { name: en.newSchedule.create, exact: true });
     await expect(next).toBeDisabled();
@@ -323,7 +322,6 @@ test.describe('schedules', () => {
     await openFlowMore(page);
     await expect(goal).toHaveAttribute('placeholder', 'For example, finish when everyone has confirmed a time and place for dinner.');
     await expect(goal).toBeEmpty();
-    await expect(title).toBeHidden();
     await page
       .locator('.first-input input[type=file]:not([webkitdirectory])')
       .setInputFiles({ name: 'scope.txt', mimeType: 'text/plain', buffer: Buffer.from('main') });
@@ -367,7 +365,8 @@ test.describe('schedules', () => {
     await expect(page.locator('.flow-summary')).toContainText('Weekdays at 11:15');
     await openMoreSettings(page);
     await page.getByRole('checkbox', { name: en.schedule.newChat }).check();
-    await title.fill('Weekly review');
+    // No title to type: the message's first line names the chat.
+    await expect(page.getByRole('textbox', { name: /title/i })).toHaveCount(0);
     await page.getByRole('radio', { name: en.newSchedule.useTeam }).check();
     await page.getByRole('link', { name: en.newChat.changeLead }).click();
     await page.getByRole('link', { name: en.newSchedule.returnToDraft }).click();
@@ -381,7 +380,7 @@ test.describe('schedules', () => {
     await page.waitForURL(/#\/c\//);
     const conv = await relay.api<Conversation>('/api/conversations/' + page.url().split('/').pop());
     expect(conv).toMatchObject({
-      title: 'Weekly review',
+      title: 'Summarize merged pull requests',
       settings: { autoConfirm: true },
       schedule: {
         text: 'Summarize merged pull requests\n\nPlease use Calendar and GitHub for this task.',

@@ -105,16 +105,11 @@ describe('the automation flow', () => {
   });
 
   it('keeps a draft worth coming back to: something typed or attached, or a step past the first', () => {
-    const d = (patch: Partial<ScheduleDraft> = {}, rest: { title?: string; step?: number } = {}) => ({
-      form: form(patch),
-      title: rest.title ?? '',
-      step: rest.step,
-    });
+    const d = (patch: Partial<ScheduleDraft> = {}, rest: { step?: number } = {}) => ({ form: form(patch), step: rest.step });
     expect(automationStarted(d())).toBe(false);
     expect(automationStarted(d({ text: '  ' }))).toBe(false);
     expect(automationStarted(d({ text: 'Sum up' }))).toBe(true);
     expect(automationStarted(d({ goal: 'Done' }))).toBe(true);
-    expect(automationStarted(d({}, { title: 'Weekly' }))).toBe(true);
     expect(automationStarted(d({}, { step: 1 }))).toBe(true);
     // A step from anything kept: a draft from before the steps has none.
     expect([flowStep(undefined), flowStep(1), flowStep(2), flowStep(3), flowStep('2')]).toEqual([0, 1, 2, 0, 0]);

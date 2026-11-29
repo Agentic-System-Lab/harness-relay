@@ -4186,6 +4186,12 @@ export interface SettingsView {
   defaultCwd: string;
   /** The default's other working directories, after `defaultCwd` (empty: none). */
   defaultExtraCwds: string[];
+  /**
+   * Edit mode is refused in the default working directories (one holds the home folder, Harness Relay or
+   * what decides how the agents run: `relayFolderRefusal()`), so New chat and New automation start
+   * read-only there instead of with Approve for me.
+   */
+  defaultEditRefused?: true;
   /** Designs the team in auto-team conversations. */
   lead: LeadAgentSettings;
   /**

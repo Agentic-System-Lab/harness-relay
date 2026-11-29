@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、718 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、725 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -40,7 +40,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- | --- |
 | [文件目錄](#文件目錄) | [`docs-navigation.spec.ts`](specs/docs-navigation.spec.ts) | 10 | [工具文件](../site/zh-TW/docs/tools/index.html) |
 | [登入](#登入) | [`signin.spec.ts`](specs/signin.spec.ts) | 14 | [架構 → 登入](../docs/architecture.zh-TW.md#登入) |
-| [首頁](#首頁) | [`home.spec.ts`](specs/home.spec.ts) | 11 | [使用者說明 → 開始對話](../docs/user-guide.zh-TW.md#對話規則) |
+| [首頁](#首頁) | [`home.spec.ts`](specs/home.spec.ts) | 13 | [使用者說明 → 開始對話](../docs/user-guide.zh-TW.md#對話規則) |
 | [新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊) | [`chat.spec.ts`](specs/chat.spec.ts) | 20 | [使用者說明 → 自動組隊](../docs/user-guide.zh-TW.md#自動組隊)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
@@ -92,7 +92,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 30 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 35 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -133,7 +133,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | 檢查的內容 |
 | --- | --- |
 | 新對話與新自動任務的固定操作區（兩個案例） | 長說明在文字框內捲動。內容少時外框隨內容縮短，送出按鈕固定在框內底部（新自動任務是**下一步**，最後一步是**建立**）。有無捲動箭頭時，按鈕列的上下留白都相等。組隊選項與首席審閱隨表單捲動，收在**更多設定**，打開前是收合的（新自動任務的在最後一步），點箭頭會往下捲。最後一個欄位完全可見時箭頭隱藏，包含下方只剩留白的情況，偏好減少動態效果時箭頭靜止，並在圓框內水平垂直置中。 |
-| 從收合側欄的首頁提出第一個問題 | 提問框寫著*What would you like the team to do?*，空白時下方有三個範例：點一個會把完整的問題放進框裡並聚焦。資料夾、檔案權限、範本、組隊確認與審閱收在**更多設定**（More settings），預設收合，那一行寫著權限、資料夾名稱與團隊怎麼開始。問題尚未填寫、只有空白或清除後，即使有附檔也不能送出。瀏覽器裡第一次的新對話會直接開始回答。在手機版可從問題欄位用 Tab 移到下方第一個按鈕「常用 App」，按 Enter 展開選擇器。勾選與取消勾選會更新隨提問送出的 App 名單，從管理連線返回後，問題、附件與 App 選項仍在，也尚未建立對話或變更任何助理權限。前往首席 agent 設定也會保留資料夾、權限與組隊確認方式，對話以問題為名。問題和附件一起送出一次，首頁能回到待確認團隊，下一個對話反映記住的確認偏好。 |
+| 新對話與新自動任務預設「替我核准」，預設資料夾不能修改時為唯讀 | 預設資料夾是測試伺服器的專案資料夾時，新對話的**更多設定**那一行與新自動任務最後一步的那一行都寫著 **Approve for me**；預設資料夾改成家目錄（那裡的設定決定成員怎麼執行）時，兩者都寫著 **Read-only**。每次都在新的視窗裡，不帶前一次的草稿。 |
+| 更多設定：先是團隊怎麼開始與首席審閱，再來是範本，最後是團隊檢查，沒有標題欄；那一行寫著首席成員審不審閱 | 新對話與新自動任務的最後一步，各在新的視窗裡：**更多設定**那一行在團隊怎麼開始之後寫著 **No lead review**；展開後依序是組隊確認與首席審閱、**Manage team templates**、**Advanced settings**（團隊檢查），上方沒有分隔線（沒有上框線），也沒有標題欄；用滑鼠時，首席審閱的說明、**Manage team templates** 與 **Advanced settings** 的字彼此相距 20 到 32px，兩段相差不超過 4px（新自動任務的曾相距 60px，新對話的範本曾只離說明 10px）；勾選首席審閱後，那一行最後改為 **Lead member reviews**。 |
+| 從收合側欄的首頁提出第一個問題 | 提問框寫著*What would you like the team to do?*，空白時下方有三個範例，每個都不需要使用者的檔案或帳號就能做完（**Plan a Tokyo trip**、**Make a focus timer**、**Explain compound interest**）：點一個會把完整的問題放進框裡並聚焦。資料夾、檔案權限、範本、組隊確認與審閱收在**更多設定**（More settings），預設收合，那一行寫著權限、資料夾名稱、團隊怎麼開始，以及首席成員審不審閱。問題尚未填寫、只有空白或清除後，即使有附檔也不能送出。瀏覽器裡第一次的新對話會直接開始回答。在手機版可從問題欄位用 Tab 移到下方第一個按鈕「常用 App」，按 Enter 展開選擇器。勾選與取消勾選會更新隨提問送出的 App 名單，從管理連線返回後，問題、附件與 App 選項仍在，也尚未建立對話或變更任何助理權限。前往首席 agent 設定也會保留資料夾、權限與組隊確認方式，對話以問題為名。問題和附件一起送出一次，首頁能回到待確認團隊，下一個對話反映記住的確認偏好。 |
 | 新對話與新自動任務的建立請求較慢時（各測一次） | 從設定返回後，失敗訊息、草稿與審閱選擇都保留（新自動任務回到摘要，上面寫著訊息）。重試成功時仍停留在設定，在手機寬度也能從該頁直接開啟剛建立的對話或自動任務、取得一次性 webhook 權杖。 |
 | app 打開時是首頁，點 logo 與名稱會回到首頁 | 首頁顯示 logo 與下面的標語；從新對話頁和對話中點側邊欄的 logo 與 **Harness Relay**（在首頁時標為目前的頁面），都會回到首頁（`#/`）。 |
 | logo 每次進入首頁播放一次動畫，只動 transform 與 opacity，減少動態效果時不播放 | logo 的圓點、轉圈與標語都有一段播放時間（而不是像沒寫名稱的 `animation` 簡寫被壓縮成 `none` 那樣完全不播），只播一次，只改變 `transform` 與 `opacity`；播完會自己結束，再次打開首頁時會重播；開啟減少動態效果時完全沒有動畫。 |
@@ -172,7 +174,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 在新自動任務另存範本後，可在新對話找到它 | — | 兩個表單都把範本放在「本次組隊後」上方（新自動任務的在摘要的**更多設定**裡），展開時卡片與分隔線之間留有間距。另存後去新對話再回到新自動任務，會先提供草稿（**1 unfinished draft**），按 **Continue** 回到摘要（平日），任務內容和目標都還在。 |
+| 在新自動任務另存範本後，可在新對話找到它 | — | 兩個表單都把範本放在「本次組隊後」與首席審閱下方、團隊檢查上方（新自動任務的在摘要的**更多設定**裡），展開時卡片與團隊檢查之間至少 23px。另存後去新對話再回到新自動任務，會先提供草稿（**1 unfinished draft**），按 **Continue** 回到摘要（平日），任務內容和目標都還在。 |
 | 列出內建範本，打開其中一個可看到成員 | — | 「三方辯論」（Three-way debate）標為內建，對話框直接打開在摘要（**Confirm this team**），那一句話寫出 Proposer、Pragmatist 與 Skeptic。 |
 | 新範本只放這裡已安裝 CLI 的成員，在各 CLI 狀態還沒到時打開也一樣 | — | 重新載入後擋住 `/api/providers`，**＋ 新增範本**打開在 **What should this team do together?**；按 **Next** 後沒有成員；狀態到了之後，Claude Code、Codex 與 Grok（測試伺服器的）各一列，關閉時不會詢問。 |
 | 範本裡用了這裡沒安裝的 CLI 的成員改用已安裝的，會說明，也能照這樣儲存 | — | 沒有安裝 Grok 時：新範本第二步只有 Claude Code 與 Codex；「三方辯論」打開在摘要，第二步裡 Skeptic 改用 Claude Code（另外兩個 CLI 都已用到），對話框列出 Skeptic 被改過，雖然沒有其他修改，**另存成我的範本**（Save as my template）也可以按。 |
@@ -488,7 +490,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 登入後在背景檢查 | 首頁先檢查四組狀態，新對話與新自動任務共用結果。慢速的 Teams 請求只送一次，且不會讀取 Slack 個人檔案。 |
+| 登入後在背景檢查 | 首頁先以新對話與新自動任務一開始的權限（「替我核准」的允許修改檔案）檢查四組狀態，新對話與新自動任務共用結果。慢速的 Teams 請求只送一次，且不會讀取 Slack 個人檔案。 |
 | 切換至曾經無法使用的權限（兩種情境） | 分別經過 1 秒和 61 秒後切換權限。重新檢查期間會保留草稿的選擇，新結果確認授權後即可使用。 |
 | 在新對話選取可用的 App | 確認可用前無法勾選。遠端檢查較慢或失敗時，已確認的本機項目仍可選取。重新檢查、重開選單、返回視窗或更改檔案權限會更新可用狀態。 |
 | 建立自動任務前再次檢查 | 從設定返回會移除已失去權限的選項。若剩下的 App 在最後一步按**建立**前也失去連線，訊息和附件仍保留在草稿中（回到第一步可以看到），系統不會建立任務。 |
@@ -687,8 +689,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 工作目錄中出現檔案時啟動的自動任務：第一次檢查記下已經在的檔案，新的檔案以路徑送到團隊，從不送出內容 | Codex | **要等的事** → **資料夾中的檔案出現或變動**（When something happens → A file appears or changes in the folder），樣式 `reports/*.csv`；說明寫著只列出檔名、不列內容，側邊欄的時鐘寫著 **when a file matching reports/\*.csv appears or changes in the folder**。**立即檢查** 記下 `reports/jan.csv`，什麼都不送；新的 `reports/feb.csv`（以及樣式不包含的 `notes.txt`），都在一分鐘前就寫完了，讓下一次 **立即檢查** 送出訊息一次，它的 **The files that appeared or changed** 區塊把 `reports/feb.csv` 列為新檔案，沒有 `jan.csv`、`notes.txt`，也沒有檔案裡的內容；agent 收到的是 `<event source="file">` |
 | 等兩件事的自動任務，任何一件發生都會啟動：每件各自檢查、各一行顯示，各送自己的訊息 | Codex | **當某件事發生時**選**資料夾中的檔案出現或變動**（A file appears or changes in the folder），樣式 `reports/*.csv`：只有一件時沒有**移除**（Remove）；**再等一件事**（Add another）加上**要等的第 2 件事**（Thing 2 to wait for），同樣是檔案樣式，樣式還是空的。在那裡填 `./reports/*.csv` 時表單說 **Two of the things to wait for are the same**，**下一步**變灰；改填 `invoices/*.pdf` 就能往下並建立，說明寫著每件各自檢查，側邊欄的時鐘寫著 **when a file matching reports/\*.csv appears or changes in the folder, or when a file matching invoices/\*.pdf appears or changes in the folder**。再打開時在摘要，按時間的 **Change** 列出兩件，各在自己的群組裡、各有**移除**；**立即檢查**記下已經在的檔案，什麼都不送，狀態裡每件的檢查情況各一行。新的 `reports/feb.csv` 讓下一次**立即檢查**送出訊息一次，它的區塊寫著 `reports/*.csv` 並列出 `reports/feb.csv`；Codex 回覆之後，新的 `invoices/inv-7.pdf` 讓再下一次送出另一則訊息，只列出這張發票（沒有 `feb.csv`，也沒有舊的發票）；Codex 收到的是 `<event source="file">`。關掉之後（取消勾選**啟用**（On）並儲存），狀態寫著兩件事與 **paused**，沒有每件一行；再回到第二步，**移除要等的第 1 件事**（Remove thing 1 to wait for）之後只剩 `invoices/*.pdf`，不在群組裡，也沒有**移除**，儲存後狀態只寫著它，仍然是 **paused**。 |
 | GitHub 上開了 pull request 時啟動的自動任務：透過 gh 檢查，第一次檢查記下已經在的，新開的以資料送到團隊 | Codex | **要等的事** → **GitHub 上有新的 pull request 或 CI 失敗**（A pull request or a failed CI run on GitHub）；填 `not a repo` 時表單說 **Give the GitHub repository as owner/name**（和伺服器一樣），`https://github.com/octo/app` 當作 `octo/app`；說明提到你自己的 GitHub CLI，側邊欄的時鐘寫著 **when a pull request is opened in octo/app**。**立即檢查** 執行假的 `gh`（`pr list --repo octo/app --state all …`），記下 #41，什麼都不送；標題含有 `</event>` 的 #42 讓下一次 **立即檢查** 送出訊息一次，它的 **What is new on GitHub** 區塊列出 #42 與它的分支，沒有 #41；Codex 收到的是 `<event source="github">`，標題的 `<` 寫成 `\u003c`。 |
-| 每週自動任務草稿 | Claude Code | **新自動任務**打開在「1 / 3」，訊息是空的，**下一步**（Next）變灰，目標收在**更多設定**。以合成音訊錄音並將轉寫結果插入任務欄位。只加附件時不能往下。用 Tab 依序經過常用 App、附件、麥克風與第一個範例，再用鍵盤開啟常用 App，可複選多項。管理連線後返回，訊息、App 選項、附件與目標仍保留，還沒建立任何任務。在「2 / 3」選**每週幾**（On certain days）11:15，下面寫出下一次。摘要寫著訊息和 *Weekdays at 11:15*；在它的**更多設定**勾選每次開新對話、填標題並自動採用團隊，經過首席設定回來仍在摘要，全部都在。確認建立才會把選取的 App 名稱寫入任務。建立時只組隊，下次新建是空白任務，預設每天，並記得自動採用團隊。 |
-| 新自動任務離開去別頁時保留草稿，回來可以繼續填寫或重新開始 | — | **Sum up meeting notes** 把整句放進框裡並聚焦；第二步選 **On certain days**。去新對話再回來，**1 unfinished draft** 寫出訊息和 *You stopped at step 2: When should it run?*；**Continue** 回到第二步，選擇還在。再離開一次，按 **Start over**（確認後）回到空白的「1 / 3」。 |
+| 每週自動任務草稿 | Claude Code | **新自動任務**打開在「1 / 3」，訊息是空的，**下一步**（Next）變灰，目標收在**更多設定**。以合成音訊錄音並將轉寫結果插入任務欄位。只加附件時不能往下。用 Tab 依序經過常用 App、附件、麥克風與第一個範例，再用鍵盤開啟常用 App，可複選多項。管理連線後返回，訊息、App 選項、附件與目標仍保留，還沒建立任何任務。在「2 / 3」選**每週幾**（On certain days）11:15，下面寫出下一次。摘要寫著訊息和 *Weekdays at 11:15*；在它的**更多設定**勾選每次開新對話並自動採用團隊，不用填標題（對話以訊息的第一行為名），經過首席設定回來仍在摘要，全部都在。確認建立才會把選取的 App 名稱寫入任務。建立時只組隊，下次新建是空白任務，預設每天，並記得自動採用團隊。 |
+| 新自動任務離開去別頁時保留草稿，回來可以繼續填寫或重新開始 | — | **Word of the day** 把整句放進框裡並聚焦；第二步選 **On certain days**。去新對話再回來，**1 unfinished draft** 寫出訊息和 *You stopped at step 2: When should it run?*；**Continue** 回到第二步，選擇還在。再離開一次，按 **Start over**（確認後）回到空白的「1 / 3」。 |
 | 事件草稿 | Claude Code | 在第二步選**事情發生時**（When something happens），跟著缺少帳號的連結到帳號設定（`#/settings/apps/mail`：**Mail** 那一列已展開、在畫面上，回到草稿的連結也在），再返回同一步，保留事件草稿（行事曆來源的連結開到 `#/settings/apps/calendar`），改選檔案事件，從摘要建立。 |
 | 建立 webhook | Claude Code | 選**不定時**後，摘要的**更多設定**裡有**同時建立 webhook**（Create a webhook too；打開前收合）；權杖只顯示一次，外部程式可用它啟動任務。 |
 
@@ -915,6 +917,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 「檔案」裡檔案的動作排成一行，⋯ 的「複製路徑」在畫面內打開（2 個情境，英文與中文） | — | 在 412 與 360px 打開 Markdown 檔：編輯、預覽／原始內容、下載、重新整理與 ⋯ 在同一行（編輯與下載只顯示圖示，螢幕閱讀器仍讀得到名稱），預覽與原始內容完整顯示；⋯ 的選單（有**複製路徑**）在畫面內打開。 |
 | 設定的分類在頁面捲動時固定在頂端，在選單按鈕旁 | — | 頁面頂端時在標題下；捲動後在最上方，與選單按鈕的垂直中線相差不超過 1px，排在它旁邊，從那裡仍能打開**進階**（Advanced）；連結打開的卡片（`#/settings/voice`）出現在它下方。 |
 | 用觸控時，輸入框上方的每一行一直延伸到輸入框，從一行的上緣到輸入框，字在正中間 | Claude Code | 和用滑鼠時一樣（見「成員如何輪流發言」），這一行高 32px：**改問全隊**（Ask the whole team）與回覆的圖示有 44px 的觸控範圍，最後一則回覆的不伸出訊息列表的底；在平板寬度，點回覆的圖示時點到的是圖示。 |
+| 成員狀態列排成兩行時，上下仍留一行時的空間 | Claude Code | 三位成員工作中（Analyst、Critic、Synthesizer），在 Pixel 7 上排成兩行：從上緣到第一行的頭像、從最後一行的頭像到下緣，和排成一行時（平板寬度，三位放得下）相差不超過半個像素，第一行不會貼著上方的訊息。 |
+| 按鈕旁有很長的文字時，按鈕的字仍在一行，讓位的是文字（2 個情境，英文與中文） | Claude Code | 用觸控、在 320 與 390px，每個按鈕的字都在一行：設定 → App 裡電腦的**刪除**（旁邊是很長的資料夾名稱與路徑）、登入設定的**解除帳號連結**（旁邊是很長的地址；電腦與 Google 帳號用 `page.route` 代替）、瀏覽器路徑的**儲存**（在那一列裡，放不下時排到欄位下一行）、通知裡的 **iPhone · Safari** 與 **Android · Chrome**，以及 Claude Code 自己載入的內容裡每個分頁的名稱（**內建工具**…）；Claude Code 卡片裡 subagent 與 workflow 的徽章在卡片內，放不下時排到文字下一行；已登入的瀏覽器名稱與「**· 這個瀏覽器**」放不下時換行，都不截斷；刪除、解除帳號連結與瀏覽器的登出旁的文字至少有 192px（12rem），否則按鈕排到文字下方；每一頁（也打開 Slack 的「從 Relay 發送」設定）都不會橫向捲動，頁面和其中任何一個框（設定的捲動區）都不會，設定的分類列除外。 |
+| 出錯的成員在狀態列裡，「沒能完成。」和「重試」都在一行；名字太長時讓位（2 個情境，英文與中文） | Claude Code | 在 320px，兩位成員出錯（`e2e:error`），其中一位叫 *Synthesizer-with-a-long-name*：它的那句話、**重試**和名字各占一行（22px），名字以「…」截斷，紅點完整（8×8），全都在那一列裡。 |
 | 團隊回答後收合的團隊設計只占一行，只截斷名字（2 個情境，英文與中文） | Claude Code | 直接採用首席成員組的團隊；五個名字、320px 寬時仍是一行，在卡片內：名字以「…」結尾，*Answered:*／已回答與**查看團隊**完整，查看團隊有手指的高度（44px）。 |
 | 從電腦首頁連接手機 | — | 側欄和收合後的首頁入口可直達「連接手機」內的配對操作。登出仍在「已登入的瀏覽器」中。手機能切換 Android／iPhone 圖解並開啟通知設定，關閉網頁、登出後電腦端狀態會更新。 |
 | 安裝 Tailscale 後配對 | — | 下載碼與登入碼分開；用帶有 8443 port 的模擬分享位址產生連結，獨立瀏覽器用真實代碼登入一次。 |

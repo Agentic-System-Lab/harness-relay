@@ -43,8 +43,8 @@ export function BrowsersCard({ browsers }: { browsers: BrowserSessions }) {
           {list.map((s) => (
             <li key={s.id} className="share-row">
               <div className="share-row-text">
-                <span className="share-row-title">
-                  {s.label}
+                <span className="share-row-title browser-row-title">
+                  <span>{s.label}</span>
                   {s.current && <span className="muted small"> · {b.current}</span>}
                 </span>
                 <span className="muted small">{b.used(when(s.createdAt), when(s.lastUsedAt))}</span>
