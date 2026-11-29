@@ -100,6 +100,7 @@ import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
 import { Loading } from './Loading';
 import { placeFiles } from '../filePlaces';
+import { DialogClose } from './DialogShell';
 import type { FilePlace } from './ResultCard';
 
 // Loaded when first opened, not with the chat: the file browser, the schedule and sharing.
@@ -882,6 +883,11 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
 
   // Still at work after 10 seconds (8.8, 9.3): a line says so; the message box stays usable.
   const slow = useSlow(state.running);
+  // A run starting (a question sent, sent again, edited, retried, an automation): a reply picked to
+  // follow up on, or the whole team, was for before it.
+  useEffect(() => {
+    if (state.running) setFollowUpChoice(undefined);
+  }, [state.running]);
 
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
@@ -1509,9 +1515,7 @@ function DiffModal({ title, load, onClose }: { title: string; load: () => Promis
       >
         <header className="drawer-head">
           <h2>{title}</h2>
-          <button className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         {error ? (
           <p className="error-line">{error}</p>
@@ -1684,9 +1688,7 @@ function TeamDrawer({
       >
         <header className="drawer-head">
           <h2>{t.chat.teamSettings}</h2>
-          <button className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <p className="muted small">{t.chat.drawerNote}</p>
         {proposed && <p className="small drawer-pending">{t.chat.drawerPending}</p>}

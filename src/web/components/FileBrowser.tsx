@@ -32,7 +32,7 @@ import { CodeView } from './CodeView';
 import { CopyButton } from './CopyButton';
 import { DiscardConfirm } from './DiscardConfirm';
 import { FileEditor, useFolderWrites } from './FileEditing';
-import { ChevronIcon, CopyIcon, DownloadIcon, FolderIcon, PencilIcon, TrashIcon } from './icons';
+import { ChevronIcon, CopyIcon, DownloadIcon, ExternalIcon, FolderIcon, PencilIcon, PreviewIcon, TrashIcon } from './icons';
 import { Markdown } from './Markdown';
 import { NotebookPreview } from './NotebookPreview';
 import { useAfter } from './useAfter';
@@ -40,6 +40,7 @@ import { useDialog } from './useDialog';
 import '../dialogs.css';
 import { Loading } from './Loading';
 import { lastPlace } from '../filePlaces';
+import { DialogClose } from './DialogShell';
 import { PdfPreview } from './PdfPreview';
 
 /** A dialog to browse the conversation's working directory (or an agent's worktree) and preview files. */
@@ -251,9 +252,7 @@ export function FileBrowser({
               ))}
             </select>
           )}
-          <button className="icon-button" onClick={() => leaving(onClose)} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={() => leaving(onClose)} />
         </header>
 
         <div className="file-browser-body">
@@ -625,7 +624,7 @@ function Preview({
       title={t.files.downloadHint(name)}
     >
       <DownloadIcon size={14} />
-      {t.files.download}
+      <span className="action-label">{t.files.download}</span>
     </a>
   );
 
@@ -657,12 +656,13 @@ function Preview({
           {editable && !inEditor && (
             <button className="ghost small-button file-edit-button" onClick={() => setEditing(true)} title={t.filesEdit.editHint(name)}>
               <PencilIcon size={14} />
-              {t.filesEdit.edit}
+              <span className="action-label">{t.filesEdit.edit}</span>
             </button>
           )}
           {app && preview && (
-            <button className="ghost small-button" onClick={() => onPreview(app)}>
-              {t.appPreview.open}
+            <button className="ghost small-button" onClick={() => onPreview(app)} title={t.appPreview.open}>
+              <PreviewIcon size={14} />
+              <span className="action-label">{t.appPreview.open}</span>
             </button>
           )}
           {!inEditor && preview?.kind === 'text' && (isMarkdown(name) || notebook) && (
@@ -676,8 +676,9 @@ function Preview({
             </div>
           )}
           {(preview?.kind === 'image' || preview?.kind === 'video') && (
-            <a className="ghost small-button button-link" href={raw} target="_blank" rel="noreferrer">
-              {t.files.openRaw}
+            <a className="ghost small-button button-link" href={raw} target="_blank" rel="noreferrer" title={t.files.openRaw}>
+              <ExternalIcon size={14} />
+              <span className="action-label">{t.files.openRaw}</span>
             </a>
           )}
           {preview && download}

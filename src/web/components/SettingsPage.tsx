@@ -184,17 +184,22 @@ export function SettingsPage({
       if (!item) return;
     }
     if (!loaded) return;
-    const card = document.getElementById(sectionId(section!));
-    const layout = card?.closest('.page-inner');
-    if (!card || !layout || !scroller) return;
-    let previous: number | undefined;
+    const layout = scroller?.querySelector<HTMLElement>('.page-inner');
+    if (!layout || !scroller) return;
+    let previous: string | undefined;
     let row: HTMLElement | null = null;
+    // Found again each time: a card can come after the settings (its own status first), and the page
+    // grows when it does. Aligned again when it moves, or when the page grows under it: a page not yet
+    // tall enough stopped it short of the top.
     const align = () => {
+      const card = document.getElementById(sectionId(section!));
+      if (!card) return;
       if (item && !row) row = openItem(item);
       const target = row ?? card;
       const offset = Math.round(target.getBoundingClientRect().top - layout.getBoundingClientRect().top);
-      if (offset === previous) return;
-      previous = offset;
+      const where = `${offset}:${layout.offsetHeight}`;
+      if (where === previous) return;
+      previous = where;
       target.scrollIntoView({ block: 'start', behavior: 'instant' });
     };
     align();
@@ -269,6 +274,24 @@ export function SettingsPage({
   };
   const tools = useToolLibrary();
 
+  // On a phone the categories stay at the top of the page as it scrolls (design 8.5), beside the menu
+  // button: `stuck` once they reach it, so that they make room for the button.
+  const categories = useRef<HTMLElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const nav = categories.current;
+    const page = nav?.closest('.settings-page');
+    if (!nav || !page) return;
+    const check = () => setStuck(page.scrollTop > 0 && nav.getBoundingClientRect().top - page.getBoundingClientRect().top < 1);
+    check();
+    page.addEventListener('scroll', check, { passive: true });
+    window.addEventListener('resize', check);
+    return () => {
+      page.removeEventListener('scroll', check);
+      window.removeEventListener('resize', check);
+    };
+  }, []);
+
   return (
     <div className="page scroll settings-page">
       <div className="page-inner settings-layout">
@@ -282,8 +305,11 @@ export function SettingsPage({
           </div>
         </header>
 
+        {/* On a phone the link back to the draft is under the title, where it scrolls away: the
+            categories alone stay at the top (one of the two copies shows, by the screen's width). */}
+        {draftLink && <div className="settings-return-phone">{draftLink}</div>}
         <div className="settings-body">
-          <nav className="settings-categories" aria-label={t.settings.categoriesLabel}>
+          <nav ref={categories} className={`settings-categories ${stuck ? 'stuck' : ''}`} aria-label={t.settings.categoriesLabel}>
             {draftLink}
             <ul>
               {SETTINGS_CATEGORIES.map((c) => (

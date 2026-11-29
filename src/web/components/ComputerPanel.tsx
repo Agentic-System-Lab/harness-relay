@@ -20,6 +20,7 @@ import { itemHref } from '../route';
 import { isAppWindow } from '../update';
 import { DownloadProgress } from './AppDependencyInstall';
 import { PanelDivider } from './PanelDivider';
+import { DialogClose } from './DialogShell';
 import { useDialog } from './useDialog';
 
 /** Keys the panel offers in a menu, for a phone's keyboard that has none of them. */
@@ -234,9 +235,7 @@ export function ComputerPanel({
               {c.viewer}
             </button>
           )}
-          <button type="button" className="icon-button" aria-label={t.common.close} onClick={onClose}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         {view && !view.available && status === 'off' ? (
           // Where Cua is installed: Settings' Computer (Cua) row, opened there, as the guided tour's Install Cua does.

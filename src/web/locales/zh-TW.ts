@@ -84,7 +84,7 @@ export const zhTW = {
     next: '下一步',
     create: '建立',
     fill: '幫我填好',
-    fillClose: '收起',
+    fillClose: '關閉首席成員的代填框',
     change: '修改',
     more: '更多設定',
     details: '詳細設定',
@@ -1075,7 +1075,6 @@ export const zhTW = {
     diagramFailed: '這張 Mermaid 圖無法繪製，因此顯示原始碼。',
     retry: '重試',
     followUp: (name: string) => `追問 @${name}`,
-    followUpText: '追問這則回覆',
     retryTitle: '讓這位成員重新回答',
     share: '分享',
     shareTitle: '把到這則回覆為止的對話複製或分享出去',
@@ -1673,7 +1672,6 @@ export const zhTW = {
       back: '上一頁',
       forward: '下一頁',
       reload: '重新載入',
-      hide: '先隱藏',
       screen: '網頁畫面：點擊、捲動或打字都會傳給它',
       typeHere: '在這裡打字，會送到網頁',
       typeLabel: '輸入到網頁',
@@ -3846,7 +3844,7 @@ export const zhTW = {
       },
       {
         title: '收到回覆後',
-        body: '下一題預設由剛才單獨回答的成員接手，按「改問全隊」或回覆下方的「追問這則回覆」可以換人。按該則回覆的「分享」可分享從開頭到這裡的對話。在你的提問下方展開「問題用量明細」，可比較各階段的 token 數與費用。',
+        body: '下一題預設由剛才單獨回答的成員接手，按「改問全隊」或回覆下方的追問圖示可以換人。按該則回覆的「分享」可分享從開頭到這裡的對話。在你的提問下方展開「問題用量明細」，可比較各階段的 token 數與費用。',
       },
       {
         title: '在其他裝置打開',

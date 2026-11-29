@@ -3131,6 +3131,13 @@ details.sub .model-picker {
   flex-wrap: wrap;
 }
 
+/* Over the reach the line under them has by touch (who answers next, the decision reminder): where they
+   overlap, a reply's buttons take the tap, and the line the rest (its time and tokens are only words). */
+.msg-actions .msg-action {
+  position: relative;
+  z-index: 1;
+}
+
 /* Under an agent's reply: copy and retry on the left, the time, cost and tokens at the right edge. */
 .msg-actions .msg-meta {
   margin-left: auto;
@@ -3163,6 +3170,19 @@ details.sub .model-picker {
   height: 28px;
   padding: 0;
   border-radius: 8px;
+}
+
+/* By touch, a finger's height (44px) to tap a reply's icons, without making their row taller: down and up
+   over the row's own room, and sideways to half the gap between them. */
+@media (pointer: coarse) {
+  .msg-action.icon-action::after {
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: -1px;
+    bottom: -8px;
+    left: -1px;
+  }
 }
 
 .msg-action:hover:not(:disabled) {
@@ -3721,11 +3741,14 @@ a.branch-source:hover {
    kind and size, three lines of it or a picture, Open and Download. */
 .result-cards {
   display: grid;
+  /* One column that never grows past the reply: a long line inside is cut (an ellipsis), not spilled. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
 .result-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 14px 16px;
   border: 1px solid var(--border);
@@ -3761,6 +3784,7 @@ a.branch-source:hover {
 }
 
 .result-card-preview {
+  min-width: 0;
   padding-left: 12px;
   border-left: 2px solid var(--border);
   font-size: 14px;
@@ -4370,8 +4394,9 @@ video.chat-media {
 /* Above the home indicator on phones (index.html sets viewport-fit=cover). */
 .composer-dock {
   /* The one line over the message box (who answers next, the decision reminder, still working), whichever
-     shows: one height, its content centred (design language, section 3), so the box never moves between them. */
-  --context-line: 32px;
+     shows: one height, its content centred (design language, section 3), so the box never moves between them;
+     close to the box (its words 10px above it), with a mouse or by touch. */
+  --context-line: 24px;
   position: relative;
   padding: 0 20px max(10px, env(safe-area-inset-bottom));
 }
@@ -8842,14 +8867,20 @@ summary + .checks-editor-body {
 
 .file-browser-head h2 {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   margin: 0;
   margin-right: auto;
+  white-space: nowrap;
 }
 
 .file-root {
+  /* Gives way to the title and Close on a phone, its name cut, rather than pushing Close off the head. */
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 260px;
+  text-overflow: ellipsis;
 }
 
 .file-browser-body {
@@ -9262,6 +9293,49 @@ summary + .checks-editor-body {
   gap: 6px;
 }
 
+/* A phone: the file's actions on one line (design language 4: one row), so that ⋯ stays at its end and its
+   menu opens on the screen. Edit, Download, Open and Open in new tab show their icons alone, their names
+   kept for screen readers and in their titles; Rendered / Source takes the room left, cut if it must. */
+@media (max-width: 560px) {
+  .preview-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .preview-actions .action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .preview-actions > .small-button {
+    flex: none;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+  }
+
+  .preview-actions .segmented {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .preview-actions .segmented button {
+    /* As wide as its word, shrunk (and cut) only where a phone has less room than that. */
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 /* The CLIs a library item is given to by default */
 .provider-picks {
   display: inline-flex;
@@ -9472,9 +9546,14 @@ summary + .checks-editor-body {
   font-weight: 600;
 }
 
-.settings-categories .settings-return-draft {
+.settings-categories .settings-return-draft,
+.settings-return-phone .settings-return-draft {
   align-self: flex-start;
   padding: 0 4px;
+}
+
+.settings-return-phone {
+  display: none;
 }
 
 .settings-panels,
@@ -9620,8 +9699,36 @@ a.settings-member-row:hover {
     gap: 16px;
   }
 
+  /* At the top of the page as it scrolls, a band of the page's colour from edge to edge, its links in
+     the middle of the menu button's height and, once there, beside it. */
   .settings-categories {
-    position: static;
+    top: 0;
+    z-index: 5;
+    margin: -6px calc(-1 * var(--page-pad));
+    padding: 6px var(--page-pad);
+    background: var(--bg);
+    transition: padding-left 0.15s ease;
+  }
+
+  .settings-categories.stuck {
+    padding-left: 52px;
+    box-shadow: 0 1px 0 var(--border);
+  }
+
+  /* The band holds the categories alone: the link back to the draft is under the title. */
+  .settings-categories .settings-return-draft {
+    display: none;
+  }
+
+  .settings-return-phone {
+    display: block;
+  }
+
+  /* A card or row a link opens comes out below that band, not under it. */
+  .card[id^='settings-'],
+  .app-row[id],
+  .library-category[id] {
+    scroll-margin-top: 72px;
   }
 
   .settings-categories ul {
@@ -10379,6 +10486,11 @@ a.share-action {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* Close at the box's top right, as every panel's (design language 4). */
+.team-reviser-head .relay-dialog-close {
+  margin-left: auto;
 }
 
 .team-reviser textarea {
@@ -11595,7 +11707,7 @@ a.share-action {
   .app-preview .drawer-head h2 {
     grid-column: 1 / 3;
   }
-  .app-preview .drawer-head .icon-button {
+  .app-preview .drawer-head .relay-dialog-close {
     grid-area: 1 / 3;
   }
 }
@@ -11607,7 +11719,7 @@ a.share-action {
   align-items: center;
 }
 
-.computer-panel .drawer-head .icon-button {
+.computer-panel .drawer-head .relay-dialog-close {
   margin-inline-start: auto;
 }
 
@@ -12368,7 +12480,7 @@ summary:focus-visible,
 .route-choice {
   background: none;
   border: none;
-  padding: 4px 2px;
+  padding: 0 2px;
   color: var(--text);
   font-weight: 600;
   text-decoration: underline;
@@ -12386,7 +12498,7 @@ summary:focus-visible,
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  padding: 4px 10px;
+  padding: 1px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
@@ -12449,16 +12561,29 @@ summary:focus-visible,
     --composer-control: 44px;
   }
 
-  .composer-dock {
-    --context-line: 44px;
-  }
-
   .composer .send {
     min-width: 44px;
   }
 
-  .route-choice,
+  /* A finger's size (44px) to tap, past the 24px line over the box without taking room in it: up over
+     the messages' last lines rather than down into the box. */
+  .composer-context .route-choice,
   .decision-reminder {
+    position: relative;
+  }
+
+  .composer-context .route-choice::after,
+  .decision-reminder::after {
+    content: '';
+    position: absolute;
+    right: -4px;
+    bottom: -6px;
+    left: -4px;
+    height: 44px;
+  }
+
+  /* Elsewhere (a folded team design's View team) the button is itself a finger's height. */
+  .route-choice:not(.composer-context .route-choice) {
     min-height: 44px;
   }
 
@@ -12472,38 +12597,42 @@ summary:focus-visible,
 .plan-card.plan-folded {
   flex-direction: row;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   padding: 8px 14px;
   font-size: 14px;
   color: var(--muted);
 }
 
-.plan-card.plan-folded > span:first-of-type {
+.plan-card.plan-folded > * {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Only the names give way on a narrow screen, cut with an ellipsis (all of them in its title). */
+.plan-card.plan-folded > .plan-folded-text {
+  flex: 0 1 auto;
+  display: flex;
+  min-width: 0;
   color: var(--text);
+}
+
+.plan-folded-text > span {
+  flex: none;
+  white-space: pre;
+}
+
+.plan-folded-text > .plan-folded-names {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plan-head .plan-fold {
   margin-left: auto;
   font-size: 13px;
-}
-
-/* "Follow up on this reply": an icon with its words, where the reply ends. */
-.msg-action.text-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-@media (pointer: coarse) {
-  .msg-action.text-action {
-    min-height: 44px;
-  }
 }
 
 /* New chat's examples under the box: pills that put a whole question in it. */
@@ -12663,14 +12792,14 @@ summary:focus-visible,
 .team-status {
   list-style: none;
   max-width: 840px;
-  /* Room above it: the dock has none, and the last message's lines would touch it. */
-  margin: 12px auto 8px;
+  /* Its room above is the messages' (6px, then the line's own): see `.chat:has(…) .messages-inner`. */
+  margin: 0 auto 6px;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
   font-size: 14px;
-  line-height: 22px;
+  line-height: var(--context-line);
 }
 
 .member-state {
@@ -12745,23 +12874,28 @@ summary:focus-visible,
   min-height: 32px;
 }
 
+/* The lines over the message box (who works now, still working, who answers next, a decision waiting): close
+   to the box and in the middle of the room between the messages and it (design language, section 3). Each
+   line has as much room above its words as below them, then 6px to what follows: the messages end 6px above
+   the first, so its words are as far from them (10px) as the last line's are from the box. */
+.chat:has(.composer-dock > :is(.team-status, .still-working, .preparing-line, .error-line), .composer-dock .composer-context)
+  .messages-inner {
+  padding-bottom: 6px;
+}
+
 /* After 10 seconds of work (9.3): one quiet line above the message box, which stays usable. */
 .still-working {
-  /* Lined up with the message box and the line above it; room above it when it comes first. As tall as
-     the decision reminder's line, which takes its place when a card waits. */
+  /* Lined up with the message box and the line above it. As tall as the decision reminder's line, which
+     takes its place when a card waits. */
   display: flex;
   align-items: center;
   min-height: var(--context-line);
-  margin: 12px auto 6px;
+  margin: 0 auto 6px;
   max-width: 840px;
   width: 100%;
   padding: 0;
   color: var(--muted);
   font-size: 13px;
-}
-
-.team-status + .still-working {
-  margin-top: 0;
 }
 
 .member-retry {

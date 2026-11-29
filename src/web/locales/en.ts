@@ -57,7 +57,7 @@ export const en: Messages = {
     next: 'Next',
     create: 'Create',
     fill: 'Fill it in for me',
-    fillClose: 'Hide',
+    fillClose: "Close the lead member's box",
     change: 'Change',
     more: 'More settings',
     details: 'Detailed settings',
@@ -1055,7 +1055,6 @@ export const en: Messages = {
     diagramFailed: 'This Mermaid diagram could not be drawn, so its source is shown.',
     retry: 'Retry',
     followUp: (name) => `Ask @${name} a follow-up question`,
-    followUpText: 'Follow up',
     retryTitle: 'Let this member answer again',
     share: 'Share',
     shareTitle: 'Copy or share the conversation up to this reply',
@@ -1651,7 +1650,6 @@ export const en: Messages = {
       back: 'Back',
       forward: 'Forward',
       reload: 'Reload',
-      hide: 'Hide for now',
       screen: 'The page: clicks, scrolling and typing go to it',
       typeHere: 'Type here: it goes to the page',
       typeLabel: 'Type into the page',
@@ -3856,7 +3854,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Whoever answered alone answers next; Ask the whole team or Follow up changes it. Share under a reply shares the chat. Question usage below your question shows tokens and cost by stage.',
+        body: 'Whoever answered alone answers next; Ask the whole team or a reply’s follow-up icon changes it. Share under a reply shares the chat. Question usage shows tokens and cost by stage.',
       },
       {
         title: 'Open on another device',

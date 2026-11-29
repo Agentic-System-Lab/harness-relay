@@ -9,6 +9,7 @@ import {
   changeStep,
   composer,
   composerRowOffset,
+  linesOverBoxRoom,
   finishedReply,
   flowNext,
   homePage,
@@ -16,6 +17,7 @@ import {
   openTeamChat,
   openMoreSettings,
   openSettingsCategory,
+  TURN_MS,
 } from '../support/app';
 import { logged, withClis } from '../support/clis';
 
@@ -714,6 +716,242 @@ test.describe('on a phone', () => {
     expect(await full.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await sideways()).toBeLessThanOrEqual(1);
   });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`a file's actions in Files stay on one line, and ⋯'s Copy path opens on the screen (${lang})`, async ({ page, relay }) => {
+        writeFileSync(join(relay.workDir, 'critic-final.md'), '# E1b review\n\nPassed.\n');
+        // Two working folders: the head has the folder picker too, beside its title and Close.
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {
+          extraCwds: [relay.addProject('website-redesign-assets')],
+        });
+        const files = lang === 'en' ? 'Files' : '檔案';
+        await page
+          .locator('.chat-head')
+          .getByRole('button', { name: lang === 'en' ? 'More' : '更多' })
+          .tap();
+        await page.locator('.chat-head').getByRole('button', { name: files }).tap();
+        const panel = page.getByRole('dialog', { name: files });
+        await panel.getByTitle('critic-final.md', { exact: true }).tap();
+        const actions = panel.locator('.preview-actions');
+        // Edit, Rendered / Source, Download, refresh and ⋯: the most a file has.
+        await expect(actions.locator('.segmented')).toBeVisible();
+        for (const width of [412, 360]) {
+          await page.setViewportSize({ width, height: 844 });
+          // The head: title, folder picker and Close on one line, Close inside the screen.
+          const head = await panel.locator('.file-browser-head').evaluate((h) => {
+            const kids = [...h.children].map((c) => c.getBoundingClientRect());
+            return {
+              lines: new Set(kids.map((b) => Math.round((b.top + b.height / 2) / 4))).size,
+              right: Math.max(...kids.map((b) => b.right)),
+              picker: h.querySelector('select') !== null,
+            };
+          });
+          expect(head, `${width}px`).toMatchObject({ lines: 1, picker: true });
+          expect(head.right, `${width}px`).toBeLessThanOrEqual(width);
+          await expect(panel.getByRole('button', { name: lang === 'en' ? 'Close' : '關閉', exact: true })).toBeInViewport({ ratio: 1 });
+          const r = await actions.evaluate((row) => {
+            const kids = [...row.children].filter((c) => (c as HTMLElement).offsetParent);
+            // Their middles (they differ in height, centred on one line), to within 2px.
+            const tops = new Set(
+              kids.map((c) => {
+                const b = c.getBoundingClientRect();
+                return Math.round((b.top + b.height / 2) / 4);
+              }),
+            );
+            return {
+              lines: tops.size,
+              right: row.getBoundingClientRect().right,
+              fits:
+                Math.round(Math.max(...kids.map((c) => c.getBoundingClientRect().right))) <= Math.round(row.getBoundingClientRect().right),
+            };
+          });
+          expect(r.lines, `${width}px`).toBe(1);
+          expect(r.fits, `${width}px`).toBe(true);
+          // Rendered / Source whole, not cut.
+          for (const b of await actions.locator('.segmented button').all())
+            expect(await b.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}px`).toBe(true);
+          // Named for a screen reader though shown as icons.
+          await expect(actions.getByRole('button', { name: lang === 'en' ? 'Edit' : '編輯', exact: true })).toBeVisible();
+          await expect(actions.getByRole('link', { name: lang === 'en' ? 'Download' : '下載', exact: true })).toBeVisible();
+          // ⋯ at the line's end: its menu opens inside the screen.
+          await actions.locator('.more-menu-button').tap();
+          const copy = actions.getByRole('button', { name: lang === 'en' ? 'Copy path' : '複製路徑' });
+          await expect(copy).toBeVisible();
+          const box = (await actions.locator('.more-menu-list').boundingBox())!;
+          expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
+          await actions.locator('.more-menu-button').tap();
+        }
+      });
+    });
+
+  test("Settings' categories stay at the top as the page scrolls, beside the menu button, and a card a link opens comes out below them", async ({
+    page,
+    relay,
+  }) => {
+    // Its settings loaded first: a category's page goes back to its top when they come.
+    const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/settings');
+    await page.goto(`${relay.base}/#/settings`);
+    await loaded;
+    const nav = page.getByRole('navigation', { name: 'Settings categories' });
+    await expect(nav).toBeVisible();
+    const place = () =>
+      page.evaluate(() => {
+        const band = document.querySelector('.settings-categories')!.getBoundingClientRect();
+        const link = document.querySelector('.settings-categories a')!.getBoundingClientRect();
+        const menu = document.querySelector('.menu-button')!.getBoundingClientRect();
+        return {
+          top: band.top,
+          bottom: band.bottom,
+          link: link.top + link.height / 2,
+          linkLeft: link.left,
+          menu: menu.top + menu.height / 2,
+          menuRight: menu.right,
+        };
+      });
+    // At the page's top they are under its title.
+    expect((await place()).top).toBeGreaterThan(100);
+    await expect(nav).not.toHaveClass(/stuck/);
+    await expect
+      .poll(async () => {
+        await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, 600));
+        return nav.getAttribute('class');
+      })
+      .toMatch(/stuck/);
+    // Scrolled: at the very top, in the middle of the menu button's height and beside it.
+    await expect.poll(async () => (await place()).linkLeft - (await place()).menuRight).toBeGreaterThanOrEqual(4);
+    const stuck = await place();
+    expect(stuck.top).toBe(0);
+    expect(Math.abs(stuck.link - stuck.menu)).toBeLessThanOrEqual(1);
+    await nav.getByRole('link', { name: 'Advanced', exact: true }).tap();
+    await expect(nav.getByRole('link', { name: 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
+    // A card a link opens, lower on its page: below them, not under them.
+    await page.goto(`${relay.base}/#/settings/voice`);
+    await expect(nav).toHaveClass(/stuck/);
+    await expect
+      .poll(async () => Math.round((await page.locator('#settings-voice').boundingBox())!.y - (await place()).bottom))
+      .toBeGreaterThanOrEqual(8);
+    // Come from New chat's draft: the link back to it is under the title, not in the band, which stays
+    // as it was, the linked card below it.
+    await page.goto(`${relay.base}/#/new`);
+    await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
+    await page.evaluate(() => (location.hash = '#/settings/voice'));
+    const back = page.getByRole('link', { name: en.newChat.returnToDraft });
+    await expect(back).toHaveCount(1);
+    await expect(nav.getByRole('link', { name: en.newChat.returnToDraft })).toHaveCount(0);
+    await expect(nav).toHaveClass(/stuck/);
+    expect(Math.round((await nav.boundingBox())!.height)).toBe(56);
+    await expect
+      .poll(async () => Math.round((await page.locator('#settings-voice').boundingBox())!.y - (await place()).bottom))
+      .toBeGreaterThanOrEqual(8);
+    await page.locator('.settings-page').evaluate((el) => (el.scrollTop = 0));
+    await expect(back).toBeInViewport();
+    await back.tap();
+    await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
+  });
+
+  test('the lines over the message box sit close to it, in the middle between the last message and the box, by touch', async ({
+    page,
+    relay,
+  }) => {
+    await page.clock.install();
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    const ask = async (text: string) => {
+      await composer(page).fill(text);
+      await page.locator('.composer .send').tap();
+    };
+    // A reply long enough that the messages reach the lines.
+    await ask('Tell me everything e2e:long');
+    await finishedReply(page, 'Claude');
+    await expect(page.locator('.composer-context')).toContainText('@Claude answers next');
+    const close = async (what: string) => {
+      const { above, below } = await linesOverBoxRoom(page);
+      expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(12);
+      // Within 3px: the list's end lands on a whole pixel when scrolled, up to 2px off its last line.
+      expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(3);
+    };
+    await close('who answers next');
+    // A finger's size (44px) to tap "Ask the whole team" though the line is 24px: where a tap lands on it.
+    const tapHeight = (button: Locator) =>
+      button.evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const on = (y: number) => b.contains(document.elementFromPoint(x, y));
+        let top = r.top + 1;
+        while (on(top - 1)) top--;
+        let bottom = r.bottom - 1;
+        while (on(bottom + 1)) bottom++;
+        return bottom - top + 1;
+      });
+    expect(await tapHeight(page.locator('.composer-context .route-choice'))).toBeGreaterThanOrEqual(43);
+    // A reply's icons too, without their row being taller.
+    const icons = page.locator('.msg-agent').last().locator('.msg-actions .icon-action');
+    for (const icon of await icons.all()) expect(await tapHeight(icon)).toBeGreaterThanOrEqual(43);
+    // On a tablet's width the line's reach lies under the last reply's icons: a tap on them is theirs.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const theirs = await icons.evaluateAll((buttons) =>
+      buttons.map((b) => {
+        const r = b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2));
+      }),
+    );
+    expect(theirs.length).toBeGreaterThan(2);
+    expect(theirs).not.toContain(false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ask('Take your time e2e:slow=40');
+    await expect(page.locator('.team-status')).toBeVisible();
+    await page.clock.fastForward(11_000);
+    await expect(page.locator('.still-working')).toBeVisible();
+    await close('still working');
+  });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`a team design folded once it answered keeps to one line, only its names cut (${lang})`, async ({ page, relay }) => {
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { autoTeam: true, autoConfirm: true });
+        await composer(page).fill('Hello there');
+        await page.locator('.composer .send').tap();
+        await finishedReply(page, 'Claude', TURN_MS * 2);
+        const folded = page.locator('.plan-card.plan-folded');
+        const answered = lang === 'en' ? 'Answered:' : '已回答';
+        await expect(folded).toContainText(answered);
+        // A team of five on a narrow phone: the names give way, never "answered" nor View team.
+        await folded.locator('.plan-folded-names').evaluate((el) => {
+          el.textContent = ['@Comedian', '@Claude', '@Codex', '@Researcher', '@Critic'].join('、');
+        });
+        await page.setViewportSize({ width: 320, height: 700 });
+        const line = await folded.evaluate((el) => {
+          const kids = [...el.querySelectorAll(':scope > *, .plan-folded-text > *')].filter((c) => (c as HTMLElement).offsetParent);
+          const middles = new Set(
+            kids.map((c) => {
+              const b = c.getBoundingClientRect();
+              return Math.round((b.top + b.height / 2) / 4);
+            }),
+          );
+          const cut = (s: string) => {
+            const e = el.querySelector(s) as HTMLElement;
+            return e.scrollWidth > e.clientWidth;
+          };
+          return {
+            lines: middles.size,
+            names: cut('.plan-folded-names'),
+            unfold: cut('.plan-unfold'),
+            inside:
+              Math.round(Math.max(...kids.map((c) => c.getBoundingClientRect().right))) <= Math.round(el.getBoundingClientRect().right),
+          };
+        });
+        expect(line).toEqual({ lines: 1, names: true, unfold: false, inside: true });
+        const view = folded.getByRole('button', { name: lang === 'en' ? 'View team' : '查看團隊' });
+        await expect(view).toBeVisible();
+        // A finger's height to tap.
+        expect((await view.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await expect(folded.locator('.plan-folded-text')).toContainText(answered);
+      });
+    });
 
   test('a row is added to a CSV file from Files by touch, and nothing scrolls sideways', async ({ page, relay }) => {
     writeFileSync(

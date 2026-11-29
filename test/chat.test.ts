@@ -8,8 +8,11 @@ import {
   type MessagePart,
 } from '../src/shared/types';
 import { ApiError, api, orCreateCwd } from '../src/web/api';
+import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
 import {
   activityCounts,
+  aroundNames,
   afterStreamError,
   applyStates,
   isTeamResult,
@@ -806,5 +809,19 @@ describe("the team drawer's switches (lead review, steering)", () => {
     // A design waits: saving confirms it, so the usual save.
     expect(savesSwitchesAlone(team(), on, true, true)).toEqual([]);
     expect(savesSwitchesAlone(team(), on, false, true)).toEqual([]);
+  });
+});
+
+describe('aroundNames', () => {
+  it("splits the folded team design's sentences around their names, the words after them kept in Chinese", () => {
+    expect(aroundNames(en.plan.answered)).toEqual(['Answered: ', '']);
+    expect(aroundNames(zhTW.plan.answered)).toEqual(['', ' 已回答']);
+    expect(aroundNames(zhTW.plan.answering)).toEqual(['', ' 正在回答']);
+    expect(aroundNames(zhTW.plan.confirmedTeam)).toEqual(['已確認團隊：', '']);
+    for (const m of [en, zhTW])
+      for (const s of [m.plan.answered, m.plan.answering, m.plan.confirmedTeam]) {
+        const [before, after] = aroundNames(s);
+        expect(before + '@A、@B' + after).toBe(s('@A、@B'));
+      }
   });
 });

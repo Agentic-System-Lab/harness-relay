@@ -31,6 +31,7 @@ import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
 import { SectionTitle } from './SectionTitle';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 import { Loading } from './Loading';
 
 /** Settings → Tool library: MCP servers, skills and the shared memory every agent can be given. */
@@ -736,9 +737,7 @@ function SkillPicker({
       >
         <header className="drawer-head">
           <h2>{t.tools.pickTitle}</h2>
-          <button className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <p className="muted small">{t.tools.pickHint(found.skills.length, found.path)}</p>
         <div className="skill-picker-tools">

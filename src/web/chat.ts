@@ -739,3 +739,12 @@ export function memberStates(
 export function failedRound(states: { state: MemberState }[]): boolean {
   return states.some((s) => s.state === 'error');
 }
+
+/**
+ * A sentence about some names (`(names) => string`, as the locales write them) split around them: the words
+ * before and after the names, so that a line can let only the names give way (the folded team design).
+ */
+export function aroundNames(sentence: (names: string) => string): [before: string, after: string] {
+  const [before = '', after = ''] = sentence('\u0000').split('\u0000');
+  return [before, after];
+}
