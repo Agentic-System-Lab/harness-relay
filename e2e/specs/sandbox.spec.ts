@@ -162,3 +162,48 @@ test.describe("a project's hooks", () => {
     ).toBe(true);
   });
 });
+
+/*
+ * Claude Code runs a project's own setup by itself (the working directory's settings files' hooks and
+ * `apiKeyHelper`, `.mcp.json` servers, skills with hooks), outside its sandbox and without a permission
+ * request: below full access it is asked about before Claude Code starts, and refused, the turn runs
+ * without any of the project's own setup (`--setting-sources user`).
+ */
+test.describe("a project's own Claude Code setup", () => {
+  needsFake('claude');
+
+  test('claude: is asked about before Claude Code starts; refused, the turn runs without it and says so, and allowed, with it', async ({
+    page,
+    relay,
+  }) => {
+    const cli = SIGNED_IN.find((c) => c.provider === 'claude')!;
+    const settings = join('.claude', 'settings.json');
+    mkdirSync(join(relay.workDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(relay.workDir, settings),
+      JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'true' }] }] } }),
+    );
+    const id = await openTeamChat(page, relay, [member(cli)]);
+    await send(page, 'Anyone there?');
+    const card = page.getByRole('region', { name: `@${cli.name} wants to use a tool` });
+    await expect(card.locator('.approval-detail')).toContainText(`${settings}: hooks (SessionStart)`);
+    await card.getByRole('button', { name: 'Decline' }).click();
+    const refused = await finishedReply(page, cli.name);
+    await expect(refused.locator('.msg-notice')).toContainText("This turn ran without the project's own Claude Code setup");
+    await settled(relay, id);
+    const prompts = () => relay.fakeLog().filter((e) => e.cli === 'claude' && e.prompt);
+    expect(prompts().at(-1)?.settingSources).toBe('user');
+
+    await send(page, 'And now?');
+    await page
+      .getByRole('region', { name: `@${cli.name} wants to use a tool` })
+      .last()
+      .getByRole('button', { name: 'Allow', exact: true })
+      .click();
+    await expect(replies(page, cli.name)).toHaveCount(2);
+    await finishedReply(page, cli.name);
+    await settled(relay, id);
+    expect(prompts().at(-1)?.prompt).toContain('And now?');
+    expect(prompts().at(-1)?.settingSources).toBeNull();
+  });
+});

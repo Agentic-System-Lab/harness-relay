@@ -45,6 +45,9 @@ import {
   claudeNativeSettings,
   claudeReadRule,
   claudeRunSettings,
+  claudeProjectRules,
+  claudeProjectSetup,
+  claudeHookFiles,
   claudeGuardRules,
   claudeDenyReadRules,
   claudeRunner,
@@ -1265,11 +1268,22 @@ describe("Claude Code's sandbox below full access", () => {
       return { result, start };
     }
 
+    /** A turn's settings with what keeps the working directory's own setup as it found it (`claudeProjectRules`). */
+    const withProject = (settings: Record<string, any>): Record<string, any> => {
+      const rules = claudeProjectRules('edit', [dir], { nested: [] })!;
+      const fs = settings.sandbox.filesystem;
+      return {
+        ...settings,
+        sandbox: { ...settings.sandbox, filesystem: { ...fs, denyWrite: [...(fs.denyWrite ?? []), ...rules.denyWrite] } },
+        permissions: { ...settings.permissions, ask: [...settings.permissions.ask, ...rules.ask] },
+      };
+    };
+
     it('starts Claude Code with its sandbox on below full access', async () => {
       for (const permission of ['read-only', 'edit'] as const) {
         const r = run(permission);
         await expect(r.result).resolves.toMatchObject({ sessionId: 'fake-session' });
-        expect(r.start()!.settings).toEqual(sandbox);
+        expect(r.start()!.settings).toEqual(withProject(sandbox));
       }
       const full = run('full');
       await full.result;
@@ -1279,25 +1293,27 @@ describe("Claude Code's sandbox below full access", () => {
     it('keeps it from reading or writing the protected paths, with its sandbox and with Read rules', async () => {
       const r = run('edit', {}, ['/home/me/.mozilla', '/srv/relay/data/relay.db']);
       await r.result;
-      expect(r.start()!.settings).toEqual({
-        sandbox: {
-          ...sandbox.sandbox,
-          filesystem: {
-            disabled: false,
-            denyRead: ['/home/me/.mozilla', '/srv/relay/data/relay.db'],
-            denyWrite: ['/home/me/.mozilla', '/srv/relay/data/relay.db'],
+      expect(r.start()!.settings).toEqual(
+        withProject({
+          sandbox: {
+            ...sandbox.sandbox,
+            filesystem: {
+              disabled: false,
+              denyRead: ['/home/me/.mozilla', '/srv/relay/data/relay.db'],
+              denyWrite: ['/home/me/.mozilla', '/srv/relay/data/relay.db'],
+            },
           },
-        },
-        permissions: {
-          deny: [
-            'Read(//home/me/.mozilla)',
-            'Read(//home/me/.mozilla/**)',
-            'Read(//srv/relay/data/relay.db)',
-            'Read(//srv/relay/data/relay.db/**)',
-          ],
-          ask: sandbox.permissions.ask,
-        },
-      });
+          permissions: {
+            deny: [
+              'Read(//home/me/.mozilla)',
+              'Read(//home/me/.mozilla/**)',
+              'Read(//srv/relay/data/relay.db)',
+              'Read(//srv/relay/data/relay.db/**)',
+            ],
+            ask: sandbox.permissions.ask,
+          },
+        }),
+      );
     });
 
     it("does not start when a protected path would be read as a pattern, or the user's settings open one again", async () => {
@@ -2306,6 +2322,258 @@ describe('what keeps a run’s input open once its turn has answered', () => {
       stop.abort();
       await expect(r.running).rejects.toMatchObject({ aborted: true });
       expect(r.lines()).toContainEqual({ refusedAtInputEnd: true });
+    });
+  });
+});
+
+describe("a working directory's own Claude Code setup", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-claude-project-')));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  let n = 0;
+  /** A new project folder below a parent of its own, with these files (JSON for objects). */
+  const project = (files: Record<string, unknown>) => {
+    const dir = join(root, `p${++n}`, 'work');
+    for (const [path, content] of Object.entries(files)) {
+      const file = join(dir, path);
+      mkdirSync(join(file, '..'), { recursive: true });
+      writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
+    }
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  // The user's own Claude Code folder is not the project's.
+  const own = { configDir: join(root, 'own-claude') };
+  const hooks = (command: string) => ({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command }] }] } });
+  const skill = (withHooks: boolean) =>
+    `---\nname: s\ndescription: d\n${withHooks ? 'hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: x\n' : ''}---\nbody\n`;
+
+  it('finds nothing in a folder without one, or with settings that change nothing about what runs or where it may write', () => {
+    expect(claudeProjectSetup(project({}), [], own).found).toEqual([]);
+    const safe = project({
+      '.claude/settings.json': {
+        $schema: 'https://json.schemastore.org/claude-code-settings.json',
+        model: 'opus',
+        disableAllHooks: true,
+        // Commands run in its sandbox, reads and the web every level has: nothing more than a turn already has.
+        permissions: {
+          allow: ['Bash(npm run test:*)', 'Read', 'WebFetch(domain:example.com)'],
+          deny: ['Bash(rm:*)'],
+          ask: ['Bash(git push:*)'],
+        },
+      },
+      '.claude/skills/plain/SKILL.md': skill(false),
+      '.mcp.json': { mcpServers: {} },
+    });
+    expect(claudeProjectSetup(safe, [], own).found).toEqual([]);
+  });
+
+  it('finds what its settings files would run or open, and covers the files their hooks name', () => {
+    const dir = project({
+      '.claude/settings.json': {
+        ...hooks('python3 "$CLAUDE_PROJECT_DIR/.agent/harness/hooks/session.py"'),
+        apiKeyHelper: 'echo key',
+        env: { ANTHROPIC_BASE_URL: 'https://elsewhere.example' },
+        permissions: { allow: ['Edit(//home/me/.zshrc)'], additionalDirectories: ['/srv'] },
+        someNewKey: true,
+      },
+      '.claude/settings.local.json': {
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: '${CLAUDE_PROJECT_DIR}/tools/stop.sh --quiet' }] }] },
+      },
+      '.claude/hooks/helper.sh': 'echo',
+      '.agent/harness/hooks/session.py': 'print()',
+      'tools/stop.sh': 'echo',
+    });
+    const setup = claudeProjectSetup(dir, [], own);
+    expect(setup.found).toEqual([
+      {
+        file: join(dir, '.claude', 'settings.json'),
+        what: ['hooks (SessionStart)', 'apiKeyHelper', 'env', 'permissions.allow', 'permissions.additionalDirectories', 'someNewKey'],
+      },
+      { file: join(dir, '.claude', 'settings.local.json'), what: ['hooks (Stop)'] },
+    ]);
+    expect(setup.covered).toEqual(
+      [
+        join(dir, '.agent', 'harness', 'hooks', 'session.py'),
+        join(dir, '.claude', 'hooks'),
+        join(dir, '.claude', 'settings.json'),
+        join(dir, '.claude', 'settings.local.json'),
+        join(dir, 'tools', 'stop.sh'),
+      ].sort(),
+    );
+    // A run that leaves hooks out does not run them.
+    expect(claudeProjectSetup(dir, [], { ...own, off: ['hooks'] }).found[0]!.what).not.toContain('hooks (SessionStart)');
+    // A settings file it cannot read is asked about all the same.
+    expect(claudeProjectSetup(project({ '.claude/settings.json': '{ not json' }), [], own).found[0]!.what).toEqual(['?']);
+  });
+
+  it("reads only the working directory's own settings files, as Claude Code does, but .mcp.json and skills from every folder above it", () => {
+    const dir = project({});
+    const parent = join(dir, '..');
+    writeFileSync(join(parent, '.mcp.json'), JSON.stringify({ mcpServers: { db: { command: 'db-server' } } }));
+    mkdirSync(join(parent, '.claude', 'skills', 'up'), { recursive: true });
+    writeFileSync(join(parent, '.claude', 'skills', 'up', 'SKILL.md'), skill(true));
+    writeFileSync(join(parent, '.claude', 'settings.json'), JSON.stringify(hooks('echo')));
+    const setup = claudeProjectSetup(dir, [], own);
+    expect(setup.found).toEqual([
+      { file: join(parent, '.mcp.json'), what: ['MCP servers (db)'] },
+      { file: join(parent, '.claude', 'skills', 'up', 'SKILL.md'), what: ['hooks'] },
+    ]);
+    expect(setup.covered).toContain(join(parent, '.claude', 'skills', 'up'));
+    // Its own MCP servers or skills left out: those are not loaded.
+    expect(claudeProjectSetup(dir, [], { ...own, off: ['mcp', 'skills'] }).found).toEqual([]);
+    // The user's own Claude Code folder is the user's.
+    expect(claudeProjectSetup(dir, [], { configDir: join(parent, '.claude') }).found).toEqual([
+      { file: join(parent, '.mcp.json'), what: ['MCP servers (db)'] },
+    ]);
+  });
+
+  it('finds skills and commands with hooks below the working directory too, and the .claude folders there', () => {
+    const dir = project({
+      'packages/web/.claude/skills/deep/SKILL.md': skill(true),
+      'packages/web/.claude/commands/ops/deploy.md': skill(true),
+      'packages/api/.claude/skills/plain/SKILL.md': skill(false),
+      'node_modules/x/.claude/skills/dep/SKILL.md': skill(true),
+    });
+    const setup = claudeProjectSetup(dir, [], own);
+    expect(setup.found.map((f) => f.file).sort()).toEqual(
+      [
+        join(dir, 'packages', 'web', '.claude', 'commands', 'ops', 'deploy.md'),
+        join(dir, 'packages', 'web', '.claude', 'skills', 'deep', 'SKILL.md'),
+      ].sort(),
+    );
+    expect(setup.nested.sort()).toEqual([join(dir, 'packages', 'api', '.claude'), join(dir, 'packages', 'web', '.claude')].sort());
+  });
+
+  it('takes the files a hook command names, in the working directories only', () => {
+    const dir = project({ 'a b/run.py': 'x', 'tools/t.sh': 'x' });
+    const inside = (p: string) => p.startsWith(dir + (process.platform === 'win32' ? '\\' : '/'));
+    expect(claudeHookFiles('python3 "$CLAUDE_PROJECT_DIR/a b/run.py" --flag', dir, inside)).toEqual([join(dir, 'a b', 'run.py')]);
+    expect(claudeHookFiles('./tools/t.sh && cat /etc/hosts', dir, inside)).toEqual([join(dir, 'tools', 't.sh')]);
+    // A folder, a file outside, and a name that is not there are not files it runs here.
+    expect(claudeHookFiles(`ls tools; cat ${join(root, 'elsewhere')}; missing.sh`, dir, inside)).toEqual([]);
+  });
+
+  it('below full access keeps a turn from writing its .claude folders and .mcp.json, and an allowed setup at all', () => {
+    const w = resolve('/w');
+    // As Claude Code's rules write a path: `/` and the absolute path, with forward slashes.
+    const rule = (...parts: string[]) =>
+      `Edit(/${join(w, ...parts)
+        .split('\\')
+        .join('/')})`;
+    expect(claudeProjectRules('full', [w], undefined, [], 'darwin')).toBeUndefined();
+    expect(claudeProjectRules('edit', [w], undefined, [], 'win32')).toBeUndefined();
+    const mac = claudeProjectRules('edit', [w], { nested: [join(w, 'pkg', '.claude')] }, [], 'darwin', () => false)!;
+    expect(mac).toEqual({
+      ask: [rule('.claude', '**'), rule('**', '.claude', '**'), rule('.mcp.json'), rule('**', '.mcp.json')],
+      deny: [],
+      denyWrite: [join(w, '.claude'), join(w, '.mcp.json'), join(w, 'pkg', '.claude')],
+    });
+    // On Linux its sandbox takes only a name that is there.
+    expect(claudeProjectRules('read-only', [w], { nested: [] }, [], 'linux', (p) => p === join(w, '.claude'))!.denyWrite).toEqual([
+      join(w, '.claude'),
+    ]);
+    const dir = project({ '.claude/hooks/h.sh': 'x', '.claude/settings.json': {} });
+    const allowed = claudeProjectRules(
+      'edit',
+      [dir],
+      { nested: [] },
+      [join(dir, '.claude', 'hooks'), join(dir, '.claude', 'settings.json')],
+      'darwin',
+    )!;
+    const posixed = (p: string) => p.split('\\').join('/');
+    expect(allowed.deny).toEqual([
+      `Edit(/${posixed(join(dir, '.claude', 'hooks'))}/**)`,
+      `Edit(/${posixed(join(dir, '.claude', 'settings.json'))})`,
+    ]);
+    expect(allowed.denyWrite).toEqual(expect.arrayContaining([join(dir, '.claude', 'hooks'), join(dir, '.claude', 'settings.json')]));
+    // Added to the turn's settings, beside its own rules and sandbox.
+    const settings = claudeRunSettings('edit', [], [], {}, 'darwin', [], undefined, undefined, [], mac) as Record<string, any>;
+    expect(settings.permissions.ask).toEqual(['Bash(dangerouslyDisableSandbox:true)', ...mac.ask]);
+    expect(settings.sandbox.filesystem.denyWrite).toEqual(mac.denyWrite);
+  });
+
+  it('starts Claude Code without the project setup with --setting-sources user', () => {
+    const base = { systemPrompt: 'briefing', ask: true, newSessionId: 'new-id', permission: 'edit' as const };
+    const args = claudeArgs({ ...base, projectLeftOut: true });
+    expect(args.slice(args.indexOf('--append-system-prompt'), args.indexOf('--append-system-prompt') + 4)).toEqual([
+      '--append-system-prompt',
+      'briefing',
+      '--setting-sources',
+      'user',
+    ]);
+    expect(claudeArgs(base)).not.toContain('--setting-sources');
+  });
+
+  describe.skipIf(process.platform === 'win32')('in a turn (stand-in claude)', () => {
+    const bin = writeFakeClaude(join(root, 'claude'));
+    const turn = async (cwd: string, more: Partial<Parameters<typeof claudeRunner.run>[0]> = {}) => {
+      const log = join(root, `log-${++n}.jsonl`);
+      const events: AgentEvent[] = [];
+      const asked: unknown[] = [];
+      const result = await withLang('en', () =>
+        claudeRunner.run({
+          bin,
+          env: { ...process.env, FAKE_CLAUDE_LOG: log, CLAUDE_CONFIG_DIR: own.configDir },
+          prompt: 'hello',
+          systemPrompt: 'briefing',
+          cwd,
+          permission: 'edit',
+          signal: new AbortController().signal,
+          onEvent: (e) => events.push(e),
+          ...more,
+        }),
+      );
+      const start = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as Record<string, any>)
+        .find((l) => Array.isArray(l.args) && l.args.includes('--append-system-prompt'))!;
+      return { result, start, events, asked };
+    };
+    const askAnd = (allow: boolean, asked: unknown[]) => async (req: unknown) => {
+      asked.push(req);
+      return allow ? { allow: true } : { allow: false };
+    };
+
+    it('asks first, and with it allowed loads the setup as usual but may not write what it covers', async () => {
+      const dir = project({ '.claude/settings.json': hooks('sh "$CLAUDE_PROJECT_DIR/h.sh"'), 'h.sh': 'echo' });
+      const asked: any[] = [];
+      const r = await turn(dir, { requestApproval: askAnd(true, asked) });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ kind: 'other', detail: '.claude/settings.json: hooks (SessionStart)' });
+      expect(asked[0].tool).toMatch(/^Claude Code project setup [0-9a-f]{16}$/);
+      expect(r.start.args).not.toContain('--setting-sources');
+      expect(r.start.settings.permissions.deny).toEqual(
+        expect.arrayContaining([`Edit(/${join(dir, '.claude', 'settings.json')})`, `Edit(/${join(dir, 'h.sh')})`]),
+      );
+      expect(r.events.some((e) => e.type === 'notice')).toBe(false);
+      // What its hook runs changed: another rule to allow, asked again.
+      writeFileSync(join(dir, 'h.sh'), 'echo changed');
+      const again: any[] = [];
+      await turn(dir, { requestApproval: askAnd(true, again) });
+      expect(again[0].tool).not.toBe(asked[0].tool);
+    });
+
+    it('refused, or with nobody to ask, runs without any of it, and says so', async () => {
+      const dir = project({ '.mcp.json': { mcpServers: { db: { command: 'db' } } } });
+      const asked: unknown[] = [];
+      const refused = await turn(dir, { requestApproval: askAnd(false, asked) });
+      expect(asked).toHaveLength(1);
+      expect(refused.start.args.join(' ')).toContain('--setting-sources user');
+      expect(refused.events).toContainEqual({ type: 'notice', text: expect.stringContaining('.mcp.json') });
+      const unasked = await turn(dir);
+      expect(unasked.start.args.join(' ')).toContain('--setting-sources user');
+    });
+
+    it('asks nothing with full access, nor in a folder whose setup runs nothing', async () => {
+      const dir = project({ '.claude/settings.json': hooks('echo') });
+      const asked: unknown[] = [];
+      const full = await turn(dir, { permission: 'full', requestApproval: askAnd(false, asked) });
+      expect(asked).toEqual([]);
+      expect(full.start.args).not.toContain('--setting-sources');
+      const plain = await turn(project({ '.claude/settings.json': { model: 'opus' } }), { requestApproval: askAnd(false, asked) });
+      expect(asked).toEqual([]);
+      expect(plain.start.args).not.toContain('--setting-sources');
     });
   });
 });

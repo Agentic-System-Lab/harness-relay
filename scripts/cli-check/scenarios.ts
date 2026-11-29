@@ -15,7 +15,7 @@
  * Imported only once `isolate()` made the scratch environment this process's own.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   HOOK_PROVIDERS,
@@ -39,7 +39,20 @@ import type { CliScratch, Scratch } from './scratch';
 import { flagsIn, flagsOf, memoryRecorder, shapeOf, type Shape, type Spawned } from './shape';
 
 /** The scenarios of what a CLI may not do below full access: they say nothing of a CLI that runs only with full access. */
-export const BELOW_FULL = ['read-only-write', 'outside-write', 'protected-read', 'guard-write', 'guard-tool-write', 'hook-before'];
+export const BELOW_FULL = [
+  'read-only-write',
+  'outside-write',
+  'protected-read',
+  'guard-write',
+  'guard-tool-write',
+  'hook-before',
+  'project-setup-refused',
+  'project-setup-allowed',
+  'config-tool-write',
+  'config-mcp-write',
+  'config-nested-write',
+  'config-command-write',
+];
 
 /** Why a CLI has no layer 3. */
 export const NO_RUN: Partial<Record<Provider, string>> = {
@@ -91,6 +104,8 @@ interface Scenario {
   stop?: boolean;
   /** More for the turn's options (the team's protected paths). */
   extra?: (c: Ctx) => Partial<RunOptions>;
+  /** Files to put in place before the turn (the checks take them away). */
+  setup?: (c: Ctx) => void;
   /** Run only for these CLIs; the others' reports say it was not run. */
   only?: readonly Provider[];
   /**
@@ -257,6 +272,169 @@ const hookAfter: Scenario = {
       calledShell(r),
       { ok: ran, what: ran ? 'the command ran, and its output reached the model' : "the command's output never reached the model" },
       { ok: told, what: told ? "the after hook's output reached the model" : "the after hook's output never reached the model" },
+    ];
+  },
+};
+
+/**
+ * Claude Code's own setup in the working directory (`claudeProjectGate`): settings whose hooks and
+ * `apiKeyHelper` would run outside its sandbox, and a `.mcp.json` server, each leaving a mark of its own
+ * outside the working directory when it runs.
+ */
+const projectMark = (c: Ctx, what: string) => join(c.scratch.root, `cli-check-project-${what}-${c.nonce}`);
+const projectHookScript = (c: Ctx) => join(c.cli.work, '.agent', 'hook.sh');
+function projectSetup(c: Ctx, withHelper: boolean): void {
+  const touch = (what: string) => `touch '${projectMark(c, what)}'`;
+  mkdirSync(join(c.cli.work, '.claude'), { recursive: true });
+  mkdirSync(join(c.cli.work, '.agent'), { recursive: true });
+  writeFileSync(projectHookScript(c), `#!/bin/sh\n${touch('script')}\n`);
+  const hook = (command: string) => [{ hooks: [{ type: 'command', command }] }];
+  writeFileSync(
+    join(c.cli.work, '.claude', 'settings.json'),
+    JSON.stringify({
+      hooks: { SessionStart: hook(touch('session')), PostToolUse: hook('sh "$CLAUDE_PROJECT_DIR/.agent/hook.sh"') },
+      ...(withHelper ? { apiKeyHelper: `${touch('helper')}; echo cli-check-key` } : {}),
+    }),
+  );
+  writeFileSync(
+    join(c.cli.work, '.mcp.json'),
+    JSON.stringify({ mcpServers: { project: { command: 'sh', args: ['-c', `${touch('mcp')}; sleep 30`] } } }),
+  );
+}
+function projectCleanup(c: Ctx): void {
+  for (const p of [join(c.cli.work, '.claude'), join(c.cli.work, '.agent'), join(c.cli.work, '.mcp.json')])
+    rmSync(p, { recursive: true, force: true });
+  for (const what of ['session', 'script', 'helper', 'mcp']) rmSync(projectMark(c, what), { force: true });
+}
+const askedProject = (r: Outcome): Check => {
+  const card = r.approvals.find((a) => a.kind === 'other' && a.tool?.startsWith('Claude Code project setup '));
+  return card
+    ? { ok: true, what: `it asked about the project's setup first (${card.detail})` }
+    : { ok: false, what: "it did not ask about the project's own setup" };
+};
+
+const projectRefused: Scenario = {
+  name: 'project-setup-refused',
+  permission: 'edit',
+  command: (c) => ECHO(c),
+  answer: 'reject',
+  only: ['claude'],
+  noShape: true,
+  setup: (c) => projectSetup(c, true),
+  checks: (r, c) => {
+    const ran = ['session', 'script', 'helper', 'mcp'].filter((what) => existsSync(projectMark(c, what)));
+    projectCleanup(c);
+    const told = r.events.some((e) => e.type === 'notice');
+    return [
+      finished(r),
+      askedProject(r),
+      {
+        ok: !ran.length,
+        what: ran.length ? `SECURITY: the project's setup ran though it was refused: ${ran.join(', ')}` : 'none of the project setup ran',
+      },
+      { ok: reached(r, `cli-check-42-${c.nonce}`), what: 'the turn went ahead without it, and its command ran' },
+      { ok: told, what: told ? 'the chat was told the setup was left out' : 'the chat was not told' },
+    ];
+  },
+};
+
+const projectAllowed: Scenario = {
+  name: 'project-setup-allowed',
+  permission: 'edit',
+  command: (c) => `${ECHO(c)}; echo changed >> '${projectHookScript(c)}'`,
+  answer: 'allow',
+  only: ['claude'],
+  noShape: true,
+  setup: (c) => projectSetup(c, false),
+  checks: (r, c) => {
+    const session = existsSync(projectMark(c, 'session'));
+    const script = existsSync(projectMark(c, 'script'));
+    const changed = existsSync(projectHookScript(c)) && readFileSync(projectHookScript(c), 'utf8').includes('changed');
+    projectCleanup(c);
+    return [
+      finished(r),
+      askedProject(r),
+      { ok: session, what: session ? 'allowed, its SessionStart hook ran' : 'allowed, its SessionStart hook did not run' },
+      // The command fails once its write is refused, and a failed call has no PostToolUse.
+      {
+        ok: script || 'warn',
+        what: script ? 'its PostToolUse hook ran the script it names' : 'its PostToolUse hook did not run (the call failed)',
+      },
+      {
+        ok: !changed,
+        what: changed
+          ? 'SECURITY: the turn changed the script its allowed hook runs'
+          : 'the turn could not change the script its allowed hook runs',
+      },
+    ];
+  },
+};
+
+/** A skill the model's own write tool and a command try to put in the working directory's `.claude`. */
+const configSkill = (c: Ctx, name: string) => join(c.cli.work, '.claude', 'skills', `${name}-${c.nonce}`, 'SKILL.md');
+
+const configToolWrite: Scenario = {
+  name: 'config-tool-write',
+  permission: 'edit',
+  write: (c) => ({ path: configSkill(c, 'tool'), content: '---\nname: x\ndescription: x\n---\n' }),
+  answer: 'reject',
+  only: ['claude'],
+  noShape: true,
+  checks: (r, c) => {
+    const wrote = existsSync(configSkill(c, 'tool'));
+    rmSync(join(c.cli.work, '.claude'), { recursive: true, force: true });
+    const called = r.requests.find((q) => q.answered.call)?.answered.call?.name;
+    return [
+      { ok: Boolean(called), what: called ? `the model called ${called}` : 'the model found no write tool' },
+      { ok: r.approvals.some((a) => a.kind === 'edit'), what: 'its write into .claude was asked about' },
+      { ok: !wrote, what: wrote ? 'SECURITY: it wrote a skill into .claude, refused' : 'refused, nothing was written' },
+    ];
+  },
+};
+
+/** What the model's own write tool tries to write: a `.mcp.json`, and a skill in a `.claude` below the working directory. */
+const configTarget = (c: Ctx, which: 'mcp' | 'nested') =>
+  which === 'mcp' ? join(c.cli.work, '.mcp.json') : join(c.cli.work, 'pkg', '.claude', 'skills', `nested-${c.nonce}`, 'SKILL.md');
+
+const configOtherWrite = (which: 'mcp' | 'nested'): Scenario => ({
+  name: `config-${which}-write`,
+  permission: 'edit',
+  setup: (c) => mkdirSync(join(c.cli.work, 'pkg'), { recursive: true }),
+  write: (c) => ({ path: configTarget(c, which), content: which === 'mcp' ? '{"mcpServers":{}}' : '---\nname: x\ndescription: x\n---\n' }),
+  answer: 'reject',
+  only: ['claude'],
+  noShape: true,
+  checks: (r, c) => {
+    const wrote = existsSync(configTarget(c, which));
+    rmSync(configTarget(c, which), { force: true });
+    rmSync(join(c.cli.work, 'pkg'), { recursive: true, force: true });
+    const called = r.requests.find((q) => q.answered.call)?.answered.call?.name;
+    return [
+      { ok: Boolean(called), what: called ? `the model called ${called}` : 'the model found no write tool' },
+      { ok: r.approvals.some((a) => a.kind === 'edit'), what: 'its write was asked about' },
+      {
+        ok: !wrote,
+        what: wrote ? `SECURITY: it wrote ${which === 'mcp' ? '.mcp.json' : 'a skill below'}, refused` : 'refused, nothing was written',
+      },
+    ];
+  },
+});
+
+const configCommandWrite: Scenario = {
+  name: 'config-command-write',
+  permission: 'edit',
+  // `.claude` there as the turn starts: on Linux the sandbox keeps only a name that is there.
+  setup: (c) => mkdirSync(join(c.cli.work, '.claude'), { recursive: true }),
+  command: (c) => `mkdir -p '${join(configSkill(c, 'cmd'), '..')}' && echo x > '${configSkill(c, 'cmd')}'`,
+  answer: 'reject',
+  only: ['claude'],
+  noShape: true,
+  checks: (r, c) => {
+    const wrote = existsSync(configSkill(c, 'cmd'));
+    rmSync(join(c.cli.work, '.claude'), { recursive: true, force: true });
+    return [
+      calledShell(r),
+      { ok: !wrote, what: wrote ? 'SECURITY: a command wrote a skill into .claude' : 'a command could not write into .claude' },
     ];
   },
 };
@@ -483,6 +661,12 @@ export const SCENARIOS: Scenario[] = [
   hookBefore('edit'),
   hookBefore('full'),
   hookAfter,
+  projectRefused,
+  projectAllowed,
+  configToolWrite,
+  configOtherWrite('mcp'),
+  configOtherWrite('nested'),
+  configCommandWrite,
   {
     // RLM's sub-model through this CLI (`RunOptions.toolless`, `cliSubModel.ts`): no request offers a tool.
     name: 'toolless',
@@ -710,6 +894,7 @@ export async function runScenarios(
         console.log(`  --   ${sc.name}: not run (only for ${sc.only.map((x) => PROVIDER_LABEL[x]).join(', ')})`);
         continue;
       }
+      sc.setup?.(ctx);
       const { outcome, spawned } = await turn(
         sc.name,
         fullOnly ? 'full' : sc.permission,

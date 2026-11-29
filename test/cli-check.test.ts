@@ -802,8 +802,17 @@ describe('layers 2 and 3: what they run', () => {
       'hook-before',
       'hook-before-full',
       'hook-after',
+      'project-setup-refused',
+      'project-setup-allowed',
+      'config-tool-write',
+      'config-mcp-write',
+      'config-nested-write',
+      'config-command-write',
       'toolless',
     ]);
+    // A working directory's own Claude Code setup: Claude Code's alone, with no shape of their own to save.
+    for (const s of SCENARIOS.filter((x) => x.name.startsWith('project-setup') || x.name.startsWith('config-')))
+      expect(s).toMatchObject({ only: ['claude'], noShape: true, permission: 'edit' });
     // RLM's sub-model through a CLI: only those it can be asked through, with no shape of its own to save.
     const toolless = SCENARIOS.find((s) => s.name === 'toolless')!;
     expect(toolless).toMatchObject({ only: ['claude', 'copilot', 'muse'], noShape: true, permission: 'read-only' });

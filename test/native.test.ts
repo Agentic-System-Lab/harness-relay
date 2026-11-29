@@ -1001,6 +1001,32 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
     expect(JSON.stringify(probe)).not.toContain('secret');
   });
 
+  it("Claude Code: is asked without a folder's own setup that would run something, and says so", async () => {
+    const bin = writeFakeClaude(join(root, 'fake-claude-project'));
+    const log = join(root, 'claude-project.jsonl');
+    const cwd = join(root, 'claude-project-cwd');
+    mkdirSync(join(cwd, '.claude'), { recursive: true });
+    writeFileSync(join(cwd, '.claude', 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo key' }));
+    const service = new NativeSetupService({ bin: () => bin, env: () => env({ FAKE_CLAUDE_LOG: log }), nativeOff: () => ['skills'] });
+    const probe = await service.get('claude', cwd);
+    expect(probe.problems).toContainEqual({ kind: 'project-setup', files: join('.claude', 'settings.json') });
+    const starts = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { args?: string[] })
+      // Not the ask for its built-in parts alone (`--setting-sources ''`), `plugin list` or its version.
+      .filter((l) => l.args && l.args[0] !== 'plugin' && l.args[0] !== '--version' && !l.args.includes(''));
+    // Both asks, the second the way a run starts it, without the project's setup.
+    expect(starts).toHaveLength(2);
+    for (const { args } of starts) expect(args!.join(' ')).toContain('--setting-sources user');
+    // In words, in the request's language.
+    const text = withLang(
+      'en',
+      () => nativeForClient({ ...probe, problems: [{ kind: 'project-setup', files: '.claude/settings.json' }] }).errors,
+    );
+    expect(text).toEqual([expect.stringMatching(/default folder's own Claude Code setup \(\.claude\/settings\.json\)/)]);
+  });
+
   it('Claude Code: is asked with the other working directories, as runs give them, and its answer kept apart', async () => {
     const bin = writeFakeClaude(join(root, 'fake-claude-dirs'));
     const log = join(root, 'claude-dirs.jsonl');

@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 705 tests in 56 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 706 tests in 56 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -58,7 +58,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [App previews](#app-previews) | [`app-preview.spec.ts`](specs/app-preview.spec.ts), [`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 22 | [User guide → Previewing an app](../docs/user-guide.md#previewing-an-app) |
 | [Publishing an app](#publishing-an-app) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [User guide → Publishing an app](../docs/user-guide.md#publishing-an-app), [Architecture → Publishing an app](../docs/architecture.md#publishing-an-app) |
 | [Working directories and other folders](#working-directories-and-other-folders) | [`folders.spec.ts`](specs/folders.spec.ts) | 34 | [Architecture → Several working directories](../docs/architecture.md#several-working-directories), [OS sandboxes by platform](../docs/sandboxing.md) |
-| [Harness Relay's own sandbox](#harness-relays-own-sandbox) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 17 | [OS sandboxes by platform → Harness Relay's own sandbox](../docs/sandboxing.md#harness-relays-own-sandbox), [Open agents → The relay sandbox](../docs/open-agents.md#the-relay-sandbox) |
+| [Harness Relay's own sandbox](#harness-relays-own-sandbox) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [OS sandboxes by platform → Harness Relay's own sandbox](../docs/sandboxing.md#harness-relays-own-sandbox), [Open agents → The relay sandbox](../docs/open-agents.md#the-relay-sandbox) |
 | [What reaches each CLI besides the prompt](#what-reaches-each-cli-besides-the-prompt) | [`inputs.spec.ts`](specs/inputs.spec.ts) | 34 | [Architecture → Tool library](../docs/architecture.md#tool-library) |
 | [The tool library](#the-tool-library) | [`tools.spec.ts`](specs/tools.spec.ts) | 22 | [User guide → Tool library](../docs/user-guide.md#tool-library-mcp-servers-skills-and-memory), [Architecture → Tool library](../docs/architecture.md#tool-library) |
 | [Secrets and fixed commands](#secrets-and-fixed-commands) | [`handoffs.spec.ts`](specs/handoffs.spec.ts) | 16 | [User guide → Secrets and fixed commands](../docs/user-guide.md#secrets-and-fixed-commands), [Architecture → Secrets and fixed commands](../docs/architecture.md#secrets-and-fixed-commands) |
@@ -420,6 +420,7 @@ Against stand-ins for Render's and Neon's APIs on this computer (`support/cloud.
 | OpenHands below full access needs its terminal switch | OpenHands | With the switch off (`sandboxTerminal: false`), the reply's error says that below full access OpenHands runs only with a terminal in the sandbox. macOS only: Linux gives the sandbox a terminal of its own, and Windows runs it with full access only. |
 | Antigravity's project setup is asked about before agy starts, and a refusal keeps it from starting | Antigravity | With `.agents/mcp_config.json` in the working directory, the "wants to use a tool" card names it; declined, the turn does not start (its error says why) and agy never gets the prompt. On every system: Antigravity has no sandbox. |
 | Copilot's project hooks are asked about before Copilot starts; a refusal keeps it from starting, and once allowed the turn runs | Copilot | With `.github/hooks/audit.json` in the working directory, the "wants to use a tool" card names it; declined, the turn does not start (its error says why) and Copilot never gets the prompt; on the next message **Allow** lets the turn run, and the fake found the hook it would have run when its session opened. On every system: Copilot runs a project's hooks by itself whatever its sandbox (and its `disableAllHooks`). |
+| Claude Code's project setup is asked about before Claude Code starts; refused, the turn runs without it and says so, and allowed, with it | Claude Code | With hooks in the working directory's `.claude/settings.json`, the "wants to use a tool" card names the file and its hooks; declined, the turn still runs, its reply says the project's own setup was left out, and the fake was started with `--setting-sources user`; on the next message **Allow** runs the turn without that flag. On every system: Claude Code runs a project's hooks outside its sandbox. |
 
 ## What reaches each CLI besides the prompt
 
@@ -979,7 +980,7 @@ The scenarios tried with each CLI (most of them as a test per CLI, the rest with
 | The server's own API key, to the default account only | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Another provider's key in the server's environment withheld, and passed on from its card | ✓ (passed on, its runs checked) | ✓ (listed in the notice) | ✓ (withheld, its runs checked) | — | — | — | — |
 | Removing an added account | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| A project's own setup asked about before the CLI starts | — | — | — | — | ✓ | ✓ (its project hooks) | — |
+| A project's own setup asked about before the CLI starts | ✓ (refused, the turn runs without it) | — | — | — | ✓ | ✓ (its project hooks) | — |
 | Started through a `.cmd` launcher on Windows | — | — | — | ✓ (its own) | — | — | ✓ (its own) |
 | Its session in AgentsView, under the conversation's thread | ✓ | ✓ | — | ✓ (recorded by Harness Relay) | — | ✓ (`copilot:<id>`) | ✓ (`muse:<id>`) |
 
