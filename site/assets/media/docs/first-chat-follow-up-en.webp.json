@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A chat whose two members answered (QA on Claude Code reporting LOGIN_TIMEOUT, Dev on Codex); a follow-up about the login timeout typed in the message box, and above it QA answers next and Ask the whole team; cropped to the replies and the message box (860 × 502). Sample conversation written into the test server's database with its own Store, on an isolated local server. Language en, viewport 1280 × 800. Encoded with cwebp -q 86.",
-  "createdAt": "2026-11-29T02:22:49.661Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A chat whose two members answered (QA on Claude Code, whose reply alone named LOGIN_TIMEOUT, and Dev on Codex, the end-to-end tests' fake CLIs); a follow-up about LOGIN_TIMEOUT typed in the message box, which the app routed to QA (QA answers next, Ask the whole team); the replies' words and figures set in the page to the sample's; cropped to the replies and the message box (860 × 531). Isolated local server. Language en, viewport 1280 × 800. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T11:49:50.000Z"
 }
