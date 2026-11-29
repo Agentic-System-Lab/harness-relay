@@ -118,6 +118,32 @@ function plainMarkdown(line: string): string {
 }
 
 /**
+ * Markdown without its HTML comments: each from `<!--` to the next `-->`, or to the end when it never
+ * closes (as Markdown hides it). Again until none is left, since taking one out can join the halves of
+ * another (`<<!-- a -->!-- b -->`).
+ */
+export function withoutComments(text: string): string {
+  let rest = text;
+  while (rest.includes('<!--')) {
+    let out = '';
+    let at = 0;
+    for (;;) {
+      const open = rest.indexOf('<!--', at);
+      if (open < 0) {
+        out += rest.slice(at);
+        break;
+      }
+      out += rest.slice(at, open);
+      const close = rest.indexOf('-->', open + 4);
+      if (close < 0) break;
+      at = close + 3;
+    }
+    rest = out;
+  }
+  return rest;
+}
+
+/**
  * The lines a card previews of a file's opening: at most `max` lines with words in them. Markdown reads
  * as text (no front matter, comments, rules or table borders); a CSV or TSV row is its cells, " · "
  * between them.
@@ -129,9 +155,7 @@ export function previewLines(text: string, ext: string, max = 3): string[] {
       const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
       if (end > 0) lines = lines.slice(end + 1);
     }
-    lines = lines
-      .join('\n')
-      .replace(/<!--[\s\S]*?-->/g, '')
+    lines = withoutComments(lines.join('\n'))
       .split('\n')
       .filter((l) => !/^\s*(?:[-*_]\s*){3,}$/.test(l) && !/^\s*\|?\s*:?-{3,}/.test(l) && !/^\s*```/.test(l))
       .map((l) =>

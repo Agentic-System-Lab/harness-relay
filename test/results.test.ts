@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageChanges } from '../src/shared/types';
-import { extensionOf, locateFile, previewLines, resultFiles } from '../src/web/results';
+import { extensionOf, locateFile, previewLines, resultFiles, withoutComments } from '../src/web/results';
 
 const set = (root: string, files: [string, 'A' | 'M' | 'D'][]): MessageChanges => ({
   root,
@@ -97,6 +97,14 @@ describe('the lines a result card previews', () => {
       'B · 140 · 2',
     ]);
     expect(previewLines('a\tb\n1\t2', 'tsv')).toEqual(['a · b', '1 · 2']);
+  });
+
+  it('leaves no HTML comment in Markdown, one that taking another out makes, nor an unclosed one', () => {
+    expect(withoutComments('a<!-- x -->b<!--y-->c')).toBe('abc');
+    expect(withoutComments('<<!-- a -->!-- b -->text')).toBe('text');
+    expect(withoutComments('<!<!---->-- hidden -->shown')).toBe('shown');
+    expect(withoutComments('Intro\n<!-- never closed\nhidden')).toBe('Intro\n');
+    expect(previewLines('<<!-- a -->!-- b -->\n# Title', 'md')).toEqual(['Title']);
   });
 
   it('takes at most three lines with words, trimmed', () => {
