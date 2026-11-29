@@ -11,11 +11,10 @@ import { join } from 'node:path';
 import { chromium, type Locator } from 'playwright-core';
 import type { ChatMessage, Conversation, ConversationSummary, Permission, Provider, TeamPlan } from '../../../src/shared/types';
 import { PROVIDER_LABEL } from '../../../src/shared/types';
-import { en } from '../../../src/web/locales/en';
-import { zhTW, type Messages } from '../../../src/web/locales/zh-TW';
+import { FLOW_STEPS } from '../../../src/web/flows';
 import type { ChapterSpec } from '../chapters';
 import type { DemoLang } from '../common';
-import { api, firstRound, scrollCodeTo, sleep, type ApprovalPolicy, type Session } from '../recorder';
+import { UI, api, firstRound, scrollCodeTo, sleep, type ApprovalPolicy, type Session } from '../recorder';
 import {
   CALL_TITLE,
   COMPETITORS,
@@ -50,7 +49,7 @@ import {
   type Competitor,
 } from './workspaces';
 
-export const UI: Record<DemoLang, Messages> = { en, 'zh-TW': zhTW };
+export { UI };
 
 /** What a use case's recording is given: its working directory, and what its setup started. */
 export interface Prepared {
@@ -114,6 +113,11 @@ function uploads(cwd: string, files: Record<string, string | Buffer>): string[] 
   });
 }
 
+/** Opens a folded part (More settings, Custom endpoints), unless open already. */
+async function unfold(s: Session, more: Locator): Promise<void> {
+  if (!(await more.evaluate((d) => (d as HTMLDetailsElement).open))) await s.moveClick(more.locator(':scope > summary'), { after: 500 });
+}
+
 /** Sends the first question and any files from the New chat page. Returns the chat id. */
 async function startChat(
   s: Session,
@@ -121,23 +125,31 @@ async function startChat(
   o: { permission: Permission; leadReview: boolean; files?: string[] },
 ): Promise<string> {
   const { page, moveClick, mark } = s;
+  const T = M(s);
   await s.moveTo(700, 420, 300);
   await sleep(1200);
-  if (o.permission !== 'read-only') {
-    await moveClick('.chat-options > summary');
-    await moveClick(page.locator('.new-chat-page').getByRole('button', { name: M(s).permissions[o.permission].label, exact: true }), {
-      after: 900,
-    });
-    mark('permission', { permission: o.permission });
+  // The file permission and lead review are under More settings, folded: opened for them, then folded
+  // again, its line saying what is set. The team waits to be confirmed (the recorder's browser keeps that
+  // choice), and lead review is off in every new chat.
+  if (o.permission !== 'read-only' || o.leadReview) {
+    const more = page.locator('.new-chat-page details.chat-options');
+    await unfold(s, more);
+    if (o.permission !== 'read-only') {
+      await moveClick(more.getByRole('button', { name: T.permissions[o.permission].label, exact: true }), { after: 900 });
+      mark('permission', { permission: o.permission });
+    }
+    if (o.leadReview) {
+      await moveClick(more.getByRole('checkbox', { name: T.team.leadReview, exact: true }), { after: 900 });
+      mark('lead-review');
+    }
+    await s.dryShot('more-settings');
+    await moveClick(more.locator(':scope > summary'), { after: 700 });
   }
-  // The team waits to be confirmed (a fresh browser's first new chat answers right away), and lead review
-  // is set as the case asks (off in every new chat), both without the cursor, as the demo does.
-  await page.locator('.team-confirmation input[type="radio"]').first().check();
-  await page.locator('.lead-review input[type="checkbox"]').setChecked(o.leadReview);
   if (o.files?.length) await attach(s, o.files);
   mark('chat-open');
   await moveClick('#first-question');
   await s.typeSlow(question);
+  await s.dryStop();
   await moveClick('.start-bar .primary', { after: 900 });
   mark('asked', { question });
   await page.waitForURL(/#\/c\//);
@@ -252,7 +264,11 @@ async function showReview(s: Session): Promise<Locator | undefined> {
   return review;
 }
 
-/** On the New automation page: types the message (and a goal), sets when it runs, and creates it. Returns its chat. */
+/**
+ * On the New automation page, its three steps: what the team is sent (a goal under the step's More
+ * settings), when it runs (every day at 09:00 to begin with; the rarer times under More settings), and the
+ * summary, with the chat's settings and how it runs under its More settings; then Create. Returns its chat.
+ */
 async function newAutomation(
   s: Session,
   o: {
@@ -262,6 +278,8 @@ async function newAutomation(
     /** When something happens: an event about to begin (this many minutes before, its title with these words), or a file changing. */
     calendar?: { minutes: number; title: string };
     file?: string;
+    /** No set times: only Run once now and its webhook start it. */
+    noSetTimes?: boolean;
     webhook?: boolean;
     newChat?: boolean;
     /** Ask, rather than refuse, what an agent wants beyond its permission in the runs it starts (someone is watching this one). */
@@ -273,39 +291,52 @@ async function newAutomation(
 ): Promise<string> {
   const { page, moveClick, mark, typeSlow } = s;
   const T = M(s);
+  const f = T.schedule.flow;
   await s.moveTo(700, 420, 300);
   await sleep(1000);
-  // New automation, beside New chat.
+  // New automation, beside New chat. Its team waits to be confirmed (the recorder's browser keeps that
+  // choice), without lead review (off in every new one: the automations' runs are read when they come).
   await moveClick(page.getByRole('button', { name: T.sidebar.newSchedule, exact: true }), { after: 900 });
-  await page.waitForSelector('.new-chat-page .schedule-form');
-  // Its team waits to be confirmed (a fresh browser's first one is taken without asking), set without the cursor.
-  await page.locator('.team-confirmation input[type="radio"]').first().check();
+  const form = page.locator('.new-chat-page .schedule-form');
+  await form.waitFor();
   await sleep(1200);
-  await moveClick(page.locator('.schedule-form textarea').first(), { after: 250 });
+  // The page's main button: Next, then Create on the last step.
+  const next = async (step: number) => {
+    await moveClick(page.locator('.start-bar .primary'), { after: 900 });
+    await form.locator('.flow-counter', { hasText: T.flow.counter(step, FLOW_STEPS) }).waitFor();
+    await sleep(600);
+  };
+  /** One of the step's choices (When it runs), by its title. */
+  const choice = (label: string) =>
+    form.locator('label.flow-choice').filter({ has: page.locator('strong', { hasText: new RegExp(`^${re(label)}$`) }) });
+
+  // 1. What the team is sent, and the goal to track under the step's More settings.
+  await moveClick(form.locator('textarea').first(), { after: 250 });
   await typeSlow(o.message, 22);
   await sleep(700);
-  const runOptions = page.locator('.automation-options');
-  const openRunOptions = async () => {
-    if (!(await runOptions.evaluate((el) => el.hasAttribute('open')))) await moveClick(runOptions.locator('summary'), { after: 350 });
-  };
   if (o.goal) {
-    await moveClick(page.locator('.schedule-form textarea').nth(1), { after: 250 });
+    await unfold(s, form.locator('details.flow-more').first());
+    await moveClick(form.getByRole('textbox', { name: T.schedule.goal, exact: true }), { after: 250 });
     await typeSlow(o.goal, 26);
     await sleep(900);
     mark('goal');
   }
+  await s.dryShot('what');
+  await next(2);
+
+  // 2. When it runs.
   if (o.weekdaysAt) {
-    await page.getByRole('combobox', { name: T.schedule.repeat }).selectOption('weekly');
+    await moveClick(choice(f.choices.weekly.label), { after: 600 });
     // Monday to Friday, by each day's name (the picker starts on Monday, and may start with some days on).
     const weekdays = new Set([1, 2, 3, 4, 5].map((d) => T.schedule.weekdayNames[d]));
-    const days = page.locator('.day-picker button');
+    const days = form.locator('.day-picker button');
     for (let i = 0; i < (await days.count()); i++) {
       const day = days.nth(i);
       const want = weekdays.has((await day.getAttribute('aria-label')) ?? '');
       const on = (await day.getAttribute('aria-pressed')) === 'true';
       if (want !== on) await moveClick(day, { after: 250, ms: 300 });
     }
-    const time = page.locator('.schedule-when input[type="time"]');
+    const time = form.locator('.schedule-when input[type="time"]');
     await moveClick(time, { after: 200 });
     await time.fill(o.weekdaysAt);
     await sleep(1200);
@@ -313,8 +344,8 @@ async function newAutomation(
   }
   if (o.calendar || o.file) {
     const w = T.schedule.watch;
-    await page.getByRole('combobox', { name: T.schedule.repeat }).selectOption('event');
-    const trigger = page.locator('.schedule-form .schedule-trigger').first();
+    await moveClick(choice(f.choices.event.label), { after: 600 });
+    const trigger = form.locator('.schedule-trigger').first();
     const source = trigger.locator('.schedule-trigger-head select');
     await moveClick(source, { after: 300 });
     await source.selectOption(o.calendar ? 'calendar' : 'file');
@@ -335,37 +366,44 @@ async function newAutomation(
     await sleep(1500);
     mark('when', { repeat: 'event', source: o.calendar ? 'calendar' : 'file' });
   }
-  if (o.webhook) {
-    await openRunOptions();
-    await moveClick(page.locator('.schedule-form label.check-row', { hasText: T.newSchedule.withHook }).locator('input'), { after: 700 });
-    mark('webhook-on');
+  if (o.noSetTimes) {
+    await unfold(s, form.locator('details.flow-more').first());
+    await moveClick(form.getByRole('radio', { name: T.schedule.kinds.manual, exact: true }), { after: 1200 });
+    mark('when', { repeat: 'manual' });
   }
-  if (o.newChat) {
-    await openRunOptions();
-    await moveClick(page.locator('.schedule-form label.check-row', { hasText: T.schedule.newChat }).locator('input'), { after: 900 });
-    mark('new-chat-each');
+  await s.dryShot('when');
+  await next(3);
+
+  // 3. The summary to confirm; the chat's settings and how it runs under its More settings.
+  await sleep(1200);
+  const more = form.locator('details.chat-options');
+  const editLevel = o.permission && o.permission !== 'read-only' ? o.permission : undefined;
+  if (editLevel || o.title || o.webhook || o.newChat || o.askUnwatched) await unfold(s, more);
+  if (editLevel) {
+    await moveClick(more.getByRole('button', { name: T.permissions[editLevel].label, exact: true }), { after: 900 });
+    mark('permission', { permission: editLevel });
   }
-  if (o.askUnwatched) {
-    await openRunOptions();
-    const approvals = page.getByRole('radiogroup', { name: T.schedule.approvals, exact: true });
-    await moveClick(approvals.getByRole('radio', { name: T.schedule.approvalsAsk, exact: true }), { after: 900 });
-    mark('ask-unwatched');
-  }
-  if ((o.permission && o.permission !== 'read-only') || o.title) await moveClick('.chat-options > summary', { after: 350 });
-  if (o.permission && o.permission !== 'read-only') {
-    await moveClick(page.locator('.new-chat-page').getByRole('button', { name: T.permissions[o.permission].label, exact: true }), {
-      after: 900,
-    });
-    mark('permission', { permission: o.permission });
-  }
-  // Without lead review: the automations' runs are read when they come.
-  await page.locator('.lead-review input[type="checkbox"]').uncheck();
   if (o.title) {
-    await moveClick('.chat-options .title-input', { after: 200 });
+    await moveClick(more.locator('.title-input'), { after: 200 });
     await typeSlow(o.title, 45);
     await sleep(600);
   }
-  await moveClick('.start-bar .primary', { after: 900 });
+  if (o.webhook) {
+    await moveClick(more.locator('label.check-row', { hasText: T.newSchedule.withHook }).locator('input'), { after: 700 });
+    mark('webhook-on');
+  }
+  if (o.newChat) {
+    await moveClick(more.locator('label.check-row', { hasText: T.schedule.newChat }).locator('input'), { after: 900 });
+    mark('new-chat-each');
+  }
+  if (o.askUnwatched) {
+    // The automation's own, after the team's (in Chinese both are named alike).
+    const approvals = more.getByRole('radiogroup', { name: T.schedule.approvals, exact: true }).last();
+    await moveClick(approvals.getByRole('radio', { name: T.schedule.approvalsAsk, exact: true }), { after: 900 });
+    mark('ask-unwatched');
+  }
+  await s.dryStop();
+  await moveClick(page.locator('.start-bar .primary'), { after: 900 });
   await page.waitForURL(/#\/c\//);
   const id = idFromUrl(page.url());
   s.log('conversation', id);
@@ -545,7 +583,7 @@ const fixABug: UseCase = {
       {
         at: 'start',
         kind: 'you',
-        say: 'Start a new conversation in bill-split with Edit, so the agents may change files and run its tests.',
+        say: 'Start a new conversation in bill-split with Allow file changes, so the members may change files and run its tests.',
       },
       {
         at: 'chat-open',
@@ -560,18 +598,18 @@ const fixABug: UseCase = {
       {
         at: 'apply',
         kind: 'you',
-        say: 'Apply it to the working directory, uncommitted; the other results’ cards then say one of them was applied.',
+        say: 'Apply it to the folder, uncommitted; the other results’ cards then say one of them was applied.',
       },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '在 bill-split 開新對話，權限選「可編輯」，agent 才能改檔案、跑測試。' },
+      { at: 'start', kind: 'you', say: '在 bill-split 開新對話，權限選「允許修改檔案」，成員才能改檔案、跑測試。' },
       { at: 'chat-open', kind: 'you', say: '提問：測試沒過，splitBill 會多算或少算一分錢。請三位平行修好，每位在自己的 worktree 裡。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位在自己的 git worktree 裡修正，再在那裡跑 npm test。' },
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '三種修法並排，各自列出改了哪些檔案。' },
       { at: 'diff', kind: 'you', say: '打開改動最小的修法：@{diff:agent} 的差異。' },
-      { at: 'apply', kind: 'you', say: '套用到工作目錄，不會自動 commit；其他結果的卡片隨即註明已套用其中一份。' },
+      { at: 'apply', kind: 'you', say: '套用到資料夾，不會自動 commit；其他結果的卡片隨即註明已套用其中一份。' },
     ],
   },
 };
@@ -617,7 +655,7 @@ const productSpec: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation with Edit, so the agents may write the PRD.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes, so the members may write the PRD.' },
       { at: 'attached', kind: 'you', say: 'Attach the five customer interviews, and ask for a one-page PRD, as a relay.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, and says why.' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'The first reads the interviews and pulls out each pain point with its quote.' },
@@ -627,7 +665,7 @@ const productSpec: UseCase = {
       { at: 'files', kind: 'you', say: 'Open PRD.md in Files, rendered as it will read.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限選「可編輯」，agent 才能寫 PRD。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，成員才能寫 PRD。' },
       { at: 'attached', kind: 'you', say: '附上五份客戶訪談，請他們用接力的方式寫一頁 PRD。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '第一位讀完訪談，整理出每個痛點和客戶的原話。' },
@@ -705,14 +743,18 @@ const launchCopy: UseCase = {
     await sleep(800);
     mark('branch');
     await moveClick(reply.getByRole('button', { name: T.message.branch, exact: true }).last(), { after: 600 });
-    await moveClick(page.getByRole('dialog').getByRole('button', { name: T.branchDialog.child }));
+    // The dialog takes the history up to this reply: as a branch off here, then Create conversation.
+    const dialog = page.getByRole('dialog', { name: T.branchDialog.title });
+    await moveClick(dialog.locator('label.choice-card', { hasText: T.branchDialog.child }), { after: 700 });
+    await moveClick(dialog.getByRole('button', { name: T.branchDialog.create, exact: true }));
     await page.waitForURL((u) => /#\/c\//.test(u.hash) && idFromUrl(u.href) !== id, { timeout: 30_000 });
     const branch = idFromUrl(page.url());
     s.log('branch', branch);
     await sleep(1800);
     mark('branched');
     const before = s.agentReplies(await s.conversation(branch));
-    await s.ask(this.text[s.lang]!.followUp!);
+    // A new question for the team (a new team of its own), not only the member who answered last.
+    await s.ask(this.text[s.lang]!.followUp!, { team: true });
     mark('asked-2');
     const plan = await s.designAndConfirm(branch, 'q2', { poster: false });
     await s.waitAnswered(branch, 'q2', before + firstRound(plan));
@@ -729,7 +771,7 @@ const launchCopy: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only: the agents only read pages and write in the chat.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only: the members only read pages and write in the chat.' },
       { at: 'chat-open', kind: 'you', say: 'Ask for three taglines and a launch post, from the competitors’ pricing pages.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, {rounds}, and says why.' },
       {
@@ -740,19 +782,19 @@ const launchCopy: UseCase = {
       },
       { at: 'approval', kind: 'agent', say: 'Asks before the browser opens a site it has not opened before: you allow it.' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: 'Three taglines and a launch post, each claim set against a competitor’s plan.' },
-      { at: 'branch', kind: 'you', say: 'Branch from the last reply: a new conversation to try another voice, this one kept.' },
+      { at: 'branch', kind: 'you', say: 'Branch off from the last reply: a new conversation to try another voice, this one kept.' },
       { at: 'asked-2', kind: 'you', say: 'Ask the branch for a playful Instagram version.' },
       { at: 'q2-answered', kind: 'team', team: 'q2', say: 'The Instagram post, written from what the first conversation found.' },
       { at: 'sidebar', kind: 'you', say: 'In the sidebar the branch sits under the conversation it came from.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀：agent 只讀網頁、在對話裡寫。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀：成員只讀網頁、在對話裡寫。' },
       { at: 'chat-open', kind: 'you', say: '請他們根據競品的價格頁，寫三句標語和一篇上市貼文。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，{rounds}，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '他們用 Harness Relay 自己的瀏覽器打開每個價格頁讀完，再輪流寫。' },
       { at: 'approval', kind: 'agent', say: '瀏覽器要開沒開過的網站之前先問你：你選擇允許。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '三句標語和一篇上市貼文，每個賣點都對照了競品的方案。' },
-      { at: 'branch', kind: 'you', say: '從最後一則回覆分支：開一段新對話試另一種語氣，原本的保留不動。' },
+      { at: 'branch', kind: 'you', say: '從最後一則回覆分出去：開一段新對話試另一種語氣，原本的保留不動。' },
       { at: 'asked-2', kind: 'you', say: '在分支裡要一版輕鬆的 Instagram 貼文。' },
       { at: 'q2-answered', kind: 'team', team: 'q2', say: 'Instagram 貼文，根據第一段對話查到的內容寫成。' },
       { at: 'sidebar', kind: 'you', say: '側邊欄裡，分支就列在它分出來的對話底下。' },
@@ -794,7 +836,7 @@ const reconcile: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only, with lead review on.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only, and turn on the lead member’s review under More settings.' },
       { at: 'attached', kind: 'you', say: 'Attach the bank statement and the cash ledger, and ask for October’s reconciliation.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
       {
@@ -814,11 +856,11 @@ const reconcile: UseCase = {
         at: 'review',
         kind: 'lead',
         team: 'q1',
-        say: 'The lead compares six differences, notes that all three agree on $25,821.28, and flags the suspected duplicate ledger entry for verification.',
+        say: 'The lead member compares six differences, notes that all three agree on $25,821.28, and flags the suspected duplicate ledger entry for verification.',
       },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀，首席 agent 審閱保持開啟。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀，在「更多設定」打開首席成員審閱。' },
       { at: 'attached', kind: 'you', say: '附上銀行對帳單和現金帳，請他們做 10 月的銀行調節。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位自己寫程式逐筆比對兩份檔案，看不到其他人的結果。' },
@@ -828,7 +870,7 @@ const reconcile: UseCase = {
         at: 'review',
         kind: 'lead',
         team: 'q1',
-        say: '三位成員都列出六項差異，調整後餘額都是 258,216 元。首席 agent 指出哪幾筆還要用原始憑證核對。',
+        say: '三位成員都列出六項差異，調整後餘額都是 258,216 元。首席成員指出哪幾筆還要用原始憑證核對。',
       },
     ],
   },
@@ -960,7 +1002,7 @@ const collectPayments: UseCase = {
         team: 'q1',
         say: 'One invoice paid, one client asking to pay in two parts, one with no word yet.',
       },
-      { at: 'outbox', kind: 'you', say: 'Their mails wait in the outbox: you read each one, then send it from your account.' },
+      { at: 'outbox', kind: 'you', say: 'Their mails wait in the outbox: you read each one, then Confirm and send it from your account.' },
       { at: 'next-day', kind: 'you', say: 'The next morning a payment and a promised date have come in. Run it again.' },
       {
         at: 'q2-answered',
@@ -978,7 +1020,7 @@ const collectPayments: UseCase = {
       { at: 'run-now', kind: 'you', say: '按「立即執行一次」，在第一個早上之前先試跑。' },
       { at: 'q1-answering', kind: 'team', team: 'q1', say: '他們用 Harness Relay 的郵件工具讀信，對照發票記帳。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '一張已付款，一位客戶想分兩期，一位還沒消息。' },
-      { at: 'outbox', kind: 'you', say: '他們寫的信都在待送出匣：你一封封看過，再用自己的帳號寄出。' },
+      { at: 'outbox', kind: 'you', say: '他們寫的信都在待送出匣：你一封封看過，按「確認寄出」用自己的帳號寄出。' },
       { at: 'next-day', kind: 'you', say: '隔天早上，來了一筆款項和一個約好的付款日。再執行一次。' },
       { at: 'q2-answered', kind: 'team', team: 'q1', say: '他們讀新來的信，也知道上次查到什麼：已經沒有要追的了。' },
       { at: 'progress', kind: 'you', say: '自動任務每次執行的進度：目標已達成。' },
@@ -1101,7 +1143,7 @@ const callBrief: UseCase = {
         at: 'q1-plan',
         kind: 'lead',
         team: 'q1',
-        say: 'The lead assigns {names} their roles in the relay and explains how they will prepare the brief.',
+        say: 'The lead member assigns {names} their roles in the relay and explains how they will prepare the brief.',
       },
       { at: 'first-check', kind: 'you', say: 'Check now: the first check only notes what is about to begin, so nothing starts.' },
       { at: 'call-soon', kind: 'you', say: 'Later: the renewal call with Harbor & Pine is less than half an hour away. Check again.' },
@@ -1191,7 +1233,7 @@ const literatureReview: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only, with lead review on.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only, and turn on the lead member’s review under More settings.' },
       { at: 'chat-open', kind: 'you', say: 'Ask what the research says about four-day weeks, with a link to every source.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, {rounds}, and says why.' },
       {
@@ -1211,12 +1253,12 @@ const literatureReview: UseCase = {
         at: 'review',
         kind: 'lead',
         team: 'q1',
-        say: 'The lead flags conflicting figures for the UK trial and asks who staffed the support queue in one company’s case study.',
+        say: 'The lead member flags conflicting figures for the UK trial and asks who staffed the support queue in one company’s case study.',
       },
       { at: 'jump', kind: 'you', say: 'Click a point of the review: the reply opens at the words it quotes, marked.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀，首席 agent 審閱保持開啟。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀，在「更多設定」打開首席成員審閱。' },
       { at: 'chat-open', kind: 'you', say: '提問：四天工作週的研究怎麼說？每個來源都要附連結。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，{rounds}，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位上網搜尋、讀研究，再回應其他人的論點。' },
@@ -1231,7 +1273,7 @@ const literatureReview: UseCase = {
         at: 'review',
         kind: 'lead',
         team: 'q1',
-        say: '首席 agent 標出蘇格蘭案例缺少對照組，也提醒團隊，摘要漏了業務與營運的 30 人。',
+        say: '首席成員標出蘇格蘭案例缺少對照組，也提醒團隊，摘要漏了業務與營運的 30 人。',
       },
       { at: 'jump', kind: 'you', say: '點審閱裡的一點：回覆隨即捲到它引用的文字，並標示出來。' },
     ],
@@ -1283,7 +1325,7 @@ const writeAQuiz: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation with Edit, so the agents may write the quiz and its key.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes, so the members may write the quiz and its key.' },
       { at: 'attached', kind: 'you', say: 'Attach the chapter, and ask for a 10-question quiz, tried on a student first.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, and says why.' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'One writes the quiz, one takes it as a student would, one marks it.' },
@@ -1298,7 +1340,7 @@ const writeAQuiz: UseCase = {
       { at: 'zip', kind: 'you', say: 'Download the folder as a ZIP file: the quiz and its answer key together.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限選「可編輯」，agent 才能寫考卷和解答。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，成員才能寫考卷和解答。' },
       { at: 'attached', kind: 'you', say: '附上課文，請他們出一份 10 題的小考，先讓「學生」試考。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '一位出題、一位像學生一樣作答、一位批改。' },
@@ -1378,7 +1420,12 @@ const contractReview: UseCase = {
     // Settings → Model connections: the server of your own, then the lead agent on it.
     await s.moveTo(700, 420, 300);
     await page.locator('#settings-backends').scrollIntoViewIfNeeded();
-    await sleep(3500);
+    await sleep(1500);
+    // Its custom endpoints, folded at first: the server and the model it serves, brought into view.
+    const endpoints = page.locator('#settings-backends details.backend-endpoints');
+    await unfold(s, endpoints);
+    await endpoints.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    await sleep(2500);
     const lead = page.locator('#settings-lead');
     if (await lead.count()) {
       await lead.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'smooth' }));
@@ -1423,11 +1470,11 @@ const contractReview: UseCase = {
   rail: {
     en: [
       { at: 'start', kind: 'you', say: 'Settings → Model connections: your own vLLM server, serving Qwen3.8 27B.' },
-      { at: 'lead-model', kind: 'you', say: 'The lead agent runs on it too, as every member’s default model does.' },
+      { at: 'lead-model', kind: 'you', say: 'The lead member runs on it too, as every member’s default model does.' },
       {
         at: 'chat-open',
         kind: 'you',
-        say: 'In vendor-contract, with Edit: ask for a redline of the vendor’s draft against your playbook.',
+        say: 'In vendor-contract, with Allow file changes: ask for a redline of the vendor’s draft against your playbook.',
       },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, each on your server, and says why.' },
       {
@@ -1452,8 +1499,8 @@ const contractReview: UseCase = {
     ],
     'zh-TW': [
       { at: 'start', kind: 'you', say: '設定 → 模型連線：你自己的 vLLM 伺服器，跑的是 Qwen3.8 27B。' },
-      { at: 'lead-model', kind: 'you', say: '首席 agent 也用它，每位成員的預設模型也是它。' },
-      { at: 'chat-open', kind: 'you', say: '在 vendor-contract 開新對話、權限選「可編輯」：請他們依你的審閱準則修訂廠商的草稿。' },
+      { at: 'lead-model', kind: 'you', say: '首席成員也用它，每位成員的預設模型也是它。' },
+      { at: 'chat-open', kind: 'you', say: '在 vendor-contract 開新對話、權限選「允許修改檔案」：請他們依你的審閱準則修訂廠商的草稿。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行、都用你的伺服器，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '一位改條款、一位檢查每處修改、一位寫給廠商的說明。' },
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
@@ -1495,7 +1542,7 @@ const triageAlert: UseCase = {
   },
   async drive(s) {
     const { page, moveClick, mark } = s;
-    const id = await newAutomation(s, { message: this.text[s.lang]!.message!, webhook: true, newChat: true });
+    const id = await newAutomation(s, { message: this.text[s.lang]!.message!, noSetTimes: true, webhook: true, newChat: true });
     // The drawer shows the webhook's address and token, this once, with a command to call it.
     const example = page.locator('.schedule-drawer .hook-example');
     await example.waitFor({ timeout: 30_000 });
@@ -1627,18 +1674,18 @@ const designReview: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only: the agents only look and answer.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only: the members only look and answer.' },
       { at: 'attached', kind: 'you', say: 'Attach the three sign-up screens, and ask for a review from three angles.' },
-      { at: 'asked', offset: 1, kind: 'you', say: 'The screenshots go with the question, as images each agent sees.' },
+      { at: 'asked', offset: 1, kind: 'you', say: 'The screenshots go with the question, as images each member sees.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'Each looks at the screens for its own angle, without seeing the others.' },
       { at: 'approval', kind: 'agent', say: 'Asks before running a command read-only does not cover by itself: you allow it.' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: 'Three reviews side by side, each issue with its screen and a fix.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀：agent 只看、只回答。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀：成員只看、只回答。' },
       { at: 'attached', kind: 'you', say: '附上三張註冊畫面，請他們從三個角度審查。' },
-      { at: 'asked', offset: 1, kind: 'you', say: '截圖隨問題一起送出，每位 agent 都看得到圖。' },
+      { at: 'asked', offset: 1, kind: 'you', say: '截圖隨問題一起送出，每位成員都看得到圖。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位從自己的角度看畫面，看不到其他人的答案。' },
       { at: 'approval', kind: 'agent', say: '要執行唯讀權限本身不涵蓋的指令前先問你：你選擇允許。' },
@@ -1724,17 +1771,21 @@ const translateStrings: UseCase = {
   rail: {
     en: [
       { at: 'start', kind: 'you', say: 'New automation: what to do each time the English strings change.' },
-      { at: 'when', kind: 'you', say: 'It waits for a file: locales/en.json, in the working directory.' },
+      { at: 'when', kind: 'you', say: 'It waits for a file: locales/en.json, in the folder.' },
       {
         at: 'permission',
         kind: 'you',
-        say: 'With Edit, so the agents may write the translations; what goes beyond it is asked, not refused.',
+        say: 'With Allow file changes, so the members may write the translations; what goes beyond it is asked, not refused.',
       },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: 'Designs the team for the message: {names}, in relay, and says why.' },
       { at: 'first-check', kind: 'you', say: 'Check now: the first check only notes the files as they are.' },
       { at: 'edited', kind: 'you', say: `You add the new screen’s ${NEW_STRINGS} strings to en.json, with a plural and tags.` },
       { at: 'check-now', kind: 'you', say: 'Once the file has been still for 30 seconds, check again: the change starts the team.' },
-      { at: 'queued', kind: 'you', say: 'While they work, add a note: it waits above the box and reaches the next agent before its turn.' },
+      {
+        at: 'queued',
+        kind: 'you',
+        say: 'While they work, add a note: it waits above the box and reaches the next member before its turn.',
+      },
       { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       {
         at: 'q1-answered',
@@ -1746,8 +1797,8 @@ const translateStrings: UseCase = {
     ],
     'zh-TW': [
       { at: 'start', kind: 'you', say: '新自動任務：每次英文字串一變，要團隊做的事。' },
-      { at: 'when', kind: 'you', say: '它等一個檔案：工作目錄裡的 locales/en.json。' },
-      { at: 'permission', kind: 'you', say: '權限選「可編輯」，agent 才能寫譯文；超出權限的動作會問你，不自動拒絕。' },
+      { at: 'when', kind: 'you', say: '它等一個檔案：資料夾裡的 locales/en.json。' },
+      { at: 'permission', kind: 'you', say: '權限選「允許修改檔案」，成員才能寫譯文；超出權限的動作會問你，不自動拒絕。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，以接力進行，並說明原因。' },
       { at: 'first-check', kind: 'you', say: '按「立即檢查」：第一次檢查只記下檔案現在的樣子。' },
       { at: 'edited', kind: 'you', say: `你在 en.json 加上新畫面的 ${NEW_STRINGS} 個字串，含複數規則和標籤。` },

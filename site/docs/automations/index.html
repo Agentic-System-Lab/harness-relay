@@ -316,16 +316,17 @@
         <section id="create" aria-labelledby="create-title">
           <h2 id="create-title">Create one</h2>
           <ol class="doc-steps">
-            <li>Click <b>New automation</b> in the sidebar and type or dictate what the team should do. Attach any files or folders to send with each run. Relay checks app connections in the background when you sign in. Select <b>Common apps</b> (the four squares before the paperclip) to choose available services to mention in every run’s message. Each disabled option shows its status. If Slack needs verification, select <b>Check Slack connection</b> to let Codex read your own Slack profile. Relay checks your choices again before creating the automation. To set up a connection, select <b>Manage app connections</b>, then <b>Return to automation draft</b>. Your message, attachments, schedule and apps you can still use stay in place. The create button stays at the bottom of the form card while you scroll through the form. You can address individual members with <code>@mentions</code>.</li>
-            <li>Optionally fill in <b>Goal to track</b>, then choose a trigger under <b>When</b>.</li>
-            <li>Open <b>More settings</b> to change the folders, file permission or title. The next section, <b>Webhooks and run settings</b>, lets you start a new chat for each run.</li>
-            <li>Choose <b>Wait for my confirmation</b> or <b>Accept the team automatically</b>, then choose whether the lead member should review replies and click <b>Create automation</b>. Its chat opens for team design. The task runs when triggered.</li>
+            <li>Click <b>New automation</b> in the sidebar and type or dictate what the team should do. Attach any files or folders to send with each run. Relay checks app connections in the background when you sign in. Select <b>Common apps</b> (the four squares before the paperclip) to choose available services to mention in every run’s message. Each disabled option shows its status. If Slack needs verification, select <b>Check Slack connection</b> to let Codex read your own Slack profile. Relay checks your choices again before creating the automation. To set up a connection, select <b>Manage app connections</b>, then <b>Return to automation draft</b>. Your message, attachments, schedule and apps you can still use stay in place. You can address individual members with <code>@mentions</code>. To track a goal, open <b>More settings</b> under the message and fill in <b>Goal to track</b>. Click <b>Next</b>.</li>
+            <li>Choose when it runs: <b>Every day</b>, <b>On certain days</b> or <b>When something happens</b> (the other times are under <b>More settings</b>), and click <b>Next</b>.</li>
+            <li>Check the summary; <b>Change</b> goes back to a step. Open <b>More settings</b> to change the folders, file permission or title, and under <b>How it runs</b> to start a new chat for each run.</li>
+            <li>In the same <b>More settings</b>, choose <b>Wait for my confirmation</b> or <b>Accept the team automatically</b>, then choose whether the lead member should review replies, and click <b>Create</b>. Its chat opens for team design. The task runs when triggered.</li>
           </ol>
           <p>Use <b>Manage team templates</b> above the confirmation options to edit the same templates available in New chat.</p>
           <p>
-            Or have the lead member fill in the form: under <b>Have the lead member fill it in</b>, at the top of the form (here,
-            and in a chat's <b>Automation</b> window), say in a sentence what should happen and when, such as "every weekday
-            at 9 a.m., sum up yesterday's merged pull requests", and click <b>Fill it in</b>. It writes the message, the
+            Or have the lead member fill in the form: click <b>Fill it in for me</b> at the top of the form (here, and in a
+            chat's <b>Automation</b> window), then under <b>Have the lead member fill it in</b> say in a sentence what should
+            happen and when, such as "every weekday at 9 a.m., sum up yesterday's merged pull requests", and click
+            <b>Write it</b>. It writes the message, the
             times, what to wait for and the options, using only the mail accounts and calendars you set up, and lists what
             changed. Nothing runs until you review it and save.
           </p>
@@ -334,11 +335,11 @@
               src="../../assets/media/docs/automations-new-en.webp"
               width="1280"
               height="1050"
-              alt="The new automation draft shows the ten Common apps, Mail and Calendar selected, and disabled choices with their status."
+              alt="The first step of a new automation: the ten Common apps, Mail and Calendar selected, disabled choices with their status, and a goal to track under More settings."
               loading="lazy"
             />
             <figcaption>
-              A reminder scheduled for 09:00 every weekday, with a goal to track. See the related use case
+              The first step of a reminder about overdue invoices, with a goal to track. See the related use case
               <a href="../../use-cases/#collect-payments">Chase overdue invoices until they are settled</a>.
             </figcaption>
           </figure>
@@ -492,12 +493,12 @@
               src="../../assets/media/docs/automations-progress-en.webp"
               width="1280"
               height="800"
-              alt="The automation's Progress list, marked Done: each run's notes from @Mail_Reader and @Tally_Keeper, newest first, the latest two saying the goal is met; On is unticked at the bottom, since the automation switched itself off."
+              alt="The automation's window: Weekdays at 09:00 · paused, and its Progress list, marked Done: each run's notes from @Mail_Reader and @Tally_Keeper, newest first, the latest two saying the goal is met; On is unticked at the bottom, since the automation switched itself off."
               loading="lazy"
             />
             <figcaption>
-              Progress run by run, until the goal was reached and the automation switched itself off. A frame of the use
-              case <a href="../../use-cases/#collect-payments">Chase overdue invoices until they are settled</a>.
+              Progress run by run, until the goal was reached and the automation switched itself off. See the use case
+              <a href="../../use-cases/#collect-payments">Chase overdue invoices until they are settled</a>.
             </figcaption>
           </figure>
         </section>

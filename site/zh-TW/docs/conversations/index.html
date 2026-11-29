@@ -420,10 +420,10 @@
               src="../../../assets/media/docs/conversations-branch-zh-TW.webp"
               width="1280"
               height="800"
-              alt="Harness Relay 打開了一個分支：側邊欄裡，分支「再寫一版 Instagram 用的…」列在對話「我們的 Studio 方案 12 月 1…」底下，後者顯示有一個分支；聊天標題旁寫著「延續自 我們的 Studio 方案…」。"
+              alt="Harness Relay 打開了一個分支：側邊欄裡，分支「改寫成 Instagram 版，150 字以內」列在對話「Studio 方案上市貼文」底下，後者顯示有一個分支；聊天標題旁寫著「延續自 Studio 方案上市貼文」，複製過來的回覆也在同一個連結處結束。"
               loading="lazy"
             />
-            <figcaption>列在原本對話底下的分支。取自使用情境<a href="../../use-cases/#launch-copy">讀完競品，再寫上市文案</a>的一個畫面。</figcaption>
+            <figcaption>列在原本對話底下的分支。使用情境<a href="../../use-cases/#launch-copy">讀完競品，再寫上市文案</a>有實際分支的例子。</figcaption>
           </figure>
         </section>
 
@@ -448,12 +448,12 @@
           </ul>
           <h3 id="app-preview">試用團隊做的應用程式</h3>
           <p>選取 HTML 頁面、Node.js 專案的 <code>package.json</code>，或 <code>Dockerfile</code>、compose 檔，再按 <b>預覽應用程式</b>。也可以按回覆中連結旁的同一個按鈕，或進入資料夾後按 <b>預覽這個資料夾</b>。平行模式下，回覆中的連結會使用該成員的檔案。</p>
-          <p>團隊在某一輪修改了檔案，並做出或連結了應用程式時，面板會自動在對話旁打開（手機和平板上不會）。網頁或 npm 專案會直接開始；<code>Dockerfile</code> 或 compose 應用程式除非對話是完全存取，否則會等你按 <b>開始預覽</b>。團隊回覆完後，最後一則回覆下方的卡片可以按 <b>預覽應用程式</b>。新做的應用程式還無法執行時，卡片會改為說明原因，按 <b>請 @… 修正</b> 會替寫它的成員擬好請求。對話右上角的 <b>⋯ → 預覽</b> 可以顯示或隱藏面板。面板標題右邊的 <b>新分頁</b> 會在自己的分頁單獨開啟網頁（桌面版則開在預設瀏覽器的分頁）。預覽執行時，按鈕會收成一列，點一下就會展開。拖曳聊天與面板之間的分隔線可以調整寬度，按兩下恢復預設寬度。</p>
+          <p>團隊在某一輪修改了檔案，並做出或連結了應用程式時，面板會自動在對話旁打開（手機和平板上不會）。網頁或 npm 專案會直接開始；<code>Dockerfile</code> 或 compose 應用程式除非對話是完全存取，否則會等你按 <b>開始預覽</b>。團隊回覆完後，最後一則回覆下方的卡片可以按 <b>預覽應用程式</b>。新做的應用程式還無法執行時，卡片會改為說明原因，按 <b>請 @… 修正</b> 會替寫它的成員擬好請求。對話右上角的 <b>⋯ → 預覽</b> 可以顯示或隱藏面板。面板標題下方的 <b>在新視窗開啟</b> 會在自己的分頁單獨開啟網頁（桌面版則開在預設瀏覽器的分頁）。預覽執行時，按鈕會收成一列，點一下就會展開。拖曳聊天與面板之間的分隔線可以調整寬度，按兩下恢復預設寬度。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/app-preview-running-zh-TW.webp">
-              <img src="../../../assets/media/docs/app-preview-running-zh-TW.webp" width="390" height="844" alt="手機上的應用程式預覽面板，顯示可操作的網頁。" loading="lazy" />
+              <img src="../../../assets/media/docs/app-preview-running-zh-TW.webp" width="768" height="450" alt="對話旁的預覽面板中，一個正在執行的應用程式。" loading="lazy" />
             </a>
-            <figcaption>在手機上也能直接操作預覽中的網頁。</figcaption>
+            <figcaption>直接在預覽面板中試用網頁。</figcaption>
           </figure>
           <p>Relay 會自動判斷如何啟動應用程式。靜態 HTML 或含 <code>index.html</code> 的靜態資料夾會直接開啟；所在資料夾大到無法整個複製時（例如大型資料夾的最上層），只會帶著網頁本身和它用到的檔案開啟。若 npm 專案含有 lockfile，並提供 start 指令或預設的 <code>server.js</code>，就會執行 <code>npm start</code>；只有建置指令的前端會執行 <code>npm run build</code>。<code>Dockerfile</code> 或 <code>compose.yaml</code> 可以是任何語言：面板先在終端機顯示建置過程，應用程式提供網頁後就顯示網頁；在終端機執行的程式則留在終端機，可以在裡面輸入、用其他參數再執行一次，或開啟 shell。</p>
           <figure class="doc-figure">
@@ -465,16 +465,16 @@
           <p>只有建置會連網。沒有任何執行方式的資料夾，會提供 <b>請成員加上 Dockerfile</b>。這類預覽需要 Docker Compose v2，Docker Desktop 與 OrbStack 都已內建。執行 Relay 的電腦若缺少 Docker，在支援的系統上可按 <b>安裝 Docker</b>。若已安裝，請啟動本機的 Linux 容器引擎。Docker 就緒後，Relay 會自動繼續預覽。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/app-preview-docker-setup-zh-TW.webp">
-              <img src="../../../assets/media/docs/app-preview-docker-setup-zh-TW.webp" width="460" height="191" alt="「設定 Docker」視窗中的「安裝 Docker」、「重新檢查」與「取消」按鈕。" loading="lazy" />
+              <img src="../../../assets/media/docs/app-preview-docker-setup-zh-TW.webp" width="480" height="236" alt="「設定 Docker」視窗中的「安裝 Docker」、「重新檢查」與「取消」按鈕。" loading="lazy" />
             </a>
             <figcaption>按「安裝 Docker」在執行 Relay 的電腦上安裝。引擎就緒後，預覽會自動開啟。</figcaption>
           </figure>
-          <p>按 <b>將錯誤加入訊息</b>，寫下剛才的操作後再送出。按 <b>重新載入頁面</b> 會重新載入這次執行的頁面。修改完成後，按 <b>重建預覽</b> 載入新副本。重新整理 Relay 聊天頁面會關閉預覽。按 <b>停止預覽</b> 會關閉這次執行並清除後端暫存資料。手機另外需要<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#應用程式預覽">專用的 HTTPS 預覽網域</a>。</p>
+          <p>按 <b>將錯誤加入訊息</b>，寫下剛才的操作後再送出。按 <b>重新整理</b> 會重新載入這次執行的頁面。修改完成後，按 <b>重建預覽</b> 載入新副本。重新整理 Relay 聊天頁面會關閉預覽。按 <b>停止預覽</b> 會關閉這次執行並清除後端暫存資料。手機另外需要<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#應用程式預覽">專用的 HTTPS 預覽網域</a>。</p>
           <h3 id="app-publish">發布應用程式</h3>
-          <p>預覽沒問題之後，按預覽面板的 <b>發布…</b>，就能放上你自己的免費帳號：<a href="https://render.com">Render</a> 執行網站或後端，<a href="https://neon.com">Neon</a> 存放它的 PostgreSQL 資料庫。先在 <b>設定 → 進階 → 發布到雲端</b> 填入它們的 API 金鑰（一步步說明：<a href="#render-setup">Render</a>、<a href="#neon-setup">Neon</a>），並和分享一樣登入 GitHub CLI（<code>gh</code>）。Render 從你 GitHub 帳號裡的私人儲存庫建置每個應用程式，所以請讓 <a href="https://github.com/apps/render/installations/new">Render 的 GitHub App</a> 能存取你的儲存庫。</p>
+          <p>預覽沒問題之後，按預覽面板的 <b>發布</b>，就能放上你自己的免費帳號：<a href="https://render.com">Render</a> 執行網站或後端，<a href="https://neon.com">Neon</a> 存放它的 PostgreSQL 資料庫。先在 <b>設定 → 進階 → 發布到雲端</b> 填入它們的 API 金鑰（一步步說明：<a href="#render-setup">Render</a>、<a href="#neon-setup">Neon</a>），並和分享一樣登入 GitHub CLI（<code>gh</code>）。Render 從你 GitHub 帳號裡的私人儲存庫建置每個應用程式，所以請讓 <a href="https://github.com/apps/render/installations/new">Render 的 GitHub App</a> 能存取你的儲存庫。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/app-publish-settings-zh-TW.webp">
-              <img src="../../../assets/media/docs/app-publish-settings-zh-TW.webp" width="952" height="807" alt="設定 → 發布到雲端：已儲存 Render 與 Neon 的金鑰，並列出一個已發布的應用程式。" loading="lazy" />
+              <img src="../../../assets/media/docs/app-publish-settings-zh-TW.webp" width="720" height="885" alt="設定 → 發布到雲端：已儲存 Render 與 Neon 的金鑰，並列出一個已發布的應用程式。" loading="lazy" />
             </a>
             <figcaption>Render 與 Neon 只要設定一次。已發布的應用程式列在這裡，各有「取消發布」。</figcaption>
           </figure>
@@ -537,10 +537,10 @@
               src="../../../assets/media/docs/conversations-inbox-zh-TW.webp"
               width="1280"
               height="800"
-              alt="從側邊欄頂端的鈴鐺打開的「通知收件匣」：一則未讀通知寫著 LogAnalyst 回覆完了，附上回覆的開頭；較早的一則寫著首席成員設計好團隊了，等你確認。下方有「清除全部」與「全部標為已讀」。"
+              alt="從側邊欄頂端的鈴鐺打開的「通知收件匣」：一則未讀通知寫著「結帳錯誤告警」裡的 Claude 回覆完了，附上回覆的開頭；較早、已讀的一則寫著首席成員設計好團隊了，等你確認。下方有「清除全部」與「全部標為已讀」。"
               loading="lazy"
             />
-            <figcaption>團隊完成後，鈴鐺裡的通知。取自使用情境<a href="../../use-cases/#triage-an-alert">告警一響，就開始排查</a>的一個畫面。</figcaption>
+            <figcaption>團隊完成後，鈴鐺裡的通知。使用情境<a href="../../use-cases/#triage-an-alert">告警一響，就開始排查</a>有實際執行時的樣子。</figcaption>
           </figure>
         </section>
 
@@ -625,7 +625,7 @@
                 <p>在 Harness Relay 打開 <b>設定 → 進階 → 發布到雲端</b>，把金鑰貼進 <b>Render</b> 區，選 <b>儲存</b>。Relay 會檢查金鑰並顯示它的工作區；再選應用程式要跑的區域。</p>
                 <figure class="doc-figure">
                   <a href="../../../assets/media/docs/publish-render-relay-zh-TW.webp">
-                    <img src="../../../assets/media/docs/publish-render-relay-zh-TW.webp" width="934" height="265" alt="設定的發布到雲端：Render 區已儲存金鑰、顯示工作區，並可選擇區域。" loading="lazy" />
+                    <img src="../../../assets/media/docs/publish-render-relay-zh-TW.webp" width="678" height="262" alt="設定的發布到雲端：Render 區已儲存金鑰、顯示工作區，並可選擇區域。" loading="lazy" />
                   </a>
                 </figure>
               </li>
@@ -672,7 +672,7 @@
                 <p>在 Harness Relay 把它貼進 <b>設定 → 進階 → 發布到雲端</b> 的 <b>Neon</b> 區，選 <b>儲存</b>。如果金鑰能用在好幾個組織（例如一個由 Vercel 管理的），選資料庫要放的那一個。</p>
                 <figure class="doc-figure">
                   <a href="../../../assets/media/docs/publish-neon-relay-zh-TW.webp">
-                    <img src="../../../assets/media/docs/publish-neon-relay-zh-TW.webp" width="934" height="246" alt="設定的發布到雲端：Neon 區已儲存金鑰，並可選擇組織。" loading="lazy" />
+                    <img src="../../../assets/media/docs/publish-neon-relay-zh-TW.webp" width="678" height="243" alt="設定的發布到雲端：Neon 區已儲存金鑰，並可選擇組織。" loading="lazy" />
                   </a>
                 </figure>
               </li>

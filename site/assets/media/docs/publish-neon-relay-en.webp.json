@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: WebP rendition of a Chromium screenshot of Settings \u2192 Publish to the cloud inside Harness Relay (en), its Neon box with a real key saved; the key's field with Save and the organization outlined in orange; the key's masked end and the organization's name blurred.",
-  "createdAt": "2026-11-22T09:47:59.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Neon box of Settings → Advanced → Publish to the cloud with a sample key saved that reaches two organizations (a stand-in for Neon's API on this computer), one chosen; the key's field with Save and Remove, and the organization, outlined in orange. Isolated local server. Language en, viewport 1280 × 1000, cropped to the box. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:20:09.904Z"
 }

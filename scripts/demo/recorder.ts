@@ -13,6 +13,9 @@ import { AuthStore, CODE_TTL_MS } from '../../src/server/auth';
 import { openDatabase } from '../../src/server/db';
 import { AUTH_KEY_HEADER } from '../../src/shared/auth';
 import type { ChatMessage, Conversation, ConversationSummary, Provider, ProviderStatus, TeamPlan } from '../../src/shared/types';
+import { AUTO_CONFIRM_KEY } from '../../src/web/autoConfirm';
+import { en } from '../../src/web/locales/en';
+import { zhTW, type Messages } from '../../src/web/locales/zh-TW';
 import { ROOT, type DemoLang, type FrameEntry, type Mark } from './common';
 
 /** The browser's viewport, and the scale frames are saved at (1600×1000). */
@@ -23,6 +26,9 @@ const FAST_FPS = 4;
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const now = () => Date.now() / 1000;
+
+/** The page's words, per language: the recordings find what they click by them. */
+export const UI: Record<DemoLang, Messages> = { en, 'zh-TW': zhTW };
 
 export type Log = (...a: unknown[]) => void;
 
@@ -177,18 +183,36 @@ export async function checkProviders(base: string, log: Log, providers: readonly
  */
 export type ApprovalPolicy = 'decline' | 'allow';
 
+/**
+ * Where a dry run stops: just before the recording would send something to the agents (a first question,
+ * a new automation), with what it would send filled in and saved as `dry.png`.
+ */
+export class DryStop extends Error {
+  constructor() {
+    super('The dry run stops before anything is sent to the agents');
+  }
+}
+
 export interface Session {
   page: Page;
   base: string;
   lang: DemoLang;
   log: Log;
+  /** In a dry run, a screenshot of this moment (`dry-<name>.png`) to check the step reached its state; else nothing. */
+  dryShot(name: string): Promise<void>;
+  /** Ends a dry run here (`dry.png`, then `DryStop`); does nothing in a recording. */
+  dryStop(): Promise<void>;
   /** Leaves a mark at this moment. */
   mark(name: string, extra?: Record<string, unknown>): void;
   moveTo(x: number, y: number, ms?: number): Promise<void>;
   moveClick(target: string | Locator, o?: { after?: number; ms?: number; timeout?: number }): Promise<void>;
   typeSlow(text: string, delay?: number): Promise<void>;
-  /** Types the question into the chat's message box and sends it. */
-  ask(text: string): Promise<void>;
+  /**
+   * Types the question into the chat's message box and sends it. `team`: a new question for the whole team
+   * (in an auto-team chat, a new team of its own), as **Ask the whole team** above the box makes it when
+   * the box offers the member who answered alone instead.
+   */
+  ask(text: string, o?: { team?: boolean }): Promise<void>;
   scrollMessages(dy: number, ms: number): Promise<void>;
   /** Scrolls the chat (smoothly) until the element is near the top, `offset` pixels below it. */
   scrollToElement(target: Locator, ms?: number, offset?: number): Promise<void>;
@@ -225,6 +249,8 @@ export interface SessionOptions {
   approvals?: ApprovalPolicy;
   /** The label of the button that skips an agent's question. */
   skip: RegExp;
+  /** A dry run: everything up to what it would send the agents (`Session.dryStop()`), with a screenshot at each step. */
+  dry?: boolean;
 }
 
 /**
@@ -269,6 +295,10 @@ export async function recordSession(
     // tsx keeps function names with an `__name()` helper that exists only in Node: functions run
     // in the page need it too.
     await context.addInitScript({ content: 'globalThis.__name = (f) => f;' });
+    // New chats and automations wait for their team to be confirmed, as the browser's last new chat did
+    // (a fresh browser's first one answers right away): the choice is under More settings, folded, and set
+    // here without the cursor.
+    await context.addInitScript((key: string) => localStorage.setItem(key, '0'), AUTO_CONFIRM_KEY);
     // Skip the guided tour, pick the language, and draw a cursor (headless browsers draw none).
     await context.addInitScript((lang: string) => {
       localStorage.setItem('relay:onboarded', '99');
@@ -306,15 +336,19 @@ export async function recordSession(
     let fast = false;
     let n = 0;
     let lastSaved = 0;
-    const shoot = async (optimizeForSpeed: boolean) => {
-      const r = await cdp
+    // Every screenshot through this one way, the dry run's too: Playwright's own page.screenshot() between
+    // these left the page laid out at the frames' scale (1600×1000), and every frame after it shifted.
+    const capture = (format: 'jpeg' | 'png', optimizeForSpeed: boolean) =>
+      cdp
         .send('Page.captureScreenshot', {
-          format: 'jpeg',
-          quality: 86,
+          format,
+          ...(format === 'jpeg' ? { quality: 86 } : {}),
           optimizeForSpeed,
           clip: { x: 0, y: 0, width: VIEW.width, height: VIEW.height, scale: VIEW.scale },
         })
         .catch(() => null);
+    const shoot = async (optimizeForSpeed: boolean) => {
+      const r = await capture('jpeg', optimizeForSpeed);
       if (!r) return;
       const file = `${String(++n).padStart(6, '0')}.jpg`;
       writeFileSync(join(framesDir, file), Buffer.from(r.data, 'base64'));
@@ -322,10 +356,10 @@ export async function recordSession(
       appendFileSync(frameLog, JSON.stringify(entry) + '\n');
     };
     let capturing = false;
-    let capture = Promise.resolve();
+    let capturer = Promise.resolve();
     const startCapture = () => {
       capturing = true;
-      capture = (async () => {
+      capturer = (async () => {
         while (capturing && browser.isConnected()) {
           const t = now();
           if (t - lastSaved < 1 / (fast ? FAST_FPS : FPS)) {
@@ -339,7 +373,7 @@ export async function recordSession(
     };
     const stopCapture = async () => {
       capturing = false;
-      await capture;
+      await capturer;
     };
     const setFast = (on: boolean) => {
       if (on === fast) return;
@@ -362,18 +396,41 @@ export async function recordSession(
       await page.mouse.up();
       await sleep(o.after ?? 350);
     };
-    const typeSlow = (text: string, delay = 38) => page.keyboard.type(text, { delay });
+    // A dry run types at once: nothing of it is recorded.
+    const typeSlow = (text: string, delay = 38) => page.keyboard.type(text, { delay: opts.dry ? 0 : delay });
     const scrollMessages = (dy: number, ms: number) => page.evaluate(smoothScroll, { selector: '.messages', dy, ms });
     const scrollToElement: Session['scrollToElement'] = async (target, ms = 1600, offset = 24) => {
       const handle = await target.first().elementHandle();
       if (!handle) return;
       await handle.evaluate(smoothScrollTo, { ms, offset });
     };
-    const ask = async (text: string) => {
+    const ask: Session['ask'] = async (text, o = {}) => {
       await moveClick('.composer-row textarea', { after: 250 });
       await typeSlow(text);
       await sleep(500);
+      // The box goes to the member who answered the last question alone by default ("@X answers next"):
+      // a new question for the team takes Ask the whole team first, and the box has the focus again.
+      if (o.team) {
+        const whole = page.locator('.composer-context').getByRole('button', { name: UI[lang].composer.askTeam, exact: true });
+        if (await whole.isVisible()) {
+          await moveClick(whole, { after: 600 });
+          mark('whole-team');
+        }
+      }
       await page.keyboard.press('Enter');
+    };
+    const still = async (file: string) => {
+      const r = await capture('png', false);
+      if (r) writeFileSync(join(outDir, file), Buffer.from(r.data, 'base64'));
+    };
+    const dryShot: Session['dryShot'] = async (name) => {
+      if (opts.dry) await still(`dry-${name}.png`);
+    };
+    const dryStop: Session['dryStop'] = async () => {
+      if (!opts.dry) return;
+      await sleep(400);
+      await still('dry.png');
+      throw new DryStop();
     };
 
     let approvalsShown = 0;
@@ -524,6 +581,8 @@ export async function recordSession(
       base,
       lang,
       log,
+      dryShot,
+      dryStop,
       mark,
       moveTo,
       moveClick,

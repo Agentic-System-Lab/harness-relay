@@ -250,6 +250,17 @@ test.describe('the team status row', () => {
     await expect(failed.locator('.msg-error')).toBeVisible();
     const row = page.getByRole('list', { name: 'Team progress' });
     await expect(row.locator('.member-state.error')).toContainText("Couldn't finish.");
+    // The avatar's letter in the middle of its circle (the row's own line-height once put it low).
+    const offset = await row
+      .locator('.avatar')
+      .first()
+      .evaluate((avatar) => {
+        const range = document.createRange();
+        range.selectNodeContents(avatar);
+        const [text, circle] = [range.getBoundingClientRect(), avatar.getBoundingClientRect()];
+        return Math.abs(text.top + text.height / 2 - (circle.top + circle.height / 2));
+      });
+    expect(offset).toBeLessThan(1);
     const prompts = () => relay.fakeLog().filter((e) => e.cli === 'claude' && e.prompt).length;
     expect(prompts()).toBe(1);
     await row.getByRole('button', { name: 'Retry' }).click();

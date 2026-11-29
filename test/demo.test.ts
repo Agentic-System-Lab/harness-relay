@@ -184,7 +184,7 @@ describe('chapter rail', () => {
     expect(missing).toEqual([]);
     expect(chapters.map((c) => c.t)).toEqual([0, 16, 25, 32, 42, 59, 71, 78, 85, 97, 114]);
     expect(chapters[0].say).toBe('Create a group, “Design reviews”, and open a template: teams are designed in templates.');
-    expect(chapters[2]).toMatchObject({ kind: 'lead', who: 'Lead agent', av: 'C', tone: 'claude', via: 'Claude Code' });
+    expect(chapters[2]).toMatchObject({ kind: 'lead', who: 'Lead member', av: 'C', tone: 'claude', via: 'Claude Code' });
     expect(chapters[2].say).toBe(
       'Sorts the conversation into Design reviews, adapts the Three-way debate template for the question, and says why.',
     );
@@ -201,7 +201,7 @@ describe('chapter rail', () => {
     expect(chapters[4]).toMatchObject({ kind: 'agent', who: '@Skeptic', av: 'S', tone: 'grok', via: 'Grok' });
     expect(chapters[7].say).toBe('Picks a team for it: Proposer and Skeptic, one round. The review team stays until you confirm.');
     expect(chapters[8].who).toBe('Proposer and Skeptic');
-    expect(chapters[10].say).toBe('Search for “maxHops” and find the conversation by what the agents wrote.');
+    expect(chapters[10].say).toBe('Search for “maxHops” and find the conversation by what the members wrote.');
   });
 
   it('leaves out a chapter whose mark never came', () => {

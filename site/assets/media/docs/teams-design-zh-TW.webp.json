@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: frame at 0:26.0 of site/assets/media/use-cases/fix-a-bug-zh-TW.mp4 (Harness Relay's own use-case recording), extracted with ffmpeg, encoded with cwebp -q 80.\n",
-  "createdAt": "2026-11-18T12:36:50.917Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A Team design card by the lead member, Claude Code, waiting for confirmation: Team \"Parallel bug fix\", adapted from the built-in template \"Parallel comparison\", Parallel, 1 round, with its reason and the roles of @Claude, @Codex and @Grok; the sidebar marks the chat Confirm the team. Sample team design written into the test server's database with its own Store, on an isolated local server. Language zh-TW, viewport 1280 × 800. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:22:49.661Z"
 }

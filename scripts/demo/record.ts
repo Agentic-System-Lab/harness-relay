@@ -13,7 +13,17 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Provider } from '../../src/shared/types';
 import { type DemoLang } from './common';
-import { api, checkProviders as checkCliProviders, firstRound, recordSession, scrollCodeTo, sleep, type Log } from './recorder';
+import {
+  DryStop,
+  UI,
+  api,
+  checkProviders as checkCliProviders,
+  firstRound,
+  recordSession,
+  scrollCodeTo,
+  sleep,
+  type Log,
+} from './recorder';
 
 export { startServer, type DemoServer } from './recorder';
 
@@ -84,16 +94,17 @@ export function checkProviders(base: string, log: Log): Promise<void> {
 export async function record(opts: RecordOptions, base: string, log: Log): Promise<number> {
   const { lang, outDir } = opts;
   const L = SCENARIOS[lang];
+  const T = UI[lang];
   let conversationId = '';
   // The app opens on its home page, and the demo starts on a new chat.
   const frames = await recordSession(
-    { lang, outDir, waitLimitMin: opts.waitLimitMin, approvals: 'decline', skip: L.skip },
+    { lang, outDir, waitLimitMin: opts.waitLimitMin, approvals: 'decline', skip: L.skip, dry: opts.dry },
     base,
     log,
     '#/new',
     '.new-chat-page .first-question',
     async (s) => {
-      const { page, mark, moveTo, moveClick, typeSlow, ask, scrollMessages, conversation, agentReplies } = s;
+      const { page, mark, moveTo, moveClick, typeSlow, ask, scrollMessages, conversation, agentReplies, dryShot } = s;
       await moveTo(700, 420, 300);
       await sleep(1500);
 
@@ -105,34 +116,36 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       await sleep(1200);
       mark('group-made', { group: L.groupName });
 
-      // Templates are where teams are designed: open one.
-      await moveClick('.template-library > summary');
+      // Templates are where teams are designed: open one, under New chat's More settings. A built-in one
+      // opens at its summary (what the team does, who goes first); its members are a step back.
+      await moveClick('.new-chat-page details.chat-options > summary', { after: 500 });
+      await moveClick('.template-library > summary', { after: 500 });
       await moveClick(page.locator('.preset-card', { hasText: L.template }).locator('.preset-main'), { after: 600 });
-      await page.waitForSelector('.modal.template-editor');
+      const editor = page.locator('.modal.template-editor');
+      await editor.waitFor();
       await sleep(1800);
-      await page.evaluate(async () => {
-        const body = document.querySelector('.template-editor-body');
-        for (let i = 0; i < 40 && body; i++) {
-          body.scrollTop += 6;
-          await new Promise((r) => setTimeout(r, 16));
-        }
-      });
+      await dryShot('template');
+      await moveClick(editor.getByRole('button', { name: `${T.flow.change} ${T.template.flow.who}`, exact: true }), { after: 600 });
+      await editor.locator('.member-rows').waitFor();
       await sleep(1500);
+      await dryShot('template-members');
       mark('template-shown', { template: L.template });
-      await moveClick(page.locator('.template-editor-foot .ghost'), { after: 700 });
-      await moveClick('.template-library > summary');
+      // Closed without a change: nothing is kept as a draft.
+      await moveClick(editor.getByRole('button', { name: T.common.close, exact: true }), { after: 700 });
+      await moveClick('.template-library > summary', { after: 300 });
+      await moveClick('.new-chat-page details.chat-options > summary', { after: 400 });
 
       // Send the first question from New chat. The dry run stops before submitting it. The team waits to
-      // be confirmed (a fresh browser's first new chat answers right away), without lead review (off by
-      // default), both set without the cursor.
-      await page.locator('.team-confirmation input[type="radio"]').first().check();
-      await page.locator('.lead-review input[type="checkbox"]').uncheck();
+      // be confirmed (the recorder's browser keeps that choice), without lead review (off in every new chat).
       await moveClick('#first-question');
       mark('first-question');
       await typeSlow(L.question);
       await sleep(600);
       if (opts.dry) {
-        await page.screenshot({ path: join(outDir, 'dry.png') });
+        // What the recording would send, in dry.png; nothing is sent.
+        await s.dryStop().catch((e: unknown) => {
+          if (!(e instanceof DryStop)) throw e;
+        });
         return;
       }
       await moveClick('.start-bar .primary', { after: 900 });
@@ -158,7 +171,7 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       // A new question gets a team of its own. (Replies counted before it is asked: once its team is
       // confirmed, the first reply is already being written.)
       const before = agentReplies(await conversation(id));
-      await ask(L.followup);
+      await ask(L.followup, { team: true });
       mark('followup-asked', { question: L.followup });
       const second = await s.designAndConfirm(id, 'q2');
       await s.waitAnswered(id, 'q2', before + firstRound(second));
@@ -169,9 +182,11 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       await sleep(1000);
       mark('q2-read');
 
-      // The code they discussed, in the chat's working directory.
+      // The code they discussed, in the chat's folder: Files, in the chat's ⋯ menu.
       mark('files');
-      await moveClick(page.getByRole('button', { name: L.files }), { after: 900 });
+      const head = page.locator('.chat-head');
+      await moveClick(head.getByRole('button', { name: T.chat.more, exact: true }));
+      await moveClick(head.getByRole('button', { name: L.files }), { after: 900 });
       await page.waitForSelector('.file-browser');
       for (const name of ['src', 'server', 'orchestrator.ts']) {
         await moveClick(

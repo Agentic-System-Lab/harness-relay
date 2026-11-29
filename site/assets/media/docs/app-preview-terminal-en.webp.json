@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Screenshot of Harness Relay in Chromium 158.0.8127.18 (en), 1536x900. A Python terminal app opened from the card after the reply, from its Dockerfile, built and run in a local Docker engine (OrbStack), after typing 2 at its prompt, with its controls opened. The reply came from the end-to-end tests' fake Claude Code (prepared).",
-  "createdAt": "2026-11-22T03:47:50.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A chat whose fake Claude Code reply (its text set for the picture) links a sample harvest log's Dockerfile, the card after the reply, and the preview panel on its Terminal view with its source and controls opened (Rebuild preview, Run again, Stop preview, Command, Run this command, Open a shell) and the app's screen after 2 was typed. Docker and the container's terminal simulated in the browser as the end-to-end tests do; isolated local server. Language en, viewport 1536 × 900. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:20:09.902Z"
 }

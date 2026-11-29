@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the Google Drive account with read-only permission and Codex selected for access in the built Harness Relay UI. Language en, viewport 1200 × 1080. Isolated local server and fictitious accounts. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T02:26:19.393Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Apps → Google Drive with one read-only account and its members list open: Codex selected among the CLIs that may use the tool, and Clear selection. Sample example.com account signed in at an offline stand-in for Google, on an isolated local server. Language en, viewport 1200 × 1080. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:21:39.081Z"
 }

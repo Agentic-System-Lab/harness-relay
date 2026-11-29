@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the selected Gmail service, with Google sign-in disabled until a Google OAuth client is configured and links to registration and setup instructions in the built Harness Relay UI. Language en, viewport 1200 × 1080. Isolated local server and fictitious accounts. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T01:14:30.629Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Mail row of Settings → Apps with Gmail selected: Sign in with Google disabled until Google OAuth 2.0 is set up, Set up Google sign-in and the Google OAuth 2.0 setup guide. Nothing configured, on an isolated local server. Language en, viewport 1200 × 1080, cropped to the row. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:55.000Z"
 }

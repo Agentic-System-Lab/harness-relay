@@ -1207,7 +1207,7 @@ export const en: Messages = {
           'Turn off Microsoft access in Relay? Outlook mail and calendar and any Teams account using this registration will pause. You can turn access back on using the saved settings.',
       },
       setupGuide: { google: 'Google OAuth 2.0 setup guide', microsoft: 'Microsoft OAuth 2.0 setup guide' },
-      settingsTitle: 'Account sign-in settings (OAuth 2.0)',
+      settingsTitle: 'Sign-in settings (OAuth 2.0)',
       settingsHint:
         'Choose a provider to set up its app registration. Each linked account lists the services it uses. Disconnecting an account removes its access to all of those services in Relay.',
       settingsFor: { google: 'Google sign-in settings', microsoft: 'Microsoft sign-in settings' },
@@ -1515,7 +1515,8 @@ export const en: Messages = {
     },
     label: (agent) => `What @${agent} asked to send`,
     status: { pending: 'Needs your decision', sending: 'Sending…', sent: 'Sent', discarded: 'Kept on this computer', failed: 'Not sent' },
-    hint: 'Nothing has gone out yet. Check every field: "Confirm and send" sends it as shown, with your account; "Not now" does not send it.',
+    hint: () =>
+      'Nothing has gone out yet. Check every field: "Confirm and send" sends it as shown, with your account; "Not now" does not send it.',
     send: 'Confirm and send',
     discard: 'Not now',
     mailSent: 'Sent',
@@ -1698,6 +1699,7 @@ export const en: Messages = {
     adjust: 'Adjust team',
     answering: (names) => `Answering: ${names}`,
     answered: (names) => `Answered: ${names}`,
+    confirmedTeam: (names) => `Team confirmed: ${names}`,
     viewTeam: 'View team',
     hideTeam: 'Hide',
     adjustBusy: 'The team cannot be adjusted while members are at work: adjust it once they finish.',

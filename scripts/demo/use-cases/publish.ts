@@ -82,7 +82,7 @@ export function replaceLinks(html: string, slug: string, links: (indent: number)
 export function useCaseRail(uc: UseCase, lang: DemoLang): RailSpec {
   return {
     you: lang === 'en' ? 'You' : '你',
-    lead: lang === 'en' ? 'Lead agent' : '首席 agent',
+    lead: lang === 'en' ? 'Lead member' : '首席成員',
     chapters: uc.rail[lang],
   };
 }

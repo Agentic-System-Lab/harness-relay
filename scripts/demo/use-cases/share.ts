@@ -1,7 +1,7 @@
 /**
  * Shares each recorded use case as a person would with Harness Relay's own Share: the recording's
  * server started again on its data folder, its conversation opened in a headless browser, Share → Create
- * link pressed, with the files the replies link to going along (the dialog's default). The page goes up
+ * share link pressed, with the files the replies link to going along (the dialog's default). The page goes up
  * as a secret gist with your own `gh`, read on Harness Relay's viewer (site/share/). `share.json` keeps the link beside
  * the recording, and the files attached to the question are copied next to it (`attachments/`), for
  * publish to put both on the use-cases page. A use case shared again has its last share's gists deleted.

@@ -431,7 +431,7 @@
             <img
               src="../../../assets/media/docs/teams-steer-chat-zh-TW.webp"
               width="848"
-              height="355"
+              height="421"
               alt="Claude Code 工作時送出的訊息，標上「已送進 @Claude 的回合」，以及在同一回合裡聽到它的 Claude 回覆。"
               loading="lazy"
             />
@@ -505,11 +505,11 @@
               src="../../../assets/media/docs/first-chat-review-zh-TW.webp"
               width="1280"
               height="800"
-              alt="團隊回覆下方的「首席成員的審閱」卡片：一段摘要，接著是「特別注意」，列出標為「待確認」、「注意」與「待你決定」的幾點，每點都指向 @Claude_Lead，引用它回覆中的原話，並說明為什麼需要留意。"
+              alt="團隊回覆下方的「首席成員的審閱」卡片：一段摘要，接著是「特別注意」，列出標為「待確認」與「意見分歧」的幾點，每點都指向 @Claude_Synthesizer，引用它回覆中的原話，並說明為什麼需要留意。"
               loading="lazy"
             />
             <figcaption>
-              首席成員的審閱，取自使用情境「<a href="../../use-cases/#literature-review">研究怎麼說，每個來源都附上</a>」。
+              首席成員審閱一組範例研究團隊的回覆。實際執行的樣子，見使用情境「<a href="../../use-cases/#literature-review">研究怎麼說，每個來源都附上</a>」。
             </figcaption>
           </figure>
           <p>這一輪有<a href="../teams/#checks">團隊檢查</a>結果時，卡片會先於審閱出現，首席成員也會讀到結果。</p>
@@ -525,10 +525,10 @@
             </div>
           </div>
           <h3 id="app-preview">試用回覆裡的頁面</h3>
-          <p>按團隊回覆中 HTML 連結旁的 <b>預覽應用程式</b>，就能在面板中試用頁面。試著按頁面上的按鈕，按 <b>重新載入頁面</b> 就能在同一次執行中再試一次。若出現錯誤，按 <b>將錯誤加入訊息</b>，在草稿中補上操作步驟再送出。<a href="../conversations/#app-preview">從檔案開啟預覽，或預覽 npm、Dockerfile 與 compose 專案</a> 試過沒問題後，按 <b>發布…</b> 就能放上你自己的 Render 與 Neon 免費帳號。<a href="../conversations/#app-publish">發布應用程式</a></p>
+          <p>按團隊回覆中 HTML 連結旁的 <b>預覽應用程式</b>，就能在面板中試用頁面。試著按頁面上的按鈕，按 <b>重新整理</b> 就能在同一次執行中再試一次。若出現錯誤，按 <b>將錯誤加入訊息</b>，在草稿中補上操作步驟再送出。<a href="../conversations/#app-preview">從檔案開啟預覽，或預覽 npm、Dockerfile 與 compose 專案</a> 試過沒問題後，按 <b>發布</b> 就能放上你自己的 Render 與 Neon 免費帳號。<a href="../conversations/#app-publish">發布應用程式</a></p>
           <h3 id="follow-up">追問一位成員</h3>
           <p>
-            團隊回答完畢後，下一個問題預設交給最後回答的成員：輸入框上方會寫<b>接下來由 Claude 回答 · 改問全隊</b>。想問另一位成員，按他那則回覆下方有問號的對話泡泡，再輸入問題。例如，選
+            上一個問題只有一位成員回答時，下一個問題預設交給他：輸入框上方會寫<b>接下來由 Claude 回答 · 改問全隊</b>。有多位成員回答時，則會寫<b>接下來由全隊回答</b>。想問其中一位成員，按他那則回覆下方的<b>追問這則回覆</b>，再輸入問題。例如，選
             QA 的回覆，再問「為什麼會逾時？」輸入框上方會改成<b>接下來由 QA 回答</b>。送出後，QA 會回答一個回合。如果已啟用首席成員審閱，審閱照常進行。
           </p>
           <p>
@@ -537,10 +537,10 @@
           </p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/first-chat-follow-up-zh-TW.webp">
-              <img src="../../../assets/media/docs/first-chat-follow-up-zh-TW.webp" width="860" height="494" loading="lazy"
+              <img src="../../../assets/media/docs/first-chat-follow-up-zh-TW.webp" width="860" height="502" loading="lazy"
                 alt="QA 回報 LOGIN_TIMEOUT。追問的草稿上方標出接下來由 QA 回答，旁邊是「改問全隊」按鈕。" />
             </a>
-            <figcaption>最後發言的是 Dev，這個關於登入逾時的問題會由回報錯誤的 QA 回答。</figcaption>
+            <figcaption>QA 和 Dev 都回答了，這個關於登入逾時的問題會由回報錯誤的 QA 回答。</figcaption>
           </figure>
         </section>
 
@@ -574,7 +574,7 @@
             </p>
             <figure class="doc-figure">
               <a href="../../../assets/media/docs/first-chat-question-usage-zh-TW.webp">
-                <img src="../../../assets/media/docs/first-chat-question-usage-zh-TW.webp" width="818" height="358" loading="lazy"
+                <img src="../../../assets/media/docs/first-chat-question-usage-zh-TW.webp" width="818" height="362" loading="lazy"
                   alt="展開的問題用量明細列出組隊規劃、Claude Code 模型檢查、Claude 的回合與首席審閱。已回報的費用小計為 0.0048 美元。" />
               </a>
               <figcaption>這次檢查發版清單，四個階段合計回報了 480 個輸入 token 與 160 個輸出 token。</figcaption>

@@ -2,7 +2,18 @@ import type { Locator } from '@playwright/test';
 import { PROVIDERS, type ModelBackendsView, type Provider } from '../../src/shared/types';
 import { MIN_VERSIONS } from '../../src/shared/cliVersions';
 import { expect, test } from '../fixtures';
-import { finishedReply, openSettingsCategory, openTeamChat, openToolCategory, replies, send, startChat, confirmTeam } from '../support/app';
+import {
+  DESIGN_MS,
+  awaitingPlan,
+  finishedReply,
+  openSettingsCategory,
+  openTeamChat,
+  openToolCategory,
+  replies,
+  send,
+  startChat,
+  confirmTeam,
+} from '../support/app';
 import { chatWith, CLIS, eachCli, faked, member, OPEN, SIGNED_IN, withClis, withEveryCli } from '../support/clis';
 import { notInstalledBut } from '../support/fake-cli';
 import { APPS_ITEMS, LIBRARY_ITEMS, itemHref, itemId, itemTab, type SettingsItem } from '../../src/web/route';
@@ -385,7 +396,8 @@ test.describe('settings', () => {
     const bin = card.getByRole('textbox', { name: 'Executable' });
     await bin.fill('/no/such/grok');
     await bin.press('Enter');
-    await expect(card.locator('.provider-head .pill')).toHaveText('Not installed');
+    // The server looks for it again at that path (a process started): on a busy runner, more than a moment.
+    await expect(card.locator('.provider-head .pill')).toHaveText('Not installed', { timeout: 30_000 });
     await expect(card).toContainText('/no/such/grok');
 
     await bin.fill('');
@@ -737,8 +749,8 @@ test.describe('settings', () => {
     await expect(page.getByText(/Codex will choose a team/)).toBeVisible();
 
     await startChat(page, 'Who picks the team? e2e:team=grok');
+    await expect(awaitingPlan(page)).toContainText('Lead member: Codex', { timeout: DESIGN_MS });
     await confirmTeam(page);
-    await expect(page.locator('.plan-card').last()).toContainText('Lead member: Codex');
     await expect(await finishedReply(page, 'Grok')).toContainText('You said: “Who picks the team?”.');
     // The lead agent's prompt went to the fake codex.
     expect(relay.fakeLog().some((e) => e.cli === 'codex' && e.prompt?.includes('Choose the team that answers it'))).toBe(true);

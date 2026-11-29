@@ -1965,6 +1965,8 @@ p {
   place-items: center;
   font-weight: 650;
   font-size: 14px;
+  /* Its own line, never the row's: a taller line-height (the team status row's 22px) put the letter low. */
+  line-height: 1;
   flex-shrink: 0;
 }
 
@@ -8562,6 +8564,8 @@ summary + .checks-editor-body {
 }
 
 .check-row input {
+  /* Its own size whatever the label beside it wraps to (a long hint squeezed it to a few pixels). */
+  flex: none;
   margin: 0;
 }
 
@@ -12477,7 +12481,8 @@ summary:focus-visible,
 .team-status {
   list-style: none;
   max-width: 840px;
-  margin: 0 auto 8px;
+  /* Room above it: the dock has none, and the last message's lines would touch it. */
+  margin: 12px auto 8px;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
@@ -12560,12 +12565,17 @@ summary:focus-visible,
 
 /* After 10 seconds of work (9.3): one quiet line above the message box, which stays usable. */
 .still-working {
-  margin: 0 auto 6px;
-  max-width: 760px;
+  /* Lined up with the message box and the line above it; room above it when it comes first. */
+  margin: 12px auto 6px;
+  max-width: 840px;
   width: 100%;
-  padding: 0 16px;
+  padding: 0;
   color: var(--muted);
   font-size: 13px;
+}
+
+.team-status + .still-working {
+  margin-top: 0;
 }
 
 .member-retry {

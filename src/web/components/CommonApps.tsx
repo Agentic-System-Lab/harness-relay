@@ -72,7 +72,6 @@ export function CommonApps({
               : undefined;
   return (
     <div className="common-apps">
-      <OAuthClientSettings view={oauth} onSaved={refreshAccounts} />
       <AppGroup name={a.categories.schedule}>
         {(['mail', 'calendar'] as const).map((kind) => {
           const count = connectors?.[kind].length ?? 0;
@@ -188,6 +187,8 @@ export function CommonApps({
         </AppRow>
         <ComputerSettings access={relayAccess('computer')} />
       </AppGroup>
+      {/* The sign-in settings (OAuth 2.0) at the bottom (design 9.2): set once, the services above use them. */}
+      <OAuthClientSettings view={oauth} onSaved={refreshAccounts} />
     </div>
   );
 }

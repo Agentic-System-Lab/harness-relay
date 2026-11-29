@@ -35,7 +35,7 @@ export interface RailSpec {
 export const RAILS: Record<DemoLang, RailSpec> = {
   en: {
     you: 'You',
-    lead: 'Lead agent',
+    lead: 'Lead member',
     chapters: [
       { at: 'start', kind: 'you', say: 'Create a group, “{group}”, and open a template: teams are designed in templates.' },
       { at: 'first-question', kind: 'you', say: 'Type “Is relay mode a good design?” on the New chat page and send the first question.' },
@@ -63,14 +63,14 @@ export const RAILS: Record<DemoLang, RailSpec> = {
       {
         at: 'files',
         kind: 'you',
-        say: 'Open Files and read relay mode’s hand-off in orchestrator.ts, right in the conversation’s working directory.',
+        say: 'Open Files and read relay mode’s hand-off in orchestrator.ts, right in the conversation’s folder.',
       },
-      { at: 'search', kind: 'you', say: 'Search for “{term}” and find the conversation by what the agents wrote.' },
+      { at: 'search', kind: 'you', say: 'Search for “{term}” and find the conversation by what the members wrote.' },
     ],
   },
   'zh-TW': {
     you: '你',
-    lead: '首席 agent',
+    lead: '首席成員',
     chapters: [
       { at: 'start', kind: 'you', say: '新增群組「{group}」，再打開一個範本：團隊就是在範本裡設計的。' },
       { at: 'first-question', kind: 'you', say: '在「新對話」頁面輸入「接力模式的設計好嗎？」，送出第一個問題。' },
@@ -85,7 +85,7 @@ export const RAILS: Record<DemoLang, RailSpec> = {
       { at: 'q1-read', kind: 'you', say: '問新的問題：寫一段放在 README 的接力模式說明。' },
       { at: 'q2-plan', kind: 'lead', team: 'q2', say: '為它挑新團隊：{names}，{rounds}。確認之前，對話仍是原本的審查團隊。' },
       { at: 'q2-confirmed', kind: 'team', team: 'q2', say: 'Claude 起草中英文 README 的接力模式說明，Grok 對照程式碼核對交棒規則。' },
-      { at: 'files', kind: 'you', say: '打開「檔案」，直接在對話的工作目錄裡看 orchestrator.ts 中接力模式交棒的程式碼。' },
+      { at: 'files', kind: 'you', say: '打開「檔案」，直接在對話的資料夾裡看 orchestrator.ts 中接力模式交棒的程式碼。' },
       { at: 'search', kind: 'you', say: '搜尋「{term}」，依對話內容找回這段對話。' },
     ],
   },

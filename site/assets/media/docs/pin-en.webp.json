@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: screenshot of the running Harness Relay app in Playwright Chromium at a 1280 by 660 viewport, using a sample customer-interview conversation. Encoded with cwebp -q 84.",
-  "createdAt": "2026-11-26T11:38:58.343269+00:00"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A chat pinned with ⋯ open at Unpin; in the sidebar it is listed under Pinned and still in Other, beside a second chat. Sample conversations with one Claude Code member, on an isolated local server with the end-to-end tests' fake CLIs. Language en, viewport 1280 × 660. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:24:07.655Z"
 }

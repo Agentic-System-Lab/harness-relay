@@ -348,7 +348,7 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
       )}
       {waiting && (
         <>
-          <p className="muted small">{doc ? t.outbox.document.hint : note ? t.outbox.note.hint : t.outbox.hint}</p>
+          <p className="muted small">{doc ? t.outbox.document.hint : note ? t.outbox.note.hint : t.outbox.hint(mail)}</p>
           <div className="approval-actions">
             <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
               {saving ? approve : mail ? t.outbox.send : t.outbox.confirm}
@@ -1064,14 +1064,25 @@ function PlanCard({
     </div>
   );
   const fallback = plan.source === 'fallback' ? fallbackExplanation(plan, t, lang) : undefined;
-  // Used at once and answering (or answered): one line, the answer gets the room. A design waiting for
-  // the user, or a fallback explaining itself, stays open.
-  const foldable = Boolean(answeredBy) && Boolean(plan.autoConfirmed) && !awaiting && !fallback && !plan.leadUnavailable;
+  // One line, the answer gets the room: a team used at once, once it answers; a team the user confirmed, as
+  // soon as they did. A design waiting for the user, or a fallback explaining itself, stays open.
+  const foldable =
+    !awaiting &&
+    !fallback &&
+    !plan.leadUnavailable &&
+    !plan.declinedAt &&
+    (plan.autoConfirmed ? Boolean(answeredBy) : Boolean(plan.confirmedAt));
   if (foldable && !open)
     return (
       <section className="plan-card plan-folded" aria-label={t.plan.title}>
         <Logo size={16} />
-        <span>{answering ? t.plan.answering(answeredBy!) : t.plan.answered(answeredBy!)}</span>
+        <span>
+          {answeredBy
+            ? answering
+              ? t.plan.answering(answeredBy)
+              : t.plan.answered(answeredBy)
+            : t.plan.confirmedTeam((plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator))}
+        </span>
         <span className="plan-fold-sep" aria-hidden>
           ·
         </span>

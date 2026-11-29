@@ -14,6 +14,7 @@ import {
   startChat,
   confirmTeam,
   openMoreSettings,
+  unfoldPlan,
 } from '../support/app';
 import { notInstalledBut } from '../support/fake-cli';
 import { withClis } from '../support/clis';
@@ -269,6 +270,8 @@ test.describe('templates', () => {
     await startChat(page, 'Plan the release e2e:team=claude,grok e2e:name=Release_crew');
     await confirmTeam(page);
     await finishedReply(page, 'Grok');
+    // Folded once confirmed: opened again to save it.
+    await unfoldPlan(page);
     const plan = page.locator('.plan-card').last();
     // It asks for the template's name, the team's by default.
     page.once('dialog', (d) => {

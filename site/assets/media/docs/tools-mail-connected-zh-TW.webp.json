@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the connected mail in the built Harness Relay Common apps tab, after signing in to Google through an isolated local stand-in. Language zh-TW, viewport 1200 × 1080. Fictitious account. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T02:26:44.386Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Mail row of Settings → Apps after a Google sign-in for mail: Connected mailboxes with the Google account, its Gmail mailbox and the Test and Remove mailbox buttons, then the four mail services. Sample account (editor@example.test), signed in through a local stand-in for Google, on an isolated local server. Language zh-TW, viewport 1200 × 1080, cropped to the row. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:55.000Z"
 }

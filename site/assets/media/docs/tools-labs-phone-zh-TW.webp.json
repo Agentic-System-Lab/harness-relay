@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 157.0.8103.78 screenshot of the Settings → Labs on a phone, read long texts in parts chosen with a model, at 390 x 844 in the built Harness Relay settings. Language zh-TW, device scale factor 2. Isolated local server and a fictitious Anthropic key; no private data. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T12:38:19.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Advanced → Labs on a phone, scrolled to Read long texts in parts (RLM), turned on, with Ask through a model connection and the model anthropic/claude-haiku-5-5. Sample settings and a fictitious Anthropic key on an isolated local server. Language zh-TW, viewport 390 × 844, device scale factor 2. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:55.000Z"
 }

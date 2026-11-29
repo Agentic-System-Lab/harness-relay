@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: screenshot of the running Harness Relay UI in Playwright Chromium at a 390 by 780 touch viewport, with a local sample customer-interview conversation. Encoded with cwebp -q 80.",
-  "createdAt": "2026-11-26T08:14:26.480738+00:00"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The phone layout of the dialog Start a new conversation from this reply, opened from a reply's Branch conversation, with its two choices. Sample customer-interview conversation with a Claude Code member, the reply's text set in the database, on an isolated local server with the end-to-end tests' fake CLIs. Language en, viewport 390 × 780. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:24:07.655Z"
 }

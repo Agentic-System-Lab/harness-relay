@@ -322,6 +322,46 @@ test.describe('a new chat', () => {
     await expect(page.locator('.plan-card.planning').last()).toContainText('Team design was stopped');
   });
 
+  test('while the lead member designs the next team, the line above the box says no one answers next, and the still-working line lines up with the box', async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await startChat(page, 'Hello there');
+    await confirmTeam(page);
+    await finishedReply(page, 'Claude', TURN_MS);
+    const route = page.locator('.composer-context .follow-up-route');
+    await expect(route).toContainText('@Claude answers next');
+
+    // Asked again: what is typed now goes with the question, as the box says, so no route is shown.
+    await sendToTeam(page, 'Once more e2e:slowplan=30');
+    await expect(page.locator('.plan-card.planning')).toBeVisible();
+    await expect(composer(page)).toHaveAttribute('placeholder', /choosing the team/);
+    await expect(route).toHaveCount(0);
+    await page.clock.fastForward(11_000);
+    const line = page.locator('.still-working');
+    await expect(line).toBeVisible();
+    const [lineBox, boxBox] = [(await line.boundingBox())!, (await page.locator('.composer-wrap').boundingBox())!];
+    expect(Math.abs(lineBox.x - boxBox.x)).toBeLessThan(1);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(page.locator('.plan-card.planning').last()).toContainText('Team design was stopped');
+  });
+
+  test('a team the user confirms folds into one line at once, and opens again from it', async ({ page }) => {
+    await startChat(page, 'Take a moment e2e:slow=5');
+    const card = awaitingPlan(page).last();
+    await expect(card).toBeVisible({ timeout: DESIGN_MS });
+    // Waiting for the user: open, its Confirm in view.
+    await expect(page.locator('.plan-card.plan-folded')).toHaveCount(0);
+    await confirmTeam(page);
+    const folded = page.locator('.plan-card.plan-folded');
+    await expect(folded).toHaveText(/^(Team confirmed|Answering): @Claude.*View team$/);
+    await unfoldPlan(page);
+    await expect(page.locator('.plan-card').last()).toContainText('Team confirmed');
+    await page.locator('.plan-card').last().getByRole('button', { name: 'Hide' }).click();
+    await expect(folded).toBeVisible();
+    await expect(folded).toHaveText(/^Answer(ing|ed): @Claude.*View team$/, { timeout: TURN_MS });
+  });
+
   test("with the lead agent's teams used without asking, the team answers right away", async ({ page }) => {
     await startChat(page, 'Hello there', { autoConfirm: true });
     await expect(await finishedReply(page, 'Claude', DESIGN_MS + TURN_MS)).toContainText('You said: “Hello there”.');

@@ -295,7 +295,8 @@ test.describe('lead review', () => {
     await expect(reviewCards(page)).toHaveCount(2);
     await settled(relay, id);
 
-    // Unticked on the latest card, the answers after are not reviewed.
+    // Unticked on the latest card (folded once confirmed: opened again), the answers after are not reviewed.
+    await unfoldPlan(page);
     const latest = page.locator('.plan-card').filter({ has: page.getByRole('checkbox', { name: LEAD_REVIEW }) });
     await latest.getByRole('checkbox', { name: LEAD_REVIEW }).uncheck();
     await expect

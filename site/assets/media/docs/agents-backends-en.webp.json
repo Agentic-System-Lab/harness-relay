@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of Model connections showing the two closed sections and the different assistants each supports in the built Harness Relay settings. Language en, viewport 1280 × 800. Isolated local server, fake CLIs and fictitious configuration. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T04:44:00.972Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Members scrolled to Model connections: API keys for open-source members and Custom endpoints, both closed, each saying which members it works with; Claude Code's default account above. Fake CLIs on an isolated local server. Language en, viewport 1280 × 800. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:27.061Z"
 }

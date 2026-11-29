@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the Mail and Calendar sections showing both sets of service choices in the built Harness Relay UI. Language en, viewport 1000 × 840. Isolated local server and fictitious accounts. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T01:10:29.120Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Mail and Calendar rows of Settings → Apps, both open, with their four service choices each. Nothing connected, on an isolated local server. Language en, viewport 1000 × 840, cropped to the two rows. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:55.000Z"
 }

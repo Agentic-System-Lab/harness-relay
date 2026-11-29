@@ -1222,7 +1222,7 @@ export const zhTW = {
       turnOff: '停用',
       turnOn: '啟用',
       missingSetup: (provider: string) => `請先設定 ${provider} OAuth 2.0，才能使用這項服務登入。`,
-      disabledSetup: (provider: string) => `${provider} 登入已停用，請到「帳號登入設定」重新啟用。`,
+      disabledSetup: (provider: string) => `${provider} 登入已停用，請到「登入設定」重新啟用。`,
       confirmTurnOff: {
         google:
           '停用 Relay 的 Google 連線？Gmail、Google Calendar 和 Google Drive 的直連工具與自動化會暫停。之後可以使用已儲存的設定重新啟用。',
@@ -1230,7 +1230,7 @@ export const zhTW = {
           '停用 Relay 的 Microsoft 連線？Outlook 郵件、行事曆和使用這組設定的 Teams 帳號都會暫停。之後可以使用已儲存的設定重新啟用。',
       },
       setupGuide: { google: 'Google OAuth 2.0 設定圖解', microsoft: 'Microsoft OAuth 2.0 設定圖解' },
-      settingsTitle: '帳號登入設定（OAuth 2.0）',
+      settingsTitle: '登入設定（OAuth 2.0）',
       settingsHint:
         '選擇登入服務來設定應用程式註冊資料。每個已連結的帳號會列出使用的服務。解除帳號連結後，Relay 會一併中斷該帳號對這些服務的存取。',
       settingsFor: { google: 'Google 登入設定', microsoft: 'Microsoft 登入設定' },
@@ -1537,7 +1537,8 @@ export const zhTW = {
       OutboxStatus,
       string
     >,
-    hint: '還沒有送出任何東西。請檢查每個欄位：按「確認寄出」會用你的帳號照這裡顯示的內容送出；按「先不要」就不送出。',
+    hint: (mail: boolean) =>
+      `還沒有送出任何東西。請檢查每個欄位：按「${mail ? '確認寄出' : '確認送出'}」會用你的帳號照這裡顯示的內容送出；按「先不要」就不送出。`,
     send: '確認寄出',
     discard: '先不要',
     /** A mail sent (other items keep `status.sent`). */
@@ -1720,6 +1721,7 @@ export const zhTW = {
     adjust: '調整團隊',
     answering: (names: string) => `${names} 正在回答`,
     answered: (names: string) => `${names} 已回答`,
+    confirmedTeam: (names: string) => `已確認團隊：${names}`,
     viewTeam: '查看團隊',
     hideTeam: '收合',
     adjustBusy: '成員工作時不能調整團隊，等它們結束再調整。',

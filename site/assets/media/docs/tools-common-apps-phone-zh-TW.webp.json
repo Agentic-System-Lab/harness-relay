@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the Common apps tab with shared OAuth settings on a phone-sized viewport in the built Harness Relay UI. Language zh-TW, viewport 390 × 844. Isolated local server and fictitious accounts. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T01:14:26.853Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Apps on a phone-sized screen: the categories, then Common apps with its first rows. Isolated local server with the e2e fake CLIs. Language zh-TW, viewport 390 × 844. Dark theme. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:34:24.050Z"
 }
