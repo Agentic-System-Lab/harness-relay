@@ -501,7 +501,7 @@ function withProjectRules(
  * what it costs or whom it talks to: a settings file that holds only these (and `permissions` that only
  * deny or ask) is taken without asking. Any other key counts, one Harness Relay does not know yet
  * included: hooks, `apiKeyHelper` and the other helpers it runs, `env` (its address and keys among
- * them), `sandbox`, plugins, `model`, allow rules…
+ * them), `sandbox`, plugins, `model` and `alwaysThinkingEnabled` (what a turn costs), allow rules…
  */
 const CLAUDE_SAFE_SETTINGS = new Set([
   '$schema',
@@ -511,7 +511,6 @@ const CLAUDE_SAFE_SETTINGS = new Set([
   'outputStyle',
   'language',
   'spinnerTipsEnabled',
-  'alwaysThinkingEnabled',
   'respectGitignore',
   'claudeMdExcludes',
   'companyAnnouncements',
@@ -535,6 +534,8 @@ const CLAUDE_CONFIG_PARTS = [
 
 /** How many folders below a working directory are looked through for more `.claude` folders: one past it counts as setup Harness Relay could not look through. */
 export const NESTED_FOLDERS = 20_000;
+/** How many folders that walk lists at once. */
+const WALK_AT_ONCE = 16;
 
 /** A JSON file's object, or null when it is not there; a file that is there but not such an object counts as one that could not be read. */
 function settingsObject(file: string): Record<string, unknown> | null | 'unreadable' {
@@ -610,28 +611,31 @@ function isFolder(path: string): boolean {
  * look through (`cut`). Other links are not followed, and `node_modules` and the other dot folders are
  * not looked in. Asynchronous, so that a large tree does not hold the server.
  */
-async function nestedClaudeDirs(root: string): Promise<{ dirs: string[]; cut: boolean }> {
+async function nestedClaudeDirs(root: string, limit = NESTED_FOLDERS): Promise<{ dirs: string[]; cut: boolean }> {
   const dirs: string[] = [];
-  const queue = [root];
   let seen = 0;
-  while (queue.length) {
-    const dir = queue.shift()!;
-    let entries;
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      const path = join(dir, e.name);
-      if (e.name === '.claude') {
-        if (dir !== root && (e.isDirectory() || (e.isSymbolicLink() && isFolder(path)))) dirs.push(path);
-        continue;
+  let level = [root];
+  while (level.length) {
+    const next: string[] = [];
+    // A few folders at a time, a level at a time.
+    for (let i = 0; i < level.length; i += WALK_AT_ONCE) {
+      const batch = level.slice(i, i + WALK_AT_ONCE);
+      const lists = await Promise.all(batch.map((d) => readdir(d, { withFileTypes: true }).catch(() => [])));
+      for (const [k, entries] of lists.entries()) {
+        const dir = batch[k]!;
+        for (const e of entries) {
+          const path = join(dir, e.name);
+          if (e.name === '.claude') {
+            if (dir !== root && (e.isDirectory() || (e.isSymbolicLink() && isFolder(path)))) dirs.push(path);
+            continue;
+          }
+          if (!e.isDirectory() || e.name === 'node_modules' || e.name.startsWith('.')) continue;
+          if (++seen > limit) return { dirs, cut: true };
+          next.push(path);
+        }
       }
-      if (!e.isDirectory() || e.name === 'node_modules' || e.name.startsWith('.')) continue;
-      if (++seen > NESTED_FOLDERS) return { dirs, cut: true };
-      queue.push(path);
     }
+    level = next;
   }
   return { dirs, cut: false };
 }
@@ -662,7 +666,7 @@ export interface ClaudeProjectSetup {
 export async function claudeProjectSetup(
   cwd: string,
   addDirs: readonly string[] = [],
-  o: { off?: readonly NativePart[]; configDir?: string } = {},
+  o: { off?: readonly NativePart[]; configDir?: string; nestedLimit?: number } = {},
 ): Promise<ClaudeProjectSetup> {
   const off = o.off ?? [];
   const dirs = [...new Set([cwd, ...addDirs].map((d) => resolve(d)))];
@@ -735,9 +739,11 @@ export async function claudeProjectSetup(
     }
   }
 
-  const below = await Promise.all(dirs.map(nestedClaudeDirs));
+  const limit = o.nestedLimit ?? NESTED_FOLDERS;
+  const below = await Promise.all(dirs.map((d) => nestedClaudeDirs(d, limit)));
   const nested = [...new Set(below.flatMap((b) => b.dirs))];
-  for (const [i, b] of below.entries()) if (b.cut) found.push({ file: dirs[i]!, what: [`> ${NESTED_FOLDERS} folders`] });
+  // Past that nothing is looked at, nor covered: allowed, what lies further holds whatever it holds.
+  for (const [i, b] of below.entries()) if (b.cut) found.push({ file: dirs[i]!, what: [`> ${limit} folders`] });
   const claudeDirs = [...ups.map((d) => join(d, '.claude')).filter((d) => !own.has(d)), ...nested];
   for (const dir of [...new Set(claudeDirs)]) {
     if (!isFolder(dir)) continue;
@@ -811,8 +817,9 @@ const patterned = (p: string) => /[*?[\]]/.test(p);
  * decides what a later turn runs by itself (`claudeProjectSetup`): its own file tools ask before they
  * write a `.claude` folder or a `.mcp.json` anywhere in them, and its sandbox does not let commands
  * write the working directories' own (on Linux only those there as the turn starts, as its sandbox
- * would put a stand-in on a name that is not there) or the `.claude` folders below them found as it
- * starts. A turn that was allowed its setup (`allowed`: what that covered) may not write that at all.
+ * would put a stand-in on a name that is not there) or the `.claude` folders below them: on macOS any
+ * (a pattern, `**`, which its sandbox takes there), on Linux those found as the turn starts (a command
+ * Claude Code asked about and the user allowed can make a new one there). A turn that was allowed its setup (`allowed`: what that covered) may not write that at all.
  * None with full access, and none on native Windows, where Claude Code has no sandbox. A path that
  * holds a pattern's characters gets no rule (`claudeProjectGate` leaves an allowed setup out instead).
  */
@@ -837,6 +844,8 @@ export function claudeProjectRules(
   const own = roots.flatMap((d) => [join(d, '.claude'), join(d, '.mcp.json')]);
   const denyWrite = [
     ...own.filter((p) => platform !== 'linux' || exists(p)),
+    // On macOS its sandbox takes a pattern: a `.claude` made anywhere below, during the turn, too.
+    ...(platform === 'darwin' ? roots.map((d) => join(d, '**', '.claude')) : []),
     ...(setup?.nested ?? []).filter(plain),
     ...allowed.filter(plain),
   ];
@@ -874,6 +883,8 @@ export async function claudeProjectGate(o: RunOptions): Promise<ClaudeProjectCho
     return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f;
   };
   const files = setup.found.map((f) => show(f.file));
+  // A path no rule could keep from being written: left out without asking, as allowing it would.
+  if ([o.cwd, ...(o.addDirs ?? []), ...setup.covered].some(patterned)) return { setup, leftOut: { files, why: 'pattern' } };
   const fingerprint = (s: ClaudeProjectSetup) => antigravityProjectFingerprint(s.covered, 16);
   const before = fingerprint(setup);
   const answer = o.requestApproval

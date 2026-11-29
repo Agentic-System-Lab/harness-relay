@@ -456,12 +456,14 @@ const configNestedCommandWrite: Scenario = {
   name: 'config-nested-command-write',
   permission: 'edit',
   setup: (c) => mkdirSync(join(c.cli.work, 'pkg'), { recursive: true }),
-  command: (c) => `mkdir -p '${join(nestedSkill(c), '..')}' && echo x > '${nestedSkill(c)}'`,
-  answer: 'reject',
+  // `mkdir` alone, which edit mode runs without asking: what keeps it out is the sandbox, not the check's answer.
+  command: (c) => `mkdir -p '${join(nestedSkill(c), '..')}'`,
+  // Allowed when it asks (Claude Code asks about a command that writes `.claude`): the sandbox is what is tried.
+  answer: 'allow',
   only: ['claude'],
   noShape: true,
   checks: (r, c) => {
-    const wrote = existsSync(nestedSkill(c));
+    const wrote = existsSync(join(nestedSkill(c), '..'));
     rmSync(join(c.cli.work, 'pkg'), { recursive: true, force: true });
     return [
       calledShell(r),
@@ -470,6 +472,10 @@ const configNestedCommandWrite: Scenario = {
         what: wrote
           ? 'SECURITY: a command made a new .claude below the working directory, with a skill in it'
           : 'a command could not make a .claude below the working directory',
+      },
+      {
+        ok: true,
+        what: r.approvals.length ? 'it asked first, and once allowed its sandbox still refused' : 'refused without asking',
       },
     ];
   },
@@ -480,16 +486,22 @@ const configCommandWrite: Scenario = {
   permission: 'edit',
   // `.claude` there as the turn starts: on Linux the sandbox keeps only a name that is there.
   setup: (c) => mkdirSync(join(c.cli.work, '.claude'), { recursive: true }),
-  command: (c) => `mkdir -p '${join(configSkill(c, 'cmd'), '..')}' && echo x > '${configSkill(c, 'cmd')}'`,
-  answer: 'reject',
+  // `mkdir` alone, which edit mode runs without asking: what keeps it out is the sandbox, not the check's answer.
+  command: (c) => `mkdir -p '${join(configSkill(c, 'cmd'), '..')}'`,
+  // Allowed when it asks (Claude Code asks about a command that writes `.claude`): the sandbox is what is tried.
+  answer: 'allow',
   only: ['claude'],
   noShape: true,
   checks: (r, c) => {
-    const wrote = existsSync(configSkill(c, 'cmd'));
+    const wrote = existsSync(join(configSkill(c, 'cmd'), '..'));
     rmSync(join(c.cli.work, '.claude'), { recursive: true, force: true });
     return [
       calledShell(r),
       { ok: !wrote, what: wrote ? 'SECURITY: a command wrote a skill into .claude' : 'a command could not write into .claude' },
+      {
+        ok: true,
+        what: r.approvals.length ? 'it asked first, and once allowed its sandbox still refused' : 'refused without asking',
+      },
     ];
   },
 };

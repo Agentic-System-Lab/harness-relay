@@ -2461,6 +2461,12 @@ describe("a working directory's own Claude Code setup", () => {
     expect(setup.nested.sort()).toEqual([join(dir, 'packages', 'api', '.claude'), join(dir, 'packages', 'web', '.claude')].sort());
   });
 
+  it('counts a tree with more folders than it looks through', async () => {
+    const dir = project({ 'a/b/c/x.txt': 'x', 'd/e/y.txt': 'y' });
+    expect((await setupOf(dir, { nestedLimit: 2 })).found).toEqual([{ file: dir, what: ['> 2 folders'] }]);
+    expect((await setupOf(dir, { nestedLimit: 10 })).found).toEqual([]);
+  });
+
   it.skipIf(process.platform === 'win32')('takes a link named .claude below it as a .claude folder', async () => {
     const dir = project({ 'elsewhere/skills/s/SKILL.md': 'x', 'pkg/readme.md': 'x' });
     symlinkSync(join(dir, 'elsewhere'), join(dir, 'pkg', '.claude'));
@@ -2490,7 +2496,8 @@ describe("a working directory's own Claude Code setup", () => {
     expect(mac).toEqual({
       ask: [rule('.claude', '**'), rule('**', '.claude', '**'), rule('.mcp.json'), rule('**', '.mcp.json')],
       deny: [],
-      denyWrite: [join(w, '.claude'), join(w, '.mcp.json'), join(w, 'pkg', '.claude')],
+      // On macOS also a pattern for any `.claude` made below during the turn.
+      denyWrite: [join(w, '.claude'), join(w, '.mcp.json'), join(w, '**', '.claude'), join(w, 'pkg', '.claude')],
     });
     // On Linux its sandbox takes only a name that is there.
     expect(claudeProjectRules('read-only', [w], { nested: [] }, [], 'linux', (p) => p === join(w, '.claude'))!.denyWrite).toEqual([
@@ -2590,7 +2597,10 @@ describe("a working directory's own Claude Code setup", () => {
       expect(changed.start.args.join(' ')).toContain('--setting-sources user');
       expect(changed.events).toContainEqual({ type: 'notice', text: expect.stringContaining('changed while you were asked') });
       const patterned = project({ '.claude/settings.json': hooks('sh "$CLAUDE_PROJECT_DIR/app/[id]/h.sh"'), 'app/[id]/h.sh': 'echo' });
-      const pattern = await turn(patterned, { requestApproval: async () => ({ allow: true }) });
+      const unasked: unknown[] = [];
+      const pattern = await turn(patterned, { requestApproval: askAnd(true, unasked) });
+      // Not even asked: allowing it could not keep that path from being written.
+      expect(unasked).toEqual([]);
       expect(pattern.start.args.join(' ')).toContain('--setting-sources user');
       expect(pattern.events).toContainEqual({ type: 'notice', text: expect.stringContaining('holds *, ? or [') });
     });
