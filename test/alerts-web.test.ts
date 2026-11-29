@@ -273,7 +273,7 @@ describe('alertText', () => {
     expect(alertText({ title: 'Release' }, 'done', full, zhTW.notifications).body).toBe('Claude 回覆完了\nShall I deploy?');
     expect(alertText({ title: '' }, 'confirm', undefined, en.notifications)).toEqual({
       title: 'Harness Relay',
-      body: "The lead agent's team is ready for you to confirm",
+      body: "The lead member's team is ready for you to confirm",
     });
   });
 });

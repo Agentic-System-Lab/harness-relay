@@ -214,7 +214,7 @@ describe("the viewer's words", () => {
     for (const tag of ['en', 'en-US', 'ja', 'zhx', '', undefined, null]) expect(langOf(tag), String(tag)).toBe('en');
   });
 
-  it('are the same in both languages, each naming the owner, and leading home in its own', () => {
+  it('are the same in both languages, each naming the owner, and leading home and to the downloads in its own', () => {
     expect(Object.keys(WORDS)).toEqual(['en', 'zh-TW']);
     expect(Object.keys(WORDS['zh-TW'])).toEqual(Object.keys(WORDS.en));
     for (const lang of ['en', 'zh-TW'] as const) {
@@ -222,13 +222,33 @@ describe("the viewer's words", () => {
       const by = w.sharedBy('relay-e2e');
       expect(by).toHaveLength(3);
       expect(by[1]).toBe('@relay-e2e');
-      expect(w.failed('HTTP 503')).toContain('HTTP 503');
       for (const value of Object.values(w)) if (typeof value === 'string') expect(value.trim(), lang).not.toBe('');
       const home = new URL(w.homeHref, SHARE_VIEWER_URL).href;
       expect(home).toBe(lang === 'en' ? SITE : `${SITE}zh-TW/`);
       expect(exists(`site/${home.slice(SITE.length)}index.html`), home).toBe(true);
+      // Download free leads to the quick start's installers, on the home page in the same language.
+      const download = new URL(w.downloadHref, SHARE_VIEWER_URL);
+      expect(download.href).toBe(`${home}#start`);
+      expect(read(`site/${home.slice(SITE.length)}index.html`)).toContain('id="start"');
     }
     expect(WORDS.en.title).toBe('Shared conversation · Harness Relay');
+    expect(WORDS.en.download).toBe('Download free');
+  });
+
+  it("say the design's sentences for each state (design/design-language.md, 11.5)", () => {
+    const zh = WORDS['zh-TW'];
+    expect([zh.download, zh.loading, zh.gone, zh.home, zh.failed, zh.retry, zh.details, zh.offline]).toEqual([
+      '免費下載',
+      '正在載入這份分享…',
+      '這個分享已經不在了。它可能已刪除，或連結沒有完整複製。',
+      '回到首頁',
+      '現在無法載入這份分享。',
+      '重試',
+      '詳細資訊',
+      '這頁的文字還在。圖片等網路恢復再顯示。',
+    ]);
+    // What GitHub answered goes under Details, never into the sentence.
+    for (const w of Object.values(WORDS)) expect(w.failed).not.toMatch(/HTTP|GitHub/);
   });
 });
 
@@ -282,6 +302,17 @@ describe('the viewer page', () => {
     expect(meta('referrer')).toBe('no-referrer');
     expect(read('site/sitemap.xml')).not.toContain(`${SITE}share/`);
     expect(head).not.toContain('rel="canonical"');
+  });
+
+  it("has the website's top bar: its mark to the home page, and its one primary button, Download free", () => {
+    const body = html.slice(html.indexOf('<body>'));
+    const top = body.slice(body.indexOf('<header class="share-top">'), body.indexOf('</header>'));
+    expect(top).toContain('<a class="share-mark" id="share-brand" href="../" aria-label="Harness Relay home page">');
+    expect(top).toContain('<span>Harness Relay</span>');
+    expect(top).toContain(`<a class="share-download" id="share-download" href="${WORDS.en.downloadHref}">${WORDS.en.download}</a>`);
+    // Before the frame and the states, outside the frame: the page in it never covers it.
+    expect(body.indexOf('<header class="share-top">')).toBeLessThan(body.indexOf('id="share-status"'));
+    expect(body.indexOf('<header class="share-top">')).toBeLessThan(body.indexOf('<iframe'));
   });
 
   it('has every element the script fills', () => {

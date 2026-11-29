@@ -16,14 +16,14 @@ codespace 算在你的 GitHub 帳號上。GitHub Free 個人帳號每月含 120 
 
 1. **建立。** 點上面的按鈕，再點「**Create codespace**」。GitHub 在你的地區已經預先做好最新正式版的 codespace 時（prebuild），它會比較快就緒；沒有的話大約需要四分鐘：安裝套件與 CLI、建置介面。
 2. **登入。** 編輯器開好後，它的終端機會啟動 Harness Relay（`bash .devcontainer/start.sh`），並印出 codespace 自己網址上的登入連結 `https://<codespace>-8787.app.github.dev/#code=…`，旁邊附上登入碼。打開這個連結。第一次 GitHub 可能會先確認是你本人，再放行頁面，接著頁面會要你輸入登入碼：輸入終端機印出的那組即可。
-3. **登入 agent。** 在「**設定與登入**」登入你有帳號的那些：Claude Code 和 Cursor 用它們的連結，Codex 用它的裝置代碼（它用瀏覽器登入時，會把瀏覽器導回 `localhost`，那是你自己的電腦，不是 codespace），Grok 和 Muse Code 用它們的裝置代碼。Antigravity 在那裡沒有登入：Harness Relay 只用 Gemini API key 執行它（見 [API key](#api-key)）。Copilot 用 codespace 的 GitHub token 登入（見 [codespace 的 GitHub token](#codespace-的-github-token)），等 Copilot 回報你帳號的方案後才顯示為已登入；Copilot Free 也算。
+3. **登入 agent。** 在「**設定**」登入你有帳號的那些：Claude Code 和 Cursor 用它們的連結，Codex 用它的裝置代碼（它用瀏覽器登入時，會把瀏覽器導回 `localhost`，那是你自己的電腦，不是 codespace），Grok 和 Muse Code 用它們的裝置代碼。Antigravity 在那裡沒有登入：Harness Relay 只用 Gemini API key 執行它（見 [API key](#api-key)）。Copilot 用 codespace 的 GitHub token 登入（見 [codespace 的 GitHub token](#codespace-的-github-token)），等 Copilot 回報你帳號的方案後才顯示為已登入；Copilot Free 也算。
 4. **提問。** 點「**新對話**」，工作目錄用 `/workspaces/playground`：dev container 已經幫你建好。Harness Relay 自己的資料夾（`/workspaces/harness-relay`）和包含它的 `/workspaces`，在完全存取以下的編輯模式都會被拒絕。
 
 在那個終端機按 Ctrl+C 停止伺服器，用 `bash .devcontainer/start.sh` 再次啟動。伺服器執行中時再跑同一個指令，可以拿到另一個登入連結，給另一個瀏覽器或手機用。
 
 codespace 會停在建立時的那一版，之後再按按鈕，它會讓你回到同一個（「**Resume this codespace**」）。要用較新的版本，就在那裡選「**Create a new one**」（再到 [github.com/codespaces](https://github.com/codespaces) 刪掉舊的）：新的 codespace 也會裝上較新的 dev container 要裝的東西。或者在舊的那個的終端機裡停止伺服器，執行 `git pull && npm ci && npm run build`，再啟動它。
 
-已安裝：Claude Code、Codex 和 Copilot 由 npm 安裝，Grok、Cursor、Antigravity 和 Muse Code 則用各家自己的安裝程式，它們會自己保持在最新版。開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）沒有預裝：想用哪個，就在「**設定與登入**」裡它的卡片上按 **安裝**（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)），再到「**設定 → 模型連線**」給它[模型來源](open-agents.zh-TW.md)。OpenHands 用 [uv](https://docs.astral.sh/uv/) 安裝，而 codespace 沒有 uv：Harness Relay 會先把 uv 裝進 OpenHands 的資料夾。也可以照[安裝 agent 的 CLI](user-guide.zh-TW.md#安裝-agent-的-cli) 在終端機安裝（那裡用 Homebrew 安裝 Goose，而 codespace 沒有 Homebrew）；這樣裝到 `~/.local/bin` 的 CLI，要從新開的終端機（它的 shell 會把那個資料夾放上 `PATH`）重新啟動伺服器後才找得到。
+已安裝：Claude Code、Codex 和 Copilot 由 npm 安裝，Grok、Cursor、Antigravity 和 Muse Code 則用各家自己的安裝程式，它們會自己保持在最新版。開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）沒有預裝：想用哪個，就在「**設定**」裡它的卡片上按 **安裝**（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)），再到「**設定 → 成員 → 模型連線**」給它[模型來源](open-agents.zh-TW.md)。OpenHands 用 [uv](https://docs.astral.sh/uv/) 安裝，而 codespace 沒有 uv：Harness Relay 會先把 uv 裝進 OpenHands 的資料夾。也可以照[安裝 agent 的 CLI](user-guide.zh-TW.md#安裝-agent-的-cli) 在終端機安裝（那裡用 Homebrew 安裝 Goose，而 codespace 沒有 Homebrew）；這樣裝到 `~/.local/bin` 的 CLI，要從新開的終端機（它的 shell 會把那個資料夾放上 `PATH`）重新啟動伺服器後才找得到。
 
 ## 在那裡有什麼不同
 
@@ -62,7 +62,7 @@ Copilot 自己的裝置登入需要金鑰圈，而 codespace 沒有：請改給�
 
 ### API key
 
-codespace 沒有系統金鑰圈，所以在「**設定**」裡輸入的 API key 會以 `data/secrets.key` 裡的金鑰加密後，存在 codespace 裡的資料庫（完全存取以下的 agent 兩者都讀不到）。Claude Code、Codex 和 Antigravity 的 key 也可以改用 Codespaces secret，由 GitHub 保管，而不是存在 codespace 裡：在建立 codespace 之前，到 GitHub 的「**Settings → Codespaces**」為這個 repo 設定 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY` 或 `GEMINI_API_KEY`。它們會以環境變數的形式交給伺服器。這時 Claude Code 會改用 `ANTHROPIC_API_KEY`、Codex 會改用 `OPENAI_API_KEY`，而不是你的登入，依用量計費；Antigravity 的預設帳號則用 `GEMINI_API_KEY` 執行，那是它在 Harness Relay 唯一的登入，同樣依用量計費。和每個模型供應商的金鑰一樣，它們都只會傳給自己的 CLI（見[使用者說明 → 環境變數](user-guide.zh-TW.md#環境變數)）。這個 repo 的其他 Codespaces secret（例如 `NPM_TOKEN`）會以環境變數傳給每個 CLI，也就傳給 agent 在那裡執行的每個指令，不論權限為何（Codespaces 存放它們的檔案 agent 讀不到，但變數讀得到）：只給 codespace agent 可以用的 secret。開源 agent 只用「**設定 → 模型連線**」裡設定的 key。
+codespace 沒有系統金鑰圈，所以在「**設定**」裡輸入的 API key 會以 `data/secrets.key` 裡的金鑰加密後，存在 codespace 裡的資料庫（完全存取以下的 agent 兩者都讀不到）。Claude Code、Codex 和 Antigravity 的 key 也可以改用 Codespaces secret，由 GitHub 保管，而不是存在 codespace 裡：在建立 codespace 之前，到 GitHub 的「**Settings → Codespaces**」為這個 repo 設定 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY` 或 `GEMINI_API_KEY`。它們會以環境變數的形式交給伺服器。這時 Claude Code 會改用 `ANTHROPIC_API_KEY`、Codex 會改用 `OPENAI_API_KEY`，而不是你的登入，依用量計費；Antigravity 的預設帳號則用 `GEMINI_API_KEY` 執行，那是它在 Harness Relay 唯一的登入，同樣依用量計費。和每個模型供應商的金鑰一樣，它們都只會傳給自己的 CLI（見[使用者說明 → 環境變數](user-guide.zh-TW.md#環境變數)）。這個 repo 的其他 Codespaces secret（例如 `NPM_TOKEN`）會以環境變數傳給每個 CLI，也就傳給 agent 在那裡執行的每個指令，不論權限為何（Codespaces 存放它們的檔案 agent 讀不到，但變數讀得到）：只給 codespace agent 可以用的 secret。開源 agent 只用「**設定 → 成員 → 模型連線**」裡設定的 key。
 
 ## 在你自己的電腦上
 

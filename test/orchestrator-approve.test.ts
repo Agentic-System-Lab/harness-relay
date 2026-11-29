@@ -131,7 +131,7 @@ describe('Approve for me', () => {
     fake.approverFail = 'not signed in';
     await orchestrator.send(conv.id, 'please install');
     await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
-    expect(approvals(conv)[0]!.review).toEqual({ status: 'failed', reason: '首席 agent 無法審查：not signed in' });
+    expect(approvals(conv)[0]!.review).toEqual({ status: 'failed', reason: '首席成員無法審查：not signed in' });
     orchestrator.answerApproval(conv.id, approvals(conv)[0]!.id, { allow: true });
     await finish(conv.id);
     expect(lastReply(conv)).toBe('Alice installed');
@@ -143,7 +143,7 @@ describe('Approve for me', () => {
     await orchestrator.send(conv.id, 'please install');
     await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
     // In the user's language, never the parser's English.
-    expect(approvals(conv)[0]!.review).toEqual({ status: 'failed', reason: '首席 agent 的回答裡沒有可以讀懂的決定' });
+    expect(approvals(conv)[0]!.review).toEqual({ status: 'failed', reason: '首席成員的回答裡沒有可以讀懂的決定' });
     orchestrator.stop(conv.id);
     await finish(conv.id);
     expect(approvals(conv)[0]!.status).toBe('expired');
@@ -160,7 +160,7 @@ describe('Approve for me', () => {
     expect(approverCalls()).toEqual([]);
     expect(approvals(conv)[0]).toMatchObject({
       status: 'pending',
-      review: { status: 'skipped', reason: '推送與發佈一律由你決定，首席 agent 不會替你核准' },
+      review: { status: 'skipped', reason: '推送與發佈一律由你決定，首席成員不會替你核准' },
     });
     orchestrator.answerApproval(conv.id, approvals(conv)[0]!.id, { allow: false });
     await finish(conv.id);
@@ -178,7 +178,7 @@ describe('Approve for me', () => {
     await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
     expect(approvals(conv)[0]!.review).toEqual({
       status: 'skipped',
-      reason: '在這一輪剩下的時間取得更多權限，一律由你決定，首席 agent 不會替你核准',
+      reason: '在這一輪剩下的時間取得更多權限，一律由你決定，首席成員不會替你核准',
     });
     orchestrator.answerApproval(conv.id, approvals(conv)[0]!.id, { allow: false });
     await vi.waitFor(() => expect(approvals(conv)).toHaveLength(2));
@@ -217,7 +217,7 @@ describe('Approve for me', () => {
       await vi.waitFor(() => expect(approverCalls()).toHaveLength(1));
       for (const c of timers) c.abort();
       await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
-      expect(approvals(conv)[0]!.review).toEqual({ status: 'failed', reason: '首席 agent 太久沒有完成審查' });
+      expect(approvals(conv)[0]!.review).toEqual({ status: 'failed', reason: '首席成員太久沒有完成審查' });
       expect(approverCalls()[0]!.aborted).toBe(true);
       orchestrator.stop(conv.id);
       await finish(conv.id);

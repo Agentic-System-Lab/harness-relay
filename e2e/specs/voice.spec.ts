@@ -8,7 +8,7 @@ import { openTeamChat } from '../support/app';
 const MB = 1024 * 1024;
 
 /**
- * Settings → Voice input with an install in it. A real install downloads the engine and a model
+ * Settings → Appearance → Voice input with an install in it. A real install downloads the engine and a model
  * (pinned sizes and SHA-256), which the tests cannot do offline, so the page gets the server's own
  * answer to GET /api/voice with `job` put in.
  */
@@ -141,7 +141,7 @@ test('leaving New chat releases a microphone granted after navigation', async ({
   await mic.click();
   const trackState = () => page.evaluate(() => Reflect.get(window, 'testMicState'));
   await expect.poll(trackState).toBe('live');
-  await page.getByRole('link', { name: 'Change the lead agent' }).click();
+  await page.getByRole('link', { name: 'Change the lead member' }).click();
   await expect(mic).toHaveCount(0);
   await page.evaluate(() => document.dispatchEvent(new Event('grant-test-microphone')));
   await expect.poll(trackState).toBe('ended');

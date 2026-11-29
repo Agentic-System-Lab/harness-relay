@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { addressedFollowUp, inferFollowUp, type FollowUpSource } from '../../shared/followUp';
+import { decisionReminder, followUpRoute } from '../followUpRoute';
+import { LogoSpinner } from './Logo';
+import { addressedFollowUp, asksTeam, inferFollowUp, type FollowUpSource } from '../../shared/followUp';
 import { PROVIDER_LABEL, type AgentConfig } from '../../shared/types';
 import type { AttachmentUpload } from '../api';
 import { enterSends, isTouchScreen, restoredText } from '../chat';
@@ -45,6 +47,14 @@ interface Props {
   restore?: { text: string; once?: boolean };
   /** An agent asked the user something: Continue lets the team go on without the answer. */
   skipQuestion?: boolean;
+  /** The lead agent designs a team for each new question: asking the whole team means a new team. */
+  autoTeam?: boolean;
+  /** Cards waiting for the user's decision (sending, an approval, the browser handed over): the reminder above the box. */
+  decisions?: number;
+  /** One of those cards is on screen: the reminder stays neutral, the card has the colour. */
+  decisionInView?: boolean;
+  /** Go back to the first of those cards. */
+  onDecisions?: () => void;
 }
 
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
@@ -71,6 +81,10 @@ export function Composer({
   onContinue,
   restore,
   skipQuestion = false,
+  autoTeam = false,
+  decisions = 0,
+  decisionInView = false,
+  onDecisions,
 }: Props) {
   const t = useT();
   const [text, setText] = useState('');
@@ -81,21 +95,35 @@ export function Composer({
   const [notice, setNotice] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setNotice);
   const [preparing, setPreparing] = useState(false);
+  const [focused, setFocused] = useState(false);
   // A ref, not just state: a quick double Enter / click arrives before React re-renders.
   const sendingRef = useRef(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const textRef = useRef(text);
   textRef.current = text;
 
-  const explicitMention =
+  const explicitMention = Boolean(
     (followUpChoice || sources.length) &&
     addressedFollowUp(
       text,
       agents.map((a) => a.name),
-    );
-  const inferred = !explicitMention && !followUpChoice && !files.length ? inferFollowUp(text, sources) : undefined;
-  const recipient = explicitMention ? undefined : (followUpChoice?.id ?? inferred?.id);
-  const recipientName = followUpChoice ? selectedName : inferred?.agent.name;
+    ),
+  );
+  // Who answers what is sent now: a member picked or the one who just answered alone, else the
+  // team (a new team in an auto-team chat), or the member the words point back to. Only while the chat
+  // is idle (or a reply's Follow up was picked): while the team works or the lead member designs it, what
+  // is sent waits for the next turn or goes with the question, and the box's placeholder says which.
+  const route =
+    (!running && !commandRunning && !locked) || followUpChoice
+      ? followUpRoute({
+          sources,
+          choice: followUpChoice?.id,
+          choiceName: selectedName,
+          explicitMention,
+          asksTeam: asksTeam(text),
+          infer: () => (files.length ? undefined : inferFollowUp(text, sources)),
+        })
+      : undefined;
   useEffect(() => {
     if (followUpChoice) ref.current?.focus();
   }, [followUpChoice]);
@@ -179,7 +207,7 @@ export function Composer({
         setNotice(t.composer.readFailed);
         return;
       }
-      const ok = await onSend(trimmed, attachments, interrupt && running && !locked, explicitMention ? undefined : followUpChoice?.id);
+      const ok = await onSend(trimmed, attachments, interrupt && running && !locked, route?.send);
       if (ok) {
         setText('');
         setCaret(0);
@@ -234,14 +262,59 @@ export function Composer({
             : c.hintBusy(MOD_KEY)
           : c.hint;
 
+  const draft = text.length > 0 || files.length > 0;
+  const reminder = decisionReminder(decisions, { focused, draft });
+  // With a draft, Send is the one main action; empty, the team can go on (Continue) instead.
+  const idle = !running && !commandRunning;
+  const offerContinue = idle && canContinue && !locked && !held && !draft;
+  // What is sent during a turn waits for the next one; the button says so.
+  const queueing = running && !locked && !reviewing;
+  // The route and its choice keep what is typed; the box is focused again for it.
+  const choose = (id?: string) => {
+    onChooseFollowUp(id);
+    requestAnimationFrame(() => ref.current?.focus());
+  };
+
   return (
     <div className="composer-wrap" {...dropZone}>
-      {recipient && (
-        <div className="follow-up-route">
-          <span role="status">{recipient === 'team' ? t.composer.teamRoute : t.composer.memberRoute(recipientName ?? '?')}</span>
-          <button type="button" className="ghost small-button" onClick={() => onChooseFollowUp(recipient === 'team' ? undefined : 'team')}>
-            {recipient === 'team' ? t.composer.autoRoute : t.composer.askTeam}
-          </button>
+      {(route || reminder) && (
+        <div className="composer-context">
+          {/* Idle and empty, the reminder takes the line in full; in use, who answers and its count share it. */}
+          {route && reminder !== 'full' && (
+            <div className="follow-up-route">
+              <span role="status">
+                {route.to === 'member' ? t.composer.memberNext(route.name ?? '?') : autoTeam ? t.composer.newTeam : t.composer.teamNext}
+              </span>
+              {route.to === 'member' ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <button type="button" className="route-choice" disabled={preparing} onClick={() => choose('team')}>
+                    {t.composer.askTeam}
+                  </button>
+                </>
+              ) : (
+                route.back && (
+                  <>
+                    <span aria-hidden>·</span>
+                    <button type="button" className="route-choice" disabled={preparing} onClick={() => choose(undefined)}>
+                      {t.composer.askMember(route.back.name)}
+                    </button>
+                  </>
+                )
+              )}
+            </div>
+          )}
+          {reminder && (
+            <button
+              type="button"
+              className={`decision-reminder${decisionInView ? '' : ' alert'}`}
+              onClick={onDecisions}
+              aria-label={t.composer.decisionsLabel(decisions)}
+            >
+              <span className="decision-dot" aria-hidden />
+              <span aria-hidden>{reminder === 'full' ? t.composer.decisions(decisions) : decisions} ›</span>
+            </button>
+          )}
         </div>
       )}
       {notice && <p className="error-line composer-notice">{notice}</p>}
@@ -276,7 +349,11 @@ export function Composer({
             ref={ref}
             value={text}
             rows={1}
-            placeholder={placeholder}
+            // While it is sent the question stays, as it will go.
+            readOnly={preparing}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder={route?.to === 'member' && !held ? t.composer.followUpPlaceholder : placeholder}
             onChange={(e) => {
               setText(e.target.value);
               setCaret(e.target.selectionStart);
@@ -294,11 +371,9 @@ export function Composer({
                 {t.composer.stop}
               </button>
             ) : (
-              canContinue &&
-              !locked &&
-              !held && (
+              offerContinue && (
                 <button
-                  className="ghost"
+                  className="ghost resume"
                   disabled={preparing}
                   onClick={() => void once(async () => void (await onContinue()))}
                   title={skipQuestion ? t.composer.skipTitle : t.composer.continueTitle}
@@ -307,17 +382,27 @@ export function Composer({
                 </button>
               )
             )}
-            {/* Never replaced by Stop: what is sent while the team replies waits for the next turn. */}
-            <button
-              className="send"
-              onClick={() => void submit()}
-              disabled={!canSend}
-              // While the team replies it adds to the discussion; during a review it sends now (stopping it).
-              aria-label={running && !locked && !reviewing ? t.composer.queueLabel : t.composer.sendLabel}
-              title={running && !locked && !reviewing ? t.composer.queueLabel : undefined}
-            >
-              ↑
-            </button>
+            {/* Never replaced by Stop: what is sent while the team replies waits for the next turn. Idle with
+                nothing typed, Continue stands in for it. */}
+            {!offerContinue && (
+              <button
+                className={`send${preparing ? ' sending' : ''}`}
+                onClick={() => void submit()}
+                disabled={!canSend}
+                // While the team replies it adds to the discussion; during a review it sends now (stopping it).
+                aria-label={queueing ? t.composer.queueLabel : t.composer.sendLabel}
+                title={queueing ? t.composer.queueLabel : undefined}
+              >
+                {preparing ? (
+                  <>
+                    <LogoSpinner size={14} />
+                    {t.composer.sending}
+                  </>
+                ) : (
+                  t.composer.sendLabel
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>

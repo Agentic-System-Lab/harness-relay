@@ -7,7 +7,17 @@ import { PROVIDER_LABEL, PROVIDERS, type Provider, type ToolLibraryView } from '
 import { en } from '../../src/web/locales/en';
 import { emptyLibraryText, noneForCliText, toolsHintText } from '../../src/web/tools';
 import { expect, test } from '../fixtures';
-import { chooseChatAction, acceptNextDialog, finishedReply, openTeamChat, openToolCategory, replies, send, settled } from '../support/app';
+import {
+  chooseChatAction,
+  acceptNextDialog,
+  finishedReply,
+  openSettingsCategory,
+  openTeamChat,
+  openToolCategory,
+  replies,
+  send,
+  settled,
+} from '../support/app';
 import { belowFull, chatOf, eachHalf, libraryEnv, logged, skillReadAsks, teamOf, withClis, type Cli } from '../support/clis';
 import type { RelayServer } from '../support/relay';
 
@@ -15,7 +25,7 @@ import type { RelayServer } from '../support/relay';
 withClis('codex', 'grok');
 
 /*
- * Settings → Apps and tools → Tool library, as a person sets it up, and what each CLI then gets: the fakes say which
+ * Settings → Advanced → Tool library, as a person sets it up, and what each CLI then gets: the fakes say which
  * MCP servers they were given, the memory in their briefing, and the first line of each skill's
  * SKILL.md they could read (Claude Code only where its Read rules let it, as the real one).
  *
@@ -102,7 +112,7 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
   ] as const) {
     const tools = memberCard(page, index).locator('.agent-tools');
     await expect(tools).toContainText(emptyLibraryText(en, provider));
-    await expect(tools.getByRole('link', { name: 'Go to Settings → Apps and tools → Tool library' })).toBeVisible();
+    await expect(tools.getByRole('link', { name: 'Go to Settings → Advanced → Tool library' })).toBeVisible();
   }
   await expect(memberCard(page, 0).locator('.agent-tools')).toContainText('Claude Code also loads its own setup');
   await expect(memberCard(page, 1).locator('.agent-tools')).toContainText("Goose runs with a config folder of Harness Relay's own");
@@ -575,15 +585,15 @@ test("a member reaches Harness Relay's own tools through its MCP gateway, and a 
       'The mail_send tool said: Not sent yet: "Mail to bob@example.com: "Shipped"" is waiting in the user\'s outbox',
     );
     const card = reply.getByRole('region', { name: 'What @Claude asked to send' });
-    await expect(card).toContainText('Waiting for you');
+    await expect(card).toContainText('Needs your decision');
     await expect(card).toContainText('bob@example.com');
     await expect(card).toContainText('It is out.');
     expect(smtp.sent).toEqual([]);
-    await expect(page.locator('.conv-item.active')).toContainText('Needs you');
+    await expect(page.locator('.conv-item.active')).toContainText('Needs your decision');
 
-    await card.getByRole('button', { name: 'Send', exact: true }).click();
+    await card.getByRole('button', { name: 'Confirm and send', exact: true }).click();
     await expect(card).toContainText('Sent');
-    await expect(card.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Confirm and send', exact: true })).toHaveCount(0);
     await expect(page.locator('.msg-system', { hasText: 'Sent "Mail to bob@example.com' })).toBeVisible();
     expect(smtp.sent).toHaveLength(1);
     expect(smtp.sent[0]!.to).toEqual(['bob@example.com']);
@@ -593,9 +603,9 @@ test("a member reaches Harness Relay's own tools through its MCP gateway, and a 
     await send(page, 'Tell Carol too: {"to": "carol@example.com", "subject": "Shipped", "body": "It is out."} e2e:mcp=mail_send');
     const second = (await finishedReply(page, 'Claude')).getByRole('region', { name: 'What @Claude asked to send' });
     await expect(second).toContainText('carol@example.com');
-    await second.getByRole('button', { name: 'Discard', exact: true }).click();
-    await expect(second).toContainText('Discarded');
-    await expect(second.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+    await second.getByRole('button', { name: 'Not now', exact: true }).click();
+    await expect(second).toContainText('Kept on this computer');
+    await expect(second.getByRole('button', { name: 'Confirm and send', exact: true })).toHaveCount(0);
     await expect(page.locator('.msg-system', { hasText: 'Discarded "Mail to carol@example.com' })).toBeVisible();
     expect(smtp.sent).toHaveLength(1);
   } finally {
@@ -612,7 +622,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
   await expect(library.getByRole('heading', { level: 4 })).toHaveCount(5);
   await expect(library.locator('.library-category > summary').first()).toHaveAccessibleDescription(en.tools.categories.mcp);
   await expect(library.locator('.library-category[open]')).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Common apps' }).click();
+  await openSettingsCategory(page, 'Apps');
   const browser = page.getByRole('listitem', { name: 'Browser', exact: true });
   await browser.locator('.app-options > summary').press('Enter');
   const scope = browser.locator('.app-chat-access > summary');
@@ -632,7 +642,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
   } finally {
     resume();
   }
-  await expect(scope).toHaveText('Assistants using this tool · 1');
+  await expect(scope).toHaveText('Members using this tool · 1');
   const field = page.getByRole('textbox', { name: 'Browser to start' });
   const box = page.locator('.browser-path');
   // Open at first where no browser is found (a computer without one, whose Playwright Chromium the test's
@@ -690,7 +700,7 @@ test.describe(() => {
       'The mail_send tool said: Not sent yet: "Mail to dan@example.com: "Shipped"" is waiting in the user\'s outbox',
     );
     const card = reply.getByRole('region', { name: 'What @OpenCode asked to send' });
-    await expect(card).toContainText('Waiting for you');
+    await expect(card).toContainText('Needs your decision');
     await expect(card).toContainText('dan@example.com');
   });
 

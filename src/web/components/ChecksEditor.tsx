@@ -23,8 +23,20 @@ import {
   ruleCount,
   sameChecks,
 } from '../checks';
+import {
+  CHECK_EXAMPLES,
+  LAST_STEP,
+  addCheckExample,
+  checkSentences,
+  hasCheckExample,
+  removeCheckRule,
+  retryAtStart,
+  type ChecksFields,
+  type FlowStep,
+} from '../flows';
 import { useT } from '../i18n';
 import { CommandOutcome } from './ChecksCard';
+import { FlowBack, FlowChoices, FlowFill, FlowHead, FlowMore, FlowNext, FlowPills, FlowSummary } from './Flow';
 import { LeadAsk } from './LeadAsk';
 
 interface Props {
@@ -59,12 +71,17 @@ export function useChecksEnvironment() {
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 /**
- * Team checks in Team settings and the template editor (`ConversationSettings.checks`): protected paths,
- * a line each, the commit format, commands that must succeed, and hooks around the members' tool calls.
- * Folded away until it is opened, or while it has rules.
+ * Team checks in Team settings, the template editor and Settings' default (`ConversationSettings.checks`),
+ * in the checks flow's three steps: the rules as sentences ("After each answer, check that …"), with common
+ * ones a click away and every field (protected paths, a line each, the commit format, the app preview,
+ * commands that must succeed, hooks around the members' tool calls) under Detailed settings; who fixes
+ * what fails (the member who just answered, `autoFix`, or the user); and the summary to confirm. A list
+ * with rules opens at its summary, each step a click away; the editor around it saves. In Team settings
+ * and templates, folded away until it is opened, or while it has rules.
  */
 export function ChecksEditor({ value, onChange, permission, convId, cwds, env, variant, onDrafting }: Props) {
   const t = useT();
+  const f = t.checks.flow;
   const pathsId = useId();
   const pathsHint = useId();
   const patternId = useId();
@@ -75,34 +92,43 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
   const [paths, setPaths] = useState(() => pathsText(value));
   const [pattern, setPattern] = useState(() => value?.commitPattern ?? '');
   const [commands, setCommands] = useState<CheckCommand[]>(() => value?.commands ?? []);
-  const [flags, setFlags] = useState<Pick<CheckList, 'previewApp' | 'autoFix'>>(() => ({
-    ...(value?.previewApp ? { previewApp: true as const } : {}),
-    ...(value?.autoFix ? { autoFix: true as const } : {}),
-  }));
+  const [hooks, setHooks] = useState<CheckHook[]>(() => value?.hooks ?? []);
+  const [previewApp, setPreviewApp] = useState(() => Boolean(value?.previewApp));
+  /** What fails goes back to the member who just answered (`autoFix`): so by default for a list with no rules yet. */
+  const [retry, setRetry] = useState(() => retryAtStart(value));
   const [tried, setTried] = useState<Record<string, CheckOutcome | 'running' | string>>({});
   // The hook rows keep their own state: a whole new list (the lead agent's, or Undo) starts them afresh.
   const [hooksKey, setHooksKey] = useState(0);
   const [drafting, setDrafting] = useState(false);
+  // A list with rules opens at its summary; one without, at its first step.
+  const [step, setStep] = useState<FlowStep>(() => (ruleCount(value) > 0 ? LAST_STEP : 0));
+  const [assist, setAssist] = useState(false);
   /** The list now, for the lead agent's answer: the user may change it while it works. */
   const latest = useRef(value);
   latest.current = value;
-  const update = (next: {
-    paths?: string;
-    pattern?: string;
-    commands?: CheckCommand[];
-    hooks?: CheckHook[];
-    flags?: Pick<CheckList, 'previewApp' | 'autoFix'>;
-  }) => {
+  /** The list the fields make: fixing by itself only once there is a rule to fix (the default for a new list stays unsaved). */
+  const listOf = (p: string, c: string, cmds: CheckCommand[], hks: CheckHook[], preview: boolean, fix: boolean) => {
+    const rules = listFrom(p, c, before.current, cmds, hks, preview ? { previewApp: true } : {});
+    const autoFix = fix && ruleCount(rules) > 0;
+    return listFrom(p, c, before.current, cmds, hks, {
+      ...(preview ? { previewApp: true as const } : {}),
+      ...(autoFix ? { autoFix: true as const } : {}),
+    });
+  };
+  const update = (next: Partial<ChecksFields> & { retry?: boolean }) => {
     const p = next.paths ?? paths;
     const c = next.pattern ?? pattern;
     const cmds = next.commands ?? commands;
-    const hks = next.hooks ?? value?.hooks;
-    const f = next.flags ?? flags;
+    const hks = next.hooks ?? hooks;
+    const preview = next.previewApp ?? previewApp;
+    const fix = next.retry ?? retry;
     setPaths(p);
     setPattern(c);
     setCommands(cmds);
-    setFlags(f);
-    onChange(listFrom(p, c, before.current, cmds, hks, f));
+    setHooks(hks);
+    setPreviewApp(preview);
+    setRetry(fix);
+    onChange(listOf(p, c, cmds, hks, preview, fix));
   };
   /** A whole list in the editor: the lead agent's draft, or the list before it (Undo). */
   const load = (list: CheckList | undefined) => {
@@ -110,14 +136,16 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
     const c = list?.commitPattern ?? '';
     const cmds = list?.commands ?? [];
     const hks = list?.hooks ?? [];
-    const f = flagsOf(list);
+    const flags = flagsOf(list);
     setPaths(p);
     setPattern(c);
     setCommands(cmds);
-    setFlags(f);
+    setHooks(hks);
+    setPreviewApp(Boolean(flags.previewApp));
+    if (ruleCount(list) > 0) setRetry(Boolean(flags.autoFix));
     setTried({});
     setHooksKey((k) => k + 1);
-    const next = listFrom(p, c, before.current, cmds, hks, f);
+    const next = listFrom(p, c, before.current, cmds, hks, flags);
     onChange(next);
     return next;
   };
@@ -139,6 +167,7 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
       review={t.checksDraft.review}
       unchanged={t.checksDraft.unchanged}
       changedMeanwhile={t.checksDraft.changedMeanwhile}
+      onClose={() => setAssist(false)}
       onBusy={(busy) => {
         setDrafting(busy);
         onDrafting?.(busy);
@@ -173,10 +202,6 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
       }}
     />
   );
-  const setFlag = (name: 'previewApp' | 'autoFix', on: boolean) => {
-    const { [name]: _was, ...rest } = flags;
-    update({ flags: on ? { ...rest, [name]: true } : rest });
-  };
   const setCommand = (id: string, patch: Partial<CheckCommand>) =>
     update({ commands: commands.map((c) => (c.id === id ? Object.assign({}, c, patch) : c)) });
   const tryIt = async (c: CheckCommand) => {
@@ -197,205 +222,290 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
   // The opening each system has; both while the server's system is not known yet.
   const mac = !env || env.platform === 'darwin';
   const linux = !env || env.platform === 'linux';
+  const fields: ChecksFields = { paths, pattern, commands, hooks, previewApp };
+  const sentences = checkSentences(value, t);
+  const hasProblem = Boolean(wrongPath || wrongPattern);
 
-  const fields = (
-    <div className="checks-editor-body">
-      {variant !== 'defaults' && <p className="small muted">{t.checks.editorHint}</p>}
-      {drafter}
-      {/* While the lead agent writes the rules, they hold still. */}
-      <fieldset className="team-fieldset checks-fieldset" disabled={drafting}>
-        {permission === 'read-only' && rules > 0 && <p className="small warn-text">{t.checks.readOnlyNote}</p>}
-        <div className="checks-field">
-          <label htmlFor={pathsId}>{t.checks.protectedPaths}</label>
-          <textarea
-            id={pathsId}
-            rows={3}
+  /** Every field of the rules, as they are written. */
+  const details = (
+    <>
+      <div className="checks-field">
+        <label htmlFor={pathsId}>{t.checks.protectedPaths}</label>
+        <textarea
+          id={pathsId}
+          rows={3}
+          spellCheck={false}
+          aria-describedby={pathsHint}
+          aria-invalid={Boolean(wrongPath)}
+          placeholder={'.env\n*.pem\nsecrets/'}
+          value={paths}
+          onChange={(e) => update({ paths: e.target.value })}
+        />
+        <span className="small muted" id={pathsHint}>
+          {t.checks.protectedPathsHint} {t.checks.protectedPathsBefore}
+        </span>
+        {wrongPath && <span className="small warn-text">{t.checks.badPath(wrongPath)}</span>}
+      </div>
+      <div className="checks-field">
+        <label htmlFor={patternId}>{t.checks.commitPattern}</label>
+        <div className="checks-pattern">
+          <input
+            id={patternId}
+            type="text"
             spellCheck={false}
-            aria-describedby={pathsHint}
-            aria-invalid={Boolean(wrongPath)}
-            placeholder={'.env\n*.pem\nsecrets/'}
-            value={paths}
-            onChange={(e) => update({ paths: e.target.value })}
+            aria-describedby={patternHint}
+            aria-invalid={Boolean(wrongPattern)}
+            value={pattern}
+            onChange={(e) => update({ pattern: e.target.value })}
           />
-          <span className="small muted" id={pathsHint}>
-            {t.checks.protectedPathsHint} {t.checks.protectedPathsBefore}
-          </span>
-          {wrongPath && <span className="small warn-text">{t.checks.badPath(wrongPath)}</span>}
+          <button type="button" className="ghost small-button" onClick={() => update({ pattern: CONVENTIONAL_COMMIT_PATTERN })}>
+            {t.checks.conventional}
+          </button>
         </div>
-        <div className="checks-field">
-          <label htmlFor={patternId}>{t.checks.commitPattern}</label>
-          <div className="checks-pattern">
-            <input
-              id={patternId}
-              type="text"
-              spellCheck={false}
-              aria-describedby={patternHint}
-              aria-invalid={Boolean(wrongPattern)}
-              value={pattern}
-              onChange={(e) => update({ pattern: e.target.value })}
-            />
-            <button type="button" className="ghost small-button" onClick={() => update({ pattern: CONVENTIONAL_COMMIT_PATTERN })}>
-              {t.checks.conventional}
-            </button>
-          </div>
-          <span className="small muted" id={patternHint}>
-            {t.checks.commitPatternHint}
+        <span className="small muted" id={patternHint}>
+          {t.checks.commitPatternHint}
+        </span>
+        {wrongPattern && <span className="small warn-text">{t.checks.badPattern(wrongPattern)}</span>}
+      </div>
+      <div className="checks-field checks-flags">
+        <label className="check-row">
+          <input type="checkbox" checked={previewApp} onChange={(e) => update({ previewApp: e.target.checked })} />
+          <span>
+            {t.checks.previewApp}
+            <span className="small muted checks-flag-hint">{t.checks.previewAppHint}</span>
           </span>
-          {wrongPattern && <span className="small warn-text">{t.checks.badPattern(wrongPattern)}</span>}
-        </div>
-        <div className="checks-field checks-flags">
-          <label className="check-row">
-            <input type="checkbox" checked={Boolean(flags.previewApp)} onChange={(e) => setFlag('previewApp', e.target.checked)} />
-            <span>
-              {t.checks.previewApp}
-              <span className="small muted checks-flag-hint">{t.checks.previewAppHint}</span>
-            </span>
-          </label>
-          <label className="check-row">
-            <input type="checkbox" checked={Boolean(flags.autoFix)} onChange={(e) => setFlag('autoFix', e.target.checked)} />
-            <span>
-              {t.checks.autoFix}
-              <span className="small muted checks-flag-hint">{t.checks.autoFixHint(CHECK_LIMITS.autoFixes)}</span>
-            </span>
-          </label>
-        </div>
-        <div className="checks-field">
-          <span className="checks-commands-title">{t.checks.commands}</span>
-          <span className="small muted" id={commandsHint}>
-            {t.checks.commandsHint}
-          </span>
-          {env?.platform === 'win32' && <span className="small warn-text">{t.checks.windowsNote}</span>}
-          {/* Read-only runs no command: the note above says so. */}
-          {env?.sandbox && env.platform !== 'win32' && permission !== 'full' && permission !== 'read-only' && commands.length > 0 && (
-            <span className="small warn-text">{t.checks.noSandbox(env.sandbox)}</span>
-          )}
-          <ul className="checks-commands">
-            {commands.map((c) => {
-              const problem = c.run.trim() ? commandProblem(c) : undefined;
-              const result = tried[c.id];
-              return (
-                <li key={c.id} className="checks-command-row">
-                  <div className="checks-command-line">
+        </label>
+      </div>
+      <div className="checks-field">
+        <span className="checks-commands-title">{t.checks.commands}</span>
+        <span className="small muted" id={commandsHint}>
+          {t.checks.commandsHint}
+        </span>
+        {env?.platform === 'win32' && <span className="small warn-text">{t.checks.windowsNote}</span>}
+        {/* Read-only runs no command: the note above says so. */}
+        {env?.sandbox && env.platform !== 'win32' && permission !== 'full' && permission !== 'read-only' && commands.length > 0 && (
+          <span className="small warn-text">{t.checks.noSandbox(env.sandbox)}</span>
+        )}
+        <ul className="checks-commands">
+          {commands.map((c) => {
+            const problem = c.run.trim() ? commandProblem(c) : undefined;
+            const result = tried[c.id];
+            return (
+              <li key={c.id} className="checks-command-row">
+                <div className="checks-command-line">
+                  <input
+                    type="text"
+                    spellCheck={false}
+                    aria-label={t.checks.commandRun}
+                    aria-describedby={commandsHint}
+                    placeholder="npm test"
+                    value={c.run}
+                    onChange={(e) => setCommand(c.id, { run: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    aria-label={t.checks.removeCommand}
+                    title={t.checks.removeCommand}
+                    onClick={() => update({ commands: commands.filter((x) => x.id !== c.id) })}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="checks-command-options">
+                  <label>
+                    <span className="small muted">{t.checks.commandFolder}</span>
                     <input
                       type="text"
                       spellCheck={false}
-                      aria-label={t.checks.commandRun}
-                      aria-describedby={commandsHint}
-                      placeholder="npm test"
-                      value={c.run}
-                      onChange={(e) => setCommand(c.id, { run: e.target.value })}
+                      value={c.cwd ?? ''}
+                      onChange={(e) => setCommand(c.id, { cwd: e.target.value || undefined })}
                     />
-                    <button
-                      type="button"
-                      className="ghost small-button"
-                      aria-label={t.checks.removeCommand}
-                      title={t.checks.removeCommand}
-                      onClick={() => update({ commands: commands.filter((x) => x.id !== c.id) })}
-                    >
-                      ×
+                  </label>
+                  <label>
+                    <span className="small muted">{t.checks.commandTimeout}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={CHECK_LIMITS.maxTimeoutMin}
+                      value={c.timeoutMin ?? CHECK_LIMITS.timeoutMin}
+                      onChange={(e) => setCommand(c.id, { timeoutMin: e.target.value === '' ? undefined : Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+                {mac && (
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(c.localPorts)}
+                      onChange={(e) => setCommand(c.id, { localPorts: e.target.checked || undefined })}
+                    />
+                    <span>
+                      {t.checks.localPorts}
+                      <span className="small muted"> · {t.checks.localPortsHint}</span>
+                    </span>
+                  </label>
+                )}
+                {linux && (
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(c.unixSockets)}
+                      onChange={(e) => setCommand(c.id, { unixSockets: e.target.checked || undefined })}
+                    />
+                    <span>
+                      {t.checks.unixSockets}
+                      <span className="small muted"> · {t.checks.unixSocketsHint}</span>
+                    </span>
+                  </label>
+                )}
+                {problem === 'folder' && <span className="small warn-text">{t.checks.badFolder(c.cwd ?? '')}</span>}
+                {problem === 'timeout' && <span className="small warn-text">{t.checks.badTimeout(CHECK_LIMITS.maxTimeoutMin)}</span>}
+                {convId && c.run.trim() && !problem && permission !== 'read-only' && (
+                  <div className="checks-try">
+                    <button type="button" className="ghost small-button" disabled={result === 'running'} onClick={() => void tryIt(c)}>
+                      {result === 'running' ? t.checks.trying : t.checks.tryIt}
                     </button>
+                    {result === undefined && <span className="small muted">{t.checks.tryFirst}</span>}
                   </div>
-                  <div className="checks-command-options">
-                    <label>
-                      <span className="small muted">{t.checks.commandFolder}</span>
-                      <input
-                        type="text"
-                        spellCheck={false}
-                        value={c.cwd ?? ''}
-                        onChange={(e) => setCommand(c.id, { cwd: e.target.value || undefined })}
-                      />
-                    </label>
-                    <label>
-                      <span className="small muted">{t.checks.commandTimeout}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={CHECK_LIMITS.maxTimeoutMin}
-                        value={c.timeoutMin ?? CHECK_LIMITS.timeoutMin}
-                        onChange={(e) => setCommand(c.id, { timeoutMin: e.target.value === '' ? undefined : Number(e.target.value) })}
-                      />
-                    </label>
+                )}
+                {result !== undefined && result !== 'running' && (
+                  <div className="checks-tried" role="status">
+                    {typeof result === 'string' ? (
+                      <span className="small warn-text">{t.checks.failedAction(result)}</span>
+                    ) : (
+                      <CommandOutcome o={result} />
+                    )}
                   </div>
-                  {mac && (
-                    <label className="check-row">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(c.localPorts)}
-                        onChange={(e) => setCommand(c.id, { localPorts: e.target.checked || undefined })}
-                      />
-                      <span>
-                        {t.checks.localPorts}
-                        <span className="small muted"> · {t.checks.localPortsHint}</span>
-                      </span>
-                    </label>
-                  )}
-                  {linux && (
-                    <label className="check-row">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(c.unixSockets)}
-                        onChange={(e) => setCommand(c.id, { unixSockets: e.target.checked || undefined })}
-                      />
-                      <span>
-                        {t.checks.unixSockets}
-                        <span className="small muted"> · {t.checks.unixSocketsHint}</span>
-                      </span>
-                    </label>
-                  )}
-                  {problem === 'folder' && <span className="small warn-text">{t.checks.badFolder(c.cwd ?? '')}</span>}
-                  {problem === 'timeout' && <span className="small warn-text">{t.checks.badTimeout(CHECK_LIMITS.maxTimeoutMin)}</span>}
-                  {convId && c.run.trim() && !problem && permission !== 'read-only' && (
-                    <div className="checks-try">
-                      <button type="button" className="ghost small-button" disabled={result === 'running'} onClick={() => void tryIt(c)}>
-                        {result === 'running' ? t.checks.trying : t.checks.tryIt}
-                      </button>
-                      {result === undefined && <span className="small muted">{t.checks.tryFirst}</span>}
-                    </div>
-                  )}
-                  {result !== undefined && result !== 'running' && (
-                    <div className="checks-tried" role="status">
-                      {typeof result === 'string' ? (
-                        <span className="small warn-text">{t.checks.failedAction(result)}</span>
-                      ) : (
-                        <CommandOutcome o={result} />
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {commands.length < CHECK_LIMITS.commands && (
-            <button
-              type="button"
-              className="ghost small-button checks-add"
-              onClick={() => update({ commands: [...commands, { id: newId(), run: '' }] })}
-            >
-              {t.checks.addCommand}
-            </button>
-          )}
-        </div>
-        {variant !== 'defaults' && (
-          <HooksEditor
-            key={hooksKey}
-            value={value?.hooks}
-            onChange={(hooks) => update({ hooks })}
-            permission={permission}
-            env={env}
-            showTitle
-          />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {commands.length < CHECK_LIMITS.commands && (
+          <button
+            type="button"
+            className="ghost small-button checks-add"
+            onClick={() => update({ commands: [...commands, { id: newId(), run: '' }] })}
+          >
+            {t.checks.addCommand}
+          </button>
         )}
+      </div>
+      {variant !== 'defaults' && (
+        <HooksEditor
+          key={hooksKey}
+          value={hooks}
+          onChange={(rows) => update({ hooks: rows })}
+          permission={permission}
+          env={env}
+          showTitle
+        />
+      )}
+    </>
+  );
+
+  // 1. The rules as sentences, the common ones a click away, every field under Detailed settings.
+  const what = (
+    <>
+      {variant !== 'defaults' && <p className="small muted">{t.checks.editorHint}</p>}
+      {permission === 'read-only' && rules > 0 && <p className="small warn-text">{t.checks.readOnlyNote}</p>}
+      {sentences.length ? (
+        <ul className="check-rules">
+          {sentences.map((s) => (
+            <li key={s.key} className="check-rule">
+              <span className="check-rule-text">{s.text}</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={f.removeRule(s.text)}
+                title={f.removeRule(s.text)}
+                onClick={() => {
+                  update(removeCheckRule(fields, s.remove));
+                  if (typeof s.remove === 'object' && 'hook' in s.remove) setHooksKey((k) => k + 1);
+                }}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="small muted">{f.none}</p>
+      )}
+      <FlowPills
+        label={f.examplesLabel}
+        items={CHECK_EXAMPLES.filter(
+          (e) => !hasCheckExample(fields, e) && !(e === 'tests' && commands.length >= CHECK_LIMITS.commands),
+        ).map((e) => ({ key: e, label: f.examples[e], onClick: () => update(addCheckExample(fields, e, newId)) }))}
+      />
+      <FlowMore label={t.flow.details} note={f.detailsHint} open={hasProblem}>
+        {details}
+      </FlowMore>
+    </>
+  );
+
+  // 2. Who fixes what fails.
+  const who = (
+    <FlowChoices
+      label={f.whoLabel}
+      value={retry ? 'retry' : 'ask'}
+      options={[
+        { value: 'retry', label: f.retry, hint: f.retryHint(CHECK_LIMITS.autoFixes) },
+        { value: 'ask', label: f.askMe, hint: f.askMeHint },
+      ]}
+      onChange={(v) => update({ retry: v === 'retry' })}
+    />
+  );
+
+  // 3. The summary to confirm; the editor around it saves.
+  const confirm = (
+    <>
+      {permission === 'read-only' && rules > 0 && <p className="small warn-text">{t.checks.readOnlyNote}</p>}
+      <FlowSummary
+        rows={[
+          {
+            label: f.rulesLabel,
+            value: sentences.length ? (
+              <ul className="check-summary">
+                {sentences.map((s) => (
+                  <li key={s.key}>{s.text}</li>
+                ))}
+              </ul>
+            ) : (
+              f.empty
+            ),
+            onChange: () => setStep(0),
+          },
+          ...(sentences.length ? [{ label: f.whoLabel, value: retry ? f.retry : f.askMe, onChange: () => setStep(1) }] : []),
+        ]}
+      />
+    </>
+  );
+
+  const titles = [f.whatTitle, f.whoTitle, f.confirmTitle];
+  const body = (
+    <div className="checks-editor-body checks-flow">
+      <FlowHead step={step} title={titles[step]!} level={4} action={<FlowFill open={assist} onClick={() => setAssist(!assist)} />} />
+      {assist && drafter}
+      {/* While the lead agent writes the rules, they hold still. */}
+      <fieldset className="team-fieldset checks-fieldset" disabled={drafting}>
+        {step === 0 ? what : step === 1 ? who : confirm}
       </fieldset>
+      <div className="flow-nav">
+        {step > 0 && <FlowBack onClick={() => setStep((step - 1) as FlowStep)} />}
+        {step < LAST_STEP && <FlowNext secondary disabled={step === 0 && hasProblem} onClick={() => setStep((step + 1) as FlowStep)} />}
+      </div>
     </div>
   );
-  if (variant === 'defaults') return fields;
+  if (variant === 'defaults') return body;
   return (
     <details className="field checks-editor" open={openAtStart}>
       <summary>
         <span>{variant === 'template' ? t.checks.title : t.checks.advancedSettings}</span>
-        {rules > 0 && <span className="muted small"> · {t.checks.count(rules)}</span>}
+        {sentences.length > 0 && <span className="muted small"> · {t.checks.count(sentences.length)}</span>}
       </summary>
-      {fields}
+      {body}
     </details>
   );
 }

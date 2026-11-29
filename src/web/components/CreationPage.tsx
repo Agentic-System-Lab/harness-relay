@@ -14,6 +14,8 @@ export function CreationPage({
   busy,
   error,
   automation,
+  back,
+  actions,
 }: {
   title: string;
   intro: ReactNode;
@@ -25,6 +27,10 @@ export function CreationPage({
   busy: boolean;
   error?: string;
   automation?: boolean;
+  /** A flow's Back, on the left of the buttons. */
+  back?: ReactNode;
+  /** Buttons before the main one (a flow's "Fill it in for me"). */
+  actions?: ReactNode;
 }) {
   const t = useT();
   const scroll = useRef<HTMLDivElement>(null);
@@ -64,6 +70,19 @@ export function CreationPage({
     });
   };
 
+  const scrollHint = (
+    <button
+      type="button"
+      className="creation-scroll-hint"
+      aria-controls="creation-fields"
+      aria-label={t.newChat.scrollDown}
+      title={t.newChat.scrollDown}
+      onClick={scrollDown}
+    >
+      <ArrowDownIcon size={16} />
+    </button>
+  );
+
   return (
     <div className="page new-chat-page">
       <div className="page-inner">
@@ -90,18 +109,15 @@ export function CreationPage({
             </fieldset>
           </div>
           <footer className="creation-footer start-bar first-task-actions">
-            {more && (
-              <button
-                type="button"
-                className="creation-scroll-hint"
-                aria-controls="creation-fields"
-                aria-label={t.newChat.scrollDown}
-                title={t.newChat.scrollDown}
-                onClick={scrollDown}
-              >
-                <ArrowDownIcon size={16} />
-              </button>
+            {back ? (
+              <div className="creation-footer-start">
+                {back}
+                {more && scrollHint}
+              </div>
+            ) : (
+              more && scrollHint
             )}
+            {actions}
             <button type="button" className="primary" disabled={busy || disabled} onClick={onSubmit}>
               {submitLabel}
             </button>

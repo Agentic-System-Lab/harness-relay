@@ -45,6 +45,8 @@ import { CwdInput } from './CwdInput';
 import { GrokTrustNote } from './GrokTrust';
 import { CliPicker, revealChosen } from './CliPicker';
 import { ModelPicker } from './ModelPicker';
+import { FlowMore } from './Flow';
+import { moveMember, roleLine } from '../flows';
 
 export interface Team {
   agents: AgentConfig[];
@@ -77,6 +79,13 @@ interface Props {
   onDrafting?: (busy: boolean) => void;
   /** Reset unfinished check fields when the parent reloads its draft. */
   checksEditorVersion?: number;
+  /**
+   * The members as rows (avatar, name, a line of role, Move up / Move down, their settings folded),
+   * as the template flow shows them; cards otherwise.
+   */
+  layout?: 'cards' | 'rows';
+  /** A part of the editor only (a step of the template flow): the members (and how they take turns), or the team checks. */
+  only?: 'members' | 'checks';
 }
 
 const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -159,6 +168,8 @@ export function TeamEditor({
   convId,
   checksEditorVersion,
   onDrafting,
+  layout = 'cards',
+  only,
 }: Props) {
   const t = useT();
   /** The team now: the lead agent's checks (or their Undo) land on it, not on the team as it was when they were asked for. */
@@ -201,11 +212,92 @@ export function TeamEditor({
   const approvals = settings.approvals === 'deny' ? 'deny' : 'ask';
   const updateAgent = (id: string, patch: Partial<AgentConfig>) => setAgents(agents.map((a) => (a.id === id ? { ...a, ...patch } : a)));
   const move = (i: number, d: -1 | 1) => {
-    const next = [...agents];
-    const j = i + d;
-    if (j < 0 || j >= next.length) return;
-    [next[i], next[j]] = [next[j]!, next[i]!];
-    setAgents(next);
+    if (i + d < 0 || i + d >= agents.length) return;
+    setAgents(moveMember(agents, i, d));
+  };
+  /** Rows whose settings are open: a member added opens its own, to give it a role. */
+  const [openRows, setOpenRows] = useState<Set<string>>(() => new Set());
+  const [adding, setAdding] = useState(false);
+  const rowsRef = useRef<HTMLOListElement>(null);
+  /** Moves a row and keeps the focus on the button that moved it (or the other one, at an end). */
+  const moveRow = (i: number, d: -1 | 1) => {
+    const id = agents[i]?.id;
+    move(i, d);
+    requestAnimationFrame(() => {
+      const row = rowsRef.current?.querySelector<HTMLElement>(`[data-member="${id}"]`);
+      const button =
+        row?.querySelector<HTMLButtonElement>(`[data-move="${d}"]:not(:disabled)`) ??
+        row?.querySelector<HTMLButtonElement>('[data-move]:not(:disabled)');
+      button?.focus();
+    });
+  };
+  const addAgent = (p: Provider) => {
+    const agent = newAgent(
+      p,
+      agents.map((a) => a.name),
+    );
+    const account = readyAccount(providers.find((s) => s.provider === p));
+    setAgents([...agents, account ? { ...agent, account } : agent]);
+    return agent.id;
+  };
+
+  /** A member's settings: its program, role, account, model, limit and tools, and whether it can run here. */
+  const memberFields = (a: AgentConfig) => {
+    const status = providers.find((p) => p.provider === a.provider);
+    const state = accountState(status, a.account);
+    const account = accountOf(status, a.account);
+    const multi = (status?.accounts.length ?? 0) > 1;
+    return (
+      <>
+        <CliPicker
+          value={a.provider}
+          label={t.team.codingAgent}
+          onPick={(p) => {
+            const next = switchProvider(a, p, kept.current.get(a.id) ?? {});
+            kept.current.set(a.id, next.kept);
+            updateAgent(a.id, { provider: p, model: next.value.model, effort: next.value.effort, account: next.value.account });
+          }}
+        />
+
+        <label className="field">
+          <span>{t.team.role}</span>
+          <textarea
+            value={a.role}
+            rows={5}
+            placeholder={t.team.rolePlaceholder}
+            onChange={(e) => updateAgent(a.id, { role: e.target.value })}
+          />
+        </label>
+
+        <AccountPicker status={status} value={a.account} onChange={(account) => updateAgent(a.id, { account })} />
+
+        <AgentModelPicker
+          key={`${a.provider}|${a.account ?? ''}`}
+          agent={a}
+          catalog={catalogFor(catalog, a.provider, a.account)}
+          onChange={(v) => updateAgent(a.id, v)}
+        />
+
+        <AgentLimitField key={`limit|${a.provider}`} agent={a} onChange={(limits) => updateAgent(a.id, { limits })} />
+
+        <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />
+
+        {state !== 'ok' && status && (
+          <p className="warn-line">
+            {status.tooOld
+              ? t.team.cliTooOld(PROVIDER_LABEL[a.provider], status.tooOld)
+              : !status.installed
+                ? t.team.cliMissing(PROVIDER_LABEL[a.provider])
+                : isOpenProvider(a.provider)
+                  ? t.team.noBackend(PROVIDER_LABEL[a.provider])
+                  : multi && account
+                    ? t.accounts.notLoggedIn(PROVIDER_LABEL[a.provider], accountName(account, t))
+                    : t.team.notLoggedIn(PROVIDER_LABEL[a.provider])}
+            <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
+          </p>
+        )}
+      </>
+    );
   };
 
   const checksEditor = (
@@ -228,6 +320,177 @@ export function TeamEditor({
     />
   );
 
+  /** How the members take turns. */
+  const modeCards = (
+    <div className="option-row">
+      {MODES.map((m) => (
+        <button
+          key={m}
+          className={`option-card ${settings.mode === m ? 'on' : ''}`}
+          onClick={() => setSettings({ mode: m })}
+          aria-pressed={settings.mode === m}
+        >
+          <strong>{t.modes[m].label}</strong>
+          <span>{t.modes[m].hint}</span>
+        </button>
+      ))}
+    </div>
+  );
+  const roundsField =
+    settings.mode === 'relay' ? (
+      <label className="field field-with-unit">
+        <span>{t.team.relayLimit}</span>
+        <input type="number" min={1} max={30} value={settings.maxHops} onChange={(e) => setSettings({ maxHops: Number(e.target.value) })} />
+        <span className="unit muted small">{t.team.hopsUnit}</span>
+      </label>
+    ) : (
+      <label className="field field-with-unit">
+        <span>{t.team.rounds}</span>
+        <input type="number" min={1} max={5} value={settings.rounds} onChange={(e) => setSettings({ rounds: Number(e.target.value) })} />
+        <span className="unit muted small">{t.team.roundsUnit}</span>
+      </label>
+    );
+
+  if (only === 'checks') return <div className="team-editor">{checksEditor}</div>;
+
+  if (layout === 'rows') {
+    const f = t.template.flow;
+    const toggle = (id: string) =>
+      setOpenRows((open) => {
+        const next = new Set(open);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    return (
+      <div className="team-editor team-rows">
+        <p className="muted small">{settings.mode === 'relay' ? t.team.relayOrder : f.orderHint}</p>
+        {missing && <p className="small warn-text">{missing}</p>}
+        {agents.length > 0 && (
+          <ol className="member-rows" ref={rowsRef}>
+            {agents.map((a, i) => {
+              const open = openRows.has(a.id);
+              const role = roleLine(a.role);
+              return (
+                <li key={a.id} className="member-row" data-member={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+                  <div
+                    className="member-row-head"
+                    onKeyDown={(e) => {
+                      // Alt + ↑ / ↓ moves the member, wherever the focus is in its row.
+                      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                      e.preventDefault();
+                      moveRow(i, e.key === 'ArrowUp' ? -1 : 1);
+                    }}
+                  >
+                    <span className="avatar" aria-hidden="true">
+                      {initials(a.name)}
+                    </span>
+                    <span className="member-row-text">
+                      <span className="member-row-name">
+                        <strong>@{a.name}</strong>
+                        <span className="muted small">{PROVIDER_LABEL[a.provider]}</span>
+                      </span>
+                      <span className={`member-row-role small ${role ? '' : 'muted'}`} title={a.role.trim() || undefined}>
+                        {role || f.noRole}
+                      </span>
+                    </span>
+                    <span className="member-row-actions">
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        data-move="-1"
+                        aria-label={f.moveUp(a.name)}
+                        disabled={i === 0}
+                        onClick={() => moveRow(i, -1)}
+                      >
+                        {f.up}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        data-move="1"
+                        aria-label={f.moveDown(a.name)}
+                        disabled={i === agents.length - 1}
+                        onClick={() => moveRow(i, 1)}
+                      >
+                        {f.down}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        aria-expanded={open}
+                        aria-controls={`member-${a.id}`}
+                        aria-label={f.memberDetails(a.name)}
+                        onClick={() => toggle(a.id)}
+                      >
+                        {t.flow.details}
+                      </button>
+                    </span>
+                  </div>
+                  {open && (
+                    <div className="member-row-details" id={`member-${a.id}`}>
+                      <label className="handle-input">
+                        <span>@</span>
+                        <input
+                          value={a.name}
+                          onChange={(e) => updateAgent(a.id, { name: e.target.value.replace(/[\s@]/g, '') })}
+                          aria-label={t.team.agentName}
+                          maxLength={32}
+                        />
+                      </label>
+                      {memberFields(a)}
+                      <button
+                        type="button"
+                        className="ghost small-button danger member-remove"
+                        onClick={() => setAgents(agents.filter((x) => x.id !== a.id))}
+                      >
+                        {t.common.remove}
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <button
+          type="button"
+          className="ghost member-add"
+          aria-expanded={adding}
+          aria-controls={addMemberId}
+          disabled={agents.length >= maxTeamAgents}
+          onClick={() => setAdding(!adding)}
+        >
+          {t.team.addMemberRow}
+        </button>
+        {adding && (
+          <div className="member-add-list" id={addMemberId} role="group" aria-label={t.team.addMember}>
+            {PROVIDERS.map((p) => (
+              <button
+                key={p}
+                type="button"
+                className="add-agent"
+                style={{ ['--accent' as string]: PROVIDER_COLOR[p] }}
+                disabled={agents.length >= maxTeamAgents}
+                onClick={() => {
+                  const id = addAgent(p);
+                  setOpenRows((open) => new Set(open).add(id));
+                  setAdding(false);
+                }}
+              >
+                ＋ {PROVIDER_LABEL[p]}
+              </button>
+            ))}
+          </div>
+        )}
+        <FlowMore note={t.modes[settings.mode].label}>
+          {modeCards}
+          <div className="settings-grid">{roundsField}</div>
+        </FlowMore>
+      </div>
+    );
+  }
+
   return (
     <div className="team-editor">
       {showMembers && (
@@ -241,10 +504,6 @@ export function TeamEditor({
 
           <div className="agent-grid">
             {agents.map((a, i) => {
-              const status = providers.find((p) => p.provider === a.provider);
-              const state = accountState(status, a.account);
-              const account = accountOf(status, a.account);
-              const multi = (status?.accounts.length ?? 0) > 1;
               return (
                 <div key={a.id} className="agent-card" style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
                   <div className="agent-card-head">
@@ -280,53 +539,7 @@ export function TeamEditor({
                     </div>
                   </div>
 
-                  <CliPicker
-                    value={a.provider}
-                    label={t.team.codingAgent}
-                    onPick={(p) => {
-                      const next = switchProvider(a, p, kept.current.get(a.id) ?? {});
-                      kept.current.set(a.id, next.kept);
-                      updateAgent(a.id, { provider: p, model: next.value.model, effort: next.value.effort, account: next.value.account });
-                    }}
-                  />
-
-                  <label className="field">
-                    <span>{t.team.role}</span>
-                    <textarea
-                      value={a.role}
-                      rows={5}
-                      placeholder={t.team.rolePlaceholder}
-                      onChange={(e) => updateAgent(a.id, { role: e.target.value })}
-                    />
-                  </label>
-
-                  <AccountPicker status={status} value={a.account} onChange={(account) => updateAgent(a.id, { account })} />
-
-                  <AgentModelPicker
-                    key={`${a.provider}|${a.account ?? ''}`}
-                    agent={a}
-                    catalog={catalogFor(catalog, a.provider, a.account)}
-                    onChange={(v) => updateAgent(a.id, v)}
-                  />
-
-                  <AgentLimitField key={`limit|${a.provider}`} agent={a} onChange={(limits) => updateAgent(a.id, { limits })} />
-
-                  <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />
-
-                  {state !== 'ok' && status && (
-                    <p className="warn-line">
-                      {status.tooOld
-                        ? t.team.cliTooOld(PROVIDER_LABEL[a.provider], status.tooOld)
-                        : !status.installed
-                          ? t.team.cliMissing(PROVIDER_LABEL[a.provider])
-                          : isOpenProvider(a.provider)
-                            ? t.team.noBackend(PROVIDER_LABEL[a.provider])
-                            : multi && account
-                              ? t.accounts.notLoggedIn(PROVIDER_LABEL[a.provider], accountName(account, t))
-                              : t.team.notLoggedIn(PROVIDER_LABEL[a.provider])}
-                      <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
-                    </p>
-                  )}
+                  {memberFields(a)}
                 </div>
               );
             })}
@@ -344,14 +557,7 @@ export function TeamEditor({
                     className="add-agent"
                     style={{ ['--accent' as string]: PROVIDER_COLOR[p] }}
                     disabled={agents.length >= maxTeamAgents}
-                    onClick={() => {
-                      const agent = newAgent(
-                        p,
-                        agents.map((a) => a.name),
-                      );
-                      const account = readyAccount(providers.find((s) => s.provider === p));
-                      setAgents([...agents, account ? { ...agent, account } : agent]);
-                    }}
+                    onClick={() => addAgent(p)}
                   >
                     ＋ {PROVIDER_LABEL[p]}
                   </button>
@@ -395,49 +601,10 @@ export function TeamEditor({
           <SteerOption enabled={Boolean(settings.steer)} agents={agents} onChange={(on) => setSettings({ steer: on || undefined })} />
         )}
         {template && checksEditor}
-        {showMembers && (
-          <div className="option-row">
-            {MODES.map((m) => (
-              <button
-                key={m}
-                className={`option-card ${settings.mode === m ? 'on' : ''}`}
-                onClick={() => setSettings({ mode: m })}
-                aria-pressed={settings.mode === m}
-              >
-                <strong>{t.modes[m].label}</strong>
-                <span>{t.modes[m].hint}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {showMembers && modeCards}
 
         <div className="settings-grid">
-          {showMembers &&
-            (settings.mode === 'relay' ? (
-              <label className="field field-with-unit">
-                <span>{t.team.relayLimit}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={settings.maxHops}
-                  onChange={(e) => setSettings({ maxHops: Number(e.target.value) })}
-                />
-                <span className="unit muted small">{t.team.hopsUnit}</span>
-              </label>
-            ) : (
-              <label className="field field-with-unit">
-                <span>{t.team.rounds}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={5}
-                  value={settings.rounds}
-                  onChange={(e) => setSettings({ rounds: Number(e.target.value) })}
-                />
-                <span className="unit muted small">{t.team.roundsUnit}</span>
-              </label>
-            ))}
+          {showMembers && roundsField}
 
           {!template && (
             // Give long paths the full row under the field label.

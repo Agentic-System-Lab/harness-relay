@@ -441,7 +441,7 @@ describe('Pi: home and config', () => {
       expect(() => piSessionFile(dir, 'nope', cwd)).toThrow(/could not resume the earlier session: The file of session nope is gone/);
       expect(() => piSessionFile(dir, '../etc', cwd)).toThrow(/is gone/);
       expect(() => piSessionFile(join(root, 'no-dir'), 's-1', cwd)).toThrow(/is gone/);
-      for (const id of ['s-2', 's-5']) expect(() => piSessionFile(dir, id, cwd)).toThrow(/the session's working directory is \/elsewhere/);
+      for (const id of ['s-2', 's-5']) expect(() => piSessionFile(dir, id, cwd)).toThrow(/the session's folder is \/elsewhere/);
       for (const id of ['s-3', 's-4', 's-7', 's-8', 's-9', 's-10', 's-11', 's-12'])
         expect(() => piSessionFile(dir, id, cwd), id).toThrow(/could not resume the earlier session/);
     });
@@ -1005,7 +1005,7 @@ describe('Pi: events from recorded runs', () => {
     expect(piConnectionDetail('ECONNREFUSED')).toBe('ECONNREFUSED');
     return en(async () => {
       expect(piErrorText(errorOf('xai-bad-key'), backendRunOf('xai/grok-4.3'))).toMatch(
-        /^xAI rejected the API key \(xai API error \(400\).*Settings → Model connections/,
+        /^xAI rejected the API key \(xai API error \(400\).*Settings → Members → Model connections/,
       );
       expect(piErrorText(errorOf('bad-model-flag'), backendRunOf('homelab/no-such-model'))).toMatch(
         /^Homelab has no model "no-such-model"/,

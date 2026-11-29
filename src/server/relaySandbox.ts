@@ -389,7 +389,7 @@ export function relaySandboxTools(
 
 /**
  * Where Harness Relay puts a Node.js for its own sandbox's host when the desktop app, whose runtime is
- * not plain Node, finds none on the PATH (Settings → Sandboxes, `sandboxSetup.ts`): beside the CLIs it
+ * not plain Node, finds none on the PATH (Settings → Advanced → Sandboxes, `sandboxSetup.ts`): beside the CLIs it
  * installed, a folder agents may not write (`agentFolders`), as the host runs it outside the sandbox.
  */
 export function sandboxNodeFolder(dataDir = DATA_DIR): string {

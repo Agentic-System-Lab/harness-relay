@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the four mail services in Google, iCloud, Outlook and other service order in the built Harness Relay UI. Language zh-TW, viewport 1200 × 1080. Isolated local server and fictitious accounts. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T01:10:28.682Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Mail row of Settings → Apps, open, with Choose your mail service offering Gmail, iCloud Mail, Outlook and Other mailbox. Nothing connected, on an isolated local server. Language zh-TW, viewport 1200 × 1080, cropped to the row. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:55.000Z"
 }

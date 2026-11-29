@@ -19,6 +19,7 @@ import { settingsHref } from '../route';
 import { GhHelp } from './GhHelp';
 import { LogoSpinner } from './Logo';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 /**
  * Publishing a running preview to the user's own Render and Neon accounts: what it would create and
@@ -122,9 +123,7 @@ export function PublishDialog({
       >
         <header className="drawer-head">
           <h2 id="publish-title">{p.title}</h2>
-          <button type="button" className="icon-button" aria-label={t.common.close} onClick={onClose}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <p className="muted small">{p.intro}</p>
         {partial && (

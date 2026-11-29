@@ -81,6 +81,7 @@ import { RoleText } from './RoleText';
 import { markQuotes, replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
 import { browserTimeZone, describeRepeat, shownEvent } from '../schedule';
 import { proposalGaps, proposalUpdate, withoutScheduleBlocks } from '../../shared/scheduleProposal';
+import { ResultCards, type FilePlace } from './ResultCard';
 
 /**
  * A tool call's detail on one line. A path too long for it loses its start, not its file name: it is
@@ -297,6 +298,8 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
   const approve =
     doc && doc.before === null ? t.outbox.document.create : note && note.before === null ? t.outbox.note.create : t.outbox.note.save;
   const posting = part.tool === 'slack_send_message' || part.tool === 'teams_send_message';
+  // A mail goes out as a mail ("Confirm and send"); a post or an invitation is confirmed as such.
+  const mail = part.tool === 'mail_send';
   // A fixed command's run whose code changed since it was pinned: Send waits for the user's approval, here.
   const changed = waiting && part.command?.changed?.length ? part.command : undefined;
   const status =
@@ -306,10 +309,14 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
         ? t.outbox.note.status[part.status]
         : posting && part.status === 'failed'
           ? t.outbox.deliveryFailed
-          : t.outbox.status[part.status];
+          : mail && part.status === 'sent'
+            ? t.outbox.mailSent
+            : t.outbox.status[part.status];
   return (
     <section
-      className={`outbox-card outbox-${part.status}`}
+      id={`outbox-${part.id}`}
+      tabIndex={-1}
+      className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}`}
       aria-label={doc ? t.outbox.document.label(agentName) : note ? t.outbox.note.label(agentName) : t.outbox.label(agentName)}
     >
       <header className="approval-head">
@@ -342,10 +349,10 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
       )}
       {waiting && (
         <>
-          <p className="muted small">{doc ? t.outbox.document.hint : note ? t.outbox.note.hint : t.outbox.hint}</p>
+          <p className="muted small">{doc ? t.outbox.document.hint : note ? t.outbox.note.hint : t.outbox.hint(mail)}</p>
           <div className="approval-actions">
             <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
-              {saving ? approve : t.outbox.send}
+              {saving ? approve : mail ? t.outbox.send : t.outbox.confirm}
             </button>
             <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
               {t.outbox.discard}
@@ -849,6 +856,8 @@ interface Props {
   onPreview?: (messageId: string, agentName: string, path: string) => void;
   onDiff: (msg: ChatMessage, scope: 'turn' | 'agent') => void;
   onApply: (agentId: string) => Promise<void>;
+  /** Opens the Files panel on a file a reply made (its result card's Open). */
+  onOpenFile?: (place: FilePlace) => void;
   /** Replace a user message and run the team again from it; resolves true once sent. */
   onResend: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
@@ -857,6 +866,12 @@ interface Props {
   onDeclinePlan: (messageId: string) => Promise<void>;
   /** The conversation's latest team design: one used at once still says how Grok trusts the folder. */
   latestPlan?: boolean;
+  /**
+   * A team design's members who answered its question since (`@A、@B`), and whether one still answers:
+   * a design used at once folds into one line then, the answer getting the room.
+   */
+  answeredBy?: string;
+  answering?: boolean;
   /** What the user can do now, only on a fallback card for the current question. */
   fallbackStatus?: string;
   /** The message of the conversation's schedule: a team design should have the members it @mentions. */
@@ -932,12 +947,16 @@ function PlanCard({
   running,
   leadReview,
   onLeadReview,
+  answeredBy,
+  answering,
 }: Pick<
   Props,
   | 'msg'
   | 'cwd'
   | 'agents'
   | 'latestPlan'
+  | 'answeredBy'
+  | 'answering'
   | 'fallbackStatus'
   | 'scheduleText'
   | 'onConfirmPlan'
@@ -951,6 +970,8 @@ function PlanCard({
   const { t, lang } = useI18n();
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  /** A folded design opened by the user (its details: the members, saving it as a template, lead review). */
+  const [open, setOpen] = useState(false);
   const plan = msg.plan!;
   const lead = leadLabel(plan.lead);
   const wording = planWording(plan, t, lead);
@@ -964,30 +985,41 @@ function PlanCard({
 
   if (plan.status === 'failed')
     return (
-      <PlanCardLayout msg={msg} className="failed">
-        {leadWarning}
-        <div className="msg-error" role="status">
-          ⚠ {plan.reason}
-        </div>
-      </PlanCardLayout>
+      <PlanCardLayout
+        msg={msg}
+        className="failed"
+        head={
+          <>
+            {leadWarning}
+            <div className="msg-error" role="status">
+              ⚠ {plan.reason}
+            </div>
+          </>
+        }
+      />
     );
 
   if (plan.status === 'planning') {
     const live = msg.status === 'streaming';
     const status = plan.leadUnavailable ? t.plan.preparingFallback : wording.planning;
     return (
-      <PlanCardLayout msg={msg} className="planning">
-        <div className="plan-status" role="status">
-          {/* While the lead agent designs the team: the home page's mark, turning until the design is in. */}
-          {live ? (
-            <AnimatedLogo className="plan-logo" turning />
-          ) : (
-            <span className="tool-icon plan-logo-stopped" aria-hidden>
-              ✦
-            </span>
-          )}
-          <span>{live ? status : wording.aborted}</span>
-        </div>
+      <PlanCardLayout
+        msg={msg}
+        className="planning"
+        head={
+          <div className="plan-status" role="status">
+            {/* While the lead agent designs the team: the home page's mark, turning until the design is in. */}
+            {live ? (
+              <AnimatedLogo className="plan-logo" turning />
+            ) : (
+              <span className="tool-icon plan-logo-stopped" aria-hidden>
+                ✦
+              </span>
+            )}
+            <span>{live ? status : wording.aborted}</span>
+          </div>
+        }
+      >
         {leadWarning}
       </PlanCardLayout>
     );
@@ -1046,13 +1078,33 @@ function PlanCard({
     </div>
   );
   const fallback = plan.source === 'fallback' ? fallbackExplanation(plan, t, lang) : undefined;
-  return (
-    <PlanCardLayout msg={msg} className={`${plan.source ?? ''} ${awaiting ? 'awaiting' : ''}`}>
-      <header className="plan-head">
-        <Logo size={18} />
-        <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
-        {!fallback && !plan.leadUnavailable && <span className="muted small">{t.plan.by(lead)}</span>}
-      </header>
+  // One line, the answer gets the room: a team used at once, once it answers; a team the user confirmed, as
+  // soon as they did. A design waiting for the user, or a fallback explaining itself, stays open.
+  const foldable =
+    !awaiting &&
+    !fallback &&
+    !plan.leadUnavailable &&
+    !plan.declinedAt &&
+    (plan.autoConfirmed ? Boolean(answeredBy) : Boolean(plan.confirmedAt));
+  // The whole design; `copy`: kept hidden under its folded line, for a shared page (sharePage opens it there).
+  const card = (copy: boolean) => (
+    <PlanCardLayout
+      msg={msg}
+      copy={copy}
+      className={`${plan.source ?? ''} ${awaiting ? 'awaiting' : ''}`}
+      head={
+        <header className="plan-head">
+          <Logo size={18} />
+          <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
+          {!fallback && !plan.leadUnavailable && <span className="muted small">{t.plan.by(lead)}</span>}
+          {foldable && (
+            <button type="button" className="route-choice plan-fold" aria-expanded onClick={() => setOpen(false)}>
+              {t.plan.hideTeam}
+            </button>
+          )}
+        </header>
+      }
+    >
       {fallback ? (
         <>
           {fallback.explanation && <p className="plan-reason">{fallback.explanation}</p>}
@@ -1124,15 +1176,57 @@ function PlanCard({
       </div>
     </PlanCardLayout>
   );
+  if (foldable && !open)
+    return (
+      <section className="plan-card plan-folded" aria-label={t.plan.title}>
+        <Logo size={16} />
+        <span>
+          {answeredBy
+            ? answering
+              ? t.plan.answering(answeredBy)
+              : t.plan.answered(answeredBy)
+            : t.plan.confirmedTeam((plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator))}
+        </span>
+        <span className="plan-fold-sep" aria-hidden>
+          ·
+        </span>
+        <button type="button" className="route-choice plan-unfold" aria-expanded={false} onClick={() => setOpen(true)}>
+          {t.plan.viewTeam}
+        </button>
+        {/* The whole design, kept in its line (a share copies each message on its own) for a shared page,
+            where the line opens it (sharePage). */}
+        <div className="plan-folded-full" hidden>
+          {card(true)}
+        </div>
+      </section>
+    );
+  return card(false);
 }
 
-/** The disclosure stays mounted inside the card when the design changes from planning to its result. */
-function PlanCardLayout({ msg, className, children }: { msg: ChatMessage; className: string; children: ReactNode }) {
+/**
+ * The card's head (its status while designing, its title once designed), the design's progress right
+ * under it, then the rest. The progress keeps its place, so the disclosure stays mounted (and open or
+ * shut) when the design changes from planning to its result.
+ */
+function PlanCardLayout({
+  msg,
+  className,
+  copy,
+  head,
+  children,
+}: {
+  msg: ChatMessage;
+  className: string;
+  copy?: boolean;
+  head: ReactNode;
+  children?: ReactNode;
+}) {
   const t = useT();
   return (
-    <section className={`plan-card ${className}`} aria-label={t.plan.title}>
-      {children}
+    <section className={`${copy ? 'plan-card-copy' : 'plan-card'} ${className}`} aria-label={copy ? undefined : t.plan.title}>
+      {head}
       <PlanActivity msg={msg} />
+      {children}
     </section>
   );
 }
@@ -1546,10 +1640,13 @@ export const MessageItem = memo(function MessageItem({
   running,
   onDiff,
   onApply,
+  onOpenFile,
   onResend,
   onConfirmPlan,
   onDeclinePlan,
   latestPlan,
+  answeredBy,
+  answering,
   fallbackStatus,
   scheduleText,
   onSavePlan,
@@ -1613,6 +1710,8 @@ export const MessageItem = memo(function MessageItem({
           running={running}
           leadReview={leadReview}
           onLeadReview={onLeadReview}
+          answeredBy={answeredBy}
+          answering={answering}
         />
       );
     }
@@ -1659,6 +1758,7 @@ export const MessageItem = memo(function MessageItem({
       running={running}
       onDiff={onDiff}
       onApply={onApply}
+      onOpenFile={onOpenFile}
       onApproval={onApproval}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
@@ -1702,6 +1802,7 @@ function AgentMessage({
   onEditProposal,
   hasSchedule,
   commandsKey,
+  onOpenFile,
 }: Pick<
   Props,
   | 'msg'
@@ -1713,6 +1814,7 @@ function AgentMessage({
   | 'running'
   | 'onDiff'
   | 'onApply'
+  | 'onOpenFile'
   | 'onApproval'
   | 'onRetry'
   | 'waitingAnswer'
@@ -1875,6 +1977,8 @@ function AgentMessage({
             <LogoSpinner size={16} />
           </div>
         )}
+        {/* What the reply made: a card for each document its turn added or changed (not while it streams). */}
+        {msg.status === 'done' && onOpenFile && <ResultCards convId={convId} changes={msg.changes} onOpen={onOpenFile} />}
         {msg.changes?.some((c) => c.files.length > 0) && (
           <ChangesCard
             changes={msg.changes}
@@ -1919,12 +2023,13 @@ function AgentMessage({
             {onFollowUp && copyable && !msg.passed && msg.status === 'done' && (
               <button
                 type="button"
-                className="msg-action icon-action"
+                className="msg-action text-action"
                 title={followUpLabel}
                 aria-label={followUpLabel}
                 onClick={() => onFollowUp(msg.id)}
               >
-                <FollowUpIcon size={18} />
+                <FollowUpIcon size={16} />
+                <span aria-hidden>{t.message.followUpText}</span>
               </button>
             )}
             {copyable && onShare && (

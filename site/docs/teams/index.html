@@ -6,7 +6,7 @@
     <title>Teams and modes · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: how the lead agent picks a team for a new question, the templates and team checks it can write for you, members and the three modes."
+      content="Harness Relay docs: how the lead member picks a team for a new question, the templates and team checks it can write for you, members and the three modes."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/teams/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/teams/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Teams and modes · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How teams work in Harness Relay: the lead agent picks or designs a team for a new question from your templates, and writes a template or the team checks for you when you ask; each member has a role, a coding agent and a model, the team takes turns in roundtable, parallel or relay mode, and Harness Relay checks its work against your team checks."
+      content="How teams work in Harness Relay: the lead member picks or designs a team for a new question from your templates, and writes a template or the team checks for you when you ask; each member has a role, the program it runs on and a model, the team takes turns in roundtable, parallel or relay mode, and Harness Relay checks its work against your team checks."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/teams/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -58,7 +58,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/teams/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/teams/",
         "name": "Teams and modes · Harness Relay docs",
-        "description": "Harness Relay docs: how the lead agent picks a team for a new question, the templates and team checks it can write for you, members and the three modes.",
+        "description": "Harness Relay docs: how the lead member picks a team for a new question, the templates and team checks it can write for you, members and the three modes.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/" aria-current="page">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -220,6 +220,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Work with your team</li>
+            <li aria-current="page">Teams and modes</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Teams and modes</h1>
           <div class="doc-actions">
@@ -229,46 +236,51 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          A team is a few agents, each with a role, taking turns in a way you choose. The lead agent puts one together
-          for a new question from your templates; you can change it whenever you like.
-        </p>
+        <p class="lead">By the end of this page, you can tell who goes first and who goes next, and save the team for later.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
-          <li><a href="#auto-team">How the lead agent picks a team</a></li>
+          <li><a href="#auto-team">How the lead member picks a team</a></li>
           <li><a href="#templates">Templates</a></li>
           <li><a href="#members">Team members</a></li>
           <li><a href="#modes">The three modes</a></li>
+          <li><a href="#change-the-team">Change the team mid-chat</a></li>
+          <li><a href="#writing-roles">Writing good roles</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
           <li>
             <details>
-              <summary>Team checks</summary>
+              <summary>Advanced</summary>
               <ol>
-                <li><a href="#checks" aria-label="Team checks overview">Overview</a></li>
-                <li><a href="#configure-checks">Configure checks and hooks</a></li>
-                <li><a href="#review-check-results">Review check results</a></li>
+                <li>
+                  <details>
+                    <summary>Team checks</summary>
+                    <ol>
+                      <li><a href="#checks" aria-label="Team checks overview">Overview</a></li>
+                      <li><a href="#configure-checks">Configure checks and hooks</a></li>
+                      <li><a href="#review-check-results">Review check results</a></li>
+                    </ol>
+                  </details>
+                </li>
               </ol>
             </details>
           </li>
-          <li><a href="#change-the-team">Change the team mid-chat</a></li>
-          <li><a href="#writing-roles">Writing good roles</a></li>
         </ol>
       </nav>
 
       <div class="doc-body">
         <section id="auto-team" aria-labelledby="auto-team-title">
-          <h2 id="auto-team-title">How the lead agent picks a team</h2>
+          <h2 id="auto-team-title">How the lead member picks a team</h2>
           <p>
-            For each new question, the lead agent reads the question, the conversation so far, the current team and all
+            For each new question, the lead member reads the question, the conversation so far, the current team and all
             your templates. Then it keeps the current team, uses a template as it is, adapts one (adding or dropping a
             member, rewriting roles, changing the mode), or designs a new team, and says why on the
             <b>Team design</b> card.
           </p>
           <p>
-            It staffs the team by what each of your agents can do: their models, and the tools each one has. A member
-            that has to search the web goes on an agent that can, and hard reasoning gets a stronger model or effort. It
+            It staffs the team by what each member's program can do: its models, and the tools it has. A member
+            that has to search the web goes on a program that can, and hard reasoning gets a stronger model or effort. It
             writes each role the way that member's model takes instructions best; roles in your templates stay as you
             wrote them.
           </p>
@@ -277,7 +289,7 @@
               src="../../assets/media/docs/teams-design-en.webp"
               width="1280"
               height="800"
-              alt="A Team design card by the lead agent, Claude Code: Team &quot;Parallel bug fix&quot;, adapted from the template &quot;Parallel comparison&quot;, Parallel, 1 round. It says why it kept the template's three members and rewrote their roles, then shows the roles of @Claude on Claude Code, @Codex on Codex and @Grok on Grok, each with Show more."
+              alt="A Team design card by the lead member, Claude Code: Team &quot;Parallel bug fix&quot;, adapted from the template &quot;Parallel comparison&quot;, Parallel, 1 round, under its folded Team design progress. It says it started from the template, which already has Claude Code, Codex and Grok working at the same time, and rewrote their roles, then shows the roles of @Claude on Claude Code, @Codex on Codex and @Grok on Grok, each with Show more."
               loading="lazy"
             />
             <figcaption>
@@ -288,24 +300,24 @@
           <ul>
             <li>
               A <a href="../first-chat/#follow-up">follow-up directed to one member</a> gives that member one turn.
-              Answers to an agent's questions, messages that <code>@mention</code> members, <b>Continue</b> and
+              Answers to a member's questions, messages that <code>@mention</code> members, <b>Let the team continue</b> and
               automations also use the current team.
             </li>
             <li>
-              <b>Members who stay on remember.</b> A member who stays (same name, same coding agent) keeps what it learned;
+              <b>Members who stay on remember.</b> A member who stays (same name, same program) keeps what it learned;
               a new member reads the conversation from the start.
             </li>
             <li>
-              <b>The folder and the permission stay yours.</b> The lead agent cannot change the working directory or the
+              <b>The folder and the permission stay yours.</b> The lead member cannot change the folder or the
               permission.
             </li>
             <li>
-              <b>Only agents that are ready.</b> A member on an agent that is not signed in (or, for an open-source agent,
-              has no model backend) is moved to the lead agent's own agent.
+              <b>Only members that are ready.</b> A member on a program that is not signed in (or, for an open-source member,
+              has no model backend) is moved to the lead member's own program.
             </li>
           </ul>
           <p>
-            You choose which agent is the lead agent, and its model, in <b>Settings</b>: a small, fast model is usually
+            You choose which member is the lead member, and its model, in <b>Settings → Members → Lead member</b>: a small, fast model is usually
             enough. The team answers right away (<b>Start answering right away</b>, a first new chat's choice), and the card still
             shows what it chose and why; choose <b>Wait for my confirmation</b> in New chat to confirm it first. <a href="../first-chat/#team-design">Confirming a team</a>
           </p>
@@ -314,7 +326,7 @@
         <section id="templates" aria-labelledby="templates-title">
           <h2 id="templates-title">Templates</h2>
           <p>
-            Templates are where you design teams, and the lead agent picks from them. Five come built in:
+            Templates are where you design teams, and the lead member picks from them. Five come built in:
           </p>
           <table class="doc-table">
             <thead>
@@ -348,7 +360,7 @@
           </table>
           <p>
             On the <b>New chat</b> page, open <b>Manage team templates</b>. Click one to open it, or <b>New template</b> to start from a
-            blank team. A template has a name, a <b>Description</b> (the lead agent reads it when it picks a template,
+            blank team. A template has a name, a <b>Description</b> (the lead member reads it when it picks a template,
             so say what the team is good for), its members, and how they take turns.
           </p>
           <ul>
@@ -358,18 +370,18 @@
               copy.
             </li>
             <li>
-              <b>Save as template</b> on a team design card keeps a team the lead agent designed or adapted.
+              <b>Save as template</b> on a team design card keeps a team the lead member designed or adapted.
             </li>
           </ul>
           <p>
-            Or have the lead agent write it: under <b>Have the lead agent write it</b>, at the top of the dialog, say what
+            Or have the lead member write it: under <b>Have the lead member write it</b>, at the top of the dialog, say what
             the team is for, or how to change it, such as "a team of three to review pull requests: one finds bugs, one
             checks security, one sums up", and click <b>Write it</b>. It writes the members, their roles, the name and the
             description in the dialog, and lists what changed; <b>Undo</b> puts the template back. Nothing is kept until you
             press <b>Save template</b>.
           </p>
           <p>
-            A template has no working directory or permission: those belong to each conversation. A member on an agent
+            A template has no folder or permission: those belong to each conversation. A member on a program
             that cannot run on this computer is moved to one that can when you open the template, and the dialog says so.
           </p>
         </section>
@@ -378,15 +390,15 @@
           <h2 id="members-title">Team members</h2>
           <p>Each member is a card in the team, with these fields:</p>
           <dl class="doc-terms">
-            <dt>Agent name</dt>
+            <dt>Member name</dt>
             <dd>
               The name you <code>@mention</code>, unique in the team: letters, digits, <code>_</code> and <code>-</code>
               (Chinese characters work too).
             </dd>
-            <dt>Coding agent</dt>
-            <dd>Which agent runs this member. Several members can use the same one, with different roles.</dd>
+            <dt>Program</dt>
+            <dd>Which program runs this member. Several members can use the same one, with different roles.</dd>
             <dt>Account</dt>
-            <dd>Which of the agent's accounts it runs on, shown once the agent has more than one account.</dd>
+            <dd>Which of the program's accounts it runs on, shown once the program has more than one account.</dd>
             <dt>Position / role</dt>
             <dd>
               The most important field: what this member owns, what it should not do, and whom it hands off to. See
@@ -394,13 +406,13 @@
             </dd>
             <dt>Model and Reasoning effort</dt>
             <dd>
-              Pick one of the agent's models, or <b>Custom…</b> to type one. <i>Default</i> uses the default from
-              Settings, or the agent's own.
+              Pick one of the program's models, or <b>Custom…</b> to type one. <i>Default</i> uses the default from
+              <b>Settings → Members</b>, or the program's own.
             </dd>
             <dt>Limit</dt>
             <dd>
               For Claude Code (a cost per turn, in US dollars), Copilot (AI credits for its whole session), Goose (model
-              calls per turn) and OpenCode (steps per turn): the most this member may use, which its agent keeps to by
+              calls per turn) and OpenCode (steps per turn): the most this member may use, which its program keeps to by
               itself. Empty is no limit.
             </dd>
             <dt>Tools</dt>
@@ -414,17 +426,17 @@
               alt="A Claude Code member's Cost limit per turn being changed to 2 US dollars, with what the limit means."
               loading="lazy"
             />
-            <figcaption>The limit field names the unit its agent counts in.</figcaption>
+            <figcaption>The limit field names the unit its program counts in.</figcaption>
           </figure>
           <p>
             The arrows move a member up or down: the order is the speaking order, and in relay mode the first member
-            leads. Add members with the buttons named after each coding agent; a team has up to eight members.
+            leads. Add members with the buttons named after each program; a team has up to eight members.
           </p>
         </section>
 
         <section id="modes" aria-labelledby="modes-title">
           <h2 id="modes-title">The three modes</h2>
-          <p>The mode is how the members take turns. Each template has one, and the lead agent picks one for each team.</p>
+          <p>The mode is how the members take turns. Each template has one, and the lead member picks one for each team.</p>
           <table class="doc-table">
             <thead>
               <tr>
@@ -458,130 +470,36 @@
             </tbody>
           </table>
           <p>
-            In edit mode, roundtable and relay members change your working directory in turn, while in parallel mode
+            With Allow file changes, roundtable and relay members change your folder in turn, while in parallel mode
             each member works in a copy of its own, and you choose whose result to apply.
             <a href="../permissions/#changes">Reviewing and applying changes</a>
           </p>
-        </section>
-
-        <section id="checks" aria-labelledby="checks-title">
-          <h2 id="checks-title">Team checks</h2>
-          <p>
-            Team checks give the whole team one set of rules in <b>Edit</b> and <b>Full access</b> chats. Harness Relay
-            checks the files on disk and the commits, and runs the commands itself. In <b>Team settings</b>, open <b>Advanced settings</b> to edit the rules. In <b>New chat</b> or <b>New automation</b>, open <b>Workspace and chat settings</b> first. In a template, open <b>Team checks</b>.
-          </p>
-          <h3 id="configure-checks">Configure checks and hooks</h3>
-          <dl class="doc-terms">
-            <dt>Protected paths</dt>
-            <dd>
-              Files the team may not create, change or delete, one per line, written as in <code>.gitignore</code>:
-              <code>.env</code>, <code>*.pem</code>, <code>secrets/</code>. Files git ignores are checked too. Most agents
-              also refuse to write them in the first place: see <a href="../permissions/#sandboxes">What the sandboxes do</a>.
-            </dd>
-            <dt>Commit format</dt>
-            <dd>
-              A regular expression every commit's subject must match; <b>Use Conventional Commits</b> fills one in. Checked
-              in roundtable and relay mode.
-            </dd>
-            <dt>Commands</dt>
-            <dd>
-              Commands that must succeed, such as <code>npm test</code> or <code>npm run lint</code> (<b>Add a command</b>),
-              each with its folder and a time limit; <b>Try it</b> runs one now, to see that it works. Below full access they
-              run in Harness Relay's own sandbox, with no network. They do not run on native Windows yet.
-            </dd>
-            <dt>The app the team builds must open in the preview</dt>
-            <dd>
-              Every app a turn adds or changes must run in the <a href="../conversations/#app-preview">app preview</a>: from a
-              <code>Dockerfile</code> or compose file, as an npm project with its lockfile and a script, or as an index page.
-              Harness Relay reads the files and builds nothing. The agents are told to give a server or a terminal program a
-              <code>Dockerfile</code> and to link it in their reply.
-            </dd>
-            <dt>Send what did not pass back to the team to fix</dt>
-            <dd>
-              A result that fails goes back by itself to the member whose turn broke it, in a message marked
-              <b>Relay's fix 1/3</b>, at most three times in a row. Then the card waits for you. It is not sent while the team
-              waits for your answer or a message you wrote waits, after <b>■ Stop</b>, or in an automation nobody watched.
-            </dd>
-            <dt>Hooks</dt>
-            <dd>
-              Commands that run around each member's own tool calls as they happen (<b>Add a hook</b>): <b>Before</b> a
-              command, a file change or every call, where a hook that does not succeed refuses the call and its output is the
-              reason the agent gets; or <b>After</b> one, where its output goes back to the agent to fix. A hook reads the call
-              from variables such as <code>RELAY_HOOK_COMMAND</code> and <code>RELAY_HOOK_FILES</code>, and the script it names in
-              your folder is protected like a protected path. Hooks run on macOS and Linux for supported tool calls in
-              Claude Code, Codex, Copilot, Muse Code and Pi. The reply records when a member runs without team hooks.
-            </dd>
-          </dl>
-          <p>
-            Or have the lead agent write them: under <b>Have the lead agent write the rules</b>, at the top of the editor, say
-            what the team must not break, such as "run the tests and the linter after every change, and never touch .env",
-            and click <b>Write the rules</b>. For a chat it first reads the project, read-only (its <code>package.json</code>
-            scripts, CI workflows, test and lint settings, contributing guide), so that the commands it proposes are there;
-            for a template or the default list, it writes rules for the kind of project you describe. Nothing runs and
-            nothing is saved: review the rules, try a command with <b>Try it</b>, then save them.
-          </p>
-          <h3 id="review-check-results">Review check results</h3>
-          <p>
-            The agents are told the rules from the start. In a chat that can change files, a <b>Team checks</b> card after
-            the replies says how each rule went: <b>Passed</b>, <b>Failed</b> (with the files, commits or app, and whose
-            turn it was), <b>Could not run</b> (never a pass; the card says why) or <b>Not applicable</b>. A run that changed nothing
-            the rules cover gets no card. While the latest result fails:
-          </p>
-          <ul>
-            <li>Each member's next turn is shown what failed, and asked to fix it.</li>
-            <li>What you sent while the team replied waits in the tray; <b>Send anyway</b> sends it.</li>
-            <li>
-              <b>Check again</b> checks once more: a file put back passes. <b>Ask a member to fix it</b> gives one member a
-              turn to fix it. <b>Skip</b> stops asking the agents; the failure stays on record and never becomes a pass.
-            </li>
-          </ul>
-          <p>
-            In parallel mode, Harness Relay checks a member's result before applying it. It compares the files against the
-            protected paths and runs the commands on a copy of your folder with the result applied. If the check fails, you
-            can fix the result and retry, or choose <b>Apply anyway</b>. If the result changes settings the commands read,
-            review them and choose <b>Confirm, run the commands and apply if they pass</b>.
-            <a href="../permissions/#changes">Reviewing and applying changes</a>
-          </p>
-          <p>
-            In <b>Settings → Apps and tools → Tool library</b>, <b>Hooks</b> and <b>Default team checks</b> hold the rules every new chat and automation starts with.
-            When an automation runs with nobody watching, a failure is that run's result, and nothing waits for you.
-          </p>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>
-                Team checks report and undo nothing: what an agent changed stays changed until a member or you put it
-                back. To keep a command from doing harm as it runs, use a permission below full access. And a command
-                checks the code as it is: a test an agent turned off still passes.
-              </p>
-            </div>
-          </div>
         </section>
 
         <section id="change-the-team" aria-labelledby="change-the-team-title">
           <h2 id="change-the-team-title">Change the team mid-chat</h2>
           <p>
             Click <b>⋯ → Team settings</b> in the chat's header to change roles, models, effort, the mode, the permission or
-            the working directory. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review
+            the folder. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review
             and steering boxes).
           </p>
           <p>
             <b>Send messages into running turns while the team works</b>, off by default, sends a message you write while
-            the team works straight into the running turn of the member speaking, where its agent can take one (Claude Code,
+            the team works straight into the running turn of the member speaking, where its program can take one (Claude Code,
             Codex, Grok, Antigravity, Goose and Pi); otherwise it waits for the next turn as usual.
             <a href="../first-chat/#while-they-work">While the team works</a>
           </p>
           <p>
-            Or let the lead agent do it: say what you want under <b>Ask the lead agent</b> at the top of
+            Or let the lead member do it: say what you want under <b>Ask the lead member</b> at the top of
             <b>Team settings</b>, such as "add a tester on Codex", "switch to relay" or "have the Reviewer focus on
-            security", and click <b>Ask the lead agent</b>. It changes the team shown below and notes what it changed and
+            security", and click <b>Ask the lead member</b>. It changes the team shown below and notes what it changed and
             why; <b>Undo</b> puts it back, and <b>Save</b> uses it. It cannot change the permission: it says so instead.
           </p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
               <p>
-                A member you move to another coding agent starts a new session of that agent, which first reads the
+                A member you move to another program starts a new session of that program, which first reads the
                 conversation so far.
               </p>
             </div>
@@ -598,20 +516,124 @@
             </li>
             <li>Give the final say to one member ("you speak last and give the user the final answer").</li>
             <li>
-              To compare several solutions, use parallel mode with edit permission: each member gets its own copy, and you
+              To compare several solutions, use parallel mode with Allow file changes: each member gets its own copy, and you
               apply the one you like. For plan, build, review, use relay, so each one builds on the last one's changes.
             </li>
             <li>
-              Save the teams that work well as templates, and give each template a description: the lead agent reads it
+              Save the teams that work well as templates, and give each template a description: the lead member reads it
               when it picks one.
             </li>
           </ul>
         </section>
 
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If you're not sure who your message goes to, look at the line above the ask box.</p>
+        </section>
+
+        <p class="doc-next"><a href="../permissions/">Next → When something needs your decision</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="checks" aria-labelledby="checks-title">
+            <h2 id="checks-title">Team checks</h2>
+            <p>
+              Team checks give the whole team one set of rules in <b>Allow file changes</b> and <b>Full access</b> chats. Harness Relay
+              checks the files on disk and the commits, and runs the commands itself. In <b>Team settings</b>, open <b>Advanced settings</b> to edit the rules. In <b>New chat</b> or <b>New automation</b>, open <b>More settings</b> first. In a template, open <b>Team checks</b>.
+            </p>
+            <h3 id="configure-checks">Configure checks and hooks</h3>
+            <dl class="doc-terms">
+              <dt>Protected paths</dt>
+              <dd>
+                Files the team may not create, change or delete, one per line, written as in <code>.gitignore</code>:
+                <code>.env</code>, <code>*.pem</code>, <code>secrets/</code>. Files git ignores are checked too. Most members
+                also refuse to write them in the first place: see <a href="../permissions/#sandboxes">What the sandboxes do</a>.
+              </dd>
+              <dt>Commit format</dt>
+              <dd>
+                A regular expression every commit's subject must match; <b>Use Conventional Commits</b> fills one in. Checked
+                in roundtable and relay mode.
+              </dd>
+              <dt>Commands</dt>
+              <dd>
+                Commands that must succeed, such as <code>npm test</code> or <code>npm run lint</code> (<b>Add a command</b>),
+                each with its folder and a time limit; <b>Try it</b> runs one now, to see that it works. Below full access they
+                run in Harness Relay's own sandbox, with no network. They do not run on native Windows yet.
+              </dd>
+              <dt>The app the team builds must open in the preview</dt>
+              <dd>
+                Every app a turn adds or changes must run in the <a href="../conversations/#app-preview">app preview</a>: from a
+                <code>Dockerfile</code> or compose file, as an npm project with its lockfile and a script, or as an index page.
+                Harness Relay reads the files and builds nothing. The members are told to give a server or a terminal program a
+                <code>Dockerfile</code> and to link it in their reply.
+              </dd>
+              <dt>Send what did not pass back to the team to fix</dt>
+              <dd>
+                A result that fails goes back by itself to the member whose turn broke it, in a message marked
+                <b>Relay's fix 1/3</b>, at most three times in a row. Then the card waits for you. It is not sent while the team
+                waits for your answer or a message you wrote waits, after <b>■ Stop</b>, or in an automation nobody watched.
+              </dd>
+              <dt>Hooks</dt>
+              <dd>
+                Commands that run around each member's own tool calls as they happen (<b>Add a hook</b>): <b>Before</b> a
+                command, a file change or every call, where a hook that does not succeed refuses the call and its output is the
+                reason the member gets; or <b>After</b> one, where its output goes back to the member to fix. A hook reads the call
+                from variables such as <code>RELAY_HOOK_COMMAND</code> and <code>RELAY_HOOK_FILES</code>, and the script it names in
+                your folder is protected like a protected path. Hooks run on macOS and Linux for supported tool calls in
+                Claude Code, Codex, Copilot, Muse Code and Pi. The reply records when a member runs without team hooks.
+              </dd>
+            </dl>
+            <p>
+              Or have the lead member write them: under <b>Have the lead member write the rules</b>, at the top of the editor, say
+              what the team must not break, such as "run the tests and the linter after every change, and never touch .env",
+              and click <b>Write the rules</b>. For a chat it first reads the project, read-only (its <code>package.json</code>
+              scripts, CI workflows, test and lint settings, contributing guide), so that the commands it proposes are there;
+              for a template or the default list, it writes rules for the kind of project you describe. Nothing runs and
+              nothing is saved: review the rules, try a command with <b>Try it</b>, then save them.
+            </p>
+            <h3 id="review-check-results">Review check results</h3>
+            <p>
+              The members are told the rules from the start. In a chat that can change files, a <b>Team checks</b> card after
+              the replies says how each rule went: <b>Passed</b>, <b>Failed</b> (with the files, commits or app, and whose
+              turn it was), <b>Could not run</b> (never a pass; the card says why) or <b>Not applicable</b>. A run that changed nothing
+              the rules cover gets no card. While the latest result fails:
+            </p>
+            <ul>
+              <li>Each member's next turn is shown what failed, and asked to fix it.</li>
+              <li>What you sent while the team replied waits in the tray; <b>Send anyway</b> sends it.</li>
+              <li>
+                <b>Check again</b> checks once more: a file put back passes. <b>Ask a member to fix it</b> gives one member a
+                turn to fix it. <b>Skip</b> stops asking the members; the failure stays on record and never becomes a pass.
+              </li>
+            </ul>
+            <p>
+              In parallel mode, Harness Relay checks a member's result before applying it. It compares the files against the
+              protected paths and runs the commands on a copy of your folder with the result applied. If the check fails, you
+              can fix the result and retry, or choose <b>Apply anyway</b>. If the result changes settings the commands read,
+              review them and choose <b>Confirm, run the commands and apply if they pass</b>.
+              <a href="../permissions/#changes">Reviewing and applying changes</a>
+            </p>
+            <p>
+              In <b>Settings → Advanced → Tool library</b>, <b>Hooks</b> and <b>Default team checks</b> hold the rules every new chat and automation starts with.
+              When an automation runs with nobody watching, a failure is that run's result, and nothing waits for you.
+            </p>
+            <div class="doc-note is-warn">
+              <svg aria-hidden="true"><use href="#i-shield" /></svg>
+              <div>
+                <p>
+                  Team checks report and undo nothing: what a member changed stays changed until a member or you put it
+                  back. To keep a command from doing harm as it runs, use a permission below full access. And a command
+                  checks the code as it is: a test a member turned off still passes.
+                </p>
+              </div>
+            </div>
+          </section>
+        </details>
+
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
-            <p>What the lead agent reads, every field of a member, each mode's rules and every case of team checks are in the user guide on GitHub:</p>
+            <p>What the lead member reads, every field of a member, each mode's rules and every case of team checks are in the user guide on GitHub:</p>
             <ul>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#auto-team">Auto team</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#templates">Templates</a></li>

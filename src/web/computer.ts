@@ -1,7 +1,13 @@
 // The chat's computer (a Cua desktop) in the page, without React: what a key becomes, what a pointer's
 // press and release are (a click, a double click, a drag), what the wheel scrolls, and what its stream
 // says. The panel is `components/ComputerPanel.tsx`.
-import { COMPUTER_LIMITS, type ComputerInput, type ComputerScreenEvent, type ComputerView } from '../shared/types';
+import {
+  COMPUTER_LIMITS,
+  type ComputerInput,
+  type ComputerScreenEvent,
+  type ComputerSettingsView,
+  type ComputerView,
+} from '../shared/types';
 
 /**
  * What the panel says under "Starting…": the desktop image Settings is downloading, which the start waits for
@@ -166,3 +172,15 @@ export function viewerReachable(where: { desktop: boolean; hostname: string }): 
 
 /** The event that opens the chat's computer panel (from a hand-over's card): its conversation's id. */
 export const OPEN_COMPUTER = 'relay:open-computer';
+
+/**
+ * Settings' Update of Harness Relay's own cua (`ComputerSettings.tsx`): offered when an older Harness Relay
+ * installed it (older than the version installed now, or too old to start), with how many of the computers
+ * listed are on (or starting), which the update turns off first: the user is asked then.
+ */
+export function cuaUpdate(view: ComputerSettingsView | undefined): { offered: boolean; on: number } {
+  return {
+    offered: Boolean(view?.cua?.outdated || view?.tooOld?.own),
+    on: view?.computers.filter((x) => x.status === 'ready' || x.status === 'starting').length ?? 0,
+  };
+}

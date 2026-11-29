@@ -16,7 +16,7 @@ import type { RelayServer } from '../support/relay';
 withClis('codex', 'grok');
 
 /*
- * Settings → Agent sessions. The fakes keep their sessions in their homes (`e2e-sessions/`; an open
+ * Settings → Advanced → Members' work history. The fakes keep their sessions in their homes (`e2e-sessions/`; an open
  * agent's in its state folder there, `private/<key>/…`), so where a session lands tells which home
  * the CLI ran in (`sessionFile()` finds it). AgentsView is a server the user runs, which Harness
  * Relay only sends requests to: a small HTTP server in the test stands in for it.
@@ -107,7 +107,7 @@ const VIEWED: Member[] = [
 async function sessionsCard(page: Page, relay: RelayServer): Promise<{ home: Locator; view: Locator }> {
   await page.goto(`${relay.base}/#/settings/sessions`);
   const card = page.locator('#settings-sessions');
-  await expect(card.getByRole('heading', { name: 'Agent sessions' })).toBeVisible();
+  await expect(card.getByRole('heading', { name: "Members' work history" })).toBeVisible();
   return {
     home: card.locator('.settings-part', { has: page.getByRole('heading', { name: "The CLIs' own folder" }) }),
     view: card.locator('.settings-part', { has: page.getByRole('heading', { name: 'AgentsView', exact: true }) }),
@@ -245,7 +245,7 @@ test.describe("the CLIs' own folder", () => {
     await home.getByPlaceholder('~/.relay-agents').fill(dir);
     await home.getByRole('button', { name: 'Save' }).click();
     await expect(home.locator('.error-line')).toContainText(
-      'A conversation is running, or the lead agent is sorting one into a group or changing a team.',
+      'A conversation is running, or the lead member is sorting one into a group or changing a team.',
     );
     expect(existsSync(dir)).toBe(false);
 

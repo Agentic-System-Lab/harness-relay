@@ -256,7 +256,7 @@ describe('the lead agent tidying the notes', () => {
       ],
       summary: 'Done',
     });
-    expect(() => withLang('en', () => parseTidyReply('no JSON here'))).toThrow("The lead agent's reply held no changes as JSON.");
+    expect(() => withLang('en', () => parseTidyReply('no JSON here'))).toThrow("The lead member's reply held no changes as JSON.");
   });
 
   it('applies its changes only to the notes it may change, each once', () => {

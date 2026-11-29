@@ -1,0 +1,596 @@
+/*
+ * The dialogs (design §10.1, components/DialogShell.tsx): a title that says what this does, a paragraph
+ * of what follows from it, the fields it needs, then a row of buttons, the secondary on the left and
+ * the primary on the right. 480 wide on a desktop (560 with more fields); on a phone a panel that slides
+ * up from the bottom, at most 90% of the screen, its title bar and Close staying while the rest scrolls.
+ * Also the states the file browser and the app preview show (design §10.3).
+ */
+
+.modal-scrim > .modal.relay-dialog {
+  width: min(480px, 100%);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.modal-scrim > .modal.relay-dialog.wide {
+  width: min(560px, 100%);
+}
+
+.relay-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px 4px;
+}
+
+.relay-dialog-head h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.relay-dialog-close {
+  flex-shrink: 0;
+}
+
+.relay-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.relay-dialog-body p {
+  margin: 0;
+}
+
+/* The paragraph of what this does: body text, not a hint. */
+.relay-dialog-intro {
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.relay-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.relay-dialog-foot > .relay-dialog-primary {
+  margin-left: auto;
+}
+
+/* Choices of up to four (design §8.5): a card each, its title and what follows from it. */
+.choice-cards {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.choice-cards > legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.choice-card:hover {
+  border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+}
+
+.choice-card:has(input:checked) {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.choice-card:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.choice-card input {
+  margin: 3px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--text);
+}
+
+.choice-card:has(input:focus-visible) {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.choice-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.choice-card-text strong {
+  font-weight: 600;
+}
+
+.choice-card-text small {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* The result shown in the dialog itself (a link made, a mail opened). */
+.dialog-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.dialog-result-title {
+  font-weight: 600;
+  color: var(--ok);
+}
+
+/* Something went wrong: what happened, what to do (Retry), and the technical reason folded. */
+.dialog-failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  border-radius: 12px;
+}
+
+.dialog-failure > p:first-child {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.dialog-details {
+  width: 100%;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.dialog-details summary {
+  cursor: pointer;
+}
+
+.dialog-details > p,
+.dialog-details > pre {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* A technical reason or a log: as it was written, scrolling when long. */
+.dialog-details > pre {
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* The share dialog ---------------------------------------------------------------------------- */
+
+.share-dialog .share-text-only {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.share-dialog .share-files {
+  padding: 0;
+  border: none;
+}
+
+/* The update dialog --------------------------------------------------------------------------- */
+
+.update-offer .update-wait {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.update-offer .relay-dialog-foot .update-changes {
+  font-size: 13px;
+}
+
+/* The branch dialog: up to which reply the new conversation takes. */
+.branch-dialog .branch-point {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.branch-dialog .branch-point p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* A dialog on a phone: a panel from the bottom. */
+@media (max-width: 560px) {
+  .modal-scrim.relay-dialog-scrim {
+    place-items: end stretch;
+    padding: 0;
+  }
+
+  .modal-scrim > .modal.relay-dialog,
+  .modal-scrim > .modal.relay-dialog.wide {
+    width: 100%;
+    max-height: 90%;
+    border-radius: 14px 14px 0 0;
+  }
+
+  .relay-dialog-head {
+    padding: 14px 16px 4px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+  }
+
+  .relay-dialog-head h2 {
+    font-size: 18px;
+    line-height: 26px;
+  }
+
+  .relay-dialog-body {
+    padding: 12px 16px 16px;
+  }
+
+  .relay-dialog-foot {
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 560px) and (prefers-reduced-motion: no-preference) {
+  .modal.relay-dialog {
+    animation: relay-dialog-up 0.2s ease-out;
+  }
+
+  @keyframes relay-dialog-up {
+    from {
+      transform: translateY(24px);
+      opacity: 0;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+}
+
+/* A finger's size for every button of a dialog. */
+@media (pointer: coarse) {
+  .relay-dialog-head button,
+  .relay-dialog-foot button,
+  .relay-dialog-foot a,
+  .dialog-result button,
+  .dialog-failure button,
+  .choice-card {
+    min-height: 44px;
+  }
+}
+
+/* The question before closing on what was typed: over the dialog it belongs to. */
+.modal-scrim.discard-scrim {
+  z-index: 70;
+}
+
+/* A link that looks like a button in a dialog's row of buttons (Manage in Settings). */
+.relay-dialog-foot a.ghost {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.branch-dialog .choice-card svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--muted);
+}
+
+.branch-dialog .branch-origin {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The sign-in page (design §10.4): the mark, "Continue on this device", where the link comes from in
+   numbered steps, then the field for it. What went wrong shows above the field. */
+.signin .signin-card {
+  width: min(480px, 100%);
+  gap: 16px;
+}
+
+.signin .signin-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.signin .signin-head h1 {
+  font-size: 32px;
+  line-height: 44px;
+  font-weight: 700;
+}
+
+.signin-steps {
+  list-style: none;
+  counter-reset: signin-step;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.signin-steps li {
+  counter-increment: signin-step;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 24px;
+}
+
+.signin-steps li::before {
+  content: counter(signin-step);
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--info);
+  /* The page's own background: white on the light theme's blue, dark on the dark theme's lighter one. */
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+}
+
+.signin-problem {
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  border-radius: 12px;
+  color: var(--danger);
+}
+
+/* Out of reach: nothing the user did wrong, so no danger colour. */
+.signin-problem.offline {
+  border-color: color-mix(in srgb, var(--info) 40%, var(--border));
+  color: var(--text);
+}
+
+.signin .signin-form input {
+  letter-spacing: 0.02em;
+}
+
+@media (max-width: 560px) {
+  .signin .signin-head h1 {
+    font-size: 26px;
+    line-height: 36px;
+  }
+}
+
+@media (pointer: coarse) {
+  .signin-form input,
+  .signin-form button {
+    min-height: 44px;
+  }
+}
+
+/* Files (design §10.3) ------------------------------------------------------------------------ */
+
+/* The crumbs (folder names only) and ⋯, which holds the whole path to copy. */
+.file-crumbs-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.file-crumbs-row .file-crumbs {
+  flex: 1;
+  min-width: 0;
+}
+
+.more-menu {
+  position: relative;
+  flex: none;
+}
+
+.more-menu-button {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.more-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+.more-menu-list[hidden] {
+  display: none;
+}
+
+/* A row's name, then who of the team changed it last (a dot in that member's colour), or that none did. */
+.file-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-sub-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+/* Can't be changed here: said in place of Edit. */
+.file-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+/* A file that can't be shown: why, and Download. */
+.preview-unshown {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+@media (pointer: coarse) {
+  .more-menu-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* The app preview (design §10.3) ------------------------------------------------------------- */
+
+/* Refresh, Open in new window, Publish: a row under the title once the page shows. */
+.app-preview .drawer-head:has(.app-preview-toolbar) {
+  flex-wrap: wrap;
+}
+
+.app-preview .drawer-head:has(.app-preview-toolbar) h2 {
+  flex: 1;
+}
+
+.app-preview-toolbar {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-preview-toolbar .app-preview-tab {
+  margin-inline-end: 0;
+}
+
+/* Prepare → Build → Start: only the step under way in the info colour; the one that failed in danger. */
+.preview-steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 12px 18px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.preview-steps li + li::before {
+  content: '→';
+  margin-inline-end: 8px;
+  color: var(--muted);
+}
+
+.preview-steps li.current {
+  color: var(--info);
+  font-weight: 600;
+}
+
+.preview-steps li.failed {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.app-preview-still,
+.app-preview-opened {
+  margin: 0;
+  padding: 0 18px 10px;
+}
+
+.app-preview-opened {
+  color: var(--ok);
+}
+
+/* It needs Docker: said in place, with the way to set it up beside it (design §8.8, partly available). */
+.app-preview-docker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 6px 18px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.app-preview-failure {
+  margin: 6px 18px 12px;
+}
+
+@media (pointer: coarse) {
+  .app-preview-toolbar button,
+  .app-preview-docker button {
+    min-height: 44px;
+  }
+}

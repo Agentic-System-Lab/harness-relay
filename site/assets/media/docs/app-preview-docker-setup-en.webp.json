@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Screenshot of the Harness Relay Docker setup dialog in Chromium 158.0.8127.18 (en). Opened a buildable npm project via Files with the host prerequisite probe configured for a test computer without Docker. No installation was started.",
-  "createdAt": "2026-11-21T07:26:12.185Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Set up Docker dialog in the dark theme, opened from Files' Preview this folder on a sample npm project with a lockfile: Docker reported missing on the computer running Relay (simulated in the browser as the end-to-end tests do), with Cancel, Check again and Install Docker. Isolated local server; nothing installed. Language en, viewport 1280 × 800, device scale factor 2, cropped to the dialog. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:20:09.902Z"
 }

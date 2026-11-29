@@ -344,7 +344,7 @@ export function gooseEndpointFile(
 export const GOOSE_TOOL_RESPONSE_MAX = 200_000;
 
 /**
- * The variables a run's model's limits set (Settings → Model connections), none without them:
+ * The variables a run's model's limits set (Settings → Members → Model connections), none without them:
  * - `GOOSE_MAX_TOKENS`: its output limit, when known (otherwise Goose sends none, and the server gives
  *   an answer what the window has left);
  * - `GOOSE_MAX_TOOL_RESPONSE_SIZE`: one tool response at most `toolOutputChars()` (an eighth of the

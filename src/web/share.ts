@@ -39,6 +39,8 @@ export const SHARE_DROP = [
   '.memory-card',
   '.event-block',
   '.changes-card',
+  // A result card keeps its file and preview: Open and Download are the app's own.
+  '.result-card-actions',
   '.ask-card',
   // A steps card keeps its steps and how the user left them: not what it asks of the user in the chat.
   '.steps-wait',
@@ -67,6 +69,52 @@ export const SHARE_DROP = [
   '.branch-divider',
   '.head-branch',
 ];
+
+/**
+ * The cards that waited for the user's decision when the page was shared (an outbox item to confirm, a
+ * permission request), which a shared page keeps, neutral and with nothing to press (shareDecision):
+ * not the secrets, fixed command, interactive command and hand-over cards, which it leaves out whole.
+ */
+export const SHARE_DECISIONS = ['.outbox-card.decision-card', '.approval-card:not(.reviewing):not(.handover-card)'];
+
+/**
+ * A card that waited for a decision, as a shared page shows it (design/design-language.md, 10.5): grey,
+ * titled "Was waiting for a decision" (never "Needs your decision", which would ask its reader), its
+ * buttons there but disabled, beside "This is a shared copy". It names only what kind of card it was
+ * (`label`, the card's own name: "@Claude wants to run a command", "Content @Claude wants to send"):
+ * what it held (a mail's addresses and words, a command, a file's path) stays in the app.
+ */
+export function shareDecision(o: { label: string; icon: string; waited: string; buttons: string[]; copy: string }): string {
+  const buttons = o.buttons
+    .map((text, i) => `<button type="button" class="${i === 0 ? 'primary' : 'ghost'} small-button" disabled>${escapeHtml(text)}</button>`)
+    .join('');
+  return (
+    `<section class="share-decision" aria-label="${escapeHtml(o.waited)}">` +
+    '<header class="approval-head">' +
+    `<span class="approval-icon" aria-hidden="true">${escapeHtml(o.icon)}</span>` +
+    `<strong>${escapeHtml(o.label)}</strong>` +
+    `<span class="approval-waiting">${escapeHtml(o.waited)}</span>` +
+    '</header>' +
+    `<div class="approval-actions">${buttons}<span class="share-copy-note">${escapeHtml(o.copy)}</span></div>` +
+    '</section>'
+  );
+}
+
+/**
+ * The bar at the top of a shared page (10.5): the conversation's title, the day it was shared, that it is
+ * a copy, and a link to Harness Relay's website in the page's language (`lang`) to start a team of one's own.
+ */
+export function shareInfoBar(o: { title: string; shared: string; copy: string; own: string; lang: string }): string {
+  const site = /^zh(?:-|$)/i.test(o.lang) ? `${HARNESS_RELAY_URL}zh-TW/` : HARNESS_RELAY_URL;
+  return (
+    '<div class="share-info">' +
+    `<strong class="share-info-title">${escapeHtml(o.title)}</strong>` +
+    `<span class="share-info-date">${escapeHtml(o.shared)}</span>` +
+    `<span class="share-info-copy">${escapeHtml(o.copy)}</span>` +
+    `<a class="share-info-own" href="${site}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.own)}</a>` +
+    '</div>'
+  );
+}
 
 /** MessageItem's roots. Plans, reviews and checks are system messages rendered as plan cards. */
 const MESSAGE_CLASSES = ['msg-user', 'msg-agent', 'msg-system', 'plan-card'];
@@ -125,6 +173,20 @@ export const SHARE_KEEP_BUTTONS = ['chat-title', 'mermaid-zoom', 'review-reply-l
  * text (a <p>), and its "Show more" button, which a shared page turns into shareFold().
  */
 export const SHARE_FOLD = { box: 'role-text', folded: 'folded', button: 'show-more' };
+
+/**
+ * A team design the app shows folded into one line (MessageItem's PlanCard, which keeps the whole design
+ * hidden under it): on a shared page a native <details>, its line the summary, which opens the design
+ * with no script, its "View team" reading "Hide" while open (sharePage's strip).
+ */
+export const SHARE_PLAN_FOLD = {
+  folded: 'plan-folded',
+  full: 'plan-folded-full',
+  copy: 'plan-card-copy',
+  details: 'plan-share-fold',
+  view: 'plan-share-view',
+  hide: 'plan-share-hide',
+} as const;
 
 /**
  * How wide a window a shared page's roles are measured in (sharePage.tsx): wide enough for its widest
@@ -211,6 +273,11 @@ export const SHARE_CSS = `
 .share-fold > summary::-webkit-details-marker { display: none; }
 .share-fold[open] .share-fold-more,
 .share-fold:not([open]) .share-fold-less { display: none; }
+.${SHARE_PLAN_FOLD.details} > summary { list-style: none; cursor: pointer; }
+.${SHARE_PLAN_FOLD.details} > summary::-webkit-details-marker { display: none; }
+.${SHARE_PLAN_FOLD.details}[open] > summary { margin-bottom: 8px; }
+.${SHARE_PLAN_FOLD.details}[open] .${SHARE_PLAN_FOLD.view},
+.${SHARE_PLAN_FOLD.details}:not([open]) .${SHARE_PLAN_FOLD.hide} { display: none; }
 `;
 
 /**

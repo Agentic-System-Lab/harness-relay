@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of a sample mailbox with Codex enabled for mail access in the built Harness Relay settings. Language zh-TW, viewport 1440 × 1200. Isolated local server, fake CLIs and fictitious configuration. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T04:44:34.461Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Apps with the Mail row open: a sample mailbox under Connected mailboxes, the four mail services, and Members using this tool expanded with Codex chosen. Sample mailbox (work@example.test) on an isolated local server. Language zh-TW, viewport 1440 × 1200. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:55.000Z"
 }

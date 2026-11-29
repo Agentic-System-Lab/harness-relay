@@ -11,7 +11,7 @@
 寫程式之前先開一個**功能建議**的 issue：新的 agent CLI 屬於比較大的改動（[CONTRIBUTING → 提出功能建議](../CONTRIBUTING.zh-TW.md#提出功能建議)）。說明它走哪一條路：
 
 - **原生 adapter**，給有自己登入的 CLI（Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code）。它在自己的家目錄與帳號下執行，低於完全存取時在它自己的 OS 沙箱裡執行；沒有可用的沙箱時，每個指令都先詢問（Cursor、Antigravity）。
-- **開源 agent**，給使用「設定 → 模型連線」所提供模型的開源 CLI，用 Harness Relay 自己的家目錄，低於完全存取時在 Harness Relay 自己的沙箱裡執行（[開源 agent](open-agents.zh-TW.md)）。
+- **開源 agent**，給使用「設定 → 成員 → 模型連線」所提供模型的開源 CLI，用 Harness Relay 自己的家目錄，低於完全存取時在 Harness Relay 自己的沙箱裡執行（[開源 agent](open-agents.zh-TW.md)）。
 
 從 `main` 開分支，在 repository 裡你自己的 worktree 工作（[AGENTS.md → Worktrees](../AGENTS.md#worktrees)），在裡面執行 `npm install`，並設定一個短的 `RELAY_DATA_DIR`（relay 沙箱的 socket 需要短路徑）。
 
@@ -69,7 +69,7 @@
 - 只透過 `src/server/process.ts` 啟動 CLI，絕不透過 shell；開源 agent 透過 `startOpenProcess()`。
 - 每次執行的設定寫在它自己的資料夾，只有擁有者能存取，這一輪結束就刪掉，絕不寫進使用者自己的檔案（Cursor 的設定資料夾、Antigravity 的 `--cli_dir_name` 資料夾、Copilot 的整個家目錄、Muse Code 的 `XDG_CONFIG_HOME`），也只從使用者自己的設定拿這次執行需要的部分（Antigravity：模型；Copilot：一份執行要保留的鍵的清單；Muse Code：它設定的一份允許清單，這樣它之後新增的設定就無法決定哪些事不詢問就執行）。這個資料夾要放在這次執行自己的沙箱讓它的指令能看的地方（Muse Code 的放在資料夾的 `muse-runs` 裡，不放在 `data/tmp`，因為它的設定檔拒絕那裡，git 在那裡就會失敗）。
 - 小心循環 import：`agents/index.ts` 會 import 每個 adapter，所以 adapter 不能 import 會反過來 import `agents/index.ts` 的模組（`models.ts`、`native.ts`、`providers.ts`）；循環會在伺服器啟動時出現「Cannot access … before initialization」（`test/parent.test.ts`）。
-- 每則訊息都要有兩種語言（`src/server/i18n.ts`、語系檔），以及 UI 的部分（顏色、「設定」卡片、API key 說明、原生設定附註、問題回報表單、pull request 範本，以及「設定 → Agent 的 session」說明文字中的 CLI 清單：`sessionsHint`、`agentHomeHint`）。
+- 每則訊息都要有兩種語言（`src/server/i18n.ts`、語系檔），以及 UI 的部分（顏色、「設定」卡片、API key 說明、原生設定附註、問題回報表單、pull request 範本，以及「設定 → 進階 → 成員的工作紀錄」說明文字中的 CLI 清單：`sessionsHint`、`agentHomeHint`）。
 
 ## 6. 錄製與測試
 
@@ -88,11 +88,11 @@
 
 ## 8. 寫文件，兩種語言
 
-先把你確認過的事實（含版本與系統）整理成一份清單，文件才會一致；然後更新以下每一份及它的 `.zh-TW.md`：[README](../README.zh-TW.md)、[使用者說明](user-guide.zh-TW.md)（包括「Agent 的 session」中專用 AgentsView 的 `config.toml`：它從哪裡讀這個 CLI 的 session，要用真正的 AgentsView 試過；由 Harness Relay 記下 session 的則不用設）、[架構](architecture.zh-TW.md)（每個逐 CLI 表格的一欄、adapter 段落、權限對應、providers 與帳號、安全性與已知限制）、[各平台的作業系統沙箱](sandboxing.zh-TW.md)、[開發者說明](developer-guide.zh-TW.md)（專案結構、測試清單）、[端對端測試情境](../e2e/README.zh-TW.md)（各區的表格與「各 CLI 一覽」）、開源 agent 的話還有[開源 agent](open-agents.zh-TW.md)（每個 agent 一節，附上確認過的版本）、[遠端存取](remote-access.zh-TW.md)、CONTRIBUTING、AGENTS.md 與 [SECURITY.md](../SECURITY.zh-TW.md)（什麼算是漏洞，以及 CLI 本身的問題要回報給誰），以及官網（`site/`，照 `site/DESIGN-GUIDELINES.md`）。確認不了的要寫出來。
+先把你確認過的事實（含版本與系統）整理成一份清單，文件才會一致；然後更新以下每一份及它的 `.zh-TW.md`：[README](../README.zh-TW.md)、[使用者說明](user-guide.zh-TW.md)（包括「成員的工作紀錄」中專用 AgentsView 的 `config.toml`：它從哪裡讀這個 CLI 的 session，要用真正的 AgentsView 試過；由 Harness Relay 記下 session 的則不用設）、[架構](architecture.zh-TW.md)（每個逐 CLI 表格的一欄、adapter 段落、權限對應、providers 與帳號、安全性與已知限制）、[各平台的作業系統沙箱](sandboxing.zh-TW.md)、[開發者說明](developer-guide.zh-TW.md)（專案結構、測試清單）、[端對端測試情境](../e2e/README.zh-TW.md)（各區的表格與「各 CLI 一覽」）、開源 agent 的話還有[開源 agent](open-agents.zh-TW.md)（每個 agent 一節，附上確認過的版本）、[遠端存取](remote-access.zh-TW.md)、CONTRIBUTING、AGENTS.md 與 [SECURITY.md](../SECURITY.zh-TW.md)（什麼算是漏洞，以及 CLI 本身的問題要回報給誰），以及官網（`site/`，照 `site/DESIGN-GUIDELINES.md`）。確認不了的要寫出來。
 
 ## 9. Commit 與 review
 
-- 一個（或少數幾個）commit，標題說明使用者得到什麼（`Add Cursor as a fourth coding agent, run over ACP with every command asked below full access`），內文依區域分組：adapter、設定與登入、UI 與 prompt、測試、文件；schema 有沒有變。
+- 一個（或少數幾個）commit，標題說明使用者得到什麼（`Add Cursor as a fourth coding agent, run over ACP with every command asked below full access`），內文依區域分組：adapter、設定、UI 與 prompt、測試、文件；schema 有沒有變。
 - Pull request 寫明試過哪些真正的 CLI、版本與系統。預期會有好幾輪 review：Cursor 與開源 agent 的工作就經過好幾輪（`close the gaps the review found`），每一輪都在同一個 commit 裡補上測試與文件。
 - 側邊欄或「設定」有明顯變化時，demo 可能要重新錄（`npm run demo`）。
 

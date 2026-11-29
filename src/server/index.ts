@@ -231,7 +231,7 @@ gateway.register([
     teams,
   ),
 ]);
-// Settings → Labs: code that calls the tools above, in Harness Relay's own sandbox (`runCode.ts`), offered
+// Settings → Advanced → Labs: code that calls the tools above, in Harness Relay's own sandbox (`runCode.ts`), offered
 // only while one of its modes is on (off unless chosen there, or RELAY_RUN_CODE / RELAY_RLM until then).
 // Not on native Windows, where that sandbox does not exist.
 if (process.platform !== 'win32') {

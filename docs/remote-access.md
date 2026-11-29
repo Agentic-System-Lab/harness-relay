@@ -22,13 +22,13 @@ The server stays bound to `127.0.0.1`. `tailscale serve`, on the same computer, 
 - **Tailscale on that computer and on the phone**, signed in to the same tailnet (on iOS and Android, the Tailscale app). On a Mac, if the `tailscale` command is missing, install it from the Tailscale app's settings (CLI integration).
 - **MagicDNS and HTTPS certificates** turned on in the Tailscale admin console (**DNS** page). If HTTPS is off, the first `tailscale serve` prints a link that turns it on.
 
-In the computer’s sidebar, **Connect your phone** (at the top right of Home with the sidebar collapsed) opens the pairing controls at the top of the **Connect your phone** guide. **Phone connected** means a signed-in phone browser has Harness Relay open in front. When the phone locks or loses its connection, **Phone paired** means it can return without pairing again.
+In the computer’s sidebar, **Open on another device** (at the top right of Home with the sidebar collapsed) opens the pairing controls at the top of the **Open on another device** card, in **Settings → Notifications**. **Phone connected** means a signed-in phone browser has Harness Relay open in front. When the phone locks or loses its connection, **Phone paired** means it can return without pairing again.
 
 <img src="media/mobile-sidebar-en.png" alt="The Connect your phone and Settings rows in the desktop sidebar" width="267">
 
 ## With the desktop app
 
-Choose **Share with your phone (Tailscale)…** in the desktop app’s menu. If the computer needs Tailscale, open its official download page from the dialog. Install it, sign in, then return and choose **Check connection**. Once private HTTPS sharing is ready, the app opens the **Connect your phone** guide on the computer with phone pairing expanded. On a phone, tap the connection status to expand the same controls.
+Choose **Share with your phone (Tailscale)…** in the desktop app’s menu. If the computer needs Tailscale, open its official download page from the dialog. Install it, sign in, then return and choose **Check connection**. Once private HTTPS sharing is ready, the app opens the **Open on another device** card (**Settings → Notifications**) on the computer with phone pairing expanded. On a phone, tap the connection status to expand the same controls.
 
 1. If the phone needs Tailscale, expand **Need Tailscale on your phone?** and scan the download code with the phone camera. Sign in with the same account as the computer and allow the VPN connection. The download code works at any time.
 2. Once the phone is connected, click **Sign in another device** on the computer and scan the new sign-in QR code. It contains the actual shared address and a single-use sign-in code valid for ten minutes. The computer generates it locally. Start here if the phone already has Tailscale. Click the button again if the code expires.
@@ -87,7 +87,7 @@ Put several names in one list, separated by commas. On the computer itself, http
 
 ## 3. Open it on your phone
 
-Turn Tailscale on in the phone and open the address from step 1, for example `https://my-computer.tail1234.ts.net`. The first time, it shows the sign-in page: on the computer, open **Settings → Connect your phone → Sign in another device**, and type the code it shows on the phone (or open its link there). The chat, **Settings & sign-in** and voice input then work as they do on the computer, in a layout made for small screens.
+Turn Tailscale on in the phone and open the address from step 1, for example `https://my-computer.tail1234.ts.net`. The first time, it shows the sign-in page: on the computer, open **Settings → Notifications → Open on another device → Sign in another device**, and on the phone paste its link or type its code under **Paste the link or code**, then press **Continue** (or open the link there). The chat, **Settings** and voice input then work as they do on the computer, in a layout made for small screens.
 
 - **Working directories** are folders on the computer, not on the phone.
 - **Files the agents make** (a PDF, slides, a spreadsheet…): tap the link in the reply, or **Download** in **Files**, and the file is saved on the phone: on an iPhone or iPad in the Files app under **Downloads** (Safari may ask first), on Android in **Downloads**.
@@ -105,7 +105,7 @@ On the computer running Relay, previews use a fresh `p-….localhost` hostname o
 
 An icon on the home screen, Harness Relay's three dots, opens the chat with one tap. It only works while Tailscale is on in the phone and the computer can be reached.
 
-In Harness Relay, open **Settings → Connect your phone** for an illustrated walkthrough. Pick iPhone or Android to see where to tap. [Apple’s iPhone guide](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [Google’s Android guide](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid).
+In Harness Relay, open **Settings → Notifications → Open on another device** for an illustrated walkthrough. Pick iPhone or Android to see where to tap. [Apple’s iPhone guide](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [Google’s Android guide](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid).
 
 <img src="media/mobile-home-screen-en.png" alt="The Android home screen guide as it appears on a phone" width="320">
 
@@ -127,7 +127,7 @@ Installed this way, Harness Relay opens as its own app, without Chrome's address
 
 ### Notifications on the phone
 
-To hear when agents finish or need you with the phone in your pocket, open **Settings & sign-in → Notifications and sound** on the phone (on an iPhone or iPad, in the icon on the home screen: Safari's own tabs get no notifications) and turn on **Show notifications**. The phone then gets push notifications even when Harness Relay is closed or the phone is locked, while the computer runs Harness Relay and reaches the internet; Tailscale need not be on in the phone for them, only to open the chat. See [Notifications and sound](user-guide.md#notifications-and-sound).
+To hear when agents finish or need you with the phone in your pocket, open **Settings → Notifications** on the phone (on an iPhone or iPad, in the icon on the home screen: Safari's own tabs get no notifications) and turn on **Show notifications**. The phone then gets push notifications even when Harness Relay is closed or the phone is locked, while the computer runs Harness Relay and reaches the internet; Tailscale need not be on in the phone for them, only to open the chat. See [Notifications and sound](user-guide.md#notifications-and-sound).
 
 ### Check the flow on your phone
 
@@ -135,7 +135,7 @@ Try this once on an iPhone Home Screen app and once in Android Chrome. Send a ta
 
 ## 5. Browse AgentsView too (optional)
 
-If you send conversations to [AgentsView](user-guide.md#agent-sessions-the-clis-own-folder-and-agentsview), you can browse it from the phone as well. It stays on `127.0.0.1` too, and `tailscale serve` shares it on a port of its own. These steps assume the setup from the user guide: AgentsView's data in `~/.relay-agents/agentsview`, listening on port 9999.
+If you send conversations to [AgentsView](user-guide.md#members-work-history-the-clis-own-folder-and-agentsview), you can browse it from the phone as well. It stays on `127.0.0.1` too, and `tailscale serve` shares it on a port of its own. These steps assume the setup from the user guide: AgentsView's data in `~/.relay-agents/agentsview`, listening on port 9999.
 
 1. Share AgentsView with your tailnet, on HTTPS port 9999:
 
@@ -150,7 +150,7 @@ If you send conversations to [AgentsView](user-guide.md#agent-sessions-the-clis-
    public_url = "https://my-computer.tail1234.ts.net:9999"
    ```
 
-3. Restart AgentsView, with the same `AGENTSVIEW_DATA_DIR` as when you started it (see the [user guide](user-guide.md#agent-sessions-the-clis-own-folder-and-agentsview) for Windows):
+3. Restart AgentsView, with the same `AGENTSVIEW_DATA_DIR` as when you started it (see the [user guide](user-guide.md#members-work-history-the-clis-own-folder-and-agentsview) for Windows):
 
    ```bash
    AGENTSVIEW_DATA_DIR=~/.relay-agents/agentsview agentsview serve stop
@@ -160,7 +160,7 @@ If you send conversations to [AgentsView](user-guide.md#agent-sessions-the-clis-
    The sharing comes back by itself after a restart of the computer; AgentsView doesn't, so start it again then.
 4. Open `https://my-computer.tail1234.ts.net:9999` on the phone. You can add it to the home screen like Harness Relay.
 
-In **Settings → Agent sessions → AgentsView**, keep `http://127.0.0.1:9999` as the address: Harness Relay sends the conversations from the computer itself. Enter the tailnet address (`https://my-computer.tail1234.ts.net:9999`) under **Address to open it**, so that **Open AgentsView** opens it, on the phone too.
+In **Settings → Advanced → Members' work history → AgentsView**, keep `http://127.0.0.1:9999` as the address: Harness Relay sends the conversations from the computer itself. Enter the tailnet address (`https://my-computer.tail1234.ts.net:9999`) under **Address to open it**, so that **Open AgentsView** opens it, on the phone too.
 
 ## Keep it running
 
@@ -240,12 +240,12 @@ A restart stops any agent turn that is running, so update when no conversation i
 On a server:
 
 - **Port already taken:** if another program already uses port 8787, set another `PORT` in the unit file and share that port in step 1.
-- **Signing in the CLIs:** sign in from **Settings & sign-in** in the browser (with a device code or a link), or over SSH with each CLI's own login command. Antigravity has no sign-in in Harness Relay: give it a Gemini API key (on its card, or as `GEMINI_API_KEY` below). Copilot's device code can be finished on any device too, but Copilot keeps its token in the system's credential store, which a machine without a desktop session usually lacks: there `copilot login` ends with *Login succeeded, but the token was not saved…*, and Harness Relay shows that sign-in as failed. Set `"storeTokenPlaintext": true` in the account's Copilot `settings.json` (`~/.copilot/settings.json`, or the one in the account's folder) and sign in again, or use a GitHub token instead (`COPILOT_GITHUB_TOKEN`, a fine-grained one with the "Copilot Requests" permission). Muse Code's neither: open its link on any device and check the code.
+- **Signing in the CLIs:** sign in from **Settings** in the browser (with a device code or a link), or over SSH with each CLI's own login command. Antigravity has no sign-in in Harness Relay: give it a Gemini API key (on its card, or as `GEMINI_API_KEY` below). Copilot's device code can be finished on any device too, but Copilot keeps its token in the system's credential store, which a machine without a desktop session usually lacks: there `copilot login` ends with *Login succeeded, but the token was not saved…*, and Harness Relay shows that sign-in as failed. Set `"storeTokenPlaintext": true` in the account's Copilot `settings.json` (`~/.copilot/settings.json`, or the one in the account's folder) and sign in again, or use a GitHub token instead (`COPILOT_GITHUB_TOKEN`, a fine-grained one with the "Copilot Requests" permission). Muse Code's neither: open its link on any device and check the code.
 - **API keys:** a machine without a desktop session usually has no Secret Service, so API keys saved in Settings are kept in `data/relay.db`, encrypted with the key in `data/secrets.key`, which Harness Relay makes at its first start (see [API keys](user-guide.md#api-keys-optional)). To keep that key out of the data folder (and its backups), make one once (`openssl rand -base64 32 > /etc/harness-relay/secrets.key`, readable by root only) and hand it to the service as a credential: `LoadCredential=secrets.key:/etc/harness-relay/secrets.key` and `Environment=RELAY_SECRETS_KEY_FILE=%d/secrets.key` in the unit file (`%d` is the service's credentials folder; with `ProtectSystem` or a different user, systemd still gives it the file). Move an existing `data/secrets.key` there instead of making a new one, or the keys saved with it have to be set again. To keep keys off the disk altogether, add `Environment=ANTHROPIC_API_KEY=…`, `XAI_API_KEY`, `GEMINI_API_KEY` (Antigravity's) or `COPILOT_GITHUB_TOKEN` (Copilot's) or `META_API_KEY` (Muse Code's) to the unit file instead.
 
 ## Security
 
-- **Only browsers you signed in can use it**, with the permissions the agents have on that computer; every device in your tailnet can still reach its sign-in page. If other people share your tailnet, also use Tailscale's [access controls](https://tailscale.com/kb/1018/acls) so that only your own devices can reach that computer. Sign out a phone you no longer use in **Settings → Signed-in browsers**.
+- **Only browsers you signed in can use it**, with the permissions the agents have on that computer; every device in your tailnet can still reach its sign-in page. If other people share your tailnet, also use Tailscale's [access controls](https://tailscale.com/kb/1018/acls) so that only your own devices can reach that computer. Sign out a phone you no longer use in **Settings → Advanced → Signed-in browsers**.
 - **Don't use `tailscale funnel`.** It publishes the page to the whole internet.
 - **Don't start the server with `HOST=0.0.0.0`** to reach it over your Wi-Fi. Anyone on the same network could then drive agents with write access, over plain HTTP, and the phone's browser would not allow the microphone.
 - **Your machine's name becomes public.** With HTTPS certificates on, Tailscale records the full name of each machine that gets a certificate (`my-computer.tail1234.ts.net`) in public Certificate Transparency logs. Don't use a machine name you want to keep private.

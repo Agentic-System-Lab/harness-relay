@@ -634,7 +634,7 @@ export function opencodeRunConfig(
     permission: opencodePermission(o),
     ...(instructions.length ? { instructions } : {}),
     experimental: { continue_loop_on_deny: true },
-    // The run's model's context window (Settings → Model connections): pruning and tool output limits.
+    // The run's model's context window (Settings → Members → Model connections): pruning and tool output limits.
     ...opencodeContextConfig(endpoint ? runLimits(endpoint, run.model) : undefined),
     agent: {
       // Each new session's title would cost a call to the model of its own.

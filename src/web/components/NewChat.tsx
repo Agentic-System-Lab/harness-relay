@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   cwdSettings,
   cwdsOf,
+  permissionLevel,
   type CheckList,
   type Conversation,
   type LeadAgentSettings,
@@ -19,12 +20,14 @@ import { useI18n } from '../i18n';
 import { useLimits } from '../limits';
 import { settingsHref } from '../route';
 import { leadLabel } from '../util';
+import { folderName } from '../memory';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
 import { TemplateLibrary } from './TemplateLibrary';
 import { CreationPage } from './CreationPage';
 import { CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
+import { Loading } from './Loading';
 
 /**
  * A new conversation: the lead agent designs the team for each question, so only the settings are
@@ -54,10 +57,9 @@ export interface NewChatDraft {
   apps?: DraftApp[];
   files: PendingFile[];
   question: string;
-  title: string;
   team?: Team;
 }
-export const emptyChatDraft: NewChatDraft = { question: '', title: '', files: [] };
+export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
 interface Props {
   appStatus: DraftAppStatus;
@@ -112,7 +114,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
     };
   }, [lang]);
 
-  if (!team || !lead) return <div className="page-center muted">{loadError || t.common.loading}</div>;
+  if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
   const problems = teamProblems(team, t, { maxAgents: maxTeamAgents });
   const leadText = leadLabel(lead);
@@ -128,8 +130,8 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
       const conv = await orCreateCwd(
         async (createCwd) => {
           await appChoices.verify();
+          // No title: the first question names it, then the lead member (Settings → Lead member).
           return api.createConversation({
-            title: draft.title,
             firstMessage,
             ...(attachments.length ? { attachments } : {}),
             agents: [],
@@ -163,12 +165,13 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
       submitLabel={busy ? t.newChat.creating : t.newChat.sendQuestion}
       disabled={!canStart || drafting}
     >
-      <label className="first-question" htmlFor="first-question">
+      {/* The box asks by itself (its placeholder); the label is for screen readers. */}
+      <label className="first-question visually-hidden" htmlFor="first-question">
         {t.newChat.question}
       </label>
       <TaskInput
         id="first-question"
-        placeholder={t.newChat.example}
+        placeholder={t.newChat.question}
         creation
         apps={appChoices.selection}
         text={draft.question}
@@ -177,18 +180,47 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
         onFiles={(files) => onDraft({ ...draft, files })}
         disabled={busy}
       />
-      <CreationOptions
-        team={team}
-        onTeam={(next) => update({ team: next })}
-        providers={providers}
-        catalog={catalog}
-        title={draft.title}
-        onTitle={(title) => update({ title })}
-        titlePlaceholder={t.newChat.titlePlaceholder}
-        onDrafting={setDrafting}
-      />
-      <TemplateLibrary providers={providers} catalog={catalog} />
-      <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />
+      {/* Examples while the box is empty: one click puts the whole sentence in it, to change or send. */}
+      {!draft.question && (
+        <div className="example-pills" role="group" aria-label={t.newChat.examplesLabel}>
+          {t.newChat.examples.map((example) => (
+            <button
+              key={example.label}
+              type="button"
+              className="example-pill"
+              onClick={() => {
+                onDraft({ ...draft, question: example.text });
+                requestAnimationFrame(() => document.getElementById('first-question')?.focus());
+              }}
+            >
+              {example.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {/* The defaults answer a first question as it is: the rest waits here, folded. */}
+      <details className="chat-options more-settings">
+        <summary>
+          <strong>{t.newChat.options}</strong>
+          <span className="muted small" title={cwdsOf(team.settings).join('\n')}>
+            {[
+              t.permissions[permissionLevel(team.settings)].label,
+              ...cwdsOf(team.settings).map(folderName),
+              team.settings.autoConfirm ? t.newChat.startImmediately : t.newChat.waitForMe,
+            ].join(' · ')}
+          </span>
+        </summary>
+        <CreationOptions
+          bare
+          team={team}
+          onTeam={(next) => update({ team: next })}
+          providers={providers}
+          catalog={catalog}
+          onDrafting={setDrafting}
+        />
+        <TemplateLibrary providers={providers} catalog={catalog} />
+        <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />
+      </details>
     </CreationPage>
   );
 }

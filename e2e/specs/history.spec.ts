@@ -50,10 +50,12 @@ test.describe("changing a chat's history", () => {
 
     await reply.hover();
     await reply.getByRole('button', { name: 'Branch conversation' }).click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: /Create a child branch/ })
-      .click();
+    // Picking how only picks it; Create conversation makes it.
+    const branching = page.getByRole('dialog', { name: 'Start a new conversation from this reply' });
+    await expect(branching.getByRole('radio', { name: /Take the history, ask another way/ })).toBeChecked();
+    await branching.getByRole('radio', { name: /Branch off here/ }).check();
+    expect(chatId(page)).toBe(original);
+    await branching.getByRole('button', { name: 'Create conversation' }).click();
     await expect.poll(() => chatId(page)).not.toBe(original);
     const branch = chatId(page);
     await expect(page.locator('.chat-head')).toContainText('Continued from');
@@ -70,11 +72,11 @@ test.describe("changing a chat's history", () => {
   test('new topics from the sidebar and from a reply keep the selected history as separate roots', async ({ page, relay }) => {
     const id = await openTeamChat(page, relay, [{ name: 'Codex', provider: 'codex' }], {}, 'Customer interviews');
     const source = page.locator('.conv-item').filter({ has: page.locator(`a[href="#/c/${id}"]`) });
-    const sidebarButton = source.getByRole('button', { name: 'Start a conversation from here' });
+    const sidebarButton = source.getByRole('button', { name: 'Start a new conversation from here' });
     const dialog = page.getByRole('dialog');
     await source.hover();
     await sidebarButton.click();
-    await expect(dialog).toContainText('Once an agent has finished a reply');
+    await expect(dialog).toContainText('Once a member has finished a reply');
     await page.keyboard.press('Escape');
     await expect(sidebarButton).toBeFocused();
     await send(page, 'Interview findings');
@@ -86,7 +88,9 @@ test.describe("changing a chat's history", () => {
     await source.hover();
     await sidebarButton.click();
     await expect(dialog).toContainText('Sales objections');
-    await dialog.getByRole('button', { name: /Start a new topic/ }).click();
+    // The choices come with the reply found: the focus on the one picked.
+    await expect(dialog.getByRole('radio', { name: /Take the history, ask another way/ })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Create conversation' }).click();
     await expect.poll(() => chatId(page)).not.toBe(id);
     await expect(page.locator('.composer-row textarea')).toBeFocused();
     await expect(page.locator('.msg-user')).toHaveCount(2);
@@ -96,10 +100,12 @@ test.describe("changing a chat's history", () => {
     await first.getByRole('button', { name: 'Branch conversation' }).click();
     await expect(dialog).toContainText('Interview findings');
     await page.setViewportSize({ width: 667, height: 320 });
-    const childOption = dialog.getByRole('button', { name: /Create a child branch/ });
+    const childOption = dialog.getByRole('radio', { name: /Branch off here/ });
     await childOption.scrollIntoViewIfNeeded();
     await expect(childOption).toBeInViewport({ ratio: 1 });
-    await dialog.getByRole('button', { name: /Start a new topic/ }).click();
+    // On a screen this low, Create conversation stays in reach under what scrolls.
+    await expect(dialog.getByRole('button', { name: 'Create conversation' })).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole('button', { name: 'Create conversation' }).click();
     await expect.poll(() => chatId(page)).not.toBe(id);
     await expect(page.locator('.msg-user')).toHaveText([/Interview findings/]);
     await page.setViewportSize({ width: 1280, height: 720 });

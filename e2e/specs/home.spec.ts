@@ -1,7 +1,8 @@
 import { availableDraftApps } from '../support/draft-apps';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { countPages, finishedReply, homePage, openNewChat, openTeamChat, send } from '../support/app';
+import { basename } from 'node:path';
+import { countPages, finishedReply, flowNext, homePage, openMoreSettings, openNewChat, openTeamChat, send } from '../support/app';
 
 /** The home page's animations: each one's name, its duration, how often it plays and what it changes. */
 const animations = (page: Page) =>
@@ -44,15 +45,27 @@ test.describe('the home page', () => {
   test('a first question and its workspace survive a trip to lead settings and are submitted once', async ({ page, relay }) => {
     await availableDraftApps(page, { drive: 'ready', browser: 'ready', mail: 'needs-connection' });
     await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-    await page.getByRole('link', { name: 'Start a new chat' }).click();
-    const question = page.getByRole('textbox', { name: 'What would you like to accomplish?' });
-    await expect(question).toHaveAttribute('placeholder', 'For example, what should I buy for a picnic this weekend?');
+    await page.getByRole('main').getByRole('link', { name: 'Start a new chat' }).click();
+    const question = page.getByRole('textbox', { name: 'What would you like the team to do?' });
+    await expect(question).toHaveAttribute('placeholder', 'What would you like the team to do?');
     await expect(question).toBeEmpty();
     const options = page.locator('.chat-options > summary');
     const wait = page.getByRole('radio', { name: 'Wait for my confirmation' });
     const direct = page.getByRole('radio', { name: 'Start answering right away' });
     const submit = page.getByRole('button', { name: 'Send question' });
     await expect(submit).toBeDisabled();
+    // Three examples while the box is empty: one puts its whole question in the box.
+    const examples = page.getByRole('group', { name: 'Example questions' }).getByRole('button');
+    await expect(examples).toHaveText(['Summarize meeting notes', 'Compare three quotes', 'Write my weekly report']);
+    await examples.first().click();
+    await expect(question).toHaveValue("Turn this week's meeting notes into a one-page summary and send it to the team");
+    await expect(question).toBeFocused();
+    await expect(examples).toHaveCount(0);
+    await question.clear();
+    // The folder, file access, templates, confirmation and review wait under More settings, folded.
+    await expect(options).toContainText('More settings');
+    await expect(direct).toBeHidden();
+    await openMoreSettings(page);
     await page
       .locator('input[type="file"]:not([webkitdirectory])')
       .setInputFiles({ name: 'agenda.txt', mimeType: 'text/plain', buffer: Buffer.from('Release agenda') });
@@ -91,7 +104,9 @@ test.describe('the home page', () => {
     await expect(submit).toBeDisabled();
     await question.fill('Prepare a release summary');
     await choices.getByRole('link', { name: 'Manage app connections' }).press('Enter');
-    await expect(page.getByRole('tab', { name: 'Common apps' })).toHaveAttribute('aria-selected', 'true');
+    await expect(
+      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Apps', exact: true }),
+    ).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('listitem', { name: 'Google Drive', exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Return to new chat draft' }).press('Enter');
     await expect(question).toHaveValue('Prepare a release summary');
@@ -105,27 +120,27 @@ test.describe('the home page', () => {
     expect(await grants()).toEqual(previousGrants);
     expect(await relay.api('/api/conversations')).toEqual([]);
     await page.setViewportSize(viewport);
-    await options.click();
-    await page.getByPlaceholder(/Conversation title/).fill('Release notes');
+    await openMoreSettings(page);
     const extra = relay.addProject('release');
-    const folders = page.getByRole('combobox', { name: 'Working directories' });
-    const folderLabel = page.locator('.settings-grid label', { hasText: 'Working directories' });
+    const folders = page.getByRole('combobox', { name: 'Folders' });
+    const folderLabel = page.locator('.settings-grid label', { hasText: 'Folders' });
     const [labelBox, pickerBox] = await Promise.all([folderLabel.boundingBox(), page.locator('.chat-options .cwd-input').boundingBox()]);
     expect(pickerBox!.y).toBeGreaterThanOrEqual(labelBox!.y + labelBox!.height);
     await folders.fill(extra);
     await folders.press('Enter');
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('button', { name: 'Allow file changes', exact: true }).click();
     await direct.check();
     await expect(page.locator('.page-head')).toContainText('answer right away');
-    await page.getByRole('link', { name: 'Change the lead agent' }).click();
+    await page.getByRole('link', { name: 'Change the lead member' }).click();
     await page.getByRole('link', { name: 'Return to new chat draft' }).click();
     await expect(question).toHaveValue('Prepare a release summary');
     await expect(page.locator('.attach-tray')).toContainText('agenda.txt');
+    await openMoreSettings(page);
     await expect(direct).toBeChecked();
-    await expect(options).toContainText('Edit');
-    await expect(options).toContainText(extra);
-    await options.click();
-    await expect(page.getByPlaceholder(/Conversation title/)).toHaveValue('Release notes');
+    await expect(options).toContainText('Allow file changes');
+    // The folders by name; their paths in its title.
+    await expect(options).toContainText(basename(extra));
+    await openMoreSettings(page);
     await wait.check();
     await expect(page.locator('.page-head')).toContainText('wait for your confirmation');
     await submit.click();
@@ -136,10 +151,12 @@ test.describe('the home page', () => {
     await expect(page.locator('.msg-user')).toContainText('Please use Google Drive for this task.');
     await page.getByRole('button', { name: 'Expand sidebar' }).click();
     await page.getByRole('link', { name: 'Harness Relay', exact: true }).click();
-    await page.getByRole('link', { name: 'Confirm the team for “Release notes”' }).click();
+    // Named by its question: New chat asks for no title.
+    await page.getByRole('link', { name: 'Confirm the team for “Prepare a release summary”' }).click();
     await expect(page.locator('.plan-card.awaiting')).toBeVisible();
     await openNewChat(page);
     await expect(question).toHaveValue('');
+    await openMoreSettings(page);
     await expect(wait).toBeChecked();
     await direct.check();
     await expect(submit).toBeDisabled();
@@ -148,6 +165,7 @@ test.describe('the home page', () => {
     await submit.click();
     await page.waitForURL(/#\/c\//);
     await openNewChat(page);
+    await openMoreSettings(page);
     await expect(direct).toBeChecked();
     await expect(page.locator('.page-head')).toContainText('answer right away');
   });
@@ -169,16 +187,21 @@ test.describe('the home page', () => {
         }
       };
       const hint = page.getByRole('button', { name: 'Scroll down to see more' });
-      const submit = footer.getByRole('button', { name: automation ? 'Create automation' : 'Send question' });
+      // New automation's first step goes on to the next; its last creates it.
+      const submit = footer.locator('button.primary');
+      await expect(submit).toHaveText(automation ? 'Next' : 'Send question');
       await expect(submit).toBeInViewport();
-      await expect(pane.getByRole('radio', { name: 'Wait for my confirmation' })).toHaveCount(1);
-      await expect(pane.getByRole('checkbox', { name: /review the team.s replies/i })).toHaveCount(1);
+      // Both fold them under More settings until it is opened (New automation's on its last step).
+      await expect(pane.getByRole('radio', { name: 'Wait for my confirmation' })).toHaveCount(0);
+      await expect(pane.getByRole('checkbox', { name: /review the team.s replies/i })).toHaveCount(0);
       await expect(hint).toHaveCount(0);
       await expectCenteredButtons();
       const card = page.locator('.first-task');
+      const message = pane.locator('.task-input');
+      // A line typed (New chat's examples leave once something is typed).
+      await message.fill('A line.');
       const short = (await card.boundingBox())!;
       expect(short.y + short.height).toBeLessThan(1400); // A short card ends before the viewport's bottom.
-      const message = pane.locator('.task-input');
       await message.fill('A line in a long task description.\n'.repeat(60));
       expect(
         await message.evaluate((el) => {
@@ -188,6 +211,16 @@ test.describe('the home page', () => {
       ).toBeGreaterThan(0);
       expect(await card.boundingBox()).toEqual(short);
       await message.fill('');
+      if (automation) {
+        await message.fill('A line.');
+        await submit.click();
+        await submit.click();
+        await expect(submit).toHaveText('Create');
+      }
+      // The last field: How it runs ends New automation's More settings.
+      const last = automation
+        ? pane.getByRole('radiogroup', { name: 'Actions outside the permission' })
+        : pane.getByRole('checkbox', { name: /review the team.s replies/i });
       await page.setViewportSize({ width: 390, height: 620 });
       await page.locator('.chat-options > summary').click();
       await pane.evaluate((el) => el.scrollTo(0, 0));
@@ -217,7 +250,7 @@ test.describe('the home page', () => {
       await expect(hint).toHaveCount(0);
       await pane.evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await expect(hint).toHaveCount(0);
-      await expect(pane.getByRole('checkbox', { name: /review the team.s replies/i })).toBeInViewport();
+      await expect(last).toBeInViewport();
       await expect(submit).toBeInViewport();
       expect(await footer.boundingBox()).toEqual(pinned);
       expect(await page.locator('#creation-title').boundingBox()).toEqual(heading);
@@ -233,23 +266,26 @@ test.describe('the home page', () => {
       await page.getByRole('button', { name, exact: true }).first().click();
       const message = page.locator('.first-task .task-input');
       await message.fill('Review this week’s invoices');
-      const review = page.locator('.creation-fields').getByRole('checkbox', { name: /review the team.s replies/i });
+      // New automation's on its last step; both keep it under More settings.
+      if (automation) {
+        await flowNext(page).click();
+        await flowNext(page).click();
+      }
+      await openMoreSettings(page);
+      // Hidden or not (New chat's More settings fold again when the page comes back).
+      const review = page.locator('.creation-fields').getByRole('checkbox', { name: /review the team.s replies/i, includeHidden: true });
       // Off in every new chat; ticked here, the draft keeps it.
       await expect(review).not.toBeChecked();
       await review.check();
-      const expectedSections = automation
-        ? ['.chat-options', '.automation-options', '.template-library']
-        : ['.chat-options', '.template-library'];
+      // Each has one, More settings, with the templates inside it.
+      const expectedSections = ['.chat-options'];
       const boxes = await Promise.all(expectedSections.map((selector) => page.locator(selector + ' > summary').boundingBox()));
       for (let i = 1; i < boxes.length; i++) {
         const gap = boxes[i]!.y - (boxes[i - 1]!.y + boxes[i - 1]!.height);
         expect(gap).toBeGreaterThanOrEqual(-1);
         expect(gap).toBeLessThanOrEqual(4);
       }
-      if (automation) {
-        await page.locator('.automation-options > summary').click();
-        await page.getByRole('checkbox', { name: 'Create a webhook too' }).check();
-      }
+      if (automation) await page.getByRole('checkbox', { name: 'Create a webhook too' }).check();
       for (const fail of [true, false]) {
         let finish!: () => void;
         const held = new Promise<void>((resolve) => {
@@ -266,7 +302,7 @@ test.describe('the home page', () => {
         await page.locator('.first-task-actions button.primary').click();
         await requested;
         try {
-          await page.getByRole('link', { name: /Change the lead agent/ }).click();
+          await page.getByRole('link', { name: /Change the lead member/ }).click();
           await expect(page).toHaveURL(/#\/settings\/lead$/);
         } finally {
           finish();
@@ -276,7 +312,9 @@ test.describe('the home page', () => {
         if (fail) {
           await page.getByRole('link', { name: /Return to .*draft/ }).click();
           await expect(page.getByRole('alert')).toContainText('Creation temporarily unavailable');
-          await expect(message).toHaveValue('Review this week’s invoices');
+          // New automation comes back to its last step, its summary saying the message.
+          if (automation) await expect(page.locator('.flow-summary')).toContainText('Review this week’s invoices');
+          else await expect(message).toHaveValue('Review this week’s invoices');
           await expect(review).toBeChecked();
         } else {
           const { id } = await response.json();
@@ -354,7 +392,7 @@ test.describe('the home page', () => {
     await note.getByRole('button', { name: 'Reload' }).click();
     await expect.poll(pages).toBe(2);
     await report.click();
-    await expect(page.getByRole('dialog', { name: 'Report a problem' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: "Tell us what's not working" })).toBeVisible();
   });
 
   test('a part of the page that loads but fails to draw says so, not that it could not be loaded, and the page does not reload', async ({
@@ -387,5 +425,39 @@ test.describe('the home page', () => {
     await expect(reply.locator('.mermaid-block code')).toContainText('Question --> Answer');
     await expect(reply.getByText('This Mermaid diagram could not be drawn, so its source is shown.')).toBeVisible();
     expect(await pages()).toBe(0);
+  });
+});
+
+test.describe("a new version, in the desktop app's own window", () => {
+  test.use({
+    viewport: { width: 1280, height: 800 },
+    userAgent:
+      'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) HarnessRelay/2026.11.28 Chrome/142.0.0.0 Electron/39.0.0 Safari/537.36',
+  });
+
+  test("is offered on the dialogs' frame: its title at the top left, Later on the left, the update on the right and focused", async ({
+    page,
+  }) => {
+    await page.route('**/api/update', (route) =>
+      route.fulfill({
+        json: { updates: true, current: '2026.11.28', available: { version: '2026.11.29', changes: 'https://example.com/compare' } },
+      }),
+    );
+    await page.reload();
+    const dialog = page.getByRole('dialog', { name: 'A new version is out' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('2026.11.29');
+    const update = dialog.getByRole('button', { name: 'Update once the team is done' });
+    await expect(update).toBeFocused();
+    const [box, title, later, primary] = await Promise.all([
+      dialog.boundingBox(),
+      dialog.getByRole('heading', { name: 'A new version is out' }).boundingBox(),
+      dialog.getByRole('button', { name: 'Later' }).boundingBox(),
+      update.boundingBox(),
+    ]);
+    // Not centred: the title starts at the dialog's left padding, the primary ends at its right one.
+    expect(title!.x - box!.x).toBeLessThan(40);
+    expect(later!.x).toBeLessThan(primary!.x);
+    expect(box!.x + box!.width - (primary!.x + primary!.width)).toBeLessThan(40);
   });
 });

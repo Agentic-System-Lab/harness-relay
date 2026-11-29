@@ -11,8 +11,22 @@ import { AnimatedLogo } from './Logo';
  * The mark is the Logo's drawing (Claude, Codex and Grok's dots) at 96px, its animation once on each
  * load: the dots spiral in and meet while the mark turns once (`AnimatedLogo`, styles.css `.logo-motion`).
  */
-export function Home({ waiting, mobile }: { waiting?: ConversationSummary; mobile: boolean }) {
+export function Home({
+  waiting,
+  mobile,
+  welcome,
+  members,
+}: {
+  waiting?: ConversationSummary;
+  mobile: boolean;
+  /** A first visit: a first question (or a first member, with none ready), and the tour beside it. */
+  welcome?: { onTour: () => void };
+  /** How many members can answer; undefined until known. */
+  members?: number;
+}) {
   const t = useT();
+  // No member can answer yet: adding one is the first step, not a question.
+  const noMember = members === 0;
   return (
     <div className="page-center">
       <div className="home-hero">
@@ -25,9 +39,16 @@ export function Home({ waiting, mobile }: { waiting?: ConversationSummary; mobil
             </Fragment>
           ))}
         </h1>
-        <a className="primary home-start" href={hashFor({ page: 'new' })}>
-          {t.home.start}
-        </a>
+        <div className="home-actions">
+          <a className="primary home-start" href={noMember ? settingsHref('overview') : hashFor({ page: 'new' })}>
+            {noMember ? t.home.addMember : welcome ? t.home.tryQuestion : t.home.start}
+          </a>
+          {welcome && (
+            <button type="button" className="ghost home-tour" onClick={welcome.onTour}>
+              {t.home.tour}
+            </button>
+          )}
+        </div>
         {waiting && (
           <a className="home-waiting" href={hashFor({ page: 'chat', id: waiting.id })}>
             {t.home.waiting(waiting.title)}

@@ -12,25 +12,25 @@ export function CreationOptions({
   titlePlaceholder,
   schedule,
   onDrafting,
+  bare,
 }: {
   team: Team;
   onTeam: (team: Team) => void;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
-  title: string;
-  onTitle: (title: string) => void;
-  titlePlaceholder: string;
+  /** Its title field (New automation's); New chat has none: the first question names it, then the lead member. */
+  title?: string;
+  onTitle?: (title: string) => void;
+  titlePlaceholder?: string;
   schedule?: ConversationSchedule;
   /** Told while the lead agent writes the team checks: the page holds its submit button meanwhile. */
   onDrafting?: (busy: boolean) => void;
+  /** Inside a disclosure of the page's own (New chat's "More settings"): the fields alone. */
+  bare?: boolean;
 }) {
   const t = useT();
-  return (
-    <details className="chat-options">
-      <summary>
-        <strong>{t.newChat.options}</strong>
-        <span className="muted small">{[t.permissions[permissionLevel(team.settings)].label, ...cwdsOf(team.settings)].join(' · ')}</span>
-      </summary>
+  const fields = (
+    <>
       <TeamEditor
         value={team}
         onChange={onTeam}
@@ -40,10 +40,22 @@ export function CreationOptions({
         schedule={schedule}
         onDrafting={onDrafting}
       />
-      <label className="field">
-        <span>{t.newChat.optionalTitle}</span>
-        <input className="title-input" value={title} placeholder={titlePlaceholder} onChange={(e) => onTitle(e.target.value)} />
-      </label>
+      {onTitle && (
+        <label className="field">
+          <span>{t.newChat.optionalTitle}</span>
+          <input className="title-input" value={title ?? ''} placeholder={titlePlaceholder} onChange={(e) => onTitle(e.target.value)} />
+        </label>
+      )}
+    </>
+  );
+  if (bare) return fields;
+  return (
+    <details className="chat-options">
+      <summary>
+        <strong>{t.newChat.options}</strong>
+        <span className="muted small">{[t.permissions[permissionLevel(team.settings)].label, ...cwdsOf(team.settings)].join(' · ')}</span>
+      </summary>
+      {fields}
     </details>
   );
 }

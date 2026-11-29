@@ -3,19 +3,29 @@ import type { AppDependency, AppDependencyView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
 import { useT } from '../i18n';
+import { Loading } from './Loading';
 
 /**
- * Shown when a local prerequisite is missing. Reopening Settings resumes a running install. `checkAgain`:
- * a button to look again for one the user installed themselves (not for Cua, which its row finds on its own).
+ * Shown when a local prerequisite is missing, or Harness Relay's own copy of it is outdated (`outdated`: its
+ * install updates it, Cua's Update). Reopening Settings resumes a running install. `checkAgain`: a button
+ * to look again for one the user installed themselves (not for Cua, which its row finds on its own).
+ * `label`: the button's words instead of the install's; `confirm`: asked first, the install starting only on
+ * yes; `onStarted`: told once the install started.
  */
 export function AppDependencyInstall({
   name,
   onReady,
   checkAgain = true,
+  label: given,
+  confirm: ask,
+  onStarted,
 }: {
   name: AppDependency;
   onReady: () => Promise<unknown>;
   checkAgain?: boolean;
+  label?: string;
+  confirm?: () => boolean | Promise<boolean>;
+  onStarted?: () => void;
 }) {
   const t = useT();
   const [view, setView] = useState<AppDependencyView>();
@@ -37,7 +47,7 @@ export function AppDependencyInstall({
         if (request.signal.aborted) return;
         setView(next);
         setError('');
-        if (next.available) await ready.current();
+        if (next.available && !next.outdated) await ready.current();
         else if (next.job?.state === 'running') timer = setTimeout(check, 1000);
       } catch (err) {
         if (!request.signal.aborted) setError((err as Error).message);
@@ -55,7 +65,9 @@ export function AppDependencyInstall({
     setInstallError('');
     setStarting(true);
     try {
+      if (ask && !(await ask())) return;
       setView(await api.installAppDependency(name));
+      onStarted?.();
     } catch (err) {
       setInstallError((err as Error).message);
     } finally {
@@ -69,10 +81,10 @@ export function AppDependencyInstall({
     setInstallError('');
     setRefresh((n) => n + 1);
   };
-  const label = name === 'github' ? t.apps.installGh : name === 'cua' ? t.apps.installCua : t.apps.installBrowser;
+  const label = given ?? (name === 'github' ? t.apps.installGh : name === 'cua' ? t.apps.installCua : t.apps.installBrowser);
   return (
     <div className="app-dependency">
-      {!view && !error && <p role="status">{t.common.loading}</p>}
+      {!view && !error && <Loading />}
       {busy && !view?.job?.progress && <p role="status">{t.apps.installingDependency}</p>}
       {busy && view?.job?.progress && <DownloadProgress done={view.job.progress.done} total={view.job.progress.total} />}
       {(error || installError) && <p role="alert">{error || installError}</p>}

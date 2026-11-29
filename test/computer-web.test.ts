@@ -1,13 +1,15 @@
 /*
  * The chat's computer in the page (src/web/computer.ts): what a key becomes, what a press and release are,
  * when two clicks are a double click, what the wheel scrolls, how waiting input is merged, what the stream
- * says, where Cua's viewer can open, and what it says while a computer starts.
+ * says, where Cua's viewer can open, what it says while a computer starts, and when Settings offers to
+ * update Harness Relay's own Cua.
  */
 import { describe, expect, it } from 'vitest';
-import { COMPUTER_LIMITS, type ComputerInput } from '../src/shared/types';
+import { COMPUTER_LIMITS, type ComputerInput, type ComputerSettingsView } from '../src/shared/types';
 import {
   computerEvent,
   computerKey,
+  cuaUpdate,
   isDouble,
   mergeComputerInputs,
   pressInput,
@@ -118,5 +120,27 @@ describe('the computer panel in the page', () => {
     expect(startingNote({ image: { done: 0 } })).toBe('preparing');
     expect(startingNote({ image: { done: 0, total: 1000 } })).toEqual({ image: { done: 0, total: 1000 } });
     expect(startingNote({ image: { done: 250 } })).toEqual({ image: { done: 250 } });
+  });
+});
+
+describe('updating Harness Relay’s own Cua in Settings', () => {
+  const computers = (...status: ComputerSettingsView['computers'][number]['status'][]) =>
+    status.map((s, i) => ({ name: 'relay-' + i, chats: [], status: s }));
+  it('is offered for its own copy, older or too old, never the user’s own, and counts the computers it turns off', () => {
+    expect(cuaUpdate(undefined)).toEqual({ offered: false, on: 0 });
+    const own = { version: '0.31.0', own: true, path: '/d/clis/cua/cua' };
+    expect(cuaUpdate({ cua: own, installs: '0.31.2', computers: [] }).offered).toBe(false);
+    expect(
+      cuaUpdate({
+        cua: { ...own, outdated: true },
+        installs: '0.31.2',
+        computers: computers('ready', 'starting', 'off', 'failed', 'stopping'),
+      }),
+    ).toEqual({
+      offered: true,
+      on: 2,
+    });
+    expect(cuaUpdate({ tooOld: { path: own.path, version: '0.20.0', own: true }, installs: '0.31.2', computers: [] }).offered).toBe(true);
+    expect(cuaUpdate({ tooOld: { path: '/usr/local/bin/cua', version: '0.20.0' }, installs: '0.31.2', computers: [] }).offered).toBe(false);
   });
 });

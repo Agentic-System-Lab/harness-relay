@@ -1,45 +1,60 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useT } from '../i18n';
-import type { SignInWhere } from '../signin';
+import { codeFromInput, signInFailure, type SignInFailure, type SignInWhere } from '../signin';
 import { Logo } from './Logo';
+import '../dialogs.css';
 
 /**
- * Shown while this browser is not signed in: a one-time code signs it in, from the link the server
- * printed in its terminal (which fills it in by itself), `npm run login`, the desktop app's menu
- * (`where`), or a browser already signed in (for a phone). The desktop app looks for `data-signin`
- * to tell that its window shows this page (it then opens it with a new link).
+ * Shown while this browser is not signed in (design §11.4): a sign-in link from Harness Relay on the
+ * computer signs it in, opened here or pasted (or its code alone), from another browser that is signed
+ * in (Settings, Open on another device), the link the server printed in its terminal (which fills it in
+ * by itself), `npm run login` or the desktop app's menu (`where`). The desktop app looks for
+ * `data-signin` to tell that its window shows this page (it then opens it with a new link).
  */
-export function SignIn({ error, where = 'terminal', onSignedIn }: { error?: string; where?: SignInWhere; onSignedIn: () => void }) {
+export function SignIn({ error, where = 'terminal', onSignedIn }: { error?: SignInFailure; where?: SignInWhere; onSignedIn: () => void }) {
   const t = useT();
   const s = t.signIn;
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState(error ?? '');
+  const [failure, setFailure] = useState(error);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!code.trim() || busy) return;
+    const typed = codeFromInput(code);
+    if (!typed || busy) return;
     setBusy(true);
-    setNote('');
+    setFailure(undefined);
     try {
-      await api.signIn(code);
+      await api.signIn(typed);
       onSignedIn();
     } catch (err) {
-      setNote((err as Error).message);
+      setFailure(signInFailure(err));
     } finally {
       setBusy(false);
     }
   };
 
+  const note = failure && { expired: s.expired, offline: s.noAnswer, tooMany: s.tooMany, other: failure.message }[failure.problem];
+
   return (
     <main className="signin" data-signin="">
       <section className="card signin-card">
         <header className="signin-head">
-          <Logo size={32} />
+          <Logo size={40} />
           <h1>{s.title}</h1>
         </header>
         <p>{s.intro}</p>
+        <ol className="signin-steps">
+          {s.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        {note && (
+          <p className={`signin-problem ${failure.problem === 'offline' ? 'offline' : ''}`} role="alert">
+            {note}
+          </p>
+        )}
         <form className="signin-form" onSubmit={(e) => void submit(e)}>
           <label className="field">
             <span>{s.codeLabel}</span>
@@ -48,7 +63,7 @@ export function SignIn({ error, where = 'terminal', onSignedIn }: { error?: stri
               onChange={(e) => setCode(e.target.value)}
               placeholder="ABCD-EFGH"
               autoComplete="one-time-code"
-              autoCapitalize="characters"
+              autoCapitalize="off"
               spellCheck={false}
               autoFocus
             />
@@ -57,11 +72,6 @@ export function SignIn({ error, where = 'terminal', onSignedIn }: { error?: stri
             {busy ? s.signingIn : s.submit}
           </button>
         </form>
-        {note && (
-          <p className="danger-text" role="alert">
-            {note}
-          </p>
-        )}
         <h2>{s.whereTitle}</h2>
         <ul className="signin-where">
           {where === 'desktop-window' ? (
@@ -78,8 +88,8 @@ export function SignIn({ error, where = 'terminal', onSignedIn }: { error?: stri
               </li>
             </>
           )}
-          <li>{s.whereOther}</li>
         </ul>
+        <p className="muted small">{s.why}</p>
       </section>
     </main>
   );

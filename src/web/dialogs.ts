@@ -55,3 +55,21 @@ export function holdDialogs(): () => void {
 export function dialogsHeld(): number {
   return held;
 }
+
+/**
+ * How long something may load before the page shows that it does (design §8.8): nothing for a moment,
+ * so a quick answer never flashes a loading line.
+ */
+export const SHOW_LOADING_MS = 300;
+
+/** How long something may take before the page adds that it is still working on it (design §8.8). */
+export const STILL_WORKING_MS = 10_000;
+
+/**
+ * What closing a dialog does: at once, or, when it would lose what the user typed (`dirty`), only once
+ * they confirmed it (components/DiscardConfirm.tsx). Already asking, closing again keeps what was typed.
+ */
+export function closeStep(dirty: boolean, asking: boolean): 'close' | 'ask' | 'keep' {
+  if (asking) return 'keep';
+  return dirty ? 'ask' : 'close';
+}

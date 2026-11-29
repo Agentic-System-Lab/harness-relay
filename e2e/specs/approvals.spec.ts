@@ -22,7 +22,7 @@ test.describe('approvals', () => {
       await expect(card).toBeVisible();
       await expect(card.locator('.approval-detail')).toContainText(cli.approve.command);
       // The sidebar says the chat needs the user.
-      await expect(page.locator('.conv-item.active .conv-status')).toHaveText('Needs you');
+      await expect(page.locator('.conv-item.active .conv-status')).toHaveText('Needs your decision');
 
       await card.getByRole('button', { name: 'Allow', exact: true }).click();
       const reply = await finishedReply(page, cli.name);
@@ -100,7 +100,7 @@ test.describe('approvals', () => {
     await expect(drawer.getByRole('radiogroup', { name: 'Actions beyond the permission' })).toBeVisible();
     await drawer.getByRole('button', { name: 'Approve for me', exact: true }).click();
     await expect(drawer.getByRole('button', { name: 'Approve for me', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(drawer.getByText(/the lead agent reviews each action beyond it first/)).toBeVisible();
+    await expect(drawer.getByText(/the lead member reviews each action beyond it first/)).toBeVisible();
     // The lead agent answers first: there is no separate choice about what is beyond the permission.
     await expect(drawer.getByRole('radiogroup', { name: 'Actions beyond the permission' })).toHaveCount(0);
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
@@ -113,7 +113,7 @@ test.describe('approvals', () => {
     await send(page, 'Print a line e2e:approve');
     const reply = await finishedReply(page, 'Claude');
     await expect(reply).toContainText('The command ran: e2e-approval.');
-    await expect(reply.locator('.approval-done')).toContainText('Approved for you by the lead agent: The fake lead agent finds it safe.');
+    await expect(reply.locator('.approval-done')).toContainText('Approved for you by the lead member: The fake lead agent finds it safe.');
     await expect(page.locator('.approval-card')).toHaveCount(0);
 
     // Flagged: it waits for the user, with the lead agent's reason.
@@ -121,14 +121,14 @@ test.describe('approvals', () => {
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
     await expect(card).toBeVisible();
     await expect(card.locator('.approval-review')).toHaveText(
-      'The lead agent found it potentially unsafe: The fake lead agent was told to flag it.',
+      'The lead member found it potentially unsafe: The fake lead agent was told to flag it.',
     );
-    await expect(card.locator('.approval-waiting')).toHaveText('Waiting for you');
-    await expect(page.locator('.conv-item.active .conv-status')).toHaveText('Needs you');
+    await expect(card.locator('.approval-waiting')).toHaveText('Needs your decision');
+    await expect(page.locator('.conv-item.active .conv-status')).toHaveText('Needs your decision');
     // What it flags can be allowed once only: no rule would let the next one like it through unreviewed.
     await expect(card.getByRole('button', { name: /Always allow/ })).toHaveCount(0);
     await expect(card.locator('.approval-once')).toHaveText(
-      'What the lead agent finds potentially unsafe can be allowed this once only, never always in this chat.',
+      'What the lead member finds potentially unsafe can be allowed this once only, never always in this chat.',
     );
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     await expect(replies(page, 'Claude')).toHaveCount(2);
@@ -144,9 +144,9 @@ test.describe('approvals', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit', approvals: 'auto' });
     await send(page, 'Print a line e2e:approve e2e:slowapprove=60');
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
-    await expect(card.locator('.approval-waiting')).toHaveText('Lead agent reviewing…');
+    await expect(card.locator('.approval-waiting')).toHaveText('Lead member reviewing…');
     await expect(card.locator('.approval-review')).toHaveText(
-      'The lead agent is checking whether this is safe, usually within seconds: what it judges safe goes ahead without waiting for you, and it stops to ask you only about the rest. You can also decide now, without waiting for it.',
+      'The lead member is checking whether this is safe, usually within seconds: what it judges safe goes ahead without waiting for you, and it stops to ask you only about the rest. You can also decide now, without waiting for it.',
     );
     // It waits for nobody yet, and does not look as if it did: not the card that waits for the user (the
     // logo turning, no pause sign), its answers secondary and no note to give; no banner, and the chat
@@ -155,8 +155,8 @@ test.describe('approvals', () => {
     await expect(card.locator('.approval-icon .logo-spinner')).toHaveCount(1);
     await expect(card.locator('.approval-note')).toHaveCount(0);
     await expect(card.getByRole('button', { name: 'Allow without waiting' })).toHaveClass(/\bghost\b/);
-    await expect(page.locator('.approval-banner')).toHaveCount(0);
-    await expect(page.locator('.conv-item.active .conv-status')).not.toHaveText('Needs you');
+    await expect(page.locator('.decision-reminder')).toHaveCount(0);
+    await expect(page.locator('.conv-item.active .conv-status')).not.toHaveText('Needs your decision');
     await card.getByRole('button', { name: 'Allow without waiting' }).click();
     const reply = await finishedReply(page, 'Claude');
     await expect(reply).toContainText('The command ran: e2e-approval.');
@@ -168,10 +168,15 @@ test.describe('approvals', () => {
     const publish = page.getByRole('region', { name: '@Claude wants to run a command' });
     await expect(publish.locator('.approval-detail')).toContainText('npm publish e2e-approval');
     await expect(publish.locator('.approval-review')).toHaveText(
-      'Pushing and publishing are always yours to decide: the lead agent never approves them for you',
+      'Pushing and publishing are always yours to decide: the lead member never approves them for you',
     );
-    await expect(publish.locator('.approval-waiting')).toHaveText('Waiting for you');
-    await expect(page.locator('.approval-banner')).toBeVisible();
+    await expect(publish.locator('.approval-waiting')).toHaveText('Needs your decision');
+    // Above the message box, the reminder (a count while the box has the focus), which goes back to the card.
+    const reminder = page.getByRole('button', { name: '1 thing needs your decision, go back to the card' });
+    await expect(reminder).toContainText('1');
+    await reminder.click();
+    await expect(publish).toBeFocused();
+    await expect(publish).toBeInViewport();
     await publish.getByRole('button', { name: 'Decline' }).click();
     await expect(replies(page, 'Claude')).toHaveCount(2);
     await expect((await finishedReply(page, 'Claude')).locator('.approval-done')).toContainText('Declined');
@@ -188,7 +193,7 @@ test.describe('approvals', () => {
     // The turn has its reply meanwhile, and the request still waits for the user (Claude Code's input stays open).
     await expect(replies(page, 'Claude').last()).toContainText('Started a background job.');
     await page.waitForTimeout(1500);
-    await expect(card.locator('.approval-waiting')).toHaveText('Waiting for you');
+    await expect(card.locator('.approval-waiting')).toHaveText('Needs your decision');
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     // The subagent ran it, and Claude Code said so in a turn of its own, in the same reply.
     const reply = await finishedReply(page, 'Claude');
@@ -203,17 +208,17 @@ test.describe('approvals', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit', approvals: 'auto' });
     await send(page, 'Print a line e2e:approve e2e:slowapprove=60 e2e:withdraw=2');
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
-    await expect(card.locator('.approval-waiting')).toHaveText('Lead agent reviewing…');
+    await expect(card.locator('.approval-waiting')).toHaveText('Lead member reviewing…');
     // Claude Code withdraws it (`control_cancel_request`): neither approved for the user nor expired.
     const reply = await finishedReply(page, 'Claude');
     await expect(page.locator('.approval-card')).toHaveCount(0);
     const line = reply.locator('.approval-done.withdrawn');
     await expect(line).toContainText('echo e2e-approval');
-    await expect(line).toContainText('Withdrawn: its CLI stopped waiting for your answer, and an answer no longer reaches it');
+    await expect(line).toContainText('Withdrawn: the member stopped waiting for your answer, and an answer no longer reaches it');
     await expect(line).not.toContainText('Approved for you');
     await expect(line.locator('.approval-mark')).toHaveText('↩');
     await expect(reply).toContainText('It stopped waiting for an answer and decided by its own rule. The command ran: e2e-approval.');
-    await expect(page.locator('.conv-item.active .conv-status', { hasText: 'Needs you' })).toHaveCount(0);
+    await expect(page.locator('.conv-item.active .conv-status', { hasText: 'Needs your decision' })).toHaveCount(0);
   });
 
   test('a long command, once answered, shows its first line, how many lines follow and the answer, and opens to all of it', async ({

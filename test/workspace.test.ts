@@ -862,7 +862,7 @@ describe("Harness Relay's own repository, and the working repository's .git it n
     symlinkSync(elsewhere, join(wt, 'src'), process.platform === 'win32' ? 'junction' : 'dir');
     mkdirSync(join(repo, 'src', 'deep'), { recursive: true });
     expect(() => withLang('en', () => worktreeCwd(repo, join(repo, 'src', 'deep'), wt))).toThrow(
-      /is a link, which would take the agent out of its worktree/,
+      /is a link, which would take the member out of its worktree/,
     );
     expect(readdirSync(elsewhere)).toEqual([]);
   });

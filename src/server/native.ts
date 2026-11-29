@@ -30,6 +30,7 @@ import {
   claudeNativeEnv,
   claudeNativeSettings,
   claudePlugins,
+  claudeProjectSetup,
   claudeSettingsFile,
   isBuiltinAgent,
   type ClaudeBuiltinAgents,
@@ -96,7 +97,12 @@ export type NativeProblem =
   /** Asking it again ran out of time after some answers: those are marked, the rest is not. */
   | { kind: 'as-run-partial' }
   /** It was not asked: it runs on an API key only, and the account has none (Antigravity). */
-  | { kind: 'no-key' };
+  | { kind: 'no-key' }
+  /**
+   * The folder's own setup would have it run or open something by itself (`claudeProjectSetup`), so it
+   * was asked without it (`--setting-sources user`): the project's own items are not in the lists.
+   */
+  | { kind: 'project-setup'; files: string };
 
 /** A probe's answer before its problems are put into words. */
 export type NativeProbe = Omit<NativeSetup, 'errors'> & { problems: NativeProblem[] };
@@ -613,8 +619,12 @@ async function probeClaude(
   timeoutMs = PROBE_TIMEOUT_MS,
   addDirs: readonly string[] = [],
 ): Promise<NativeProbe> {
+  // What the folder's own setup would run or open by itself (its hooks, apiKeyHelper, `.mcp.json` servers…):
+  // asked without it, since nobody allowed it here, and said so.
+  const setup = await claudeProjectSetup(cwd, addDirs, { configDir: env.CLAUDE_CONFIG_DIR });
+  const leftOut = setup.found.length ? ['--setting-sources', 'user'] : [];
   // The other working directories, as runs give them: Claude Code loads their skills too.
-  const dirArgs = addDirs.length ? ['--add-dir', ...addDirs] : [];
+  const dirArgs = [...(addDirs.length ? ['--add-dir', ...addDirs] : []), ...leftOut];
   const { answers, errors, res, session, mods } = await askClaude(
     bin,
     env,
@@ -626,6 +636,13 @@ async function probeClaude(
   );
   const [init, mcp, hooks, settings] = answers;
   const problems = refused(errors);
+  if (leftOut.length) {
+    const shown = setup.found.map((f) => {
+      const rel = relative(cwd, f.file);
+      return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f.file;
+    });
+    problems.push({ kind: 'project-setup', files: shown.join(', ') });
+  }
   const unanswered = (i: number) => !answers[i] && errors[i] === undefined;
   problems.push(
     ...missing(
@@ -2168,6 +2185,7 @@ export function nativeProblemText(provider: Provider, p: NativeProblem): string 
   if (p.kind === 'as-run-partial') return m.nativeAsRunPartial(cli);
   if (p.kind === 'timeout') return m.nativeTimeout(cli);
   if (p.kind === 'no-key') return m.nativeNoKey(cli);
+  if (p.kind === 'project-setup') return m.nativeProjectSetup(cli, p.files);
   if (p.kind === 'failed') return m.nativeFailed(cli, p.detail);
   return m.nativeNoAnswer(cli, p.part);
 }

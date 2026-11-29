@@ -5,6 +5,7 @@ import type { BrowserSessions } from '../browserSessions';
 import { useI18n } from '../i18n';
 import { sectionId } from '../route';
 import { SectionTitle } from './SectionTitle';
+import { Loading } from './Loading';
 
 /** Manage the sessions that can operate this computer. */
 export function BrowsersCard({ browsers }: { browsers: BrowserSessions }) {
@@ -36,7 +37,7 @@ export function BrowsersCard({ browsers }: { browsers: BrowserSessions }) {
       <SectionTitle section="browsers">{b.title}</SectionTitle>
       <p className="muted small">{b.hint}</p>
       {list === null ? (
-        !loadError && <p className="muted small">{t.common.loading}</p>
+        !loadError && <Loading />
       ) : (
         <ul className="share-list">
           {list.map((s) => (

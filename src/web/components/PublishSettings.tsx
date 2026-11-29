@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { hashFor, sectionId } from '../route';
 import { siteDocUrl } from '../siteDocs';
 import { SectionTitle } from './SectionTitle';
+import { Loading } from './Loading';
 
 type Note = { text: string; error?: boolean };
 
@@ -156,7 +157,7 @@ function AppRow({ app, onGone, onNote }: { app: PublishedApp; onGone: (id: strin
 }
 
 /**
- * Settings → Publish to the cloud: the Render and Neon keys (kept in the credential store, only their
+ * Settings → Advanced → Publish to the cloud: the Render and Neon keys (kept in the credential store, only their
  * masked ends shown), Render's workspace and region, Neon's organization, and the apps published from
  * previews, each with its address and **Unpublish**.
  */
@@ -203,7 +204,7 @@ export function PublishCard() {
       <SectionTitle section="publish">{c.title}</SectionTitle>
       <p className="muted small">{c.hint}</p>
       {view === null ? (
-        !note.text && <p className="muted small">{t.common.loading}</p>
+        !note.text && <Loading />
       ) : (
         <>
           {!view.storage && <p className="warn-line">{c.noStorage}</p>}

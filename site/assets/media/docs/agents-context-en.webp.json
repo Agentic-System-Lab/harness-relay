@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium screenshot of Settings \u2192 Model connections, an endpoint's Context windows and output limits, one model's typed in and one read from the server, in the built Harness Relay with its end-to-end fake CLIs, at a 1280 \u00d7 900 window. Language en, device scale factor 2 (1820 \u00d7 676 pixels). Isolated local server; no private data. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-22T12:00:00.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. An endpoint's Context windows and output limits, opened in its editor and cropped to it: qwen3:8b with 16384 tokens and an output limit of 4096 typed in, gemma3:4b with 32,768 read from the server at Save. Sample vLLM-style catalog on 127.0.0.1 on an isolated local server. Language en, viewport 1280 × 900, device scale factor 2. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:27.061Z"
 }

@@ -76,7 +76,7 @@ test.describe('the chat’s computer', () => {
 
     const panel = await openComputer(page);
     await expect(panel.locator('.computer-status')).toHaveText('On');
-    await expect(panel).toContainText('The agents are at it; you watch');
+    await expect(panel).toContainText('The members are at it; you watch');
     // One computer per working directory: the panel says whose it is.
     await expect(panel).toContainText(`Shared by the chats in ${relay.workDir}`);
     const screen = panel.locator('.computer-screen img');
@@ -87,7 +87,7 @@ test.describe('the chat’s computer', () => {
     expect(clicks()).toBe(0);
 
     await panel.getByRole('button', { name: 'Take control', exact: true }).click();
-    await expect(panel).toContainText('You have control; the agents wait for you');
+    await expect(panel).toContainText('You have control; the members wait for you');
     const box = (await panel.locator('.computer-screen').boundingBox())!;
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await expect.poll(clicks, { timeout: 10_000 }).toBe(1);
@@ -111,8 +111,8 @@ test.describe('the chat’s computer', () => {
     const refused = await finishedReply(page, 'Claude', 60_000);
     await expect(refused).toContainText('The user has taken control of the computer');
 
-    await panel.getByRole('button', { name: 'Hand back to the agents', exact: true }).click();
-    await expect(panel).toContainText('The agents are at it; you watch');
+    await panel.getByRole('button', { name: 'Hand back to the members', exact: true }).click();
+    await expect(panel).toContainText('The members are at it; you watch');
     await panel.locator('.computer-recent summary').click();
     await expect(panel.locator('.computer-recent')).toContainText('You took control of the computer');
 
@@ -171,10 +171,10 @@ test.describe('the chat’s computer', () => {
     await expect(card).toContainText('Sign in to the site, then hand it back');
     await card.getByRole('button', { name: 'Take control of the computer' }).click();
     const panel = page.getByRole('region', { name: 'Computer', exact: true });
-    await expect(panel).toContainText('You have control; the agents wait for you');
+    await expect(panel).toContainText('You have control; the members wait for you');
     await expect(panel).toContainText('@Claude asks you to take over:');
-    await panel.getByPlaceholder('A note for the agent (optional)').fill('Signed in');
-    await panel.getByRole('button', { name: 'Hand back to the agents', exact: true }).click();
+    await panel.getByPlaceholder('A note for the member (optional)').fill('Signed in');
+    await panel.getByRole('button', { name: 'Hand back to the members', exact: true }).click();
     const reply = await finishedReply(page, 'Claude', 60_000);
     await expect(reply).toContainText(
       'The computer_hand_over tool said: The user took control of the computer and handed it back, saying: "Signed in".',
@@ -278,7 +278,7 @@ test.describe('the chat’s computer', () => {
     await expect.poll(keys).toEqual(['key:a (watch)', 'key:b (input)']);
 
     // Handed back: watching again; nothing goes on a stream with input any more.
-    await panel.getByRole('button', { name: 'Hand back to the agents', exact: true }).click();
+    await panel.getByRole('button', { name: 'Hand back to the members', exact: true }).click();
     await expect(viewer.locator('#status')).toHaveText('streaming watch', { timeout: 15_000 });
     // Reloaded by itself (its title is set as it loads): the clipboard off again.
     await expect(viewer).toHaveTitle('Cua viewer, clipboard 0', { timeout: 15_000 });

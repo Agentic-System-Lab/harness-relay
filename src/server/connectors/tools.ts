@@ -91,7 +91,7 @@ function eventLine(e: CalendarEvent): string {
 
 export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): GatewayTool[] {
   const noMail = () => {
-    if (!store.hasMail()) return 'no mail account is set up (Settings → Apps and tools → Common apps → Mail)';
+    if (!store.hasMail()) return 'no mail account is set up (Settings → Apps → Mail)';
     // Every mail account is reached through a sign-in that needs renewing: none can be used until the user signs in again.
     const problems = store
       .mailAccounts()
@@ -99,7 +99,7 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
     return problems.every(Boolean) ? problems[0] : undefined;
   };
   const noCalendar = () => {
-    if (!store.hasCalendar()) return 'no calendar is set up (Settings → Apps and tools → Common apps → Calendar)';
+    if (!store.hasCalendar()) return 'no calendar is set up (Settings → Apps → Calendar)';
     // Every calendar is reached through a sign-in that needs renewing: none can be used until the user signs in again.
     const problems = store
       .calendarAccounts()
@@ -335,7 +335,7 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       group: 'mail',
       tier: 'send',
       description:
-        "Send a plain-text mail from the user's account. It is not sent now: it waits in the user's outbox until they click Send.",
+        "Send a plain-text mail from the user's account. It is not sent now: it waits in the user's outbox until they confirm it on its card.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -431,7 +431,7 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       group: 'calendar',
       tier: 'send',
       description:
-        "Add an event to the user's calendar and invite people to it (the calendar mails them). It is not done now: it waits in the user's outbox until they click Send.",
+        "Add an event to the user's calendar and invite people to it (the calendar mails them). It is not done now: it waits in the user's outbox until they confirm it on its card.",
       inputSchema: {
         type: 'object',
         properties: { ...eventProps, attendees: recipientsSchema },

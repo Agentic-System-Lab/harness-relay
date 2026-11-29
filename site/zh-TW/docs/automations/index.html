@@ -6,7 +6,7 @@
     <title>自動任務 · Harness Relay 文件</title>
     <meta
       name="description"
-      content="Harness Relay 文件：在設定的時間，或收到郵件、行程即將開始、GitHub 有新動態、檔案出現時，把訊息傳給團隊，跨次追蹤目標；首席 agent 可以替你填寫。"
+      content="Harness Relay 文件：在設定的時間，或收到郵件、行程即將開始、GitHub 有新動態、檔案出現時，把訊息傳給團隊，跨次追蹤目標；首席成員可以替你填寫。"
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/automations/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/automations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="自動任務 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="怎麼讓 Harness Relay 在設定的時間、收到新郵件、行程即將開始、有新的 pull request 或 CI 失敗、檔案出現時，或程式呼叫它的 webhook 時，把訊息傳給團隊，並跨次追蹤目標直到達成；也可以請首席 agent 依一句話填好表單，或建立 agent 在對話中提議的自動任務。"
+      content="怎麼讓 Harness Relay 在設定的時間、收到新郵件、行程即將開始、有新的 pull request 或 CI 失敗、檔案出現時，或程式呼叫它的 webhook 時，把訊息傳給團隊，並跨次追蹤目標直到達成；也可以請首席成員依一句話填好表單，或建立成員在對話中提議的自動任務。"
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/automations/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-zh-TW.png" />
@@ -55,7 +55,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/automations/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/automations/",
         "name": "自動任務 · Harness Relay 文件",
-        "description": "Harness Relay 文件：在設定的時間，或收到郵件、行程即將開始、GitHub 有新動態、檔案出現時，把訊息傳給團隊，跨次追蹤目標；首席 agent 可以替你填寫。",
+        "description": "Harness Relay 文件：在設定的時間，或收到郵件、行程即將開始、GitHub 有新動態、檔案出現時，把訊息傳給團隊，跨次追蹤目標；首席成員可以替你填寫。",
         "inLanguage": "zh-TW",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -174,7 +174,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="文件" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面" data-pending="搜尋中…" data-failed="目前無法搜尋" data-results="找到 {n} 頁">
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">搜尋文件</label>
@@ -193,8 +193,8 @@
           <ul>
             <li><a href="../">總覽</a></li>
             <li><a href="../install/">安裝</a></li>
-            <li><a href="../agents/">連接你的 agent</a></li>
-            <li><a href="../first-chat/">第一個對話</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -217,6 +217,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="導覽路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>和團隊一起工作</li>
+            <li aria-current="page">自動任務</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>自動任務</h1>
           <div class="doc-actions">
@@ -226,9 +233,7 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          自動任務會像你自己送出的一樣，把一則訊息傳給團隊：在你設定的時間、某件事發生時，或你按下執行時。你不在的時候團隊照樣工作，回來再看它做了什麼。
-        </p>
+        <p class="lead">讀完你就能定一個時間，讓團隊自己送出同一句話。</p>
       </header>
 
       <nav class="doc-toc" aria-label="本頁內容">
@@ -255,7 +260,15 @@
           </li>
           <li><a href="#unattended">沒人看著的時候</a></li>
           <li><a href="#goal">追蹤目標</a></li>
-          <li><a href="#webhook">讓程式啟動它</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+          <li>
+            <details>
+              <summary>進階</summary>
+              <ol>
+                <li><a href="#webhook">讓程式啟動它</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
@@ -264,16 +277,16 @@
           <h2 id="what-title">自動任務做什麼</h2>
           <p>幾個可以交出去的例子：</p>
           <ul>
-            <li>每個平日 09:00：「@Reviewer 看一下昨天合併的 PR，列出可能的風險。」</li>
+            <li>每週一 09:00：「幫我把這週的會議筆記整理成一頁摘要，寄給團隊。」</li>
             <li>客戶來信時：「整理這封信並擬一份回覆。」</li>
             <li>CI 失敗時：「CI 失敗了，找出原因。」</li>
           </ul>
           <p>有三種方式可以開始：</p>
           <ul>
-            <li><b>新自動任務</b>：側邊欄 <b>新對話</b> 旁邊、有閃電圖示的按鈕。它會為自動任務開一個對話，首席 agent 再為它的訊息設計團隊。</li>
+            <li><b>新自動任務</b>：側邊欄 <b>新對話</b> 旁邊、有閃電圖示的按鈕。它會為自動任務開一個對話，首席成員再為它的訊息設計團隊。</li>
             <li>現有對話上方的 <b>⋯ → 自動任務</b>。訊息會交給這個對話的團隊，所以要先確認過團隊。</li>
             <li>
-              回覆裡的 <b>提議的自動任務</b> 卡片：你在對話中請團隊之後再做或定期做某件事時，agent 可以提議一個，寫著訊息、時間與目標。<b>建立自動任務</b>
+              回覆裡的 <b>提議的自動任務</b> 卡片：你在對話中請團隊之後再做或定期做某件事時，成員可以提議一個，寫著訊息、時間與目標。<b>建立自動任務</b>
               會照原樣建立，<b>在表單中修改</b> 會先在這個對話的 <b>自動任務</b> 視窗中打開它，<b>略過</b> 則把它擱下。你建立之前不會排定任何事，建立後會取代這個對話目前的自動任務。
             </li>
           </ul>
@@ -288,14 +301,14 @@
         <section id="create" aria-labelledby="create-title">
           <h2 id="create-title">建立自動任務</h2>
           <ol class="doc-steps">
-            <li>按側邊欄的 <b>新自動任務</b>，輸入或口述想讓團隊做的事，並加入每次執行時要一起送出的檔案或資料夾。登入 Relay 後會在背景檢查 App 連線。按迴紋針前的<b>常用 App</b>（四個方格的圖示），勾選每次執行想使用的可用服務。無法勾選的 App 會在名稱下方說明原因，建立前也會重新檢查已選項目。若 Slack 需要確認，按<b>檢查 Slack 連線</b>，讓 Codex 讀取你自己的 Slack 個人檔案。需要連結服務時，按<b>管理 App 連線</b>，再按<b>返回自動任務草稿</b>，原來的訊息、附件、排程與仍可使用的 App 都會保留。捲動表單時，建立按鈕固定在表單框內的底部。你可以在訊息中用 <code>@</code> 指定成員。</li>
-            <li>需要時填寫 <b>追蹤的目標</b>，再從 <b>時間</b> 選單選擇如何觸發任務。</li>
-            <li>在 <b>工作目錄與對話設定</b> 可以調整資料夾、檔案權限與標題。若要每次開新對話，展開下一項 <b>Webhook 與執行設定</b>。</li>
-            <li>選擇 <b>等我確認團隊</b> 或 <b>自動採用團隊</b>，確認下方的回覆審閱選項，再按 <b>建立自動任務</b>。建立時會開啟對話並組隊；任務會在觸發時執行。</li>
+            <li>按側邊欄的 <b>新自動任務</b>，輸入或口述想讓團隊做的事，並加入每次執行時要一起送出的檔案或資料夾。登入 Relay 後會在背景檢查 App 連線。按迴紋針前的<b>常用 App</b>（四個方格的圖示），勾選每次執行想使用的可用服務。無法勾選的 App 會在名稱下方說明原因，建立前也會重新檢查已選項目。若 Slack 需要確認，按<b>檢查 Slack 連線</b>，讓 Codex 讀取你自己的 Slack 個人檔案。需要連結服務時，按<b>管理 App 連線</b>，再按<b>返回自動任務草稿</b>，原來的訊息、附件、排程與仍可使用的 App 都會保留。你可以在訊息中用 <code>@</code> 指定成員。要追蹤目標，展開訊息下方的 <b>更多設定</b>，填寫 <b>追蹤的目標</b>。按 <b>下一步</b>。</li>
+            <li>選擇什麼時候做：<b>每天</b>、<b>每週幾</b> 或 <b>事情發生時</b>（其他時間在 <b>更多設定</b> 裡），再按 <b>下一步</b>。</li>
+            <li>檢查摘要；按 <b>修改</b> 可以回到那一步。在 <b>更多設定</b> 可以調整資料夾、檔案權限與標題；若要每次開新對話，在其中的 <b>執行方式</b> 設定。</li>
+            <li>在同一個 <b>更多設定</b> 選擇 <b>等我確認團隊</b> 或 <b>自動採用團隊</b>，確認下方的回覆審閱選項，再按 <b>建立</b>。建立時會開啟對話並組隊；任務會在觸發時執行。</li>
           </ol>
           <p>「本次組隊後」上方的 <b>管理團隊範本</b> 可以編輯與新對話共用的範本。</p>
           <p>
-            也可以請首席 agent 填寫表單：在表單最上面的 <b>請首席 agent 填寫</b>（這裡，以及對話的 <b>自動任務</b> 視窗裡）用一句話說要做什麼、什麼時候做，例如「每個工作日早上
+            也可以請首席成員填寫表單：按表單最上面的 <b>幫我填好</b>（這裡，以及對話的 <b>自動任務</b> 視窗裡），在 <b>請首席成員填寫</b> 用一句話說要做什麼、什麼時候做，例如「每個工作日早上
             9 點整理昨天合併的 PR」，再按 <b>填寫</b>。它會填好訊息、時間、要等的事與選項，只用你設定好的郵件帳號和行事曆，並列出改了什麼。你看過並儲存之前，什麼都不會執行。
           </p>
           <figure class="doc-figure">
@@ -303,11 +316,11 @@
               src="../../../assets/media/docs/automations-new-zh-TW.webp"
               width="1280"
               height="1050"
-              alt="新自動任務草稿內已展開十個常用 App，已選郵件與行事曆，其餘無法使用的項目顯示原因。"
+              alt="新自動任務的第一步：已展開十個常用 App，已選郵件與行事曆，其餘無法使用的項目顯示原因，更多設定裡填了追蹤的目標。"
               loading="lazy"
             />
             <figcaption>
-              每個平日 09:00 追蹤逾期發票，直到達成目標。相關案例：<a href="../../use-cases/#collect-payments">追逾期帳款，追到收齊為止</a>。
+              催收逾期發票的自動任務第一步，附上追蹤的目標。相關案例：<a href="../../use-cases/#collect-payments">追逾期帳款，追到收齊為止</a>。
             </figcaption>
           </figure>
           <h3 id="run-pause-delete">立即執行、暫停、刪除</h3>
@@ -364,10 +377,10 @@
             </li>
             <li><b>行程即將開始</b>：你的某個行事曆，在每個行程開始前幾分鐘。</li>
             <li><b>GitHub 上有新的 pull request 或 CI 失敗</b>：你指定的某個儲存庫，用你自己已登入的 GitHub CLI（<code>gh</code>）檢查。</li>
-            <li><b>工作目錄中的檔案出現或變動</b>：符合某個樣式的檔案，例如 <code>reports/*.csv</code>。團隊自己在那裡改動的檔案不會再啟動它。</li>
+            <li><b>資料夾中的檔案出現或變動</b>：符合某個樣式的檔案，例如 <code>reports/*.csv</code>。團隊自己在那裡改動的檔案不會再啟動它。</li>
           </ul>
           <p>
-            郵件帳號與行事曆來自<b>設定 → App 與工具 → 常用 App</b> 裡的<b>郵件</b>和<b>行事曆</b>（見<a href="../tools/">工具</a>）。第一次檢查只會記下已經在的東西：之後新來的才會啟動自動任務，並附上新東西的清單給 agent 讀。<b>再等一件事</b> 可以多等一件事，最多五件，任何一件發生都會啟動它。<b>立即檢查</b> 會馬上檢查並說明找到什麼。檢查失敗時（例如密碼錯誤），自動任務會說明原因。
+            郵件帳號與行事曆來自<b>設定 → App 連線 → 郵件</b>和<b>設定 → App 連線 → 行事曆</b>（見<a href="../tools/">工具</a>）。第一次檢查只會記下已經在的東西：之後新來的才會啟動自動任務，並附上新東西的清單給成員讀。<b>再等一件事</b> 可以多等一件事，最多五件，任何一件發生都會啟動它。<b>立即檢查</b> 會馬上檢查並說明找到什麼。檢查失敗時（例如密碼錯誤），自動任務會說明原因。
           </p>
         </section>
 
@@ -377,27 +390,27 @@
           <dl class="doc-terms">
             <dt>權限範圍以外的動作</dt>
             <dd>
-              預設是 <b>自動拒絕</b>：agent 想做的、超出對話權限的事都會被拒絕，但你已在這個對話中一律允許的除外；agent 會被告知並改用其他方式，對話中也會顯示拒絕了什麼。選 <b>詢問我</b> 則和平常一樣在對話中詢問你，agent 會等你回來，每一回合最多等一天。權限是<b>替我核准</b>時，首席 agent 核准的動作在這些執行中一樣會直接執行，這個選項只決定其餘的動作。
+              預設是 <b>自動拒絕</b>：成員想做的、超出對話權限的事都會被拒絕，但你已在這個對話中一律允許的除外；成員會被告知並改用其他方式，對話中也會顯示拒絕了什麼。選 <b>詢問我</b> 則和平常一樣在對話中詢問你，成員會等你回來，每一回合最多等一天。權限是<b>替我核准</b>時，首席成員核准的動作在這些執行中一樣會直接執行，這個選項只決定其餘的動作。
             </dd>
             <dt>錯過的時間</dt>
             <dd>Harness Relay 關閉或電腦睡眠期間錯過的時間，可以 <b>略過</b> 並在對話中留下說明，或在 Harness Relay 再次執行時 <b>開啟後補送一次</b>，錯過幾次都只補一次。</dd>
             <dt>每次開新對話</dt>
             <dd>
-              不在這個對話送出，而是每次開一個新對話，沿用同樣的團隊與設定。每次都從乾淨的狀態開始，這個對話也不會越來越長；但 agent 不記得前幾次做過什麼，要延續的事，請 agent 寫進工作目錄的檔案。
+              不在這個對話送出，而是每次開一個新對話，沿用同樣的團隊與設定。每次都從乾淨的狀態開始，這個對話也不會越來越長；但成員不記得前幾次做過什麼，要延續的事，請成員寫進資料夾的檔案。
             </dd>
           </dl>
           <p>
             對話有<a href="../teams/#checks">團隊檢查</a>時，沒人看著的那一輪若沒通過，就算那一次失敗，自動任務上會顯示，不會等你。新的自動任務一開始會帶著你的團隊檢查預設。
           </p>
-          <div class="doc-note">
+          <div class="doc-note is-danger">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
-              <p>有完全存取權限時，自動任務的 agent 不必詢問就能執行任何指令，而且沒有人在旁邊看著。有自動任務的對話擁有完全存取權限時，團隊設定會提醒你。見<a href="../permissions/">權限與核准</a>。</p>
+              <p>有完全存取權限時，自動任務的成員不必詢問就能執行任何指令，而且沒有人在旁邊看著。有自動任務的對話擁有完全存取權限時，團隊設定會提醒你。見<a href="../permissions/">權限與核准</a>。</p>
             </div>
           </div>
           <p>
-            腳本也能不靠模型做完工作：在自動任務的視窗裡，<b>先執行固定指令</b>可以選工作目錄的一個<a href="../permissions/#secrets">固定指令</a>。每次到時間，Harness Relay 會先在自己的沙箱裡執行它；結束碼 0 表示沒事，就不送訊息；結束碼 10（有新內容）或失敗時，才把訊息連同指令的輸出送給團隊。
-            不需要 agent 的工作（例如定時發文），可以勾選<b>只執行固定指令，不交給團隊</b>：訊息從不送給團隊，指令的發現或失敗會連同輸出記在聊天裡。agent 也可以替你提議這種自動任務，並寫出要執行的指令。
+            腳本也能不靠模型做完工作：在自動任務的視窗裡，<b>先執行固定指令</b>可以選資料夾的一個<a href="../permissions/#secrets">固定指令</a>。每次到時間，Harness Relay 會先在自己的沙箱裡執行它；結束碼 0 表示沒事，就不送訊息；結束碼 10（有新內容）或失敗時，才把訊息連同指令印出的內容送給團隊。
+            不需要成員的工作（例如定時發文），可以勾選<b>只執行固定指令，不交給團隊</b>：訊息從不送給團隊，指令的發現或失敗會連同它印出的內容記在聊天裡。成員也可以替你提議這種自動任務，並寫出要執行的指令。
           </p>
         </section>
 
@@ -405,9 +418,9 @@
           <h2 id="goal-title">追蹤目標</h2>
           <p><b>追蹤的目標</b> 用你自己的話寫下怎樣算完成，例如「大家都確認聚餐的時間和地點」。這樣自動任務就會跨次、跨天地追蹤這件事：</p>
           <ul>
-            <li>每次執行時，agent 都會看到目標和前幾次回報的進度，並在回覆最後說明目前進度。這會在回覆中顯示成一張小小的 <b>進度</b> 卡片，也列在自動任務的 <b>進度</b> 裡。</li>
-            <li>有 agent 回報目標已達成時，自動任務會自己關閉，並在對話中留下說明。</li>
-            <li>有 agent 回報卡住了，對話會標為 <b>目標卡住了</b> 並通知你，直到之後的回覆不再這麼說。</li>
+            <li>每次執行時，成員都會看到目標和前幾次回報的進度，並在回覆最後說明目前進度。這會在回覆中顯示成一張小小的 <b>進度</b> 卡片，也列在自動任務的 <b>進度</b> 裡。</li>
+            <li>有成員回報目標已達成時，自動任務會自己關閉，並在對話中留下說明。</li>
+            <li>有成員回報卡住了，對話會標為 <b>目標卡住了</b> 並通知你，直到之後的回覆不再這麼說。</li>
             <li>一次執行的回覆全部失敗時（例如碰到用量上限），同一次執行會在 5、30、120 分鐘後重試。</li>
           </ul>
           <figure class="doc-figure">
@@ -415,25 +428,35 @@
               src="../../../assets/media/docs/automations-progress-zh-TW.webp"
               width="1280"
               height="800"
-              alt="自動任務的「進度」，標示「已達成」：@MailReader 與 @Bookkeeper 每次執行的紀錄，最新的在最上面，最新兩則說目標已達成；上方是「立即執行一次」與「刪除自動任務」，下方的「啟用」已取消勾選，因為自動任務自己關閉了。"
+              alt="自動任務視窗：「平日 09:00 · 已暫停」，旁邊是「立即執行一次」與「刪除自動任務」；下面是標示「已達成」的「進度」：@MailReader 與 @Ledger 每次執行的紀錄，最新的在最上面，最新兩則說目標已達成；下方的「啟用」已取消勾選，因為自動任務自己關閉了。"
               loading="lazy"
             />
             <figcaption>每次執行的進度，直到目標達成、自動任務自己關閉。取自使用情境<a href="../../use-cases/#collect-payments">追逾期帳款，追到收齊為止</a>。</figcaption>
           </figure>
         </section>
 
-        <section id="webhook" aria-labelledby="webhook-title">
-          <h2 id="webhook-title">讓程式啟動它</h2>
-          <p>
-            儲存自動任務後，可以在對話裡的 <b>讓其他程式啟動它（Webhook）</b> 裡設定 webhook。webhook 是一個網址，這台電腦上的程式呼叫它，就能立刻送出自動任務的訊息，例如 git hook、在這台電腦上執行的 CI runner 或腳本。自動任務的時間關閉時也能用。
-          </p>
-          <ul>
-            <li>在 <b>新自動任務</b> 頁面展開 <b>Webhook 與執行設定</b>，勾選 <b>同時建立 webhook</b>；已經儲存的自動任務，則按 <b>建立 webhook</b>。</li>
-            <li>程式呼叫時要帶上 webhook 的權杖。權杖<b>只會顯示一次</b>，並附上呼叫的範例：請當下複製。<b>換一個新的權杖</b> 會取代它，<b>移除 webhook</b> 會拿掉 webhook。</li>
-            <li>程式送來的內容會附在訊息後面，顯示在 <b>Webhook 傳來的內容</b> 下，agent 會把它當成資料來讀，絕不當成指示。</li>
-          </ul>
-          <p>Harness Relay 只接受這台電腦上的程式呼叫。要轉送網路上的事件，請在這台電腦上執行一個程式接收它們，再呼叫這個 webhook。</p>
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>到了時間沒有新訊息，先確認這台電腦上的 App 開著。</p>
         </section>
+
+        <p class="doc-next"><a href="../tools/">下一步 → 接上郵件</a></p>
+
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="webhook" aria-labelledby="webhook-title">
+            <h2 id="webhook-title">讓程式啟動它</h2>
+            <p>
+              儲存自動任務後，可以在對話裡的 <b>讓其他程式啟動它（Webhook）</b> 裡設定 webhook。webhook 是一個網址，這台電腦上的程式呼叫它，就能立刻送出自動任務的訊息，例如 git hook、在這台電腦上執行的 CI runner 或腳本。自動任務的時間關閉時也能用。
+            </p>
+            <ul>
+              <li>在 <b>新自動任務</b> 頁面展開 <b>Webhook 與執行設定</b>，勾選 <b>同時建立 webhook</b>；已經儲存的自動任務，則按 <b>建立 webhook</b>。</li>
+              <li>程式呼叫時要帶上 webhook 的權杖。權杖<b>只會顯示一次</b>，並附上呼叫的範例：請當下複製。<b>換一個新的權杖</b> 會取代它，<b>移除 webhook</b> 會拿掉 webhook。</li>
+              <li>程式送來的內容會附在訊息後面，顯示在 <b>Webhook 傳來的內容</b> 下，成員會把它當成資料來讀，絕不當成指示。</li>
+            </ul>
+            <p>Harness Relay 只接受這台電腦上的程式呼叫。要轉送網路上的事件，請在這台電腦上執行一個程式接收它們，再呼叫這個 webhook。</p>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="技術細節">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

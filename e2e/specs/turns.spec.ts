@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures';
-import { composer, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
+import { composer, composerRowOffset, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
 import { chatWith, CLIS, eachCli, withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -67,7 +67,10 @@ test.describe('how members take turns', () => {
     await expect(page.locator('.msg-agent')).toHaveCount(1);
   });
 
-  test('a follow-up reaches the author of a finding, with a reply action and a whole-team override', async ({ page, relay }) => {
+  test('a follow-up reaches the author of a finding, then whoever answered alone, with a reply action and a whole-team override', async ({
+    page,
+    relay,
+  }) => {
     const id = await openTeamChat(
       page,
       relay,
@@ -80,9 +83,11 @@ test.describe('how members take turns', () => {
     await send(page, 'Check the release e2e:env=LOGIN_TIMEOUT@claude');
     await finishedReply(page, 'Dev');
     await settled(relay, id);
+    // Both answered: the team answers next, unless the words point back to one of them.
+    await expect(page.getByRole('status').filter({ hasText: 'The whole team answers next' })).toBeVisible();
     const why = 'What caused LOGIN_TIMEOUT?';
     await composer(page).fill(why);
-    await expect(page.getByRole('status').filter({ hasText: 'Answered by @QA' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: '@QA answers next' })).toBeVisible();
     await send(page, why);
     await expect(replies(page, 'QA')).toHaveCount(2);
     await settled(relay, id);
@@ -90,17 +95,30 @@ test.describe('how members take turns', () => {
     await expect(page.locator('.msg-user').last()).toContainText('Answered by @QA');
     const followUp = replies(page, 'Dev').first().getByRole('button', { name: 'Ask @Dev a follow-up question', exact: true });
     await expect(followUp).toHaveAttribute('title', 'Ask @Dev a follow-up question');
-    await expect(followUp).toHaveText('');
+    // QA answered alone: QA answers next, until another reply is picked.
+    await expect(page.getByRole('status').filter({ hasText: '@QA answers next' })).toBeVisible();
+    await expect(followUp).toHaveText('Follow up');
     await expect(followUp.locator('svg[aria-hidden="true"]')).toBeVisible();
     await followUp.focus();
     await followUp.press('Enter');
     await expect(composer(page)).toBeFocused();
+    await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
     await send(page, 'Why?');
     await expect(replies(page, 'Dev')).toHaveCount(2);
     await settled(relay, id);
     await expect(replies(page, 'QA')).toHaveCount(2);
-    await replies(page, 'QA').first().getByRole('button', { name: 'Ask @QA a follow-up question', exact: true }).click();
+    // Dev answered alone: the next one goes to Dev without asking, the whole team only when asked: in the
+    // words themselves too ("everyone", a new task), the team then.
+    await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
+    await composer(page).fill('Everyone, what do you think?');
+    await expect(page.getByRole('status').filter({ hasText: 'The whole team answers next' })).toBeVisible();
+    await composer(page).fill('What do you think?');
+    await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
     await page.getByRole('button', { name: 'Ask the whole team' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'The whole team answers next' })).toBeVisible();
+    // The draft stays, and Dev is one click away again.
+    await expect(composer(page)).toHaveValue('What do you think?');
+    await expect(page.getByRole('button', { name: 'Ask @Dev instead' })).toBeVisible();
     await send(page, 'What do you think?');
     await expect(replies(page, 'Dev')).toHaveCount(3);
     await settled(relay, id);
@@ -221,5 +239,100 @@ test.describe('how members take turns', () => {
 
     // Delivered before Grok's turn: Grok answers it.
     await expect(await finishedReply(page, 'Grok')).toContainText('You said: “Also look at the tests”.', { timeout: 30_000 });
+  });
+});
+
+test("the message box's text sits in the middle of the buttons beside it: empty, typed and while the team works", async ({
+  page,
+  relay,
+}) => {
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  await send(page, 'Hi');
+  await finishedReply(page, 'Claude');
+  // Empty: the placeholder beside Let the team continue; typed: the text beside Send.
+  expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+  await composer(page).fill('A follow-up question');
+  expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+  await composer(page).fill('');
+  // While the team works: Stop (bordered) as tall as the rest.
+  await send(page, 'Go slowly e2e:slow=8');
+  await expect(replies(page, 'Claude').last().locator('.live-tag')).toBeVisible();
+  expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+});
+
+for (const touch of [false, true])
+  test.describe(touch ? 'by touch' : 'with a mouse', () => {
+    test.use(touch ? { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } } : {});
+    test(`the line over the message box is as tall with the still-working line as with the decision reminder (${touch ? 'touch' : 'mouse'})`, async ({
+      page,
+      relay,
+    }) => {
+      await page.clock.install();
+      await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+      const go = async (text: string) => {
+        await composer(page).fill(text);
+        await page.locator('.composer .send').click();
+      };
+      // From the status row to the box: the line between them, whichever it is.
+      const gap = () =>
+        page.evaluate(
+          () =>
+            document.querySelector('.composer')!.getBoundingClientRect().top -
+            document.querySelector('.team-status')!.getBoundingClientRect().bottom,
+        );
+      await go('Take your time e2e:slow=40');
+      await expect(page.locator('.team-status')).toBeVisible();
+      await page.clock.fastForward(11_000);
+      await expect(page.locator('.still-working')).toBeVisible();
+      const working = await gap();
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: 20_000 });
+      await go('Print a line e2e:approve e2e:slow=40');
+      await expect(page.locator('.approval-card').first()).toBeVisible({ timeout: 20_000 });
+      await composer(page).blur();
+      await expect(page.locator('.decision-reminder')).toBeVisible();
+      expect(Math.abs((await gap()) - working)).toBeLessThanOrEqual(1);
+    });
+  });
+
+test.describe('the team status row', () => {
+  test('a member that failed stays in it after the run, with Retry, which asks it again', async ({ page, relay }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Go e2e:error');
+    const failed = await finishedReply(page, 'Claude');
+    await expect(failed.locator('.msg-error')).toBeVisible();
+    const row = page.getByRole('list', { name: 'Team progress' });
+    await expect(row.locator('.member-state.error')).toContainText("Couldn't finish.");
+    // The avatar's letter in the middle of its circle (the row's own line-height once put it low).
+    const offset = await row
+      .locator('.avatar')
+      .first()
+      .evaluate((avatar) => {
+        const range = document.createRange();
+        range.selectNodeContents(avatar);
+        const [text, circle] = [range.getBoundingClientRect(), avatar.getBoundingClientRect()];
+        return Math.abs(text.top + text.height / 2 - (circle.top + circle.height / 2));
+      });
+    expect(offset).toBeLessThan(1);
+    const prompts = () => relay.fakeLog().filter((e) => e.cli === 'claude' && e.prompt).length;
+    expect(prompts()).toBe(1);
+    await row.getByRole('button', { name: 'Retry' }).click();
+    await expect.poll(prompts).toBe(2);
+  });
+
+  test('after ten seconds of work, a line says the user can do something else meanwhile; the box stays usable', async ({ page, relay }) => {
+    await page.clock.install();
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Take your time e2e:slow=30');
+    const reply = replies(page, 'Claude').last();
+    await expect(reply.locator('.live-tag')).toBeVisible();
+    const line = page.locator('.still-working');
+    await expect(line).toHaveCount(0);
+    await page.clock.fastForward(11_000);
+    await expect(line).toHaveText('Still working on it. You can do something else meanwhile.');
+    await composer(page).fill('A thought for later');
+    await expect(composer(page)).toHaveValue('A thought for later');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(line).toHaveCount(0);
   });
 });

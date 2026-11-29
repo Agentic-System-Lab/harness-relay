@@ -19,7 +19,7 @@
     <meta property="og:title" content="Install Harness Relay · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How to install Harness Relay: the desktop app for macOS, Windows and Linux, what to do the first time it opens, what else it needs (an agent, Git, the sandboxes), how it updates itself, and how to uninstall it. Or try it in GitHub Codespaces."
+      content="How to install Harness Relay: the desktop app for macOS, Windows and Linux, what to do the first time it opens, what else it needs (a member, Git, the sandboxes), how it updates itself, and how to uninstall it. Or try it in GitHub Codespaces."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/install/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -178,7 +178,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -197,10 +197,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/" aria-current="page">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -221,6 +221,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Get started</li>
+            <li aria-current="page">Install Harness Relay</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Install Harness Relay</h1>
           <div class="doc-actions">
@@ -230,25 +237,13 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Harness Relay is a desktop app for macOS, Windows and Linux. It runs in the background on your computer and
-          shows the chat in a window of its own, already signed in. Download it, open it once, and it keeps itself up to
-          date.
-        </p>
+        <p class="lead">By the end of this page, you can download the app, open it, and see the same ask box as on the website.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
-          <li>
-            <details>
-              <summary>Download the app</summary>
-              <ol>
-                <li><a href="#download" aria-label="Download the app overview">Overview</a></li>
-                <li><a href="#use-codespaces">No computer to install it on?</a></li>
-              </ol>
-            </details>
-          </li>
+          <li><a href="#download">Download the app</a></li>
           <li>
             <details>
               <summary>Open it the first time</summary>
@@ -264,14 +259,23 @@
               <summary>What else you need</summary>
               <ol>
                 <li><a href="#what-else" aria-label="What else you need overview">Overview</a></li>
-                <li><a href="#install-an-agent">At least one agent</a></li>
-                <li><a href="#install-git">Git, for edit and parallel modes</a></li>
-                <li><a href="#sandbox-requirements">What the sandboxes need</a></li>
+                <li><a href="#install-an-agent">At least one member</a></li>
+                <li><a href="#install-git">Git, for file changes and parallel mode</a></li>
               </ol>
             </details>
           </li>
           <li><a href="#updates">Updates</a></li>
           <li><a href="#uninstall">Uninstall</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#use-codespaces">No computer to install it on?</a></li>
+                <li><a href="#sandbox-requirements">What the sandboxes need</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
@@ -331,17 +335,6 @@
             </li>
             <li><b>Linux</b>: a Linux with a desktop, on x64 or 64-bit Arm. The app is one AppImage file.</li>
           </ul>
-          <h3 id="use-codespaces">No computer to install it on?</h3>
-          <p>
-            Try it in GitHub Codespaces: a Linux machine of your own in GitHub's cloud, in your browser, with the seven
-            agents that are not open source installed and Harness Relay started. It runs on your GitHub account: a free
-            personal account includes about 60 hours of it a month. Start from the <a href="../../#start">quick start on the home page</a>, which says what
-            to expect first, or read <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">Try it in GitHub Codespaces</a>.
-          </p>
-          <p>
-            On an Intel Mac, or a server without a desktop, run Harness Relay from its source instead: see the
-            <a href="https://github.com/Agentic-System-Lab/harness-relay#quick-start">README's quick start</a>.
-          </p>
         </section>
 
         <section id="first-open" aria-labelledby="first-open-title">
@@ -373,24 +366,24 @@
             </tbody>
           </table>
           <p>
-            Harness Relay then opens the chat in its own window, signed in: there is no code to type. On a Mac, if an agent
+            Harness Relay then opens the chat in its own window, signed in: there is no code to type. On a Mac, if a member
             later works in a folder such as Documents or Desktop, or you use voice input, macOS asks whether Harness Relay
-            may do so. The question names the app because the agents run inside it: choose <b>Allow</b>.
+            may do so. The question names the app because the members run inside it: choose <b>Allow</b>.
           </p>
           <h3 id="language-and-appearance">Language, appearance and the tour</h3>
           <ul>
             <li>
               The app speaks <b>English</b> and <b>繁體中文</b>. The first time, it follows your browser's language; change it under
-              <b>Settings &amp; sign-in → Language</b>. The app's own menus follow the language its window shows.
+              <b>Settings → Appearance → Language</b>. The app's own menus follow the language its window shows.
             </li>
             <li>
               Its colours follow your system's light or dark mode. To keep one, choose <b>Light</b> or <b>Dark</b> under
-              <b>Settings &amp; sign-in → Appearance</b>; <b>Follow system</b> goes back.
+              <b>Settings → Appearance</b>; <b>Follow system</b> goes back.
             </li>
             <li>
-              A short guided tour opens the first time: nine topics with illustrations and short instructions, checked as you read
-              them (<kbd>←</kbd> and <kbd>→</kbd> to move, <kbd>Esc</kbd> to close). Next time, the home page asks whether you want
-              to read the rest. Open it again with <b>Replay the tour</b> under <b>Settings &amp; sign-in → Guided tour</b>.
+              The first time, the home page offers <b>Take the tour</b>, a short guided tour: ten topics with illustrations and short
+              instructions, checked as you read them (<kbd>←</kbd> and <kbd>→</kbd> to move, <kbd>Esc</kbd> to close). Next time, the home page asks whether you want
+              to read the rest. Open it again from <b>Settings → Appearance</b>: choose <b>New here? Take the 1-minute tour</b>.
             </li>
           </ul>
         </section>
@@ -401,7 +394,7 @@
             Closing the window does not stop Harness Relay: it keeps running, with its icon, the three dots, in the menu bar
             on macOS and in the system tray on Windows and Linux. That way the team can finish its work, and your phone can
             still reach it. To stop it, choose <b>Quit Harness Relay</b> in that menu (<kbd>⌘Q</kbd> on macOS): it stops
-            every agent first. On Windows, a click on the icon opens the chat, and the menu is on the right button.
+            every member first. On Windows, a click on the icon opens the chat, and the menu is on the right button.
           </p>
           <table class="doc-table">
             <thead>
@@ -433,7 +426,7 @@
               </tr>
               <tr>
                 <th scope="row">Restart server…</th>
-                <td>Starts Harness Relay again, for example after you installed an agent in a terminal. Replies in progress stop.</td>
+                <td>Starts Harness Relay again, for example after you installed a member's program in a terminal. Replies in progress stop.</td>
               </tr>
               <tr>
                 <th scope="row">Update to …</th>
@@ -455,45 +448,27 @@
 
         <section id="what-else" aria-labelledby="what-else-title">
           <h2 id="what-else-title">What else you need</h2>
-          <h3 id="install-an-agent">At least one agent</h3>
+          <h3 id="install-an-agent">At least one member</h3>
           <p>
-            Harness Relay works with the coding agents you have: any of the seven you sign in to (Claude Code, Codex, Grok,
+            Your members are programs you already have: any of the seven you sign in to (Claude Code, Codex, Grok,
             Cursor, Antigravity, Copilot and Muse Code; Antigravity takes a Gemini API key instead) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
-            Pi), in any mix. One is enough to start. <a href="../agents/">Connect your agents</a> shows how to sign each one
+            Pi), in any mix. One is enough to start. <a href="../agents/">Add members</a> shows how to sign each one
             in.
           </p>
           <p>
-            You don't have to install them yourself. When Harness Relay does not find an agent, its card under
-            <b>Settings &amp; sign-in</b> shows a button to install it. One click installs it in a folder of its own, for
+            You don't have to install them yourself. When Harness Relay does not find a member's program, its card, under <b>＋ Add a member</b> in
+            <b>Settings → Members</b>, shows a button to install it. One click installs it in a folder of its own, for
             Harness Relay alone, shows the installer's output as it goes, and checks that it runs; <b>Remove</b> takes it away
-            again. Claude Code, Codex and Copilot install this way even without Node.js on your computer. If you install an
-            agent yourself in a terminal while the app is open, choose <b>Restart server…</b> in its menu so that it finds
-            the agent.
+            again. Claude Code, Codex and Copilot install this way even without Node.js on your computer. If you install a
+            member's program yourself in a terminal while the app is open, choose <b>Restart server…</b> in its menu so that it finds
+            the program.
           </p>
-          <h3 id="install-git">Git, for edit and parallel modes</h3>
+          <h3 id="install-git">Git, for file changes and parallel mode</h3>
           <p>
-            When agents may change files, Harness Relay uses <a href="https://git-scm.com/downloads">Git</a> to record what
-            each reply changed and to give each agent a copy of its own in parallel mode. Install it if you don't have it.
+            When members may change files, Harness Relay uses <a href="https://git-scm.com/downloads">Git</a> to record what
+            each reply changed and to give each member a copy of its own in parallel mode. Install it if you don't have it.
             You don't need to know Git: Harness Relay never commits to your branch.
           </p>
-          <h3 id="sandbox-requirements">What the sandboxes need</h3>
-          <p>
-            Unless you give a chat full access, the commands most agents run go in your system's sandbox, which lets them
-            write only in the chat's folders. When the sandboxes are missing something on your computer, <b>New chat</b> first shows a dialog
-            that lists it. Choose <b>Install (strongly recommended)</b>: on Linux it asks for your administrator password
-            (or gives you the command to run in a terminal), then installs the packages; <b>Not now</b> closes it. The same list, with <b>Install</b>, is always under
-            <b>Settings &amp; sign-in → Sandboxes</b>. On Windows there is nothing to install: only Codex and Copilot have a sandbox there, and they need nothing.
-          </p>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>
-                Without what they need, the agents' commands fail rather than run outside the sandbox. The open-source agents
-                run in Harness Relay's own sandbox; on native Windows they run with full access only. See
-                <a href="../permissions/">Permissions and approvals</a>.
-              </p>
-            </div>
-          </div>
         </section>
 
         <section id="updates" aria-labelledby="updates-title">
@@ -503,15 +478,15 @@
           </p>
           <ol class="doc-steps">
             <li>
-              The menu shows <b>Update to</b> and the new version, and the chat offers it once in a dialog and in the
-              <b>Version</b> card at the top of <b>Settings &amp; sign-in</b>. <b>What’s changed</b> lists every change since
+              The menu shows <b>Update to</b> and the new version, and the chat offers it once in a dialog,
+              <b>A new version is out</b>, and under <b>Settings → Advanced → Version</b>. <b>What’s changed</b> lists every change since
               your version; <b>Later</b> stops it offering that version.
             </li>
             <li>
-              Choose <b>Update</b>. The app downloads the new version and checks it against the checksum GitHub publishes.
+              Choose <b>Update once the team is done</b>. The app gets the new version and checks it against the checksum GitHub publishes.
             </li>
             <li>
-              It waits until no chat has agents at work (a chat waiting for your answer does not count), then quits and opens
+              It waits until no chat has members at work (a chat waiting for your answer does not count), then quits and opens
               again as the new version. <b>Switch to the new version now…</b> in the menu switches at once, stopping the
               replies.
             </li>
@@ -550,13 +525,58 @@
           </ol>
         </section>
 
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If you don't see the ask box once it's open, look up what you see in <a href="../troubleshooting/">Troubleshooting</a>.</p>
+        </section>
+
+        <p class="doc-next"><a href="../agents/">Next → Add your first member</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="use-codespaces" aria-labelledby="use-codespaces-title">
+            <h2 id="use-codespaces-title">No computer to install it on?</h2>
+            <p>
+              Try it in GitHub Codespaces: a Linux machine of your own in GitHub's cloud, in your browser, with the seven
+              members that are not open source installed and Harness Relay started. It runs on your GitHub account: a free
+              personal account includes about 60 hours of it a month. Start from the <a href="../../#start">quick start on the home page</a>, which says what
+              to expect first, or read <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">Try it in GitHub Codespaces</a>.
+            </p>
+            <p>
+              On an Intel Mac, or a server without a desktop, run Harness Relay from its source instead: see the
+              <a href="https://github.com/Agentic-System-Lab/harness-relay#quick-start">README's quick start</a>.
+            </p>
+          </section>
+
+          <section id="sandbox-requirements" aria-labelledby="sandbox-requirements-title">
+            <h2 id="sandbox-requirements-title">What the sandboxes need</h2>
+            <p>
+              Unless you give a chat full access, the commands most members run go in your system's sandbox, which lets them
+              write only in the chat's folders. When the sandboxes are missing something on your computer, <b>New chat</b> first shows a dialog
+              that lists it. Choose <b>Install (strongly recommended)</b>: on Linux it asks for your administrator password
+              (or gives you the command to run in a terminal), then installs the packages; <b>Not now</b> closes it. The same list, with <b>Install</b>, is always under
+              <b>Settings → Advanced → Sandboxes</b>. On Windows there is nothing to install: only Codex and Copilot have a sandbox there, and they need nothing.
+            </p>
+            <div class="doc-note is-warn">
+              <svg aria-hidden="true"><use href="#i-shield" /></svg>
+              <div>
+                <p>
+                  Without what they need, the members' commands fail rather than run outside the sandbox. The open-source members
+                  run in Harness Relay's own sandbox; on native Windows they run with full access only. See
+                  <a href="../permissions/">Permissions and approvals</a>.
+                </p>
+              </div>
+            </div>
+          </section>
+        </details>
+
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
             <p>The user guide covers the rest: every menu item, how updates are checked, what differs from running from source, and the data the app keeps.</p>
             <ul>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#desktop-app">Desktop app</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#installing-a-cli-from-settings">Installing an agent from Settings</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#installing-a-cli-from-settings">Installing a member from Settings</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#setting-up-the-sandboxes">Setting up the sandboxes</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">Try it in GitHub Codespaces</a></li>
             </ul>
@@ -565,7 +585,7 @@
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../" rel="prev"><span>Previous</span><b>Overview</b></a>
-          <a href="../agents/" rel="next"><span>Next</span><b>Connect your agents</b></a>
+          <a href="../agents/" rel="next"><span>Next</span><b>Add members</b></a>
         </nav>
       </div>
     </main>

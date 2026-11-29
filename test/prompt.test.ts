@@ -258,7 +258,7 @@ describe('buildBriefing', () => {
     expect(briefing).toContain('Draft a Teams channel or chat message with teams_send_message');
     expect(briefing).toContain('selects Send in the chat to post it');
     expect(briefing).toContain('Never send a Teams message through another connector, the browser or the command line');
-    expect(briefing).toContain('Settings → Apps and tools → Microsoft Teams');
+    expect(briefing).toContain('Settings → Apps → Microsoft Teams');
   });
 
   it("names the snapshot each teammate's worktree started from", () => {
@@ -384,7 +384,7 @@ describe('buildBriefing', () => {
     );
     expect(briefing).toContain('# Tool library: left out of this turn');
     expect(briefing).toContain(
-      '- linear: its sign-in no longer works; the user can sign in to it again in Settings → Apps and tools → Tool library → MCP servers\n',
+      '- linear: its sign-in no longer works; the user can sign in to it again in Settings → Advanced → Tool library → MCP servers\n',
     );
     expect(briefing).toContain('- notion: its sign-in could not be renewed just now');
     // The user's note, in their language, is the reply's; the briefing stays in English.

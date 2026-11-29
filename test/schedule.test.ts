@@ -535,7 +535,7 @@ describe('the schedule form', () => {
     };
     expect(draftProblems(mixed, MON, en)).toEqual([
       'Thing 1 to wait for: pick the mail account to check',
-      'Thing 2 to wait for: give a pattern for files in the working directory (not a full path, and without ..)',
+      'Thing 2 to wait for: give a pattern for files in the folder (not a full path, and without ..)',
     ]);
     expect(draftProblems(mixed, MON, zhTW)[0]).toBe('要等的第 1 件事：請選擇要檢查的郵件帳號');
     // A pattern as the server keeps it: ./ before it is the same pattern.
@@ -571,17 +571,17 @@ describe('the schedule form', () => {
       ],
     };
     expect(describeRepeat(mailAndFile, en, 'en')).toBe(
-      'When a new mail from bank arrives, or when a file matching invoices/* appears or changes in the working directory, or 5 minutes before each event begins',
+      'When a new mail from bank arrives, or when a file matching invoices/* appears or changes in the folder, or 5 minutes before each event begins',
     );
     expect(describeRepeat(mailAndFile, zhTW, 'zh-TW')).toBe(
-      '收到 bank 寄來的新郵件時，或工作目錄中符合 invoices/* 的檔案出現或變動時，或每個行程開始前 5 分鐘',
+      '收到 bank 寄來的新郵件時，或資料夾中符合 invoices/* 的檔案出現或變動時，或每個行程開始前 5 分鐘',
     );
     expect(describeTriggers(mailAndFile.triggers.slice(0, 1), en)).toBe('When a new mail from bank arrives');
     expect(sidebarScheduleTitle({ enabled: true, triggers: mailAndFile.triggers.slice(0, 2) }, en, 'en')).toBe(
-      'Automation: when a new mail from bank arrives, or when a file matching invoices/* appears or changes in the working directory',
+      'Automation: when a new mail from bank arrives, or when a file matching invoices/* appears or changes in the folder',
     );
     expect(sidebarScheduleTitle({ enabled: true, triggers: mailAndFile.triggers.slice(0, 2) }, zhTW, 'zh-TW')).toBe(
-      '自動任務：收到 bank 寄來的新郵件時，或工作目錄中符合 invoices/* 的檔案出現或變動時',
+      '自動任務：收到 bank 寄來的新郵件時，或資料夾中符合 invoices/* 的檔案出現或變動時',
     );
     // How its checks go: each one's, and as one (not yet checked until each is; the first error; the last check, the next one).
     const [mailTr, fileTr] = (mailAndFile as Extract<ScheduleRepeat, { kind: 'event' }>).triggers as [ScheduleTrigger, ScheduleTrigger];
@@ -595,7 +595,7 @@ describe('the schedule form', () => {
     );
     expect(triggerStates(checked, en, 'en')).toEqual([
       `When a new mail from bank arrives · Checked ${formatWhen(MON, 'en')} · next check ${formatWhen(MON + 120_000, 'en')}`,
-      `When a file matching invoices/* appears or changes in the working directory · Checked ${formatWhen(MON + 60_000, 'en')} · next check ${formatWhen(MON + 180_000, 'en')}`,
+      `When a file matching invoices/* appears or changes in the folder · Checked ${formatWhen(MON + 60_000, 'en')} · next check ${formatWhen(MON + 180_000, 'en')}`,
     ]);
     const failing = { ...checked, watches: [mailWatch, { ...fileWatch, error: 'disk gone' }] };
     expect(scheduleState(failing, en, 'en')).toBe('The check failed: disk gone');
@@ -729,16 +729,14 @@ describe('the schedule form', () => {
     // A file: a pattern inside the working directory (`./` alone is none).
     for (const pattern of ['', './', '/etc/x', 'C:\\x', '../x', 'a/../b']) {
       expect(draftProblems(withTrigger({ source: 'file', pattern }), MON, en)).toEqual([
-        'Give a pattern for files in the working directory (not a full path, and without ..)',
+        'Give a pattern for files in the folder (not a full path, and without ..)',
       ]);
     }
     const file = withTrigger({ source: 'file', pattern: ' reports/*.csv ' });
     expect(toUpdate(file).repeat).toEqual({ kind: 'event', triggers: [{ source: 'file', pattern: 'reports/*.csv' }] });
-    expect(describeRepeat(toUpdate(file).repeat, en, 'en')).toBe(
-      'When a file matching reports/*.csv appears or changes in the working directory',
-    );
+    expect(describeRepeat(toUpdate(file).repeat, en, 'en')).toBe('When a file matching reports/*.csv appears or changes in the folder');
     expect(sidebarScheduleTitle({ enabled: true, triggers: [{ source: 'file', pattern: '*.log' }] }, zhTW, 'zh-TW')).toBe(
-      '自動任務：工作目錄中符合 *.log 的檔案出現或變動時',
+      '自動任務：資料夾中符合 *.log 的檔案出現或變動時',
     );
     // Switching sources keeps what was typed for the others.
     const switched = { ...cal, triggers: [{ ...cal.triggers[0]!, source: 'mail' as const, account: 'work' }] };

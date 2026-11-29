@@ -5,7 +5,7 @@ import { homePage } from '../support/app';
 import { DEV_WEB_DIR } from '../support/paths';
 
 /*
- * What the agents' sandboxes lack, asked as New chat opens, and Settings → Sandboxes. What a computer
+ * What the agents' sandboxes lack, asked as New chat opens, and Settings → Advanced → Sandboxes. What a computer
  * lacks is its own (CI's runners differ), so the server's answers (`GET /api/sandbox-setup`, the
  * install) are the test's: `src/server/sandboxSetup.ts` itself is covered by test/sandbox-setup.test.ts.
  */
@@ -47,16 +47,16 @@ const newChat = (page: Page) => page.getByRole('button', { name: 'New chat' }).f
 test.describe('what the sandboxes need', () => {
   test.use({ sandboxAsk: true });
 
-  test('New chat asks to install it, strongly recommended; Not now leaves it to Settings → Sandboxes', async ({ page }) => {
+  test('New chat asks to install it, strongly recommended; Not now leaves it to Settings → Advanced → Sandboxes', async ({ page }) => {
     await answer(page, [{ platform: 'linux', needs: [PACKAGES], admin: 'pkexec' }]);
     await newChat(page);
     const d = dialog(page);
     await expect(d).toBeVisible();
     await expect(d).toContainText('installing it now is strongly recommended');
     await expect(d).toContainText('Linux packages: bubblewrap, socat');
-    await expect(d).toContainText('for the sandboxes of Claude Code, the open-source agents');
+    await expect(d).toContainText('for the sandboxes of Claude Code, the open-source members');
     await expect(d).toContainText('your system asks for the administrator password in a window of its own');
-    await expect(d).toContainText('You can install it any time in Settings → Sandboxes.');
+    await expect(d).toContainText('You can install it any time in Settings → Advanced → Sandboxes.');
     await expect(d.getByRole('button', { name: 'Install (strongly recommended)' })).toBeVisible();
     await d.getByRole('button', { name: 'Not now' }).click();
     await expect(d).toHaveCount(0);
@@ -148,7 +148,7 @@ test.describe('what the sandboxes need, in a development build', () => {
   // React's StrictMode runs each effect twice there: the view must still arrive.
   test.use({ sandboxAsk: true, serverEnv: { RELAY_WEB_DIR: DEV_WEB_DIR } });
 
-  test('New chat still asks, and Settings → Sandboxes still lists it', async ({ page }) => {
+  test('New chat still asks, and Settings → Advanced → Sandboxes still lists it', async ({ page }) => {
     await answer(page, [{ platform: 'linux', needs: [PACKAGES], admin: 'sudo' }]);
     await newChat(page);
     const d = dialog(page);

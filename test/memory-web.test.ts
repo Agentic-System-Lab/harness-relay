@@ -65,7 +65,7 @@ describe('long-term memory in Settings', () => {
 
   it('says who wrote a note, and which note replaced one', () => {
     expect(authorText(en, note({ id: 'x', author: { kind: 'agent', name: 'Alice', provider: 'codex' } }))).toBe('@Alice (Codex)');
-    expect(authorText(en, note({ id: 'x', author: { kind: 'lead', provider: 'claude' } }))).toBe('the lead agent');
+    expect(authorText(en, note({ id: 'x', author: { kind: 'lead', provider: 'claude' } }))).toBe('the lead member');
     expect(authorText(en, note({ id: 'x' }))).toBe('you');
     expect(replacedBy(notes, 'm_3')).toBe('m_2');
     expect(replacedBy(notes, 'm_1')).toBeUndefined();
@@ -75,7 +75,7 @@ describe('long-term memory in Settings', () => {
 describe('what Settings says of tidying', () => {
   const when = (ms: number) => `t${ms}`;
   it('says the lead agent is tidying, how the last tidying went, and what changed since, without a stray separator', () => {
-    expect(tidyStatus(en, { tidying: true, changedSinceTidy: 3 }, when)).toBe('The lead agent is tidying the memory…');
+    expect(tidyStatus(en, { tidying: true, changedSinceTidy: 3 }, when)).toBe('The lead member is tidying the memory…');
     expect(tidyStatus(en, { tidying: false, changedSinceTidy: 0 }, when)).toBe('');
     expect(tidyStatus(en, { tidying: false, changedSinceTidy: 2 }, when)).toBe('2 notes changed since the last tidying');
     expect(tidyStatus(en, { tidying: false, changedSinceTidy: 1, lastTidy: { at: 5, changes: 1, summary: 'Merged two.' } }, when)).toBe(

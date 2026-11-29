@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   FILE_LIMITS,
   TEAM_WORKTREE,
@@ -11,20 +11,36 @@ import {
 import { filePreviewTarget, type PreviewSelection } from '../appPreview';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { SHOW_LOADING_MS, STILL_WORKING_MS } from '../dialogs';
 import { canEdit } from '../fileEdit';
-import { codeLanguage, crumbs, filterEntries, isMarkdown, joinPath, lineCount, parentPath, zipChoice } from '../files';
+import {
+  codeLanguage,
+  crumbs,
+  fileTouches,
+  filterEntries,
+  isMarkdown,
+  joinPath,
+  lineCount,
+  parentPath,
+  touchInside,
+  zipChoice,
+  type FileTouch,
+} from '../files';
 import { readNotebook } from '../notebook';
-import { formatBytes, relativeTime } from '../util';
+import { PROVIDER_COLOR, formatBytes, relativeTime } from '../util';
 import { CodeView } from './CodeView';
 import { CopyButton } from './CopyButton';
+import { DiscardConfirm } from './DiscardConfirm';
 import { FileEditor, useFolderWrites } from './FileEditing';
 import { ChevronIcon, CopyIcon, DownloadIcon, FolderIcon, PencilIcon, TrashIcon } from './icons';
 import { Markdown } from './Markdown';
 import { NotebookPreview } from './NotebookPreview';
+import { useAfter } from './useAfter';
 import { useDialog } from './useDialog';
-
-/** Where each conversation's browser was last, so reopening it comes back there. */
-const lastPlace = new Map<string, { root: string; dir: string; file?: string }>();
+import '../dialogs.css';
+import { Loading } from './Loading';
+import { lastPlace } from '../filePlaces';
+import { PdfPreview } from './PdfPreview';
 
 /** A dialog to browse the conversation's working directory (or an agent's worktree) and preview files. */
 export function FileBrowser({
@@ -40,10 +56,14 @@ export function FileBrowser({
   const dialog = useRef<HTMLDivElement>(null);
   /** A file being edited holds changes not saved: leaving it asks first. */
   const unsaved = useRef(false);
-  /** Runs `go` unless there are unsaved changes the user would rather keep. */
+  /** Where the user was going when asked whether to discard what they typed (DiscardConfirm). */
+  const [leaveTo, setLeaveTo] = useState<(() => void) | null>(null);
+  /** Runs `go`, once the user agreed to discard the unsaved changes, if there are any. */
   const leaving = (go: () => void) => {
-    if (unsaved.current && !confirm(t.filesEdit.discard)) return;
-    unsaved.current = false;
+    if (unsaved.current) {
+      setLeaveTo(() => go);
+      return;
+    }
     go();
   };
   useDialog(dialog, () => leaving(onClose));
@@ -178,6 +198,22 @@ export function FileBrowser({
       }),
   });
   const writable = !loading && Boolean(listing.writable);
+  // Who of the team changed each file here last, from the replies' own record of their turns.
+  const shownRoot = roots.find((r) => r.id === root);
+  const touches = useMemo(
+    () =>
+      listing && listing.root === root && shownRoot
+        ? fileTouches(conv.messages, conv.agents, shownRoot, listing.canonicalRoot, conv.worktrees)
+        : new Map<string, FileTouch>(),
+    [conv.messages, conv.agents, conv.worktrees, listing, root, shownRoot?.path, shownRoot?.agentId],
+  );
+  // A working directory's crumb is its folder's own name; a worktree's, whose it is.
+  const rootCrumb = shownRoot?.agentId ? rootName(root) : rootPath.split(/[\\/]/).filter(Boolean).pop() || rootName(root);
+  const separator = rootPath.includes('\\') ? '\\' : '/';
+  const folderPath = dir ? `${rootPath.replace(/[\\/]+$/, '')}${separator}${dir.split('/').join(separator)}` : rootPath;
+  const listId = useId();
+  const showLoading = useAfter(loading && !listError, SHOW_LOADING_MS);
+  const stillLoading = useAfter(loading && !listError, STILL_WORKING_MS);
 
   return (
     <div className="modal-scrim" onClick={() => leaving(onClose)}>
@@ -219,10 +255,6 @@ export function FileBrowser({
             ×
           </button>
         </header>
-        {/* Right-to-left so a long path is cut at its start; the path itself still reads left to right. */}
-        <p className="muted small file-root-path" title={rootPath}>
-          <span dir="ltr">{rootPath}</span>
-        </p>
 
         <div className="file-browser-body">
           <section
@@ -231,20 +263,32 @@ export function FileBrowser({
             data-drop={t.filesEdit.dropHere(folderName)}
             {...writes.dropProps}
           >
-            <nav className="file-crumbs" aria-label={t.files.rootLabel}>
-              {crumbs(dir).map((c, i, all) => (
-                <span key={c.path}>
-                  {i > 0 && <span className="crumb-sep">/</span>}
-                  {i === all.length - 1 ? (
-                    <span className="crumb current">{c.name || rootName(root)}</span>
-                  ) : (
-                    <button className="link-button crumb" onClick={() => setDir(c.path)}>
-                      {c.name || rootName(root)}
-                    </button>
-                  )}
-                </span>
-              ))}
-            </nav>
+            {/* Folder names only (design §10.3); the whole path is under ⋯, to copy. */}
+            <div className="file-crumbs-row">
+              <nav className="file-crumbs" aria-label={t.files.rootLabel}>
+                {crumbs(dir).map((c, i, all) => (
+                  <span key={c.path}>
+                    {i > 0 && (
+                      <span className="crumb-sep" aria-hidden="true">
+                        ›
+                      </span>
+                    )}
+                    {i === all.length - 1 ? (
+                      <span className="crumb current" aria-current="location">
+                        {c.name || rootCrumb}
+                      </span>
+                    ) : (
+                      <button className="link-button crumb" onClick={() => setDir(c.path)}>
+                        {c.name || rootCrumb}
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </nav>
+              <MoreMenu>
+                <CopyButton className="ghost small-button" label={t.files.copyPath} icon={<CopyIcon size={14} />} text={() => folderPath} />
+              </MoreMenu>
+            </div>
             <div className="file-tools">
               <button
                 className="icon-button"
@@ -297,27 +341,58 @@ export function FileBrowser({
               zipError && <p className="error-line small">{zipError}</p>
             )}
             {listError ? (
-              <p className="error-line">{listError}</p>
+              <Failure sentence={t.files.listFailed} reason={listError} onRetry={() => setReload((n) => n + 1)} />
             ) : loading ? (
-              <p className="muted small">{t.common.loading}</p>
+              showLoading &&
+              (stillLoading ? (
+                <p className="muted small loading-line" role="status">
+                  <Loading />
+                  {t.dialogs.stillWorking}
+                </p>
+              ) : (
+                <Loading />
+              ))
             ) : (
               <>
                 <ul className="file-list">
-                  {entries.map((e) => {
+                  {entries.map((e, i) => {
                     const path = joinPath(dir, e.name);
+                    // Its second line: who of the team changed it last (a folder: a file in it), else for a file that none did.
+                    const touch = e.kind === 'dir' ? touchInside(touches, path) : touches.get(path);
+                    const subId = `${listId}-${i}`;
                     return (
                       <li key={e.name} className="file-row">
                         <button
                           className={`file-item ${e.kind} ${file === path ? 'selected' : ''}`}
                           onClick={() => open(e)}
                           title={e.link ? `${e.name} (${t.files.linkHint})` : e.name}
+                          // Named by the file alone; its second line describes it.
+                          aria-label={e.name}
+                          aria-describedby={touch || e.kind !== 'dir' ? subId : undefined}
                         >
                           <span className="file-icon" aria-hidden="true">
                             {e.kind === 'dir' ? <FolderIcon size={16} /> : <FileGlyph />}
                           </span>
-                          <span className="file-name">
-                            {e.name}
-                            {e.link && <span className="muted"> ↗</span>}
+                          <span className="file-text">
+                            <span className="file-name">
+                              {e.name}
+                              {e.link && <span className="muted"> ↗</span>}
+                            </span>
+                            {touch ? (
+                              <span className="file-sub" id={subId}>
+                                <i
+                                  className="file-sub-dot"
+                                  style={{ background: touch.provider ? PROVIDER_COLOR[touch.provider] : undefined }}
+                                />
+                                {(e.kind === 'dir' ? t.files.changedInside : t.files.changedBy)(touch.name, relativeTime(touch.at, t))}
+                              </span>
+                            ) : (
+                              e.kind !== 'dir' && (
+                                <span className="file-sub" id={subId}>
+                                  {t.files.unchanged}
+                                </span>
+                              )
+                            )}
                           </span>
                         </button>
                         {e.kind === 'dir' && (
@@ -363,6 +438,7 @@ export function FileBrowser({
                 rootPath={rootPath}
                 path={file}
                 writable={!loading && Boolean(listing.writable)}
+                readOnly={loading ? undefined : listing.readOnly}
                 startEditing={editOnOpen === file}
                 onPreview={previewApp}
                 onBack={() => leaving(() => setFile(undefined))}
@@ -376,6 +452,77 @@ export function FileBrowser({
             )}
           </section>
         </div>
+      </div>
+      {leaveTo && (
+        <DiscardConfirm
+          onDiscard={() => {
+            unsaved.current = false;
+            setLeaveTo(null);
+            leaveTo();
+          }}
+          onKeep={() => setLeaveTo(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** What could not be done, then Retry, and the technical reason folded under Details (design §8.8). */
+function Failure({ sentence, reason, onRetry }: { sentence: string; reason: string; onRetry: () => void }) {
+  const t = useT();
+  return (
+    <div className="dialog-failure" role="alert">
+      <p>{sentence}</p>
+      <button type="button" className="ghost small-button" onClick={onRetry}>
+        {t.dialogs.retry}
+      </button>
+      <details className="dialog-details">
+        <summary>{t.dialogs.details}</summary>
+        <pre>{reason}</pre>
+      </details>
+    </div>
+  );
+}
+
+/** ⋯: the actions that need no room of their own (the whole path, to copy). Escape or a click elsewhere closes it. */
+function MoreMenu({ children }: { children: ReactNode }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [open]);
+  return (
+    <div
+      className="more-menu"
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !open) return;
+        // Only the menu closes, not the dialog it is in.
+        e.stopPropagation();
+        setOpen(false);
+        box.current?.querySelector<HTMLButtonElement>('.more-menu-button')?.focus();
+      }}
+    >
+      <button
+        type="button"
+        className="icon-button more-menu-button"
+        aria-label={t.files.more}
+        title={t.files.more}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+      >
+        ⋯
+      </button>
+      <div className="more-menu-list" id={id} hidden={!open}>
+        {children}
       </div>
     </div>
   );
@@ -405,6 +552,7 @@ function Preview({
   rootPath,
   path,
   writable,
+  readOnly,
   startEditing,
   onBack,
   onPreview,
@@ -417,6 +565,8 @@ function Preview({
   path: string;
   /** The Files panel may write in this root (`FileListing.writable`). */
   writable: boolean;
+  /** Why it may not (`FileListing.readOnly`). */
+  readOnly?: string;
   /** Open in the editor once loaded (a file just made). */
   startEditing: boolean;
   onBack: () => void;
@@ -443,7 +593,15 @@ function Preview({
     });
   }, [conv.id, root, path]);
   useEffect(load, [load]);
-  const editable = canEdit({ writable }, preview);
+  // A PDF is drawn (PdfPreview), whatever the server took it for: a small one reads as text, and is not edited.
+  const isPdf = /\.pdf$/i.test(name);
+  const [pdfPages, setPdfPages] = useState<number>();
+  useEffect(() => setPdfPages(undefined), [conv.id, root, path]);
+  const editable = !isPdf && canEdit({ writable }, preview);
+  // A text file it could edit in a folder where it may write: here it may not (design §11.3, no permission).
+  const lockedHere = !isPdf && !writable && canEdit({ writable: true }, preview);
+  const showLoading = useAfter(!preview && !error, SHOW_LOADING_MS);
+  const stillLoading = useAfter(!preview && !error, STILL_WORKING_MS);
   /** Editing, while the file can still be edited (not once a reload found it too large or gone). */
   const inEditor = editing && editable;
   const showNotebook = notebook && !source && !inEditor;
@@ -457,7 +615,19 @@ function Preview({
 
   const raw = api.rawFileUrl(conv.id, root, path);
   const app = filePreviewTarget(path);
-  const fullPath = `${rootPath.replace(/[\\/]+$/, '')}/${path}`;
+  const separator = rootPath.includes('\\') ? '\\' : '/';
+  const fullPath = `${rootPath.replace(/[\\/]+$/, '')}${separator}${path.split('/').join(separator)}`;
+  const download = (
+    <a
+      className="ghost small-button button-link"
+      href={api.downloadFileUrl(conv.id, root, path)}
+      download={name}
+      title={t.files.downloadHint(name)}
+    >
+      <DownloadIcon size={14} />
+      {t.files.download}
+    </a>
+  );
 
   return (
     <div className="preview">
@@ -470,11 +640,15 @@ function Preview({
           {preview && (
             <span className="muted small">
               {formatBytes(preview.size)}
-              {showNotebook
-                ? ` · ${t.files.cells(notebook.cells.length)}`
-                : preview.kind === 'text' && preview.text
-                  ? ` · ${t.files.lines(lineCount(preview.text))}`
-                  : ''}{' '}
+              {isPdf
+                ? pdfPages
+                  ? ` · ${t.files.pdfPages(pdfPages)}`
+                  : ''
+                : showNotebook
+                  ? ` · ${t.files.cells(notebook.cells.length)}`
+                  : preview.kind === 'text' && preview.text
+                    ? ` · ${t.files.lines(lineCount(preview.text))}`
+                    : ''}{' '}
               · {relativeTime(preview.mtime, t)}
             </span>
           )}
@@ -506,28 +680,26 @@ function Preview({
               {t.files.openRaw}
             </a>
           )}
-          {preview && (
-            <a
-              className="ghost small-button button-link"
-              href={api.downloadFileUrl(conv.id, root, path)}
-              download={name}
-              title={t.files.downloadHint(name)}
-            >
-              <DownloadIcon size={14} />
-              {t.files.download}
-            </a>
-          )}
-          <CopyButton className="ghost small-button" label={t.files.copyPath} icon={<CopyIcon size={14} />} text={() => fullPath} />
+          {preview && download}
           {/* Not while editing: what was typed would go. */}
           {!inEditor && (
             <button className="icon-button" onClick={load} aria-label={t.files.refresh} title={t.files.refresh}>
               ↻
             </button>
           )}
+          <MoreMenu>
+            <CopyButton className="ghost small-button" label={t.files.copyPath} icon={<CopyIcon size={14} />} text={() => fullPath} />
+          </MoreMenu>
         </div>
       </div>
+      {lockedHere && !error && (
+        <div className="file-locked">
+          <p className="small">{t.files.readOnly}</p>
+          {readOnly && <p className="muted small">{readOnly}</p>}
+        </div>
+      )}
       {error ? (
-        <p className="error-line">{error}</p>
+        <Failure sentence={t.files.fileFailed} reason={error} onRetry={load} />
       ) : inEditor && preview ? (
         <FileEditor
           key={preview.version}
@@ -545,7 +717,27 @@ function Preview({
           }}
         />
       ) : !preview ? (
-        <p className="muted small">{t.common.loading}</p>
+        showLoading &&
+        (stillLoading ? (
+          <p className="muted small loading-line" role="status">
+            <Loading />
+            {t.dialogs.stillWorking}
+          </p>
+        ) : (
+          <Loading />
+        ))
+      ) : isPdf ? (
+        <PdfPreview
+          key={`${root}:${path}:${preview.size}:${preview.mtime}`}
+          url={api.downloadFileUrl(conv.id, root, path)}
+          onPages={setPdfPages}
+          fallback={
+            <div className="preview-empty preview-unshown">
+              <p className="muted">{t.files.binary}</p>
+              {download}
+            </div>
+          }
+        />
       ) : preview.kind === 'image' ? (
         <div className="preview-media">
           <img src={raw} alt={name} />
@@ -559,17 +751,36 @@ function Preview({
       ) : (
         <>
           {notebookText && !notebook && <p className="warn-line small">{t.files.notebookUnreadable}</p>}
-          <TextContent name={name} preview={preview} source={source} />
+          <TextContent name={name} preview={preview} source={source} download={download} />
         </>
       )}
     </div>
   );
 }
 
-/** A text file's content: Markdown rendered (unless `source`), anything else as code; or why it is not shown. */
-export function TextContent({ name, preview, source }: { name: string; preview: FilePreview; source: boolean }) {
+/**
+ * A text file's content: Markdown rendered (unless `source`), anything else as code; or why it is not
+ * shown, with `download` beside it when it cannot be (design §11.3).
+ */
+export function TextContent({
+  name,
+  preview,
+  source,
+  download,
+}: {
+  name: string;
+  preview: FilePreview;
+  source: boolean;
+  download?: ReactNode;
+}) {
   const t = useT();
-  if (preview.kind !== 'text') return <p className="muted preview-empty">{t.files.binary}</p>;
+  if (preview.kind !== 'text')
+    return (
+      <div className="preview-empty preview-unshown">
+        <p className="muted">{t.files.binary}</p>
+        {download}
+      </div>
+    );
   if (!preview.text) return <p className="muted preview-empty">{t.files.emptyFile}</p>;
   return (
     <>

@@ -14,12 +14,12 @@
 
 - 你做了什麼、預期會發生什麼，以及實際發生了什麼；
 - 你怎麼執行 Harness Relay（桌面 app、`npm start` 或 `npm run dev`）；
-- 作業系統、Node.js 版本（`node --version`）與 Harness Relay 的版本（桌面 app 在**設定與登入 → 版本**，或是 commit：`git rev-parse --short HEAD`）；
+- 作業系統、Node.js 版本（`node --version`）與 Harness Relay 的版本（桌面 app 在**設定 → 進階 → 版本**，或是 commit：`git rev-parse --short HEAD`）；
 - 用到的 agent CLI 與版本（`claude --version`、`codex --version`、`grok --version`、`cursor-agent --version`、`agy --version`、`copilot --version`、`muse --version`、`opencode --version`…），開源 agent 再加上模型來源的種類（API 或你自己的端點，以及哪一種伺服器）；
 - 對話的模式（圓桌、平行或接力）、權限（唯讀、可編輯或完全存取），以及是否直接採用首席 agent 組的團隊；
 - 訊息上顯示的錯誤（裡面附有 CLI stderr 的最後一段），以及同一時間伺服器的輸出（用 `npm run dev` 時是其中的 `[server]` 行；桌面 app 則是選單裡的**查看記錄檔**）。
 
-在 app 裡，也可以用**回報問題**（「設定與登入」那一行最右邊的對話框圖示）改用 email 寄出回報，版本與系統資訊會自動附上。
+在 app 裡，也可以用**回報問題**（「設定」那一行最右邊的對話框圖示）改用 email 寄出回報，版本與系統資訊會自動附上。
 
 貼上 log 或截圖之前，請先移除 API key、token，以及專案中任何你不想公開的內容。請不要附上 `data/relay.db` 或 `data/secrets.key`：資料庫裡有你的對話紀錄、簽署推播通知的金鑰；在沒有作業系統金鑰儲存區的系統上，也存著你的 API key（以 `secrets.key` 裡的金鑰加密）。
 
@@ -72,7 +72,7 @@ npm run dev        # API 在 :8789（檔案變更時重啟）+ 介面在 http://
 - Harness Relay 自己的工具（`src/server/gateway.ts`）只能透過 gateway 的 socket 連到伺服器，用只給一回合、存在 `data/tmp` 底下檔案中的權杖；或透過它的本機 HTTP 端點，權杖只留在 CLI 的記憶體中（要等 `scripts/mcp-headers-check.ts` 確認某個 CLI 不會把權杖寫進任何檔案，它才能這樣拿到），絕不經過 HTTP API。憑證留在伺服器中。要送出的訊息或邀請，以及 Google 文件和 Obsidian 筆記的寫入，都要放進待送出匣。顯示目的地與內容，等使用者確認該份預覽才執行。有兩條路由用自己的證明代替瀏覽器登入：排程的 webhook 用它的權杖（只存雜湊），OAuth 回呼（`POST /api/oauth/callback`）用已登入的瀏覽器開始的那次登入的 state（只能用一次、幾分鐘內有效、以雜湊比對）。
 - 使用者在 agent 的卡片上提供的密鑰只存在憑證儲存區，而且只交給列出它的固定指令，放在它這次執行自己資料夾裡的檔案：從不進入訊息、從不以原樣存進資料庫，也從不送到介面、agent 的環境變數、指令列或記錄檔。固定指令只在 Harness Relay 自己的沙箱裡執行，只連得到它自己的主機，只在資料夾裡的程式碼和使用者儲存或核准時一樣時才執行，而且只在使用者按下按鈕時執行；它的輸出在送到任何地方之前都會遮蔽。
 - 互動指令只在使用者按下卡片上的按鈕時才啟動，從不由 agent 或自動任務的執行啟動，環境是它自己的（從不用伺服器的環境），除非使用者選了工作目錄，否則在空資料夾裡執行；它的輸出只有在使用者送出時才給 agent，隱藏輸入的內容會遮蔽。交給使用者的瀏覽器沿用對話瀏覽器的所有規則，只讓 agent 知道它怎麼結束。檔案面板只寫入對話的工作目錄，從不經過連結，也從不在有執行正在那裡寫入時寫入。
-- `run_code`（`src/server/runCode.ts`，只在「設定 → 實驗室」開啟其中一種模式時才有）只在 Harness Relay 自己的沙箱裡執行 agent 的程式碼，所有權限都一樣：唯讀、沒有網路，也沒有伺服器的任何環境變數。它的呼叫只能透過 runner 自己的 stdin 與 stdout 連到伺服器，絕不使用權杖，而且每個呼叫都和這一回合自己呼叫那個工具時一樣依等級決定。RLM 模式下，由伺服器自己詢問子模型（`src/server/llmQuery.ts`）：沒有工具的單純補全，只送到那個模型連線自己的主機，金鑰絕不離開伺服器；或透過 CLI 帳號問（`src/server/cliSubModel.ts`），只限 Claude Code、Copilot 或 Muse Code，它們的執行完全沒有工具（`RunOptions.toolless`）。子模型絕不會有工具，一個 CLI 只有在它沒有工具的執行被證實完全不給模型工具之後，才能加進這個名單（`scripts/cli-check.ts` 的 `toolless` 情境）。
+- `run_code`（`src/server/runCode.ts`，只在「設定 → 進階 → 實驗室」開啟其中一種模式時才有）只在 Harness Relay 自己的沙箱裡執行 agent 的程式碼，所有權限都一樣：唯讀、沒有網路，也沒有伺服器的任何環境變數。它的呼叫只能透過 runner 自己的 stdin 與 stdout 連到伺服器，絕不使用權杖，而且每個呼叫都和這一回合自己呼叫那個工具時一樣依等級決定。RLM 模式下，由伺服器自己詢問子模型（`src/server/llmQuery.ts`）：沒有工具的單純補全，只送到那個模型連線自己的主機，金鑰絕不離開伺服器；或透過 CLI 帳號問（`src/server/cliSubModel.ts`），只限 Claude Code、Copilot 或 Muse Code，它們的執行完全沒有工具（`RunOptions.toolless`）。子模型絕不會有工具，一個 CLI 只有在它沒有工具的執行被證實完全不給模型工具之後，才能加進這個名單（`scripts/cli-check.ts` 的 `toolless` 情境）。
 - OAuth 帳號的更新權杖存在憑證儲存區，存取權杖只放在記憶體；權杖只送到它服務的主機（郵件權杖只透過 TLS 或 STARTTLS 送到它服務自己的郵件伺服器），絕不跟隨重新導向，也絕不交給 UI 或 CLI。工具庫 MCP 伺服器自己的登入也這樣保存權杖，而且只在一回合裡、放在那台伺服器的標頭把存取權杖交給 CLI，只給伺服器自己的主機，走 https（純 http 只限這台電腦）；別處伺服器的登入請求只連網際網路上的位址，先查過並固定連到查過的位址；為了防止混淆攻擊，會檢查重新導向的 `iss`，不在授權伺服器來源上的登入頁面也要使用者確認後才打開。
 - 瀏覽器工具的 Chromium 只透過它自己的 proxy（`src/server/browser/proxy.ts`）連線，proxy 會檢查每個連線要去的位址：絕不能不帶那個 proxy 啟動它，也不能讓它載入的任何東西用別的方式連上網路。它在網頁中執行的腳本在 isolated world 中執行，它只拿到 `launchEnv()` 給的環境變數，絕不是伺服器的；它也不在使用者自己瀏覽器的資料夾裡寫任何東西（在 Linux 上，它的設定與快取資料夾都在它的設定檔裡）。
 - Harness Relay 自己的 git 指令（`src/server/workspace.ts` 的 `git()`）在任何沙箱之外執行，而 agent 可能寫得到工作 repository 的 `.git`：所以 Harness Relay 不在那裡寫入任何東西。它的快照、保留快照的 ref 與平行 worktree 的結果，都寫進它資料夾裡自己的 repository（`repoStore()`，`data/repos/`），那個 repository 讀取工作 repository 的 objects；平行 worktree 或檢查樹是給在那裡工作的人自己的 repository，由 Harness Relay 建立，之後不再寫入。請保持這樣，並在 `test/workspace.test.ts` 測試。
@@ -97,6 +97,8 @@ Harness Relay 是雙語的：每一段給使用者看的文字都有繁體中文
 文件成對存在：`README.md` / `README.zh-TW.md`、`CONTRIBUTING.md` / `CONTRIBUTING.zh-TW.md`、`CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.zh-TW.md`、`SECURITY.md` / `SECURITY.zh-TW.md`、`docs/<name>.md` / `docs/<name>.zh-TW.md`，以及 `e2e/` 與 `desktop/` 的 README（各自的 `README.md` / `README.zh-TW.md`）。當修改影響到行為、HTTP API、schema、設定、環境變數或測試清單時，請在同一個 pull request 中更新兩種語言。開發者說明列出了每一條 HTTP 路由與每個測試檔涵蓋的內容，請保持這些清單是最新的。README 只是簡短的概覽：每一節用幾句話摘要，再連到有細節的文件，所以細節請寫在文件裡（使用者說明、架構、沙箱、開發者說明），新功能在 README 最多加一行並附上連結。
 
 [`e2e/README.zh-TW.md`](e2e/README.zh-TW.md) 列出每個端對端測試的情境：新增、修改或刪除端對端測試時，請在同一個 pull request 中一起更新它與英文版。[`desktop/README.zh-TW.md`](desktop/README.zh-TW.md) 是寫給開發者的桌面 app 說明：app 的檔案、指令或檢查改變時，請更新它（兩種語言）。
+
+使用者在 App、網站與使用說明看到的，都依照同一份設計語言：[`design/design-language.md`](design/design-language.md)（用語、元件與頁型；用瀏覽器打開 `design/preview/index.html` 可看投影片與互動樣稿）。每次修改 UI 都要依照它，包括垂直置中：先讀改動會碰到的部分；它還沒涵蓋的，在同一個 pull request 裡把規則寫進去；並照它的驗收清單（第 10.7 節）檢查結果：滑鼠與觸控、從手機寬到桌面寬、中英文都要檢查。
 
 `site/` 裡的網站有英文與中文兩個頁面。修改前請先讀 [`site/DESIGN-GUIDELINES.md`](site/DESIGN-GUIDELINES.md)，兩個頁面一起改，並用 `npm run site:preview` 預覽。每個頁面的結構化資料（JSON-LD）與 `site/llms.txt` 寫的是頁面上說的事，給搜尋引擎與 AI 回答引擎讀：要和頁面文字一起修改（`test/site-structured-data.test.ts` 會檢查）。`site/assets/downloads.js` 裡安裝檔的檔名結尾，必須跟發佈 workflow 給安裝檔的名稱一致：下載按鈕與桌面 app 的更新都靠它們找到安裝檔。`UPDATE_INSTALLERS`（workflow 另外發佈到專用 repository（`UPDATES_REPO`）、給 app 更新用的副本的名稱）也一樣。下載鏡像（`mirror/worker.ts`，`MIRROR` 有設定時網站按鈕使用的 Cloudflare Worker）也靠這些結尾找到安裝檔：它們改了的話，要重新部署它（開發者指南，「發佈」）。
 

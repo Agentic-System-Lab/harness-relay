@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { Logo, LogoSpinner } from './Logo';
 import { MetaText, hasMeta } from './MessageItem';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 /**
  * The sidebar's "Organize groups", in a dialog: the lead agent reads the conversations' titles and
@@ -93,9 +94,7 @@ export function GroupOrganizer({
           <h2 id={titleId}>
             <Logo size={18} /> {d.title}
           </h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <div className="group-organizer-body">
           <p className="muted small" id={hintId}>

@@ -22,3 +22,8 @@ desktop/release/
 
 # Coverage reports (npx vitest run --coverage)
 coverage/
+
+# The design language's exported deck (made from design/preview/) and raw walkthrough captures: kept
+# locally, not in the repository.
+design/out/
+design/usability/designlead/

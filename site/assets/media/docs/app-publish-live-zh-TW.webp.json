@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: WebP rendition of a Chromium screenshot of the publish dialog once the app is live, every step done inside Harness Relay (zh-TW), against stand-ins for Render and Neon on this computer and a real PostgreSQL in Docker for the init script.",
-  "createdAt": "2026-11-22T03:37:43.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Publish to the cloud dialog of the sample todo-app once it is live: every step done, its address, See it on Render and See it on GitHub. The preview's container and the publish's steps simulated in the browser; isolated local server. Language zh-TW, viewport 1280 × 1100, cropped to the dialog. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:20:09.903Z"
 }

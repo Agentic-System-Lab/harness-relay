@@ -7,7 +7,7 @@ import { isLocalHost, localAddresses, relayPorts } from './relaySandbox';
 
 /*
  * The sub-model RLM mode's `llm_query()` asks (`RELAY_RLM=<backend>/<model>`, `runCode.ts`): one plain
- * completion with no tools, on a model connection of Settings → Model connections (OpenAI's, Anthropic's
+ * completion with no tools, on a model connection of Settings → Members → Model connections (OpenAI's, Anthropic's
  * or xAI's API key, or one of the user's own OpenAI-compatible endpoints). The only inference request
  * Harness Relay makes itself; every other one is a CLI's.
  *
@@ -79,12 +79,12 @@ export function llmTarget(backends: RunBackends, id: string): LlmTarget {
   if (!parsed) throw new Error(`${id} is not a model as <backend>/<model>`);
   if (isApiBackend(parsed.backend)) {
     const key = backends.apis[parsed.backend];
-    if (!key) throw new Error(`no ${API_BACKEND_LABEL[parsed.backend]} API key is set up in Settings → Model connections`);
+    if (!key) throw new Error(`no ${API_BACKEND_LABEL[parsed.backend]} API key is set up in Settings → Members → Model connections`);
     const path = parsed.backend === 'anthropic' ? '/v1/messages' : '/v1/chat/completions';
     return { id, kind: parsed.backend, model: parsed.model, url: new URL(`https://${API_BACKEND_HOST[parsed.backend]}${path}`), key };
   }
   const endpoint = backends.endpoints.find((e) => e.id === parsed.backend);
-  if (!endpoint) throw new Error(`the model connection ${parsed.backend} is not set up in Settings → Model connections`);
+  if (!endpoint) throw new Error(`the model connection ${parsed.backend} is not set up in Settings → Members → Model connections`);
   return {
     id,
     kind: 'endpoint',

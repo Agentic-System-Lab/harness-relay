@@ -43,7 +43,7 @@ export interface ServerConfig extends ServerLimits {
   microsoftImap?: MailServer;
   microsoftSmtp?: MailServer;
   /**
-   * Settings → Labs' mode until it is changed there (`SettingsStore.labs()`): whether agents get the
+   * Settings → Advanced → Labs' mode until it is changed there (`SettingsStore.labs()`): whether agents get the
    * gateway's `run_code` tool (`RELAY_RUN_CODE=on`): JavaScript that calls the turn's other Harness Relay
    * tools as functions, run in Harness Relay's own sandbox with no network (`runCode.ts`). Off by
    * default: agents call those tools one at a time, as before.

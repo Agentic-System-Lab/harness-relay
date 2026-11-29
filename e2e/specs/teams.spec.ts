@@ -119,7 +119,7 @@ test('Graph device sign-in lets the chosen assistant read Teams and each approve
   await page.reload();
   await expect(summary).toContainText(address);
   await summary.click();
-  await expect(row.locator('.app-chat-access > summary')).toContainText('Assistants using this tool · 1');
+  await expect(row.locator('.app-chat-access > summary')).toContainText('Members using this tool · 1');
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Teams planning');
   const chat = page.url();
   await send(page, 'List my teams e2e:mcp=teams_list');
@@ -143,7 +143,7 @@ test('Graph device sign-in lets the chosen assistant read Teams and each approve
     'https://teams.microsoft.com/l/channel/19%3Aplanning%40thread.tacv2/Planning?groupId=22222222-2222-4222-8222-222222222222';
   const text = 'Share the release plan.\nReady for review.';
   const proposal = JSON.stringify({ destination, text }) + ' e2e:mcp=teams_send_message';
-  for (const [index, decision] of ['Discard', 'Send'].entries()) {
+  for (const [index, decision] of ['Not now', 'Confirm and send'].entries()) {
     await send(page, proposal);
     const card = page.locator('.outbox-card').nth(index);
     // The card comes during the turn, which may take as long as a turn.
@@ -151,10 +151,10 @@ test('Graph device sign-in lets the chosen assistant read Teams and each approve
     await expect(card).toContainText(address);
     await expect(card.locator('.outbox-body')).toHaveJSProperty('textContent', text);
     await finishedReply(page, 'Claude');
-    if (decision === 'Send') await page.reload();
+    if (decision === 'Confirm and send') await page.reload();
     expect(existsSync(posts)).toBe(false);
     await card.getByRole('button', { name: decision, exact: true }).click();
-    await expect(card).toContainText(decision === 'Send' ? 'Delivered to Microsoft Teams.' : 'Discarded');
+    await expect(card).toContainText(decision === 'Confirm and send' ? 'Delivered to Microsoft Teams.' : 'Kept on this computer');
   }
   const writes = readFileSync(posts, 'utf8')
     .trimEnd()

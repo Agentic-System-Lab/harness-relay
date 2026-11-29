@@ -276,7 +276,7 @@ export function openhandsAgentSettings(
   /** With full access, its subagents left out by the account's switch (`subagents`) take the same filter. */
   off: readonly NativePart[] = [],
 ): Record<string, unknown> {
-  // The model's context window and output limit (Settings → Model connections), when the run is on an endpoint.
+  // The model's context window and output limit (Settings → Members → Model connections), when the run is on an endpoint.
   const limits = run.kind === 'endpoint' ? runLimits(run.endpoint, run.model) : undefined;
   const condense = openhandsCondenserTokens(limits);
   return {

@@ -37,7 +37,7 @@ test.describe('interactive commands', () => {
     const id = await chatWith(page, relay, claude);
     const card = await proposed(page, 'e2e:interactive');
     await expect(card).toContainText('To sign in to the example service.');
-    await expect(card).toContainText("outside every agent's sandbox");
+    await expect(card).toContainText("outside every member's sandbox");
     // In an empty folder of its own unless the user chooses the working directory.
     await expect(card.getByRole('radio', { name: 'An empty folder of its own' })).toBeChecked();
     await card.getByRole('button', { name: 'Start', exact: true }).click();

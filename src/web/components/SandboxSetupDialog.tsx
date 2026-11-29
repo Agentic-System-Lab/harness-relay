@@ -5,11 +5,12 @@ import { useT } from '../i18n';
 import { canInstall, setupRunning } from '../sandboxSetup';
 import { SandboxSetupBody, startSandboxSetup } from './SandboxSetup';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 interface Props {
   view: SandboxSetupView;
   onView: (v: SandboxSetupView) => void;
-  /** Not now, or Install: this browser is not asked again (Settings → Sandboxes still offers it). */
+  /** Not now, or Install: this browser is not asked again (Settings → Advanced → Sandboxes still offers it). */
   onAnswered: () => void;
   /** Closed (Escape, ×, outside, or Close once it is done): asked again on the next page load unless answered. */
   onClose: () => void;
@@ -50,9 +51,7 @@ export function SandboxSetupDialog({ view, onView, onAnswered, onClose }: Props)
       >
         <header className="drawer-head">
           <h2 id="sandbox-setup-title">{d.title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         {done ? (
           <p role="status">{view.job?.state === 'success' ? t.sandboxSetup.done : t.sandboxSetup.allSet}</p>

@@ -1,14 +1,18 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import type { Conversation, SettingsView } from '../../src/shared/types';
 import {
+  changeStep,
   chooseChatAction,
   acceptNextDialog,
   chatId,
   composer,
   finishedReply,
+  flowNext,
+  openFlowMore,
+  openMoreSettings,
   openNewChat,
   openToolCategory,
   openTeamChat,
@@ -17,6 +21,7 @@ import {
   submitFirstQuestion,
 } from '../support/app';
 import { relaySandbox } from '../support/clis';
+import { en } from '../../src/web/locales/en';
 
 /*
  * Team checks: Harness Relay checks the team's work itself once the team has answered, whichever CLI
@@ -25,6 +30,11 @@ import { relaySandbox } from '../support/clis';
  */
 const checkCards = (page: Page) => page.locator('.checks-card');
 const lastTeamField = (page: Page) => page.locator('.team-editor > section:last-child > :last-child');
+/** The checks editor's fields, under its first step's Detailed settings (a list with rules opens at its summary). */
+async function checkFields(editor: Locator): Promise<void> {
+  if (await editor.locator('.flow-summary').isVisible()) await changeStep(editor, 'Rules');
+  await openFlowMore(editor, 'Detailed settings');
+}
 
 test.describe('team checks', () => {
   test('a protected file the team writes fails the check, holds what the user wrote meanwhile, and Skip lets it go', async ({
@@ -69,9 +79,14 @@ test.describe('team checks', () => {
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
     const editor = lastTeamField(page);
-    const summary = editor.locator('summary');
+    const summary = editor.locator(':scope > summary');
     await expect(summary).toHaveText('Advanced settings');
     await summary.click();
+    // A list with no rules opens at its first step: the rules as sentences, none yet, their fields under
+    // Detailed settings.
+    await expect(editor.getByRole('heading', { name: 'After each answer, what should be checked?' })).toBeVisible();
+    await expect(editor).toContainText(en.checks.flow.none);
+    await checkFields(editor);
     // Each rule's label stays above its input in the expanded section (the lead agent's box above the rules aside).
     const labelGap = await editor.evaluate(
       (el) =>
@@ -82,6 +97,13 @@ test.describe('team checks', () => {
     await drawer.getByLabel('Protected paths').fill('../outside');
     await expect(drawer.locator('.checks-editor')).toContainText('"../outside" cannot be used');
     await drawer.getByLabel('Protected paths').fill('*.key\n');
+    await expect(editor.locator('.check-rule-text')).toHaveText(['After each answer, check that nothing in *.key changed']);
+    // Who fixes what fails: the member who just answered by default; here, the user.
+    await flowNext(editor).click();
+    await expect(editor.getByRole('radio', { name: en.checks.flow.retry })).toBeChecked();
+    await editor.getByRole('radio', { name: en.checks.flow.askMe }).check();
+    await flowNext(editor).click();
+    await expect(editor.locator('.flow-summary')).toContainText(en.checks.flow.askMe);
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(drawer).toHaveCount(0);
     expect((await settled(relay, id)).settings.checks).toEqual({ protectedPaths: ['*.key'] });
@@ -115,9 +137,13 @@ test.describe('team checks', () => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' });
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    await lastTeamField(page).locator('summary').click();
-    await drawer.getByRole('checkbox', { name: 'The app the team builds must open in the preview' }).check();
-    await drawer.getByRole('checkbox', { name: 'Send what did not pass back to the team to fix' }).check();
+    const editor = lastTeamField(page);
+    await editor.locator(':scope > summary').click();
+    // A common rule a click away; what fails goes back to the member who just answered by default.
+    await editor.getByRole('button', { name: en.checks.flow.examples.preview }).click();
+    await expect(editor.locator('.check-rule-text')).toHaveText([en.checks.flow.preview]);
+    await flowNext(editor).click();
+    await expect(editor.getByRole('radio', { name: en.checks.flow.retry })).toBeChecked();
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(drawer).toHaveCount(0);
     expect((await settled(relay, id)).settings.checks).toEqual({ previewApp: true, autoFix: true });
@@ -145,7 +171,9 @@ test.describe('team checks', () => {
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
     const paths = drawer.getByLabel('Protected paths');
-    await expect(paths).toHaveValue('first-note.txt');
+    // A list with rules opens at its summary.
+    const editor = lastTeamField(page);
+    await expect(editor.locator('.flow-summary')).toContainText('first-note.txt');
 
     await relay.api(`/api/conversations/${id}`, {
       method: 'PATCH',
@@ -154,7 +182,9 @@ test.describe('team checks', () => {
         settings: { checks: { protectedPaths: ['second-note.txt'] } },
       },
     });
-    await expect(drawer.getByLabel('Agent name')).toHaveValue('Reviewer');
+    await expect(drawer.getByLabel('Member name')).toHaveValue('Reviewer');
+    await expect(editor.locator('.flow-summary')).toContainText('second-note.txt');
+    await checkFields(editor);
     await expect(paths).toHaveValue('second-note.txt');
 
     await drawer.getByRole('button', { name: 'Use Conventional Commits' }).click();
@@ -167,10 +197,11 @@ test.describe('team checks', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' });
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    await drawer.locator('.checks-editor summary').click();
+    await drawer.locator('.checks-editor > summary').click();
+    await checkFields(drawer.locator('.checks-editor'));
     await drawer.getByRole('button', { name: 'Add a hook' }).click();
     await drawer.getByRole('textbox', { name: 'Hook command' }).fill('echo hello');
-    const folder = drawer.getByLabel('Folder (relative to the first working directory; optional)', { exact: true });
+    const folder = drawer.getByLabel('Folder (relative to the first folder; optional)', { exact: true });
     const timeout = drawer.getByLabel('Time limit (seconds)', { exact: true });
     const save = drawer.getByRole('button', { name: 'Save', exact: true });
 
@@ -191,7 +222,9 @@ test.describe('team checks', () => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' });
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    await drawer.locator('.checks-editor summary').click();
+    const editor = drawer.locator('.checks-editor');
+    await editor.locator(':scope > summary').click();
+    await checkFields(editor);
     await drawer.getByRole('button', { name: 'Add a hook' }).click();
     const before = drawer.locator('.checks-hook-row').last();
     await before.getByRole('textbox', { name: 'Hook command' }).fill('echo "not $RELAY_HOOK_COMMAND"; exit 1');
@@ -200,6 +233,11 @@ test.describe('team checks', () => {
     await after.getByRole('combobox', { name: 'When' }).selectOption({ label: 'After' });
     await after.getByRole('combobox', { name: 'Which calls' }).selectOption({ label: 'File changes' });
     await after.getByRole('textbox', { name: 'Hook command' }).fill('echo "lint: $(basename $RELAY_HOOK_FILES) has 1 problem"; exit 1');
+    // Said as sentences too.
+    await expect(editor.locator('.check-rule-text')).toHaveText([
+      'Before a member runs a command, run echo "not $RELAY_HOOK_COMMAND"; exit 1 first',
+      'After a member changes a file, run echo "lint: $(basename $RELAY_HOOK_FILES) has 1 problem"; exit 1',
+    ]);
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(drawer).toHaveCount(0);
     expect((await settled(relay, id)).settings.checks!.hooks!.map((h) => [h.when, h.tools])).toEqual([
@@ -254,6 +292,7 @@ test.describe('team checks', () => {
     // Team settings: a second command, tried on the working directory as it is.
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
+    await checkFields(lastTeamField(page));
     await drawer.getByRole('button', { name: 'Add a command' }).click();
     const added = drawer.locator('.checks-command-row').last();
     await added.getByRole('textbox', { name: 'Command' }).fill('echo tried && exit 0');
@@ -305,9 +344,9 @@ test.describe('team checks', () => {
     await settled(relay, id);
 
     acceptNextDialog(page);
-    await reply.getByRole('button', { name: 'Apply to working directory' }).click();
+    await reply.getByRole('button', { name: 'Apply to folder' }).click();
     const card = checkCards(page).last();
-    await expect(card).toContainText("Checked before applying: the working directory with @Claude's result in it");
+    await expect(card).toContainText("Checked before applying: the folder with @Claude's result in it");
     await expect(card.locator('.plan-head .checks-status')).toHaveText('Failed');
     await expect(card).toContainText('It did not pass, so it was not applied');
     // Checked before anything happened: not "after the fact".
@@ -335,10 +374,10 @@ test.describe('team checks', () => {
     await send(page, 'Make it e2e:write=result.txt');
     const reply = await finishedReply(page, 'Claude');
     acceptNextDialog(page);
-    await reply.getByRole('button', { name: 'Apply to working directory' }).click();
+    await reply.getByRole('button', { name: 'Apply to folder' }).click();
     const card = checkCards(page).last();
     await expect(card.locator('.plan-head .checks-status')).toHaveText('Passed', { timeout: 60_000 });
-    await expect(card).toContainText('Applied to the working directory');
+    await expect(card).toContainText('Applied to the folder');
     await expect.poll(() => existsSync(join(relay.workDir, 'result.txt'))).toBe(true);
     // What the check wrote stayed in its own tree.
     expect(existsSync(join(relay.workDir, 'from-check.txt'))).toBe(false);
@@ -350,13 +389,15 @@ test.describe('team checks', () => {
     const checks = await openToolCategory(page, 'Default team checks');
     // Hooks come after Memory (long-term memory is in Labs).
     await expect(page.locator('.library-category:has(.memory-input) + details')).toHaveAccessibleName('Hooks');
+    // Settings' default in the same steps, without a fold of its own: its fields under Detailed settings, with no hooks.
+    await expect(checks.locator('details.checks-editor')).toHaveCount(0);
+    await checkFields(checks);
     await expect(checks.getByLabel('Protected paths')).toBeVisible();
-    await expect(checks.locator('details')).toHaveCount(0);
     await expect(checks.getByRole('button', { name: 'Add a hook' })).toHaveCount(0);
 
     const saveHooks = hooks.getByRole('button', { name: 'Save', exact: true });
     const saveChecks = checks.getByRole('button', { name: 'Save', exact: true });
-    const folderLabel = 'Folder (relative to the first working directory; optional)';
+    const folderLabel = 'Folder (relative to the first folder; optional)';
     await checks.getByRole('button', { name: 'Add a command' }).click();
     const command = checks.getByRole('textbox', { name: 'Command', exact: true });
     await command.fill('echo check');
@@ -395,6 +436,9 @@ test.describe('team checks', () => {
     await openToolCategory(page, 'Hooks');
     await openToolCategory(page, 'Default team checks');
     await expect(hook).toHaveValue('echo hook');
+    // Saved with a rule, it opens at its summary; what fails goes back to the member by default.
+    await expect(checks.locator('.flow-summary')).toContainText(en.checks.flow.retry);
+    await checkFields(checks);
     await expect(command).toHaveValue('echo check');
     const remove = hooks.getByRole('button', { name: 'Remove this hook' });
     for (const width of [1280, 320]) {
@@ -416,13 +460,17 @@ test.describe('team checks', () => {
     await remove.click();
     await saveHooks.click();
     await expect(hooks.getByRole('status')).toHaveText('Saved');
-    expect(await defaults()).toEqual({ commands: [expect.objectContaining({ run: 'echo check', timeoutMin: 1 })] });
+    expect(await defaults()).toEqual({ commands: [expect.objectContaining({ run: 'echo check', timeoutMin: 1 })], autoFix: true });
   });
 
   test('a default set in Settings starts each new chat and automation, which can change or remove it', async ({ page, relay }) => {
     await page.goto(`${relay.base}/#/settings/tools`);
     const section = await openToolCategory(page, 'Default team checks');
+    await checkFields(section);
     await section.getByLabel('Protected paths').fill('.env\n*.pem');
+    // Who fixes what fails: the user, here.
+    await flowNext(section).click();
+    await section.getByRole('radio', { name: en.checks.flow.askMe }).check();
     await section.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(section).toContainText('Saved');
     // On the server, for every browser.
@@ -433,26 +481,31 @@ test.describe('team checks', () => {
     const options = page.locator('.chat-options > summary');
     await options.click();
     const editor = lastTeamField(page);
-    await expect(editor.locator('summary')).toContainText('Advanced settings');
-    await expect(editor.getByLabel('Protected paths')).toHaveValue('.env\n*.pem');
+    await expect(editor.locator(':scope > summary')).toContainText('Advanced settings');
+    await expect(editor.locator('.flow-summary')).toContainText('.env, *.pem');
     await submitFirstQuestion(page, 'Review the protected files');
     const chat = await relay.api<Conversation>(`/api/conversations/${chatId(page)}`);
     expect(chat.settings.checks).toEqual({ protectedPaths: ['.env', '*.pem'], fromDefault: true });
 
-    // So does a new automation; removed there, it has none.
+    // So does a new automation (under its summary's More settings); removed there, it has none.
     await page.getByRole('button', { name: 'New automation' }).click();
-    await options.click();
-    await expect(editor.locator('summary')).toContainText('Advanced settings');
-    await expect(editor.getByLabel('Protected paths')).toHaveValue('.env\n*.pem');
-    await editor.getByLabel('Protected paths').fill('');
     await page.getByRole('textbox', { name: 'What should the team do?' }).fill('Check the build');
-    await page.getByRole('button', { name: 'Create automation' }).click();
+    await flowNext(page).click();
+    await flowNext(page).click();
+    await openMoreSettings(page);
+    await expect(editor.locator(':scope > summary')).toContainText('Advanced settings');
+    await expect(editor.locator('.flow-summary')).toContainText('.env, *.pem');
+    await changeStep(editor, 'Rules');
+    await editor.getByRole('button', { name: 'Remove "After each answer, check that nothing in .env, *.pem changed"' }).click();
+    await expect(editor).toContainText(en.checks.flow.none);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
     await page.waitForURL(/#\/c\//);
     const automation = await relay.api<Conversation>(`/api/conversations/${chatId(page)}`);
     expect(automation.settings.checks).toEqual({});
     // Another default changes none made before.
     await page.goto(`${relay.base}/#/settings/tools`);
     await openToolCategory(page, 'Default team checks');
+    await checkFields(section);
     await section.getByLabel('Protected paths').fill('*.key');
     await section.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(section).toContainText('Saved');

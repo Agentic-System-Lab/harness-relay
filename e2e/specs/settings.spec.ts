@@ -2,7 +2,18 @@ import type { Locator } from '@playwright/test';
 import { PROVIDERS, type ModelBackendsView, type Provider } from '../../src/shared/types';
 import { MIN_VERSIONS } from '../../src/shared/cliVersions';
 import { expect, test } from '../fixtures';
-import { finishedReply, openTeamChat, openToolCategory, replies, send, startChat, confirmTeam } from '../support/app';
+import {
+  DESIGN_MS,
+  awaitingPlan,
+  finishedReply,
+  openSettingsCategory,
+  openTeamChat,
+  openToolCategory,
+  replies,
+  send,
+  startChat,
+  confirmTeam,
+} from '../support/app';
 import { chatWith, CLIS, eachCli, faked, member, OPEN, SIGNED_IN, withClis, withEveryCli } from '../support/clis';
 import { notInstalledBut } from '../support/fake-cli';
 import { APPS_ITEMS, LIBRARY_ITEMS, itemHref, itemId, itemTab, type SettingsItem } from '../../src/web/route';
@@ -12,41 +23,19 @@ withClis('codex', 'grok');
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-test('Apps and tools is one section with bookmarkable tabs that preserve drafts', async ({ page, relay }) => {
+test('Common apps is in Apps and the tool library in Advanced, each at its own address, a draft kept while another category shows', async ({
+  page,
+  relay,
+}) => {
   await page.goto(relay.base + '/#/settings');
-  const nav = page.getByRole('navigation', { name: 'Sections of this page' });
-  const entry = nav.getByRole('link', { name: 'Apps and tools', exact: true });
-  await entry.click();
-  const card = page.getByRole('region', { name: 'Apps and tools' });
-  const common = card.getByRole('tab', { name: 'Common apps', exact: true });
-  const tools = card.getByRole('tab', { name: 'Tool library', exact: true });
-  await expect(common).toHaveAttribute('aria-selected', 'true');
-  await expect(card.getByRole('tabpanel')).toHaveCount(1);
-  await common.press('End');
-  await expect(page).toHaveURL(/#\/settings\/tools$/);
-  await expect(tools).toBeFocused();
-  await expect(entry).toHaveAttribute('aria-current', 'location');
-  const memory = await openToolCategory(page, 'Memory');
-  const field = memory.getByRole('textbox', { name: 'Memory: All members' });
-  await field.fill('Unfinished draft');
-  await nav.locator('a[href="#/settings/cwd"]').click();
-  await expect(page).toHaveURL(/#\/settings\/cwd$/);
-  await expect(tools).toHaveAttribute('aria-selected', 'true');
-  await expect(field).toHaveValue('Unfinished draft');
-  await page.goBack();
-  await expect(page).toHaveURL(/#\/settings\/tools$/);
-  await common.click();
-  await expect(field).toBeHidden();
-  await page.goBack();
-  await expect(tools).toBeFocused();
-  await expect(tools).toHaveAttribute('aria-selected', 'true');
-  await expect(field).toHaveValue('Unfinished draft');
-  await page.reload();
-  await expect(card.getByRole('tabpanel', { name: 'Tool library' })).toBeInViewport();
-  await expect(entry).toHaveAttribute('aria-current', 'location');
-  await tools.press('ArrowLeft');
-  await expect(common).toBeFocused();
-  const rows = card.getByRole('tabpanel', { name: 'Common apps' }).locator('.common-apps .app-row');
+  const nav = page.getByRole('navigation', { name: 'Settings categories' });
+  const category = (name: string) => nav.getByRole('link', { name, exact: true });
+  await category('Apps').click();
+  await expect(page).toHaveURL(/#\/settings\/apps$/);
+  await expect(category('Apps')).toHaveAttribute('aria-current', 'page');
+  const card = page.getByRole('region', { name: 'Common apps' });
+  await expect(card).toBeVisible();
+  const rows = card.locator('.common-apps .app-row');
   await expect(rows).toHaveCount(11);
   const groups = card.locator('.common-apps > section');
   const categories = [
@@ -67,10 +56,29 @@ test('Apps and tools is one section with bookmarkable tabs that preserve drafts'
   for (const name of ['Google Drive', 'Microsoft Teams', 'Slack', 'Notion', 'Heptabase']) {
     await expect(rows.and(page.getByRole('listitem', { name, exact: true })).locator('.app-chat-access')).toHaveCount(0);
   }
+
+  // The tool library, under Advanced: a draft there stays while Apps shows, and Back returns to it.
+  await page.goto(relay.base + '/#/settings/tools');
+  await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#settings-tools .app-chat-access')).toHaveCount(0);
+  const memory = await openToolCategory(page, 'Memory');
+  const field = memory.getByRole('textbox', { name: 'Memory: All members' });
+  await field.fill('Unfinished draft');
+  await category('Apps').click();
+  await expect(page).toHaveURL(/#\/settings\/apps$/);
+  await expect(field).toBeHidden();
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/settings\/tools$/);
+  await expect(field).toHaveValue('Unfinished draft');
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Tool library' })).toBeInViewport();
+  await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
 });
 
-test('each row of Apps and tools has an address of its own, which opens it on its tab at the top of the view', async ({ page, relay }) => {
+test('each row of Apps and tools has an address of its own, which opens it in its category at the top of the view', async ({
+  page,
+  relay,
+}) => {
   /** Each row as the page names it: Common apps' rows, then the tool library's parts. */
   const names: Record<SettingsItem, string> = {
     mail: 'Mail',
@@ -90,45 +98,46 @@ test('each row of Apps and tools has an address of its own, which opens it on it
     hooks: 'Hooks',
     checks: 'Default team checks',
   };
-  const card = page.getByRole('region', { name: 'Apps and tools' });
-  const links = page.getByRole('navigation', { name: 'Sections of this page' });
-  /** Whether a row is just under the sticky links (the cards' scroll margin, 16 pixels), else how far. */
-  const underLinks = (row: Locator) => async () => {
-    const [top, under] = await Promise.all([row.boundingBox(), links.boundingBox()]);
-    const gap = Math.round(top!.y - (under!.y + under!.height));
-    return gap >= 0 && gap <= 24 ? 'under the links' : gap;
+  const nav = page.getByRole('navigation', { name: 'Settings categories' });
+  /**
+   * Whether a row is at the top of the view (the cards' scroll margin, 16 pixels), or whole in view with the
+   * page scrolled to its end (the last rows of a category, which cannot scroll higher), else how far.
+   */
+  const atTop = (row: Locator) => async () => {
+    const scroller = page.locator('.settings-page');
+    const [top, view, end] = await Promise.all([
+      row.boundingBox(),
+      scroller.boundingBox(),
+      scroller.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1),
+    ]);
+    const gap = Math.round(top!.y - view!.y);
+    if (gap >= 0 && gap <= 24) return 'at the top';
+    return end && gap > 0 && top!.y + top!.height <= view!.y + view!.height ? 'at the top' : gap;
   };
   // A bookmark: the page opens at the row, unfolded, its title focused.
   await page.goto(relay.base + '/#/settings/apps/computer');
-  const computer = card.getByRole('listitem', { name: 'Computer (Cua)', exact: true });
+  const computer = page.locator('#settings-apps').getByRole('listitem', { name: 'Computer (Cua)', exact: true });
   await expect(computer.locator(':scope > details')).toHaveAttribute('open', '');
   await expect(computer.locator(':scope > details > summary')).toBeFocused();
-  // Then every row, one link after another, each on its own tab, the others' state kept.
+  // Then every row, one link after another, each in its category, the others' state kept.
   for (const item of [...APPS_ITEMS, ...LIBRARY_ITEMS]) {
     await page.evaluate((hash) => (location.hash = hash), itemHref(item));
     const apps = itemTab(item) === 'apps';
-    await expect(card.getByRole('tab', { name: apps ? 'Common apps' : 'Tool library', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(nav.getByRole('link', { name: apps ? 'Apps' : 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
     const row = apps
-      ? card.getByRole('tabpanel', { name: 'Common apps' }).getByRole('listitem', { name: names[item], exact: true })
-      : card.locator('#settings-tools .library-category').and(page.getByRole('group', { name: names[item], exact: true }));
+      ? page.locator('#settings-apps').getByRole('listitem', { name: names[item], exact: true })
+      : page.locator('#settings-tools .library-category').and(page.getByRole('group', { name: names[item], exact: true }));
     await expect(row, item).toHaveAttribute('id', itemId(item));
     await expect(apps ? row.locator(':scope > details') : row, item).toHaveAttribute('open', '');
     // The focus on its title, or on the row where it shows none (Notion and Heptabase, not connected here).
     const title = row.locator(apps ? ':scope > details > summary' : ':scope > summary');
     await expect(item === 'notion' || item === 'heptabase' ? row : title, item).toBeFocused();
-    await expect.poll(underLinks(row), { message: item }).toBe('under the links');
+    await expect.poll(atTop(row), { message: item }).toBe('at the top');
   }
-  // The tab shown already, clicked: the address stays the row's (no jump back to the card's top), the row open.
-  await card.getByRole('tab', { name: 'Tool library', exact: true }).click();
-  await expect(page).toHaveURL(/#\/settings\/tools\/checks$/);
-  await expect(page.locator('#' + itemId('checks'))).toHaveAttribute('open', '');
-  // A row this version does not have: the card on its tab, nothing opened.
+  // A row this version does not have: the card in its category, nothing opened.
   await page.evaluate(() => (location.hash = '#/settings/tools/nope'));
-  await expect(card.getByRole('tab', { name: 'Tool library', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(card).toBeInViewport();
+  await expect(nav.getByRole('link', { name: 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#settings-tools')).toBeInViewport();
 });
 
 test.describe('assistant setup on a fresh installation', () => {
@@ -144,14 +153,18 @@ test.describe('assistant setup on a fresh installation', () => {
     const overview = page.locator('#settings-overview');
     try {
       await page.goto(`${relay.base}/#code=${await relay.newSignInCode()}`);
-      await page.getByRole('link', { name: /設定與登入/ }).click();
-      await expect(overview.getByRole('heading', { name: '可用的 AI 助理' })).toBeInViewport();
+      await page.getByRole('link', { name: '設定', exact: true }).click();
+      await expect(overview.getByRole('heading', { name: '可用的成員' })).toBeInViewport();
       await expect(overview.getByRole('status')).toHaveText('檢查中…');
       await expect(overview.getByText('需要安裝')).toHaveCount(0);
     } finally {
       release();
     }
-    const setup = overview.getByRole('link', { name: /^Codex (需要安裝|查看安裝需求)$/ });
+    // None ready: the members to add are listed at once, each with what it needs and Connect.
+    await expect(overview.getByRole('status')).toHaveText('還沒有成員。');
+    await expect(overview.getByRole('button', { name: '＋ 加入成員' })).toHaveAttribute('aria-expanded', 'true');
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Codex' })).toContainText(/需要安裝|查看安裝需求/);
+    const setup = overview.getByRole('link', { name: '連接 Codex' });
     await expect(setup).toBeVisible();
     await setup.press('Enter');
     await expect(page.locator('#settings-codex .section-title a')).toBeFocused();
@@ -180,8 +193,10 @@ test.describe('a CLI that is not signed in', () => {
           'title',
           new RegExp(`^${escape(other.label)} · Signed in`),
         );
-        await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+        // Its dot leads to its card (not in Settings' list of members while it is not ready).
+        await page.locator(`.provider-health a[href="#/settings/${cli.provider}"]`).click();
         const card = page.locator(`#settings-${cli.provider}`);
+        await expect(card).toBeInViewport();
         const head = card.locator('.account-block').first().locator('.account-head');
         await expect(head).toContainText('Not signed in');
         // Nothing of the CLI's own words after it (Codex's "Not logged in"). (Elsewhere on the card,
@@ -216,13 +231,27 @@ test.describe('a CLI that is not installed', () => {
   test.use({ missingClis: [...new Set<Provider>([...notInstalledBut(['codex', 'grok']), 'cursor', 'antigravity'])] });
 
   test('shows so in Settings and the sidebar', async ({ page }) => {
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const overview = page.locator('#settings-overview');
     await expect(overview).toBeInViewport();
     await expect(overview.getByRole('link', { name: 'Claude Code Ready' })).toBeVisible();
-    const cursor = overview.getByRole('link', { name: /^Cursor (Needs installation|View install requirements)$/ });
+    // Not ready: neither in the list nor with a card of its own, until ＋ Add a member lists it.
+    const cursor = overview.getByRole('link', { name: 'Connect Cursor' });
     await expect(cursor).toBeHidden();
-    await overview.getByText('Connect another assistant').click();
+    await expect(page.locator('#settings-cursor')).toBeHidden();
+    const add = overview.getByRole('button', { name: '＋ Add a member' });
+    await add.click();
+    await expect(page.locator('#settings-cursor')).toBeVisible();
+    // Closed again: the list and the cards it showed go.
+    await add.click();
+    await expect(add).toHaveAttribute('aria-expanded', 'false');
+    await expect(cursor).toBeHidden();
+    await expect(page.locator('#settings-cursor')).toBeHidden();
+    await add.click();
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText(
+      /Needs installation|View install requirements/,
+    );
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText('Not ready yet');
     await cursor.click();
     await expect(page.locator('#settings-cursor')).toBeInViewport();
     for (const c of SIGNED_IN.filter((x) => x.provider === 'cursor' || x.provider === 'antigravity')) {
@@ -245,10 +274,11 @@ test.describe('a CLI older than Harness Relay supports', () => {
   }) => {
     const min = MIN_VERSIONS.codex!;
     await expect(page.locator('.provider-health a[href="#/settings/codex"]')).toHaveAttribute('title', 'Codex · Too old: needs an update');
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const overview = page.locator('#settings-overview');
-    await overview.getByText('Connect another assistant').click();
-    await expect(overview.getByRole('link', { name: 'Codex Needs an update' })).toBeVisible();
+    await overview.getByRole('button', { name: '＋ Add a member' }).click();
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Codex' })).toContainText('Needs an update');
+    await overview.getByRole('link', { name: 'Connect Codex' }).click();
     const card = page.locator('#settings-codex');
     await expect(card.locator('.provider-head .pill')).toHaveText('Too old');
     await expect(card.locator('.provider-head')).toContainText('v0.0.1');
@@ -287,17 +317,18 @@ test.describe('an open agent without a model backend', () => {
       'title',
       `${cli!.label} · Model access not set up`,
     );
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const overview = page.locator('#settings-overview');
-    await overview.getByText('Connect another assistant').click();
-    await overview.getByRole('link', { name: `${cli!.label} Set up model connections` }).press('Enter');
+    await overview.getByRole('button', { name: '＋ Add a member' }).click();
+    await expect(overview.getByRole('listitem').filter({ hasText: cli!.label })).toContainText('Set up model connections');
+    await overview.getByRole('link', { name: `Connect ${cli!.label}` }).press('Enter');
     await expect(page.locator('#settings-backends .section-title a')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.locator('#settings-backends :focus')).toHaveCount(1);
     await expect(page.locator('#settings-backends')).toBeInViewport();
     const card = page.locator(`#settings-${cli!.provider}`);
     await expect(card.locator('.provider-head .pill')).toHaveText('Not ready');
-    await expect(card).toContainText('No model connection set up yet (Settings → Model connections)');
+    await expect(card).toContainText('No model connection set up yet (Settings → Members → Model connections)');
 
     await chatWith(page, relay, cli!);
     await send(page, 'Anyone there?');
@@ -311,8 +342,8 @@ test.describe('settings', () => {
     withEveryCli();
 
     test('each CLI is found, with its version, and signed in', async ({ page }) => {
-      await page.getByRole('link', { name: /Settings & sign-in/ }).click();
-      await expect(page.getByRole('heading', { name: 'Settings & sign-in', level: 1 })).toBeVisible();
+      await page.getByRole('link', { name: 'Settings', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
       // Each CLI whose fake is written, with its version: signed in, or for an open agent ready on the
       // test's fake endpoint. Those whose fake is not written yet are not installed here.
       for (const cli of CLIS) {
@@ -365,7 +396,8 @@ test.describe('settings', () => {
     const bin = card.getByRole('textbox', { name: 'Executable' });
     await bin.fill('/no/such/grok');
     await bin.press('Enter');
-    await expect(card.locator('.provider-head .pill')).toHaveText('Not installed');
+    // The server looks for it again at that path (a process started): on a busy runner, more than a moment.
+    await expect(card.locator('.provider-head .pill')).toHaveText('Not installed', { timeout: 30_000 });
     await expect(card).toContainText('/no/such/grok');
 
     await bin.fill('');
@@ -373,297 +405,127 @@ test.describe('settings', () => {
     await expect(card.locator('.provider-head')).toContainText('v1.0.999');
   });
 
-  test('the Tool library links to the agent picker and the selected agent’s own tools', async ({ page, relay }) => {
+  test("the Tool library links to the members, whose rows lead to each member's card", async ({ page, relay }) => {
     await page.goto(relay.base + '/#/settings/tools');
-    const library = page.getByRole('tabpanel', { name: 'Tool library' });
-    const link = library.getByRole('link', { name: 'Open agent settings' });
+    const link = page.locator('#settings-tools').getByRole('link', { name: 'Open member settings' });
     await expect(link).toHaveAttribute('href', '#/settings/agents');
-    await link.focus();
-    await link.press('Enter');
-    const menu = page.getByRole('menu', { name: 'Agents' });
-    await expect(menu.getByRole('menuitem').first()).toBeFocused();
-    // Return before any deferred work from choosing Codex can run.
-    const now = Date.now();
-    await page.clock.install({ time: now });
-    await page.clock.pauseAt(now + 1000);
-    const codex = menu.getByRole('menuitem', { name: 'Codex', exact: true });
-    await codex.press('Enter');
+    await link.click();
+    await expect(
+      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Members', exact: true }),
+    ).toHaveAttribute('aria-current', 'page');
+    const overview = page.locator('#settings-overview');
+    await expect(overview).toBeInViewport();
+    await overview.getByRole('link', { name: /^Codex/ }).click();
     await expect(page).toHaveURL(/#\/settings\/codex$/);
     await expect(page.locator('#settings-codex')).toContainText('this CLI loads by itself');
-    // Codex's card is current: the menu closed. Only then Back, which opens it again: on a busy runner the
-    // page can still be taking in the new address, and a Back that comes first leaves the menu as it was,
-    // open, with the focus still on Codex.
-    await expect(menu).toBeHidden();
     await page.goBack();
     await expect(page).toHaveURL(/#\/settings\/agents$/);
-    await page.clock.runFor(50);
-    await page.clock.resume();
-    await expect(menu.getByRole('menuitem').first()).toBeFocused();
-    await page.reload();
-    await expect(menu.getByRole('menuitem').first()).toBeFocused();
-    await page.goForward();
-    await expect(page).toHaveURL(/#\/settings\/codex$/);
-    const agents = page.getByRole('button', { name: 'Agents: Codex', exact: true });
-    await agents.click();
-    await codex.press('Enter'); // Selecting the same card has no new hash change.
-    await expect(menu).toBeHidden();
-    await expect(agents).toBeFocused();
+    await expect(overview).toBeInViewport();
   });
 
-  test("the links row gathers the agents in one menu, which leads to each agent's card and names the one being read", async ({ page }) => {
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
-    const nav = page.getByRole('navigation', { name: 'Sections of this page' });
-    const agents = nav.getByRole('button', { name: /^Agents/ });
-    const menu = page.getByRole('menu', { name: 'Agents' });
-    // One entry for the twelve agents' cards, where their links were; the other links as they were.
-    await expect(nav.getByRole('link')).toHaveText([
-      'Overview',
-      'Version',
-      'Language',
-      'Appearance',
-      'Notifications',
-      'Sandboxes',
-      'Model connections',
-      'Lead agent',
-      'Apps and tools',
-      'Voice',
-      'Default folder',
-      'Agent sessions',
-      'Shares',
-      'Publishing',
-      'Secrets and commands',
-      'Browsers',
-      'Connect your phone',
-      'Tour',
-      'Labs',
-    ]);
-    await expect(agents).toHaveAccessibleName('Agents');
-    await expect(agents).toHaveAttribute('aria-expanded', 'false');
-    await expect(menu).toHaveCount(0);
-
-    // Opened: every agent, the open-source ones in a group under their heading, the focus on the first.
-    await agents.click();
-    await expect(agents).toHaveAttribute('aria-expanded', 'true');
-    const items = menu.getByRole('menuitem');
-    await expect(items).toHaveText([
-      'Claude Code',
-      'Codex',
-      'Grok',
-      'Cursor',
-      'Antigravity',
-      'Copilot',
-      'Muse Code',
-      'OpenCode',
-      'Goose',
-      'Cline',
-      'OpenHands',
-      'Pi',
-    ]);
-    await expect(menu.getByRole('group', { name: 'Open-source agents' }).getByRole('menuitem')).toHaveText([
-      'OpenCode',
-      'Goose',
-      'Cline',
-      'OpenHands',
-      'Pi',
-    ]);
-    await expect(items.first()).toBeFocused();
-    // The keys move in it, round the ends; Escape closes it back to its button.
-    await page.keyboard.press('ArrowDown');
-    await expect(items.nth(1)).toBeFocused();
-    await page.keyboard.press('End');
-    await expect(items.last()).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(items.first()).toBeFocused();
-    await page.keyboard.press('ArrowUp');
-    await expect(items.last()).toBeFocused();
-    await page.keyboard.press('Home');
-    await expect(items.first()).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-    await expect(agents).toBeFocused();
-    // ArrowUp on the button opens it at the last one; Tab closes it and goes on to the next link, Shift+Tab back to the button.
-    await page.keyboard.press('ArrowUp');
-    await expect(items.last()).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(menu).toHaveCount(0);
-    await expect(nav.getByRole('link', { name: 'Lead agent' })).toBeFocused();
-    await agents.focus();
-    await page.keyboard.press('ArrowDown');
-    await expect(items.first()).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
-    await expect(menu).toHaveCount(0);
-    await expect(agents).toBeFocused();
-
-    // A click on its heading leaves its keys working; the focus moving elsewhere closes it.
-    await agents.click();
-    await menu.getByText('Open-source agents').click();
-    await expect(menu).toBeVisible();
-    // The focus stays on the item that had it.
-    await expect(items.first()).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(items.nth(1)).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-    await agents.click();
-    await nav.getByRole('link', { name: 'Tools' }).focus();
-    await expect(menu).toHaveCount(0);
-
-    // An agent chosen: its card, its address, and the button naming it, highlighted.
-    await agents.click();
-    await items.filter({ hasText: 'Codex' }).click();
-    await expect(menu).toHaveCount(0);
-    await expect(page).toHaveURL(/#\/settings\/codex$/);
-    await expect(page.locator('#settings-codex')).toBeInViewport();
-    await expect(agents).toHaveAccessibleName('Agents: Codex');
-    await expect(agents).toHaveClass(/active/);
-    // Reopened, the agent being read is marked and has the focus.
-    await agents.click();
-    await expect(items.filter({ hasText: 'Codex' })).toHaveAttribute('aria-current', 'location');
-    await expect(items.filter({ hasText: 'Codex' })).toBeFocused();
-    // A click elsewhere (here the screen's bottom right, clear of the menu) closes it.
-    const view = page.viewportSize()!;
-    await page.mouse.click(view.width - 20, view.height - 20);
-    await expect(menu).toHaveCount(0);
-
-    // Another card's link: the button no longer names an agent, and keeps its width, so the links after it stay put.
-    const leadLink = nav.getByRole('link', { name: 'Lead agent' });
-    const leadAt = (await leadLink.boundingBox())!.x;
-    await leadLink.click();
-    await expect(leadLink).toHaveAttribute('aria-current', 'location');
-    await expect(agents).toHaveAccessibleName('Agents');
-    await expect(agents).not.toHaveClass(/active/);
-    expect(Math.abs((await leadLink.boundingBox())!.x - leadAt)).toBeLessThanOrEqual(1);
-
-    // An address of an agent's card, as the sidebar's dots link to: the card, and the button naming it.
-    await page.goto(page.url().replace(/#.*$/, '#/settings/opencode'));
-    await expect(page.locator('#settings-opencode')).toBeInViewport();
-    await expect(agents).toHaveAccessibleName('Agents: OpenCode');
-  });
-
-  test("in a short window the agents' menu stays inside it, and the keys show the item they reach", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 480 });
-    // At the top of the page, where the links sit lower than once stuck.
-    await page.goto(page.url().replace(/#.*$/, '#/settings'));
-    const agents = page.getByRole('navigation', { name: 'Sections of this page' }).getByRole('button', { name: /^Agents/ });
-    await agents.click();
-    const menu = page.getByRole('menu', { name: 'Agents' });
-    await expect(menu).toBeVisible();
-    const box = (await menu.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(480);
-    // End reaches Pi: the menu scrolls to show it, inside the window.
-    await page.keyboard.press('End');
-    const pi = menu.getByRole('menuitem', { name: 'Pi', exact: true });
-    await expect(pi).toBeFocused();
-    const shown = (await pi.boundingBox())!;
-    expect(shown.y).toBeGreaterThanOrEqual(box.y);
-    expect(shown.y + shown.height).toBeLessThanOrEqual(box.y + box.height);
-    // Home back to the first, shown too.
-    await page.keyboard.press('Home');
-    const first = (await menu.getByRole('menuitem').first().boundingBox())!;
-    expect(first.y).toBeGreaterThanOrEqual(box.y);
-  });
-
-  test("on a phone, the agents' button shows whole, its menu stays inside the screen and with its button, and leads to the card", async ({
+  test("Settings' five categories show one at a time, each with its first sentence, kept on the left as the page scrolls; a card's address opens its category", async ({
     page,
+    relay,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    const nav = page.getByRole('navigation', { name: 'Settings categories' });
+    const category = (name: string) => nav.getByRole('link', { name, exact: true });
+    await expect(nav.getByRole('link')).toHaveText(['Members', 'Apps', 'Notifications', 'Appearance', 'Advanced']);
+    // Members first: the members who can start, then the lead member.
+    await expect(category('Members')).toHaveAttribute('aria-current', 'page');
+    const members = page.getByRole('region', { name: 'Members', exact: true });
+    await expect(members.locator('.settings-category-head')).toContainText('The members who can start working are listed here.');
+    await expect(page.locator('#settings-lead')).toBeVisible();
+    await expect(page.locator('#settings-overview')).toBeVisible();
+    // The members who can start first, as the sentence says, then the lead member (one of them).
+    const [list, lead] = await Promise.all([
+      page.locator('#settings-overview').boundingBox(),
+      page.locator('#settings-lead').boundingBox(),
+    ]);
+    expect(list!.y + list!.height).toBeLessThanOrEqual(lead!.y);
+    await expect(page.locator('#settings-language')).toBeHidden();
+    // Another category: its cards alone, from its top.
+    await category('Advanced').click();
+    await expect(page).toHaveURL(/#\/settings\/advanced$/);
+    await expect(members).toBeHidden();
+    const advanced = page.getByRole('region', { name: 'Advanced', exact: true });
+    await expect(advanced.locator('.settings-category-head')).toContainText(
+      'Sandboxes, Labs, environment variables and other things you rarely change.',
+    );
+    // The version first, then the default folder; Labs last.
+    const cards = advanced.locator(':scope > .card');
+    await expect(cards.first()).toHaveAttribute('id', 'settings-version');
+    await expect(cards.nth(1)).toHaveAttribute('id', 'settings-cwd');
+    await expect(cards.last()).toHaveAttribute('id', 'settings-labs');
+    // The categories stay in view as the long column scrolls.
+    await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect(category('Advanced')).toBeInViewport();
+    // Each category, picked with the page scrolled down, shows from its top: its name and first sentence in
+    // view (Apps and Notifications too, whose address is also their first card's).
+    for (const name of ['Apps', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
+      await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      await category(name).click();
+      await expect(category(name)).toHaveAttribute('aria-current', 'page');
+      const head = page.getByRole('region', { name, exact: true }).locator('.settings-category-head');
+      await expect(head).toBeInViewport();
+      await expect.poll(() => page.locator('.settings-page').evaluate((el) => el.scrollTop)).toBe(0);
+    }
+    // A card's address: its category, the card at the top.
+    await page.goto(relay.base + '/#/settings/voice');
+    await expect(category('Appearance')).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#settings-voice')).toBeInViewport();
+    await expect(page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' })).toBeVisible();
+  });
+
+  test('on a phone, the categories are a row above the cards, each a touch target', async ({ page, relay }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    // Reached by an agent's address: once the links make room for the menu button (the row narrows), the button naming it shows whole.
-    await page.goto(page.url().replace(/#.*$/, '#/settings/codex'));
-    const nav = page.getByRole('navigation', { name: 'Sections of this page' });
-    const row = nav.locator('.settings-nav-links');
-    const agents = nav.getByRole('button', { name: /^Agents/ });
-    const menu = page.getByRole('menu', { name: 'Agents' });
-    await expect(agents).toHaveAccessibleName('Agents: Codex');
-    await expect(nav).toHaveClass(/stuck/);
-    const whole = async (el: typeof agents) => {
-      const r = (await row.boundingBox())!;
-      const b = (await el.boundingBox())!;
-      return b.x >= r.x - 1 && b.x + b.width <= r.x + r.width + 1;
-    };
-    await expect.poll(() => whole(agents)).toBe(true);
-
-    // Tab out of the menu: the next link, brought into view.
-    await agents.focus();
-    await page.keyboard.press('ArrowDown');
-    await expect(menu.getByRole('menuitem').first()).toBeFocused();
-    await page.keyboard.press('Tab');
-    const lead = nav.getByRole('link', { name: 'Lead agent' });
-    await expect(lead).toBeFocused();
-    await expect.poll(() => whole(lead)).toBe(true);
-
-    // The button at the row's right end (partly out of it): the menu opens inside the screen.
-    await row.evaluate((el) => (el.scrollLeft = 0));
-    await agents.dispatchEvent('click');
-    await expect(menu).toBeVisible();
-    let box = (await menu.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(390);
-    // The row scrolled while it is open: it stays open, and moves with its button.
-    await row.evaluate((el) => (el.scrollLeft = el.scrollWidth));
-    await expect(menu).toBeVisible();
-    await expect
-      .poll(async () => {
-        const b = (await agents.boundingBox())!;
-        const m = (await menu.boundingBox())!;
-        return Math.round(m.x) === Math.round(Math.max(8, Math.min(b.x, 390 - m.width - 8)));
-      })
-      .toBe(true);
-    box = (await menu.boundingBox())!;
-    expect(box.y).toBeGreaterThan((await agents.boundingBox())!.y);
-    await menu.getByRole('menuitem', { name: 'Pi', exact: true }).click();
-    await expect(page.locator('#settings-pi')).toBeInViewport();
-    await expect(agents).toHaveAccessibleName('Agents: Pi');
+    await page.goto(relay.base + '/#/settings');
+    const nav = page.getByRole('navigation', { name: 'Settings categories' });
+    const links = nav.getByRole('link');
+    await expect(links).toHaveCount(5);
+    const boxes = await links.evaluateAll((all) =>
+      all.map((a) => a.getBoundingClientRect()).map((r) => ({ top: r.top, height: r.height })),
+    );
+    expect(new Set(boxes.map((b) => Math.round(b.top))).size).toBe(1);
+    for (const b of boxes) expect(b.height).toBeGreaterThanOrEqual(44);
+    // Above the cards, not beside them.
+    const [row, list] = await Promise.all([nav.boundingBox(), page.locator('#settings-overview').boundingBox()]);
+    expect(list!.y).toBeGreaterThan(row!.y + row!.height);
+    await nav.getByRole('link', { name: 'Advanced', exact: true }).click();
+    await expect(page.locator('#settings-labs')).toBeVisible();
+    await expect(page.locator('#settings-lead')).toBeHidden();
   });
 
-  test("the agents' menu moves with its button as the links stick beside the collapsed sidebar's button", async ({ page }) => {
-    // A wide window with the sidebar collapsed: its button sits in the corner, and the links make room for it once they come up to it.
-    await page.setViewportSize({ width: 900, height: 900 });
-    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-    await page.goto(page.url().replace(/#.*$/, '#/settings'));
-    const nav = page.getByRole('navigation', { name: 'Sections of this page' });
-    const agents = nav.getByRole('button', { name: /^Agents/ });
-    await expect(nav).not.toHaveClass(/stuck/);
-    await agents.focus();
-    await page.keyboard.press('ArrowDown');
-    const menu = page.getByRole('menu', { name: 'Agents' });
-    await expect(menu).toBeVisible();
-    const before = (await agents.boundingBox())!.x;
-    // The page scrolled a little (the wheel leaves the focus in the menu): the links stick and shift right, without scrolling sideways.
-    await page.mouse.move(450, 800);
-    await page.mouse.wheel(0, 200);
-    await expect(nav).toHaveClass(/stuck/);
-    await expect.poll(async () => (await agents.boundingBox())!.x).toBeGreaterThan(before + 10);
-    await expect(menu).toBeVisible();
-    await expect
-      .poll(async () => {
-        const b = (await agents.boundingBox())!;
-        const m = (await menu.boundingBox())!;
-        return Math.abs(m.x - Math.max(8, Math.min(b.x, 900 - m.width - 8))) <= 1;
-      })
-      .toBe(true);
-  });
-
-  test('the language can be switched, and the choice is kept', async ({ page }) => {
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+  test('the language can be switched, and the choice is kept', async ({ page, relay }) => {
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await openSettingsCategory(page, 'Appearance');
     const languages = page.locator('#settings-language');
     await languages.getByRole('radio', { name: '繁體中文' }).click();
-    await expect(page.getByRole('heading', { name: '設定與登入', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('heading', { name: '設定與登入', level: 1 })).toBeVisible();
-    const modelSettings = page.getByRole('navigation').locator('a[href="#/settings/backends"]');
-    await expect(modelSettings).toHaveText('模型連線');
-    await modelSettings.click();
-    await expect(page).toHaveURL(/#\/settings\/backends$/);
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: '設定分類' });
+    await expect(nav.getByRole('link')).toHaveText(['成員', 'App 連線', '通知', '外觀', '進階']);
+    await page.goto(relay.base + '/#/settings/backends');
     const title = page.locator('#settings-backends .section-title');
     await expect(title).toHaveAccessibleName('模型連線');
     const backends = page.locator('#settings-backends');
-    await expect(backends.locator('.backend-keys > summary', { hasText: '開源助理的 API Key' })).toBeVisible();
+    await expect(backends.locator('.backend-keys > summary', { hasText: '開源成員的 API Key' })).toBeVisible();
     await expect(backends.locator('summary', { hasText: '自訂端點' })).toBeVisible();
+    await nav.getByRole('link', { name: '外觀', exact: true }).click();
     await languages.getByRole('radio', { name: 'English' }).click();
-    await expect(page.getByRole('heading', { name: 'Settings & sign-in', level: 1 })).toBeVisible();
-    await expect(modelSettings).toHaveText('Model connections');
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link')).toHaveText([
+      'Members',
+      'Apps',
+      'Notifications',
+      'Appearance',
+      'Advanced',
+    ]);
+    await page.goto(relay.base + '/#/settings/backends');
     await expect(title).toHaveAccessibleName('Model connections');
-    await expect(backends.locator('.backend-keys > summary', { hasText: 'API keys for open-source assistants' })).toBeVisible();
+    await expect(backends.locator('.backend-keys > summary', { hasText: 'API keys for open-source members' })).toBeVisible();
     await expect(backends.locator('summary', { hasText: 'Custom endpoints' })).toBeVisible();
   });
 
@@ -673,7 +535,7 @@ test.describe('settings', () => {
     const endpoints = card.locator('details', { has: page.locator('summary', { hasText: 'Custom endpoints' }) });
     const summary = endpoints.locator('summary', { hasText: 'Custom endpoints' });
     const add = endpoints.getByRole('button', { name: /Add endpoint/ });
-    await expect(card.locator('.backend-keys > summary', { hasText: 'API keys for open-source assistants' })).toBeVisible();
+    await expect(card.locator('.backend-keys > summary', { hasText: 'API keys for open-source members' })).toBeVisible();
     await expect(card.getByText(/OpenCode, Goose, Cline, OpenHands and Pi can use/)).toBeVisible();
     await expect(card.getByText(/plus Claude Code, Codex, Grok and GitHub Copilot/)).toBeVisible();
     const keys = card.locator('.backend-keys');
@@ -844,22 +706,32 @@ test.describe('settings', () => {
     const summary = page.locator('#settings-backends summary', { hasText: 'Custom endpoints' });
     await expect(page.getByRole('heading', { name: 'Deleted endpoints' })).toBeHidden();
     await summary.click();
+    // The model connections' (under Members) and the members' work history's (under Advanced), each in its category.
     const headings = page.locator('#settings-backends h4, #settings-sessions .settings-part > h4');
     await expect(headings).toHaveCount(3);
+    const gapsBelow = () =>
+      headings.evaluateAll((items) =>
+        items
+          .filter((heading) => heading.getClientRects().length > 0)
+          .map((heading) => ({
+            title: heading.textContent,
+            gap: heading.nextElementSibling!.getBoundingClientRect().top - heading.getBoundingClientRect().bottom,
+          })),
+      );
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 800 });
-      const gaps = await headings.evaluateAll((items) =>
-        items.map((heading) => ({
-          title: heading.textContent,
-          gap: heading.nextElementSibling!.getBoundingClientRect().top - heading.getBoundingClientRect().bottom,
-        })),
-      );
+      await page.evaluate(() => (location.hash = '#/settings/backends'));
+      const gaps = await gapsBelow();
       gaps.push(
         await summary.evaluate((el) => ({
           title: el.textContent,
           gap: el.nextElementSibling!.firstElementChild!.getBoundingClientRect().top - el.getBoundingClientRect().bottom,
         })),
       );
+      await page.evaluate(() => (location.hash = '#/settings/sessions'));
+      await expect(page.locator('#settings-sessions')).toBeVisible();
+      gaps.push(...(await gapsBelow()));
+      expect(gaps).toHaveLength(4);
       for (const { title, gap } of gaps) {
         expect(gap, title + ' at ' + width).toBeGreaterThanOrEqual(8);
         expect(gap, title + ' at ' + width).toBeLessThanOrEqual(12);
@@ -868,17 +740,17 @@ test.describe('settings', () => {
   });
 
   test('another CLI can be the lead agent', async ({ page, relay }) => {
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const lead = page.locator('#settings-lead');
     await lead.getByRole('radio', { name: 'Codex' }).click();
     await lead.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(lead).toContainText('Lead agent saved');
+    await expect(lead.locator('.saved-note')).toHaveText('Saved');
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await expect(page.getByText(/Codex will choose a team/)).toBeVisible();
 
     await startChat(page, 'Who picks the team? e2e:team=grok');
+    await expect(awaitingPlan(page)).toContainText('Lead member: Codex', { timeout: DESIGN_MS });
     await confirmTeam(page);
-    await expect(page.locator('.plan-card').last()).toContainText('Lead agent: Codex');
     await expect(await finishedReply(page, 'Grok')).toContainText('You said: “Who picks the team?”.');
     // The lead agent's prompt went to the fake codex.
     expect(relay.fakeLog().some((e) => e.cli === 'codex' && e.prompt?.includes('Choose the team that answers it'))).toBe(true);
@@ -951,7 +823,7 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   await page.goto(relay.base + '/#/settings/labs');
   const card = page.getByRole('region', { name: 'Labs' });
   const off = card.getByRole('radio', { name: 'Off (default)' });
-  const code = card.getByRole('radio', { name: 'Let assistants script the tools (CodeAct)' });
+  const code = card.getByRole('radio', { name: 'Let members script the tools (CodeAct)' });
   const rlm = card.getByRole('radio', { name: 'Read long texts in parts (RLM)' });
   const save = card.getByRole('button', { name: 'Save' });
   await expect(off).toBeChecked();
@@ -981,7 +853,7 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   await expect(model).toHaveAttribute('placeholder', "Empty: this account's default model");
   await expect(card.getByText(/Each question starts Claude Code with all its tools/)).toBeVisible();
   await save.click();
-  await expect(card.getByText("Saved. It applies from the assistant's next turn.")).toBeVisible();
+  await expect(card.getByText("Saved. It applies from the member's next turn.")).toBeVisible();
   await page.reload();
   await expect(rlm).toBeChecked();
   await expect(source).toHaveValue('cli:claude:');
@@ -989,7 +861,7 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   await code.check();
   await expect(model).toBeHidden();
   await save.click();
-  await expect(card.getByText("Saved. It applies from the assistant's next turn.")).toBeVisible();
+  await expect(card.getByText("Saved. It applies from the member's next turn.")).toBeVisible();
   await expect(save).toBeDisabled();
   await page.reload();
   await expect(code).toBeChecked();

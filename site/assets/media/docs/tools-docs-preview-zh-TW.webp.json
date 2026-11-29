@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium screenshot of the built Harness Relay Google Docs docs-preview in zh-TW. Offline OAuth and Docs fixtures, fictitious account and sample meeting notes.",
-  "createdAt": "2026-11-20T19:45:05.879Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A Google Docs edit waiting for confirmation in a chat: the Google account, the document and its tab, the current text and the proposed replacement, Save changes and Not now. Sample example.com account, document and meeting notes at an offline stand-in for Google, with the e2e fake CLIs, on an isolated local server. Language zh-TW, viewport 1280 × 800. Dark theme. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:21:39.081Z"
 }

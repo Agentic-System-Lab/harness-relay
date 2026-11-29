@@ -8,6 +8,8 @@ import {
   chatId,
   finishedReply,
   homePage,
+  openMoreSettings,
+  openNewChat,
   openTeamChat,
   send,
   settled,
@@ -178,12 +180,15 @@ test.describe('the sidebar', () => {
     await expect(page.locator('.chat-title')).toHaveText('About pelicans');
   });
 
-  test('a conversation started in the UI keeps its title from the first question', async ({ page }) => {
-    await startChat(page, 'Anything', { title: 'My named chat' });
+  test('a conversation started in the UI is named by its first question: New chat asks for no title', async ({ page }) => {
+    await openNewChat(page);
+    await openMoreSettings(page);
+    await expect(page.locator('.title-input')).toHaveCount(0);
+    await startChat(page, 'Plan the spring offsite');
     await confirmTeam(page);
     await finishedReply(page, 'Claude');
-    await expect(page.locator('.chat-title')).toHaveText('My named chat');
-    await expect(page.locator('.conv-link', { hasText: 'My named chat' })).toBeVisible();
+    await expect(page.locator('.chat-title')).toHaveText('Plan the spring offsite');
+    await expect(page.locator('.conv-link', { hasText: 'Plan the spring offsite' })).toBeVisible();
   });
 
   test("while its agents reply, a conversation's row shows the app's loader in its state dot's place, and none once they are done", async ({
@@ -241,11 +246,10 @@ test.describe('the sidebar', () => {
     await settled(relay, trunk);
     const source = page.locator('.conv-item').filter({ has: page.getByRole('link', { name: /Trunk/ }) });
     await source.hover();
-    await source.getByRole('button', { name: 'Start a conversation from here' }).click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: /Create a child branch/ })
-      .click();
+    await source.getByRole('button', { name: 'Start a new conversation from here' }).click();
+    const branching = page.getByRole('dialog', { name: 'Start a new conversation from this reply' });
+    await branching.getByRole('radio', { name: /Branch off here/ }).check();
+    await branching.getByRole('button', { name: 'Create conversation' }).click();
     await expect.poll(() => chatId(page)).not.toBe(trunk);
     const branch = chatId(page);
     const billing = await newGroup(page, 'Billing');
@@ -449,7 +453,15 @@ test.describe('the sidebar', () => {
     await expect(row(page, other, 'Older chat')).toHaveCount(0);
   });
 
-  test("every CLI's dot and the count fit on one line, the chevron ending at the report icon's edge", async ({ page }) => {
+  test('with no chats yet, the sidebar says so, its action the New chat button right above', async ({ page }) => {
+    const empty = page.locator('.sidebar-empty');
+    await expect(empty).toHaveText('No conversations yet.');
+    await expect(empty.getByRole('link')).toHaveCount(0);
+    await page.getByRole('complementary').getByRole('button', { name: 'New chat' }).click();
+    await expect(page).toHaveURL(/#\/new$/);
+  });
+
+  test("every CLI's dot, Add a member and the count fit on one line, the chevron ending at the report icon's edge", async ({ page }) => {
     // Every CLI installed and ready, the widest the line gets ("12/12 ready"), whichever fakes are
     // written yet: the server's answer is changed on the way to the page.
     await page.route('**/api/providers*', async (route) => {
@@ -462,6 +474,9 @@ test.describe('the sidebar', () => {
     await expect(health.locator('a.health')).toHaveCount(PROVIDERS.length);
     const toggle = health.locator('.health-toggle');
     await expect(toggle).toHaveText(`${PROVIDERS.length}/${PROVIDERS.length} ready`);
+    // After the dots, Add a member: Settings' list of members, with those that can still be added.
+    const add = health.getByRole('link', { name: 'Add a member' });
+    await expect(add).toHaveAttribute('href', '#/settings/overview');
 
     // Where each drawn line ends: an icon's paths, plus half their stroke (1 of the icon's 24 units).
     const measure = () =>
@@ -498,6 +513,19 @@ test.describe('the sidebar', () => {
     await toggle.click();
     await expect(health.locator('a[href="#/settings/antigravity"]')).toContainText('Antigravity');
     await expect.poll(async () => Math.abs((await measure()).chevron - dots.reportIcon)).toBeLessThan(0.5);
+    expect((await measure()).overflow).toBe(0);
+    // Beside the names, the ＋ is centred on their line, as the dots are.
+    const centre = (el: Locator) =>
+      el.evaluate((node) => {
+        const r = node.getBoundingClientRect();
+        return r.top + r.height / 2;
+      });
+    const nameCentre = await centre(page.locator('.provider-health a.health .health-name').last());
+    expect(Math.abs((await centre(page.locator('.provider-health .health-add'))) - nameCentre)).toBeLessThanOrEqual(1);
+    await add.click();
+    await expect(page).toHaveURL(/#\/settings\/overview$/);
+    await expect(page.getByRole('region', { name: 'Available members' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '＋ Add a member' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   test('the star left of Report a problem asks for a star on GitHub, shows how, and opens the repository in a new tab', async ({

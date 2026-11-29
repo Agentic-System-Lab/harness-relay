@@ -4,6 +4,7 @@ import { hashFor, itemHref, revealItem, scrollToSection, settingsHref, type Sett
 import { changed, isRead, markRead, readGuide, TOUR_STEPS, unread, type GuideState, type TopicId } from '../tour';
 import { CheckIcon, ChevronIcon } from './icons';
 import { TourArt } from './TourArt';
+import { DialogClose } from './DialogShell';
 
 /**
  * Where a topic's button goes: a page, a card of Settings (scrolled to, as the app's links to it do), or a
@@ -128,9 +129,7 @@ export function Onboarding({ onClose }: { onClose: () => void }) {
         <header className="tour-head">
           <h2 id="tour-title">{t.tour.title}</h2>
           <span className="tour-progress">{t.tour.progress(readCount, TOUR_STEPS.length)}</span>
-          <button type="button" className="icon-button tour-close" onClick={onClose} aria-label={t.tour.close} title={t.tour.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} label={t.tour.close} />
         </header>
         <div className="tour-main">
           <nav className="tour-list" aria-label={t.tour.topics}>

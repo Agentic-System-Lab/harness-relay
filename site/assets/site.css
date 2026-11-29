@@ -76,6 +76,11 @@
   /* A file changed or removed, and the amber of a waiting approval, in the UI excerpts (as in the app). */
   --warn: #b45309;
   --danger: #dc2626;
+  /* What is happening, never who (design/design-language.md, 2): working (also the focus ring), done, and the
+     edge of a card that needs your decision, the one strong accent a screen shows at a time. */
+  --info: #2563eb;
+  --ok: #16a34a;
+  --decide: #d97706;
   /* What shows in one theme only (the theme button's icon): its display there, none in the other. */
   --when-light: block;
   --when-dark: none;
@@ -117,6 +122,9 @@
     --star-inverse-edge: #bf8700;
     --warn: #fbbf24;
     --danger: #f87171;
+    --info: #60a5fa;
+    --ok: #4ade80;
+    --decide: #f59e0b;
     --when-light: none;
     --when-dark: block;
     color-scheme: dark;
@@ -147,6 +155,9 @@
   --star-inverse-edge: #bf8700;
   --warn: #fbbf24;
   --danger: #f87171;
+  --info: #60a5fa;
+  --ok: #4ade80;
+  --decide: #f59e0b;
   --when-light: none;
   --when-dark: block;
   color-scheme: dark;
@@ -212,7 +223,7 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--grok-ink);
+  outline: 2px solid var(--info);
   outline-offset: 3px;
   border-radius: 6px;
 }
@@ -242,17 +253,19 @@ h3 {
   margin: 0;
 }
 
+/* The design language's type scale (design/design-language.md, 1): a page's headline is the display token,
+   48/60 (32/42 on a phone), the largest on the site; a section's heading the h1 token, 32/44. */
 h1 {
-  font-size: clamp(2.6rem, 1.3rem + 4.6vw, 5.25rem);
-  line-height: 0.98;
-  letter-spacing: -0.035em;
-  font-stretch: 92%;
+  font-size: 48px;
+  line-height: 60px;
+  letter-spacing: -0.03em;
+  font-stretch: 94%;
 }
 
 h2 {
-  font-size: clamp(2rem, 1.25rem + 2.5vw, 3.4rem);
-  line-height: 1.02;
-  letter-spacing: -0.03em;
+  font-size: 32px;
+  line-height: 44px;
+  letter-spacing: -0.02em;
   font-stretch: 94%;
 }
 
@@ -262,14 +275,9 @@ h3 {
   letter-spacing: -0.01em;
 }
 
-:lang(zh) h1 {
-  letter-spacing: -0.015em;
-  line-height: 1.12;
-}
-
+:lang(zh) h1,
 :lang(zh) h2 {
   letter-spacing: -0.01em;
-  line-height: 1.16;
 }
 
 p {
@@ -436,7 +444,7 @@ p {
   gap: 8px;
   height: 44px;
   padding: 0 18px;
-  border-radius: 999px;
+  border-radius: 12px;
   border: 1px solid transparent;
   font-weight: 600;
   font-size: 15px;
@@ -677,21 +685,19 @@ html:not(.js) .theme-toggle {
   transition: none !important;
 }
 
-/* ---------- Hero ---------- */
+/* ---------- Hero ----------
+   The design language's first screen (design/design-language.md, 7.1): the display headline, one muted
+   sentence, the ask box with three examples under it, and one primary button, Download free. */
 
 .hero {
-  padding-block: clamp(36px, 5vw, 64px) clamp(28px, 3.4vw, 44px);
+  padding-block: clamp(40px, 6vw, 72px) clamp(40px, 5vw, 64px);
 }
 
-.hero-grid {
+.hero-stack {
   display: grid;
-  /* The buttons take what they need; the lead, the rest. */
-  grid-template-columns: minmax(0, 1fr) auto;
-  /* The headline, the download row, the GitHub row. A lead taller than the two rows beside it grows
-     the last one only, so the GitHub button stays right under the download button in every language. */
-  grid-template-rows: auto auto 1fr;
-  gap: 18px clamp(24px, 4vw, 64px);
-  align-items: start;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
 }
 
 /* A phrase the headline never breaks inside (Chinese breaks between any two characters). */
@@ -699,44 +705,39 @@ html:not(.js) .theme-toggle {
   white-space: nowrap;
 }
 
-/* "coding agent(s)" in the headline: underlined in the three agents' colours, as when they act together
-   (the chapter rail's team bar), never the words themselves. An outline in the page colour around the
-   glyphs keeps the bar off the descenders. */
-.team-mark {
-  background-image: linear-gradient(
-    90deg,
-    var(--claude) 0 32.73%,
-    transparent 0 33.93%,
-    var(--codex) 0 66.06%,
-    transparent 0 67.26%,
-    var(--grok) 0 100%
-  );
-  background-repeat: no-repeat;
-  background-size: 100% 0.085em;
-  background-position: 0 88%;
-  text-shadow:
-    0.03em 0 var(--bg),
-    -0.03em 0 var(--bg),
-    0 0.03em var(--bg),
-    0.05em 0 var(--bg),
-    -0.05em 0 var(--bg);
-}
-
-.hero-grid h1 {
-  grid-column: 1 / -1;
-  /* As wide as the header: the first line fills the width instead of being balanced shorter. */
-  text-wrap: pretty;
-  margin-bottom: clamp(6px, 1vw, 14px);
-}
-
-/* The lead sits left of the download button and the links. */
-.hero-side {
-  display: contents;
-}
-
 .hero-story {
-  grid-column: 1;
-  grid-row: 2 / span 2;
+  max-width: 36em;
+  font-size: 16px;
+  line-height: 28px;
+}
+
+.hero .ask,
+.hero-preview {
+  width: min(100%, 640px);
+  margin-top: 8px;
+  text-align: left;
+}
+
+/* Centred while they fit; from its start once they do not (auto margins, which a scrolled line drops). */
+.hero .ask-examples > li:first-child {
+  margin-left: auto;
+}
+
+.hero .ask-examples > li:last-child {
+  margin-right: auto;
+}
+
+.hero .download {
+  justify-items: center;
+  margin-top: 16px;
+}
+
+.hero .download-row {
+  justify-content: center;
+}
+
+.hero .cta-row {
+  justify-content: center;
 }
 
 .install-link {
@@ -747,29 +748,45 @@ html:not(.js) .theme-toggle {
   color: var(--muted);
 }
 
-.hero-grid .download-row {
-  flex-wrap: nowrap;
+/* The preview of the example's delivery: shown once Send question is pressed (site.js), and as it is
+   without JavaScript. */
+.js .hero-preview:not(.is-open) {
+  display: none;
 }
 
-.hero-grid .download {
-  grid-column: 2;
-  grid-row: 2;
-  min-width: 0;
+.hero-preview {
+  display: grid;
+  gap: 12px;
 }
 
-.hero-grid .cta-row {
-  grid-column: 2;
-  grid-row: 3;
+.hero-preview:focus {
+  outline: none;
 }
 
-/* The download button, and the Codespaces and GitHub buttons, end at the right edge: the GitHub button under the header's. */
-.hero-grid .download,
-.hero-grid .cta-row {
-  justify-self: end;
+.hero-preview-note {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--muted);
 }
 
-.hero-grid .download {
-  justify-items: end;
+@media (prefers-reduced-motion: no-preference) {
+  .hero-preview.is-open {
+    animation: preview-in 0.45s var(--ease);
+  }
+}
+
+@keyframes preview-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (max-width: 640px) {
+  h1 {
+    font-size: 32px;
+    line-height: 42px;
+  }
 }
 
 .cmd {
@@ -1251,7 +1268,10 @@ html:not(.js) .theme-toggle {
 }
 
 .uc-jump a {
-  padding: 6px 14px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 14px;
@@ -2449,11 +2469,6 @@ html:not(.js) .theme-toggle {
 }
 
 @media (max-width: 920px) {
-  .install-link {
-    display: none;
-  }
-
-  .hero-grid,
   .agents-grid,
   .open-grid,
   .teams-grid,
@@ -2462,7 +2477,6 @@ html:not(.js) .theme-toggle {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .hero-grid,
   .safety-grid {
     grid-template-rows: none;
   }
@@ -2489,15 +2503,6 @@ html:not(.js) .theme-toggle {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .hero-grid .download,
-  .hero-grid .cta-row {
-    justify-self: start;
-    justify-items: start;
-  }
-
-  .hero-story,
-  .hero-grid .download,
-  .hero-grid .cta-row,
   .safety-copy h2,
   .safety-copy > p,
   .safety-copy .facts,
@@ -2620,30 +2625,6 @@ html:not(.js) .theme-toggle {
   }
 }
 
-@media (max-width: 480px) {
-  .hero-grid .download-row .btn-download {
-    padding-inline: 12px;
-    font-size: 14px;
-  }
-}
-@media (max-width: 420px) {
-  .hero-grid .btn-download svg {
-    display: none;
-  }
-}
-@media (max-width: 360px) {
-  .hero-grid .download-row .btn-download {
-    padding-inline: 8px;
-    font-size: 13px;
-  }
-}
-
-@media (max-width: 320px) {
-  .hero-grid .download-row .btn-download {
-    padding-inline: 6px;
-  }
-}
-
 /* The header's name, its language switch and its buttons, with the header's wider gaps, fit on one
    line from some 481px: below 500px the name goes, the logo stays. The rule hides the name in the
    footer's logo link too, so both links keep the name as their label for screen readers. */
@@ -2662,10 +2643,6 @@ html:not(.js) .theme-toggle {
    breaks where it must, the approval and changes cards' buttons wrap, the headline scales with the
    screen so that the phrases it keeps whole fit, and the header's controls draw closer. */
 @media (max-width: 480px) {
-  .hero-grid .btn-download {
-    padding-inline: 18px;
-  }
-
   :not(pre) > code {
     white-space: normal;
     overflow-wrap: anywhere;
@@ -2677,12 +2654,6 @@ html:not(.js) .theme-toggle {
 
   .ui-changes .ui-btn {
     white-space: normal;
-  }
-}
-
-@media (max-width: 380px) {
-  h1 {
-    font-size: min(2.6rem, 11.4vw);
   }
 }
 
@@ -2994,6 +2965,751 @@ body:has(.cs-dialog[open]) {
   }
 }
 
+/* ---------- The ask box, the members' status, the result card and the decision card ----------
+   The design language's four components (design/design-language.md, 4), recreated with the meeting-notes
+   example: the same markup on the landing page (where the ask box works and the decision card's buttons show
+   what each does) and in the docs (as pictures, .is-static), said so under them like the other excerpts.
+   Buttons and fields 12px, cards 14px, examples a full pill, every target 44px or taller; colour on a member
+   says who, on a dot what is happening, and the decision card's edge is a screen's one strong accent. */
+
+.mock-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ask {
+  display: grid;
+  gap: 12px;
+}
+
+.ask-box {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, var(--border));
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.ask-box:focus-within {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.ask-input {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 28px;
+  text-align: left;
+}
+
+.ask-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.ask-input:focus-visible {
+  outline: none;
+}
+
+.ask-tools {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.ask-attach {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+}
+
+.ask-send:disabled,
+.card-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ask-send:disabled:hover {
+  background: var(--primary);
+}
+
+/* Sending: the button keeps its words and turns a ring (7.1). */
+.ask-send .ask-ring {
+  display: none;
+}
+
+.ask.is-sending .ask-send .ask-ring {
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ask.is-sending .ask-ring {
+    animation: ask-spin 0.8s linear infinite;
+  }
+}
+
+@keyframes ask-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ask-examples {
+  /* One line, whatever the width, as in the app (design language 4): where the three do not all fit (English
+     on a phone), the line scrolls sideways, its right edge fading out while more is off to the right. It
+     keeps room inside for a pill's focus ring, which a scrolling line would cut. */
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: -6px -6px;
+  padding: 6px;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ask-examples::-webkit-scrollbar {
+  display: none;
+}
+
+.ask-examples > li {
+  flex: none;
+}
+
+@property --ask-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@supports (animation-timeline: scroll()) {
+  .ask-examples {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--ask-fade)), transparent);
+    animation: ask-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+
+  @keyframes ask-fade {
+    from {
+      --ask-fade: 32px;
+    }
+    to {
+      --ask-fade: 0px;
+    }
+  }
+}
+
+.doc-body .ask-examples {
+  /* The article's list indent off, the line's room for focus rings kept. */
+  padding: 6px;
+}
+
+.doc-body .ask-examples li + li {
+  margin-top: 0;
+}
+
+.ask-example {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  min-height: 44px;
+  /* As the app's (14px): the same question box in both. */
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+  transition: border-color 0.2s;
+}
+
+button.ask-example:hover {
+  border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+}
+
+/* The cards, in the order a delivery shows them. */
+.delivery {
+  display: grid;
+  gap: 12px;
+}
+
+.member-list,
+.result-card,
+.decision-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 16px;
+  line-height: 28px;
+  text-align: left;
+}
+
+/* Who is working: an avatar and a name in the member's colour, one sentence of what it does (not coloured),
+   and a dot or a check for what is happening. */
+.member-list {
+  margin: 0;
+  padding: 0 16px;
+  list-style: none;
+}
+
+.doc-body .member-list {
+  padding-left: 16px;
+}
+
+.member {
+  display: grid;
+  grid-template-columns: 32px auto minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.doc-body .member-list li + li {
+  margin-top: 0;
+}
+
+.member + .member {
+  border-top: 1px solid var(--border);
+}
+
+.member-face {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--agent-deep, var(--text));
+  color: #fff;
+  font: 700 14px/1 var(--font);
+}
+
+.member-name {
+  color: var(--agent-ink, var(--text));
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.member-status {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+
+.member-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.member.is-working .member-dot {
+  background: var(--info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 22%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .member.is-working .member-dot {
+    animation: member-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes member-pulse {
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--info) 10%, transparent);
+  }
+}
+
+.member.is-done .member-status {
+  color: var(--ok);
+}
+
+/* The result: its file, three lines of it, Open and Download. */
+.result-card,
+.decision-card {
+  display: grid;
+  gap: 8px;
+  padding: 16px 24px;
+}
+
+.result-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.result-file .mock-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.result-preview {
+  margin: 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--border);
+  list-style: none;
+}
+
+.doc-body .result-preview {
+  padding-left: 12px;
+}
+
+.doc-body .result-preview li + li {
+  margin-top: 0;
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, var(--border));
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.card-btn.is-primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-contrast);
+}
+
+/* Needs your decision: the app's card for what waits in the outbox. The action as its title, "Needs your
+   decision" beside it, what it would send, and the orange edge until it is answered. */
+.decision-card {
+  border-color: color-mix(in srgb, var(--decide) 45%, var(--border));
+  border-left: 4px solid var(--decide);
+  background: color-mix(in srgb, var(--decide) 4%, var(--bg));
+  padding: 14px 18px;
+}
+
+.decision-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.decision-head .mock-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--decide);
+}
+
+.decision-title {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.decision-tag {
+  margin-left: auto;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.decision-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 16px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.decision-fields dt {
+  color: var(--muted);
+}
+
+.decision-fields dd {
+  margin: 0;
+}
+
+.decision-text {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.decision-card.is-settled {
+  border-color: var(--border);
+  border-left-color: var(--border);
+  background: var(--bg);
+}
+
+.decision-card:focus {
+  outline: none;
+}
+
+.decision-card:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.decision-outcome {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.decision-outcome .mock-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--ok);
+}
+
+.decision-card.is-sent [data-outcome='sent'],
+.decision-card.is-kept [data-outcome='kept'] {
+  display: flex;
+}
+
+.decision-card.is-settled .decision-tag,
+.decision-card.is-settled .decision-text {
+  display: none;
+}
+
+.decision-card.is-settled .card-actions {
+  display: none;
+}
+
+/* The landing page's preview: a small copy of the app's chat (site.js plays it). */
+.app-mock {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 15px;
+  line-height: 24px;
+  text-align: left;
+}
+
+.app-mock [hidden] {
+  display: none !important;
+}
+
+.app-mock p {
+  margin: 0;
+}
+
+.app-mock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.app-mock-more {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.app-mock-thread {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.app-mock-you {
+  justify-self: end;
+  max-width: 85%;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.app-mock-replies,
+.app-mock-reply {
+  display: grid;
+  gap: 10px;
+}
+
+.app-mock-replies:empty {
+  display: none;
+}
+
+.app-mock-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-mock-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--agent-deep, var(--text));
+  color: #fff;
+  font: 700 13px/1 var(--font);
+}
+
+.app-mock-reply .result-card,
+.app-mock-reply .decision-card {
+  box-shadow: none;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.app-mock-reply .result-card {
+  padding: 12px 16px;
+}
+
+.app-mock-reply .card-btn {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-mock-reply {
+    animation: preview-in 0.35s var(--ease);
+  }
+}
+
+.app-mock-dock {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px 12px;
+}
+
+.app-mock-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0 4px;
+  list-style: none;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.app-mock-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-mock-member .app-mock-face {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+
+.app-mock-member b {
+  color: var(--agent-ink, var(--text));
+  font-weight: 600;
+}
+
+.app-mock-state {
+  color: var(--muted);
+}
+
+.app-mock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.app-mock-member.is-working .app-mock-dot {
+  background: var(--info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 22%, transparent);
+}
+
+.app-mock-member.is-done .app-mock-dot {
+  background: var(--ok);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-mock-member.is-working .app-mock-dot {
+    animation: mock-pulse 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes mock-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.app-mock-context {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.app-mock-reminder {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--warn);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-mock-reminder:hover {
+  text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+  .app-mock-reminder {
+    min-height: 44px;
+  }
+}
+
+.app-mock-route u {
+  color: var(--text);
+}
+
+.app-mock-composer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  color: var(--muted);
+}
+
+.app-mock-composer .mock-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.app-mock-placeholder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.app-mock-send {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* In the docs, the same components as pictures: nothing in them is a control. */
+.mock {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.mock .ask-input {
+  min-height: 0;
+}
+
+.doc-body .mock p,
+.doc-body .mock ul {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .result-card,
+  .decision-card {
+    padding: 12px 16px;
+  }
+
+  .member-list {
+    padding: 0 12px;
+  }
+
+  .doc-body .member-list {
+    padding-left: 12px;
+  }
+
+  .member {
+    grid-template-columns: 28px auto minmax(0, 1fr) 18px;
+    gap: 8px;
+  }
+
+  .member-face {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+  }
+
+  .card-btn {
+    white-space: normal;
+  }
+}
+
 /* ---------- The docs (docs/ and zh-TW/docs/) ----------
    For people who use Harness Relay: a page per task, in the landing page's world, its type, tokens and
    hairlines at reading scale. The technical details stay in the repository's docs on GitHub, which every
@@ -3054,10 +3770,10 @@ body:has(.cs-dialog[open]) {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
+  height: 44px;
   padding: 0 10px 0 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--bg);
 }
 
@@ -3065,8 +3781,8 @@ body:has(.cs-dialog[open]) {
    outside the field is clipped and reads as a second border shifted off the radius. The ring
    stays inside the field. */
 .doc-search-field:focus-within {
-  border-color: var(--grok-ink);
-  box-shadow: inset 0 0 0 1px var(--grok-ink);
+  border-color: var(--info);
+  box-shadow: inset 0 0 0 1px var(--info);
 }
 
 .doc-search input:focus-visible {
@@ -3229,16 +3945,50 @@ body:has(.cs-dialog[open]) {
 }
 
 .doc-head h1 {
-  font-size: clamp(2.3rem, 1.6rem + 2.4vw, 3.5rem);
-  line-height: 1.02;
-  letter-spacing: -0.03em;
+  /* The h1 token: 32/44. */
+  font-size: 32px;
+  line-height: 44px;
+  letter-spacing: -0.02em;
   font-stretch: 94%;
   text-wrap: pretty;
 }
 
 :lang(zh) .doc-head h1 {
   letter-spacing: -0.01em;
-  line-height: 1.16;
+}
+
+/* Where the page is: the docs, its group in the menu, the page; three levels at most. */
+.doc-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0 0 -8px;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--muted);
+}
+
+.doc-crumbs li + li::before {
+  content: '›';
+  margin: 0 8px;
+}
+
+.doc-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -11px;
+  color: inherit;
+}
+
+.doc-crumbs a:hover {
+  color: var(--text);
+}
+
+.doc-crumbs [aria-current='page'] {
+  color: var(--text);
 }
 
 .doc-title-row {
@@ -3267,10 +4017,10 @@ body:has(.cs-dialog[open]) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 12px 0 10px;
+  height: 44px;
+  padding: 0 14px 0 12px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--bg);
   color: var(--muted);
   font-size: 14px;
@@ -3372,36 +4122,199 @@ html:has(.doc-toc) {
 .doc-body {
   grid-area: body;
   min-width: 0;
-  font-size: 16.5px;
-  line-height: 1.65;
+  max-width: 720px;
+  /* The body token: 16/28. */
+  font-size: 16px;
+  line-height: 28px;
 }
 
 .doc-body > section + section {
-  margin-top: clamp(44px, 5vw, 64px);
+  margin-top: 48px;
 }
 
 .doc-body h2 {
-  margin-bottom: 14px;
-  font-size: clamp(1.6rem, 1.3rem + 0.9vw, 2.05rem);
-  line-height: 1.12;
-  letter-spacing: -0.02em;
-  font-stretch: 94%;
+  /* The h2 token: 22/32. */
+  margin-bottom: 12px;
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-stretch: 96%;
+}
+
+/* A page is its steps (design/design-language.md, 8.7 and 9.1): every section of the page, numbered, but
+   "If something goes wrong" (#trouble) and the sections in the Advanced fold. */
+.doc-body {
+  counter-reset: doc-step;
+}
+
+.doc-body > section:not(#trouble) > h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  counter-increment: doc-step;
+}
+
+.doc-body > section:not(#trouble) > h2::before {
+  content: counter(doc-step);
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  font: 700 16px/1 var(--font);
 }
 
 :lang(zh) .doc-body h2 {
-  letter-spacing: -0.005em;
-  line-height: 1.3;
+  letter-spacing: 0;
+}
+
+/* Then the page's one sentence for when something goes wrong, and the next page, as a text link: a docs
+   page has no primary button (8.3). */
+.doc-next {
+  margin: 20px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.doc-next a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+/* Keys, addresses and how things connect, at the end of the page they belong to: folded, its title at h2
+   size, the chevron saying it opens. Its sections are not steps (no number). */
+.doc-advanced {
+  margin-top: 48px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 14px 0;
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  list-style: none;
+}
+
+.doc-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.doc-advanced > summary::after {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: 0 6px 6px 0;
+  border-right: 1.8px solid currentColor;
+  border-bottom: 1.8px solid currentColor;
+  transform: rotate(45deg);
+  color: var(--muted);
+}
+
+.doc-advanced[open] > summary::after {
+  margin-bottom: -4px;
+  transform: rotate(-135deg);
+}
+
+.doc-advanced > section {
+  margin: 8px 0 32px;
+}
+
+.doc-advanced > section + section {
+  margin-top: 40px;
+}
+
+/* The page's states (9.3), which docs.js shows: pictures that did not load, no connection (a neutral line,
+   its dot warn, or info where a decision card's picture already has the one orange), and a press on a
+   button in a picture of the app. */
+.doc-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0 0 24px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.doc-body .doc-state p {
+  margin: 0;
+}
+
+.doc-state.is-offline p::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: 1px;
+}
+
+.doc-body:has(.decision-card) .doc-state.is-offline p::before {
+  background: var(--info);
+}
+
+.doc-state-action,
+.doc-search-retry {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.doc-state-action:hover,
+.doc-search-retry:hover {
+  border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+}
+
+.doc-figure > .doc-state {
+  margin: 0;
+}
+
+.doc-search-retry {
+  margin-left: 4px;
 }
 
 .doc-body h3 {
-  margin: 28px 0 8px;
-  font-size: 1.2rem;
+  margin: 32px 0 8px;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 650;
 }
 
 .doc-body p,
 .doc-body ul,
 .doc-body ol {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
 }
 
 .doc-body ul,
@@ -3478,7 +4391,8 @@ html:has(.doc-toc) {
   border-bottom: 1px solid var(--border);
 }
 
-/* A note beside the text: neutral, its icon saying what kind (a tip, safety, a fact worth knowing). */
+/* A note beside the text, two a page at most (8.7), of three kinds by its left edge and its icon: a tip
+   (info, the default), a caution (.is-warn) and a danger (.is-danger). */
 .doc-note {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
@@ -3486,6 +4400,7 @@ html:has(.doc-toc) {
   margin: 6px 0 20px;
   padding: 14px 18px;
   border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
   border-radius: var(--radius);
   background: var(--surface);
   font-size: 15.5px;
@@ -3495,6 +4410,23 @@ html:has(.doc-toc) {
   width: 20px;
   height: 20px;
   margin-top: 3px;
+  color: var(--info);
+}
+
+.doc-note.is-warn {
+  border-left-color: var(--warn);
+}
+
+.doc-note.is-warn > svg {
+  color: var(--warn);
+}
+
+.doc-note.is-danger {
+  border-left-color: var(--danger);
+}
+
+.doc-note.is-danger > svg {
+  color: var(--danger);
 }
 
 .doc-note p {
@@ -3561,6 +4493,66 @@ html:has(.doc-toc) {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
   color: var(--muted);
+}
+
+/* The overview's three entries (design/design-language.md, 7.4): numbered, a title at h2 size and one line,
+   each the whole row a link. */
+.doc-start {
+  list-style: none;
+  margin: 0 0 48px;
+  padding: 0;
+  counter-reset: start;
+  border-top: 1px solid var(--border);
+}
+
+.doc-body .doc-start {
+  padding-left: 0;
+}
+
+.doc-start li {
+  counter-increment: start;
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-body .doc-start li + li {
+  margin-top: 0;
+}
+
+.doc-start a {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  padding: 16px 0;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.doc-start a::before {
+  content: counter(start, decimal-leading-zero);
+  font: 16px/1 var(--mono);
+  color: var(--muted);
+}
+
+.doc-start b {
+  display: block;
+  color: var(--text);
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 600;
+}
+
+.doc-start a:hover b {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.doc-start svg {
+  width: 20px;
+  height: 20px;
+  transform: rotate(-90deg);
 }
 
 /* The overview's pages: a list in two columns, as "Also in every chat" on the landing page. */

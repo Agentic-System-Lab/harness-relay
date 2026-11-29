@@ -9,10 +9,11 @@ import { revealChosen } from './CliPicker';
 import { JobProgress } from './VoiceInput';
 import { sectionId } from '../route';
 import { SectionTitle } from './SectionTitle';
+import { Loading } from './Loading';
 
 const PILL_CLASS: Record<VoicePill, string> = { off: '', installing: 'warn', ready: 'ok', needsModel: 'warn', broken: 'off' };
 
-/** Settings → Voice input: the engine, the install, the models and the spoken language. */
+/** Settings → Appearance → Voice input: the engine, the install, the models and the spoken language. */
 export function VoiceCard() {
   const t = useT();
   const { status, setStatus, error } = useVoiceStatus();
@@ -41,7 +42,7 @@ export function VoiceCard() {
     return (
       <section className="card" id={sectionId('voice')}>
         <SectionTitle section="voice">{t.voice.title}</SectionTitle>
-        <p className="muted small">{error || t.common.loading}</p>
+        {error ? <p className="muted small">{error}</p> : <Loading />}
       </section>
     );
   }

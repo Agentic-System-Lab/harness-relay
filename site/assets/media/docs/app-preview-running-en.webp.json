@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: WebP rendition of docs/media/app-preview-en.png. Screenshot of Harness Relay (en), 1536x900, in Chromium 158.0.8127.18, Harness Relay with the end-to-end tests' fake Claude Code (its reply prepared), a local static checklist page: the card after the reply opened the preview, a task checked in the page.",
-  "createdAt": "2026-11-22T03:47:50.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A chat whose fake Claude Code reply (its text set for the picture) links a sample farm checklist page, the card after the reply offering Preview app, and the preview panel beside the chat with Refresh, Open in new window and Publish, the page open with two tasks checked. Sample static page on an isolated local server, no Docker. Language en, viewport 1536 × 900. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:20:09.901Z"
 }

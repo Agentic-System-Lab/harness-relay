@@ -88,32 +88,47 @@ export function isSharedPage(generator) {
   return generator === GENERATOR;
 }
 
-/** What the viewer says, in its two languages. */
+/**
+ * What the viewer says, in its two languages (design/design-language.md, 11.5): the website's top bar, the
+ * gist's owner, and its states: loading; a share that is not there (removed, or its link not copied whole),
+ * or an address that names none, with the way home; a gist Harness Relay did not share; GitHub failing,
+ * with Retry and what it answered under Details; and no connection.
+ */
 export const WORDS = {
   en: {
     title: 'Shared conversation · Harness Relay',
-    loading: 'Loading the shared conversation…',
+    brand: 'Harness Relay home page',
+    download: 'Download free',
+    downloadHref: '../#start',
+    loading: 'Loading this share…',
     sharedBy: (owner) => ['Shared by ', `@${owner}`, ' as a GitHub gist'],
     viewGist: 'View on GitHub',
-    invalid: 'This address does not name a shared conversation. Check that the link was copied whole.',
-    notFound: 'This shared conversation is not on GitHub: it was removed, or the link was not copied whole.',
-    notShared: 'This gist is not a conversation shared from Harness Relay, so it is not shown here.',
-    failed: (detail) => `Could not load the shared conversation from GitHub (${detail}). Try again in a moment.`,
-    offline: 'no connection',
-    home: "Harness Relay's website",
+    gone: "This share isn't here anymore. It may have been deleted, or the link wasn't copied whole.",
+    notShared: "This isn't a conversation shared from Harness Relay, so it isn't shown here.",
+    failed: "This share can't be loaded right now.",
+    retry: 'Retry',
+    details: 'Details',
+    noConnection: 'no connection',
+    offline: "This page's text is still here. Pictures will show once you're back online.",
+    home: 'Back to the home page',
     homeHref: '../',
   },
   'zh-TW': {
     title: '分享的對話 · Harness Relay',
-    loading: '正在載入分享的對話…',
+    brand: 'Harness Relay 首頁',
+    download: '免費下載',
+    downloadHref: '../zh-TW/#start',
+    loading: '正在載入這份分享…',
     sharedBy: (owner) => ['由 ', `@${owner}`, ' 以 GitHub gist 分享'],
     viewGist: '在 GitHub 上查看',
-    invalid: '這個網址沒有指向分享的對話。請確認連結有完整複製。',
-    notFound: 'GitHub 上沒有這個分享的對話：它已被移除，或連結沒有完整複製。',
-    notShared: '這個 gist 不是從 Harness Relay 分享的對話，所以不在這裡顯示。',
-    failed: (detail) => `無法從 GitHub 載入分享的對話（${detail}）。請稍後再試。`,
-    offline: '沒有網路連線',
-    home: 'Harness Relay 網站',
+    gone: '這個分享已經不在了。它可能已刪除，或連結沒有完整複製。',
+    notShared: '這不是從 Harness Relay 分享的對話，所以不在這裡顯示。',
+    failed: '現在無法載入這份分享。',
+    retry: '重試',
+    details: '詳細資訊',
+    noConnection: '沒有網路連線',
+    offline: '這頁的文字還在。圖片等網路恢復再顯示。',
+    home: '回到首頁',
     homeHref: '../zh-TW/',
   },
 };
@@ -131,7 +146,7 @@ export function linkPlan(href) {
   return { href, target: '_blank', rel: 'noopener noreferrer' };
 }
 
-/** What went wrong reading the gist, from its answer: none (`ok`), not there, or another failure. */
+/** What went wrong reading the gist, from its answer: none (`ok`), not there, or another failure (its answer, for Details). */
 export function failureOf(status) {
   if (status >= 200 && status < 300) return undefined;
   return status === 404 ? { kind: 'notFound' } : { kind: 'failed', detail: `HTTP ${status}` };
@@ -142,14 +157,29 @@ export function failureOf(status) {
 /** The viewer's own elements (site/share/index.html). */
 function parts(doc) {
   return {
+    brand: doc.getElementById('share-brand'),
+    download: doc.getElementById('share-download'),
     bar: doc.getElementById('share-bar'),
     by: doc.getElementById('share-by'),
     gist: doc.getElementById('share-gist'),
+    offline: doc.getElementById('share-offline'),
     status: doc.getElementById('share-status'),
     message: doc.getElementById('share-message'),
+    retry: doc.getElementById('share-retry'),
     home: doc.getElementById('share-home'),
+    details: doc.getElementById('share-details'),
+    detailsLabel: doc.getElementById('share-details-label'),
+    detail: doc.getElementById('share-detail'),
     frame: doc.getElementById('share-frame'),
   };
+}
+
+/** The website's top bar, in the viewer's language: its home page, and Download free. */
+function fillTop(el, words) {
+  el.brand.setAttribute('href', words.homeHref);
+  el.brand.setAttribute('aria-label', words.brand);
+  el.download.textContent = words.download;
+  el.download.setAttribute('href', words.downloadHref);
 }
 
 /** The bar's words: who shared it (when that is known), and the gist's page on GitHub. */
@@ -167,16 +197,34 @@ function fillBar(el, words, gist) {
   el.bar.hidden = false;
 }
 
-/** A message in place of the page (loading, or what went wrong), with the gist's page when there is one. */
-function say(el, words, text, gist) {
+/**
+ * A state in place of the page, with what can be done about it: `home` (the way to the website's home
+ * page), `retry` (read the gist again), `detail` (what GitHub answered, under Details). The gist's bar
+ * shows when there is a gist.
+ */
+function say(el, words, text, gist, o = {}) {
   el.frame.hidden = true;
   el.frame.removeAttribute('srcdoc');
   el.status.hidden = false;
   el.message.textContent = text;
+  el.home.hidden = !o.home;
   el.home.textContent = words.home;
   el.home.setAttribute('href', words.homeHref);
+  el.retry.hidden = !o.retry;
+  el.retry.textContent = words.retry;
+  el.details.hidden = !o.detail;
+  el.details.open = false;
+  el.detailsLabel.textContent = words.details;
+  el.detail.textContent = o.detail ?? '';
+  fillTop(el, words);
   if (gist) fillBar(el, words, gist);
   else el.bar.hidden = true;
+}
+
+/** No connection: the page shown stays, and says its pictures wait for the network (9.3). */
+function sayOffline(el, words) {
+  el.offline.textContent = words.offline;
+  el.offline.hidden = navigator.onLine !== false;
 }
 
 /** The viewer's language now: the shared page's, else the browser's. */
@@ -224,6 +272,8 @@ export async function readPage(gist, get = fetch) {
 }
 
 let shown = 0;
+/** The state on screen: `failed` while GitHub could not be read, which the network coming back retries. */
+let state = '';
 
 async function show() {
   const run = ++shown;
@@ -233,26 +283,35 @@ async function show() {
   let words = WORDS[lang];
   document.documentElement.lang = lang;
   document.title = words.title;
-  if (!gist) return say(el, words, words.invalid);
+  sayOffline(el, words);
+  state = '';
+  if (!gist) return say(el, words, words.gone, undefined, { home: true });
   say(el, words, words.loading, gist);
 
   let read;
   try {
     read = await readPage(gist);
   } catch {
-    if (run === shown) say(el, words, words.failed(words.offline), gist);
-    return;
+    if (run !== shown) return;
+    state = 'failed';
+    return say(el, words, words.failed, gist, { retry: true, detail: words.noConnection });
   }
   if (run !== shown) return;
   gist = read.gist ?? gist;
-  if (read.failure) return say(el, words, read.failure.kind === 'notFound' ? words.notFound : words.failed(read.failure.detail), gist);
+  if (read.failure?.kind === 'notFound') return say(el, words, words.gone, gist, { home: true });
+  if (read.failure) {
+    state = 'failed';
+    return say(el, words, words.failed, gist, { retry: true, detail: read.failure.detail });
+  }
 
   // Parsed here only to read it and point its links: a parsed document runs nothing and loads nothing.
   const page = new DOMParser().parseFromString(read.html, 'text/html');
   lang = langOf(page.documentElement.getAttribute('lang') || lang);
   words = WORDS[lang];
   document.documentElement.lang = lang;
-  if (!isSharedPage(page.querySelector('meta[name="generator"]')?.getAttribute('content'))) return say(el, words, words.notShared, gist);
+  sayOffline(el, words);
+  if (!isSharedPage(page.querySelector('meta[name="generator"]')?.getAttribute('content')))
+    return say(el, words, words.notShared, gist, { home: true });
   for (const a of page.querySelectorAll('a[href], area[href]')) {
     const plan = linkPlan(a.getAttribute('href'));
     a.setAttribute('href', plan.href);
@@ -265,6 +324,7 @@ async function show() {
   }
   document.title = page.title.trim() || words.title;
   useIcon(page);
+  fillTop(el, words);
   fillBar(el, words, gist);
   el.status.hidden = true;
   el.frame.title = document.title;
@@ -275,5 +335,13 @@ async function show() {
 
 if (typeof document !== 'undefined') {
   window.addEventListener('hashchange', () => void show());
+  document.getElementById('share-retry')?.addEventListener('click', () => void show());
+  const connection = () => {
+    sayOffline(parts(document), WORDS[langOf(document.documentElement.lang)]);
+    // Back online after GitHub could not be reached: try again.
+    if (navigator.onLine !== false && state === 'failed') void show();
+  };
+  window.addEventListener('offline', connection);
+  window.addEventListener('online', connection);
   void show();
 }

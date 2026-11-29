@@ -14,10 +14,13 @@ export function AgentEnvSettings({
   provider,
   view,
   onSettings,
+  titled,
 }: {
   provider: Provider;
   view: ProviderEnvView;
   onSettings: (s: SettingsView) => void;
+  /** Under its CLI's name (Settings → Advanced lists every CLI's), rather than its own. */
+  titled?: boolean;
 }) {
   const t = useT();
   const e = t.agentEnv;
@@ -52,7 +55,7 @@ export function AgentEnvSettings({
   return (
     <details className="sub agent-env">
       <summary>
-        {e.title}
+        {titled ? cli : e.title}
         {view.withheld.length > 0 && e.summaryWithheld(view.withheld.length)}
       </summary>
       <div className="sub-body">

@@ -1,7 +1,18 @@
 import type { Conversation } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { en } from '../../src/web/locales/en';
-import { chooseChatAction, finishedReply, openNewChat, openTeamChat, send, startChat } from '../support/app';
+import {
+  changeStep,
+  chooseChatAction,
+  finishedReply,
+  flowNext,
+  openFlowMore,
+  openNewChat,
+  openTeamChat,
+  send,
+  startChat,
+  openMoreSettings,
+} from '../support/app';
 import { needsRelaySandbox, withClis } from '../support/clis';
 
 /*
@@ -14,29 +25,35 @@ import { needsRelaySandbox, withClis } from '../support/clis';
 test.describe("the lead agent's drafts in the editors", () => {
   test('writes a new template, which can be undone, and is kept once saved', async ({ page }) => {
     await openNewChat(page);
+    await openMoreSettings(page);
     await page.locator('.template-library > summary').click();
     await page.locator('.preset-card.new-template .preset-main').click();
     const editor = page.getByRole('dialog', { name: 'New template' });
     const name = editor.getByRole('textbox', { name: 'Template name' });
-    await expect(name).toHaveValue('');
+    const rows = editor.locator('.member-row-name strong');
+    // Fill it in for me: the lead member's draft, above the step, its box ready.
+    await editor.getByRole('button', { name: en.flow.fill }).click();
+    await expect(editor.getByRole('textbox', { name: en.templateDraft.title })).toBeFocused();
     await editor.getByRole('textbox', { name: en.templateDraft.title }).fill('A team to review pull requests');
     await editor.getByRole('button', { name: en.templateDraft.submit }).click();
     const result = editor.locator('.team-reviser-result');
     await expect(result).toContainText('The fake lead agent wrote a review pair.');
     await expect(result).toContainText('named it "Review pair"');
     await expect(result).toContainText('rewrote the description');
+    // A draft in the steps, to look over: the members, then the name.
+    await flowNext(editor).click();
+    await expect(rows).toHaveText(['@Reviewer', '@Tester']);
+    await flowNext(editor).click();
     await expect(name).toHaveValue('Review pair');
-    await expect(editor.locator('input[value="Reviewer"]')).toBeVisible();
-    await expect(editor.locator('input[value="Tester"]')).toBeVisible();
     // Undo puts the editor back as it was.
     await result.getByRole('button', { name: 'Undo' }).click();
     await expect(name).toHaveValue('');
-    await expect(editor.locator('input[value="Reviewer"]')).toHaveCount(0);
-    // Asked again, and saved.
+    await expect(editor.locator('.flow-summary')).not.toContainText('@Reviewer');
+    // Asked again, and created.
     await editor.getByRole('textbox', { name: en.templateDraft.title }).fill('A team to review pull requests');
     await editor.getByRole('button', { name: en.templateDraft.submit }).click();
     await expect(name).toHaveValue('Review pair');
-    await editor.getByRole('button', { name: 'Save template' }).click();
+    await editor.getByRole('button', { name: en.flow.create, exact: true }).click();
     await expect(editor).toBeHidden();
     await expect(page.locator('.preset-card', { hasText: 'Review pair' })).toBeVisible();
   });
@@ -61,9 +78,11 @@ test.describe("the lead agent's drafts in the editors", () => {
     });
     await page.reload();
     await openNewChat(page);
+    await openMoreSettings(page);
     await page.locator('.template-library > summary').click();
     await page.locator('.preset-card.new-template .preset-main').click();
     const editor = page.getByRole('dialog', { name: 'New template' });
+    await editor.getByRole('button', { name: en.flow.fill }).click();
     await editor.getByRole('textbox', { name: en.templateDraft.title }).fill('A team to review pull requests');
     await editor.getByRole('button', { name: en.templateDraft.submit }).click();
     // The statuses come, and the page takes them, while the lead agent's answer is on its way.
@@ -74,7 +93,8 @@ test.describe("the lead agent's drafts in the editors", () => {
     releaseDraft();
     const result = editor.locator('.team-reviser-result');
     await expect(result).toContainText('The fake lead agent wrote a review pair.');
-    await expect(editor.locator('input[value="Reviewer"]')).toBeVisible();
+    await flowNext(editor).click();
+    await expect(editor.locator('.member-row', { hasText: '@Reviewer' })).toBeVisible();
     await expect(editor.getByText(en.templateDraft.changedMeanwhile)).toHaveCount(0);
   });
 
@@ -82,26 +102,31 @@ test.describe("the lead agent's drafts in the editors", () => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' });
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    await drawer.locator('.checks-editor > summary').click();
+    const checks = drawer.locator('.checks-editor');
+    await checks.locator('> summary').click();
+    await checks.getByRole('button', { name: en.flow.fill }).click();
     await drawer.getByRole('textbox', { name: en.checksDraft.title }).fill('Run the tests, and keep the secrets out');
     await drawer.getByRole('button', { name: en.checksDraft.submit }).click();
     const result = drawer.locator('.checks-editor .team-reviser-result');
     await expect(result).toContainText('The fake lead agent read the project and wrote the checks.');
     await expect(result).toContainText('protected .env');
     await expect(result).toContainText('added the command npm test');
+    // The rules as sentences, their fields under Detailed settings.
+    await expect(checks.locator('.check-rule-text')).toHaveText([en.checks.flow.paths('.env'), en.checks.flow.command('npm test')]);
+    await openFlowMore(checks, en.flow.details);
     await expect(drawer.getByRole('textbox', { name: 'Protected paths' })).toHaveValue('.env');
     await expect(drawer.getByRole('textbox', { name: en.checks.commandRun })).toHaveValue('npm test');
     // The team drawer's own "Ask the lead agent", for its team, is apart from it.
-    await expect(drawer.getByRole('textbox', { name: 'Ask the lead agent' })).toHaveCount(1);
+    await expect(drawer.getByRole('textbox', { name: 'Ask the lead member' })).toHaveCount(1);
     // Undo takes back the lead agent's rules only: a member renamed since keeps its new name.
-    await drawer.getByRole('textbox', { name: 'Agent name' }).fill('Claudia');
+    await drawer.getByRole('textbox', { name: 'Member name' }).fill('Claudia');
     await result.getByRole('button', { name: 'Undo' }).click();
     await expect(drawer.getByRole('textbox', { name: 'Protected paths' })).toHaveValue('');
-    await expect(drawer.getByRole('textbox', { name: 'Agent name' })).toHaveValue('Claudia');
+    await expect(drawer.getByRole('textbox', { name: 'Member name' })).toHaveValue('Claudia');
     await drawer.getByRole('textbox', { name: en.checksDraft.title }).fill('Run the tests, and keep the secrets out');
     await drawer.getByRole('button', { name: en.checksDraft.submit }).click();
     await expect(drawer.getByRole('textbox', { name: 'Protected paths' })).toHaveValue('.env');
-    await expect(drawer.getByRole('textbox', { name: 'Agent name' })).toHaveValue('Claudia');
+    await expect(drawer.getByRole('textbox', { name: 'Member name' })).toHaveValue('Claudia');
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(drawer).toBeHidden();
     const conv = await relay.api<Conversation>(`/api/conversations/${id}`);
@@ -111,13 +136,18 @@ test.describe("the lead agent's drafts in the editors", () => {
 
   test('fills in a new automation from a sentence', async ({ page }) => {
     await page.getByRole('button', { name: 'New automation' }).click();
+    await page.getByRole('button', { name: en.flow.fill }).click();
     await page.getByRole('textbox', { name: en.scheduleDraft.title }).fill('Every evening, sum up what changed');
     await page.getByRole('button', { name: en.scheduleDraft.submit }).click();
     await expect(page.locator('.team-reviser-result')).toContainText('The fake lead agent set it for every evening.');
     await expect(page.getByRole('textbox', { name: en.newSchedule.task })).toHaveValue('Sum up what changed today.');
-    await expect(page.getByRole('combobox', { name: en.schedule.repeat })).toHaveValue('daily');
+    // A draft to go through: its times on the next step, the summary on the last.
+    await flowNext(page).click();
+    await expect(page.getByRole('radio', { name: 'Every day', exact: true })).toBeChecked();
     await expect(page.locator('input[type="time"]')).toHaveValue('18:00');
-    await expect(page.getByRole('button', { name: en.newSchedule.create })).toBeEnabled();
+    await flowNext(page).click();
+    await expect(page.locator('.flow-summary')).toContainText('Every day at 18:00');
+    await expect(page.getByRole('button', { name: en.newSchedule.create, exact: true })).toBeEnabled();
   });
 });
 
@@ -129,6 +159,7 @@ test.describe('with an open agent as the lead agent', () => {
     await relay.api('/api/settings', { method: 'PUT', body: { lead: { provider: 'pi' } } });
     await page.reload();
     await page.getByRole('button', { name: 'New automation' }).click();
+    await page.getByRole('button', { name: en.flow.fill }).click();
     await page.getByRole('textbox', { name: en.scheduleDraft.title }).fill('Every evening, sum up what changed');
     await page.getByRole('button', { name: en.scheduleDraft.submit }).click();
     await expect(page.locator('.team-reviser-result')).toContainText('The fake lead agent set it for every evening.', { timeout: 30_000 });
@@ -158,6 +189,9 @@ test.describe('a schedule a member proposes in its reply', () => {
     await expect(second).toContainText(en.proposal.replaces);
     await second.getByRole('button', { name: en.proposal.edit }).click();
     const drawer = page.getByRole('dialog', { name: 'Automation' });
+    // It opens at the summary to confirm, each step a click away.
+    await expect(drawer.locator('.flow-summary')).toContainText('Check the build');
+    await changeStep(drawer, en.schedule.flow.what);
     const message = drawer.getByRole('textbox', { name: en.schedule.message });
     await expect(message).toHaveValue('Check the build');
     await message.fill('Check the build and the tests');
@@ -207,11 +241,11 @@ test.describe('naming new chats', () => {
   test('the lead agent names a new chat after its first message, until it is turned off in Settings', async ({ page }) => {
     await startChat(page, 'Can you find out why the test is flaky e2e:title=Flaky_test_hunt');
     await expect(page.locator('.conv-list').getByText('Flaky test hunt')).toBeVisible({ timeout: 30_000 });
-    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const titles = page.getByRole('checkbox', { name: new RegExp(en.settings.chatTitles) });
     await expect(titles).toBeChecked();
     await titles.uncheck();
-    await expect(page.getByText(en.settings.chatTitlesSaved(false))).toBeVisible();
+    await expect(page.locator('#settings-lead .saved-note')).toHaveText(en.common.saved);
     await startChat(page, 'Second question e2e:title=Not_this_one');
     await expect(page.locator('.chat-head')).toContainText('Second question');
     await expect(page.locator('.conv-list').getByText('Not this one')).toHaveCount(0);

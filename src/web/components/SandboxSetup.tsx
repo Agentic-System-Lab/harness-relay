@@ -122,7 +122,7 @@ export async function startSandboxSetup(onView: (v: SandboxSetupView) => void): 
   }
 }
 
-/** Settings → Sandboxes: what the sandboxes lack here, and Install. */
+/** Settings → Advanced → Sandboxes: what the sandboxes lack here, and Install. */
 export function SandboxSetupCard() {
   const t = useT();
   const s = t.sandboxSetup;

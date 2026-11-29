@@ -1,7 +1,6 @@
 import type { DraftAppSelection } from '../draftApps';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  SCHEDULE_KINDS,
   SCHEDULE_LIMITS,
   TRIGGER_SOURCES,
   WATCH_LIMITS,
@@ -14,21 +13,20 @@ import {
 } from '../../shared/types';
 import { api } from '../api';
 import { mentionWarning } from '../copy';
+import { OTHER_TIMES, WHEN_CHOICES, isWhenChoice, nextRunLine, scheduleStepProblems, scheduleSummary, type FlowStep } from '../flows';
 import { useI18n } from '../i18n';
 import { useLimits } from '../limits';
 import { itemHref } from '../route';
 import { TaskInput } from './TaskInput';
 import { revealChosen } from './CliPicker';
 import { LeadAsk } from './LeadAsk';
+import { FlowChoices, FlowFill, FlowHead, FlowMore, FlowPills, FlowSummary } from './Flow';
 import {
   browserTimeZone,
   draftKey,
-  draftProblems,
   draftedForm,
   editTriggers,
-  formatWhen,
   localInput,
-  previewRuns,
   scheduleChanges,
   shownZone,
   toUpdate,
@@ -40,8 +38,11 @@ import {
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 
 /**
- * A schedule's form: the message, when it is sent, where (this chat or a new one each time), and what
- * happens when nobody is watching. Shared by the schedule drawer and the New schedule page.
+ * A schedule's form, as the three steps of the automation flow: what the team is sent (with the goal and
+ * a fixed command under More settings), when (every day, certain weekdays or when something happens,
+ * the other times under More settings, with the next time it runs), and the summary to confirm (with how
+ * it runs, and the page's own settings, under More settings). Shared by the automation window and the New
+ * automation page, which place the buttons that move between the steps.
  */
 export function ScheduleForm({
   draft,
@@ -51,10 +52,16 @@ export function ScheduleForm({
   team,
   creation,
   children,
+  moreNote,
+  summaryRows = [],
   disabled,
   commands,
   convId,
   onDrafting,
+  step,
+  onStep,
+  assist,
+  onAssist,
 }: {
   draft: ScheduleDraft;
   onEdit: (patch: Partial<ScheduleDraft>) => void;
@@ -66,7 +73,12 @@ export function ScheduleForm({
   team?: string[];
   /** New automation only: Create a webhook too, under optional run settings (the drawer adds one to a saved automation). */
   creation?: { withHook: boolean; onHook: (on: boolean) => void; apps: DraftAppSelection };
+  /** The last step's More settings, before how it runs (New automation's team, title and templates). */
   children?: ReactNode;
+  /** What the last step's More settings holds, beside its summary. */
+  moreNote?: ReactNode;
+  /** Rows the summary adds after its own (the automation window's team). */
+  summaryRows?: { label: string; value: ReactNode; onChange?: () => void }[];
   disabled?: boolean;
   /** The fixed commands of the conversation's working directory, which it may run first (the drawer only). */
   commands?: FixedCommand[];
@@ -74,9 +86,16 @@ export function ScheduleForm({
   convId?: string;
   /** Told while the lead agent drafts the schedule: the form holds still, and cannot be saved meanwhile. */
   onDrafting?: (busy: boolean) => void;
+  /** The step shown, and going to one (the summary's Change). */
+  step: FlowStep;
+  onStep: (step: FlowStep) => void;
+  /** "Fill it in for me" is open: the lead member's draft above the step. */
+  assist: boolean;
+  onAssist: (open: boolean) => void;
 }) {
   const { t, lang } = useI18n();
   const w = t.schedule.watch;
+  const f = t.schedule.flow;
   const { turnTimeoutMinutes } = useLimits();
   const intervalHintId = useId();
   const messageId = useId();
@@ -84,17 +103,16 @@ export function ScheduleForm({
   const goalHintId = useId();
   const commandId = useId();
   const commandHintId = useId();
-  const whenId = useId();
+  // The other times' row scrolls sideways where it does not fit (a phone): the chosen one in view.
   const kindsRow = useRef<HTMLDivElement>(null);
-  useEffect(() => revealChosen(kindsRow.current), [draft.kind]);
+  useEffect(() => revealChosen(kindsRow.current), [draft.kind, step]);
   // @mentions that reach nobody on the team.
   const warning = useMemo(() => (team ? mentionWarning(draft.text, team, t, 'form') : undefined), [draft.text, team, t]);
   const now = Date.now();
   // "Add one once it is saved" only where the automation is not saved yet and no webhook can be made on the page.
   const manualHint = creation || saved ? t.schedule.manualHintNew : t.schedule.manualHint;
-  // The preview under the times is about the times: a message still to be typed is said elsewhere.
-  const problems = draftProblems({ ...draft, text: draft.text.trim() || '-' }, now, t);
-  const upcoming = problems.length ? [] : previewRuns(draft, now, saved);
+  const timeProblems = scheduleStepProblems(draft, 1, now, t);
+  const nextLine = nextRunLine(draft, now, lang, t, saved);
   const { mode, permission } = settings;
   /** Times of day are in the schedule's time zone; a moment or an interval does not depend on one. */
   const localZone = browserTimeZone();
@@ -115,6 +133,7 @@ export function ScheduleForm({
       unchanged={t.scheduleDraft.unchanged}
       changedMeanwhile={t.scheduleDraft.changedMeanwhile}
       blocked={disabled}
+      onClose={() => onAssist(false)}
       onBusy={(busy) => {
         setDrafting(busy);
         onDrafting?.(busy);
@@ -188,6 +207,45 @@ export function ScheduleForm({
 
   // Only its fixed command runs, never the team: no goal to report on, no chat to open.
   const commandOnly = Boolean(draft.command && draft.commandOnly && draft.kind !== 'event');
+
+  /** The time zone of times of day, and switching to this device's. */
+  const zoneLine = draftZone && (
+    <span className="small muted schedule-zone">
+      {t.schedule.timeZone(draft.timeZone)}
+      {draft.timeZone !== localZone && (
+        <>
+          {' · '}
+          <button type="button" className="link-button" onClick={() => onEdit({ timeZone: localZone })}>
+            {t.schedule.useLocalZone(localZone)}
+          </button>
+        </>
+      )}
+    </span>
+  );
+
+  const missedField = draft.kind !== 'manual' && !watching && (
+    // No set times: nothing comes due while Harness Relay is closed, so nothing is missed (new mail that
+    // came meanwhile is found at the first check).
+    <div className="field">
+      <span>{t.schedule.missed}</span>
+      <div className="segmented wide" role="radiogroup" aria-label={t.schedule.missed}>
+        {(['skip', 'run'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="radio"
+            aria-checked={draft.missed === v}
+            className={draft.missed === v ? 'on' : ''}
+            onClick={() => onEdit({ missed: v })}
+          >
+            {v === 'skip' ? t.schedule.missedSkip : t.schedule.missedRun}
+          </button>
+        ))}
+      </div>
+      <span className="small muted">{t.schedule.missedHint[draft.missed]}</span>
+    </div>
+  );
+
   const runOptions = (
     <>
       <div className="field">
@@ -236,65 +294,56 @@ export function ScheduleForm({
                 : t.schedule.approvalsHint.deny}
         </span>
       </div>
-
-      {/* No set times: nothing comes due while Harness Relay is closed, so nothing is missed (new mail
-          that came meanwhile is found at the first check). */}
-      {draft.kind !== 'manual' && !watching && (
-        <div className="field">
-          <span>{t.schedule.missed}</span>
-          <div className="segmented wide" role="radiogroup" aria-label={t.schedule.missed}>
-            {(['skip', 'run'] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                role="radio"
-                aria-checked={draft.missed === v}
-                className={draft.missed === v ? 'on' : ''}
-                onClick={() => onEdit({ missed: v })}
-              >
-                {v === 'skip' ? t.schedule.missedSkip : t.schedule.missedRun}
-              </button>
-            ))}
-          </div>
-          <span className="small muted">{t.schedule.missedHint[draft.missed]}</span>
-        </div>
-      )}
     </>
   );
 
-  return (
-    <section className="schedule-form">
-      {drafter}
-      {/* While the lead agent writes the schedule, the form holds still. */}
-      <fieldset className="team-fieldset schedule-fieldset" disabled={drafting}>
-        <div className="field">
-          <label className={creation ? 'first-question' : undefined} htmlFor={messageId}>
-            {creation ? t.newSchedule.task : t.schedule.message}
-          </label>
-          <TaskInput
-            creation={Boolean(creation)}
-            apps={creation?.apps}
-            id={messageId}
-            text={draft.text}
-            onText={(text) => onEdit({ text })}
-            files={draft.files}
-            onFiles={(files) => onEdit({ files })}
-            saved={
-              saved?.attachments && {
-                files: saved.attachments.filter((f) => !draft.removeAttachments.includes(f.id)),
-                remove: (id) => onEdit({ removeAttachments: [...draft.removeAttachments, id] }),
-              }
+  // 1. What the team is sent.
+  const what = (
+    <>
+      <div className="field">
+        {/* The step's title asks; the label names the box for screen readers. */}
+        <label className="visually-hidden" htmlFor={messageId}>
+          {creation ? t.newSchedule.task : t.schedule.message}
+        </label>
+        <TaskInput
+          creation={Boolean(creation)}
+          apps={creation?.apps}
+          id={messageId}
+          text={draft.text}
+          onText={(text) => onEdit({ text })}
+          files={draft.files}
+          onFiles={(files) => onEdit({ files })}
+          saved={
+            saved?.attachments && {
+              files: saved.attachments.filter((f) => !draft.removeAttachments.includes(f.id)),
+              remove: (id) => onEdit({ removeAttachments: [...draft.removeAttachments, id] }),
             }
-            disabled={disabled}
-            maxLength={SCHEDULE_LIMITS.maxText}
-            placeholder={creation ? t.newSchedule.example : t.schedule.messagePlaceholder}
+          }
+          disabled={disabled}
+          maxLength={SCHEDULE_LIMITS.maxText}
+          placeholder={creation ? t.newSchedule.example : t.schedule.messagePlaceholder}
+        />
+        {/* Examples while the box is empty: one click puts the whole sentence in it, to change. */}
+        {!draft.text && (
+          <FlowPills
+            label={f.examplesLabel}
+            items={f.examples.map((example) => ({
+              key: example.label,
+              label: example.label,
+              onClick: () => {
+                onEdit({ text: example.text });
+                requestAnimationFrame(() => document.getElementById(messageId)?.focus());
+              },
+            }))}
           />
-          {(!creation || draft.text.includes('@')) && (
-            <span className="small muted">{team ? t.schedule.messageHint : t.schedule.messageHintNoTeam}</span>
-          )}
-          {warning && <span className="small warn-text">{warning}</span>}
-        </div>
+        )}
+        {(!creation || draft.text.includes('@')) && (
+          <span className="small muted">{team ? t.schedule.messageHint : t.schedule.messageHintNoTeam}</span>
+        )}
+        {warning && <span className="small warn-text">{warning}</span>}
+      </div>
 
+      <FlowMore open={Boolean(draft.goal.trim() || draft.command || draft.commandName !== undefined)}>
         {commands && commands.length > 0 && draft.kind !== 'event' && (
           <div className="field">
             <label htmlFor={commandId}>{t.schedule.command}</label>
@@ -347,40 +396,99 @@ export function ScheduleForm({
             {commandOnly ? t.schedule.goalCommandOnly : creation ? t.newSchedule.goalHint : t.schedule.goalHint}
           </span>
         </div>
+      </FlowMore>
+    </>
+  );
 
-        <div className="field">
-          {creation ? (
-            <>
-              <label htmlFor={whenId}>{t.schedule.repeat}</label>
-              <select id={whenId} value={draft.kind} onChange={(e) => onEdit({ kind: e.target.value as ScheduleDraft['kind'] })}>
-                {SCHEDULE_KINDS.map((k) => (
-                  <option key={k} value={k}>
-                    {t.schedule.kinds[k]}
-                  </option>
-                ))}
-              </select>
-            </>
-          ) : (
-            <>
-              <span>{t.schedule.repeat}</span>
-              {/* One row, scrolled sideways where it does not fit (a phone), the chosen kind in view. */}
-              <div ref={kindsRow} className="segmented schedule-kinds" role="radiogroup" aria-label={t.schedule.repeat}>
-                {SCHEDULE_KINDS.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    role="radio"
-                    aria-checked={draft.kind === k}
-                    className={draft.kind === k ? 'on' : ''}
-                    onClick={() => onEdit({ kind: k })}
-                  >
-                    {t.schedule.kinds[k]}
-                  </button>
-                ))}
-              </div>
-            </>
+  // 2. When it runs: three choices first, the other times under More settings, and the next time.
+  const when = (
+    <>
+      <FlowChoices
+        label={f.choicesLabel}
+        value={isWhenChoice(draft.kind) ? draft.kind : undefined}
+        options={WHEN_CHOICES.map((k) => ({ value: k, ...f.choices[k] }))}
+        onChange={(kind) => onEdit({ kind })}
+      />
+
+      {(draft.kind === 'daily' || draft.kind === 'weekly') && (
+        <div className="schedule-when">
+          {draft.kind === 'weekly' && (
+            <div className="day-picker" role="group" aria-label={t.schedule.days}>
+              {WEEK.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={draft.days.includes(d) ? 'on' : ''}
+                  aria-pressed={draft.days.includes(d)}
+                  aria-label={t.schedule.weekdayNames[d]}
+                  title={t.schedule.weekdayNames[d]}
+                  onClick={() => toggleDay(d)}
+                >
+                  {t.schedule.weekdays[d]}
+                </button>
+              ))}
+            </div>
           )}
+          <input
+            type="time"
+            className="schedule-input"
+            aria-label={t.schedule.time}
+            value={draft.time}
+            onChange={(e) => onEdit({ time: e.target.value })}
+          />
+        </div>
+      )}
 
+      {watching && (
+        <div className="schedule-triggers">
+          {draft.triggers.map((trigger, i) => (
+            <Fragment key={i}>
+              {i > 0 && (
+                <span className="schedule-trigger-or small muted" aria-hidden="true">
+                  {w.or}
+                </span>
+              )}
+              <TriggerFields
+                trigger={trigger}
+                index={i}
+                several={several}
+                mailAccounts={mailAccounts}
+                calendars={calendars}
+                onEdit={(patch) => editTrigger(i, patch)}
+                onRemove={() => onEdit({ triggers: editTriggers(draft, { remove: i }) })}
+              />
+            </Fragment>
+          ))}
+          {draft.triggers.length < WATCH_LIMITS.triggers && (
+            <button
+              type="button"
+              className="ghost small-button schedule-trigger-add"
+              title={w.addTitle(WATCH_LIMITS.triggers)}
+              onClick={() => onEdit({ triggers: editTriggers(draft, { add: true }) })}
+            >
+              <span aria-hidden="true">+</span> {w.add}
+            </button>
+          )}
+        </div>
+      )}
+
+      <FlowMore open={!isWhenChoice(draft.kind)}>
+        <div className="field">
+          <span id={`${messageId}-other`}>{f.otherTimes}</span>
+          <div ref={kindsRow} className="segmented wide schedule-kinds" role="radiogroup" aria-labelledby={`${messageId}-other`}>
+            {OTHER_TIMES.map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={draft.kind === k}
+                className={draft.kind === k ? 'on' : ''}
+                onClick={() => onEdit({ kind: k })}
+              >
+                {t.schedule.kinds[k]}
+              </button>
+            ))}
+          </div>
           {draft.kind === 'once' && (
             <input
               type="datetime-local"
@@ -391,36 +499,6 @@ export function ScheduleForm({
               onChange={(e) => onEdit({ at: e.target.value })}
             />
           )}
-
-          {(draft.kind === 'daily' || draft.kind === 'weekly') && (
-            <div className="schedule-when">
-              {draft.kind === 'weekly' && (
-                <div className="day-picker" role="group" aria-label={t.schedule.days}>
-                  {WEEK.map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      className={draft.days.includes(d) ? 'on' : ''}
-                      aria-pressed={draft.days.includes(d)}
-                      aria-label={t.schedule.weekdayNames[d]}
-                      title={t.schedule.weekdayNames[d]}
-                      onClick={() => toggleDay(d)}
-                    >
-                      {t.schedule.weekdays[d]}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <input
-                type="time"
-                className="schedule-input"
-                aria-label={t.schedule.time}
-                value={draft.time}
-                onChange={(e) => onEdit({ time: e.target.value })}
-              />
-            </div>
-          )}
-
           {draft.kind === 'interval' && (
             <>
               <label className="field field-with-unit">
@@ -442,87 +520,67 @@ export function ScheduleForm({
               </span>
             </>
           )}
-
-          {watching && (
-            <>
-              {draft.triggers.map((trigger, i) => (
-                <Fragment key={i}>
-                  {i > 0 && (
-                    <span className="schedule-trigger-or small muted" aria-hidden="true">
-                      {w.or}
-                    </span>
-                  )}
-                  <TriggerFields
-                    trigger={trigger}
-                    index={i}
-                    several={several}
-                    mailAccounts={mailAccounts}
-                    calendars={calendars}
-                    onEdit={(patch) => editTrigger(i, patch)}
-                    onRemove={() => onEdit({ triggers: editTriggers(draft, { remove: i }) })}
-                  />
-                </Fragment>
-              ))}
-              {draft.triggers.length < WATCH_LIMITS.triggers && (
-                <button
-                  type="button"
-                  className="ghost small-button schedule-trigger-add"
-                  title={w.addTitle(WATCH_LIMITS.triggers)}
-                  onClick={() => onEdit({ triggers: editTriggers(draft, { add: true }) })}
-                >
-                  <span aria-hidden="true">+</span> {w.add}
-                </button>
-              )}
-            </>
-          )}
-
-          <span className="small muted schedule-preview">
-            {problems.length
-              ? problems[0]
-              : watching
-                ? sourceHint
-                : draft.kind === 'manual'
-                  ? manualHint
-                  : upcoming.length
-                    ? `${t.schedule.upcoming} ${upcoming.map((at) => formatWhen(at, lang, draftZone)).join(t.common.listSeparator)}`
-                    : t.schedule.never}
-            {draftZone && (
-              <>
-                {' · '}
-                {t.schedule.timeZone(draft.timeZone)}
-                {draft.timeZone !== localZone && (
-                  <>
-                    {' · '}
-                    <button type="button" className="link-button" onClick={() => onEdit({ timeZone: localZone })}>
-                      {t.schedule.useLocalZone(localZone)}
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-          </span>
+          {draft.kind === 'manual' && <span className="small muted">{manualHint}</span>}
         </div>
+        {missedField}
+      </FlowMore>
 
-        {creation ? (
-          <div className="automation-settings">
-            {children}
-            <details className="automation-options">
-              <summary>{t.newSchedule.runOptions}</summary>
-              <div className="schedule-form-options">
-                <div className="field">
-                  <label className="check-row">
-                    <input type="checkbox" checked={creation.withHook} onChange={(e) => creation.onHook(e.target.checked)} />
-                    {t.newSchedule.withHook}
-                  </label>
-                  <span className="small muted">{creation.withHook ? t.newSchedule.withHookHint : t.schedule.hook.intro}</span>
-                </div>
-                {runOptions}
-              </div>
-            </details>
-          </div>
+      {/* The schedule's real next time, or what keeps it from having one. */}
+      <div className="schedule-preview" role="status">
+        {timeProblems.length ? (
+          <span className="small warn-text">{timeProblems[0]}</span>
         ) : (
-          runOptions
+          <span className="flow-next-line">{nextLine}</span>
         )}
+        {watching && !timeProblems.length && <span className="small muted">{sourceHint}</span>}
+        {zoneLine}
+      </div>
+      <span className="small muted flow-asks">{f.asksFirst}</span>
+    </>
+  );
+
+  // 3. The summary to confirm, and how it runs.
+  const summary = scheduleSummary(draft, now, lang, t, saved);
+  const confirm = (
+    <>
+      <FlowSummary
+        rows={[
+          { label: f.what, value: summary.what || '—', onChange: () => onStep(0) },
+          { label: f.when, value: summary.when, onChange: () => onStep(1) },
+          ...(summary.next ? [{ label: f.nextLabel, value: summary.next }] : []),
+          ...summaryRows,
+        ]}
+      />
+      <span className="small muted flow-asks">{f.asksFirst}</span>
+      <FlowMore className="chat-options more-settings" note={moreNote}>
+        {children}
+        <h3 className="schedule-sub">{f.runOptions}</h3>
+        {creation && (
+          <div className="field">
+            <label className="check-row">
+              <input type="checkbox" checked={creation.withHook} onChange={(e) => creation.onHook(e.target.checked)} />
+              {t.newSchedule.withHook}
+            </label>
+            <span className="small muted">{creation.withHook ? t.newSchedule.withHookHint : t.schedule.hook.intro}</span>
+          </div>
+        )}
+        {runOptions}
+      </FlowMore>
+    </>
+  );
+
+  const titles = [f.whatTitle, f.whenTitle, f.confirmTitle];
+  return (
+    <section className="schedule-form flow-step">
+      <FlowHead
+        step={step}
+        title={titles[step]!}
+        action={<FlowFill open={assist} disabled={disabled} onClick={() => onAssist(!assist)} />}
+      />
+      {assist && drafter}
+      {/* While the lead agent writes the schedule, the form holds still. */}
+      <fieldset className="team-fieldset schedule-fieldset" disabled={drafting}>
+        {step === 0 ? what : step === 1 ? when : confirm}
       </fieldset>
     </section>
   );

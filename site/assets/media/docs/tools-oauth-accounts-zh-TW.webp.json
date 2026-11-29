@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of shared OAuth settings showing one Google account with mail and calendar, one Microsoft account with calendar, their separate disconnection controls, and provider switches in the built Harness Relay UI. Language zh-TW, viewport 1200 × 1080. Isolated local provider stand-ins and fictitious addresses. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T02:26:51.582Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Sign-in settings (OAuth 2.0) at the bottom of Settings → Apps: Google configured with one account for Google Calendar and Gmail, Microsoft configured with one account for Outlook calendar, each with Disconnect account, Turn off and the two setup guides, cropped to the panel. Sample accounts (editor@example.com, alex@example.com), signed in through offline stand-ins for Google and Microsoft, on an isolated local server. Language zh-TW, viewport 1200 × 1080. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:34:24.050Z"
 }

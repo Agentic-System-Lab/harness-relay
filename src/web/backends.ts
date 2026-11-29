@@ -2,7 +2,7 @@ import { BACKEND_LIMITS, ENDPOINT_ID_RE, isApiBackend, type ModelEndpointUpdate,
 import type { TokenLimits } from '../shared/types';
 import { validContext, validOutput } from '../shared/modelLimits';
 
-/** Settings → Model connections: the endpoint form's logic, kept out of the component so it can be tested without a DOM. */
+/** Settings → Members → Model connections: the endpoint form's logic, kept out of the component so it can be tested without a DOM. */
 
 /** The endpoint form as typed: the selected model IDs are kept intact. */
 export interface EndpointDraft {

@@ -32,7 +32,7 @@ export function parseLang(explicit?: string, acceptLanguage?: string): Lang {
 
 /** A provider account is managed in its app row. A library MCP server signs in on its own row. */
 function signInSettings(lang: Lang, use?: OAuthUse): string {
-  if (!use) return lang === 'en' ? 'Settings → Apps and tools → Tool library → MCP servers' : '設定 → App 與工具 → 工具庫 → MCP 伺服器';
+  if (!use) return lang === 'en' ? 'Settings → Advanced → Tool library → MCP servers' : '設定 → 進階 → 工具庫 → MCP 伺服器';
   const name = {
     mail: lang === 'en' ? 'Mail' : '郵件',
     calendar: lang === 'en' ? 'Calendar' : '行事曆',
@@ -40,7 +40,7 @@ function signInSettings(lang: Lang, use?: OAuthUse): string {
     documents: 'Google Drive',
     teams: 'Microsoft Teams',
   }[use];
-  return lang === 'en' ? `Settings → Apps and tools → Common apps → ${name}` : `設定 → App 與工具 → 常用 App → ${name}`;
+  return lang === 'en' ? `Settings → Apps → ${name}` : `設定 → App 連線 → ${name}`;
 }
 
 /** `text` ending a sentence: with `stop` after it, unless it ends with one already (a reason's own). */
@@ -180,10 +180,10 @@ const zhTW = {
           : problem === 'long'
             ? `${name} 太長了（最多 16 KB）。`
             : `${name} 不能有換行。`,
-    tooManySecrets: (n: number) => `一個工作目錄最多保存 ${n} 個密鑰。`,
-    secretNotFound: (name: string) => `這個工作目錄沒有叫 ${name} 的密鑰。`,
+    tooManySecrets: (n: number) => `一個資料夾最多保存 ${n} 個密鑰。`,
+    secretNotFound: (name: string) => `這個資料夾沒有叫 ${name} 的密鑰。`,
     commandNotFound: '找不到這個固定指令，可能已經刪除了。',
-    tooManyCommands: (n: number) => `一個工作目錄最多保存 ${n} 個固定指令。`,
+    tooManyCommands: (n: number) => `一個資料夾最多保存 ${n} 個固定指令。`,
     tooManyFiles: (n: number) => `這個資料夾的程式碼和設定檔超過 ${n} 個，無法鎖定固定指令的程式碼。`,
     windows: '固定指令要在 Harness Relay 自己的沙箱裡執行，原生 Windows 上還沒有這個沙箱。',
     missingSecrets: (names: string) => `還沒有提供這些密鑰：${names}。`,
@@ -191,8 +191,8 @@ const zhTW = {
     timedOut: (min: number) => `執行超過 ${min} 分鐘，已經停止。`,
     hostsRefused: (hosts: string) => `沙箱擋下了它要連的主機：${hosts}。需要的話，請把這些主機加進這個固定指令。`,
     networkRefused: '沙箱擋下了它的網路連線。',
-    sandboxRefused: '沙箱擋下了它要做的事（例如寫到工作目錄以外）。',
-    noCommand: (name: string) => `這個工作目錄沒有叫「${name}」的固定指令，所以沒有放進待送出匣。`,
+    sandboxRefused: '沙箱擋下了它要做的事（例如寫到資料夾以外）。',
+    noCommand: (name: string) => `這個資料夾沒有叫「${name}」的固定指令，所以沒有放進待送出匣。`,
     leftOutSecrets: (n: number, names: string[]) => `一則回覆最多要 ${n} 個密鑰，所以這些沒有卡片：${names.join('、')}。`,
     leftOutCommands: (n: number, names: string[]) => `一則回覆最多提議 ${n} 個固定指令，所以這些沒有卡片：${names.join('、')}。`,
     leftOutInteractive: (n: number, more: number) => `一則回覆最多 ${n} 個要你自己執行的指令，所以另外 ${more} 個沒有卡片。`,
@@ -228,8 +228,8 @@ const zhTW = {
     protectedFile: (path: string) =>
       `${path} 是 Harness Relay 自己保管、不會開啟的檔案（它的資料庫或鎖檔），所以無法鎖定固定指令的程式碼。`,
     tooManyRepositories: (n: number) => `這個資料夾裡的 git 儲存庫超過 ${n} 個，無法鎖定固定指令的程式碼。`,
-    namedInTemp: (path: string) => `指令提到的 ${path} 在暫存資料夾裡，agent 可以在那裡寫入，所以無法鎖定它：請把它放進工作目錄。`,
-    cwdOutside: (cwd: string) => `${cwd} 不在工作目錄裡，或在已安裝套件的資料夾裡，那裡的程式碼不會被鎖定。`,
+    namedInTemp: (path: string) => `指令提到的 ${path} 在暫存資料夾裡，成員可以在那裡寫入，所以無法鎖定它：請把它放進對話的資料夾。`,
+    cwdOutside: (cwd: string) => `${cwd} 不在對話的資料夾裡，或在已安裝套件的資料夾裡，那裡的程式碼不會被鎖定。`,
     folderBusy: '有執行正在它的資料夾裡寫入，它要執行的程式碼可能還在改：等它結束再執行。',
     folderHeld: '有一個固定指令或互動指令正在這個對話的資料夾裡執行：等它結束，或停止它，再送出。',
     commandDismissed: (name: string) => `我不儲存固定指令「${name}」。`,
@@ -240,7 +240,7 @@ const zhTW = {
     secretsAnswer: (saved: string[], declined: string[]) =>
       [
         saved.length
-          ? `我已提供 ${saved.join('、')}，${saved.length > 1 ? '它們存在這個工作目錄的憑證儲存區，只會交給列出它們' : '它存在這個工作目錄的憑證儲存區，只會交給列出它'}的固定指令。`
+          ? `我已提供 ${saved.join('、')}，${saved.length > 1 ? '它們存在這個資料夾的憑證儲存區，只會交給列出它們' : '它存在這個資料夾的憑證儲存區，只會交給列出它'}的固定指令。`
           : '',
         declined.length ? `我現在不提供 ${declined.join('、')}。` : '',
       ]
@@ -249,7 +249,7 @@ const zhTW = {
     notKept: (why: string) => `它寫回的新值沒有保存：${why}`,
     commandChangedSince: (name: string) => `固定指令「${name}」在這次執行放進待送出匣之後改過了，所以沒有執行。`,
     approveFirst: (name: string) =>
-      `固定指令「${name}」的程式碼在儲存或核准之後改過了，所以還不能執行：先在這張卡片上查看變更並核准，再按送出。`,
+      `固定指令「${name}」的程式碼在儲存或核准之後改過了，所以還不能執行：先在這張卡片上查看變更並核准，再按「確認送出」。`,
     confirmPublish: (name: string) => `固定指令「${name}」會發布、貼文或寄出東西，試跑會真的這麼做：請先確認。`,
     scheduleRunNote: (name: string, run: FixedCommandRun) =>
       `自動任務執行了固定指令「${name}」：${ended(runLineZh(run), '。')}${run.output ? `\n\n輸出（密鑰已遮蔽）：\n${fenced(run.output)}` : ''}`,
@@ -258,11 +258,11 @@ const zhTW = {
     proposalCommandMissing: (name: string) => `固定指令「${name}」還沒有儲存：先在它的卡片上儲存，再建立這個自動任務。`,
     runLine: runLineZh,
     interactiveRunning: '這個指令正在執行。',
-    interactiveAutomation: '這個指令是在自動任務的執行中提議的，所以不能從這張卡片啟動。還需要的話，請在聊天裡請 agent 再提議一次。',
+    interactiveAutomation: '這個指令是在自動任務的執行中提議的，所以不能從這張卡片啟動。還需要的話，請在聊天裡請成員再提議一次。',
     interactiveWindows: '原生 Windows 上還不能從卡片執行指令。',
     interactiveTooMany: (n: number) => `同時最多只能執行 ${n} 個這樣的指令，請等其他的結束。`,
-    interactiveConfigChanged: '卡片列出之後，工作目錄裡有東西改過或多了出來。請先看過卡片上更新的清單，再啟動一次。',
-    interactiveTooMuch: '工作目錄裡的設定和安裝的程式太多，無法確認它們從卡片列出後沒有改過：請在它自己的空資料夾裡執行。',
+    interactiveConfigChanged: '卡片列出之後，資料夾裡有東西改過或多了出來。請先看過卡片上更新的清單，再啟動一次。',
+    interactiveTooMuch: '資料夾裡的設定和安裝的程式太多，無法確認它們從卡片列出後沒有改過：請在它自己的空資料夾裡執行。',
     interactiveNotStarted: (why: string) => `無法啟動：${why}`,
     interactiveHidden: '這個指令含有看不見的字元或控制字元，卡片顯示的不一定是實際會執行的內容，所以不會執行。',
     interactiveNotRunning: '這個指令已經沒有在執行了。',
@@ -270,7 +270,7 @@ const zhTW = {
     interactiveNotEnded: '指令結束後才能送給團隊。',
     interactiveDismissed: (run: string) => `我不執行 ${codeOf(run)}。`,
     interactiveAnswer: (run: string, s: Pick<InteractiveSession, 'state' | 'exitCode' | 'reason' | 'inWorkdir' | 'output'>) =>
-      `我自己執行了 ${codeOf(run)}（${s.inWorkdir ? '在工作目錄裡' : '在它自己的空資料夾裡'}）：${interactiveEndZh(s)}。${
+      `我自己執行了 ${codeOf(run)}（${s.inWorkdir ? '在對話的資料夾裡' : '在它自己的空資料夾裡'}）：${interactiveEndZh(s)}。${
         s.output.trim() ? `\n\n它的輸出（密鑰和我隱藏輸入的內容已遮蔽）：\n${fenced(s.output.trimEnd())}` : '它沒有輸出任何內容。'
       }`,
   },
@@ -315,8 +315,8 @@ const zhTW = {
     initFailed: (name: string, detail: string) => `在 Neon 上執行 ${name} 失敗：${detail || '沒有說明'}`,
     storage: '無法存取這台電腦的憑證儲存區，金鑰無法保存。',
     interrupted: 'Harness Relay 在發布途中停止了。請再發布一次。',
-    setupRender: '請先在 設定 → 發布到雲端 設定 Render 的 API 金鑰與工作區。',
-    setupNeon: '這個應用程式需要資料庫：請先在 設定 → 發布到雲端 設定 Neon 的 API 金鑰與組織。',
+    setupRender: '請先在 設定 → 進階 → 發布到雲端 設定 Render 的 API 金鑰與工作區。',
+    setupNeon: '這個應用程式需要資料庫：請先在 設定 → 進階 → 發布到雲端 設定 Neon 的 API 金鑰與組織。',
     notFound: '找不到這個已發布的應用程式。',
     confirmPublic: '請先確認：任何拿到網址的人都能開啟這個應用程式。',
     busy: '這個應用程式正在發布中。',
@@ -425,9 +425,9 @@ const zhTW = {
     envFileSkipped: (service: string) => `Relay 略過 ${service} 的 env_file：預覽不帶入 .env 這類檔案。`,
     profileSkipped: (service: string) => `Relay 略過 ${service}：它屬於 compose profile，預設不會啟動。`,
   },
-  previewFolderChanged: '工作目錄已變更。請重新開啟檔案並確認要預覽的資料夾。',
-  previewTarget: '找不到選定的預覽入口，或路徑不在工作目錄內。',
-  previewFolderEntry: '請選擇工作目錄內含有 index.html、package.json、Dockerfile 或 compose.yaml 的資料夾，或直接預覽 HTML 檔案。',
+  previewFolderChanged: '對話的資料夾已變更。請重新開啟檔案並確認要預覽的資料夾。',
+  previewTarget: '找不到選定的預覽入口，或路徑不在對話的資料夾內。',
+  previewFolderEntry: '請在對話的資料夾內選擇含有 index.html、package.json、Dockerfile 或 compose.yaml 的資料夾，或直接預覽 HTML 檔案。',
   previewNoWay: '它沒有 Dockerfile、compose 檔、有 start 或 build 指令碼的 package.json，也沒有首頁 HTML。',
   previewNotReady: (shown: string, reason: string) => `${shown} 的應用程式還無法預覽：${reason}`,
   previewManifestLimit: 'package.json 太大，無法判斷預覽指令。請選擇較小的專案或已建置的 HTML 頁面。',
@@ -475,9 +475,9 @@ const zhTW = {
     `「${bin}」是 ${script}，它要用 Node.js 執行，但 PATH 上找不到 Node.js：請安裝 Node.js，或把它加到 PATH。`,
   windowsScript: (bin: string, script: string) =>
     `「${bin}」是腳本 ${script}，Harness Relay 無法啟動它：它只啟動程式，從不透過 shell，而且讀不出這個腳本執行的是哪個程式。請在「設定」頁把執行檔路徑改成它執行的程式（.exe）。`,
-  permission: { 'read-only': '唯讀', edit: '可編輯', full: '完全存取' } as Record<Permission, string>,
+  permission: { 'read-only': '唯讀', edit: '允許修改檔案', full: '完全存取' } as Record<Permission, string>,
   grokRefusedReadOnly: '唯讀模式不允許，已告知 Grok 改用唯讀工具',
-  grokRefusedPublish: '可編輯模式不允許推送或發佈',
+  grokRefusedPublish: '「允許修改檔案」不包括推送或發佈',
   grokCancelledNoReason: 'Grok 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   grokCancelled: (tool: string, reason: string | undefined) => `Grok 在執行工具「${tool}」時中止了這一輪${reason ? `（${reason}）` : ''}。`,
   grokCancelHint: (permission: string) => `目前的權限是「${permission}」；若這個操作是必要的，可以把權限改成「完全存取」再試。`,
@@ -487,13 +487,13 @@ const zhTW = {
   grokModelsFailed: (path: string, why: string) => `無法把你自己的端點的模型寫進 Grok 的設定（${path}）：${why}`,
   // Harness Relay's own sandbox (relaySandbox.ts), for the CLIs that have none of their own
   relaySandboxWindows:
-    'Harness Relay 自己的沙箱無法在原生 Windows 上使用（它用的 sandbox-runtime 在 Windows 上還是 alpha 版），所以這個 agent 在「唯讀」與「可編輯」下不會在這裡執行。請在 WSL2 裡執行 Harness Relay，或把權限改成「完全存取」（不使用沙箱）。',
+    'Harness Relay 自己的沙箱無法在原生 Windows 上使用（它用的 sandbox-runtime 在 Windows 上還是 alpha 版），所以這位成員在「唯讀」與「允許修改檔案」下不會在這裡執行。請在 WSL2 裡執行 Harness Relay，或把權限改成「完全存取」（不使用沙箱）。',
   relaySandboxPathTooLong: (dataDir: string, max: number) =>
     `Harness Relay 的資料資料夾路徑（${dataDir}）太長，沙箱放不下它要建立的 socket，所以沒有執行：請把 RELAY_DATA_DIR 設成路徑不超過 ${max} 個位元組的資料夾（UTF-8：中文字每個佔 3 個），再重新啟動 Harness Relay；或改用完全存取。`,
   relaySandboxNoNode:
-    'Harness Relay 的沙箱需要 Node.js 22.12 或更新版本才能執行它的沙箱程式，而桌面 app 自己的執行環境不能當成 Node 使用：請到「設定 → 沙箱」安裝（放進 Harness Relay 的資料夾），或自行安裝 Node.js，讓它出現在登入 shell 的 PATH 上，再重新開啟 app；或改用完全存取。',
+    'Harness Relay 的沙箱需要 Node.js 22.12 或更新版本才能執行它的沙箱程式，而桌面 app 自己的執行環境不能當成 Node 使用：請到「設定 → 進階 → 沙箱」安裝（放進 Harness Relay 的資料夾），或自行安裝 Node.js，讓它出現在登入 shell 的 PATH 上，再重新開啟 app；或改用完全存取。',
   relaySandboxPlatform: (platform: string) =>
-    `Harness Relay 自己的沙箱只能在 macOS 與 Linux 上使用（這裡是 ${platform}），所以這個 agent 在「唯讀」與「可編輯」下不會執行。請把權限改成「完全存取」，或在 macOS 或 Linux 上執行。`,
+    `Harness Relay 自己的沙箱只能在 macOS 與 Linux 上使用（這裡是 ${platform}），所以這位成員在「唯讀」與「允許修改檔案」下不會執行。請把權限改成「完全存取」，或在 macOS 或 Linux 上執行。`,
   relaySandboxMissing: (what: string, packages: string) =>
     `Harness Relay 自己的沙箱需要 ${what}，這台電腦上沒有，所以沒有執行（「完全存取」以外的權限都需要它）。請安裝：sudo apt-get install ${packages}（Fedora：sudo dnf install ${packages}），再試一次；或把權限改成「完全存取」。`,
   relaySandboxArch: (arch: string) =>
@@ -513,9 +513,9 @@ const zhTW = {
     `模型來源「${entry}」是 Harness Relay 自己的連接埠，沙箱裡的程式不能連到那裡，所以沒有執行。請改用模型伺服器自己的位址。`,
   relaySandboxRelative: (path: string) => `沙箱的路徑必須是絕對路徑，「${path}」不是，所以沒有執行。`,
   relaySandboxWritable: (path: string, folder: string) =>
-    `這次執行可以寫入的「${path}」包含或位於「${folder}」，那裡的檔案決定 Harness Relay 或 agent 怎麼執行，agent 就能繞過沙箱，所以沒有執行。`,
+    `這次執行可以寫入的「${path}」包含或位於「${folder}」，那裡的檔案決定 Harness Relay 或成員怎麼執行，成員就能繞過沙箱，所以沒有執行。`,
   relaySandboxProgram: (path: string) =>
-    `沙箱要用的程式「${path}」在這次執行可以寫入的資料夾裡，可能被 agent 換掉後在沙箱外執行，所以沒有執行。`,
+    `沙箱要用的程式「${path}」在這次執行可以寫入的資料夾裡，可能被成員換掉後在沙箱外執行，所以沒有執行。`,
   relaySandboxNoChannel:
     'Harness Relay 自己的沙箱沒有拿到它的控制通道（這是 Harness Relay 的錯誤：啟動它時沒有傳入 channel），所以沒有執行。',
   relaySandboxHost:
@@ -525,9 +525,9 @@ const zhTW = {
   cursorRefused: '超出這個對話的權限，已拒絕',
   cursorReadOnlyWrite: '唯讀模式不允許寫入，Cursor 沒有寫入這個檔案',
   cursorProtectedWrite:
-    'Cursor 對這類檔案會先詢問：改動這裡可能讓程式碼之後在沙箱外執行（例如 git hook、編輯器的工作設定），或改變 agent 的設定。',
-  cursorOutsideWrite: '這個檔案在工作目錄外：Cursor 寫入工作目錄外的檔案前會先詢問。',
-  cursorOtherCwdWrite: '這個檔案在這個對話的另一個工作目錄裡：Cursor 只在第一個工作目錄裡工作，寫入其他工作目錄前會先詢問。',
+    'Cursor 對這類檔案會先詢問：改動這裡可能讓程式碼之後在沙箱外執行（例如 git hook、編輯器的工作設定），或改變成員的設定。',
+  cursorOutsideWrite: '這個檔案在對話的資料夾外：Cursor 寫入資料夾外的檔案前會先詢問。',
+  cursorOtherCwdWrite: '這個檔案在這個對話的另一個資料夾裡：Cursor 只在第一個資料夾裡工作，寫入其他資料夾前會先詢問。',
   cursorCancelled: 'Cursor 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   cursorNoSession: 'cursor-agent 沒有回傳 session id',
   cursorRejectedModel: (value: string, err: string) => `Cursor 不接受模型「${value}」：${err}`,
@@ -544,12 +544,12 @@ const zhTW = {
   antigravityProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
   antigravityEndsTurn: '（Antigravity 在拒絕後會結束這一輪）',
   antigravityProjectSetup:
-    '這個專案有 Antigravity 會自己啟動或執行的設定（.agents 等資料夾裡的 MCP 伺服器、hook 或 plugin）：agy 一開啟 session 就會在沙箱外執行它們，不經詢問，唯讀模式下也一樣。另一個 agent 或這個 repository 的作者都可能放進這些檔案。允許後這一輪才會開始；檔案內容改變後會再問一次。',
+    '這個專案有 Antigravity 會自己啟動或執行的設定（.agents 等資料夾裡的 MCP 伺服器、hook 或 plugin）：agy 一開啟 session 就會在沙箱外執行它們，不經詢問，唯讀模式下也一樣。另一位成員或這個 repository 的作者都可能放進這些檔案。允許後這一輪才會開始；檔案內容改變後會再問一次。',
   antigravityProjectSetupRefused: (files: string) =>
     `這一輪沒有開始：這個專案有 Antigravity 會在沙箱外自己執行的設定（${files}），而它沒有被允許。檢查並移除這些檔案，或允許它們，或改用完全存取。`,
-  antigravityOutsideWrite: '這個檔案不在這個對話的工作目錄裡：編輯權限只涵蓋工作目錄內的寫入。',
+  antigravityOutsideWrite: '這個檔案不在這個對話的資料夾裡：「允許修改檔案」只涵蓋資料夾內的寫入。',
   antigravityConfigWrite:
-    '這裡是 agent 的設定（例如 .agents/、.git/hooks、.vscode/）：寫在這裡可能讓程式碼之後在沒有沙箱的情況下執行，或改變 agent 的行為，所以先詢問。',
+    '這裡是成員的設定（例如 .agents/、.git/hooks、.vscode/）：寫在這裡可能讓程式碼之後在沒有沙箱的情況下執行，或改變成員的行為，所以先詢問。',
   antigravityExitCode: (code: number) => `結束代碼 ${code}`,
   antigravityCancelled: 'Antigravity 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   antigravityNoSession: 'agy 沒有回傳 session id',
@@ -566,12 +566,12 @@ const zhTW = {
   copilotProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
   copilotEndsTurn: '（Copilot 在拒絕後會結束這一輪）',
   copilotProjectHooks:
-    '這個專案有 Copilot 會自己執行的 hook（.github/hooks 裡的檔案，或專案 .github/copilot、.claude 設定裡的 hook）：Copilot 一開啟 session 和每次使用工具前都會執行它們，不經詢問，唯讀模式下也一樣（低於完整權限時在 Copilot 的沙箱裡），就算帳號設定裡略過了 hook 也一樣。另一個 agent 或這個 repository 的作者都可能放進這些 hook。允許後這一輪才會開始；檔案改變後會再問一次。',
+    '這個專案有 Copilot 會自己執行的 hook（.github/hooks 裡的檔案，或專案 .github/copilot、.claude 設定裡的 hook）：Copilot 一開啟 session 和每次使用工具前都會執行它們，不經詢問，唯讀模式下也一樣（低於完整權限時在 Copilot 的沙箱裡），就算帳號設定裡略過了 hook 也一樣。另一位成員或這個 repository 的作者都可能放進這些 hook。允許後這一輪才會開始；檔案改變後會再問一次。',
   copilotProjectHooksRefused: (files: string) =>
     `這一輪沒有開始：這個專案有 Copilot 會自己執行的 hook（${files}），而它們沒有被允許。檢查並移除這些 hook，或允許它們，或改用完全存取。`,
-  copilotOutsideWrite: '這個檔案不在這個對話的工作目錄裡：編輯權限只涵蓋工作目錄內的寫入。',
+  copilotOutsideWrite: '這個檔案不在這個對話的資料夾裡：「允許修改檔案」只涵蓋資料夾內的寫入。',
   copilotConfigWrite:
-    '這裡是 agent 的設定（例如 .github/hooks、.agents/、.git/hooks、.vscode/）：寫在這裡可能讓程式碼之後在沒有沙箱的情況下執行，或改變 agent 的行為，所以先詢問。',
+    '這裡是成員的設定（例如 .github/hooks、.agents/、.git/hooks、.vscode/）：寫在這裡可能讓程式碼之後在沒有沙箱的情況下執行，或改變成員的行為，所以先詢問。',
   copilotExitCode: (code: number) => `結束代碼 ${code}`,
   copilotCancelled: 'Copilot 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   copilotNoSession: 'copilot 沒有回傳 session id',
@@ -581,19 +581,19 @@ const zhTW = {
   copilotSandbox: (problem: string) =>
     `這一輪沒有開始：Copilot 的沙箱不是 Harness Relay 設定的樣子（${problem}），所以低於完整權限時它的指令不能執行。請更新 Copilot CLI，確認這台電腦能執行它的沙箱（Linux 需要 bubblewrap 等工具），或改用完全存取。`,
   copilotKeptWritable: (dir: string) =>
-    `這一輪沒有開始：Copilot 的沙箱本身就讓 ${dir} 可寫入（它是暫存資料夾），所以唯讀的對話保護不了它。請為這個對話換一個工作目錄，或換一種權限。`,
+    `這一輪沒有開始：Copilot 的沙箱本身就讓 ${dir} 可寫入（它是暫存資料夾），所以唯讀的對話保護不了它。請為這個對話換一個資料夾，或換一種權限。`,
   museRefused: '超出這個對話的權限，已拒絕',
   museProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
   museProtectedPattern: (path: string) =>
     `這一輪沒有開始：受保護的路徑 ${path} 含有 *、? 或 [，Muse Code 會把它當成萬用字元樣式，無法照原樣拒絕它。請改名或移走它，或改用完全存取。`,
-  museCommandAsked: '唯讀對話裡每個指令都先詢問。允許後它在 Muse Code 的沙箱裡執行，可以寫入工作目錄。',
+  museCommandAsked: '唯讀對話裡每個指令都先詢問。允許後它在 Muse Code 的沙箱裡執行，可以寫入對話的資料夾。',
   museNetwork: '這個指令要連網：Muse Code 的沙箱讓它連到的每個主機都先詢問。允許後只有這個指令能連網，仍在沙箱裡執行。',
   museSessionGrant: '這個 Muse Code session 是在另一種權限下建立的（Muse 會沿用建立時的權限），所以這一輪開新的 session。',
   musePublish:
-    '這個指令會推送或發布到這台電腦之外（git push、npm publish 等），或執行它從標準輸入讀到的內容，編輯權限不涵蓋，所以先詢問。允許後它仍在 Muse Code 的沙箱裡執行。',
-  museOutsideWrite: '這個檔案不在這個對話的工作目錄裡：編輯權限只涵蓋工作目錄內的寫入。',
+    '這個指令會推送或發布到這台電腦之外（git push、npm publish 等），或執行它從標準輸入讀到的內容，「允許修改檔案」不涵蓋，所以先詢問。允許後它仍在 Muse Code 的沙箱裡執行。',
+  museOutsideWrite: '這個檔案不在這個對話的資料夾裡：「允許修改檔案」只涵蓋資料夾內的寫入。',
   museConfigWrite:
-    '這裡是 agent 的設定（例如 .muse/、.agents/、.git/hooks、.vscode/）：寫在這裡可能讓程式碼之後在沒有沙箱的情況下執行，或改變 agent 的行為，所以先詢問。',
+    '這裡是成員的設定（例如 .muse/、.agents/、.git/hooks、.vscode/）：寫在這裡可能讓程式碼之後在沒有沙箱的情況下執行，或改變成員的行為，所以先詢問。',
   museExitCode: (code: number) => `結束代碼 ${code}`,
   museCancelled: 'Muse Code 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   museNoSession: 'muse 沒有回傳 session id',
@@ -607,8 +607,8 @@ const zhTW = {
   memoryNoteNotFound: '找不到這則記憶',
   memoryNoteEmpty: '記憶的內容不能是空的',
   memoryFull: (max: number) => `長期記憶最多 ${max} 則，請先刪掉一些再新增。`,
-  memoryTidying: '首席 agent 正在整理記憶，請等它完成。',
-  memoryTidyUnparsable: '首席 agent 的回覆裡沒有 JSON 格式的變更。',
+  memoryTidying: '首席成員正在整理記憶，請等它完成。',
+  memoryTidyUnparsable: '首席成員的回覆裡沒有 JSON 格式的變更。',
   memoryReplyRemoved: '記下它的回覆已重試或因編輯而移除',
   memoryOff: '長期記憶已關閉。',
   memoryNothingToTidy: '還沒有記憶可以整理。',
@@ -626,12 +626,12 @@ const zhTW = {
   alert: {
     done: (agent?: string) => (agent ? `${agent} 回覆完了` : '回覆完了'),
     error: (agent?: string) => (agent ? `${agent} 出錯了` : '回覆出錯了'),
-    approval: (agent?: string) => (agent ? `${agent} 等你核准` : '有 agent 等你核准'),
-    confirm: (_agent?: string) => '首席 agent 設計好團隊了，等你確認',
-    answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有 agent 問了你一個問題'),
+    approval: (agent?: string) => (agent ? `${agent} 需要你決定` : '有成員需要你決定'),
+    confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
+    answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
     testTitle: 'Harness Relay',
-    testBody: '通知已開啟：agent 回覆完或需要你的時候，會在這裡通知你。',
+    testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
   },
   pushEndpointRefused: (host: string) =>
     `Harness Relay 不會把通知送到「${host}」：它只送到瀏覽器的推播服務（Google、Apple、Mozilla、Microsoft 的），而且要用 HTTPS。`,
@@ -643,24 +643,24 @@ const zhTW = {
   pushTaken: '這個推播訂閱屬於另一個已登入的瀏覽器。',
   pushGone: '瀏覽器的推播服務說這個訂閱已經不存在：請重新訂閱。',
   cwdHoldsAgents: (dir: string, folder: string) =>
-    `工作目錄「${dir}」包含或位於「${folder}」，那裡的檔案決定 agent 怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。可編輯模式下，agent 不經詢問就能修改這些檔案，也就能繞過它們的沙箱。請改用專案的資料夾，或唯讀模式。`,
+    `資料夾「${dir}」包含或位於「${folder}」，那裡的檔案決定成員怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。在「允許修改檔案」下，成員不經詢問就能修改這些檔案，也就能繞過自己的沙箱。請改用專案的資料夾，或唯讀模式。`,
   protectedPattern: (path: string) =>
-    `Harness Relay 無法保護「${path}」：它的名稱含有 *、? 或 [，agent 的沙箱會把它當成樣式。請改名或搬到別處，或改用完全存取。`,
+    `Harness Relay 無法保護「${path}」：它的名稱含有 *、? 或 [，成員的沙箱會把它當成樣式。請改名或搬到別處，或改用完全存取。`,
   grokSettingsChanged: (names: string) =>
-    `這一輪中，Grok 自己資料夾裡的設定或程式被改動了（${names}）。agent 執行的指令可能改了它們；Harness Relay 已把它們改回原樣（改動後的版本另存在旁邊，名稱結尾為 .changed-…），skills 資料夾則請你自己檢查。用完全存取執行 Grok 之前，請先看過這些改動。`,
+    `這一輪中，Grok 自己資料夾裡的設定或程式被改動了（${names}）。成員執行的指令可能改了它們；Harness Relay 已把它們改回原樣（改動後的版本另存在旁邊，名稱結尾為 .changed-…），skills 資料夾則請你自己檢查。用完全存取執行 Grok 之前，請先看過這些改動。`,
   // The open agents (OpenCode, Goose, Cline, OpenHands, Pi) and their model backends
-  openNotImplemented: (cli: string) => `Harness Relay 還不能執行 ${cli}：它的轉接器尚未完成。請先改用其他 agent。`,
+  openNotImplemented: (cli: string) => `Harness Relay 還不能執行 ${cli}：它的轉接器尚未完成。請先改用其他成員。`,
   openNoModel: (cli: string) =>
     `${cli} 沒有指定模型。請在團隊設定為這位成員選一個模型，或在「設定」裡 ${cli} 的「預設模型與推理強度」指定，格式是「模型來源/模型」，例如 openai/gpt-5.4-nano 或 homelab/muse-glimmer-30b-nvfp4。`,
   openBadModel: (cli: string, id: string) =>
     `${cli} 的模型「${id}」不是「模型來源/模型」的格式（例如 anthropic/claude-haiku-5-5、xai/grok-4.3，或你的端點 id 加上模型名稱）。`,
   openBackendMissing: (cli: string, backend: string, id: string) =>
-    `${cli} 要用模型「${id}」，但還沒有設定 ${backend} 的 API key。請到「設定 → 模型連線」設定，或改選其他模型。`,
+    `${cli} 要用模型「${id}」，但還沒有設定 ${backend} 的 API key。請到「設定 → 成員 → 模型連線」設定，或改選其他模型。`,
   openEndpointMissing: (cli: string, endpoint: string, id: string) =>
-    `${cli} 要用模型「${id}」，但沒有 id 為「${endpoint}」的自訂端點。請到「設定 → 模型連線」新增，或改選其他模型。`,
+    `${cli} 要用模型「${id}」，但沒有 id 為「${endpoint}」的自訂端點。請到「設定 → 成員 → 模型連線」新增，或改選其他模型。`,
   endpointDeleted: (cli: string, endpoint: string, id: string) =>
-    `${cli} 要用模型「${id}」，但它的自訂端點「${endpoint}」已在「設定 → 模型連線」刪除。這一輪沒有執行，也沒有改送到 ${cli} 自己的服務。請改選其他模型，或重新新增這個端點；如果「${id}」是 ${cli} 自己的模型，到「設定 → 模型連線 → 已刪除的端點」忘掉「${endpoint}」。`,
-  openNoHome: 'Harness Relay 沒有給這個 agent 它自己的家目錄。',
+    `${cli} 要用模型「${id}」，但它的自訂端點「${endpoint}」已在「設定 → 成員 → 模型連線」刪除。這一輪沒有執行，也沒有改送到 ${cli} 自己的服務。請改選其他模型，或重新新增這個端點；如果「${id}」是 ${cli} 自己的模型，到「設定 → 成員 → 模型連線 → 已刪除的端點」忘掉「${endpoint}」。`,
+  openNoHome: 'Harness Relay 沒有給這位成員自己的家目錄。',
   openNoWindowsSandbox: (cli: string) =>
     `在 Windows 上，Harness Relay 的沙箱還不能保護 ${cli}，所以它只能以「完全存取」執行。請改用完全存取（只在你信任的資料夾），或在 WSL 中執行 Harness Relay。`,
   openSandboxUnavailable: (cli: string, reason: string) =>
@@ -684,29 +684,28 @@ const zhTW = {
   openRejectedModel: (cli: string, model: string, e: string) => `${cli} 不接受模型「${model}」：${e}`,
   openRejectedEffort: (cli: string, effort: string, e: string) => `${cli} 不接受推理強度「${effort}」：${e}`,
   openNativeNotYet: (cli: string) => `Harness Relay 還不能列出 ${cli} 自己載入的項目。`,
-  openNoLogin: (cli: string) => `${cli} 不需要登入：它使用「設定 → 模型連線」裡的 API key 與端點。`,
+  openNoLogin: (cli: string) => `${cli} 不需要登入：它使用「設定 → 成員 → 模型連線」裡的 API key 與端點。`,
   openBackendsReady: (names: string) => `模型連線：${names}`,
-  openNoBackend: '請到「設定 → 模型連線」加入 API 金鑰或端點',
+  openNoBackend: '請到「設定 → 成員 → 模型連線」加入 API 金鑰或端點',
 
   // Goose (src/server/agents/goose.ts)
   gooseSessionNotChecked: (detail: string) =>
     `Harness Relay 無法檢查 Goose 這個 session 存的擴充功能清單（${detail}），所以沒有接續它：先前執行的指令可能在裡面加了不經詢問就會啟動的程式。這一輪改用新的 session。`,
-  gooseAuthFailed: (backend: string) => `Goose 無法用 ${backend} 的 API key 登入。請到「設定 → 模型連線」檢查這把 key。`,
+  gooseAuthFailed: (backend: string) => `Goose 無法用 ${backend} 的 API key 登入。請到「設定 → 成員 → 模型連線」檢查這把 key。`,
   gooseModelNotFound: (backend: string, model: string) => `${backend} 沒有模型「${model}」（404）。請在成員設定換一個模型。`,
   gooseUnreachable: (backend: string, host: string) =>
-    `Goose 連不上 ${backend}（${host}）。請檢查網路，或在「設定 → 模型連線」檢查端點的網址。`,
+    `Goose 連不上 ${backend}（${host}）。請檢查網路，或在「設定 → 成員 → 模型連線」檢查端點的網址。`,
   // Pi (src/server/agents/pi.ts)
   piSessionMissing: (id: string) => `找不到 session ${id} 的檔案（可能已被刪除）`,
-  piSessionMoved: (then: string, now: string) => `這個 session 的工作目錄是 ${then}，這一輪的是 ${now}`,
+  piSessionMoved: (then: string, now: string) => `這個 session 的資料夾是 ${then}，這一輪的是 ${now}`,
   piSessionMismatch: (want: string, got: string) => `Pi 開啟的是 session ${got}，不是 ${want}`,
   piGateMissing:
     'Harness Relay 的把關擴充套件沒有在 Pi 裡載入（它負責在每個工具呼叫前詢問），所以這一輪沒有開始。請確認 Harness Relay 的資料夾裡有 src/server/agents/piGate.js。',
-  piGateWritable: (path: string) =>
-    `Harness Relay 的把關擴充套件（${path}）在這一輪可以寫入的資料夾裡，所以沒有執行 Pi。請換一個工作目錄。`,
+  piGateWritable: (path: string) => `Harness Relay 的把關擴充套件（${path}）在這一輪可以寫入的資料夾裡，所以沒有執行 Pi。請換一個資料夾。`,
   piModelMismatch: (want: string, got: string) => `Pi 選了模型「${got}」，不是指定的「${want}」`,
   piEffortLevels: (levels: string) => `這個模型可用的強度：${levels}`,
   piPromptRejected: (e: string) => `Pi 沒有接受這一輪的訊息：${e}`,
-  piKeyRejected: (backend: string, e: string) => `${backend} 拒絕了 API key（${e}）。請到「設定 → 模型連線」檢查金鑰。`,
+  piKeyRejected: (backend: string, e: string) => `${backend} 拒絕了 API key（${e}）。請到「設定 → 成員 → 模型連線」檢查金鑰。`,
   piModelRejected: (model: string, backend: string, e: string) => `${backend} 沒有可用的模型「${model}」（${e}）。請改選其他模型。`,
   piUnreachable: (backend: string, e: string) => `連不上 ${backend}：${e}`,
   piEndpointUnreachable: (name: string, url: string, e: string) =>
@@ -714,16 +713,17 @@ const zhTW = {
   piModelError: (e: string) => `模型回報錯誤：${e}`,
 
   // Cline (src/server/agents/cline.ts)
-  clineBadKey: (where: string, e: string) => `Cline 的模型來源「${where}」拒絕了 API key：${e}。請到「設定 → 模型連線」檢查這把 key。`,
+  clineBadKey: (where: string, e: string) =>
+    `Cline 的模型來源「${where}」拒絕了 API key：${e}。請到「設定 → 成員 → 模型連線」檢查這把 key。`,
   clineBadModel: (model: string, where: string, e: string) =>
     `模型來源「${where}」沒有 Cline 要用的模型「${model}」：${e}。請改選這個來源提供的模型。`,
   clineUnreachable: (where: string, e: string) =>
-    `Cline 連不上模型來源「${where}」：${e}。請確認端點正在執行、網址正確（設定 → 模型連線）。`,
+    `Cline 連不上模型來源「${where}」：${e}。請確認端點正在執行、網址正確（設定 → 成員 → 模型連線）。`,
   clineFailed: (e: string) => `Cline 沒有完成這一輪：${e}`,
   // OpenHands (agents/openhands.ts)
   openhandsSubagentRefused: '完全存取以外不允許：OpenHands 的 subagent 會不經詢問執行指令與修改檔案',
   openhandsNoSuchSession: '它的 session 資料夾裡沒有這個 session',
-  openhandsBadKey: (backend: string) => `${backend} 不接受 OpenHands 用的 API key（401）。請到「設定 → 模型連線」檢查金鑰。`,
+  openhandsBadKey: (backend: string) => `${backend} 不接受 OpenHands 用的 API key（401）。請到「設定 → 成員 → 模型連線」檢查金鑰。`,
   openhandsBadModel: (backend: string, model: string) => `${backend} 沒有模型「${model}」，或這把金鑰不能用它。請為這位成員選另一個模型。`,
   openhandsUnreachable: (backend: string, e: string) => `OpenHands 連不到模型來源 ${backend}：${e}`,
   openhandsRateLimited: (backend: string, e: string) => `${backend} 暫時拒絕了 OpenHands 的請求（額度或速率限制）：${e}`,
@@ -746,7 +746,7 @@ const zhTW = {
     `${backend} 的模型「${model}」不接受推理強度。請把這位成員的推理強度設成 none（或預設）。`,
   openhandsSandboxRefusedReadOnly: 'Harness Relay 的沙箱拒絕了：這個對話是唯讀的。',
   openhandsSandboxProtected:
-    'Harness Relay 的沙箱拒絕了：這是受保護的路徑，Harness Relay 不讓代理讀取（它自己的資料庫與暫存檔、瀏覽器的資料）。',
+    'Harness Relay 的沙箱拒絕了：這是受保護的路徑，Harness Relay 不讓成員讀取（它自己的資料庫與暫存檔、瀏覽器的資料）。',
   openhandsSandboxRefused: 'Harness Relay 的沙箱拒絕了：這個位置不在這個對話可以寫入的資料夾內。',
   openSandboxRefusedReadOnly: 'Harness Relay 的沙箱拒絕了：這個對話是唯讀的。',
   openSandboxRefused: 'Harness Relay 的沙箱拒絕了：這個位置不在這個對話可以寫入的資料夾內。',
@@ -782,18 +782,29 @@ const zhTW = {
   backendUnknown: (id: string) => `未知的模型來源：${id}`,
   claudeReopens: (file: string, entry: string) =>
     `你的 Claude Code 設定（${file}）中的 sandbox.filesystem 讓沙箱可以存取「${entry}」，這會開放 Harness Relay 保護的路徑（瀏覽器的資料夾或它的資料庫）。請移除這一項後再試，或改用完全存取。`,
+  claudeProjectSetup:
+    '這個專案自己的 Claude Code 設定會讓 Claude Code 自己執行程式或放寬權限：例如設定檔裡的 hook、apiKeyHelper、env 或允許規則，.mcp.json 的 MCP 伺服器，或專案的 skill、subagent 與指令（它們可能帶著自己的 hook、MCP 伺服器與權限）。它們在沙箱外執行，不經詢問，唯讀模式下也一樣。另一位成員或這個 repository 的作者都可能放進這些設定。允許：這一輪照常載入，而且這一輪不能修改這些檔案，以及它們直接指名的程式；它們改變後會再問一次。它們再執行或匯入的其他檔案不在保護範圍內。拒絕：這一輪照樣進行，但不載入這個專案的任何 Claude Code 設定，包括 CLAUDE.md、規則、skill 和 subagent。',
+  claudeProjectSetupLeftOut: (files: string, why: 'refused' | 'changed' | 'pattern') =>
+    `這一輪沒有載入這個專案自己的 Claude Code 設定（${files}），包括 CLAUDE.md、規則、skill、subagent 和 MCP 伺服器：${
+      why === 'changed'
+        ? '詢問你的期間，這些檔案改變了，下一輪會再問一次。'
+        : why === 'pattern'
+          ? '其中有路徑含有 *、? 或 [，規則會把它當成樣式，無法保護它不被修改。請改名，或改用完全存取。'
+          : '它們沒有被允許。檢查並移除這些設定，或在下次詢問時允許它們，或改用完全存取。'
+    }`,
   cwdHoldsVoice: (dir: string, voice: string, fromEnv: boolean) =>
-    `工作目錄「${dir}」包含語音輸入的資料夾「${voice}」，或就在它裡面${fromEnv ? '（RELAY_VOICE_DIR）' : ''}。Harness Relay 會在沙箱外執行那裡的語音引擎，而可編輯模式下 agent 不經詢問就能修改這裡的檔案。請改用其他資料夾或唯讀模式。`,
+    `資料夾「${dir}」包含語音輸入的資料夾「${voice}」，或就在它裡面${fromEnv ? '（RELAY_VOICE_DIR）' : ''}。Harness Relay 會在沙箱外執行那裡的語音引擎，而在「允許修改檔案」下，成員不經詢問就能修改這裡的檔案。請改用其他資料夾或唯讀模式。`,
   cwdIsRelay: (dir: string) =>
-    `工作目錄「${dir}」包含 Harness Relay 本身（它的程式或資料）。可編輯模式下，agent 不經詢問就能修改這裡的檔案，也就能改動 Harness Relay 的程式碼或資料庫，繞過它的沙箱與登入。請改用其他資料夾或唯讀模式；要開發 Harness Relay 本身，請從另一個資料夾執行你使用的那份 Harness Relay。`,
+    `資料夾「${dir}」包含 Harness Relay 本身（它的程式或資料）。在「允許修改檔案」下，成員不經詢問就能修改這裡的檔案，也就能改動 Harness Relay 的程式碼或資料庫，繞過它的沙箱與登入。請改用其他資料夾或唯讀模式；要開發 Harness Relay 本身，請從另一個資料夾執行你使用的那份 Harness Relay。`,
   // OpenCode (agents/opencode.ts)
   opencodeBackendError: (backend: string, e: string) =>
-    `模型來源 ${backend} 回報錯誤，OpenCode 無法完成這一輪：${e}。請檢查「設定 → 模型連線」裡的 API key、端點網址與模型名稱。`,
-  opencodeAuthRequired: (backend: string) => `OpenCode 無法使用模型來源 ${backend}：缺少 API key 或它被拒絕。請到「設定 → 模型連線」檢查。`,
+    `模型來源 ${backend} 回報錯誤，OpenCode 無法完成這一輪：${e}。請檢查「設定 → 成員 → 模型連線」裡的 API key、端點網址與模型名稱。`,
+  opencodeAuthRequired: (backend: string) =>
+    `OpenCode 無法使用模型來源 ${backend}：缺少 API key 或它被拒絕。請到「設定 → 成員 → 模型連線」檢查。`,
   opencodeForeignControl: (detail: string) =>
-    `安全問題，這次執行已停止：OpenCode 自己的伺服器被 Harness Relay 以外的程式操作了（${detail}）。agent 執行的指令可能讀到了它伺服器的密碼。沙箱的檔案與網路限制仍然有效；請檢查這一輪做了什麼。`,
+    `安全問題，這次執行已停止：OpenCode 自己的伺服器被 Harness Relay 以外的程式操作了（${detail}）。成員執行的指令可能讀到了它伺服器的密碼。沙箱的檔案與網路限制仍然有效；請檢查這一輪做了什麼。`,
   opencodeNoLinuxSandbox:
-    '在 Linux 上，OpenCode 只能以「完全存取」執行：Harness Relay 的沙箱給它一個自己的網路，它的伺服器在那裡，Harness Relay 無法監看（完全存取以外需要監看），所以沒有執行它。請改用完全存取（只在你信任的資料夾），或改用另一個 agent。',
+    '在 Linux 上，OpenCode 只能以「完全存取」執行：Harness Relay 的沙箱給它一個自己的網路，它的伺服器在那裡，Harness Relay 無法監看（完全存取以外需要監看），所以沒有執行它。請改用完全存取（只在你信任的資料夾），或改用另一位成員。',
   opencodeDatabaseNotChecked: (detail: string) =>
     `Harness Relay 無法清掉 OpenCode 資料庫裡先前執行的指令可能加進去的權限規則（${detail}），所以清空了這位成員的 OpenCode 狀態，沒有接續這個 session。這一輪改用新的 session。`,
   opencodeWatchFailed: (e: string) => `Harness Relay 無法監看 OpenCode 自己的伺服器，所以沒有執行它（完全存取以外需要）：${e}`,
@@ -831,7 +842,7 @@ const zhTW = {
   shareFilesTooLarge: (mb: string, max: string) => `要附上的檔案共 ${mb} MB，超過合計 ${max} 的上限。`,
   shareFilesUndone: (detail: string) => `無法建立分享頁（${detail}），已經上傳的檔案也一併刪除了。請再試一次。`,
   shareFilesLeftover: (detail: string) =>
-    `無法建立分享頁（${detail}），已經上傳的檔案也沒能刪除，還在 GitHub 上（一個只有檔案、沒有頁面的 secret gist）。請到「設定 → 分享的對話」移除它。`,
+    `無法建立分享頁（${detail}），已經上傳的檔案也沒能刪除，還在 GitHub 上（一個只有檔案、沒有頁面的 secret gist）。請到「設定 → 進階 → 分享的對話」移除它。`,
   shareFilesUnknown: (detail: string, token: string) =>
     `無法建立分享頁（${detail}），也無法確認附上的檔案是否已經上傳。如果 GitHub 上有說明含「${token}」的 gist，請用 gh gist list 找到並刪除它。`,
   reportShotsNone: '沒有要上傳的截圖。',
@@ -878,7 +889,7 @@ const zhTW = {
   },
   branchTitle: (title: string) => `分支 · ${title}`,
   badBranchKind: '請選擇子分支或新議題',
-  branchOnlyReply: '只能從 agent 的回覆分支',
+  branchOnlyReply: '只能從成員的回覆分支',
   branchStreaming: '這則之前還有回覆在進行中，請等它們完成再分支',
   emptyMessage: '訊息不能是空的',
   typeFirst: '請先輸入訊息',
@@ -891,8 +902,8 @@ const zhTW = {
     `資料夾「${folder}」裡的「${path}」在有些系統上會和另一個名稱撞在一起（只差大小寫、系統不接受的字元被換掉後相同，或同名的檔案和資料夾）`,
   folderBadName: (folder: string, path: string) => `資料夾「${folder}」裡的「${path}」這個名稱或路徑，這台電腦的檔案系統不接受（可能太長）`,
   attachmentNotFound: '找不到這個附加檔案',
-  mediaNotFound: '找不到這個圖片或影片（只能顯示工作目錄裡的圖片與影片）',
-  downloadNotFound: '找不到這個檔案（只能下載工作目錄裡的檔案）',
+  mediaNotFound: '找不到這個圖片或影片（只能顯示資料夾裡的圖片與影片）',
+  downloadNotFound: '找不到這個檔案（只能下載資料夾裡的檔案）',
   followUpUnavailable: '這則回覆目前無法追問。請重新選擇回覆或改問全隊。',
   busy: '團隊還在回覆中，請先等待或按停止',
   busySettings: '團隊回覆中，無法修改設定',
@@ -900,26 +911,26 @@ const zhTW = {
   shuttingDown: '伺服器正在關閉',
   appInstallManual: '這台電腦需要手動安裝。請依畫面上的指引安裝後重新檢查。',
   appInstallMissing: '安裝程式已結束，但 Relay 還找不到這項工具。請查看安裝紀錄後重試。',
-  noAgents: '這個對話沒有任何 agent',
+  noAgents: '這個對話沒有任何成員',
   runFailed: (msg: string) => `執行失敗：${msg}`,
   stoppedNote: '已停止。',
   queuedNotFound: '這則訊息已經送出或撤回了',
   queueFull: (n: number) => `最多 ${n} 則訊息等待送出，請等團隊回覆後再送`,
-  gitInitNote: (root: string) => `工作目錄原本不是 git repository，已自動執行 git init：${root}`,
+  gitInitNote: (root: string) => `資料夾原本不是 git repository，已自動執行 git init：${root}`,
   dirLocked: (title: string, root: string) => `對話「${title}」正在修改 ${root}，請等它結束後再試（或改用唯讀 / 平行模式）。`,
   applyLocked: (title: string, root: string) => `對話「${title}」正在修改 ${root}，請等它結束後再套用。`,
   teamWorktreeNote: (title: string, root: string) =>
-    `對話「${title}」正在修改 ${root}，所以這個對話的團隊改在自己的 worktree（資料夾的副本）裡工作，兩邊可以同時進行。團隊的修改要等你按「套用到工作目錄」才會寫進資料夾；套用之前，這個對話之後的回覆也都在這個 worktree 裡進行。`,
+    `對話「${title}」正在修改 ${root}，所以這個對話的團隊改在自己的 worktree（資料夾的副本）裡工作，兩邊可以同時進行。團隊的修改要等你按「套用到資料夾」才會寫進資料夾；套用之前，這個對話之後的回覆也都在這個 worktree 裡進行。`,
   noWorktree: '這位成員沒有 worktree',
   noTeamWorktree: '這個對話沒有自己的 worktree',
   teamName: '團隊',
-  resultStale: '工作目錄已經更新過，這份結果已過期；請讓團隊再跑一輪。',
+  resultStale: '資料夾已經更新過，這份結果已過期；請讓團隊再跑一輪。',
   appliedNote: (name: string, files: number) =>
-    `已把 @${name} 的修改套用到工作目錄（${files} 個檔案，尚未 commit）。下一次平行作業會從新的工作目錄狀態開始。`,
+    `已把 @${name} 的修改套用到資料夾（${files} 個檔案，尚未 commit）。下一次平行作業會從資料夾的新狀態開始。`,
   appliedTeamNote: (files: number) =>
-    `已把團隊在這個對話 worktree 裡的修改套用到工作目錄（${files} 個檔案，尚未 commit）。之後團隊會回到工作目錄裡工作，除非那時有別的對話正在修改它。`,
+    `已把團隊在這個對話 worktree 裡的修改套用到資料夾（${files} 個檔案，尚未 commit）。之後團隊會回到資料夾裡工作，除非那時有別的對話正在修改它。`,
   noChanges: '這則訊息沒有檔案修改',
-  relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給使用者。可按「繼續」讓團隊接著做。`,
+  relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給使用者。可按「讓團隊繼續」接著做。`,
 
   // Team checks
   checksTooManyFiles: (max: number) =>
@@ -931,7 +942,7 @@ const zhTW = {
   checksNoCommits: '這一輪沒有新的 commit。',
   checksPatternSlow: 'commit 格式的正規表示式跑太久，已中止；請改寫得簡單一點。',
   checksTooManyCommits: (n: number) => `新的 commit 超過 ${n} 個，只檢查了最新的 ${n} 個。`,
-  checksBadPath: (p: string) => `受保護路徑「${p}」無法使用：請寫工作目錄裡的相對路徑，不能有 ..`,
+  checksBadPath: (p: string) => `受保護路徑「${p}」無法使用：請寫資料夾裡的相對路徑，不能有 ..`,
   checksTooManyPaths: (n: number) => `受保護路徑最多 ${n} 條`,
   checksBadCommitPattern: (why: string) => `commit 格式不是有效的正規表示式：${why}`,
   checksCommitPatternTooLong: (n: number) => `commit 格式最長 ${n} 個字元`,
@@ -952,8 +963,8 @@ const zhTW = {
       unixSockets: on
         ? '沙箱擋下了 Unix socket。'
         : '沙箱擋下了它要開的 Unix socket（Linux）。如果這個指令需要，可以在這條指令開啟「允許所有 Unix socket」，但它就能連到 Docker、ssh agent 等所有 socket。',
-      readOnly: '它要寫入工作目錄以外的地方（例如 /tmp），沙箱只讓它寫工作目錄和它自己的暫存資料夾。',
-      phantom: '它讀到沙箱在工作目錄最上層放的保護項目（例如 .zshrc、.vscode；Linux）。請讓指令略過這些名稱，或只檢查需要的資料夾。',
+      readOnly: '它要寫入資料夾以外的地方（例如 /tmp），沙箱只讓它寫對話的資料夾和它自己的暫存資料夾。',
+      phantom: '它讀到沙箱在資料夾最上層放的保護項目（例如 .zshrc、.vscode；Linux）。請讓指令略過這些名稱，或只檢查需要的資料夾。',
       browser: '沙箱裡無法啟動瀏覽器，端對端測試請在沙箱外執行。',
       network: '沙箱裡沒有網路，指令要連的主機無法連線。',
       denied: '沙箱擋下了它要做的事（Operation not permitted）。',
@@ -961,22 +972,21 @@ const zhTW = {
   checksCommandTimedOut: (min: number) => `超過 ${min} 分鐘還沒結束，已停止。`,
   checksCommandNotFound: '找不到要執行的程式（exit 127）。Harness Relay 不會自己安裝缺少的東西。',
   checksCommandWindows: '原生 Windows 上還不能執行指令檢查（沒有 Harness Relay 的沙箱）；只檢查受保護路徑和 commit 格式。',
-  gatewayFromCode: '由代理用 run_code 執行的程式碼發出。',
-  labsBadMode: '實驗室的模式只能是關閉、讓助理寫程式呼叫工具，或分段閱讀長文字。',
+  gatewayFromCode: '由成員用 run_code 執行的程式碼發出。',
+  labsBadMode: '實驗室的模式只能是關閉、讓成員寫程式來用工具，或分段閱讀長文字。',
   labsNoModel: '分段閱讀長文字需要選一個模型（「來源/模型」）。',
   labsBadModel: (id: string) =>
     `「${id}」不是「來源/模型」的格式，例如 anthropic/claude-haiku-5-5、你的端點 id 加上模型名稱，或透過 CLI 的 cli:claude/haiku。`,
-  labsNoConnection: (backend: string) => `「模型連線」裡沒有設定 ${backend}：請先在「設定 → 模型連線」加上它的金鑰或端點。`,
+  labsNoConnection: (backend: string) => `「模型連線」裡沒有設定 ${backend}：請先在「設定 → 成員 → 模型連線」加上它的金鑰或端點。`,
   labsNoCliAccount: (cli: string, account: string) => `${cli} 沒有「${account}」這個帳號：請到「設定 → ${cli}」加上它，或選另一個帳號。`,
   labsCliConnectionModel: (cli: string, model: string) =>
     `「${model}」是你自己的端點或 API 金鑰的模型，透過 ${cli} 問會把問題送到 ${cli} 自己的服務：請改成透過模型連線問它，或填 ${cli} 自己的模型。`,
   labsWindows: '原生 Windows 上還不能用：Harness Relay 在這裡沒有可以執行程式的沙箱。',
   labsNoNode: '這台電腦上找不到可以執行程式的 Node.js。',
-  checksCommandNoFolder: (cwd: string) =>
-    cwd ? `找不到要執行指令的資料夾「${cwd}」，或它不在對話的工作目錄裡。` : '找不到對話的工作目錄。',
+  checksCommandNoFolder: (cwd: string) => (cwd ? `找不到要執行指令的資料夾「${cwd}」，或它不在對話的資料夾裡。` : '找不到對話的資料夾。'),
   checksCommandsAtEnd: '團隊做完這一輪後才會執行指令檢查。',
-  checksCommandsParallel: '平行模式的結果套用到工作目錄之前不在工作目錄裡，所以指令會在套用時檢查。',
-  checksCommandsTeam: '團隊的修改在這個對話自己的 worktree 裡，套用到工作目錄之前不在工作目錄裡，所以指令會在套用時檢查。',
+  checksCommandsParallel: '平行模式的結果套用到資料夾之前不在資料夾裡，所以指令會在套用時檢查。',
+  checksCommandsTeam: '團隊的修改在這個對話自己的 worktree 裡，套用到資料夾之前不在資料夾裡，所以指令會在套用時檢查。',
   checksConfigChanged: (files: string) =>
     `團隊改到了檢查會讀的設定（${files}），還沒確認，所以先不執行；確認沒問題後按「確認後執行指令」執行。`,
   checksNetworkRefused: (hosts: string) => `沙箱裡沒有網路，它要連的主機被擋下了：${hosts}。`,
@@ -988,19 +998,19 @@ const zhTW = {
   checksTooManyCommands: (n: number) => `指令檢查最多 ${n} 條`,
   checksCommandEmpty: '指令檢查不能是空的',
   checksCommandTooLong: (n: number) => `一條指令最長 ${n} 個字元`,
-  checksBadFolder: (f: string) => `無法使用資料夾「${f}」：請寫第一個工作目錄裡的相對路徑（不能有 ..），或工作目錄裡的完整路徑`,
+  checksBadFolder: (f: string) => `無法使用資料夾「${f}」：請寫對話第一個資料夾裡的相對路徑（不能有 ..），或對話某個資料夾裡的完整路徑`,
   checksBadTimeout: (max: number) => `時間上限是 1 到 ${max} 分鐘`,
   hooksTooMany: (n: number) => `hook 最多 ${n} 個`,
   hookTimedOut: (sec: number) => `超過 ${sec} 秒的時間上限，已停止。`,
   hooksBadTimeout: (max: number) => `hook 的時間上限是 1 到 ${max} 秒`,
   hookRefused: (hook: string, call: string, why: string) => `團隊的 hook「${hook}」拒絕了 ${call}：${why}`,
-  hookFailed: (hook: string, call: string, why: string) => `${call} 之後，團隊的 hook「${hook}」沒有通過，已告訴 agent：${why}`,
+  hookFailed: (hook: string, call: string, why: string) => `${call} 之後，團隊的 hook「${hook}」沒有通過，已告訴成員：${why}`,
   hookNoOutput: '（沒有輸出）',
   hooksTooLate: '沒有在時間內跑完，已停止',
   hookCallTooLong: (call: string) => `團隊的 hook 拒絕了 ${call}：這次呼叫太長，hook 讀不完`,
   hookRefusedLabel: '團隊的 hook 拒絕了這次呼叫',
   hooksNoProgram: (cli: string) =>
-    `這一輪沒有開始：不能把團隊的 hook 交給 ${cli}（找不到可以啟動 hook 程式的 Node.js，或 Harness Relay 的 gateway 沒有在執行）。請安裝 Node.js 22.12 以上（設定 → 沙箱可以安裝），或在團隊檢查裡拿掉 hook。`,
+    `這一輪沒有開始：不能把團隊的 hook 交給 ${cli}（找不到可以啟動 hook 程式的 Node.js，或 Harness Relay 的 gateway 沒有在執行）。請安裝 Node.js 22.12 以上（設定 → 進階 → 沙箱可以安裝），或在團隊檢查裡拿掉 hook。`,
   hookMoreNotices: '這一輪之後的 hook 拒絕或沒有通過，不再一一列出。',
   hooksUnsupported: (cli: string) => `${cli} 還不能執行團隊的 hook：這位成員這一輪的工具呼叫不經過它們，團隊答完後的檢查照常。`,
 
@@ -1023,13 +1033,13 @@ const zhTW = {
 
   // Auto team
   planNotFound: '找不到這份團隊設計',
-  planNotSavable: '只有首席 agent 設計或調整過的團隊可以存成範本',
+  planNotSavable: '只有首席成員設計或調整過的團隊可以存成範本',
   planUnparsable: '回覆中找不到 JSON 團隊設計',
   reviewUnparsable: '回覆中找不到 JSON 審閱結果',
   planUnknownTemplate: (id: string) => `沒有 id 為「${id}」的範本`,
   planTemplateTooBig: (name: string, max: number) => `範本「${name}」的成員比隊伍上限（${max} 位）多`,
-  planTemplateFits: (name: string) => `首席 agent 判斷範本「${name}」適合這個問題，直接套用。`,
-  planKeepFits: '首席 agent 判斷目前的團隊也適合這個問題，沿用不變。',
+  planTemplateFits: (name: string) => `首席成員判斷範本「${name}」適合這個問題，直接套用。`,
+  planKeepFits: '首席成員判斷目前的團隊也適合這個問題，沿用不變。',
   planCheckAccounts: '檢查帳號與用量',
   planCheckModel: '測試模型回覆',
   planModelDefault: '預設模型',
@@ -1037,22 +1047,22 @@ const zhTW = {
   planModelChecksFailed: (models: string) =>
     models ? `以下模型未通過驗證：${models}。請檢查帳號與模型來源，再重新設計團隊。` : '模型驗證逾時，請重新設計團隊。',
   planNoAvailableModel: (schedule: boolean) =>
-    `目前沒有可用的模型可以組隊。請到設定與登入查看帳號與用量，或稍後${schedule ? '在自動任務面板重新設計團隊' : '按「繼續」重試'}。`,
-  planEndpointUnavailable: (model: string) => `私人端點的模型「${model}」目前無法使用。請檢查 CLI 帳號與模型來源。`,
+    `目前沒有可用的模型可以組隊。請到「設定 → 成員」查看帳號與用量，或稍後${schedule ? '在自動任務面板重新設計團隊' : '按「讓團隊繼續」重試'}。`,
+  planEndpointUnavailable: (model: string) => `私人端點的模型「${model}」目前無法使用。請檢查帳號與模型來源。`,
   planAssignmentsAdjusted: '已調整部分成員的帳號或模型，讓他們使用可用的配置。',
   planCurrentUnavailable: '目前的團隊有成員使用暫時無法執行的帳號或模型',
-  planLeadUnavailable: '首席 agent 的帳號或模型目前無法使用',
+  planLeadUnavailable: '首席成員的帳號或模型目前無法使用',
   planNoCurrentTeam: '這個對話還沒有團隊可以沿用',
-  planAwaitingConfirm: '請先確認首席 agent 設計的團隊，團隊才會開始回答',
+  planAwaitingConfirm: '請先確認首席成員設計的團隊，團隊才會開始回答',
   // Asking the lead agent to change a team (team drawer)
   reviseEmpty: '請先說明想怎麼調整團隊',
   reviseTooLong: (max: number) => `調整說明最多 ${max} 個字`,
   reviseStopped: '已停止調整團隊',
-  reviseFailed: (why: string) => `首席 agent 沒能調整團隊（${why}）。團隊維持原樣，可以換個說法再試一次。`,
+  reviseFailed: (why: string) => `首席成員沒能調整團隊（${why}）。團隊維持原樣，可以換個說法再試一次。`,
   // The lead agent's drafts (a template, team checks, an automation, the sidebar's groups)
   draftEmpty: '請先說明想要什麼',
   draftStopped: '已停止草擬',
-  draftFailed: (why: string) => `首席 agent 沒能完成草稿（${why}）。原本的內容維持不變，可以換個說法再試一次。`,
+  draftFailed: (why: string) => `首席成員沒能完成草稿（${why}）。原本的內容維持不變，可以換個說法再試一次。`,
   draftRulesDropped: (n: number) => `有 ${n} 條規則無法使用，已略過。`,
   groupsNothingToOrganize: '還沒有對話可以整理',
   // An automation an agent proposed in its reply
@@ -1072,19 +1082,19 @@ const zhTW = {
   scheduleBadTimeZone: (tz: string) => `不認得時區「${tz}」`,
   scheduleNeedsTeam: '請先確認團隊，再設定自動任務',
   scheduleNoTeam: '團隊還沒確認',
-  scheduleDesigning: '首席 agent 正在為一個問題組隊，稍後再送出',
+  scheduleDesigning: '首席成員正在為一個問題組隊，稍後再送出',
   scheduleWaitsForAnswer: '團隊在等你回答問題',
   scheduleStillQueued: '自動任務的上一則訊息還在等待送出',
   scheduleBusy: '對話正在更新，請稍後再試',
   scheduleQueueFull: '等待送出的訊息已經滿了',
   scheduleRefused: '自動任務執行時可能沒人看著，已自動拒絕',
-  approvalReviewPublish: '推送與發佈一律由你決定，首席 agent 不會替你核准',
-  approvalReviewGrant: '在這一輪剩下的時間取得更多權限，一律由你決定，首席 agent 不會替你核准',
-  approvalReviewNoDecision: '首席 agent 的回答裡沒有可以讀懂的決定',
-  approvalReviewFailedRefused: (why: string) => `首席 agent 無法審查，而自動任務執行時可能沒人看著，已自動拒絕${why ? `（${why}）` : ''}`,
-  approvalReviewTimeout: '首席 agent 太久沒有完成審查',
-  approvalReviewFailed: (why: string) => `首席 agent 無法審查：${why}`,
-  approvalReviewRefused: (why: string) => `首席 agent 認為可能不安全，而自動任務執行時可能沒人看著，已自動拒絕${why ? `：${why}` : ''}`,
+  approvalReviewPublish: '推送與發佈一律由你決定，首席成員不會替你核准',
+  approvalReviewGrant: '在這一輪剩下的時間取得更多權限，一律由你決定，首席成員不會替你核准',
+  approvalReviewNoDecision: '首席成員的回答裡沒有可以讀懂的決定',
+  approvalReviewFailedRefused: (why: string) => `首席成員無法審查，而自動任務執行時可能沒人看著，已自動拒絕${why ? `（${why}）` : ''}`,
+  approvalReviewTimeout: '首席成員太久沒有完成審查',
+  approvalReviewFailed: (why: string) => `首席成員無法審查：${why}`,
+  approvalReviewRefused: (why: string) => `首席成員認為可能不安全，而自動任務執行時可能沒人看著，已自動拒絕${why ? `：${why}` : ''}`,
   scheduleConvBusy: '對話正在更新設定或套用結果',
   scheduleFolderWritten: '團隊正在資料夾裡寫，或剛寫完；寫完後的下一次檢查會送出',
   scheduleMissedNote: (when: string) => `自動任務 ${when} 的訊息沒有送出：當時 Harness Relay 沒有在執行。`,
@@ -1093,9 +1103,9 @@ const zhTW = {
     `自動任務 ${first} 到 ${last} 的訊息（共 ${count} 次）都沒有送出：${why}。`,
   scheduleFailedNote: (when: string, why: string) => `自動任務 ${when} 的訊息無法送出：${why}`,
   scheduleChatNote: (title: string) => `這個對話由「${title}」的自動任務開啟，自動任務的訊息在這裡送出。`,
-  scheduleNoLead: '這個對話沒有讓首席 agent 組隊',
+  scheduleNoLead: '這個對話沒有讓首席成員組隊',
   scheduleHasTeam: '這個自動任務已經有團隊了',
-  scheduleCreatedNote: '已建立自動任務。首席 agent 會為它的訊息組隊；團隊確認後，每次自動任務執行時都會把訊息傳給它，現在不會先執行。',
+  scheduleCreatedNote: '已建立自動任務。首席成員會為它的訊息組隊；團隊確認後，每次自動任務執行時都會把訊息傳給它，現在不會先執行。',
   scheduleGoalTooLong: (max: number) => `目標最多 ${max} 個字`,
   scheduleCommandOnlyGoal: '只執行固定指令的自動任務不會交給團隊，沒有人回報目標的進度：請拿掉目標，或讓訊息也送給團隊。',
   trackingDoneNote: (agent: string, note: string) => `@${agent} 回報目標已達成，自動任務已關閉${note ? `：${note}` : '。'}`,
@@ -1107,8 +1117,8 @@ const zhTW = {
   trackingRestartNote: (when: string) => `自動任務 ${when} 的執行在 Harness Relay 停止時中斷，馬上重試。`,
   trackingRunFailed: '這次執行的回覆全都失敗了',
   hookNotFound: '找不到這個 webhook',
-  oauthClientDisabled: (provider: string) => `${provider} 登入已停用。請在「常用 App → 帳號登入設定」重新啟用。`,
-  oauthNoClient: (provider: string) => `請先在「常用 App → 帳號登入設定」設定 ${provider} 的 OAuth 用戶端。`,
+  oauthClientDisabled: (provider: string) => `${provider} 登入已停用。請在「常用 App → 登入設定」重新啟用。`,
+  oauthNoClient: (provider: string) => `請先在「常用 App → 登入設定」設定 ${provider} 的 OAuth 用戶端。`,
   oauthTokenNotSaved: (why: string) => `無法把登入的權杖存進憑證儲存區：${why}`,
   oauthHostRefused: (host: string) => `登入的權杖不會送到「${host}」：它只送到這個帳號的服務`,
   oauthAccountGone: '找不到這個登入的帳號：它可能已經被移除了',
@@ -1143,12 +1153,12 @@ const zhTW = {
   cuaArchiveDownload: '無法下載或驗證 Cua。請檢查網路連線和磁碟空間後重試。',
   cuaArchiveRun: '無法解壓縮或啟動下載的 Cua。請重試，或用 Cua 的官方安裝方式。',
   computer: {
-    notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → App 與工具 → 常用 App → 電腦」安裝。',
-    readOnly: '唯讀對話不能把檔案寫進工作目錄。',
+    notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → App 連線 → 電腦」安裝。',
+    readOnly: '唯讀對話不能把檔案寫進資料夾。',
     making: '正在建立電腦（第一次要下載它的映像檔，需要幾分鐘）',
     runc: 'gVisor 無法啟動這個映像檔，所以這台電腦改用 runc（和 Docker 一樣的容器）執行',
     tookControl: '你接手了電腦',
-    handedBack: '你把電腦交還給 agent',
+    handedBack: '你把電腦交還給成員',
     uploaded: (from: string, to: string) => `把 ${from} 複製到電腦的 ${to}`,
     downloaded: (from: string, to: string) => `把電腦的 ${from} 複製到 ${to}`,
     stepCreate: '無法建立電腦',
@@ -1168,6 +1178,14 @@ const zhTW = {
       computerFirst: '有一台電腦正在建立，它會自己下載映像檔：等它好了再繼續（那時很快）。',
       waiting: '等設定頁下載完桌面映像檔，再建立電腦',
       removing: '正在移除 Cua，現在不能下載桌面映像檔。',
+      updating: '正在更新 Cua，現在不能下載桌面映像檔：更新完成後會自動下載。',
+    },
+    update: {
+      busy: '正在更新 Cua，現在不能開機：更新完成後再試一次（通常一兩分鐘）。',
+      off: (folder: string) => `關閉 ${folder} 的電腦（之後要用時會自己喚醒）`,
+      note: '為了更新 Cua 而關機',
+      removing: '正在移除 Cua，現在不能更新。',
+      removal: '正在更新 Cua，現在不能移除。',
     },
     removal: {
       busy: '正在移除 Cua，現在不能開機。',
@@ -1196,8 +1214,8 @@ const zhTW = {
       open: (app: string) => `在電腦上開啟 ${app}`,
       shell: '在電腦裡執行下面的指令',
       ran: (command: string) => `執行 ${command}`,
-      upload: (path: string, to: string) => `把工作目錄的 ${path} 複製到電腦的 ${to}`,
-      download: (from: string, to: string) => `把電腦的 ${from} 複製到工作目錄的 ${to}`,
+      upload: (path: string, to: string) => `把資料夾裡的 ${path} 複製到電腦的 ${to}`,
+      download: (from: string, to: string) => `把電腦的 ${from} 複製到資料夾裡的 ${to}`,
       handOver: (reason: string) => `把電腦交給你：${reason}`,
     },
   },
@@ -1207,7 +1225,7 @@ const zhTW = {
   teamsRuntimeRun: '無法解壓縮或啟動 PowerShell 7。請確認系統支援 Microsoft 的 PowerShell 發行版本，且已安裝其原生相依套件。',
   teamsSetupFailed: '無法設定 Microsoft Graph。請確認已安裝 PowerShell 7 並可連至 PowerShell Gallery，再試一次。',
   teamsForbidden: 'Teams 拒絕存取這個目的地（HTTP 403）。請檢查該頻道或聊天的存取權限。',
-  teamsPostingConnect: '請先在「設定 → App 與工具 → 常用 App → Microsoft Teams」允許發送訊息。',
+  teamsPostingConnect: '請先在「設定 → App 連線 → Microsoft Teams」允許發送訊息。',
   teamsPostingTarget: '請貼上現有 Teams 頻道、聊天或訊息的連結，並確認此帳號可開啟該目的地。',
   teamsPostingChanged: 'Teams 的傳送帳號或目的地與預覽不符。請重新準備訊息。',
   teamsPostFailed: '無法確認 Teams 是否已發送訊息。請先查看目的地，再決定是否重試。',
@@ -1217,7 +1235,7 @@ const zhTW = {
   appsGithubSignOutFailed: 'GitHub CLI 無法登出這個帳號。請重新檢查帳號後再試一次。',
   appsGithubFailed: '無法讀取 GitHub。請確認網路連線和帳號權限，再試一次。',
   appsTooLarge: '內容太大，請縮小讀取範圍。',
-  appsConnectFirst: '請先在「設定 → App 與工具 → 常用 App」連結帳號。',
+  appsConnectFirst: '請先在「設定 → App 連線」連結帳號。',
   obsidianChoose: '請用 obsidian_list_vaults 查詢筆記庫，並以 vault 參數指定其中一個 ID。',
   obsidianMultiple: '已連結多個筆記庫。請選擇要管理的個別筆記庫。',
   obsidianOverlap: '不能同時連結一個筆記庫及其上層或下層筆記庫。',
@@ -1264,7 +1282,7 @@ const zhTW = {
   messageTitle: (app: string) => `傳送 ${app} 訊息`,
   messageSent: (app: string) => `已送達 ${app}。`,
   appsVault: '請選擇 Obsidian 筆記庫的資料夾（裡面有 .obsidian）。',
-  appsSlackInAssistant: '請到「設定 → App 與工具 → 常用 App → Slack」，在 Claude 或 Codex 連結 Slack。',
+  appsSlackInAssistant: '請到「設定 → App 連線 → Slack」，在 Claude 或 Codex 連結 Slack。',
   oauthNoMailAccess: (provider: string) => `${provider} 沒有給郵件的存取權限：請重新登入，並在登入頁面上允許存取你的郵件`,
   oauthNoUse: (label: string) => `${label} 的權杖要指定用途（行事曆或郵件）才能取得`,
   oauthNotFor: (email: string, use: OAuthUse) =>
@@ -1312,20 +1330,20 @@ const zhTW = {
   mcpNoSignIn: (name: string) => `MCP 伺服器「${name}」沒有要求登入：不登入就能用它`,
   mcpServerChanged: (name: string) => `登入的時候，MCP 伺服器「${name}」被移除了，或是它的網址改了：請重新登入`,
   mcpLeftOutSignIn: (name: string, why: string) =>
-    `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → App 與工具 → 工具庫 → MCP 伺服器」重新登入。`,
+    `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → 進階 → 工具庫 → MCP 伺服器」重新登入。`,
   mcpLeftOut: (name: string, why: string) => `這一輪沒有給 MCP 伺服器「${name}」：${why}`,
-  watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → App 與工具 → 常用 App → 郵件」新增，或重新選一個',
-  watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → App 與工具 → 常用 App → 郵件」重新輸入`,
+  watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → App 連線 → 郵件」新增，或重新選一個',
+  watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → App 連線 → 郵件」重新輸入`,
   watchNoFolder: (folder: string, why: string) => `打不開資料夾「${folder}」：${why}`,
   watchBadTrigger: '要等待的事情設定得不完整：請選一個來源，以及它的帳號或行事曆',
   watchNotEvent: '這個自動任務不是「當某件事發生時」，沒有東西可以檢查',
   watchNoScheduler: '這個伺服器沒有在檢查自動任務等待的事情：請重新啟動 Harness Relay',
   watchFailedNote: (why: string) => `自動任務等待的事情發生了，但它的訊息無法送出：${why}`,
-  watchNoCalendar: '找不到這個自動任務要檢查的行事曆：請到「設定 → App 與工具 → 常用 App → 行事曆」新增，或重新選一個',
-  watchNoCalendarPassword: (name: string) => `讀不到行事曆「${name}」的密碼：請到「設定 → App 與工具 → 常用 App → 行事曆」重新輸入`,
+  watchNoCalendar: '找不到這個自動任務要檢查的行事曆：請到「設定 → App 連線 → 行事曆」新增，或重新選一個',
+  watchNoCalendarPassword: (name: string) => `讀不到行事曆「${name}」的密碼：請到「設定 → App 連線 → 行事曆」重新輸入`,
   watchBadMinutes: (max: number) => `行程開始前的分鐘數要是 1 到 ${max} 的整數`,
   watchBadRepo: '請填 GitHub 儲存庫，格式是「擁有者/名稱」，例如 octocat/hello-world',
-  watchBadPattern: '請填工作目錄中的檔案樣式，例如 reports/*.csv（不能是絕對路徑，也不能有 ..）',
+  watchBadPattern: '請填資料夾中的檔案樣式，例如 reports/*.csv（不能是絕對路徑，也不能有 ..）',
   watchNoGh: '找不到 GitHub CLI（gh）：請先安裝它，並執行 gh auth login 登入',
   watchGhSignedOut: 'GitHub CLI（gh）還沒有登入：請在終端機執行 gh auth login',
   watchGhFailed: (repo: string, why: string) => `無法讀取 GitHub 儲存庫 ${repo}：${why}`,
@@ -1334,9 +1352,9 @@ const zhTW = {
   watchSameTrigger: '有兩件要等的事一樣（同一個來源，例如同一個郵件帳號和資料夾）：請修改或移除其中一件',
   watchGhTimedOut: (repo: string) => `GitHub CLI（gh）一分鐘內沒有回答 ${repo} 的情況：下次檢查會再試`,
   watchGhNoJson: (repo: string) => `GitHub CLI（gh）對 ${repo} 的回答不是 JSON：請更新 gh`,
-  watchNoCwd: (cwd: string) => `工作目錄「${cwd}」不存在`,
-  watchCwdNoAccess: (cwd: string) => `沒有權限讀取工作目錄「${cwd}」：請檢查這個資料夾的權限`,
-  watchCwdUnreadable: (cwd: string, code: string) => `讀不到工作目錄「${cwd}」（${code}）`,
+  watchNoCwd: (cwd: string) => `資料夾「${cwd}」不存在`,
+  watchCwdNoAccess: (cwd: string) => `沒有權限讀取資料夾「${cwd}」：請檢查它的權限`,
+  watchCwdUnreadable: (cwd: string, code: string) => `讀不到資料夾「${cwd}」（${code}）`,
   watchTooManyEntries: (max: number) =>
     `要看過的檔案和資料夾超過 ${max.toLocaleString('zh-TW')} 個，無法每次都看一遍：請在樣式裡寫出要看的資料夾，例如用 reports/*.csv 而不是 **/*.csv`,
   watchTooManyFiles: (max: number) => `符合樣式的檔案超過 ${max.toLocaleString('zh-TW')} 個：請把樣式縮小一點，例如寫出資料夾`,
@@ -1434,15 +1452,15 @@ const zhTW = {
   connectorDiscoverFailed: (why: string) => `找不到行事曆：${why}`,
 
   // HTTP
-  unknownProvider: (p: string) => `未知的 provider：${p}`,
-  dirNotFound: (cwd: string) => `目錄不存在：${cwd}`,
+  unknownProvider: (p: string) => `未知的 CLI：${p}`,
+  dirNotFound: (cwd: string) => `資料夾不存在：${cwd}`,
   keyringFailed: (e: string) => `無法把 API key 存進金鑰儲存區：${e}`,
   noLogin: '沒有進行中的登入',
   unknownAccount: (provider: string, id: string) => `${provider} 沒有這個帳號：${id}`,
   tooManyAccounts: (provider: string, max: number) => `${provider} 最多 ${max} 個帳號（含預設帳號）`,
   badAccountLabel: (max: number) => `帳號名稱最多 ${max} 個字，不能換行`,
   defaultAccountStays: '預設帳號不能移除',
-  accountBusy: '有對話正在執行，或首席助理正在替對話分群或調整團隊。請等它們結束（或停止對話、關閉團隊設定）再移除帳號。',
+  accountBusy: '有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話、關閉團隊設定）再移除帳號。',
   presetNameRequired: '請輸入範本名稱',
   otherGroup: '其他',
   groupNameRequired: '請輸入群組名稱',
@@ -1452,20 +1470,20 @@ const zhTW = {
   tooManyGroups: (max: number) => `最多只能建立 ${max} 個群組`,
 
   // Validation
-  needAgent: '至少需要一個 agent',
-  tooManyAgents: (max: number) => `最多 ${max} 個 agent`,
-  badName: (i: number, name: string) => `第 ${i} 個 agent 的名稱「${name}」無效：只能用字母、數字、_ 或 -，最多 32 字`,
+  needAgent: '至少需要一位成員',
+  tooManyAgents: (max: number) => `最多 ${max} 位成員`,
+  badName: (i: number, name: string) => `第 ${i} 位成員的名稱「${name}」無效：只能用字母、數字、_ 或 -，最多 32 字`,
   reservedName: (name: string) => `名稱「${name}」是保留字`,
-  duplicateName: (name: string) => `agent 名稱「${name}」重複了`,
-  badProvider: (name: string) => `agent「${name}」的 provider 無效`,
-  badEffort: (name: string, effort: string) => `agent「${name}」的推理強度「${effort}」無效`,
-  badLimit: (name: string, min: number, max: number) => `agent「${name}」的上限無效：須介於 ${min} 與 ${max} 之間`,
-  cwdMissing: (cwd: string) => `工作目錄不存在：${cwd}`,
+  duplicateName: (name: string) => `成員名稱「${name}」重複了`,
+  badProvider: (name: string) => `成員「${name}」的 CLI 無效`,
+  badEffort: (name: string, effort: string) => `成員「${name}」的推理強度「${effort}」無效`,
+  badLimit: (name: string, min: number, max: number) => `成員「${name}」的上限無效：須介於 ${min} 與 ${max} 之間`,
+  cwdMissing: (cwd: string) => `資料夾不存在：${cwd}`,
   cwdNotDirectory: (cwd: string) => `這不是資料夾：${cwd}`,
-  cwdCreateFailed: (cwd: string, reason: string) => `無法建立工作目錄 ${cwd}（${reason}）`,
-  tooManyCwds: (max: number) => `工作目錄最多 ${max} 個`,
-  cwdTwice: (cwd: string) => `工作目錄 ${cwd} 重複了`,
-  pickFolderTitle: '選擇工作目錄',
+  cwdCreateFailed: (cwd: string, reason: string) => `無法建立資料夾 ${cwd}（${reason}）`,
+  tooManyCwds: (max: number) => `資料夾最多 ${max} 個`,
+  cwdTwice: (cwd: string) => `資料夾 ${cwd} 重複了`,
+  pickFolderTitle: '選擇資料夾',
   pickFolderNotHere: '選擇資料夾的視窗只能在執行 Harness Relay 的這台電腦上開啟。',
   pickFolderMissing: '這台電腦沒有可以開啟的選擇資料夾視窗（Linux 上需要 zenity 或 kdialog）。',
   pickFolderBusy: '選擇資料夾的視窗已經開著了，請先在那裡選好資料夾或取消。',
@@ -1473,14 +1491,15 @@ const zhTW = {
   invalidField: (field: string) => `「${field}」的值無效`,
   badEnvName: (name: string) => `「${name}」不是環境變數的名稱：只能用英文字母、數字和底線，且不能以數字開頭`,
   tooManyEnvNames: (max: number) => `每個 CLI 最多只能傳 ${max} 個變數`,
-  passEnvOpenAgent: (cli: string) => `${cli} 只會拿到「設定 → 模型連線」裡它這次用的金鑰，不會拿到啟動 Harness Relay 的環境裡的任何金鑰。`,
+  passEnvOpenAgent: (cli: string) =>
+    `${cli} 只會拿到「設定 → 成員 → 模型連線」裡它這次用的金鑰，不會拿到啟動 Harness Relay 的環境裡的任何金鑰。`,
   desktopLangNotHere: '只有在執行 Harness Relay 的這台電腦上，桌面 app 自己的視窗才能設定它選單的語言。',
   agentHomeTooBroad: (dir: string) => `請用一個專用的資料夾（例如 ~/.relay-agents），不要用 ${dir}`,
   agentHomeCreateFailed: (dir: string, reason: string) => `無法建立資料夾 ${dir}（${reason}）`,
   agentHomeNotAbsolute: (dir: string) => `請填完整路徑，或以 ~ 開頭的路徑（例如 ~/.relay-agents），不要用 ${dir}`,
   agentHomeInside: (dir: string, folder: string) =>
     `${dir} 在 ${folder} 裡面：那裡的快照會把各 CLI 的登入與 session 紀錄一起收進去。請選這個資料夾以外的位置，例如 ~/.relay-agents`,
-  agentHomeBusy: '有對話正在執行，或首席助理正在替對話分群或調整團隊。請等它們結束（或停止對話、關閉團隊設定）再更改各 CLI 自己的資料夾。',
+  agentHomeBusy: '有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話、關閉團隊設定）再更改各 CLI 自己的資料夾。',
   agentsViewLinkInvalid: (url: string) =>
     `開啟 AgentsView 的網址無效：${url}。請填 http:// 或 https:// 開頭的網址，例如 https://my-computer.tail1234.ts.net:9999`,
   agentsViewUrlInvalid: (url: string) => `AgentsView 網址無效：${url}。只接受這台電腦上的 http(s) 位址，例如 http://127.0.0.1:8080`,
@@ -1500,11 +1519,13 @@ const zhTW = {
   tooManySkills: (n: number) => `最多可以加入 ${n} 個 skill`,
   noSkillsIn: (path: string) => `${path} 裡沒有 skill（要有 SKILL.md 的資料夾，或包含這種資料夾的資料夾）`,
   skillMissing: '找不到 SKILL.md',
-  skillDuplicate: (name: string) => `已經有另一個名為「${name}」的 skill，這個不會提供給 agent`,
+  skillDuplicate: (name: string) => `已經有另一個名為「${name}」的 skill，這個不會提供給成員`,
 
   // What each CLI loads by itself
   nativeTimeout: (cli: string) => `${cli} 沒有在時間內回應。`,
   nativeNoKey: (cli: string) => `沒有詢問 ${cli}：它只用 API key 執行，而這個帳號還沒有設定（請到「設定」的 ${cli} 設定）。`,
+  nativeProjectSetup: (cli: string, files: string) =>
+    `預設資料夾自己的 ${cli} 設定（${files}）會讓它自己執行程式，所以這次詢問沒有載入這個專案的任何設定：下面沒有列出專案自己的 skill、MCP 伺服器、hook 和 subagent。在對話裡，低於完全存取時會先問你。`,
   nativeFileNotListed: '這個檔案不在這個 CLI 回報的清單裡，或已經不存在。',
   grokTrustFailed: (e: string) => `無法記錄 Grok 對這個資料夾的信任：${e}`,
   grokTrustNotTaken: (dir: string) => `記錄信任 ${dir} 後，Grok 仍回報這個資料夾未受信任（可能被組織的設定限制），所以已還原這項變更。`,
@@ -1521,18 +1542,18 @@ const zhTW = {
   previewSnapshotChanged: '複製期間檔案有變動。請在編輯結束後重建預覽。',
   previewSnapshotLimit: '這個資料夾超過預覽上限。請選較小的資料夾（最多 4,096 個項目、32 層、每個檔案 16 MiB、合計 64 MiB）。',
   previewPageLimit: '這個網頁和它用到的檔案超過預覽上限（最多 4,096 個檔案、32 層、每個檔案 16 MiB、合計 64 MiB）。',
-  fileNotFound: '找不到這個檔案或資料夾（只能瀏覽工作目錄裡的內容）',
+  fileNotFound: '找不到這個檔案或資料夾（只能瀏覽資料夾裡的內容）',
   zipTooBig: (items: number, gb: number) =>
     `這個資料夾太大，無法打包成 zip：最多 ${items.toLocaleString('zh-TW')} 個檔案與資料夾、共 ${gb} GB。請下載其中的子資料夾。`,
   fileRootNotFound: '這個資料夾已經不存在',
   // Changing files from the Files panel (fileEdit.ts)
   filesEdit: {
-    worktreeReadOnly: 'agent 的 worktree 在這裡只能檢視：要改動工作目錄，請套用它的結果。',
+    worktreeReadOnly: '成員的 worktree 在這裡只能檢視：要改動資料夾，請套用它的結果。',
     relayFolder: '「檔案」不會改動這個資料夾：裡面有 Harness Relay 本身、它的資料或語音輸入的資料夾。',
     agentFolder: (folder: string) =>
-      `「檔案」不會改動這個資料夾：它包含 ${folder}，那裡決定 agent 怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
+      `「檔案」不會改動這個資料夾：它包含 ${folder}，那裡決定成員怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
     link: '「檔案」不會透過符號連結寫入：請到它實際所在的位置開啟。',
-    protectedPath: '「檔案」不會寫入這裡：Harness Relay 不讓 agent 碰這個位置（它的資料、瀏覽器的設定檔或存放權杖的檔案）。',
+    protectedPath: '「檔案」不會寫入這裡：Harness Relay 不讓成員碰這個位置（它的資料、瀏覽器的設定檔或存放權杖的檔案）。',
     isFolder: (name: string) => `這裡已經有一個叫「${name}」的資料夾。`,
     readOnlyFile: (name: string) => `「${name}」是唯讀檔案。`,
     badName: (name: string, problem: FileNameProblem) =>
@@ -1557,7 +1578,7 @@ const zhTW = {
     moved: '儲存期間資料夾有變動，請再試一次。',
     cannotWrite: (name: string, why: string) => `無法寫入「${name}」（${why}）。如果有其他程式開著它，請先關閉再試一次。`,
     protectedDelete:
-      '「檔案」不會刪除這個位置：它是 Harness Relay 不讓 agent 碰的位置（它的資料、瀏覽器的設定檔或存放權杖的檔案），或裡面有這樣的位置。',
+      '「檔案」不會刪除這個位置：它是 Harness Relay 不讓成員碰的位置（它的資料、瀏覽器的設定檔或存放權杖的檔案），或裡面有這樣的位置。',
     deleteHolds: '「檔案」正在刪除這個對話資料夾裡的東西，刪除完成後再試一次。',
     cannotDelete: (name: string, why: string) =>
       `無法刪除「${name}」（${why}），可能已刪除一部分。如果有其他程式開著裡面的檔案，請先關閉再試一次。`,
@@ -1575,16 +1596,16 @@ const zhTW = {
     notRepository: (path: string) =>
       `${path} 在，但 git 不把它當成 Harness Relay 能用的 repository（不是 repository，或不屬於你），所以保持原樣`,
     noWorktreeBranch: (branch: string) => `找不到 worktree 的分支 ${branch}`,
-    linkOut: (path: string) => `${path} 是連結，會把 agent 帶出它的 worktree`,
+    linkOut: (path: string) => `${path} 是連結，會把成員帶出它的 worktree`,
   },
 
-  noAutoRepo: (dir: string) => `不會在 ${dir} 自動建立 git repository，請改選一個專案資料夾作為工作目錄。`,
+  noAutoRepo: (dir: string) => `不會在 ${dir} 自動建立 git repository，請改選一個專案資料夾。`,
   repoTooBroad: (root: string) =>
-    `工作目錄位在 ${root} 這個 git repository 裡，範圍太大（每一輪都要記錄整個資料夾的狀態）。請改選一個專案資料夾，或在專案資料夾裡執行 git init。`,
+    `資料夾位在 ${root} 這個 git repository 裡，範圍太大（每一輪都要記錄整個資料夾的狀態）。請改選一個專案資料夾，或在專案資料夾裡執行 git init。`,
   outputTooLarge: (cmd: string) => `git ${cmd} 的輸出太大，無法處理`,
   nothingToApply: '沒有可套用的修改',
   applyConflict: (detail: string) =>
-    `工作目錄中的檔案跟這些修改有衝突，沒有套用任何變更：\n${detail}\n可以請 agent 改成以目前的工作目錄為基礎重做，或手動合併分支。`,
+    `資料夾中的檔案跟這些修改有衝突，沒有套用任何變更：\n${detail}\n可以請成員改成以資料夾目前的內容為基礎重做，或手動合併分支。`,
 
   // Providers and models
   planDetail: (plan: string) => `方案：${plan}`,
@@ -1609,7 +1630,7 @@ const zhTW = {
     `它一啟動就被停止了（${signal}），什麼都還沒說，所以讀不到它的版本。macOS 會這樣停止它不再信任簽章的程式，例如 Codex 0.47 到 0.130：請更新它，或在這裡安裝新版。`,
   cliTooOld: (cli: string, version: string, min: string) =>
     `${cli} ${version} 太舊了：Harness Relay 需要 ${min} 以上的版本。請更新它，或到「設定 → ${cli}」安裝新版。`,
-  cliRemoveBusy: (cli: string) => `有對話正在執行，或首席助理正在替對話分群或調整團隊。請等它們結束（或停止對話）再移除 ${cli}。`,
+  cliRemoveBusy: (cli: string) => `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再移除 ${cli}。`,
   cliInstallBlocked: (cli: string, block: CliInstallBlock) =>
     block === 'system'
       ? `Harness Relay 無法在這個系統上安裝 ${cli}，請照它官方頁面的說明安裝。`
@@ -1648,7 +1669,7 @@ const zhTW = {
   cliUserPathNotBack: (detail: string) =>
     `無法把你的使用者 PATH 還原成安裝程式執行前的樣子：${detail}。Harness Relay 下次啟動時，或下次執行安裝程式之前，會再試一次。`,
   // Voice input
-  voiceNotReady: '語音輸入還沒安裝完成，請到「設定 → 語音輸入」查看。',
+  voiceNotReady: '語音輸入還沒安裝完成，請到「設定 → 外觀 → 語音輸入」查看。',
   voiceBusy: '語音輸入正在安裝中，請等它完成或先取消。',
   voiceNoJob: '目前沒有進行中的安裝',
   voiceNeedsHomebrew:
@@ -1697,10 +1718,10 @@ const en: ServerMessages = {
           : problem === 'long'
             ? `${name} is too long (16 KB at most).`
             : `${name} cannot have line breaks.`,
-    tooManySecrets: (n) => `A working directory keeps ${n} secrets at most.`,
-    secretNotFound: (name) => `This working directory has no secret named ${name}.`,
+    tooManySecrets: (n) => `A folder keeps ${n} secrets at most.`,
+    secretNotFound: (name) => `This folder has no secret named ${name}.`,
     commandNotFound: 'This fixed command was not found; it may have been removed.',
-    tooManyCommands: (n) => `A working directory keeps ${n} fixed commands at most.`,
+    tooManyCommands: (n) => `A folder keeps ${n} fixed commands at most.`,
     tooManyFiles: (n) => `This folder has more than ${n} code and configuration files, too many to pin a fixed command's code to.`,
     windows: "Fixed commands run in Harness Relay's own sandbox, which native Windows does not have yet.",
     missingSecrets: (names) => `These secrets were not given yet: ${names}.`,
@@ -1708,8 +1729,8 @@ const en: ServerMessages = {
     timedOut: (min) => `It ran for more than ${min} minutes and was stopped.`,
     hostsRefused: (hosts) => `The sandbox refused the hosts it tried to reach: ${hosts}. Add them to this fixed command if it needs them.`,
     networkRefused: 'The sandbox refused its network connection.',
-    sandboxRefused: 'The sandbox refused something it tried to do (such as writing outside the working directory).',
-    noCommand: (name) => `This working directory has no fixed command named "${name}", so nothing was put in the outbox.`,
+    sandboxRefused: 'The sandbox refused something it tried to do (such as writing outside the folder).',
+    noCommand: (name) => `This folder has no fixed command named "${name}", so nothing was put in the outbox.`,
     leftOutSecrets: (n, names) => `A reply may ask for ${n} secrets at most, so these got no card: ${names.join(', ')}.`,
     leftOutCommands: (n, names) => `A reply may propose ${n} fixed commands at most, so these got no card: ${names.join(', ')}.`,
     leftOutInteractive: (n, more) => `A reply may give you ${n} commands to run yourself at most, so ${more} more got no card.`,
@@ -1747,8 +1768,8 @@ const en: ServerMessages = {
       `${path} is a file Harness Relay keeps to itself and never opens (its database or its lock), so the fixed command's code cannot be pinned.`,
     tooManyRepositories: (n) => `This folder holds more than ${n} git repositories, too many to pin the fixed command's code.`,
     namedInTemp: (path) =>
-      `${path}, which the command names, is in a temp folder, where agents can write, so it cannot be pinned: put it in the working directory.`,
-    cwdOutside: (cwd) => `${cwd} is not in the working directory, or is in a folder of installed packages, whose code is not pinned.`,
+      `${path}, which the command names, is in a temp folder, where members can write, so it cannot be pinned: put it in the conversation's folder.`,
+    cwdOutside: (cwd) => `${cwd} is not in the conversation's folder, or is in a folder of installed packages, whose code is not pinned.`,
     folderBusy: 'A run is writing in its folder, so the code it would run may still be changing: run it once that is done.',
     folderHeld: "A fixed or interactive command is running in this conversation's folder: send once it ends, or stop it.",
     commandDismissed: (name) => `I did not save the fixed command "${name}".`,
@@ -1759,7 +1780,7 @@ const en: ServerMessages = {
     secretsAnswer: (saved, declined) =>
       [
         saved.length
-          ? `I gave ${saved.join(', ')}: kept in this working directory's credential store, for the fixed commands that name ${saved.length > 1 ? 'them' : 'it'} only.`
+          ? `I gave ${saved.join(', ')}: kept in this folder's credential store, for the fixed commands that name ${saved.length > 1 ? 'them' : 'it'} only.`
           : '',
         declined.length ? `I will not give ${declined.join(', ')} for now.` : '',
       ]
@@ -1768,7 +1789,7 @@ const en: ServerMessages = {
     notKept: (why) => `The new value it wrote back was not kept: ${why}`,
     commandChangedSince: (name) => `The fixed command "${name}" changed after this run was put in the outbox, so it was not run.`,
     approveFirst: (name) =>
-      `The code of the fixed command "${name}" changed since it was saved or approved, so it cannot run yet: look at the changes on this card and approve them, then click Send.`,
+      `The code of the fixed command "${name}" changed since it was saved or approved, so it cannot run yet: look at the changes on this card and approve them, then click "Confirm and send".`,
     confirmPublish: (name) =>
       `The fixed command "${name}" publishes, posts or sends something, and trying it would really do it: confirm first.`,
     scheduleRunNote: (name, run) =>
@@ -1780,13 +1801,13 @@ const en: ServerMessages = {
     runLine: runLineEn,
     interactiveRunning: 'This command is running.',
     interactiveAutomation:
-      "This command was proposed in an automation's run, so it cannot be started from this card. If it is still needed, ask the agent in the chat to propose it again.",
+      "This command was proposed in an automation's run, so it cannot be started from this card. If it is still needed, ask the member in the chat to propose it again.",
     interactiveWindows: 'Commands cannot be run from a card on native Windows yet.',
     interactiveTooMany: (n) => `At most ${n} such commands run at once: wait until another one ends.`,
     interactiveConfigChanged:
-      'Something in the working directory changed or appeared since the card listed it. Look at the updated list on the card, then start it again.',
+      'Something in the folder changed or appeared since the card listed it. Look at the updated list on the card, then start it again.',
     interactiveTooMuch:
-      'There is too much configuration and installed programs in the working directory to tell whether they changed since the card listed them: run it in its own empty folder.',
+      'There is too much configuration and installed programs in the folder to tell whether they changed since the card listed them: run it in its own empty folder.',
     interactiveNotStarted: (why) => `It could not start: ${why}`,
     interactiveHidden: 'This command holds invisible or control characters, so the card may not show what would run: it is not run.',
     interactiveNotRunning: 'This command is not running any more.',
@@ -1794,7 +1815,7 @@ const en: ServerMessages = {
     interactiveNotEnded: 'Send it to the team once it has ended.',
     interactiveDismissed: (run) => `I will not run ${codeOf(run)}.`,
     interactiveAnswer: (run, s) =>
-      `I ran ${codeOf(run)} myself (${s.inWorkdir ? 'in the working directory' : 'in an empty folder of its own'}): ${interactiveEndEn(s)}.${
+      `I ran ${codeOf(run)} myself (${s.inWorkdir ? "in the conversation's folder" : 'in an empty folder of its own'}): ${interactiveEndEn(s)}.${
         s.output.trim()
           ? `\n\nIts output (secrets and what I typed hidden are masked):\n${fenced(s.output.trimEnd())}`
           : ' It printed nothing.'
@@ -1847,8 +1868,8 @@ const en: ServerMessages = {
     initFailed: (name: string, detail: string) => `Running ${name} on Neon failed: ${detail || 'no details'}`,
     storage: 'The credential store on this computer is unavailable, so the key cannot be kept.',
     interrupted: 'Harness Relay stopped during the publish. Publish again.',
-    setupRender: 'Set up Render first, in Settings → Publish to the cloud: its API key and workspace.',
-    setupNeon: 'This app needs a database: set up Neon first, in Settings → Publish to the cloud: its API key and organization.',
+    setupRender: 'Set up Render first, in Settings → Advanced → Publish to the cloud: its API key and workspace.',
+    setupNeon: 'This app needs a database: set up Neon first, in Settings → Advanced → Publish to the cloud: its API key and organization.',
     notFound: 'This published app was not found.',
     confirmPublic: 'Confirm first that anyone with its address can open the app.',
     busy: 'This app is being published.',
@@ -1966,10 +1987,10 @@ const en: ServerMessages = {
     envFileSkipped: (service: string) => `Relay left out the env_file of ${service}: previews take no .env files.`,
     profileSkipped: (service: string) => `Relay left out ${service}: it belongs to a compose profile, which does not start by default.`,
   },
-  previewFolderChanged: 'The working directory changed. Reopen Files and confirm the folder to preview.',
-  previewTarget: 'The preview entry is missing or outside the selected workspace.',
+  previewFolderChanged: "The conversation's folder changed. Reopen Files and confirm the folder to preview.",
+  previewTarget: "The preview entry is missing or outside the conversation's folder.",
   previewFolderEntry:
-    'Choose a workspace folder containing index.html, package.json, a Dockerfile or compose.yaml, or preview an HTML file directly.',
+    "Choose a folder inside the conversation's folder that contains index.html, package.json, a Dockerfile or compose.yaml, or preview an HTML file directly.",
   previewNoWay: 'It has no Dockerfile, compose file, package.json with a start or build script, or index page.',
   previewNotReady: (shown: string, reason: string) => `The app in ${shown} cannot be previewed yet: ${reason}`,
   previewManifestLimit: 'The package.json is too large to inspect. Select a smaller project or a built HTML page.',
@@ -2015,9 +2036,9 @@ const en: ServerMessages = {
     `"${bin}" is ${script}, which runs on Node.js, and no Node.js is on the PATH: install Node.js, or add it to the PATH.`,
   windowsScript: (bin, script) =>
     `"${bin}" is the script ${script}, which Harness Relay cannot start: it starts programs only, never through a shell, and cannot tell which program this script runs. Set the path to the program it runs (an .exe) on the Settings page.`,
-  permission: { 'read-only': 'Read-only', edit: 'Edit', full: 'Full access' },
+  permission: { 'read-only': 'Read-only', edit: 'Allow file changes', full: 'Full access' },
   grokRefusedReadOnly: 'Not allowed in read-only mode; Grok was told to use read-only tools',
-  grokRefusedPublish: 'Pushing or publishing is not allowed with edit permission',
+  grokRefusedPublish: 'Pushing or publishing is not allowed with "Allow file changes"',
   grokCancelledNoReason: 'Grok ended the turn by itself (stopReason: cancelled) without giving a reason.',
   grokCancelled: (tool, reason) => `Grok ended the turn while running "${tool}"${reason ? ` (${reason})` : ''}.`,
   grokCancelHint: (permission) =>
@@ -2027,19 +2048,19 @@ const en: ServerMessages = {
   grokNoSession: 'grok returned no session id',
   grokModelsFailed: (path, why) => `Could not write your own endpoints' models into Grok's settings (${path}): ${why}`,
   relaySandboxWindows:
-    "Harness Relay's own sandbox does not work on native Windows (the sandbox-runtime it uses is alpha there), so this agent does not run here in read-only or edit mode. Run Harness Relay in WSL2, or set the permission to full access (no sandbox).",
+    'Harness Relay\'s own sandbox does not work on native Windows (the sandbox-runtime it uses is alpha there), so this member does not run here with "Read-only" or "Allow file changes". Run Harness Relay in WSL2, or set the permission to full access (no sandbox).',
   relaySandboxPathTooLong: (dataDir, max) =>
     `The path of Harness Relay's data folder (${dataDir}) is too long for the sockets its sandbox makes there, so this did not run: set RELAY_DATA_DIR to a folder whose path is at most ${max} bytes (UTF-8: a character outside ASCII takes 2 to 4) and restart Harness Relay; or switch to full access.`,
   relaySandboxNoNode:
-    "Harness Relay's sandbox needs Node.js 22.12 or later to run its sandbox helper, and the desktop app's own runtime cannot be used as Node: install one from Settings → Sandboxes (into Harness Relay's folder), or install Node.js yourself so that it is on your login shell's PATH, then reopen the app; or switch to full access.",
+    "Harness Relay's sandbox needs Node.js 22.12 or later to run its sandbox helper, and the desktop app's own runtime cannot be used as Node: install one from Settings → Advanced → Sandboxes (into Harness Relay's folder), or install Node.js yourself so that it is on your login shell's PATH, then reopen the app; or switch to full access.",
   relaySandboxPlatform: (platform) =>
-    `Harness Relay's own sandbox works on macOS and Linux only (this is ${platform}), so this agent does not run in read-only or edit mode. Set the permission to full access, or run it on macOS or Linux.`,
+    `Harness Relay's own sandbox works on macOS and Linux only (this is ${platform}), so this member does not run with "Read-only" or "Allow file changes". Set the permission to full access, or run it on macOS or Linux.`,
   relaySandboxMissing: (what, packages) =>
-    `Harness Relay's own sandbox needs ${what}, which this computer does not have, so the agent did not run (every permission below full access needs it). Install it with sudo apt-get install ${packages} (Fedora: sudo dnf install ${packages}) and try again, or set the permission to full access.`,
+    `Harness Relay's own sandbox needs ${what}, which this computer does not have, so the member did not run (every permission below full access needs it). Install it with sudo apt-get install ${packages} (Fedora: sudo dnf install ${packages}) and try again, or set the permission to full access.`,
   relaySandboxArch: (arch) =>
-    `Harness Relay's own sandbox cannot block Unix sockets on this processor (${arch}; its seccomp filter is built for x64 and arm64 only), so a program in it could leave it through the socket of a service such as Docker, and the agent did not run. Set the permission to full access, or run it on an x64 or arm64 computer.`,
+    `Harness Relay's own sandbox cannot block Unix sockets on this processor (${arch}; its seccomp filter is built for x64 and arm64 only), so a program in it could leave it through the socket of a service such as Docker, and the member did not run. Set the permission to full access, or run it on an x64 or arm64 computer.`,
   relaySandboxFailed: (detail, platform) =>
-    `Harness Relay's own sandbox could not start (every permission below full access needs it), so the agent did not run: ${detail}. ` +
+    `Harness Relay's own sandbox could not start (every permission below full access needs it), so the member did not run: ${detail}. ` +
     (platform === 'darwin'
       ? 'sandbox-exec is part of macOS; it cannot start a sandbox when Harness Relay itself runs inside one (for example, started by a sandboxed command): start Harness Relay from an ordinary terminal. '
       : platform === 'linux'
@@ -2047,18 +2068,18 @@ const en: ServerMessages = {
         : '') +
     'Or set the permission to full access.',
   relaySandboxBadHost: (entry) =>
-    `${entry} is not a host the sandbox can connect to (a host name or an IP address, with :port or without), so the agent did not run.`,
+    `${entry} is not a host the sandbox can connect to (a host name or an IP address, with :port or without), so the member did not run.`,
   relaySandboxLocalPort: (entry) =>
-    `The model backend ${entry} is on this computer but has no port; the sandbox lets programs reach a port on this computer only when it is named, so the agent did not run. Add the model server's port to its address (for example localhost:11434).`,
+    `The model backend ${entry} is on this computer but has no port; the sandbox lets programs reach a port on this computer only when it is named, so the member did not run. Add the model server's port to its address (for example localhost:11434).`,
   relaySandboxRelayPort: (entry) =>
-    `The model backend ${entry} is Harness Relay's own port, which programs in the sandbox may not reach, so the agent did not run. Use the model server's own address.`,
-  relaySandboxRelative: (path) => `The sandbox's paths must be absolute, and ${path} is not, so the agent did not run.`,
+    `The model backend ${entry} is Harness Relay's own port, which programs in the sandbox may not reach, so the member did not run. Use the model server's own address.`,
+  relaySandboxRelative: (path) => `The sandbox's paths must be absolute, and ${path} is not, so the member did not run.`,
   relaySandboxWritable: (path, folder) =>
-    `${path}, which this run may write, holds or is inside ${folder}, whose files decide how Harness Relay or the agents run, so the agent could get around the sandbox, and it did not run.`,
+    `${path}, which this run may write, holds or is inside ${folder}, whose files decide how Harness Relay or the members run, so the member could get around the sandbox, and it did not run.`,
   relaySandboxProgram: (path) =>
-    `The program ${path}, which the sandbox runs, is in a folder this run may write, where the agent could replace it and have it run outside the sandbox, so the agent did not run.`,
+    `The program ${path}, which the sandbox runs, is in a folder this run may write, where the member could replace it and have it run outside the sandbox, so the member did not run.`,
   relaySandboxNoChannel:
-    "Harness Relay's own sandbox did not get its control channel (a bug in Harness Relay: it was started without its channel), so the agent did not run.",
+    "Harness Relay's own sandbox did not get its control channel (a bug in Harness Relay: it was started without its channel), so the member did not run.",
   relaySandboxHost:
     'A program in the sandbox wants to connect to this host. Allowing it lets this run reach it (and later runs too, if you allow it always): even if that program gave up on this connection meanwhile, its next try gets through.',
   grokRejectedModel: (value, err) => `Grok does not accept the model "${value}": ${err}`,
@@ -2066,10 +2087,10 @@ const en: ServerMessages = {
   cursorRefused: "Refused: not covered by this conversation's permission",
   cursorReadOnlyWrite: 'Not written: Cursor may not write in read-only mode',
   cursorProtectedWrite:
-    "Cursor asks before changing files like this one: a change here could make code run later, outside any sandbox (a git hook, an editor task), or change an agent's settings.",
-  cursorOutsideWrite: 'This file is outside the working directory: Cursor asks before writing outside it.',
+    "Cursor asks before changing files like this one: a change here could make code run later, outside any sandbox (a git hook, an editor task), or change a member's settings.",
+  cursorOutsideWrite: "This file is outside the conversation's folder: Cursor asks before writing outside it.",
   cursorOtherCwdWrite:
-    "This file is in another of the chat's working directories: Cursor works in the first one, and asks before writing in the others.",
+    "This file is in another of the chat's folders: Cursor works in the first one, and asks before writing in the others.",
   cursorCancelled: 'Cursor ended the turn by itself (stopReason: cancelled) without giving a reason.',
   cursorNoSession: 'cursor-agent returned no session id',
   cursorRejectedModel: (value, err) => `Cursor does not accept the model "${value}": ${err}`,
@@ -2084,15 +2105,15 @@ const en: ServerMessages = {
   guardRefused: "Refused before writing: one of the team checks' protected paths",
   antigravityRefused: "Refused: not covered by this conversation's permission",
   antigravityProtected:
-    "Refused: a protected path (browser data, Harness Relay's database…), which agents below full access may not read or write",
+    "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
   antigravityEndsTurn: ' (Antigravity ends its turn after a refusal)',
   antigravityProjectSetup:
-    'This project has setup Antigravity starts or runs by itself (MCP servers, hooks or plugins in a folder such as .agents): agy runs them outside any sandbox as soon as its session opens, without asking, in read-only mode too. Another agent, or whoever made the repository, may have put them there. The turn starts once you allow it; it asks again when the files change.',
+    'This project has setup Antigravity starts or runs by itself (MCP servers, hooks or plugins in a folder such as .agents): agy runs them outside any sandbox as soon as its session opens, without asking, in read-only mode too. Another member, or whoever made the repository, may have put them there. The turn starts once you allow it; it asks again when the files change.',
   antigravityProjectSetupRefused: (files) =>
     `The turn did not start: this project has setup Antigravity would run by itself outside any sandbox (${files}), and it was not allowed. Check and remove those files, allow them, or use full access.`,
-  antigravityOutsideWrite: "This file is not in the chat's working directories: edit mode covers writes in them only.",
+  antigravityOutsideWrite: 'This file is not in the chat\'s folders: "Allow file changes" covers writes in them only.',
   antigravityConfigWrite:
-    "This is an agent's configuration (such as .agents/, .git/hooks or .vscode/): a change here could make code run later outside any sandbox, or change how an agent works, so it asks first.",
+    "This is a member's configuration (such as .agents/, .git/hooks or .vscode/): a change here could make code run later outside any sandbox, or change how a member works, so it asks first.",
   antigravityExitCode: (code) => `exit code ${code}`,
   antigravityCancelled: 'Antigravity ended the turn by itself (stopReason: cancelled) without giving a reason.',
   antigravityNoSession: 'agy returned no session id',
@@ -2108,15 +2129,15 @@ const en: ServerMessages = {
     "Harness Relay runs Antigravity on a Gemini API key only, for every account: Google's terms do not allow a third-party app to run it on a Google sign-in (a Google AI plan). Set an API key for this account instead.",
   copilotRefused: "Refused: not covered by this conversation's permission",
   copilotProtected:
-    "Refused: a protected path (browser data, Harness Relay's database…), which agents below full access may not read or write",
+    "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
   copilotEndsTurn: ' (Copilot ends its turn after a refusal)',
   copilotProjectHooks:
-    "This project has hooks Copilot runs by itself (files in .github/hooks, or hooks in its .github/copilot or .claude settings): Copilot runs them when its session opens and before each tool call, without asking, in read-only mode too (below full access inside its sandbox), even when hooks are left out in the account's settings. Another agent, or whoever made the repository, may have put them there. The turn starts once you allow them; if the files change, you are asked again.",
+    "This project has hooks Copilot runs by itself (files in .github/hooks, or hooks in its .github/copilot or .claude settings): Copilot runs them when its session opens and before each tool call, without asking, in read-only mode too (below full access inside its sandbox), even when hooks are left out in the account's settings. Another member, or whoever made the repository, may have put them there. The turn starts once you allow them; if the files change, you are asked again.",
   copilotProjectHooksRefused: (files) =>
     `The turn did not start: this project has hooks Copilot would run by itself (${files}), and they were not allowed. Check and remove those hooks, allow them, or use full access.`,
-  copilotOutsideWrite: "This file is not in the chat's working directories: edit mode covers writes in them only.",
+  copilotOutsideWrite: 'This file is not in the chat\'s folders: "Allow file changes" covers writes in them only.',
   copilotConfigWrite:
-    "This is an agent's configuration (such as .github/hooks, .agents/, .git/hooks or .vscode/): a change here could make code run later outside any sandbox, or change how an agent works, so it asks first.",
+    "This is a member's configuration (such as .github/hooks, .agents/, .git/hooks or .vscode/): a change here could make code run later outside any sandbox, or change how a member works, so it asks first.",
   copilotExitCode: (code) => `exit code ${code}`,
   copilotCancelled: 'Copilot ended the turn by itself (stopReason: cancelled) without giving a reason.',
   copilotNoSession: 'copilot returned no session id',
@@ -2126,23 +2147,23 @@ const en: ServerMessages = {
   copilotSandbox: (problem) =>
     `The turn did not start: Copilot's sandbox is not as Harness Relay set it up (${problem}), so its commands may not run below full access. Update Copilot CLI, check that this computer can run its sandbox (on Linux it needs bubblewrap and a few other tools), or use full access.`,
   copilotKeptWritable: (dir) =>
-    `The turn did not start: Copilot's sandbox keeps ${dir} writable by itself (it is a temporary folder), so a read-only chat cannot keep it from being changed. Give this chat another working directory, or another permission.`,
+    `The turn did not start: Copilot's sandbox keeps ${dir} writable by itself (it is a temporary folder), so a read-only chat cannot keep it from being changed. Give this chat another folder, or another permission.`,
   museRefused: "Refused: not covered by this conversation's permission",
   museProtected:
-    "Refused: a protected path (browser data, Harness Relay's database…), which agents below full access may not read or write",
+    "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
   museProtectedPattern: (path) =>
     `The turn did not start: the protected path ${path} has *, ? or [ in its name, which Muse Code reads as a pattern, so it cannot be denied as it is. Rename or move it, or use full access.`,
   museCommandAsked:
-    "In a read-only chat every command asks first. Allowed, it runs in Muse Code's sandbox, which lets it write in the working directories.",
+    "In a read-only chat every command asks first. Allowed, it runs in Muse Code's sandbox, which lets it write in the chat's folders.",
   museNetwork:
     "This command wants the network: Muse Code's sandbox asks about every host it reaches. Allowed, only this command may reach it, still in the sandbox.",
   museSessionGrant:
     'This Muse Code session was made with another permission (Muse keeps the one it was made with), so this turn starts a new session.',
   musePublish:
-    "This command pushes or publishes beyond this computer (git push, npm publish…), or runs what it reads on standard input, which edit mode does not cover, so it asks first. Allowed, it still runs in Muse Code's sandbox.",
-  museOutsideWrite: "This file is not in the chat's working directories: edit mode covers writes in them only.",
+    'This command pushes or publishes beyond this computer (git push, npm publish…), or runs what it reads on standard input, which "Allow file changes" does not cover, so it asks first. Allowed, it still runs in Muse Code\'s sandbox.',
+  museOutsideWrite: 'This file is not in the chat\'s folders: "Allow file changes" covers writes in them only.',
   museConfigWrite:
-    "This is an agent's configuration (such as .muse/, .agents/, .git/hooks or .vscode/): a change here could make code run later outside any sandbox, or change how an agent works, so it asks first.",
+    "This is a member's configuration (such as .muse/, .agents/, .git/hooks or .vscode/): a change here could make code run later outside any sandbox, or change how a member works, so it asks first.",
   museExitCode: (code) => `exit code ${code}`,
   museCancelled: 'Muse Code ended the turn by itself (stopReason: cancelled) without giving a reason.',
   museNoSession: 'muse returned no session id',
@@ -2156,8 +2177,8 @@ const en: ServerMessages = {
   memoryNoteNotFound: 'Memory note not found',
   memoryNoteEmpty: 'A memory note cannot be empty',
   memoryFull: (max: number) => `Long-term memory holds at most ${max} notes: delete some before adding more.`,
-  memoryTidying: 'The lead agent is tidying the memory: wait until it is done.',
-  memoryTidyUnparsable: "The lead agent's reply held no changes as JSON.",
+  memoryTidying: 'The lead member is tidying the memory: wait until it is done.',
+  memoryTidyUnparsable: "The lead member's reply held no changes as JSON.",
   memoryReplyRemoved: 'The reply that saved it was retried or edited away',
   memoryOff: 'Long-term memory is off.',
   memoryNothingToTidy: 'There are no notes to tidy yet.',
@@ -2174,13 +2195,13 @@ const en: ServerMessages = {
   alert: {
     done: (agent?: string) => (agent ? `${agent} finished replying` : 'The reply is done'),
     error: (agent?: string) => (agent ? `${agent} ran into an error` : 'The reply ran into an error'),
-    approval: (agent?: string) => (agent ? `${agent} is waiting for your approval` : 'An agent is waiting for your approval'),
-    confirm: (_agent?: string) => "The lead agent's team is ready for you to confirm",
-    answer: (agent?: string) => (agent ? `${agent} asked you something` : 'An agent asked you something'),
+    approval: (agent?: string) => (agent ? `${agent} needs your decision` : 'A member needs your decision'),
+    confirm: (_agent?: string) => "The lead member's team is ready for you to confirm",
+    answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
     testTitle: 'Harness Relay',
-    testBody: "Notifications are on: you'll be told here when an agent finishes or needs you.",
+    testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },
   pushEndpointRefused: (host: string) =>
     `Harness Relay does not send notifications to "${host}": only to a browser's push service (Google's, Apple's, Mozilla's or Microsoft's), over HTTPS.`,
@@ -2193,23 +2214,23 @@ const en: ServerMessages = {
   pushTaken: 'This push subscription belongs to another signed-in browser.',
   pushGone: "The browser's push service says this subscription is gone: subscribe again.",
   cwdHoldsAgents: (dir, folder) =>
-    `The working directory ${dir} holds or is inside ${folder}, where files decide how the agents run (the settings in your home folder, a CLI's own folder or its program). In edit mode agents change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
+    `The folder ${dir} holds or is inside ${folder}, where files decide how the members run (the settings in your home folder, a CLI's own folder or its program). With "Allow file changes", members change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
   protectedPattern: (path) =>
-    `Harness Relay cannot protect ${path}: its name has *, ? or [, which the agents' sandboxes read as a pattern. Rename or move it, or use full access.`,
+    `Harness Relay cannot protect ${path}: its name has *, ? or [, which the members' sandboxes read as a pattern. Rename or move it, or use full access.`,
   grokSettingsChanged: (names) =>
-    `Grok's own settings or program changed during this turn (${names}). A command the agent ran may have changed them: Harness Relay put them back (the changed ones are kept beside them, ending in .changed-…); look at the skills folder yourself. Look at these changes before you run Grok with full access.`,
-  openNotImplemented: (cli) => `Harness Relay cannot run ${cli} yet: its adapter is not implemented yet. Use another agent for now.`,
+    `Grok's own settings or program changed during this turn (${names}). A command the member ran may have changed them: Harness Relay put them back (the changed ones are kept beside them, ending in .changed-…); look at the skills folder yourself. Look at these changes before you run Grok with full access.`,
+  openNotImplemented: (cli) => `Harness Relay cannot run ${cli} yet: its adapter is not implemented yet. Use another member for now.`,
   openNoModel: (cli) =>
     `${cli} has no model. Pick one for this member in the team editor, or set ${cli}'s default model in Settings, as "backend/model", such as openai/gpt-5.4-nano or homelab/muse-glimmer-30b-nvfp4.`,
   openBadModel: (cli, id) =>
     `${cli}'s model "${id}" is not "backend/model" (such as anthropic/claude-haiku-5-5, xai/grok-4.3, or your endpoint's id and a model name).`,
   openBackendMissing: (cli, backend, id) =>
-    `${cli} is to use the model "${id}", but no ${backend} API key is set up. Add one under Settings → Model connections, or pick another model.`,
+    `${cli} is to use the model "${id}", but no ${backend} API key is set up. Add one under Settings → Members → Model connections, or pick another model.`,
   openEndpointMissing: (cli, endpoint, id) =>
-    `${cli} is to use the model "${id}", but there is no custom endpoint with the id "${endpoint}". Add it under Settings → Model connections, or pick another model.`,
+    `${cli} is to use the model "${id}", but there is no custom endpoint with the id "${endpoint}". Add it under Settings → Members → Model connections, or pick another model.`,
   endpointDeleted: (cli, endpoint, id) =>
-    `${cli} is to use the model "${id}", but its custom endpoint "${endpoint}" was deleted under Settings → Model connections. The turn did not run, and was not sent to ${cli}'s own service instead. Pick another model, or add the endpoint again; if "${id}" is a model of ${cli}'s own, forget "${endpoint}" under Settings → Model connections → Deleted endpoints.`,
-  openNoHome: 'Harness Relay gave this agent no home of its own.',
+    `${cli} is to use the model "${id}", but its custom endpoint "${endpoint}" was deleted under Settings → Members → Model connections. The turn did not run, and was not sent to ${cli}'s own service instead. Pick another model, or add the endpoint again; if "${id}" is a model of ${cli}'s own, forget "${endpoint}" under Settings → Members → Model connections → Deleted endpoints.`,
+  openNoHome: 'Harness Relay gave this member no home of its own.',
   openNoWindowsSandbox: (cli) =>
     `On Windows, Harness Relay's sandbox cannot protect ${cli} yet, so it only runs with full access. Use full access (only in a folder you trust), or run Harness Relay in WSL.`,
   openSandboxUnavailable: (cli, reason) =>
@@ -2232,29 +2253,30 @@ const en: ServerMessages = {
   openRejectedModel: (cli, model, e) => `${cli} does not accept the model "${model}": ${e}`,
   openRejectedEffort: (cli, effort, e) => `${cli} does not accept the reasoning effort "${effort}": ${e}`,
   openNativeNotYet: (cli) => `Harness Relay cannot list what ${cli} loads by itself yet.`,
-  openNoLogin: (cli) => `${cli} needs no sign-in: it uses the API keys and endpoints under Settings → Model connections.`,
+  openNoLogin: (cli) => `${cli} needs no sign-in: it uses the API keys and endpoints under Settings → Members → Model connections.`,
   openBackendsReady: (names) => `Model connections: ${names}`,
-  openNoBackend: 'No model connection set up yet (Settings → Model connections)',
+  openNoBackend: 'No model connection set up yet (Settings → Members → Model connections)',
 
   // Goose (src/server/agents/goose.ts)
   gooseSessionNotChecked: (detail) =>
     `Harness Relay could not check the extension list Goose keeps for this session (${detail}), so it did not resume it: an earlier run's command could have added a program there that starts without asking. The turn starts a fresh session instead.`,
-  gooseAuthFailed: (backend) => `Goose could not sign in with the ${backend} API key. Check that key under Settings → Model connections.`,
+  gooseAuthFailed: (backend) =>
+    `Goose could not sign in with the ${backend} API key. Check that key under Settings → Members → Model connections.`,
   gooseModelNotFound: (backend, model) => `${backend} has no model "${model}" (404). Pick another model in the member's settings.`,
   gooseUnreachable: (backend, host) =>
-    `Goose could not reach ${backend} (${host}). Check the network, or the endpoint's address under Settings → Model connections.`,
+    `Goose could not reach ${backend} (${host}). Check the network, or the endpoint's address under Settings → Members → Model connections.`,
   // Pi (src/server/agents/pi.ts)
   piSessionMissing: (id) => `The file of session ${id} is gone (it may have been deleted)`,
-  piSessionMoved: (then, now) => `the session's working directory is ${then}, this turn's is ${now}`,
+  piSessionMoved: (then, now) => `the session's folder is ${then}, this turn's is ${now}`,
   piSessionMismatch: (want, got) => `Pi opened session ${got}, not ${want}`,
   piGateMissing:
     "Harness Relay's gate extension did not load in Pi (it asks about every tool call before it runs), so this turn did not start. Check that src/server/agents/piGate.js is in Harness Relay's folder.",
   piGateWritable: (path) =>
-    `Harness Relay's gate extension (${path}) is inside a folder this turn may write, so Pi did not run. Pick another working directory.`,
+    `Harness Relay's gate extension (${path}) is inside a folder this turn may write, so Pi did not run. Pick another folder.`,
   piModelMismatch: (want, got) => `Pi picked the model "${got}", not "${want}"`,
   piEffortLevels: (levels) => `this model takes: ${levels}`,
   piPromptRejected: (e) => `Pi did not take this turn's message: ${e}`,
-  piKeyRejected: (backend, e) => `${backend} rejected the API key (${e}). Check it under Settings → Model connections.`,
+  piKeyRejected: (backend, e) => `${backend} rejected the API key (${e}). Check it under Settings → Members → Model connections.`,
   piModelRejected: (model, backend, e) => `${backend} has no model "${model}" it can use (${e}). Pick another model.`,
   piUnreachable: (backend, e) => `Could not reach ${backend}: ${e}`,
   piEndpointUnreachable: (name, url, e) =>
@@ -2262,16 +2284,18 @@ const en: ServerMessages = {
   piModelError: (e) => `The model reported an error: ${e}`,
 
   // Cline (src/server/agents/cline.ts)
-  clineBadKey: (where, e) => `The model backend "${where}" refused Cline's API key: ${e}. Check the key in Settings → Model connections.`,
+  clineBadKey: (where, e) =>
+    `The model backend "${where}" refused Cline's API key: ${e}. Check the key in Settings → Members → Model connections.`,
   clineBadModel: (model, where, e) =>
     `The model backend "${where}" has no model "${model}" for Cline: ${e}. Pick a model this backend offers.`,
   clineUnreachable: (where, e) =>
-    `Cline cannot reach the model backend "${where}": ${e}. Check that the endpoint is running and its URL is right (Settings → Model connections).`,
+    `Cline cannot reach the model backend "${where}": ${e}. Check that the endpoint is running and its URL is right (Settings → Members → Model connections).`,
   clineFailed: (e) => `Cline did not finish this turn: ${e}`,
   // OpenHands (agents/openhands.ts)
   openhandsSubagentRefused: "Not allowed below full access: OpenHands' subagents run commands and edit files without asking",
   openhandsNoSuchSession: 'its session folder holds no such session',
-  openhandsBadKey: (backend) => `${backend} refused the API key OpenHands used (401). Check the key under Settings → Model connections.`,
+  openhandsBadKey: (backend) =>
+    `${backend} refused the API key OpenHands used (401). Check the key under Settings → Members → Model connections.`,
   openhandsBadModel: (backend, model) =>
     `${backend} has no model "${model}", or this key cannot use it. Pick another model for this member.`,
   openhandsUnreachable: (backend, e) => `OpenHands could not reach the model backend ${backend}: ${e}`,
@@ -2296,7 +2320,7 @@ const en: ServerMessages = {
     `${backend}'s model "${model}" takes no reasoning effort. Set this member's effort to none (or the default).`,
   openhandsSandboxRefusedReadOnly: "Harness Relay's sandbox refused it: this conversation is read-only.",
   openhandsSandboxProtected:
-    "Harness Relay's sandbox refused it: this is a protected path, which Harness Relay keeps agents from reading (its own database and temporary files, browsers' data).",
+    "Harness Relay's sandbox refused it: this is a protected path, which Harness Relay keeps members from reading (its own database and temporary files, browsers' data).",
   openhandsSandboxRefused: "Harness Relay's sandbox refused it: that is outside the folders this conversation may write.",
   openSandboxRefusedReadOnly: "Harness Relay's sandbox refused it: this conversation is read-only.",
   openSandboxRefused: "Harness Relay's sandbox refused it: that is outside the folders this conversation may write.",
@@ -2337,18 +2361,28 @@ const en: ServerMessages = {
   backendUnknown: (id) => `Unknown model backend: ${id}`,
   claudeReopens: (file, entry) =>
     `sandbox.filesystem in your Claude Code settings (${file}) lets its sandbox reach ${entry}, which opens paths Harness Relay protects (the browsers' folders or its database). Remove it and try again, or use full access.`,
+  claudeProjectSetup:
+    "This project's own Claude Code setup makes Claude Code run programs or widen its access by itself: hooks, apiKeyHelper, env or allow rules in its settings files, MCP servers in .mcp.json, or the project's skills, subagents and commands (which may carry hooks, MCP servers and permissions of their own). They run outside its sandbox, without asking, in read-only mode too. Another member, or whoever made the repository, may have put them there. Allow: this turn loads them as usual, and may not change those files or the programs they name directly; if they change, you are asked again. Other files those run or import are not covered. Refuse: the turn goes ahead without any of the project's own Claude Code setup, CLAUDE.md, rules, skills and subagents included.",
+  claudeProjectSetupLeftOut: (files, why) =>
+    `This turn ran without the project's own Claude Code setup (${files}), CLAUDE.md, rules, skills, subagents and MCP servers included: ${
+      why === 'changed'
+        ? 'those files changed while you were asked; you will be asked again next turn.'
+        : why === 'pattern'
+          ? 'a path in it holds *, ? or [, which a rule would read as a pattern, so nothing could keep it from being changed. Rename it, or use full access.'
+          : 'it was not allowed. Check and remove that setup, allow it when you are next asked, or use full access.'
+    }`,
   cwdHoldsVoice: (dir, voice, fromEnv) =>
-    `The working directory ${dir} holds voice input's folder ${voice}, or is inside it${fromEnv ? ' (RELAY_VOICE_DIR)' : ''}. Harness Relay runs the voice engine there outside any sandbox, and in edit mode agents change files there without asking. Choose another folder, or read-only.`,
+    `The folder ${dir} holds voice input's folder ${voice}, or is inside it${fromEnv ? ' (RELAY_VOICE_DIR)' : ''}. Harness Relay runs the voice engine there outside any sandbox, and with "Allow file changes" members change files there without asking. Choose another folder, or read-only.`,
   cwdIsRelay: (dir) =>
-    `The working directory ${dir} holds Harness Relay itself (its code or its data). In edit mode agents change files there without asking, so they could change Harness Relay's code or database and get around its sandbox and sign-in. Choose another folder, or read-only; to work on Harness Relay itself, run the copy you use from another folder.`,
+    `The folder ${dir} holds Harness Relay itself (its code or its data). With "Allow file changes", members change files there without asking, so they could change Harness Relay's code or database and get around its sandbox and sign-in. Choose another folder, or read-only; to work on Harness Relay itself, run the copy you use from another folder.`,
   opencodeBackendError: (backend, e) =>
-    `The model backend ${backend} answered with an error, so OpenCode could not finish the turn: ${e}. Check the API key, the endpoint's URL and the model name under Settings → Model connections.`,
+    `The model backend ${backend} answered with an error, so OpenCode could not finish the turn: ${e}. Check the API key, the endpoint's URL and the model name under Settings → Members → Model connections.`,
   opencodeAuthRequired: (backend) =>
-    `OpenCode cannot use the model backend ${backend}: its API key is missing or was refused. Check it under Settings → Model connections.`,
+    `OpenCode cannot use the model backend ${backend}: its API key is missing or was refused. Check it under Settings → Members → Model connections.`,
   opencodeForeignControl: (detail) =>
-    `Security problem, so this run was stopped: OpenCode's own server was driven by something other than Harness Relay (${detail}). A command the agent ran may have read its server's password. The sandbox's file and network rules still held; check what this turn did.`,
+    `Security problem, so this run was stopped: OpenCode's own server was driven by something other than Harness Relay (${detail}). A command the member ran may have read its server's password. The sandbox's file and network rules still held; check what this turn did.`,
   opencodeNoLinuxSandbox:
-    "On Linux, OpenCode runs only with full access: Harness Relay's sandbox gives it a network of its own, where Harness Relay cannot watch its server (needed below full access), so it did not run it. Use full access (only in a folder you trust), or another agent.",
+    "On Linux, OpenCode runs only with full access: Harness Relay's sandbox gives it a network of its own, where Harness Relay cannot watch its server (needed below full access), so it did not run it. Use full access (only in a folder you trust), or another member.",
   opencodeDatabaseNotChecked: (detail) =>
     `Harness Relay could not take out of OpenCode's database the permission rules an earlier run's command could have put there (${detail}), so it emptied this member's OpenCode state and did not resume the session. The turn starts a fresh session instead.`,
   opencodeWatchFailed: (e) => `Harness Relay cannot watch OpenCode's own server, so it did not run it (needed below full access): ${e}`,
@@ -2387,7 +2421,7 @@ const en: ServerMessages = {
   shareFilesUndone: (detail) =>
     `Could not make the shared page (${detail}), so the files uploaded for it were deleted again. Try once more.`,
   shareFilesLeftover: (detail) =>
-    `Could not make the shared page (${detail}), and could not delete the files uploaded for it either: they are still on GitHub, in a secret gist without the page. Remove it under Settings → Shared conversations.`,
+    `Could not make the shared page (${detail}), and could not delete the files uploaded for it either: they are still on GitHub, in a secret gist without the page. Remove it under Settings → Advanced → Shared conversations.`,
   shareFilesUnknown: (detail, token) =>
     `Could not make the shared page (${detail}), nor tell whether the files went up. If GitHub has a gist whose description holds "${token}", find it with gh gist list and delete it.`,
   reportShotsNone: 'No screenshots to upload.',
@@ -2434,7 +2468,7 @@ const en: ServerMessages = {
   },
   branchTitle: (title) => `Branch · ${title}`,
   badBranchKind: 'Choose a child branch or a new topic',
-  branchOnlyReply: "Only an agent's reply can be branched from",
+  branchOnlyReply: "Only a member's reply can be branched from",
   branchStreaming: 'A reply before this one is still being written; branch once it has finished',
   emptyMessage: 'The message cannot be empty',
   typeFirst: 'Type a message first',
@@ -2448,8 +2482,8 @@ const en: ServerMessages = {
   folderBadName: (folder, path) =>
     `This computer's file system does not take the name or path "${path}" in the folder "${folder}" (it may be too long)`,
   attachmentNotFound: 'Attachment not found',
-  mediaNotFound: 'Image or video not found (only images and videos in the working directory can be shown)',
-  downloadNotFound: 'File not found (only files in the working directory can be downloaded)',
+  mediaNotFound: "Image or video not found (only images and videos in the chat's folders can be shown)",
+  downloadNotFound: "File not found (only files in the chat's folders can be downloaded)",
   followUpUnavailable: 'That reply is unavailable for follow-up. Select a reply again or ask the whole team.',
   busy: 'The team is still replying — wait or press Stop',
   busySettings: 'The team is replying; settings cannot be changed now',
@@ -2457,26 +2491,26 @@ const en: ServerMessages = {
   shuttingDown: 'The server is shutting down',
   appInstallManual: 'This computer needs manual installation. Follow the instructions and check again.',
   appInstallMissing: 'The installer finished, but Relay still cannot find the tool. Check the installation log and try again.',
-  noAgents: 'This conversation has no agents',
+  noAgents: 'This conversation has no members',
   runFailed: (msg) => `Run failed: ${msg}`,
   stoppedNote: 'Stopped.',
   queuedNotFound: 'That message was already delivered or withdrawn',
   queueFull: (n: number) => `Up to ${n} messages can wait to be delivered — wait for the team to reply`,
-  gitInitNote: (root) => `The working directory was not a git repository; ran git init: ${root}`,
+  gitInitNote: (root) => `The folder was not a git repository; ran git init: ${root}`,
   dirLocked: (title, root) => `Conversation "${title}" is changing ${root}; try again when it finishes (or use read-only / parallel mode).`,
   applyLocked: (title, root) => `Conversation "${title}" is changing ${root}; apply once it finishes.`,
   teamWorktreeNote: (title, root) =>
-    `Conversation "${title}" is changing ${root}, so this conversation's team works in a worktree of its own (a copy of the folder), and both go on at once. The team's changes reach the folder when you apply them ("Apply to working directory"); until then, this conversation's next replies are worked on in that worktree too.`,
+    `Conversation "${title}" is changing ${root}, so this conversation's team works in a worktree of its own (a copy of the folder), and both go on at once. The team's changes reach the folder when you apply them ("Apply to folder"); until then, this conversation's next replies are worked on in that worktree too.`,
   noWorktree: 'This member has no worktree',
   noTeamWorktree: 'This conversation has no worktree of its own',
   teamName: 'the team',
-  resultStale: 'The working directory has changed since; this result is out of date. Let the team run again.',
+  resultStale: 'The folder has changed since; this result is out of date. Let the team run again.',
   appliedNote: (name, files) =>
-    `Applied @${name}'s changes to the working directory (${files} files, not committed). The next parallel round starts from the new state.`,
+    `Applied @${name}'s changes to the folder (${files} files, not committed). The next parallel round starts from the new state.`,
   appliedTeamNote: (files) =>
-    `Applied the team's changes from this conversation's worktree to the working directory (${files} files, not committed). The team works in the working directory again from now on, unless another conversation is changing it then.`,
+    `Applied the team's changes from this conversation's worktree to the folder (${files} files, not committed). The team works in the folder again from now on, unless another conversation is changing it then.`,
   noChanges: 'This message changed no files',
-  relayLimit: (hops) => `Reached the relay limit (${hops} hand-offs); back to you. Press Continue to let the team keep going.`,
+  relayLimit: (hops) => `Reached the relay limit (${hops} hand-offs); back to you. Press "Let the team continue" to keep going.`,
 
   checksTooManyFiles: (max) =>
     `More than ${max} files to compare: the protected paths could not be checked. Make the paths more specific (config/*.pem rather than *.pem, say).`,
@@ -2489,7 +2523,7 @@ const en: ServerMessages = {
   checksNoCommits: 'No new commit in this run.',
   checksPatternSlow: 'The commit format’s regular expression took too long and was stopped; make it simpler.',
   checksTooManyCommits: (n) => `More than ${n} new commits: only the newest ${n} were checked.`,
-  checksBadPath: (p) => `The protected path "${p}" cannot be used: write a path relative to the working directory, without ..`,
+  checksBadPath: (p) => `The protected path "${p}" cannot be used: write a path relative to the folder, without ..`,
   checksTooManyPaths: (n) => `At most ${n} protected paths`,
   checksBadCommitPattern: (why) => `The commit format is not a valid regular expression: ${why}`,
   checksCommitPatternTooLong: (n) => `The commit format can be at most ${n} characters`,
@@ -2511,9 +2545,9 @@ const en: ServerMessages = {
         ? 'The sandbox refused a Unix socket.'
         : 'The sandbox refused a Unix socket it opened (Linux). If it needs one, turn on "Allow every Unix socket" for this command; it then reaches every socket, Docker\'s and an ssh agent\'s among them.',
       readOnly:
-        'It wrote outside the working directory (/tmp, say): in the sandbox it may write only there and in its own temporary folder.',
+        "It wrote outside the conversation's folder (/tmp, say): in the sandbox it may write only there and in its own temporary folder.",
       phantom:
-        'It read one of the entries the sandbox puts at the top of the working directory to protect it (.zshrc, .vscode…; Linux). Have the command skip those names, or check only the folders it needs.',
+        'It read one of the entries the sandbox puts at the top of the folder to protect it (.zshrc, .vscode…; Linux). Have the command skip those names, or check only the folders it needs.',
       browser: 'A browser cannot start in the sandbox: run end-to-end tests outside it.',
       network: 'There is no network in the sandbox: the host it wanted could not be reached.',
       denied: 'The sandbox refused something it did (Operation not permitted).',
@@ -2522,27 +2556,24 @@ const en: ServerMessages = {
   checksCommandNotFound: 'The program it runs was not found (exit 127). Harness Relay never installs what is missing.',
   checksCommandWindows:
     'Commands cannot be checked on native Windows yet (Harness Relay has no sandbox there): only the protected paths and the commit format are.',
-  gatewayFromCode: 'Asked by code the agent runs with run_code.',
-  labsBadMode: "Labs' mode is off, letting assistants script the tools, or reading long texts in parts.",
+  gatewayFromCode: 'Asked by code the member runs with run_code.',
+  labsBadMode: "Labs' mode is off, letting members script the tools, or reading long texts in parts.",
   labsNoModel: 'Reading long texts in parts needs a model ("backend/model").',
   labsBadModel: (id) =>
     `"${id}" is not "backend/model", such as anthropic/claude-haiku-5-5 or your endpoint's id and a model name, nor a CLI's, such as cli:claude/haiku.`,
   labsNoConnection: (backend) =>
-    `${backend} is not set up in Model connections: add its key or endpoint under Settings → Model connections first.`,
+    `${backend} is not set up in Model connections: add its key or endpoint under Settings → Members → Model connections first.`,
   labsNoCliAccount: (cli, account) => `${cli} has no account "${account}": add it under Settings → ${cli}, or pick another account.`,
   labsCliConnectionModel: (cli, model) =>
     `"${model}" is a model of your own endpoints or API keys, which ${cli} would send to its own service: ask it through a model connection instead, or name one of ${cli}'s own models.`,
   labsWindows: 'Not on native Windows yet: Harness Relay has no sandbox there to run the code in.',
   labsNoNode: 'There is no Node.js on this computer to run the code with.',
   checksCommandNoFolder: (cwd) =>
-    cwd
-      ? `The folder "${cwd}" to run it in is not there, or not in the chat's working directories.`
-      : "The chat's working directory is not there.",
+    cwd ? `The folder "${cwd}" to run it in is not there, or not in the chat's folders.` : "The chat's folder is not there.",
   checksCommandsAtEnd: 'Commands are run once the team has finished.',
-  checksCommandsParallel:
-    "Parallel mode's results are not in the working directory until they are applied: commands are checked when one is.",
+  checksCommandsParallel: "Parallel mode's results are not in the folder until they are applied: commands are checked when one is.",
   checksCommandsTeam:
-    "The team's changes are in this conversation's own worktree, not in the working directory, until they are applied: commands are checked then.",
+    "The team's changes are in this conversation's own worktree, not in the folder, until they are applied: commands are checked then.",
   checksConfigChanged: (files) =>
     `The team changed settings the checks read (${files}), not confirmed yet, so they were not run: once you have looked, Confirm and run the commands runs them.`,
   checksNetworkRefused: (hosts) => `There is no network in the sandbox: the hosts it wanted were refused (${hosts}).`,
@@ -2556,19 +2587,19 @@ const en: ServerMessages = {
   checksCommandEmpty: 'A command cannot be empty',
   checksCommandTooLong: (n) => `A command can be at most ${n} characters`,
   checksBadFolder: (f) =>
-    `The folder "${f}" cannot be used: write a path relative to the first working directory (without ..), or a full path inside a working directory`,
+    `The folder "${f}" cannot be used: write a path relative to the chat's first folder (without ..), or a full path inside one of its folders`,
   checksBadTimeout: (max) => `The time limit is 1 to ${max} minutes`,
   hooksTooMany: (n) => `At most ${n} hooks`,
   hookTimedOut: (sec) => `Stopped at its time limit of ${sec} seconds.`,
   hooksBadTimeout: (max) => `A hook's time limit is 1 to ${max} seconds`,
   hookRefused: (hook, call, why) => `The team's hook \`${hook}\` refused ${call}: ${why}`,
-  hookFailed: (hook, call, why) => `After ${call}, the team's hook \`${hook}\` did not pass, and the agent was told: ${why}`,
+  hookFailed: (hook, call, why) => `After ${call}, the team's hook \`${hook}\` did not pass, and the member was told: ${why}`,
   hookNoOutput: '(no output)',
   hooksTooLate: 'they did not finish in time, and were stopped',
   hookCallTooLong: (call) => `The team's hooks refused ${call}: the call is too long for them to read`,
   hookRefusedLabel: "Refused by the team's hook",
   hooksNoProgram: (cli) =>
-    `This turn did not start: the team's hooks could not be given to ${cli} (no Node.js to start their program with, or Harness Relay's gateway is not running). Install Node.js 22.12 or later (Settings → Sandboxes can), or take the hooks out of the team checks.`,
+    `This turn did not start: the team's hooks could not be given to ${cli} (no Node.js to start their program with, or Harness Relay's gateway is not running). Install Node.js 22.12 or later (Settings → Advanced → Sandboxes can), or take the hooks out of the team checks.`,
   hookMoreNotices: 'Later hook refusals or failures in this turn are not listed.',
   hooksUnsupported: (cli) =>
     `${cli} cannot run the team's hooks yet: this member's tool calls in this turn go without them; the checks once the team has answered run as usual.`,
@@ -2588,13 +2619,13 @@ const en: ServerMessages = {
   retryAgentGone: (name) => `@${name} is no longer on the team, so this reply cannot be retried`,
 
   planNotFound: 'Team design not found',
-  planNotSavable: 'Only a team the lead agent designed or adapted can be saved as a template',
+  planNotSavable: 'Only a team the lead member designed or adapted can be saved as a template',
   planUnparsable: 'no JSON team design found in the reply',
   reviewUnparsable: 'no JSON review found in the reply',
   planUnknownTemplate: (id) => `there is no template with id "${id}"`,
   planTemplateTooBig: (name, max) => `the template "${name}" has more members than a team may have (${max})`,
-  planTemplateFits: (name) => `The lead agent found the template "${name}" a good fit for this question and uses it as it is.`,
-  planKeepFits: 'The lead agent found the current team a good fit for this question too and keeps it as it is.',
+  planTemplateFits: (name) => `The lead member found the template "${name}" a good fit for this question and uses it as it is.`,
+  planKeepFits: 'The lead member found the current team a good fit for this question too and keeps it as it is.',
   planCheckAccounts: 'Checking accounts and usage',
   planCheckModel: 'Testing model response',
   planModelDefault: 'Default model',
@@ -2604,20 +2635,20 @@ const en: ServerMessages = {
       ? `Could not verify these models: ${models}. Check the accounts and model backends, then retry the design.`
       : 'The model checks timed out. Try designing the team again.',
   planNoAvailableModel: (schedule) =>
-    `No models are available for this team. Check your accounts and usage in Settings, or ${schedule ? 'try designing the team again from the automation panel' : 'choose Continue to try again later'}.`,
-  planEndpointUnavailable: (model) => `The private endpoint model "${model}" is unavailable. Check the CLI account and model backend.`,
+    `No models are available for this team. Check your accounts and usage in Settings → Members, or ${schedule ? 'try designing the team again from the automation panel' : 'choose "Let the team continue" to try again later'}.`,
+  planEndpointUnavailable: (model) => `The private endpoint model "${model}" is unavailable. Check the account and model backend.`,
   planAssignmentsAdjusted: 'Some member assignments were adjusted to use available accounts or models.',
   planCurrentUnavailable: 'a member of the current team uses an unavailable account or model',
-  planLeadUnavailable: 'the lead agent’s account or model is currently unavailable',
+  planLeadUnavailable: 'the lead member’s account or model is currently unavailable',
   planNoCurrentTeam: 'this conversation has no team to keep yet',
-  planAwaitingConfirm: 'Confirm the team the lead agent designed first; then the team answers',
+  planAwaitingConfirm: 'Confirm the team the lead member designed first; then the team answers',
   reviseEmpty: 'Say how the team should change first',
   reviseTooLong: (max) => `The request can be at most ${max} characters`,
   reviseStopped: 'Stopped changing the team',
-  reviseFailed: (why) => `The lead agent could not change the team (${why}). The team is as it was; try saying it another way.`,
+  reviseFailed: (why) => `The lead member could not change the team (${why}). The team is as it was; try saying it another way.`,
   draftEmpty: 'Say what you want first',
   draftStopped: 'Stopped drafting',
-  draftFailed: (why) => `The lead agent could not finish the draft (${why}). Nothing changed; try saying it another way.`,
+  draftFailed: (why) => `The lead member could not finish the draft (${why}). Nothing changed; try saying it another way.`,
   draftRulesDropped: (n) => (n === 1 ? 'One rule could not be used and was left out.' : `${n} rules could not be used and were left out.`),
   groupsNothingToOrganize: 'There are no conversations to organize yet',
   proposalNotFound: 'This proposed automation was not found',
@@ -2635,21 +2666,21 @@ const en: ServerMessages = {
   scheduleBadTimeZone: (tz) => `Unknown time zone "${tz}"`,
   scheduleNeedsTeam: 'Confirm the team before you set up an automation',
   scheduleNoTeam: 'the team is not confirmed yet',
-  scheduleDesigning: 'the lead agent is designing a team for a question; sent a little later',
+  scheduleDesigning: 'the lead member is designing a team for a question; sent a little later',
   scheduleWaitsForAnswer: 'the team is waiting for your answer',
   scheduleStillQueued: "the automation's previous message is still waiting to be delivered",
   scheduleBusy: 'The conversation is being updated; try again in a moment',
   scheduleQueueFull: 'the queue of waiting messages is full',
   scheduleRefused: 'Refused automatically: nobody may be watching an automation run',
-  approvalReviewPublish: 'Pushing and publishing are always yours to decide: the lead agent never approves them for you',
-  approvalReviewGrant: 'More access for the rest of the turn is always yours to decide: the lead agent never approves it for you',
-  approvalReviewNoDecision: "The lead agent's answer held no decision Harness Relay could read",
+  approvalReviewPublish: 'Pushing and publishing are always yours to decide: the lead member never approves them for you',
+  approvalReviewGrant: 'More access for the rest of the turn is always yours to decide: the lead member never approves it for you',
+  approvalReviewNoDecision: "The lead member's answer held no decision Harness Relay could read",
   approvalReviewFailedRefused: (why) =>
-    `Refused automatically: the lead agent could not review it, and nobody may be watching an automation run${why ? ` (${why})` : ''}`,
-  approvalReviewTimeout: 'The lead agent took too long to review it',
-  approvalReviewFailed: (why) => `The lead agent could not review it: ${why}`,
+    `Refused automatically: the lead member could not review it, and nobody may be watching an automation run${why ? ` (${why})` : ''}`,
+  approvalReviewTimeout: 'The lead member took too long to review it',
+  approvalReviewFailed: (why) => `The lead member could not review it: ${why}`,
   approvalReviewRefused: (why) =>
-    `Refused automatically: the lead agent judged it potentially unsafe, and nobody may be watching an automation run${why ? ` (${why})` : ''}`,
+    `Refused automatically: the lead member judged it potentially unsafe, and nobody may be watching an automation run${why ? ` (${why})` : ''}`,
   scheduleConvBusy: 'the conversation is busy with a settings change or an apply',
   scheduleFolderWritten: 'the team writes in the folder, or just did; sent at the check after it is done',
   scheduleMissedNote: (when) => `The automation's message of ${when} was not sent: Harness Relay was not running then.`,
@@ -2658,10 +2689,10 @@ const en: ServerMessages = {
     `The automation's messages from ${first} to ${last} (${count} times) were not sent: ${why}.`,
   scheduleFailedNote: (when, why) => `The automation's message of ${when} could not be sent: ${why}`,
   scheduleChatNote: (title) => `The automation of "${title}" opened this conversation to send its message here.`,
-  scheduleNoLead: 'The lead agent does not design the team in this conversation',
+  scheduleNoLead: 'The lead member does not design the team in this conversation',
   scheduleHasTeam: 'This automation has a team already',
   scheduleCreatedNote:
-    'Automation created. The lead agent designs a team for its message; once the team is confirmed, the automation sends it the message each time it runs. Nothing runs now.',
+    'Automation created. The lead member designs a team for its message; once the team is confirmed, the automation sends it the message each time it runs. Nothing runs now.',
   scheduleGoalTooLong: (max) => `A goal can be at most ${max} characters`,
   scheduleCommandOnlyGoal:
     'An automation that only runs its fixed command never goes to the team, so nobody reports on a goal: remove the goal, or have its message go to the team too.',
@@ -2675,8 +2706,8 @@ const en: ServerMessages = {
   trackingRestartNote: (when) => `The automation run of ${when} was cut off when Harness Relay stopped; trying again now.`,
   trackingRunFailed: 'every reply of the run failed',
   hookNotFound: 'No such webhook',
-  oauthClientDisabled: (provider) => `${provider} sign-in is disabled. Enable it in Common apps → Account sign-in settings.`,
-  oauthNoClient: (provider) => `Set up your ${provider} OAuth client in Common apps → Account sign-in settings.`,
+  oauthClientDisabled: (provider) => `${provider} sign-in is disabled. Enable it in Common apps → Sign-in settings.`,
+  oauthNoClient: (provider) => `Set up your ${provider} OAuth client in Common apps → Sign-in settings.`,
   oauthTokenNotSaved: (why) => `The sign-in's token could not be saved in the credential store: ${why}`,
   oauthHostRefused: (host) => `The sign-in's token is not sent to "${host}": it goes only to the account's own service`,
   oauthAccountGone: 'The account that signed in is not there any more: it may have been removed',
@@ -2713,12 +2744,12 @@ const en: ServerMessages = {
   cuaArchiveDownload: 'Relay could not download or verify Cua. Check your connection and available disk space, then try again.',
   cuaArchiveRun: 'Relay could not unpack or start the downloaded Cua. Retry, or install it using Cua’s instructions.',
   computer: {
-    notInstalled: 'Cua is not installed here: install it in Settings → Apps and tools → Common apps → Computer.',
-    readOnly: 'A read-only conversation cannot write files into the working directory.',
+    notInstalled: 'Cua is not installed here: install it in Settings → Apps → Computer.',
+    readOnly: 'A read-only conversation cannot write files into its folder.',
     making: 'Making the computer (the first time, its image is downloaded: a few minutes)',
     runc: 'gVisor could not start this image, so this computer runs with runc (a container as Docker runs one)',
     tookControl: 'You took control of the computer',
-    handedBack: 'You handed the computer back to the agents',
+    handedBack: 'You handed the computer back to the members',
     uploaded: (from, to) => `Copied ${from} to ${to} in the computer`,
     downloaded: (from, to) => `Copied ${from} from the computer to ${to}`,
     stepCreate: 'Could not make the computer',
@@ -2739,6 +2770,14 @@ const en: ServerMessages = {
       computerFirst: 'A computer is being made, which downloads the image itself: this goes on once it is done (then quickly).',
       waiting: 'Waiting for the desktop image Settings is downloading, then making the computer',
       removing: 'Cua is being removed: the desktop image is not downloaded now.',
+      updating: 'Cua is being updated: the desktop image is downloaded once it is done.',
+    },
+    update: {
+      busy: 'Cua is being updated: no computer starts now. Try again once it is done (usually a minute or two).',
+      off: (folder) => `Turning off the computer of ${folder} (it wakes when next used)`,
+      note: 'Turned off for the update of Cua',
+      removing: 'Cua is being removed: it cannot be updated now.',
+      removal: 'Cua is being updated: it cannot be removed now.',
     },
     removal: {
       busy: 'Cua is being removed: no computer starts now.',
@@ -2767,8 +2806,8 @@ const en: ServerMessages = {
       open: (app) => `Open ${app} on the computer`,
       shell: 'Run the command below in the computer',
       ran: (command) => `Ran ${command}`,
-      upload: (path, to) => `Copy ${path} from the working directory to ${to} in the computer`,
-      download: (from, to) => `Copy ${from} from the computer to ${to} in the working directory`,
+      upload: (path, to) => `Copy ${path} from the chat's folder to ${to} in the computer`,
+      download: (from, to) => `Copy ${from} from the computer to ${to} in the chat's folder`,
       handOver: (reason) => `Hand the computer to you: ${reason}`,
     },
   },
@@ -2783,7 +2822,7 @@ const en: ServerMessages = {
   teamsSetupFailed:
     'Could not set up Microsoft Graph. Check that PowerShell 7 is installed and can reach the PowerShell Gallery, then try again.',
   teamsForbidden: 'Teams refused access to this destination (HTTP 403). Check the channel or chat permissions.',
-  teamsPostingConnect: 'Allow posting in Settings → Apps and tools → Common apps → Microsoft Teams first.',
+  teamsPostingConnect: 'Allow posting in Settings → Apps → Microsoft Teams first.',
   teamsPostingTarget: 'Paste a link to an existing Teams channel, chat or message that this account can open.',
   teamsPostingChanged: 'The Teams sender or destination differs from the preview. Prepare a new message.',
   teamsPostFailed: 'Could not confirm delivery to Teams. Check the destination before trying again.',
@@ -2793,7 +2832,7 @@ const en: ServerMessages = {
   appsGithubSignOutFailed: 'GitHub CLI could not sign out this account. Check the current account and try again.',
   appsGithubFailed: 'Could not read GitHub. Check the connection and account access, then try again.',
   appsTooLarge: 'This response is too large. Request less content.',
-  appsConnectFirst: 'Connect an account in Settings → Apps and tools → Common apps first.',
+  appsConnectFirst: 'Connect an account in Settings → Apps first.',
   obsidianChoose: 'Use obsidian_list_vaults to find a connected vault, then pass its ID as vault.',
   obsidianMultiple: 'Several vaults are connected. Manage each vault separately.',
   obsidianOverlap: 'A connected vault cannot contain another connected vault.',
@@ -2841,7 +2880,7 @@ const en: ServerMessages = {
   messageTitle: (app: string) => `Send a ${app} message`,
   messageSent: (app: string) => `Delivered to ${app}.`,
   appsVault: 'Choose the folder of an Obsidian vault (it contains .obsidian).',
-  appsSlackInAssistant: 'Connect Slack in Claude or Codex from Settings → Apps and tools → Common apps → Slack.',
+  appsSlackInAssistant: 'Connect Slack in Claude or Codex from Settings → Apps → Slack.',
   oauthNoMailAccess: (provider) =>
     `${provider} did not give access to mail: sign in again, and allow access to your mail on the sign-in page`,
   oauthNoUse: (label) => `A token of ${label} is given only for one of its uses (calendars or mail)`,
@@ -2893,24 +2932,20 @@ const en: ServerMessages = {
   mcpNoSignIn: (name) => `The MCP server "${name}" asks for no sign-in: it works without one`,
   mcpServerChanged: (name) => `The MCP server "${name}" was removed, or its URL changed, while it signed in: sign in again`,
   mcpLeftOutSignIn: (name, why) =>
-    `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Apps and tools → Tool library → MCP servers.`,
+    `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Advanced → Tool library → MCP servers.`,
   mcpLeftOut: (name, why) => `The MCP server "${name}" was left out of this turn: ${why}`,
-  watchNoAccount:
-    'The mail account this automation checks is gone: add one in Settings → Apps and tools → Common apps → Mail, or pick another',
-  watchNoPassword: (name) =>
-    `The password of the mail account "${name}" cannot be read: type it again in Settings → Apps and tools → Common apps → Mail`,
+  watchNoAccount: 'The mail account this automation checks is gone: add one in Settings → Apps → Mail, or pick another',
+  watchNoPassword: (name) => `The password of the mail account "${name}" cannot be read: type it again in Settings → Apps → Mail`,
   watchNoFolder: (folder, why) => `The folder "${folder}" cannot be opened: ${why}`,
   watchBadTrigger: 'What to wait for is not complete: pick a source, and its account or calendar',
   watchNotEvent: 'This automation does not start when something happens: there is nothing to check',
   watchNoScheduler: 'This server does not check what automations wait for: restart Harness Relay',
   watchFailedNote: (why) => `What the automation waits for happened, but its message could not be sent: ${why}`,
-  watchNoCalendar:
-    'The calendar this automation checks is gone: add one in Settings → Apps and tools → Common apps → Calendar, or pick another',
-  watchNoCalendarPassword: (name) =>
-    `The password of the calendar "${name}" cannot be read: type it again in Settings → Apps and tools → Common apps → Calendar`,
+  watchNoCalendar: 'The calendar this automation checks is gone: add one in Settings → Apps → Calendar, or pick another',
+  watchNoCalendarPassword: (name) => `The password of the calendar "${name}" cannot be read: type it again in Settings → Apps → Calendar`,
   watchBadMinutes: (max) => `The minutes before an event begins are a whole number from 1 to ${max}`,
   watchBadRepo: 'Give the GitHub repository as owner/name, such as octocat/hello-world',
-  watchBadPattern: 'Give a pattern for files in the working directory, such as reports/*.csv (not a full path, and without ..)',
+  watchBadPattern: 'Give a pattern for files in the folder, such as reports/*.csv (not a full path, and without ..)',
   watchNoGh: 'The GitHub CLI (gh) is not installed: install it, then sign in with gh auth login',
   watchGhSignedOut: 'The GitHub CLI (gh) is not signed in: run gh auth login in a terminal',
   watchGhFailed: (repo, why) => `The GitHub repository ${repo} cannot be read: ${why}`,
@@ -2920,9 +2955,9 @@ const en: ServerMessages = {
     'Two of the things to wait for are the same (the same source, such as the same mail account and folder): change or remove one',
   watchGhTimedOut: (repo) => `The GitHub CLI (gh) did not answer about ${repo} within a minute: the next check tries again`,
   watchGhNoJson: (repo) => `The GitHub CLI (gh) did not answer about ${repo} in JSON: update gh`,
-  watchNoCwd: (cwd) => `The working directory "${cwd}" is not there`,
-  watchCwdNoAccess: (cwd) => `The working directory "${cwd}" cannot be read: check the folder's permissions`,
-  watchCwdUnreadable: (cwd, code) => `The working directory "${cwd}" cannot be read (${code})`,
+  watchNoCwd: (cwd) => `The folder "${cwd}" is not there`,
+  watchCwdNoAccess: (cwd) => `The folder "${cwd}" cannot be read: check its permissions`,
+  watchCwdUnreadable: (cwd, code) => `The folder "${cwd}" cannot be read (${code})`,
   watchTooManyEntries: (max) =>
     `More than ${max.toLocaleString('en-US')} files and folders to look through at every check: give the pattern the folder to look in, such as reports/*.csv rather than **/*.csv`,
   watchTooManyFiles: (max) => `More than ${max.toLocaleString('en-US')} files match the pattern: make it narrower, by naming a folder, say`,
@@ -3019,8 +3054,8 @@ const en: ServerMessages = {
   connectorTestFailed: (why) => `Not connected: ${why}`,
   connectorDiscoverFailed: (why) => `No calendars found: ${why}`,
 
-  unknownProvider: (p) => `Unknown provider: ${p}`,
-  dirNotFound: (cwd) => `Directory not found: ${cwd}`,
+  unknownProvider: (p) => `Unknown CLI: ${p}`,
+  dirNotFound: (cwd) => `Folder not found: ${cwd}`,
   keyringFailed: (e) => `Could not save the API key to the credential store: ${e}`,
   noLogin: 'No sign-in in progress',
   unknownAccount: (provider, id) => `${provider} has no account ${id}`,
@@ -3028,7 +3063,7 @@ const en: ServerMessages = {
   badAccountLabel: (max) => `An account name has up to ${max} characters, on one line`,
   defaultAccountStays: 'The default account cannot be removed',
   accountBusy:
-    'A conversation is running, or the lead agent is sorting one into a group or changing a team. Wait until they finish (or stop the conversation, or close Team settings) before removing an account.',
+    'A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation, or close Team settings) before removing an account.',
   presetNameRequired: 'Enter a template name',
   otherGroup: 'Other',
   groupNameRequired: 'Enter a group name',
@@ -3037,20 +3072,20 @@ const en: ServerMessages = {
   groupNotFound: 'Group not found',
   tooManyGroups: (max) => `You can have at most ${max} groups`,
 
-  needAgent: 'At least one agent is needed',
-  tooManyAgents: (max) => `At most ${max} ${max === 1 ? 'agent' : 'agents'}`,
-  badName: (i, name) => `Agent ${i}'s name "${name}" is invalid: use letters, digits, _ or -, up to 32 characters`,
+  needAgent: 'At least one member is needed',
+  tooManyAgents: (max) => `At most ${max} ${max === 1 ? 'member' : 'members'}`,
+  badName: (i, name) => `Member ${i}'s name "${name}" is invalid: use letters, digits, _ or -, up to 32 characters`,
   reservedName: (name) => `"${name}" is a reserved name`,
-  duplicateName: (name) => `The agent name "${name}" is used twice`,
-  badProvider: (name) => `Agent "${name}" has an invalid provider`,
-  badEffort: (name, effort) => `Agent "${name}" has an invalid reasoning effort "${effort}"`,
-  badLimit: (name, min, max) => `Agent "${name}" has an invalid limit: it must be from ${min} to ${max}`,
-  cwdMissing: (cwd) => `Working directory not found: ${cwd}`,
+  duplicateName: (name) => `The member name "${name}" is used twice`,
+  badProvider: (name) => `Member "${name}" has an invalid CLI`,
+  badEffort: (name, effort) => `Member "${name}" has an invalid reasoning effort "${effort}"`,
+  badLimit: (name, min, max) => `Member "${name}" has an invalid limit: it must be from ${min} to ${max}`,
+  cwdMissing: (cwd) => `Folder not found: ${cwd}`,
   cwdNotDirectory: (cwd) => `Not a folder: ${cwd}`,
-  cwdCreateFailed: (cwd, reason) => `Could not create the working directory ${cwd} (${reason})`,
-  tooManyCwds: (max) => `At most ${max} working directories`,
-  cwdTwice: (cwd) => `The working directory ${cwd} is listed twice`,
-  pickFolderTitle: 'Choose a working directory',
+  cwdCreateFailed: (cwd, reason) => `Could not create the folder ${cwd} (${reason})`,
+  tooManyCwds: (max) => `At most ${max} folders`,
+  cwdTwice: (cwd) => `The folder ${cwd} is listed twice`,
+  pickFolderTitle: 'Choose a folder',
   pickFolderNotHere: 'The folder dialog opens only on the computer that runs Harness Relay.',
   pickFolderMissing: 'This computer has no folder dialog to open (on Linux it takes zenity or kdialog).',
   pickFolderBusy: 'A folder dialog is open already: choose a folder there, or cancel it, first.',
@@ -3059,7 +3094,7 @@ const en: ServerMessages = {
   badEnvName: (name) => `"${name}" is not a variable's name: use letters, digits and underscores, not starting with a digit`,
   tooManyEnvNames: (max) => `Pass on at most ${max} variables to a CLI`,
   passEnvOpenAgent: (cli) =>
-    `${cli} gets only its run's key from Settings → Model connections, never one of the environment Harness Relay was started with.`,
+    `${cli} gets only its run's key from Settings → Members → Model connections, never one of the environment Harness Relay was started with.`,
   desktopLangNotHere: "Only the desktop app's own window, on the computer that runs Harness Relay, sets the language of its menus.",
   agentHomeTooBroad: (dir) => `Use a folder of its own (for example ~/.relay-agents), not ${dir}`,
   agentHomeCreateFailed: (dir, reason) => `Could not create the folder ${dir} (${reason})`,
@@ -3067,7 +3102,7 @@ const en: ServerMessages = {
   agentHomeInside: (dir, folder) =>
     `${dir} is inside ${folder}: its snapshots would take in the CLIs' sign-ins and session records. Pick a place outside it, such as ~/.relay-agents`,
   agentHomeBusy:
-    "A conversation is running, or the lead agent is sorting one into a group or changing a team. Wait until they finish (or stop the conversation, or close Team settings) before changing the CLIs' own folder.",
+    "A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation, or close Team settings) before changing the CLIs' own folder.",
   agentsViewLinkInvalid: (url) =>
     `Invalid address to open AgentsView: ${url}. Enter one that starts with http:// or https://, such as https://my-computer.tail1234.ts.net:9999`,
   agentsViewUrlInvalid: (url) =>
@@ -3087,11 +3122,13 @@ const en: ServerMessages = {
   tooManySkills: (n) => `You can add at most ${n} skills`,
   noSkillsIn: (path) => `No skills in ${path} (pick a folder with a SKILL.md, or a folder of such folders)`,
   skillMissing: 'SKILL.md not found',
-  skillDuplicate: (name) => `Another skill is already named "${name}"; agents do not get this one`,
+  skillDuplicate: (name) => `Another skill is already named "${name}"; members do not get this one`,
 
   nativeTimeout: (cli) => `${cli} did not answer in time.`,
   nativeNoKey: (cli) =>
     `${cli} was not asked: it runs on an API key only, and this account has none yet (set one under ${cli} in Settings).`,
+  nativeProjectSetup: (cli, files) =>
+    `The default folder's own ${cli} setup (${files}) would make it run programs by itself, so it was asked without any of the project's setup: the project's own skills, MCP servers, hooks and subagents are not listed below. In a chat below full access, you are asked first.`,
   nativeFileNotListed: 'This file is not one the CLI reported, or it no longer exists.',
   grokTrustFailed: (e) => `Could not record Grok's trust in this folder: ${e}`,
   grokTrustNotTaken: (dir) =>
@@ -3110,18 +3147,18 @@ const en: ServerMessages = {
   previewSnapshotLimit: 'Choose a smaller preview folder (at most 4,096 entries, 32 levels, 16 MiB per file and 64 MiB total).',
   previewPageLimit:
     'This page and the files it uses are over the preview limits (at most 4,096 files, 32 levels, 16 MiB per file and 64 MiB total).',
-  fileNotFound: 'File or folder not found (only what is inside the working directory can be browsed)',
+  fileNotFound: "File or folder not found (only what is inside the chat's folders can be browsed)",
   zipTooBig: (items, gb) =>
     `This folder is too large for a ZIP file: at most ${items.toLocaleString('en')} files and folders, ${gb} GB in all. Download a folder inside it instead.`,
   fileRootNotFound: 'This folder no longer exists',
   filesEdit: {
-    worktreeReadOnly: "An agent's worktree is read-only here: apply its result to change the working directory.",
+    worktreeReadOnly: "A member's worktree is read-only here: apply its result to change the folder.",
     relayFolder: 'Files does not change this folder: it holds Harness Relay itself, its data or voice input’s folder.',
     agentFolder: (folder) =>
-      `Files does not change this folder: it holds ${folder}, which decides how the agents run (the home folder or a coding agent's own folder).`,
+      `Files does not change this folder: it holds ${folder}, which decides how the members run (the home folder or a CLI's own folder).`,
     link: 'Files does not write through a symbolic link: open the file where it really is.',
     protectedPath:
-      "Files does not write here: Harness Relay keeps this place from the agents (its data, a browser's profile or a file of tokens).",
+      "Files does not write here: Harness Relay keeps this place from the members (its data, a browser's profile or a file of tokens).",
     isFolder: (name) => `There is a folder named "${name}" here.`,
     readOnlyFile: (name) => `"${name}" is read-only.`,
     badName: (name, problem) =>
@@ -3147,7 +3184,7 @@ const en: ServerMessages = {
     moved: 'The folder changed while saving. Try again.',
     cannotWrite: (name, why) => `Could not write "${name}" (${why}). If another program has it open, close it and try again.`,
     protectedDelete:
-      "Files does not delete this: Harness Relay keeps agents away from it, or from something in it (its data, the browsers' profiles or files that hold tokens).",
+      "Files does not delete this: Harness Relay keeps members away from it, or from something in it (its data, the browsers' profiles or files that hold tokens).",
     deleteHolds: "Files is deleting something in this conversation's folder: try again once it is done.",
     cannotDelete: (name, why) =>
       `Could not delete "${name}" (${why}); some of it may be gone. If another program has a file in it open, close it and try again.`,
@@ -3165,16 +3202,16 @@ const en: ServerMessages = {
     notRepository: (path) =>
       `${path} is there, but git does not take it as a repository Harness Relay can use (not one, or not yours): Harness Relay leaves it as it is`,
     noWorktreeBranch: (branch) => `The worktree's branch ${branch} is not there`,
-    linkOut: (path) => `${path} is a link, which would take the agent out of its worktree`,
+    linkOut: (path) => `${path} is a link, which would take the member out of its worktree`,
   },
 
-  noAutoRepo: (dir) => `Will not create a git repository in ${dir}; pick a project folder as the working directory.`,
+  noAutoRepo: (dir) => `Will not create a git repository in ${dir}; pick a project folder instead.`,
   repoTooBroad: (root) =>
-    `The working directory is inside the git repository at ${root}, which is too broad (every turn records the state of the whole folder). Pick a project folder, or run git init in the project folder.`,
+    `The folder is inside the git repository at ${root}, which is too broad (every turn records the state of the whole folder). Pick a project folder, or run git init in the project folder.`,
   outputTooLarge: (cmd) => `The output of git ${cmd} is too large to handle`,
   nothingToApply: 'Nothing to apply',
   applyConflict: (detail) =>
-    `Files in the working directory conflict with these changes; nothing was applied:\n${detail}\nAsk an agent to redo the work on top of the current directory, or merge the branch by hand.`,
+    `Files in the folder conflict with these changes; nothing was applied:\n${detail}\nAsk a member to redo the work on top of the folder as it is now, or merge the branch by hand.`,
 
   planDetail: (plan) => `Plan: ${plan}`,
   defaultModelDetail: (model) => `Default model: ${model}`,
@@ -3198,7 +3235,7 @@ const en: ServerMessages = {
   cliTooOld: (cli, version, min) =>
     `${cli} ${version} is too old: Harness Relay needs ${min} or later. Update it, or install a current one in Settings → ${cli}.`,
   cliRemoveBusy: (cli) =>
-    `A conversation is running, or the lead agent is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before removing ${cli}.`,
+    `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before removing ${cli}.`,
   cliInstallBlocked: (cli, block) =>
     block === 'system'
       ? `Harness Relay cannot install ${cli} on this system. Install it as its own page says.`
@@ -3238,7 +3275,7 @@ const en: ServerMessages = {
     `Could not read your user PATH, which is put back as it was once the installer has run, so the installer was not run: ${detail}`,
   cliUserPathNotBack: (detail) =>
     `Could not put your user PATH back as it was before the installer ran: ${detail}. Harness Relay tries again when it starts next, or before it runs another installer.`,
-  voiceNotReady: 'Voice input is not set up yet. See Settings → Voice input.',
+  voiceNotReady: 'Voice input is not set up yet. See Settings → Appearance → Voice input.',
   voiceBusy: 'Voice input is being installed. Wait for it to finish, or cancel it first.',
   voiceNoJob: 'No install is running',
   voiceNeedsHomebrew:

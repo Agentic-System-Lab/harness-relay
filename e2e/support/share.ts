@@ -78,6 +78,8 @@ export interface OpenOptions {
   api?: (id: string) => { status: number; json?: unknown };
   /** GitHub's answer for every raw file, in place of the gists' (`503`, say). */
   rawStatus?: number;
+  /** A tab already on the viewer: only GitHub's answers change, for what it reads next (its Retry). */
+  reuse?: Page;
 }
 
 type Handler = (route: Route) => Promise<void>;
@@ -132,7 +134,7 @@ export async function openShared(context: BrowserContext, root: string, link: st
       body: JSON.stringify(answer.json ?? { message: 'Not Found' }),
     });
   });
-  const page = await context.newPage();
-  await page.goto(link);
+  const page = o.reuse ?? (await context.newPage());
+  if (!o.reuse) await page.goto(link);
   return { page, frame: page.frameLocator('#share-frame'), rawCalls, apiCalls };
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TeamsConnection } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { Loading } from './Loading';
 
 export function TeamsSignIn({ view, setView }: { view?: TeamsConnection; setView: (value: TeamsConnection) => void }) {
   const t = useT();
@@ -138,7 +139,7 @@ export function TeamsSignIn({ view, setView }: { view?: TeamsConnection; setView
           ? button(a.retryInstall, api.teamsInstall)
           : button(a.checkAgain, api.teamsDisconnect)
         : !view && error && button(a.checkAgain, api.teamsStatus)}
-      {!view && !error && t.common.loading}
+      {!view && !error && <Loading />}
     </div>
   );
 }

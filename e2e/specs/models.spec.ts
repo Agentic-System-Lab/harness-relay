@@ -10,7 +10,7 @@ function memberCard(page: Page, name: string) {
   const drawer = page.getByRole('dialog', { name: 'Team settings' });
   return drawer
     .locator('.agent-card')
-    .filter({ has: page.getByRole('textbox', { name: 'Agent name' }).and(page.locator(`[value="${name}"]`)) });
+    .filter({ has: page.getByRole('textbox', { name: 'Member name' }).and(page.locator(`[value="${name}"]`)) });
 }
 
 /** Picks a member's model and effort in Team settings, and saves the team. */
@@ -82,7 +82,7 @@ test.describe("a member's model and reasoning effort", () => {
   );
 
   test('the default model and effort in Settings are what a member left on Default runs with', async ({ page, relay }) => {
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const card = page.locator('#settings-claude');
     await card.locator('summary', { hasText: 'Default model and reasoning effort' }).click();
     await card.getByRole('combobox', { name: /^Model/ }).selectOption('sonnet');

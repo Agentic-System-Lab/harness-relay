@@ -4,6 +4,7 @@ import { PROVIDER_LABEL, type Provider } from '../../shared/types';
 import { useT } from '../i18n';
 import { settingsHref } from '../route';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 /**
  * Says once in this browser, as New chat opens, which keys of the environment Harness Relay was
@@ -29,9 +30,7 @@ export function WithheldEnvDialog({ items, onClose }: { items: { provider: Provi
       >
         <header className="drawer-head">
           <h2 id="withheld-env-title">{n.title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <p>{n.body}</p>
         <ul className="withheld-env-list small">
@@ -42,7 +41,7 @@ export function WithheldEnvDialog({ items, onClose }: { items: { provider: Provi
         <p className="muted small">{n.hint}</p>
         <footer className="update-foot">
           <span className="update-buttons">
-            <a className="ghost withheld-env-open" href={settingsHref(items[0]!.provider)} onClick={onClose}>
+            <a className="ghost withheld-env-open" href={settingsHref('env')} onClick={onClose}>
               {n.open}
             </a>
             <button type="button" className="primary" onClick={onClose}>

@@ -17,6 +17,10 @@ import {
   send,
   settled,
   startChat,
+  openMoreSettings,
+  flowNext,
+  sendToTeam,
+  unfoldPlan,
 } from '../support/app';
 
 /*
@@ -27,8 +31,8 @@ import {
 /** Shares the open chat as a link (into the fake `gh`'s gist) and returns the page made, its body and the gist's id. */
 async function shareOpenChat(page: Page, relay: RelayServer): Promise<{ html: string; body: string; gistId: string; url: string }> {
   await chooseChatAction(page, 'Share');
-  const dialog = page.getByRole('dialog', { name: 'Share conversation' });
-  await dialog.getByRole('button', { name: 'Create link' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Share this conversation' });
+  await dialog.getByRole('button', { name: 'Create share link' }).click();
   const link = dialog.getByRole('textbox', { name: 'Public link' });
   await expect(link).toHaveValue(/^https:\/\/agentic-system-lab\.github\.io\/harness-relay\/share\/#relay-e2e\/[0-9a-f]{32}$/);
   const url = await link.inputValue();
@@ -59,7 +63,7 @@ test.describe('lead review', () => {
     const id = await startChat(page, 'Check my plan', { autoConfirm: true, leadReview: true });
     const reply = await finishedReply(page, 'Claude');
     const card = reviewCards(page).last();
-    await expect(card).toContainText("Lead agent's review");
+    await expect(card).toContainText("Lead member's review");
     await expect(card).toContainText('The fake lead agent read 1 reply.');
     await expect(card.locator('.review-point')).toHaveCount(1);
     await expect(card.locator('.review-point')).toContainText('Risk');
@@ -124,6 +128,7 @@ test.describe('lead review', () => {
     // Every new chat starts with it off, whatever the last one had.
     await startChat(page, 'Check the draft', { leadReview: true });
     await openNewChat(page);
+    await openMoreSettings(page);
     await expect(page.locator('.creation-fields').getByRole('checkbox', { name: LEAD_REVIEW })).not.toBeChecked();
   });
 
@@ -157,8 +162,8 @@ test.describe('lead review', () => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { leadReview: true });
     await send(page, 'Go e2e:slowreview');
     await finishedReply(page, 'Claude');
-    await expect(reviewCards(page).last()).toContainText("The lead agent (Claude Code) is reviewing the team's replies…");
-    await expect(composer(page)).toHaveAttribute('placeholder', /The lead agent is reviewing the replies/);
+    await expect(reviewCards(page).last()).toContainText("The lead member (Claude Code) is reviewing the team's replies…");
+    await expect(composer(page)).toHaveAttribute('placeholder', /The lead member is reviewing the replies/);
     // While it reviews, its card shows the team design card's mark, turning; stopped, its ✦ instead.
     const mark = reviewCards(page).last().locator('.logo-motion.plan-logo.turning');
     await expect(mark).toBeVisible();
@@ -172,7 +177,7 @@ test.describe('lead review', () => {
     await send(page, 'Again e2e:badreview');
     await expect(reviewCards(page)).toHaveCount(2);
     await expect(reviewCards(page).last()).toContainText(
-      'The lead agent could not review these replies (no JSON review found in the reply)',
+      'The lead member could not review these replies (no JSON review found in the reply)',
     );
     const prompt = relay.fakeLog().findLast((e) => e.prompt?.includes('with your review'))!.prompt!;
     expect(prompt).toContain('<message from="user">\nGo e2e:slowreview\n</message>');
@@ -246,7 +251,7 @@ test.describe('lead review', () => {
     await relay.api(`/api/conversations/${id}/schedule/run`, { body: {} });
     const tray = page.locator('.queue-tray');
     await expect(tray.locator('.queue-title')).toHaveText('1 waiting');
-    await expect(tray).toContainText('Sent once the lead agent has reviewed the replies');
+    await expect(tray).toContainText('Sent once the lead member has reviewed the replies');
     await tray.getByRole('button', { name: 'Skip the review and send now' }).click();
     await expect(reviewCards(page).first()).toContainText('The review was stopped');
     await expect(tray).toBeHidden();
@@ -273,16 +278,16 @@ test.describe('lead review', () => {
     await expect
       .poll(async () => (await relay.api<{ settings: { leadReview?: boolean } }>(`/api/conversations/${id}`)).settings.leadReview)
       .toBe(true);
-    await expect(card).toContainText('Each time the team has answered, the lead agent reads the new replies');
+    await expect(card).toContainText('Each time the team has answered, the lead member reads the new replies');
     await card.getByRole('button', { name: 'Confirm team' }).click();
     await finishedReply(page, 'Claude');
     await expect(reviewCards(page)).toHaveCount(1);
     await expect(reviewCards(page)).toContainText('The fake lead agent read 1 reply.');
     await settled(relay, id);
 
-    // The next question gets a design of its own: the box is still ticked there (the first card has
-    // none now), and its answer is reviewed too.
-    await send(page, 'Now the next part');
+    // The next question, asked of the whole team, gets a design of its own: the box is still ticked
+    // there (the first card has none now), and its answer is reviewed too.
+    await sendToTeam(page, 'Now the next part');
     const next = awaitingPlan(page);
     await expect(next.getByRole('checkbox', { name: LEAD_REVIEW })).toBeChecked();
     await expect(page.locator('.plan-card').first().getByRole('checkbox', { name: LEAD_REVIEW })).toHaveCount(0);
@@ -290,7 +295,8 @@ test.describe('lead review', () => {
     await expect(reviewCards(page)).toHaveCount(2);
     await settled(relay, id);
 
-    // Unticked on the latest card, the answers after are not reviewed.
+    // Unticked on the latest card (folded once confirmed: opened again), the answers after are not reviewed.
+    await unfoldPlan(page);
     const latest = page.locator('.plan-card').filter({ has: page.getByRole('checkbox', { name: LEAD_REVIEW }) });
     await latest.getByRole('checkbox', { name: LEAD_REVIEW }).uncheck();
     await expect
@@ -306,13 +312,16 @@ test.describe('lead review', () => {
     const create = async (review: boolean) => {
       await page.getByRole('button', { name: 'New automation' }).click();
       await page.getByRole('textbox', { name: 'What should the team do?' }).fill('Check the build');
+      await flowNext(page).click();
+      await flowNext(page).click();
+      // Under the summary's More settings.
+      await openMoreSettings(page);
       const box = page.locator('.creation-fields').getByRole('checkbox', { name: LEAD_REVIEW });
       await expect(box).not.toBeChecked();
       await box.setChecked(review);
       // The new chats it opens each time copy its setting, as they copy its other settings.
-      await page.locator('.automation-options > summary').click();
       await page.getByRole('checkbox', { name: 'Start a new chat each time' }).check();
-      await page.getByRole('button', { name: 'Create automation' }).click();
+      await page.getByRole('button', { name: 'Create', exact: true }).click();
       await page.waitForURL(/#\/c\//);
       const id = /#\/c\/([^/?]+)/.exec(page.url())![1]!;
       return (await relay.api<{ settings: { leadReview?: boolean } }>(`/api/conversations/${id}`)).settings.leadReview;
@@ -330,15 +339,17 @@ test.describe('lead review', () => {
     page,
     relay,
   }) => {
-    const id = await startChat(page, 'Check my plan e2e:long', { autoConfirm: true, leadReview: true, title: 'Reviewed chat' });
+    const id = await startChat(page, 'Check my plan e2e:long', { autoConfirm: true, leadReview: true });
     await finishedReply(page, 'Claude');
     await expect(reviewCards(page)).toContainText('Suggested next steps');
+    // Used at once, the design folded once its team answered: opened, it has the box.
+    await unfoldPlan(page);
     await expect(page.locator('.plan-review')).toHaveCount(1);
     await settled(relay, id);
 
     const { body, url } = await shareOpenChat(page, relay);
     // The review: its summary, the point and the member it is about (as text), the steps.
-    expect(body).toContain("Lead agent's review");
+    expect(body).toContain("Lead member's review");
     expect(body).toContain('The fake lead agent read 1 reply.');
     // The point's @name links to the words it quotes, marked in the reply as in the chat (no script runs there).
     const target = /<a class="review-reply-link" href="#(quote-[^"]+-0)">@Claude<\/a>/.exec(body)?.[1];
@@ -471,7 +482,7 @@ test.describe('lead review in Chinese, on a narrow phone', () => {
     await send(page, 'Check it e2e:markdown');
     await finishedReply(page, 'Claude');
     const card = reviewCards(page).last();
-    await expect(card).toContainText('首席 agent 的審閱');
+    await expect(card).toContainText('首席成員的審閱');
     await expect(card.locator('.review-kind')).toHaveText('風險');
     await expect(card).toContainText('建議的下一步');
     await expect(card).toContainText('讀了 1 則回覆');

@@ -8,11 +8,16 @@ import {
   awaitingPlan,
   chatId,
   confirmTeam,
+  composer,
   finishedReply,
+  openTeamChat,
   replies,
   send,
   settled,
   startChat,
+  sendToTeam,
+  unfoldPlan,
+  TURN_MS,
 } from '../support/app';
 import { eachHalf, sharedPermission, teamOf, withClis } from '../support/clis';
 
@@ -114,9 +119,12 @@ test.describe('auto team with exhausted CLI quotas', () => {
     const claudeUsage = relay.fakeLog().find((entry) => entry.cli === 'claude' && entry.usage === 42);
     expect(claudeUsage?.home).toBeTruthy();
     writeFileSync(join(claudeUsage!.home!, 'e2e-plan-exhausted'), '');
-    await send(page, 'Choose Claude again e2e:team=claude');
-    await expect(page.locator('.plan-card').last()).toContainText('adjusted to use available accounts or models');
+    // Claude answered alone: the whole team (a new design) only when asked.
+    await sendToTeam(page, 'Choose Claude again e2e:team=claude');
     await expect((await finishedReply(page, 'Claude')).locator('.provider-tag')).toHaveText('Codex');
+    // Used at once, the design folds once its team answered (unless it explains a fallback); opened, it says what it adjusted.
+    if (await page.locator('.plan-card.plan-folded').count()) await unfoldPlan(page);
+    await expect(page.locator('.plan-card').last()).toContainText('adjusted to use available accounts or models');
 
     const conv = await settled(relay, id);
     expect(conv.messages.findLast((m) => m.plan)?.plan?.agents?.map((a) => a.provider)).toEqual(['codex']);
@@ -132,7 +140,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
       await relay.api('/api/settings', { method: 'PUT', body: { lead: { provider: 'claude' } } });
       const id = await startChat(page, 'Choose a team', { permission: 'read-only' });
       const card = awaitingPlan(page);
-      const warning = card.getByText(/The lead agent \(Claude Code\) reached its 5-hour limit/);
+      const warning = card.getByText(/The lead member \(Claude Code\) reached its 5-hour limit/);
       await expect(warning).toContainText('reported reset time');
       await expect(card).toContainText('Default team for this task · General-question panel');
       await page.reload();
@@ -152,7 +160,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
       const id = await startChat(page, 'Choose a team', { autoConfirm: true, permission: 'read-only' });
       const card = page.locator('.plan-card.failed');
       await expect(card.getByRole('status').filter({ hasText: 'No models are available for this team.' })).toBeVisible();
-      await expect(card.getByRole('status').filter({ hasText: /lead agent .* was unavailable for this design/ })).toBeVisible();
+      await expect(card.getByRole('status').filter({ hasText: /lead member .* was unavailable for this design/ })).toBeVisible();
 
       const conv = await settled(relay, id);
       expect(conv.messages.find((m) => m.plan)?.plan?.status).toBe('failed');
@@ -175,6 +183,13 @@ test.describe('team design progress and model checks', () => {
 
     const activity = awaitingPlan(page).locator(progress);
     await expect(activity).toHaveAttribute('open', '', { timeout: 45_000 });
+    // Right under the card's title, before the team and its roles.
+    expect(
+      await awaitingPlan(page).evaluate(
+        (card, sel) => Boolean(card.querySelector(':scope > .plan-head')?.nextElementSibling?.matches(sel)),
+        progress,
+      ),
+    ).toBe(true);
     await expect(activity.locator('li.tool.done').last()).toContainText('Testing model response');
     const probes = relay.fakeLog(true).filter((e) => e.prompt?.includes('Reply with exactly RELAY_MODEL_OK.'));
     expect(probes.map((e) => e.cli)).toEqual(['claude']);
@@ -314,11 +329,120 @@ test.describe('a new chat', () => {
     await expect(page.locator('.plan-card.planning').last()).toContainText('Team design was stopped');
   });
 
+  test('while the lead member designs the next team, the line above the box says no one answers next, and the still-working line lines up with the box', async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await startChat(page, 'Hello there');
+    await confirmTeam(page);
+    await finishedReply(page, 'Claude', TURN_MS);
+    const route = page.locator('.composer-context .follow-up-route');
+    await expect(route).toContainText('@Claude answers next');
+
+    // Asked again: what is typed now goes with the question, as the box says, so no route is shown.
+    await sendToTeam(page, 'Once more e2e:slowplan=30');
+    await expect(page.locator('.plan-card.planning')).toBeVisible();
+    await expect(composer(page)).toHaveAttribute('placeholder', /choosing the team/);
+    await expect(route).toHaveCount(0);
+    await page.clock.fastForward(11_000);
+    const line = page.locator('.still-working');
+    await expect(line).toBeVisible();
+    const [lineBox, boxBox] = [(await line.boundingBox())!, (await page.locator('.composer-wrap').boundingBox())!];
+    expect(Math.abs(lineBox.x - boxBox.x)).toBeLessThan(1);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(page.locator('.plan-card.planning').last()).toContainText('Team design was stopped');
+  });
+
+  test('something still loading shows the logo turning, named for a screen reader, not the word', async ({ page }) => {
+    // The notifications held back: the inbox waits for them.
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route('**/api/notifications', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByRole('button', { name: /^Notifications/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Notifications' });
+    const loading = dialog.getByRole('status', { name: 'Loading…' });
+    await expect(loading).toBeVisible();
+    await expect(loading.locator('.logo-spinner')).toBeVisible();
+    await expect(dialog).not.toContainText('Loading', { useInnerText: true });
+    release();
+    await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
+    await expect(loading).toHaveCount(0);
+  });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`New chat's example pills stay on one line at every width, scrolling sideways where they do not fit (${lang})`, async ({
+        page,
+      }) => {
+        await page.goto(page.url().replace(/#.*$/, '') + '#/new');
+        const pills = page.locator('.example-pills').first();
+        for (const width of [320, 390, 820, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          await expect(pills.locator('.example-pill')).toHaveCount(3);
+          const r = await pills.evaluate((el) => ({
+            lines: new Set([...el.children].map((c) => Math.round(c.getBoundingClientRect().top))).size,
+            fits: el.scrollWidth <= el.clientWidth + 1,
+          }));
+          expect(r.lines, `${width}px`).toBe(1);
+          // The three Chinese ones fit a phone's width; the English ones from a tablet's.
+          if ((lang === 'zh-TW' && width >= 390) || width >= 820) expect(r.fits, `${width}px`).toBe(true);
+        }
+      });
+    });
+
+  for (const phone of [false, true])
+    test(`a question's usage line sits under it: 8px below the question, 12px above the team's card (${phone ? 'phone' : 'desktop'})`, async ({
+      page,
+    }) => {
+      await startChat(page, 'Hello there');
+      await confirmTeam(page);
+      await finishedReply(page, 'Claude', TURN_MS);
+      // A phone's width (its messages 22px apart, not 26px): the same gaps.
+      if (phone) await page.setViewportSize({ width: 390, height: 844 });
+      const usage = page.locator('.question-usage').first();
+      await expect(usage).toBeVisible();
+      const [question, line, card] = await Promise.all([
+        page.locator('.msg-user').first().boundingBox(),
+        usage.boundingBox(),
+        page.locator('.plan-card').first().boundingBox(),
+      ]);
+      expect(Math.round(line!.y - (question!.y + question!.height))).toBe(8);
+      expect(Math.round(card!.y - (line!.y + line!.height))).toBe(12);
+    });
+
+  test('a team the user confirms folds into one line at once, and opens again from it', async ({ page }) => {
+    await startChat(page, 'Take a moment e2e:slow=5');
+    const card = awaitingPlan(page).last();
+    await expect(card).toBeVisible({ timeout: DESIGN_MS });
+    // Waiting for the user: open, its Confirm in view.
+    await expect(page.locator('.plan-card.plan-folded')).toHaveCount(0);
+    await confirmTeam(page);
+    const folded = page.locator('.plan-card.plan-folded');
+    await expect(folded).toHaveText(/^(Team confirmed|Answering): @Claude.*View team\s*$/s, { useInnerText: true });
+    await unfoldPlan(page);
+    await expect(page.locator('.plan-card').last()).toContainText('Team confirmed');
+    await page.locator('.plan-card').last().getByRole('button', { name: 'Hide' }).click();
+    await expect(folded).toBeVisible();
+    await expect(folded).toHaveText(/^Answer(ing|ed): @Claude.*View team\s*$/s, { timeout: TURN_MS, useInnerText: true });
+  });
+
   test("with the lead agent's teams used without asking, the team answers right away", async ({ page }) => {
     await startChat(page, 'Hello there', { autoConfirm: true });
-    await expect(page.locator('.plan-card').last()).toContainText('Used without asking', { timeout: DESIGN_MS });
-    await expect(await finishedReply(page, 'Claude')).toContainText('You said: “Hello there”.');
+    await expect(await finishedReply(page, 'Claude', DESIGN_MS + TURN_MS)).toContainText('You said: “Hello there”.');
     await expect(awaitingPlan(page)).toHaveCount(0);
+    // Once its team answered, the design gives the answer the room: one line, and View team opens it.
+    const folded = page.locator('.plan-card.plan-folded');
+    // What it shows (the whole design is kept hidden in it, for a shared page).
+    await expect(folded).toHaveText(/^Answered: @Claude.*View team\s*$/s, { useInnerText: true });
+    await unfoldPlan(page);
+    await expect(page.locator('.plan-card').last()).toContainText('Used without asking');
+    await expect(page.locator('.plan-card').last().locator('.plan-members strong')).toHaveText(['@Claude']);
+    await page.locator('.plan-card').last().getByRole('button', { name: 'Hide' }).click();
+    await expect(folded).toBeVisible();
   });
 
   // The CLIs with a sign-in, then the open agents (those whose fake is written), each in teams the lead
@@ -356,4 +480,20 @@ test.describe('a new chat', () => {
     await expect(await finishedReply(page, 'Codex')).toContainText('You said: “Second question”.');
     await expect(replies(page, 'Claude')).toHaveCount(1);
   });
+});
+
+test('offline, the chat says it cannot reach Harness Relay, keeps the draft, and reconnects by itself', async ({ page, relay }) => {
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  const box = composer(page);
+  await box.fill('Half a thought');
+  await page.context().setOffline(true);
+  const banner = page.locator('.offline-banner');
+  await expect(banner).toContainText("Can't reach Harness Relay on this computer. Your draft is still here.");
+  await expect(banner).toContainText('Reconnecting');
+  // Neutral, its dot amber: no card waits for the user here.
+  await expect(banner.locator('i.warn')).toHaveCount(1);
+  await expect(box).toHaveValue('Half a thought');
+  await page.context().setOffline(false);
+  await expect(banner).toBeHidden();
+  await expect(box).toHaveValue('Half a thought');
 });

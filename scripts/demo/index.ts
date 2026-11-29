@@ -20,7 +20,7 @@
  * <minutes> per agent step (default 25), --no-build, --dry.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeTree } from '../../src/server/fsRemove';
 import { DEFAULT_OUT, DEMO_LANGS, ROOT, type DemoLang } from './common';
@@ -91,6 +91,19 @@ const logger =
   (...a: unknown[]) =>
     console.log(new Date().toTimeString().slice(0, 8), `[${lang}]`, ...a);
 
+/**
+ * The chat's folder: a clone of this repository's last commit at a path that names no one's home folder,
+ * fresh for each recording (the agents' commands, and their approval cards, show it), one for each language.
+ */
+export function demoRepo(lang: DemoLang): string {
+  const dir = join('/tmp/hr-demo', lang, 'harness-relay');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, '..'), { recursive: true });
+  const r = spawnSync('git', ['clone', '--quiet', '--depth', '1', `file://${ROOT}`, dir], { stdio: 'inherit' });
+  if (r.status !== 0) throw new Error(`Could not clone the repository into ${dir}`);
+  return dir;
+}
+
 async function recordOne(o: Options, lang: DemoLang, port: number): Promise<void> {
   const log = logger(lang);
   const dir = join(o.out, lang);
@@ -99,10 +112,11 @@ async function recordOne(o: Options, lang: DemoLang, port: number): Promise<void
   removeTree(dir, { restore: true });
   if (existsSync(dir)) throw new Error(`Could not remove the last recording in ${dir}`);
   mkdirSync(dir, { recursive: true });
-  const server = await startServer(port, join(dir, 'relay-data'), join(dir, 'server.log'));
-  log('Harness Relay on', server.base);
+  const cwd = demoRepo(lang);
+  const server = await startServer(port, join(dir, 'relay-data'), join(dir, 'server.log'), { cwd });
+  log('Harness Relay on', server.base, 'in', cwd);
   try {
-    await checkProviders(server.base, log);
+    await checkProviders(server.base, log, cwd);
     const frames = await record({ lang, outDir: dir, port, dry: o.dry, waitLimitMin: o.wait }, server.base, log);
     log(o.dry ? `dry run done: ${frames} frames, the new chat form in ${join(dir, 'dry.png')}` : `recorded ${frames} frames in ${dir}`);
   } finally {

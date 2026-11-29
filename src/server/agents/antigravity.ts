@@ -289,7 +289,15 @@ export function antigravityProjectFingerprint(files: readonly string[], length =
     h.update(`${path}\0`);
     if (st.isDirectory()) {
       if (depth > 4) return;
-      for (const name of readdirSync(path).sort()) add(join(path, name), depth + 1);
+      let names: string[];
+      try {
+        names = readdirSync(path).sort();
+      } catch {
+        // A folder it may not list: its name stands for it, so the turn goes on.
+        h.update('\0unreadable\0');
+        return;
+      }
+      for (const name of names) add(join(path, name), depth + 1);
     } else if (st.size <= 1 << 20) {
       try {
         h.update(readFileSync(path));
@@ -323,6 +331,8 @@ async function antigravityProjectGate(o: RunOptions): Promise<void> {
         tool: `Antigravity project setup ${antigravityProjectFingerprint(files)}`,
         detail: shown.join(', '),
         reason: t().antigravityProjectSetup,
+        // Code that runs outside the sandbox: "Approve for me" leaves it to the user.
+        grant: true,
       })
     : { allow: false };
   if (o.signal.aborted) throw new AgentRunError(t().stopped, true);

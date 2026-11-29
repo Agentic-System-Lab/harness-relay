@@ -7,6 +7,7 @@ import {
   permissionLevel,
   PREVIEW_NOT_READY,
   type AppPreviewRequest,
+  type AgentConfig,
   type ApprovalAnswer,
   type ChatMessage,
   type Conversation,
@@ -34,6 +35,7 @@ import {
   type PreviewSuggestion,
 } from '../appPreview';
 import { OPEN_COMPUTER } from '../computer';
+import { folderName } from '../memory';
 import { highlightsByReply, nextReviewStart } from '../../shared/review';
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
@@ -52,6 +54,11 @@ import {
   showsToEnd,
   teamToEdit,
   savedCommandsKey,
+  waitingDecisions,
+  answeredAfter,
+  failedRound,
+  memberStates,
+  type MemberState,
 } from '../chat';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
@@ -73,6 +80,7 @@ import { pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
   BranchIcon,
+  CheckIcon,
   ClockIcon,
   ComputerIcon,
   FolderIcon,
@@ -90,6 +98,9 @@ import { RoleText } from './RoleText';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
+import { Loading } from './Loading';
+import { placeFiles } from '../filePlaces';
+import type { FilePlace } from './ResultCard';
 
 // Loaded when first opened, not with the chat: the file browser, the schedule and sharing.
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
@@ -188,6 +199,83 @@ interface Props {
   onChanged: () => void;
 }
 
+/** The status row: each member, and where it stands in the question the team answers now. */
+function TeamStatus({
+  states,
+  running,
+  onRetry,
+}: {
+  states: { agent: AgentConfig; state: MemberState; messageId?: string }[];
+  running: boolean;
+  onRetry: (messageId: string) => void;
+}) {
+  const t = useT();
+  return (
+    <ul className="team-status" aria-label={t.chat.teamStatus}>
+      {states.map(({ agent, state, messageId }) => (
+        <li key={agent.id} className={`member-state ${state}`} style={{ ['--accent' as string]: PROVIDER_COLOR[agent.provider] }}>
+          <span className="avatar xs" aria-hidden>
+            {initials(agent.name)}
+          </span>
+          <b>{agent.name}</b>
+          <span className="member-state-text">{t.chat.memberState[state]}</span>
+          {/* Failed: Retry, once the rest of the team is done (9.3). */}
+          {state === 'error' && messageId && !running && (
+            <button type="button" className="link-button member-retry" onClick={() => onRetry(messageId)}>
+              {t.message.retry}
+            </button>
+          )}
+          {state === 'done' ? (
+            <span className="member-state-sign" aria-hidden>
+              <CheckIcon size={14} />
+            </span>
+          ) : (
+            <i className="member-state-dot" aria-hidden />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** How long the team works before the chat says the user can do something else meanwhile. */
+export const SLOW_MS = 10_000;
+
+/** Whether `busy` has lasted longer than SLOW_MS, until it ends. */
+function useSlow(busy: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!busy) return;
+    const timer = window.setTimeout(() => setSlow(true), SLOW_MS);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
+  return slow;
+}
+
+/** Whether any of the elements with these ids (space-separated) shows in the viewport. */
+function useAnyInView(ids: string): boolean {
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    setInView(false);
+    if (!ids || typeof IntersectionObserver === 'undefined') return;
+    const seen = new Set<Element>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) seen.add(e.target);
+        else seen.delete(e.target);
+      }
+      setInView(seen.size > 0);
+    });
+    for (const id of ids.split(' ')) {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [ids]);
+  return inView;
+}
+
 export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, conversations, pins, onPin, onChanged }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
@@ -247,6 +335,14 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     }
   }, []);
   const [filesOpen, setFilesOpen] = useState(false);
+  /** A reply's result card's Open: the Files panel, on that file. */
+  const openFileInPanel = useCallback(
+    (place: FilePlace) => {
+      placeFiles(id, place.root, place.path);
+      setFilesOpen(true);
+    },
+    [id],
+  );
   /** The share dialog is open: for the whole conversation, or up to and including one reply (`upTo`). */
   const [share, setShare] = useState<{ upTo?: string } | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
@@ -779,23 +875,32 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     setAppPreview({ request: ready.request, label: '@' + ready.agentName, agentName: ready.agentName });
   }, [ready]);
 
+  // The cards waiting for the user's decision, and whether one is on screen: the reminder above the
+  // message box goes back to them, and stays neutral while one shows (the card has the colour then).
+  const decisions = useMemo(() => (state.conv ? waitingDecisions(state.conv.messages) : []), [state.conv]);
+  const decisionInView = useAnyInView(decisions.map((d) => d.anchor).join(' '));
+
+  // Still at work after 10 seconds (8.8, 9.3): a line says so; the message box stays usable.
+  const slow = useSlow(state.running);
+
   const { conv, running, active, command, held } = state;
-  if (!conv) return <div className="page-center muted">{error || t.common.loading}</div>;
+  if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
   // Approval requests still waiting for an answer (only while the agent's turn is running), but those
   // the lead agent still reviews ("Approve for me"): they wait for nobody yet. And the browser handed to
   // the user (`browser_hand_over`), waiting for them to take it over.
-  const pending = conv.messages.flatMap((m) =>
-    m.status === 'streaming'
-      ? m.parts.flatMap((p) =>
-          p.type === 'approval' && p.status === 'pending' && p.review?.status !== 'reviewing'
-            ? [{ anchor: `approval-${p.id}`, agent: m.agentName ?? 'agent', handover: false }]
-            : p.type === 'handover' && p.status === 'pending'
-              ? [{ anchor: `handover-${p.id}`, agent: m.agentName ?? 'agent', handover: true }]
-              : [],
-        )
-      : [],
-  );
+  const pending = decisions.filter((d) => !d.anchor.startsWith('outbox-'));
+  /** Back to the first card that waits for the user: centred, and focused for the keyboard. */
+  const toDecision = () => {
+    const el = decisions[0] && document.getElementById(decisions[0].anchor);
+    if (!el) return;
+    // Stop following first: another agent's output would pull the list back down mid-scroll.
+    stopFollowing();
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+    el.focus({ preventScroll: true });
+  };
   const hasUserMessage = conv.messages.some((m) => m.author.kind === 'user');
   const waitingForTeam = autoTeam && conv.agents.length === 0;
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
@@ -850,6 +955,13 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     else fallbackStatus = t.plan.canContinue;
   }
 
+  /** Who answered a team design's question since: the design folds into one line once they do (MessageItem's PlanCard). */
+  const planAnswer = (m: ChatMessage, i: number) => {
+    if (m.plan?.status !== 'ready') return {};
+    const { names, live } = answeredAfter(conv.messages, i);
+    return names.length ? { answeredBy: names.map((n) => `@${n}`).join(t.common.listSeparator), answering: live } : {};
+  };
+
   const selectedAuthor = followUpChoice && conv.messages.find((m) => m.id === followUpChoice.id)?.author;
   const selectedMember = selectedAuthor?.kind === 'agent' ? conv.agents.find((a) => a.id === selectedAuthor.agentId) : undefined;
 
@@ -857,7 +969,14 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     setError('');
     try {
       stick.current = true;
-      await api.send(conv.id, text, attachments, interrupt, followUp);
+      try {
+        await api.send(conv.id, text, attachments, interrupt, followUp);
+      } catch (e) {
+        // The member who answered last, by default (not a reply the user picked), and the team started
+        // something meanwhile (an automation, an automatic fix): sent as an ordinary message, it queues.
+        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice)) throw e;
+        await api.send(conv.id, text, attachments, interrupt);
+      }
       setFollowUpChoice(undefined);
       return true;
     } catch (e) {
@@ -1040,7 +1159,14 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
         </div>
       </header>
 
-      {!connected && !gone && <div className="banner">{t.chat.reconnecting}</div>}
+      {/* Neutral, its dot amber, or blue while a card waits for the user (one amber place on the screen). The draft stays. */}
+      {!connected && !gone && (
+        <div className="banner offline-banner" role="status">
+          <i className={decisions.length ? 'info' : 'warn'} aria-hidden />
+          <span>{t.chat.offline}</span>
+          <small>{t.chat.reconnecting}</small>
+        </div>
+      )}
 
       <div
         className="messages"
@@ -1075,10 +1201,12 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
                 onPreview={openReplyPreview}
                 onDiff={onDiff}
                 onApply={onApply}
+                onOpenFile={openFileInPanel}
                 onResend={onResend}
                 onConfirmPlan={onConfirmPlan}
                 onDeclinePlan={onDeclinePlan}
                 latestPlan={m.id === latestPlanId}
+                {...planAnswer(m, i)}
                 fallbackStatus={m.id === lastDesignOrQuestion?.id ? fallbackStatus : undefined}
                 scheduleText={m.plan ? conv.schedule?.text : undefined}
                 onSavePlan={onSavePlan}
@@ -1181,20 +1309,6 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
             <ArrowDownIcon size={18} />
           </button>
         )}
-        {pending.length > 0 && (
-          <button
-            type="button"
-            className="approval-banner"
-            onClick={() => {
-              // Stop following first: another agent's output would pull the list back down mid-scroll.
-              stopFollowing();
-              document.getElementById(pending[0]!.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }}
-          >
-            ⏸ {pending.map((p) => `@${p.agent}`).join(t.common.listSeparator)} ·{' '}
-            {pending.every((p) => p.handover) ? t.browserHandover.banner : t.approval.waiting}
-          </button>
-        )}
         {questions.length > 0 && pending.length === 0 && (
           <button
             type="button"
@@ -1220,6 +1334,22 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
             {t.chat.preparingTracking}
           </p>
         )}
+        {/* Who works now, while the team answers (not while the lead agent designs or reviews). */}
+        {(() => {
+          // While the team answers (not while the lead member designs or reviews); after it, while a member failed.
+          const states = conv.agents.length ? memberStates(conv.messages, conv.agents, active) : [];
+          if (running && !designing && !reviewing && states.length)
+            return <TeamStatus states={states} running onRetry={(id) => void onRetry(id)} />;
+          if (!running && !designing && failedRound(states))
+            return <TeamStatus states={states.filter((s) => s.state !== 'wait')} running={false} onRetry={(id) => void onRetry(id)} />;
+          return null;
+        })()}
+        {/* Not while a card waits for the user: then it is the user the team waits for. */}
+        {slow && running && !decisions.length && (
+          <p className="still-working" role="status">
+            {t.chat.stillWorking}
+          </p>
+        )}
         <QueueTray
           queue={conv.queue ?? []}
           state={awaitingConfirm || designing ? 'confirm' : reviewing ? 'review' : running ? 'busy' : checksHeld ? 'checks' : 'stopped'}
@@ -1241,6 +1371,10 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
           reviewing={reviewing}
           steering={Boolean(conv.settings.steer)}
           skipQuestion={questions.length > 0}
+          autoTeam={autoTeam}
+          decisions={decisions.length}
+          decisionInView={decisionInView}
+          onDecisions={toDecision}
           placeholder={
             // Nothing can be sent while its folder is held: say why, and how it ends.
             held
@@ -1273,7 +1407,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
           restore={restore}
         />
         <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
-          📁 {cwdsOf(conv.settings).join(' · ')}
+          📁 {cwdsOf(conv.settings).map(folderName).join(' · ')}
         </p>
       </div>
 
@@ -1382,7 +1516,7 @@ function DiffModal({ title, load, onClose }: { title: string; load: () => Promis
         {error ? (
           <p className="error-line">{error}</p>
         ) : text === null ? (
-          <p className="muted">{t.common.loading}</p>
+          <Loading />
         ) : text.trim() ? (
           <DiffView text={text} />
         ) : (

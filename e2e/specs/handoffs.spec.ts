@@ -12,7 +12,7 @@ import { CLIS, chatWith, cli, eachCli, relaySandbox } from '../support/clis';
  * for the working directory and never shown again; a <command> block (`e2e:command`) proposes a fixed
  * command the user saves and tries, which Harness Relay runs in its own sandbox with the secret in a
  * file, its output masked; a <command-run> block (`e2e:commandrun`) puts one run in the outbox, which
- * Send runs with its input. Settings → Secrets and commands lists the names and removes them. Once its
+ * Send runs with its input. Settings → Advanced → Secrets and commands lists the names and removes them. Once its
  * code changes, a run waits for the user's approval (on its card, or on the run waiting in the outbox),
  * which runs nothing; a command whose runs publish something (`e2e:publishes`) asks before a try; and a
  * schedule an agent proposes may run a saved command alone (`e2e:propose=command`). A reply that wrote a
@@ -68,7 +68,7 @@ test.describe('secrets and fixed commands', () => {
     await expect(settingsCard).toContainText('E2E_TOKEN');
     page.once('dialog', (d) => void d.accept());
     await settingsCard.getByRole('button', { name: 'Remove' }).click();
-    await expect(settingsCard).toContainText('No working directory keeps secrets or fixed commands yet.');
+    await expect(settingsCard).toContainText('No folder keeps secrets or fixed commands yet.');
   });
 
   // Every CLI, as the check and the run that asks happen around any CLI's turn: in full access, where no
@@ -160,7 +160,7 @@ test.describe('secrets and fixed commands', () => {
       .getByRole('region', { name: /Claude/ })
       .filter({ hasText: 'Run the fixed command "e2e-check" once' });
     await expect(outbox).toContainText('hello from the outbox');
-    await outbox.getByRole('button', { name: 'Send' }).click();
+    await outbox.getByRole('button', { name: 'Confirm and send' }).click();
     await expect(outbox).toContainText('done (exit code 0)', { timeout: 60_000 });
     // The chat's note says it ran, and shows its output, secrets masked (never "not sent").
     const note = page.locator('.msg-system').filter({ hasText: 'Ran the fixed command "e2e-check" once: done (exit code 0).' });
@@ -194,14 +194,14 @@ test.describe('secrets and fixed commands', () => {
       .filter({ hasText: 'Run the fixed command "e2e-check" once' });
     await expect(again).toContainText("This fixed command's code changed since it was saved or approved", { timeout: 30_000 });
     await expect(again.locator('.handoff-changed')).toContainText('helper.py');
-    await again.getByRole('button', { name: 'Send' }).click();
+    await again.getByRole('button', { name: 'Confirm and send' }).click();
     await expect(again.locator('.error-line')).toContainText('look at the changes on this card and approve them');
-    await expect(again).toContainText('Waiting for you');
+    await expect(again).toContainText('Needs your decision');
     await again.getByRole('button', { name: 'Show the changes' }).click();
     await expect(again.locator('.handoff-code-files')).toContainText('print("e2e helper, third")');
     await again.getByRole('button', { name: 'Approve the changes' }).click();
     await expect(again).not.toContainText("This fixed command's code changed");
-    await again.getByRole('button', { name: 'Send' }).click();
+    await again.getByRole('button', { name: 'Confirm and send' }).click();
     await expect(again).toContainText('done (exit code 0)', { timeout: 60_000 });
     await settled(relay, id);
     await expect(page.locator('body')).not.toContainText(VALUE);

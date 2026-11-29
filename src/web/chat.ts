@@ -654,3 +654,88 @@ export function savedCommandsKey(messages: readonly { parts: readonly MessagePar
     for (const p of m.parts) if (p.type === 'command' && p.status === 'saved') saved.push(`${p.commandId ?? ''}:${p.proposal.name}`);
   return saved.join('|');
 }
+
+/** A card that waits for the user's decision: where it is on the page (an element id), and whose. */
+export interface WaitingDecision {
+  anchor: string;
+  agent: string;
+  /** The browser handed over to the user (`browser_hand_over`), not a question to answer. */
+  handover: boolean;
+}
+
+/**
+ * The cards waiting for the user's decision, approvals first: approval requests and browser hand-overs
+ * of turns still running (but those the lead agent still reviews: they wait for nobody yet), then what
+ * an agent asked to send or write (the outbox), which waits after its turn ends too.
+ */
+export function waitingDecisions(messages: ChatMessage[]): WaitingDecision[] {
+  const live = messages.flatMap((m) =>
+    m.status === 'streaming'
+      ? m.parts.flatMap((p) =>
+          p.type === 'approval' && p.status === 'pending' && p.review?.status !== 'reviewing'
+            ? [{ anchor: `approval-${p.id}`, agent: m.agentName ?? 'agent', handover: false }]
+            : p.type === 'handover' && p.status === 'pending'
+              ? [{ anchor: `handover-${p.id}`, agent: m.agentName ?? 'agent', handover: true }]
+              : [],
+        )
+      : [],
+  );
+  const outbox = messages.flatMap((m) =>
+    m.parts.flatMap((p) =>
+      p.type === 'outbox' && p.status === 'pending' ? [{ anchor: `outbox-${p.id}`, agent: m.agentName ?? 'agent', handover: false }] : [],
+    ),
+  );
+  return [...live, ...outbox];
+}
+
+/**
+ * Who answered a team design's question (the replies after the design at `index`, until the next
+ * question), in order, and whether one of them still answers: a design used at once folds into a line
+ * saying so once its team answers.
+ */
+export function answeredAfter(messages: ChatMessage[], index: number): { names: string[]; live: boolean } {
+  const names: string[] = [];
+  let live = false;
+  for (const m of messages.slice(index + 1)) {
+    if (m.author.kind === 'user') break;
+    if (m.author.kind !== 'agent') continue;
+    const name = m.agentName ?? 'agent';
+    if (!names.includes(name)) names.push(name);
+    if (m.status === 'streaming') live = true;
+  }
+  return { names, live };
+}
+
+/** Where a member stands in the question the team answers now (the status row above the message box). */
+export type MemberState = 'wait' | 'work' | 'done' | 'error' | 'stopped';
+
+/**
+ * Each member's state in the current question while the team works: working when it speaks now, done or
+ * failed by its latest reply since the user last wrote, else waiting for its turn.
+ */
+export function memberStates(
+  messages: ChatMessage[],
+  agents: AgentConfig[],
+  active: string[],
+): { agent: AgentConfig; state: MemberState; messageId?: string }[] {
+  const since = messages.findLastIndex((m) => m.author.kind === 'user');
+  const latest = new Map<string, ChatMessage>();
+  for (const m of messages.slice(since + 1)) if (m.author.kind === 'agent') latest.set(m.author.agentId, m);
+  return agents.map((agent) => {
+    if (active.includes(agent.id)) return { agent, state: 'work' };
+    const last = latest.get(agent.id);
+    if (!last) return { agent, state: 'wait' };
+    if (last.status === 'streaming') return { agent, state: 'work' };
+    // Stopped (the user's Stop): neither done nor failed.
+    const state: MemberState = last.status === 'error' ? 'error' : last.status === 'aborted' ? 'stopped' : 'done';
+    return { agent, state, messageId: last.id };
+  });
+}
+
+/**
+ * The status row after the run: only while a member of the last round failed (with Retry beside it), and
+ * then only the members who answered.
+ */
+export function failedRound(states: { state: MemberState }[]): boolean {
+  return states.some((s) => s.state === 'error');
+}

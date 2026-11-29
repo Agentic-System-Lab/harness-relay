@@ -4,7 +4,7 @@
  *
  *   npm run use-cases                                  record, share, cut and publish all twelve, both languages
  *   npm run use-cases -- record --case fix-a-bug       one step, one use case (repeatable), or one language
- *   npm run use-cases -- record --dry                  check each start page and setup, without agents
+ *   npm run use-cases -- record --dry                  check each start page, setup and form up to what it sends, without agents
  *
  * Steps (all four when none is named):
  *   record   build the UI, then for each use case and language: make its working directory fresh, start
@@ -23,15 +23,16 @@
  * Options: --case <slug> (repeatable; default all), --lang en|zh-TW (repeatable; default both), --out
  * <dir> (default data/use-cases), --root <dir> (the working directories and servers' data, default
  * /tmp/hr-demo: short, and outside this repository), --port <n> (default 8800), --wait <minutes> per
- * agent step (default 25), --parallel <n> (use cases recorded at once, default 1), --no-build, --dry (in
- * folders of its own, so that the last recordings' data stays to share).
+ * agent step (default 25), --parallel <n> (use cases recorded at once, default 1), --no-build, --dry (each
+ * use case's steps up to what it would send the agents, a screenshot of each in dry-*.png and of what it
+ * sends in dry.png; in folders of its own, so that the last recordings' data stays to share).
  */
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeTree } from '../../../src/server/fsRemove';
 import { DEMO_LANGS, ROOT, type DemoLang } from '../common';
-import { api, checkProviders, recordSession, sleep, startServer, type Log } from '../recorder';
+import { DryStop, api, checkProviders, recordSession, sleep, startServer, type Log } from '../recorder';
 import { USE_CASES, useCase, type UseCase } from './cases';
 
 const STEPS = ['record', 'share', 'cut', 'publish'] as const;
@@ -162,24 +163,33 @@ async function recordOne(o: Options, uc: UseCase, lang: DemoLang): Promise<void>
       await uc.setup?.(server.base, prepared, lang);
       let id = '';
       const frames = await recordSession(
-        { lang, outDir: dir, waitLimitMin: o.wait, approvals: uc.approvals, skip: lang === 'en' ? /Skip/ : /略過/ },
+        { lang, outDir: dir, waitLimitMin: o.wait, approvals: uc.approvals, skip: lang === 'en' ? /Skip/ : /略過/, dry: o.dry },
         server.base,
         log,
         uc.start.hash,
         uc.start.ready,
         async (s) => {
+          // A dry run: the start page, then the use case's own steps up to what it would send the agents.
           if (o.dry) {
             await sleep(800);
-            await s.page.screenshot({ path: join(dir, 'dry.png') });
-            return;
+            await s.dryShot('start');
           }
-          id = await uc.drive(s, prepared);
+          try {
+            id = await uc.drive(s, prepared);
+          } catch (e) {
+            if (!(o.dry && e instanceof DryStop)) throw e;
+          }
+          if (o.dry && !existsSync(join(dir, 'dry.png'))) throw new Error(`${uc.slug}: the dry run ended without reaching what it sends`);
         },
       );
-      if (id)
+      if (id && !o.dry)
         writeFileSync(join(dir, 'conversation.json'), JSON.stringify(await api(server.base, `/api/conversations/${id}`), null, 1) + '\n');
       writeFileSync(join(dir, 'notes.json'), JSON.stringify(prepared.notes?.() ?? [], null, 1) + '\n');
-      log(o.dry ? `dry run done: the start page in ${join(dir, 'dry.png')}` : `recorded ${frames} frames in ${dir}`);
+      log(
+        o.dry
+          ? `dry run done: the start page and each step in ${dir} (dry-*.png), what it sends in dry.png`
+          : `recorded ${frames} frames in ${dir}`,
+      );
     } finally {
       await server.stop();
     }

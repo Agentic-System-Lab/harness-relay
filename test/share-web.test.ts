@@ -27,6 +27,7 @@ import {
   nextFileSelection,
   messageElements,
   SHARE_CSP,
+  SHARE_DECISIONS,
   SHARE_DROP,
   SHARE_CSS,
   SHARE_FOLD,
@@ -41,8 +42,10 @@ import {
   keepImages,
   linkKept,
   messagesUpTo,
+  shareDecision,
   shareDocument,
   shareFooter,
+  shareInfoBar,
   shareQuotes,
   shareReviewLinks,
   shareScope,
@@ -140,6 +143,82 @@ describe('what a shared page holds', () => {
         ).toBe(true);
     }
     expect(SHARE_DROP).toContain('.approval-done');
+  });
+
+  it('keeps the cards that waited for a decision, neutral, by the class names their components use: not the secrets, command or hand-over cards', () => {
+    const dir = join(__dirname, '../src/web/components');
+    const item = readFileSync(join(dir, 'MessageItem.tsx'), 'utf8');
+    // The outbox item waiting for Confirm and send, and the permission request.
+    expect(item).toContain("className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}`}");
+    expect(item).toContain("className={`approval-card${reviewing ? ' reviewing' : ''}`}");
+    expect(SHARE_DECISIONS).toEqual(['.outbox-card.decision-card', '.approval-card:not(.reviewing):not(.handover-card)']);
+    // The other cards that share their classes are never one of them.
+    for (const file of ['HandoffCards.tsx', 'HandoverCard.tsx']) {
+      const source = readFileSync(join(dir, file), 'utf8');
+      expect(source, file).not.toContain('decision-card');
+    }
+    expect(readFileSync(join(dir, 'HandoverCard.tsx'), 'utf8')).toContain('className="approval-card handover-card"');
+    // What they become is not something a shared page leaves out.
+    expect(SHARE_DROP.some((d) => ['.share-decision', '.share-info'].includes(d))).toBe(false);
+  });
+
+  it('shows a card that waited as it was, grey, never asking its reader: its kind, "Was waiting for a decision", its buttons disabled', () => {
+    for (const [lang, t] of [
+      ['en', en],
+      ['zh-TW', zhTW],
+    ] as const) {
+      const card = shareDecision({
+        label: t.outbox.label('Claude'),
+        icon: '✉',
+        waited: t.share.page.waited,
+        buttons: [t.outbox.send, t.outbox.discard],
+        copy: t.share.page.copy,
+      });
+      expect(card, lang).toContain(`<span class="approval-waiting">${escapeHtml(t.share.page.waited)}</span>`);
+      expect(card, lang).not.toContain(t.outbox.status.pending);
+      expect(card, lang).not.toContain('decision-card');
+      // Every button there, and none to press.
+      const buttons = [...card.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
+      expect(buttons, lang).toHaveLength(2);
+      for (const b of buttons) expect(b, lang).toMatch(/ disabled>$/);
+      expect(card, lang).toContain(`<span class="share-copy-note">${escapeHtml(t.share.page.copy)}</span>`);
+    }
+    expect(en.share.page.waited).toBe('Was waiting for a decision');
+    expect(zhTW.share.page.waited).toBe('當時等待決定');
+    expect(zhTW.share.page.copy).toBe('這是分享的副本');
+    // What it is given is text.
+    const odd = shareDecision({ label: '<img src=x>', icon: '<b>', waited: 'W', buttons: ['<i>'], copy: 'C' });
+    expect(odd).not.toMatch(/<(img|b|i)\b/);
+  });
+
+  it("opens with the conversation's title, the day it was shared, that it is a copy, and a link to the website in its language", () => {
+    const bar = shareInfoBar({
+      title: 'Weekly <summary>',
+      shared: en.share.page.sharedOn('November 29, 2026'),
+      copy: en.share.page.copy,
+      own: en.share.page.own,
+      lang: 'en',
+    });
+    expect(bar).toContain('<strong class="share-info-title">Weekly &lt;summary&gt;</strong>');
+    expect(bar).toContain('<span class="share-info-date">Shared on November 29, 2026</span>');
+    expect(bar).toContain('<span class="share-info-copy">This is a shared copy</span>');
+    expect(bar).toContain(
+      `<a class="share-info-own" href="${HARNESS_RELAY_URL}" target="_blank" rel="noopener noreferrer">Start your own team with Harness Relay →</a>`,
+    );
+    const zh = shareInfoBar({
+      title: '本週會議摘要',
+      shared: zhTW.share.page.sharedOn('2026年11月29日'),
+      copy: zhTW.share.page.copy,
+      own: zhTW.share.page.own,
+      lang: 'zh-TW',
+    });
+    expect(zh).toContain('分享於 2026年11月29日');
+    expect(zh).toContain(`href="${HARNESS_RELAY_URL}zh-TW/"`);
+    expect(zh).toContain('>用 Harness Relay 打開自己的團隊 →</a>');
+    // The day as each language writes it.
+    const day = new Date(2026, 10, 29, 9);
+    expect(new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(day)).toBe('2026年11月29日');
+    expect(new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(day)).toBe('November 29, 2026');
   });
 
   it('keeps only links that go somewhere outside the app', () => {

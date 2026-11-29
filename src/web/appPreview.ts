@@ -282,6 +282,36 @@ export function startsByItself(mode: AppPreviewRequest['mode'], permission: Perm
   return mode !== 'container' || permission === 'full';
 }
 
+/** The steps a preview takes before its page shows (design §10.3): getting ready, building, starting. */
+export const PREVIEW_STEPS = ['prepare', 'build', 'start'] as const;
+export type PreviewStep = (typeof PREVIEW_STEPS)[number];
+
+/**
+ * The step a preview is at, or none (not starting, its page shown, or a container's app running, which
+ * its status says). Before its session: `prepare` while the folder is looked at and Docker asked;
+ * once the start is asked for (`launching`), an npm project builds and starts in that request
+ * (`build`), a page of files starts (`start`), and a container's session is still being made
+ * (`prepare`). After it: a container's terminal says when it builds and starts its services; any other
+ * preview starts until its page has loaded. A start that failed failed at the step it was at.
+ */
+export function previewStep(o: {
+  starting: boolean;
+  launching: boolean;
+  mode?: AppPreviewRequest['mode'];
+  session: boolean;
+  container: boolean;
+  terminal?: TerminalState['phase'];
+  loaded: boolean;
+}): PreviewStep | undefined {
+  if (!o.session) {
+    if (!o.starting) return undefined;
+    if (!o.launching) return 'prepare';
+    return o.mode === 'server' ? 'build' : o.mode === 'container' ? 'prepare' : 'start';
+  }
+  if (o.container) return o.terminal === undefined || o.terminal === 'building' ? 'build' : o.terminal === 'starting' ? 'start' : undefined;
+  return o.loaded ? undefined : 'start';
+}
+
 /** The panel's width when dragged: at least 320 pixels, and the chat keeps at least 360. */
 export const PREVIEW_MIN_WIDTH = 320;
 export const CHAT_MIN_WIDTH = 360;

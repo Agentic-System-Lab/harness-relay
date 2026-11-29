@@ -3,7 +3,7 @@ import type { RunBackends, RunEndpoint } from './agents/types';
 
 /*
  * What a run on one of the user's own endpoints makes of its model's context window and output limit
- * (Settings → Model connections, `RunEndpoint.limits`): the figures each adapter writes where its CLI
+ * (Settings → Members → Model connections, `RunEndpoint.limits`): the figures each adapter writes where its CLI
  * reads them, and a few settings for a short window (`docs/open-agents.md`, "Context windows"). Without
  * a context window, an adapter writes none of this, and its CLI does as it does today.
  */

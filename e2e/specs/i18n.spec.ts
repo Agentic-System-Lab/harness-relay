@@ -6,27 +6,28 @@ test.describe('in Traditional Chinese', () => {
   test.use({ lang: 'zh-TW' });
 
   test('the app, its templates and the lead agent’s card are in Chinese; the agents get English prompts', async ({ page, relay }) => {
-    await expect(page.getByRole('heading', { name: '讓你的 agent 團隊從此為你幹活' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '把事情交給一支 AI 團隊' })).toBeVisible();
     await page.getByRole('button', { name: '新對話' }).first().click();
     await expect(page.getByRole('heading', { name: '新對話' })).toBeVisible();
-    await page.getByRole('link', { name: '更換首席助理 →' }).click();
-    await expect(page.locator('#settings-lead').getByRole('heading', { name: /首席助理/ })).toBeVisible();
-    await expect(page.locator('.settings-nav').getByRole('link', { name: '首席助理', exact: true })).toHaveAttribute(
-      'href',
-      '#/settings/lead',
+    await page.getByRole('link', { name: '更換首席成員 →' }).click();
+    await expect(page.locator('#settings-lead').getByRole('heading', { name: /首席成員/ })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: '設定分類' }).getByRole('link', { name: '成員', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
     );
     await page.getByRole('link', { name: '返回新對話草稿' }).click();
+    // The templates, folder and confirmation wait under 更多設定.
+    await page.locator('.chat-options > summary').filter({ hasText: '更多設定' }).click();
     await page.getByText('管理團隊範本', { exact: true }).click();
     await expect(page.locator('.preset-card', { hasText: '三方辯論' })).toBeVisible();
     // Lead review, ticked in every new chat, is not what this test is about.
-    await page.locator('.chat-options > summary').click();
-    await expect(page.getByRole('checkbox', { name: '團隊回答後，請首席 agent 審閱回覆' })).not.toBeChecked();
+    await expect(page.getByRole('checkbox', { name: '團隊回答後，請首席成員審閱回覆' })).not.toBeChecked();
     // The team waits to be confirmed (a first new chat answers right away).
     await page.getByRole('radio', { name: '等我確認團隊' }).check();
 
     const submit = page.getByRole('button', { name: '送出問題' });
     await expect(submit).toBeDisabled();
-    await page.getByRole('textbox', { name: '你想完成什麼？' }).fill('這個專案在做什麼？');
+    await page.getByRole('textbox', { name: '想請團隊幫你做什麼？' }).fill('這個專案在做什麼？');
     await submit.click();
     const plan = page.locator('.plan-card.awaiting');
     await expect(plan).toContainText('自訂團隊「E2E team」');
@@ -50,7 +51,7 @@ test.describe("the page's words", () => {
     return fetched;
   };
   const languages = (page: Page, name: string) => page.getByRole('radiogroup', { name, exact: true });
-  const openSettings = (page: Page) => page.evaluate(() => (location.hash = '#/settings'));
+  const openSettings = (page: Page) => page.evaluate(() => (location.hash = '#/settings/language'));
 
   test("only the language shown is fetched, with the page's own files; the other once it is chosen", async ({ page }) => {
     const fetched = fetchedLanguages(page);
@@ -63,10 +64,10 @@ test.describe("the page's words", () => {
 
     await openSettings(page);
     await languages(page, 'Language').getByRole('radio', { name: '繁體中文' }).click();
-    await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     expect(fetched).toEqual(['en', 'zh-TW']);
     await page.reload();
-    await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     await expect(page.locator('head link[rel="modulepreload"][href*="/assets/zh-TW-"]')).toHaveCount(1);
     expect(fetched).toEqual(['en', 'zh-TW', 'zh-TW']);
   });
@@ -121,9 +122,9 @@ test.describe("the desktop app's menus", () => {
       await expect(homePage(page)).toBeVisible();
       await expect.poll(() => told).toEqual([{ lang: 'en', status: 200 }]);
 
-      await page.evaluate(() => (location.hash = '#/settings'));
+      await page.evaluate(() => (location.hash = '#/settings/language'));
       await languages(page, 'Language').getByRole('radio', { name: '繁體中文' }).click();
-      await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
       await expect
         .poll(() => told)
         .toEqual([
@@ -143,9 +144,9 @@ test.describe("the desktop app's menus", () => {
     });
     await page.reload();
     await expect(homePage(page)).toBeVisible();
-    await page.evaluate(() => (location.hash = '#/settings'));
+    await page.evaluate(() => (location.hash = '#/settings/language'));
     await languages(page, 'Language').getByRole('radio', { name: '繁體中文' }).click();
-    await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     // The page's next poll for the conversations (every 3 s) is sent after the pick's effect ran: a
     // request telling the app would have been sent before it.
     await page.waitForRequest((r) => new URL(r.url()).pathname === '/api/conversations');
@@ -179,9 +180,14 @@ test.describe('signing in, in Chinese', () => {
 
   test("the sign-in page and the server's own messages follow the language", async ({ page, relay }) => {
     await page.goto(relay.base);
-    await expect(page.getByRole('heading', { name: '登入 Harness Relay' })).toBeVisible();
-    await page.getByLabel('登入代碼').fill('AAAA-BBBB');
-    await page.getByRole('button', { name: '登入', exact: true }).click();
-    await expect(page.getByRole('alert')).toHaveText('代碼錯誤或已過期。');
+    await expect(page.getByRole('heading', { name: '在這台裝置繼續' })).toBeVisible();
+    await page.getByLabel('貼上連結或代碼').fill('AAAA-BBBB');
+    const answer = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/login');
+    await page.getByRole('button', { name: '繼續', exact: true }).click();
+    // The server answers in the page's language; the page says it in its own words, without 代碼過期.
+    expect(((await (await answer).json()) as { error?: string }).error).toBe('代碼錯誤或已過期。');
+    await expect(page.getByRole('alert')).toHaveText(
+      '這個連結已經用過或過期了。回到電腦上的 Harness Relay，再取一次連結。每個連結只能用一次。',
+    );
   });
 });

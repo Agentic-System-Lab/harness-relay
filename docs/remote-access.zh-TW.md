@@ -22,13 +22,13 @@ flowchart LR
 - **那台電腦和手機都裝好 Tailscale**，並登入同一個 tailnet（iOS 與 Android 用 Tailscale App）。Mac 上如果沒有 `tailscale` 指令，到 Tailscale App 的設定裡安裝（CLI integration）。
 - **MagicDNS 與 HTTPS 憑證**：在 Tailscale 管理後台的 **DNS** 頁開啟。HTTPS 還沒開的話，第一次執行 `tailscale serve` 時會印出開啟用的連結。
 
-在電腦的側欄底部點 **連接手機**（收合側欄時，入口在首頁右上角），會直接捲到 **連接手機** 最上方的配對操作。**手機已連線** 代表已有登入的手機正在前景開啟 Harness Relay；鎖屏或斷線後會顯示 **手機已配對**，下次開啟即可繼續使用。
+在電腦的側欄底部點 **在其他裝置打開**（收合側欄時，入口在首頁右上角），會直接捲到 **設定 → 通知** 裡 **在其他裝置打開** 卡片最上方的配對操作。**手機已連線** 代表已有登入的手機正在前景開啟 Harness Relay；鎖屏或斷線後會顯示 **手機已配對**，下次開啟即可繼續使用。
 
-<img src="media/mobile-sidebar-zh-TW.png" alt="電腦側欄的「連接手機」與「設定與登入」入口" width="267">
+<img src="media/mobile-sidebar-zh-TW.png" alt="電腦側欄的「連接手機」與「設定」入口" width="267">
 
 ## 用桌面 app
 
-在桌面 App 選單選 **分享到手機（Tailscale）…**。電腦尚未安裝時，可以直接開啟官方下載頁。安裝並登入後，回到對話框按 **檢查連線**。App 設好私有 HTTPS 分享後，會在電腦上開啟 **連接手機**，並展開配對操作。在手機上，點圖解裡的連線狀態也能展開這些操作。
+在桌面 App 選單選 **分享到手機（Tailscale）…**。電腦尚未安裝時，可以直接開啟官方下載頁。安裝並登入後，回到對話框按 **檢查連線**。App 設好私有 HTTPS 分享後，會在電腦上開啟 **在其他裝置打開**（**設定 → 通知**），並展開配對操作。在手機上，點圖解裡的連線狀態也能展開這些操作。
 
 1. 如果手機還沒安裝，展開 **手機還沒安裝 Tailscale？**，用手機相機掃描下載碼。安裝後用跟電腦相同的帳號登入，允許 VPN 連線。這個下載碼隨時可掃。
 2. 手機連上 Tailscale 後，在電腦按 **讓另一個裝置登入**，再用手機相機掃描新的登入 QR code。它包含這台電腦的實際分享網址與一次性代碼，十分鐘內有效，在電腦上產生。手機已有 Tailscale 時可直接從這一步開始。過期時再按一次按鈕。
@@ -87,7 +87,7 @@ npm start
 
 ## 3. 用手機打開
 
-在手機上開啟 Tailscale，打開第 1 步的網址，例如 `https://my-computer.tail1234.ts.net`。第一次會顯示登入頁：在電腦上打開「**設定 → 連接手機 → 讓另一個裝置登入**」，把它顯示的代碼輸入手機（或在手機上打開它的連結）。之後聊天、**設定與登入**和語音輸入都跟在電腦上一樣，版面會配合小螢幕調整。
+在手機上開啟 Tailscale，打開第 1 步的網址，例如 `https://my-computer.tail1234.ts.net`。第一次會顯示登入頁：在電腦上打開「**設定 → 通知 → 在其他裝置打開 → 讓另一個裝置登入**」，在手機上把它的連結貼進或把代碼打進「**貼上連結或代碼**」，按「**繼續**」（或在手機上打開它的連結）。之後聊天、**設定**和語音輸入都跟在電腦上一樣，版面會配合小螢幕調整。
 
 - **工作目錄**是那台電腦上的資料夾，不是手機上的。
 - **agent 做的檔案**（PDF、簡報、試算表…）：點回覆裡的連結，或在 **檔案** 裡按 **下載**，檔案就會存到手機上：iPhone 與 iPad 存在「檔案」App 的 **下載項目**（Safari 可能會先詢問），Android 則在 **下載**。
@@ -105,7 +105,7 @@ npm start
 
 把圖示（Harness Relay 的三個圓點）放到主畫面，點一下就能打開聊天室。手機的 Tailscale 必須開著、而且連得到那台電腦，圖示才能用。
 
-在 Harness Relay 開啟 **設定 → 連接手機**，切換 iPhone 或 Android 即可看到該點的位置。[Apple 的 iPhone 使用手冊](https://support.apple.com/zh-tw/guide/iphone/iphea86e5236/ios) · [Google 的 Android 操作說明](https://support.google.com/chrome/answer/9658361?hl=zh-Hant&co=GENIE.Platform%3DAndroid)。
+在 Harness Relay 開啟 **設定 → 通知 → 在其他裝置打開**，切換 iPhone 或 Android 即可看到該點的位置。[Apple 的 iPhone 使用手冊](https://support.apple.com/zh-tw/guide/iphone/iphea86e5236/ios) · [Google 的 Android 操作說明](https://support.google.com/chrome/answer/9658361?hl=zh-Hant&co=GENIE.Platform%3DAndroid)。
 
 <img src="media/mobile-home-screen-zh-TW.png" alt="手機上的 iPhone 主畫面圖解與鎖屏通知說明" width="320">
 
@@ -127,7 +127,7 @@ npm start
 
 ### 手機上的通知
 
-想把手機放在口袋裡也知道 agent 回覆完或需要你，就在手機上打開 **設定與登入 → 通知與提示音**（iPhone 與 iPad 要在主畫面的圖示裡打開：Safari 自己的分頁收不到通知），開啟 **顯示系統通知**。之後只要電腦在執行 Harness Relay、而且連得上網路，手機就會收到推播通知，即使 Harness Relay 沒開著、手機鎖定了也會。收通知不需要手機開著 Tailscale，打開對話才需要。詳見[通知與提示音](user-guide.zh-TW.md#通知與提示音)。
+想把手機放在口袋裡也知道 agent 回覆完或需要你，就在手機上打開 **設定 → 通知**（iPhone 與 iPad 要在主畫面的圖示裡打開：Safari 自己的分頁收不到通知），開啟 **顯示系統通知**。之後只要電腦在執行 Harness Relay、而且連得上網路，手機就會收到推播通知，即使 Harness Relay 沒開著、手機鎖定了也會。收通知不需要手機開著 Tailscale，打開對話才需要。詳見[通知與提示音](user-guide.zh-TW.md#通知與提示音)。
 
 ### 在手機上驗收一次
 
@@ -135,7 +135,7 @@ npm start
 
 ## 5. 也瀏覽 AgentsView（選用）
 
-如果你把對話送到 [AgentsView](user-guide.zh-TW.md#agent-的-session各-cli-自己的資料夾與-agentsview)，也可以用手機瀏覽它。它同樣留在 `127.0.0.1`，由 `tailscale serve` 用另一個 port 分享。以下步驟沿用使用者說明中的設定：AgentsView 的資料放在 `~/.relay-agents/agentsview`，監聽 port 9999。
+如果你把對話送到 [AgentsView](user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)，也可以用手機瀏覽它。它同樣留在 `127.0.0.1`，由 `tailscale serve` 用另一個 port 分享。以下步驟沿用使用者說明中的設定：AgentsView 的資料放在 `~/.relay-agents/agentsview`，監聽 port 9999。
 
 1. 把 AgentsView 分享到 tailnet，使用 HTTPS port 9999：
 
@@ -150,7 +150,7 @@ npm start
    public_url = "https://my-computer.tail1234.ts.net:9999"
    ```
 
-3. 用啟動時同樣的 `AGENTSVIEW_DATA_DIR` 重新啟動 AgentsView（Windows 的寫法見[使用者說明](user-guide.zh-TW.md#agent-的-session各-cli-自己的資料夾與-agentsview)）：
+3. 用啟動時同樣的 `AGENTSVIEW_DATA_DIR` 重新啟動 AgentsView（Windows 的寫法見[使用者說明](user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)）：
 
    ```bash
    AGENTSVIEW_DATA_DIR=~/.relay-agents/agentsview agentsview serve stop
@@ -160,7 +160,7 @@ npm start
    電腦重新開機後，分享會自己恢復，AgentsView 則不會，請再啟動一次。
 4. 用手機打開 `https://my-computer.tail1234.ts.net:9999`。也可以像 Harness Relay 一樣加到主畫面。
 
-在 **設定 → Agent 的 session → AgentsView**，網址請維持 `http://127.0.0.1:9999`：Harness Relay 是在電腦上把對話送過去。把 tailnet 的網址（`https://my-computer.tail1234.ts.net:9999`）填在 **開啟用的網址**，**開啟 AgentsView** 就會打開它，在手機上也能用。
+在 **設定 → 進階 → 成員的工作紀錄 → AgentsView**，網址請維持 `http://127.0.0.1:9999`：Harness Relay 是在電腦上把對話送過去。把 tailnet 的網址（`https://my-computer.tail1234.ts.net:9999`）填在 **開啟用的網址**，**開啟 AgentsView** 就會打開它，在手機上也能用。
 
 ## 讓它一直執行
 
@@ -240,12 +240,12 @@ systemctl --user restart harness-relay
 在伺服器上：
 
 - **port 已被佔用：** 如果 8787 已經被其他程式使用，在 unit 檔設定另一個 `PORT`，第 1 步也分享那個 port。
-- **登入各 CLI：** 在瀏覽器的 **設定與登入** 登入（用裝置碼或連結），或透過 SSH 執行各 CLI 自己的登入指令。Antigravity 在 Harness Relay 沒有登入：給它一把 Gemini API key（在它的卡片上，或用下面的 `GEMINI_API_KEY`）。Copilot 的裝置代碼也能在任何一台裝置上完成，但 Copilot 把 token 存在系統的金鑰儲存區，而沒有桌面工作階段的機器通常沒有：這時 `copilot login` 最後會說 *Login succeeded, but the token was not saved…*，Harness Relay 會把這次登入顯示為失敗。在帳號的 Copilot `settings.json`（`~/.copilot/settings.json`，或帳號資料夾裡的那一個）設定 `"storeTokenPlaintext": true` 再登入一次，或改用 GitHub token（`COPILOT_GITHUB_TOKEN`，有「Copilot Requests」權限的 fine-grained token）。Muse Code 也不會：在任何一台裝置開啟它的連結，確認代碼即可。
+- **登入各 CLI：** 在瀏覽器的 **設定** 登入（用裝置碼或連結），或透過 SSH 執行各 CLI 自己的登入指令。Antigravity 在 Harness Relay 沒有登入：給它一把 Gemini API key（在它的卡片上，或用下面的 `GEMINI_API_KEY`）。Copilot 的裝置代碼也能在任何一台裝置上完成，但 Copilot 把 token 存在系統的金鑰儲存區，而沒有桌面工作階段的機器通常沒有：這時 `copilot login` 最後會說 *Login succeeded, but the token was not saved…*，Harness Relay 會把這次登入顯示為失敗。在帳號的 Copilot `settings.json`（`~/.copilot/settings.json`，或帳號資料夾裡的那一個）設定 `"storeTokenPlaintext": true` 再登入一次，或改用 GitHub token（`COPILOT_GITHUB_TOKEN`，有「Copilot Requests」權限的 fine-grained token）。Muse Code 也不會：在任何一台裝置開啟它的連結，確認代碼即可。
 - **API key：** 沒有桌面環境的機器通常沒有 Secret Service，在設定頁儲存的 API key 會存在 `data/relay.db`，並以 Harness Relay 第一次啟動時產生的 `data/secrets.key` 加密（見 [API key](user-guide.zh-TW.md#api-key選用)）。想把這把金鑰放在資料夾（以及它的備份）之外，可以先產生一次（`openssl rand -base64 32 > /etc/harness-relay/secrets.key`，只有 root 能讀），再當作 credential 交給服務：在 unit 檔加上 `LoadCredential=secrets.key:/etc/harness-relay/secrets.key` 與 `Environment=RELAY_SECRETS_KEY_FILE=%d/secrets.key`（`%d` 是服務的 credentials 資料夾；即使設了 `ProtectSystem` 或用別的使用者執行，systemd 仍會把檔案交給它）。已經有 `data/secrets.key` 的話，請把它搬過去而不是產生新的，否則用它存的金鑰都得重新設定。若完全不想存在磁碟上，改在 unit 檔加上 `Environment=ANTHROPIC_API_KEY=…`、`XAI_API_KEY`、`GEMINI_API_KEY`（Antigravity 的）或 `COPILOT_GITHUB_TOKEN`（Copilot 的）或 `META_API_KEY`（Muse Code 的）。
 
 ## 安全性
 
-- **只有你登入過的瀏覽器能使用它**，權限就是 agent 在那台電腦上的權限；tailnet 裡的每台裝置仍然打得開它的登入頁。如果你的 tailnet 有其他人，也請用 Tailscale 的[存取控制](https://tailscale.com/kb/1018/acls)，只讓你自己的裝置連到那台電腦。不再使用的手機，請在「**設定 → 已登入的瀏覽器**」登出。
+- **只有你登入過的瀏覽器能使用它**，權限就是 agent 在那台電腦上的權限；tailnet 裡的每台裝置仍然打得開它的登入頁。如果你的 tailnet 有其他人，也請用 Tailscale 的[存取控制](https://tailscale.com/kb/1018/acls)，只讓你自己的裝置連到那台電腦。不再使用的手機，請在「**設定 → 進階 → 已登入的瀏覽器**」登出。
 - **不要用 `tailscale funnel`。** 它會把頁面公開到整個網際網路。
 - **不要為了用 Wi-Fi 連線而用 `HOST=0.0.0.0` 啟動伺服器。** 這樣同一個網路上的任何人都能透過未加密的 HTTP 操作有寫入權限的 agent，手機瀏覽器也不會允許使用麥克風。
 - **電腦的名稱會被公開。** 開啟 HTTPS 憑證後，Tailscale 會把每台取得憑證的電腦的完整名稱（`my-computer.tail1234.ts.net`）記錄在公開的 Certificate Transparency 紀錄中。不要用帶有私人資訊的電腦名稱。

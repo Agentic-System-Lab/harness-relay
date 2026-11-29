@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium screenshot of two example Obsidian vaults shown with individual disconnect controls in Harness Relay, en, with an isolated sample account.",
-  "createdAt": "2026-11-20T19:05:27.421Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Obsidian row of Settings → Apps with two vaults connected, each with its full path and Disconnect, then Add vaults. Sample vaults in the test server's temporary folder on an isolated local server. Language en, viewport 1200 × 1080, cropped to the row. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:55.000Z"
 }

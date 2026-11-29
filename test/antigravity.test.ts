@@ -985,6 +985,8 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
         tool: expect.stringMatching(/^Antigravity project setup [0-9a-f]{8}$/),
         detail: join('.agents', 'mcp_config.json'),
         reason: withLang('en', () => t().antigravityProjectSetup),
+        // Never left to "Approve for me".
+        grant: true,
       },
     ]);
     expect(r.log()).toEqual([]); // agy never started

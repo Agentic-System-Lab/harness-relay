@@ -289,14 +289,37 @@ describe("the landing page's theme in its styles and pages", () => {
       const facts = [...html.matchAll(/<ul class="usecase-facts"[^>]*>(.*?)<\/ul>/g)].flatMap((m) => [
         ...m[1].matchAll(/<li class="t-(claude|codex|grok|cursor|antigravity|copilot)"><span class="pill">/g),
       ]);
+      // The landing page's preview, a copy of the app's chat: each reply's head, the agent's helper class on the reply.
+      const mock = [
+        ...html.matchAll(
+          /<article class="app-mock-reply t-(claude|codex|grok)" data-by="\1">\s*<p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">\w<\/span><b>@\w+<\/b><span class="pill">/g,
+        ),
+      ];
       const home = SITE_PAGES.find((p) => p.file === page)?.path === '';
-      if (home) expect(placed.map((m) => m[1]).sort(), page).toEqual(['claude', 'codex', 'grok']);
-      else if (page.includes('use-cases')) expect(placed, page).toEqual([]);
-      expect(html.match(/class="pill[" ]/g) ?? [], page).toHaveLength(placed.length + facts.length);
+      if (home) {
+        expect(placed.map((m) => m[1]).sort(), page).toEqual(['claude', 'codex', 'grok']);
+        // The meeting notes, the three quotes (Claude, then Codex), the weekly report and a question of one's own.
+        expect(
+          mock.map((m) => m[1]),
+          page,
+        ).toEqual(['claude', 'claude', 'codex', 'claude', 'claude']);
+      } else expect(mock, page).toEqual([]);
+      if (page.includes('use-cases')) expect(placed, page).toEqual([]);
+      expect(html.match(/class="pill[" ]/g) ?? [], page).toHaveLength(placed.length + facts.length + mock.length);
     }
     // ...so its tint is over the card's background (`.ui`, the page's), or the page's, with nothing in between.
     expect(block('.ui {')).toContain('background: var(--bg);');
-    for (const rule of ['.ui-msg {', '.ui-head {', '.usecase-facts {', '.case {', '.cases {', '.usecase-head {'])
+    expect(block('.app-mock {')).toContain('background: var(--bg);');
+    for (const rule of [
+      '.ui-msg {',
+      '.ui-head {',
+      '.usecase-facts {',
+      '.case {',
+      '.cases {',
+      '.usecase-head {',
+      '.app-mock-thread {',
+      '.app-mock-who {',
+    ])
       expect(
         block(rule).filter((l) => l.startsWith('background')),
         rule,

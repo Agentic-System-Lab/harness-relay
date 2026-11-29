@@ -1,0 +1,488 @@
+/* The three-step creation flows (components/Flow.tsx): New automation and the automation window, a team
+   template, team checks. Tokens from styles.css; type follows the design language (step title h2 22/32
+   600, caption 12/18 500). */
+
+/* The counter over the title, the step's "Fill it in for me" beside them (under them on a phone). */
+.flow-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  row-gap: 4px;
+  align-items: center;
+}
+
+.flow-head .flow-counter,
+.flow-head .flow-title {
+  grid-column: 1;
+}
+
+.flow-head-action {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+@media (max-width: 480px) {
+  .flow-head-action {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 4px;
+  }
+}
+
+.flow-counter {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-title {
+  margin: 0;
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+h3.flow-title,
+h4.flow-title {
+  font-size: 17px;
+  line-height: 26px;
+}
+
+.flow-title:focus {
+  outline: none;
+}
+
+.flow-title:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.flow-step {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.flow-hint {
+  margin: -8px 0 0;
+}
+
+/* The buttons that move between the steps: Back on the left, Fill it in for me and Next (or Create) on the right. */
+.flow-back {
+  margin-inline-end: auto;
+}
+
+.flow-back:has(+ :is(.error-line, .muted, .small, .schedule-enabled)) {
+  margin-inline-end: 0;
+}
+
+/* A drawer's buttons wrap on a phone rather than run off its side. */
+.drawer-foot:has(.flow-next, .flow-back) {
+  flex-wrap: wrap;
+}
+
+.flow-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Options as cards: a title and what it does. */
+.flow-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 10px;
+}
+
+.flow-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.flow-choice:hover {
+  background: var(--surface);
+}
+
+.flow-choice.on {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.flow-choice:has(input:focus-visible) {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.flow-choice input {
+  margin: 3px 0 0;
+  flex: none;
+}
+
+.flow-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.flow-choice-text strong {
+  font-weight: 600;
+}
+
+/* The next time, right under the times. */
+.flow-next-line {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.flow-asks {
+  display: block;
+}
+
+/* The last step's summary: a row per answer. */
+.flow-summary {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.flow-summary-row {
+  display: grid;
+  grid-template-columns: minmax(64px, max-content) minmax(0, 1fr) auto;
+  gap: 4px 16px;
+  align-items: baseline;
+  padding: 12px 16px;
+  min-height: 44px;
+}
+
+.flow-summary-row + .flow-summary-row {
+  border-top: 1px solid var(--border);
+}
+
+.flow-summary dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.flow-summary dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.flow-change {
+  font-size: 14px;
+}
+
+@media (max-width: 480px) {
+  .flow-summary-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .flow-summary dd {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* What a step needs only now and then. */
+.flow-more > summary {
+  cursor: pointer;
+  min-height: 36px;
+  padding: 6px 0;
+}
+
+.flow-more > summary span {
+  display: block;
+  padding-inline-start: 1em;
+  overflow-wrap: anywhere;
+}
+
+.flow-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 8px 0 4px;
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .flow-more > summary,
+  .flow-change,
+  .flow-back,
+  .flow-fill,
+  .flow-next {
+    min-height: 44px;
+  }
+}
+
+/* A draft left unfinished, where its flow starts. */
+.flow-draft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.flow-draft-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.flow-draft-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-draft-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (pointer: coarse) {
+  .flow-draft-actions button {
+    min-height: 44px;
+  }
+}
+
+/* A team's members as rows: avatar, name, a line of role; Move up / Move down and their settings. */
+.member-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.member-row {
+  min-width: 0;
+}
+
+.member-row + .member-row {
+  border-top: 1px solid var(--border);
+}
+
+.member-row-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  min-height: 56px;
+}
+
+.member-row-head:focus-within {
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.member-row-head .avatar {
+  background: var(--accent);
+  flex: none;
+}
+
+.member-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.member-row-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.member-row-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member-row-role {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.member-row-actions .small-button {
+  min-height: 32px;
+}
+
+@media (pointer: coarse) {
+  .member-row-actions .small-button {
+    min-height: 44px;
+  }
+}
+
+.member-row-details {
+  padding: 4px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.member-row-details .handle-input {
+  max-width: 320px;
+}
+
+.member-add {
+  align-self: flex-start;
+}
+
+.member-add-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+@media (max-width: 480px) {
+  .member-row-head {
+    flex-wrap: wrap;
+  }
+
+  .member-row-actions {
+    width: 100%;
+    flex: 1 1 100%;
+    padding-inline-start: 44px;
+  }
+}
+
+/* Team checks' rules as sentences. */
+.check-rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.check-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.check-rule-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.checks-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.checks-flow .flow-nav {
+  border-top: none;
+  padding-top: 0;
+}
+
+/* The lead member's draft, opened from "Fill it in for me": Hide at the end of its head. */
+.team-reviser-close {
+  margin-inline-start: auto;
+}
+
+/* The automation's times: the next time under them, what it waits for on lines of their own. */
+.schedule-form .schedule-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.schedule-triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.schedule-form .flow-asks {
+  margin-top: -8px;
+}
+
+/* A flow in a creation page: Back (and the scroll hint) on the left of its buttons. */
+.creation-footer-start {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-inline-end: auto;
+}
+
+.creation-footer-start .flow-back {
+  margin-inline-end: 0;
+}
+
+/* The automation window's summary: its team on a line, and what to know about it. */
+.schedule-team-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  white-space: normal;
+}
+
+.template-library .flow-draft {
+  margin-top: 12px;
+}
+
+/* The checks' summary: a rule a line. */
+.check-summary {
+  margin: 0;
+  padding-inline-start: 1.1em;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+}
+
+.member-remove {
+  align-self: flex-start;
+}

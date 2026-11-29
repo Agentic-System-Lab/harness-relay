@@ -57,7 +57,14 @@ test('a phone follows a deep link in the Chinese tools tree and lets the reader 
   await toggle.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(active).toHaveAttribute('href', '#microsoft-oauth-setup');
-  await expect(toc.locator('details[open] > summary')).toHaveText(['常用 App', '帳號登入設定（OAuth 2.0）']);
+  // The sign-in settings are in the page's Advanced fold, which the deep link opened, in the article and in the contents.
+  await expect(toc.locator('details[open] > summary')).toHaveText(['進階', '登入設定（OAuth 2.0）']);
+  await expect(page.locator('details.doc-advanced')).toHaveJSProperty('open', true);
+  await expect(page.locator('#microsoft-oauth-setup-title')).toBeVisible();
+  // Back to the apps, by keyboard: Common apps, then its messaging group.
+  const common = toc.getByText('常用 App', { exact: true });
+  await common.focus();
+  await common.press('Enter');
   const messaging = toc.getByText('團隊通訊', { exact: true });
   await messaging.focus();
   await messaging.press('Enter');
@@ -87,7 +94,8 @@ test('a phone follows a deep link in the Chinese tools tree and lets the reader 
     return element.getBoundingClientRect().top;
   });
   await expect(active).toHaveAttribute('href', '#default-team-checks');
-  await expect(toc.locator('details[open] > summary')).toHaveText(['工具庫']);
+  // Common apps stays open: the reader opened it, so scrolling does not close it.
+  await expect(toc.locator('details[open] > summary')).toHaveText(['常用 App', '進階', '工具庫']);
   expect(Math.abs((await heading.evaluate((element) => element.getBoundingClientRect().top)) - top)).toBeLessThanOrEqual(1);
 });
 
@@ -106,6 +114,7 @@ test('a tablet keeps a single contents row below search, scrolls its list, and s
   expect((await box(toggle)).top).toBeCloseTo((await box(nav)).bottom, 0);
   await expect(list).toBeHidden();
   await toggle.press('Space');
+  await toc.getByText('Advanced', { exact: true }).click();
   await toc.getByText('Tool library', { exact: true }).click();
   await toc.getByText('Related topics', { exact: true }).click();
   const pageScroll = await page.evaluate(() => window.scrollY);
@@ -232,36 +241,42 @@ test('a non-tools guide reveals the active subsection after a fragment jump or o
 
 test('scrolling closes only automatic branches and preserves manual choices and keyboard focus', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(SITE_URL + 'docs/tools/#google-oauth-setup');
+  await page.goto(SITE_URL + 'docs/tools/#github');
   const toc = page.getByRole('navigation', { name: 'On this page' });
   const branch = (title: string) => toc.locator('details').filter({ has: page.locator(':scope > summary', { hasText: title }) });
   const common = branch('Common apps');
-  const oauth = branch('Account sign-in settings');
+  const development = branch('Development and browsing');
   const notes = branch('Documents and notes');
   const mail = branch('Mail and calendar');
-  const library = branch('Tool library');
+  const related = branch('Related topics');
+  const advanced = branch('Advanced');
   const active = toc.locator('a[aria-current="true"]');
-  await expect(oauth).toHaveJSProperty('open', true);
+  await expect(development).toHaveJSProperty('open', true);
   await notes.locator(':scope > summary').hover();
   await expect(notes).toHaveJSProperty('open', false);
   await notes.locator(':scope > summary').click();
   await page.locator('#mail-title').evaluate((el) => el.scrollIntoView());
   await expect(active).toHaveAttribute('href', '#mail');
-  await expect(oauth).toHaveJSProperty('open', false);
+  await expect(development).toHaveJSProperty('open', false);
   await expect(notes).toHaveJSProperty('open', true);
   await mail.locator('a[href="#mail"]').focus();
-  await page.locator('#skills-title').evaluate((el) => el.scrollIntoView());
-  await expect(active).toHaveAttribute('href', '#skills');
+  await page.locator('#outbox-title').evaluate((el) => el.scrollIntoView());
+  await expect(active).toHaveAttribute('href', '#outbox');
   await expect(mail.locator('a[href="#mail"]')).toBeFocused();
   await expect(mail).toHaveJSProperty('open', true);
-  await library.locator(':scope > summary').focus();
+  await related.locator(':scope > summary').focus();
   await expect(mail).toHaveJSProperty('open', false);
   await expect(notes).toHaveJSProperty('open', true);
   await expect(common).toHaveJSProperty('open', true);
   await notes.locator(':scope > summary').click();
-  await library.locator(':scope > summary').focus();
+  await related.locator(':scope > summary').focus();
   await expect(notes).toHaveJSProperty('open', false);
   await expect(common).toHaveJSProperty('open', false);
+  // The Advanced fold is closed in the article, so none of its headings is marked while reading the steps.
+  await expect(page.locator('details.doc-advanced')).toHaveJSProperty('open', false);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(active).toHaveAttribute('href', '#trouble');
+  await expect(advanced).toHaveJSProperty('open', false);
 });
 
 test.describe('on a large landscape touch tablet', () => {
@@ -287,13 +302,96 @@ test.describe('without JavaScript', () => {
   test('native disclosure and ordinary links reach an account guide', async ({ page }) => {
     await page.goto(SITE_URL + 'docs/tools/');
     const toc = page.getByRole('navigation', { name: 'On this page' });
-    await expect(toc.locator(':scope > ol > li > details > summary')).toHaveText(['Common apps', 'Tool library', 'Related topics']);
-    await toc.getByText('Common apps', { exact: true }).press('Enter');
-    await toc.getByText('Account sign-in settings (OAuth 2.0)', { exact: true }).press('Space');
+    await expect(toc.locator(':scope > ol > li > details > summary')).toHaveText(['Common apps', 'Related topics', 'Advanced']);
+    await toc.getByText('Advanced', { exact: true }).press('Enter');
+    await toc.getByText('Sign-in settings (OAuth 2.0)', { exact: true }).press('Space');
     const google = toc.getByRole('link', { name: 'Set up Google OAuth 2.0', exact: true });
     await expect(google).toBeVisible();
     await google.click();
     await expect(page).toHaveURL(/#google-oauth-setup$/);
     await expect(page.getByRole('heading', { name: 'Set up Google OAuth 2.0' })).toBeInViewport();
+  });
+});
+
+test.describe("the landing page's preview of the app", () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  test('each example plays its own chat as the app shows it: the team at work, its replies and files, and the card waiting for a decision', async ({
+    page,
+  }) => {
+    await page.goto(SITE_URL + 'zh-TW/');
+    const preview = page.locator('[data-ask-preview]');
+    await expect(preview).toBeHidden();
+    const send = page.getByRole('button', { name: '送出問題' });
+    const mock = preview.locator('.app-mock');
+    const status = mock.getByRole('list', { name: '團隊進度' });
+    for (const [example, title, members, file, card, confirm] of [
+      ['整理會議筆記', '本週會議摘要', ['Claude'], '本週會議摘要.pdf', '寄給 team@example.com：「本週會議摘要」', '確認寄出'],
+      ['比較三家報價', '三家報價比較', ['Claude', 'Codex'], '報價比較.pdf', '寄給 buy@example.com：「三家報價比較」', '確認寄出'],
+      ['幫我寫週報', '本週週報', ['Claude'], '本週週報.md', '發到 Slack #週報：「本週週報」', '確認送出'],
+    ] as const) {
+      await page.getByRole('button', { name: example }).click();
+      await send.click();
+      await expect(preview).toBeVisible();
+      await expect(mock.locator('.app-mock-head')).toContainText(title);
+      await expect(mock.locator('.app-mock-you')).toHaveText(await page.locator('[data-ask-input]').inputValue());
+      // The team at work first, then each member's reply, in the app's words.
+      await expect(status.locator('.app-mock-member b')).toHaveText([...members]);
+      await expect(status.locator('.app-mock-member.is-done')).toHaveCount(members.length);
+      await expect(status).toContainText('已完成');
+      await expect(mock.locator('.app-mock-who b')).toHaveText(members.map((m) => `@${m}`));
+      await expect(mock.locator('.result-file')).toHaveText(file);
+      const decision = mock.locator('.decision-card');
+      await expect(decision.locator('.decision-title')).toHaveText(card);
+      await expect(decision.locator('.decision-tag')).toHaveText('需要你決定');
+      await expect(mock.getByRole('button', { name: '還有 1 件事等你決定 ›' })).toBeVisible();
+      await expect(decision.getByRole('button', { name: confirm })).toBeEnabled();
+    }
+    // The reminder goes back to the card; answered, the card says so and the route line returns.
+    await mock.getByRole('button', { name: '還有 1 件事等你決定 ›' }).click();
+    await expect(mock.locator('.decision-card')).toBeFocused();
+    await mock.getByRole('button', { name: '確認送出' }).click();
+    await expect(mock.locator('.decision-card')).toContainText('已送出');
+    await expect(mock.getByRole('button', { name: '還有 1 件事等你決定 ›' })).toBeHidden();
+    await expect(mock.locator('.app-mock-route')).toContainText('接下來由 @Claude 回答 · 改問全隊');
+    // A question of one's own: a reply saying this is a preview, nothing waiting.
+    await page.locator('[data-ask-input]').fill('幫我查一下明天的天氣');
+    await send.click();
+    await expect(mock.locator('.app-mock-you')).toHaveText('幫我查一下明天的天氣');
+    await expect(mock.locator('.app-mock-text')).toContainText('這是預覽，不會真的送出');
+    await expect(mock.locator('.decision-card')).toHaveCount(0);
+  });
+
+  test('in English too, and at once with reduced motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(SITE_URL);
+    await page.getByRole('button', { name: 'Compare three quotes' }).click();
+    await page.getByRole('button', { name: 'Send question' }).click();
+    const mock = page.locator('[data-ask-preview] .app-mock');
+    await expect(mock.locator('.app-mock-who b')).toHaveText(['@Claude', '@Codex']);
+    await expect(mock.locator('.decision-title')).toHaveText('Mail to buy@example.com: "Three quotes compared"');
+    await expect(mock.getByRole('button', { name: '1 thing needs your decision ›' })).toBeVisible();
+    await mock.getByRole('button', { name: 'Not now' }).click();
+    await expect(mock.locator('.decision-card')).toContainText('Kept on this computer');
+    await expect(mock.locator('.app-mock-route')).toContainText('The whole team answers next · Ask the whole team');
+  });
+
+  test('the three examples stay on one line on every page that has them, scrolling sideways where they do not fit', async ({ page }) => {
+    for (const path of ['', 'zh-TW/', 'docs/first-chat/', 'zh-TW/docs/first-chat/'])
+      for (const width of [320, 390, 820, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(SITE_URL + path);
+        const r = await page
+          .locator('.ask-examples')
+          .first()
+          .evaluate((el) => ({
+            lines: new Set([...el.querySelectorAll('.ask-example')].map((b) => Math.round(b.getBoundingClientRect().top))).size,
+            fits: el.scrollWidth <= el.clientWidth + 1,
+            page: document.documentElement.scrollWidth <= innerWidth,
+          }));
+        expect(r.lines, `${path} at ${width}px`).toBe(1);
+        expect(r.page, `${path} at ${width}px: no sideways scroll of the page`).toBe(true);
+        if (width >= 820) expect(r.fits, `${path} at ${width}px`).toBe(true);
+      }
   });
 });

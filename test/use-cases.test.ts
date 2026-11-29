@@ -146,7 +146,14 @@ describe('the use cases', () => {
   });
 
   it('check, before they record, each CLI that what they ask names', () => {
-    const names = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok', antigravity: 'Antigravity', copilot: 'Copilot' } as const;
+    const names = {
+      claude: 'Claude Code',
+      codex: 'Codex',
+      grok: 'Grok',
+      cursor: 'Cursor',
+      antigravity: 'Antigravity',
+      copilot: 'Copilot',
+    } as const;
     for (const uc of USE_CASES) {
       for (const lang of LANGS) {
         const said = Object.values(uc.text[lang]).join(' ');
@@ -160,7 +167,8 @@ describe('the use cases', () => {
     expect(useCase('collect-payments').providers).toEqual(['claude', 'codex']);
     // The call brief's Grok gets no tools there: it argues from what the others found.
     expect(useCase('call-brief').providers).toEqual(['claude', 'codex', 'grok']);
-    expect(useCase('translate-strings').providers).toEqual(['antigravity', 'copilot', 'claude']);
+    // Cursor translates (Antigravity runs on a Gemini API key only, which a recording need not have).
+    expect(useCase('translate-strings').providers).toEqual(['cursor', 'copilot', 'claude']);
     // What each one quotes on the page: the question, or an automation's message.
     for (const uc of USE_CASES) for (const lang of LANGS) expect(uc.text[lang].question ?? uc.text[lang].message, uc.slug).toBeTruthy();
   });

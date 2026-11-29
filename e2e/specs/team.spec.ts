@@ -14,6 +14,8 @@ import {
   settled,
   startChat,
   confirmTeam,
+  sendToTeam,
+  unfoldPlan,
 } from '../support/app';
 import { withClis } from '../support/clis';
 
@@ -26,8 +28,8 @@ test.describe("changing a chat's team", () => {
     await expect(page.getByRole('heading', { name: 'The team is ready' })).toBeVisible();
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    await drawer.getByRole('textbox', { name: 'Ask the lead agent' }).fill('Add a second opinion e2e:add=grok e2e:slowrevise=2');
-    await drawer.getByRole('button', { name: 'Ask the lead agent' }).click();
+    await drawer.getByRole('textbox', { name: 'Ask the lead member' }).fill('Add a second opinion e2e:add=grok e2e:slowrevise=2');
+    await drawer.getByRole('button', { name: 'Ask the lead member' }).click();
     // While the lead agent works, the app's loader (the Logo turning) leads what it says: inline in
     // the line, 14px, centred on the text that follows it.
     const working = drawer.getByRole('status').filter({ hasText: 'is changing the team' });
@@ -90,7 +92,8 @@ test.describe("changing a chat's team", () => {
     await startChat(page, 'First');
     await confirmTeam(page);
     await finishedReply(page, 'Claude');
-    await send(page, 'Second e2e:team=codex');
+    // Claude answered alone: a new team (and its design) only when the whole team is asked.
+    await sendToTeam(page, 'Second e2e:team=codex');
     const card = awaitingPlan(page);
     await expect(card).toContainText('@Codex');
     await card.getByRole('button', { name: 'No, keep the current team' }).click();
@@ -107,11 +110,14 @@ test.describe("changing a chat's team", () => {
     const id = await startChat(page, 'Take your time e2e:slow=4 e2e:slowreview', { autoConfirm: true, leadReview: true });
     // The design's card (a review card is one too).
     const card = page.locator('.plan-card:not(.review-card)').last();
-    await expect(card).toContainText('Used without asking', { timeout: DESIGN_MS });
+    // Used at once: as its team answers it folds into one line (the answer gets the room); View team opens it.
+    await expect(card).toHaveText(/Answer(ing|ed): @Claude/, { timeout: DESIGN_MS });
+    await unfoldPlan(page, card);
+    await expect(card).toContainText('Used without asking');
     const adjust = card.getByRole('button', { name: 'Adjust team' });
     // The team answers: nothing it could save, so nothing to open.
     await expect(adjust).toBeDisabled();
-    await expect(adjust).toHaveAttribute('title', 'The team cannot be adjusted while agents are at work: adjust it once they finish.');
+    await expect(adjust).toHaveAttribute('title', 'The team cannot be adjusted while members are at work: adjust it once they finish.');
     await finishedReply(page, 'Claude');
     // Nor while the lead agent reviews the replies (stopped here, not waited for).
     await expect(reviewCards(page).last()).toContainText("is reviewing the team's replies");
@@ -124,7 +130,7 @@ test.describe("changing a chat's team", () => {
 
     await adjust.click();
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    await drawer.getByRole('textbox', { name: 'Agent name' }).fill('Ada');
+    await drawer.getByRole('textbox', { name: 'Member name' }).fill('Ada');
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(drawer).toBeHidden();
     // The card names the team the chat has now, and says the user adjusted it.
@@ -132,8 +138,9 @@ test.describe("changing a chat's team", () => {
     await expect(card).toContainText('You adjusted this team');
     const conv = await settled(relay, id);
     expect(conv.messages.find((m) => m.plan)!.plan).toMatchObject({ agents: [{ name: 'Ada' }], adjustedAt: expect.any(Number) });
-    // And after a reload, from what the server keeps.
+    // And after a reload, from what the server keeps (folded again: opened, it shows it).
     await page.reload();
+    await unfoldPlan(page);
     await expect(page.locator('.plan-card:not(.review-card)').last().locator('.plan-members strong')).toHaveText(['@Ada']);
   });
 

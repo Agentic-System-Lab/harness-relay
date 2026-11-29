@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the endpoint editor after clicking Load models on an isolated loopback OpenAI-compatible catalog. The stored model and a second model are selected. Language en. No real credentials.",
-  "createdAt": "2026-11-21T04:44:01.342Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The endpoint editor of Settings → Members → Model connections, cropped to it, after Load models on a sample OpenAI-compatible catalog: qwen3:8b and llama3.1:8b ticked, gemma3:4b not. Sample catalog on 127.0.0.1, no credentials, on an isolated local server. Language en, viewport 1280 × 900. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:19:27.061Z"
 }

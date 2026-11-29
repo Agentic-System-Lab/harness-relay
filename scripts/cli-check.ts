@@ -3,7 +3,9 @@
  * cheapest first (docs/developer-guide.md, "Checking a CLI's new version"; #103):
  *
  *   1. versions   the version each CLI was checked with (src/shared/cliVersions.ts), the newest its
- *                 maker published and the one on this computer
+ *                 maker published and the one on this computer; with no CLI named, Cua's too (the
+ *                 version Settings installs for the computer tools, src/server/computer/release.ts,
+ *                 against its newest release: scripts/cli-check/cua.ts), whose issue opens at once
  *   2. probe      what Harness Relay asks the CLI without a prompt (status, models, native lists,
  *                 usage, its first handshake) and its --help's flags, recorded and reduced to their
  *                 shape, against the shape saved for the version checked; no model, no tokens
@@ -28,8 +30,9 @@
  * shapes of the version checked (test/fixtures/cli-check/<cli>/), once what changed was looked at.
  * --only: the scenarios whose name holds the text. --from, --to: the release notes' versions.
  * --keep: keep the scratch folders (their paths are printed). --json: the versions as JSON. --issues:
- * keep the workflow's issues, through gh (the CLI versions workflow, .github/workflows/cli-versions.yml);
- * with --dry-run, only say what it would do with them. An option it does not know is refused
+ * keep the workflow's issues, through gh (the CLI versions workflow, .github/workflows/cli-versions.yml),
+ * Cua's too when no CLI is named; with --dry-run, only say what it would do with them. --json: the CLIs'
+ * rows only. An option it does not know is refused
  * (`scripts/cli-check/args.ts`).
  *
  * Every CLI runs in scratch folders of its own (scripts/cli-check/scratch.ts): a home, the XDG
@@ -42,6 +45,7 @@ import { resolve } from 'node:path';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import { PROVIDERS, type Provider } from '../src/shared/types';
 import { USAGE, parseArgs } from './cli-check/args';
+import { cuaLine, cuaRow, keepCuaIssue } from './cli-check/cua';
 import { keepIssues, type Gh } from './cli-check/issues';
 import { cliEnv, isolate, makeScratch, type Scratch } from './cli-check/scratch';
 import { versionRows, versionStatus, versionTable, type VersionRow } from './cli-check/versions';
@@ -120,6 +124,17 @@ async function main(): Promise<number> {
     const rows = await layerVersions(provider ? [provider] : PROVIDERS);
     console.log(versionTable(rows));
     for (const line of await keepIssues(rows, args.dryRun, gh)) console.log(line);
+    // Cua's issue, with every CLI's: its own marker, opened as soon as a newer release is out. Its failure is
+    // said, never the step's: the CLIs' checks that follow still run.
+    if (!provider) {
+      const cua = await cuaRow();
+      console.log(cuaLine(cua));
+      try {
+        for (const line of await keepCuaIssue(cua, args.dryRun, gh)) console.log(line);
+      } catch (err) {
+        console.error(`Cua's issue could not be kept: ${(err as Error).message}`);
+      }
+    }
     return 0;
   }
   // Everything else starts CLIs: the scratch folder becomes this process's environment before the
@@ -145,6 +160,7 @@ async function main(): Promise<number> {
       if (args.command === 'versions') {
         const rows = await layerVersions(provider ? [provider] : PROVIDERS, scratch);
         console.log(args.json ? JSON.stringify(rows, null, 2) : versionTable(rows));
+        if (!provider && !args.json) console.log(cuaLine(await cuaRow()));
         return 0;
       }
       const layers = await import('./cli-check/layers');

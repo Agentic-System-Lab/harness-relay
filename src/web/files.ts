@@ -1,6 +1,14 @@
 // The file browser's pure logic (paths are relative to the browsed folder and use `/`).
 
-import type { FileEntry, ZipCheck } from '../shared/types';
+import {
+  TEAM_WORKTREE,
+  type AgentConfig,
+  type ChatMessage,
+  type Conversation,
+  type FileEntry,
+  type Provider,
+  type ZipCheck,
+} from '../shared/types';
 
 /** The breadcrumb for a folder: the root ('') first, then each folder down to `path`. */
 export function crumbs(path: string): { name: string; path: string }[] {
@@ -87,4 +95,85 @@ export function lineCount(text: string): number {
 export function zipChoice(check: ZipCheck): 'all' | 'unignored' | 'tooBig' {
   if (check.all) return 'all';
   return check.unignored && check.unignored.files > 0 ? 'unignored' : 'tooBig';
+}
+
+/** Who of the team changed a file last, and when: the member's name and CLI as its reply has them. */
+export interface FileTouch {
+  name: string;
+  provider?: Provider;
+  /** When that turn ended (ms since the epoch). */
+  at: number;
+}
+
+/** A path with `/` and no `/` at its end. */
+const slashes = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
+
+/** Windows' paths (with a drive letter) are the same in any letter case. */
+const caseless = (path: string) => /^[A-Za-z]:/.test(path);
+
+/**
+ * `path` relative to `base` ('' for `base` itself; both with `/`), as `path` spells it; undefined when it
+ * is not inside it. `fold`: compared in any letter case.
+ */
+function under(base: string, path: string, fold = false): string | undefined {
+  const b = fold ? base.toLowerCase() : base;
+  const p = fold ? path.toLowerCase() : path;
+  if (p === b) return '';
+  if (b === '') return path;
+  return p.startsWith(`${b}/`) ? path.slice(base.length + 1) : undefined;
+}
+
+/**
+ * The files the team changed in this conversation, by their path in the folder browsed (relative, with
+ * `/`), each with the member whose turn changed it last (design §10.3), from what each reply records of
+ * its turn (`ChatMessage.changes`): the client knows it already, the server is asked nothing. A
+ * working directory (`root` without `agentId`) has the changes made in it; a worktree, those made in it
+ * (`isolated`, on its branch). A file deleted since is left out; one changed outside the team (by the
+ * user, say) still names the member who changed it last.
+ */
+export function fileTouches(
+  messages: readonly ChatMessage[],
+  agents: readonly Pick<AgentConfig, 'id' | 'name' | 'provider'>[],
+  root: { path: string; agentId?: string },
+  canonicalRoot: string,
+  worktrees: Conversation['worktrees'],
+): Map<string, FileTouch> {
+  const touches = new Map<string, FileTouch>();
+  const fold = caseless(canonicalRoot);
+  for (const m of messages) {
+    if (m.author.kind !== 'agent' || !m.changes?.length) continue;
+    const agentId = m.author.agentId;
+    const agent = agents.find((a) => a.id === agentId);
+    const touch: FileTouch = {
+      name: m.agentName ?? agent?.name ?? agentId,
+      provider: m.provider ?? agent?.provider,
+      at: m.createdAt + (m.meta?.durationMs ?? 0),
+    };
+    for (const c of m.changes) {
+      // Where the folder browsed is in the repository the turn changed: its path from the repository's top.
+      let prefix: string | undefined;
+      if (!root.agentId) {
+        if (!c.isolated) prefix = under(slashes(c.root), slashes(canonicalRoot), fold);
+      } else if (c.isolated) {
+        const wt = worktrees[root.agentId]?.find((w) => under(slashes(w.root), slashes(c.root), fold) === '');
+        const ours = wt && (c.branch ? c.branch === wt.branch : root.agentId !== TEAM_WORKTREE && agentId === root.agentId);
+        if (wt && ours) prefix = under(slashes(wt.path), slashes(root.path), fold);
+      }
+      if (prefix === undefined) continue;
+      for (const f of c.files) {
+        const path = under(prefix, f.path, fold);
+        if (path === undefined || path === '') continue;
+        if (f.status === 'D') touches.delete(path);
+        else touches.set(path, touch);
+      }
+    }
+  }
+  return touches;
+}
+
+/** The latest of the team's changes to the files in folder `dir` (relative to the root), if any. */
+export function touchInside(touches: ReadonlyMap<string, FileTouch>, dir: string): FileTouch | undefined {
+  let latest: FileTouch | undefined;
+  for (const [path, touch] of touches) if (path.startsWith(`${dir}/`) && (!latest || touch.at > latest.at)) latest = touch;
+  return latest;
 }

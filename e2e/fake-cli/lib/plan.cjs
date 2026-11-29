@@ -5,6 +5,7 @@
  * and the steps of a turn's reply (`plan()`), shaped by the `e2e:` directives in the user's message,
  * which each CLI's module then plays in its own protocol.
  */
+const { samplePdf, SAMPLE_PAGES } = require('./pdf.cjs');
 const fs = require('node:fs');
 const { firstTime } = require('./home.cjs');
 const { safeList } = require('./files.cjs');
@@ -29,6 +30,7 @@ const DIRECTIVES = {
     "with e2e:approve, stop waiting for the answer after `=<seconds>` (one by default) and run the command anyway, as when the CLI's own rule or hook decided first (Claude Code's fake only: `control_cancel_request`)",
   fetch: 'reach the URL given (a host the run may not reach without asking), then say whether it could',
   write: 'write the file named (relative to the working directory)',
+  pdf: 'write a PDF named (relative to the working directory): two pages, three lines of text on the first (`SAMPLE_PAGES` in lib/pdf.cjs)',
   writeother: 'write the file named in the first other working directory the CLI was given (none: it says so)',
   ask: 'end the reply with a question for the user ([ASK_USER])',
   steps:
@@ -447,6 +449,7 @@ function plan(prompt, turn) {
   }
   const content = `Written by ${me} (${self.label()}).\n`;
   if (typeof d.write === 'string') steps.push({ type: 'write', path: d.write, content });
+  if (typeof d.pdf === 'string') steps.push({ type: 'write', path: d.pdf, content: samplePdf(SAMPLE_PAGES) });
   if (typeof d.writeother === 'string') steps.push({ type: 'write', path: d.writeother, other: true, content });
   // A script for a fixed command, which the reply then tells of in words only, with no card.
   const secretScript = d.secretscript ? (typeof d.secretscript === 'string' ? d.secretscript : 'fetch.sh') : undefined;

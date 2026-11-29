@@ -50,7 +50,7 @@ describe('the notification inbox in the page', () => {
 
   it('says what happened in the page’s language, with the agent when it is known', () => {
     expect(inboxLine({ kind: 'done', agent: 'Claude' }, en.notifications)).toBe('Claude finished replying');
-    expect(inboxLine({ kind: 'approval' }, en.notifications)).toBe('An agent is waiting for your approval');
+    expect(inboxLine({ kind: 'approval' }, en.notifications)).toBe('A member needs your decision');
     expect(inboxLine({ kind: 'answer', agent: 'Codex' }, zhTW.notifications)).toBe('Codex 問了你一個問題');
     expect(inboxLine({ kind: 'confirm' }, zhTW.notifications)).toBe(zhTW.notifications.alert.confirm());
   });

@@ -71,7 +71,7 @@ export const RUN_CODE_LIMITS = {
   waitSec: 600,
 } as const;
 
-/** RLM mode's own limits (Settings → Labs); the others are `RUN_CODE_LIMITS`. */
+/** RLM mode's own limits (Settings → Advanced → Labs); the others are `RUN_CODE_LIMITS`. */
 export const RLM_LIMITS = {
   /** Bytes of `state` as JSON (UTF-8) kept between runs. */
   state: 16 * 1024 * 1024,
@@ -388,7 +388,7 @@ export interface RunCodeDeps {
   /** The server's environment, which the runner takes only its locale and time zone from. */
   env: NodeJS.ProcessEnv;
   /**
-   * Which of Settings → Labs' modes is on now (`SettingsStore.labs()`), read each time the tool is listed
+   * Which of Settings → Advanced → Labs' modes is on now (`SettingsStore.labs()`), read each time the tool is listed
    * or run: `off`, the tool is not offered; `code`; `rlm`, with its sub-model.
    */
   mode(): LabSettings;
@@ -499,7 +499,7 @@ export function runnerArgs(): string[] {
 }
 
 /**
- * Why run_code cannot be used here, for the agent and Settings → Labs; undefined when it can. `sandbox`:
+ * Why run_code cannot be used here, for the agent and Settings → Advanced → Labs; undefined when it can. `sandbox`:
  * the last check of whether Harness Relay's own sandbox starts here, when there was one.
  */
 export function runCodeUnavailable(deps: Pick<RunCodeDeps, 'platform' | 'node'>, sandbox?: SandboxAvailability): string | undefined {
@@ -1087,7 +1087,7 @@ export async function runCode(
 
 /**
  * The `run_code` tool: one of the gateway's own, given with any group, as the outbox's is, and offered
- * only while Settings → Labs has one of its modes on (`deps.mode()`, read each time): its description and
+ * only while Settings → Advanced → Labs has one of its modes on (`deps.mode()`, read each time): its description and
  * schema follow the mode.
  */
 export function runCodeTool(deps: RunCodeDeps): GatewayTool {
@@ -1165,7 +1165,7 @@ export function runCodeTool(deps: RunCodeDeps): GatewayTool {
     },
     run: async (args, ctx, scope) => {
       const mode = deps.mode();
-      if (mode.mode === 'off') return { text: `${RUN_CODE_TOOL} is turned off in Settings → Labs.`, isError: true };
+      if (mode.mode === 'off') return { text: `${RUN_CODE_TOOL} is turned off in Settings → Advanced → Labs.`, isError: true };
       const model = mode.mode === 'rlm' ? mode.rlmModel : undefined;
       if (!model) return once(args, ctx, scope);
       let turn = turns.get(ctx);

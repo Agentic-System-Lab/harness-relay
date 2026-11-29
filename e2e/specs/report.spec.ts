@@ -91,10 +91,11 @@ test.describe('reporting a problem', () => {
       const caught = await catchMail(page);
       const info = await infoLines(page, relay);
       await page.getByRole('button', { name: 'Report a problem' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Report a problem' });
-      const send = dialog.getByRole('button', { name: 'Send', exact: true });
-      // Nothing to report yet.
+      const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
+      const send = dialog.getByRole('button', { name: 'Send report' });
+      // Nothing to report yet; the focus on its first field, the kind of report.
       await expect(send).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: 'Problem', exact: true })).toBeFocused();
 
       // What goes along is shown before it goes: versions and the system, none of the user's paths.
       await dialog.getByText('Version and system details are included').click();
@@ -136,7 +137,7 @@ test.describe('reporting a problem', () => {
   test('a report closed before it was sent is kept, and the kind and subject chosen go in the mail', async ({ page }) => {
     const caught = await catchMail(page);
     await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
     await dialog.getByRole('button', { name: 'Idea', exact: true }).click();
     await dialog.getByRole('textbox', { name: 'Subject' }).fill('Dark mode on a schedule');
     await dialog.getByRole('textbox', { name: 'Details' }).fill('Switch to dark at sunset.');
@@ -149,7 +150,7 @@ test.describe('reporting a problem', () => {
     await expect(dialog.getByRole('textbox', { name: 'Subject' })).toHaveValue('Dark mode on a schedule');
     await expect(dialog.getByRole('textbox', { name: 'Details' })).toHaveValue('Switch to dark at sunset.');
 
-    await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Send report' }).click();
     await expect.poll(async () => (await caught()).opened.length).toBe(1);
     const mail = parseMailto((await caught()).opened[0]!);
     expect(mail.subject).toBe('[Harness Relay] Idea: Dark mode on a schedule');
@@ -161,13 +162,20 @@ test.describe('reporting a problem', () => {
   }) => {
     const caught = await catchMail(page);
     await page.setViewportSize({ width: 390, height: 640 });
-    await page.getByRole('button', { name: 'Open sidebar' }).click();
+    await page.getByRole('button', { name: 'Open menu' }).click();
     await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
-    const foot = dialog.locator('.report-foot');
-    const send = dialog.getByRole('button', { name: 'Send', exact: true });
-    // Taller than the screen, the dialog scrolls.
-    expect(await dialog.evaluate((el) => el.scrollHeight > el.clientHeight + 100)).toBe(true);
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
+    // A panel from the bottom of the screen, at most 90% of it high; its body scrolls, its title bar and footer stay.
+    const foot = dialog.locator('.relay-dialog-foot');
+    const body = dialog.locator('.relay-dialog-body');
+    const send = dialog.getByRole('button', { name: 'Send report' });
+    // Measured once it has slid up.
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const box = (await dialog.boundingBox())!;
+    expect(Math.abs(box.y + box.height - 640)).toBeLessThanOrEqual(1);
+    expect(box.height).toBeLessThanOrEqual(640 * 0.9 + 1);
+    expect(box.width).toBe(390);
+    expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight + 100)).toBe(true);
     /** The footer at the dialog's bottom, Send in view, and the footer over what scrolls under it. */
     const atBottom = async () => {
       const d = (await dialog.boundingBox())!;
@@ -185,28 +193,30 @@ test.describe('reporting a problem', () => {
 
     // Sent from the top of the dialog: what that did shows in the footer, in view.
     await dialog.getByRole('textbox', { name: 'Details' }).fill('The export drops the last row.');
-    await dialog.evaluate((el) => (el.scrollTop = 0));
+    await body.evaluate((el) => (el.scrollTop = 0));
     await send.click();
     await expect.poll(async () => (await caught()).opened.length).toBe(1);
     await expect(foot.getByRole('status')).toContainText('Your mail app is open');
     await expect(foot.getByRole('status')).toBeInViewport({ ratio: 1 });
-    expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
     await atBottom();
 
     // Scrolled halfway and to the end, it stays.
-    await dialog.evaluate((el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) / 2));
+    await body.evaluate((el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) / 2));
     await atBottom();
-    await dialog.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await body.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await atBottom();
+    // Its title bar too, with Close.
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeInViewport({ ratio: 1 });
   });
 
   test('a report too long for the mail link goes on the clipboard, and the mail says to paste it', async ({ page }) => {
     const caught = await catchMail(page);
     await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
     const description = `A long log:\n${'line of the log\n'.repeat(200)}`.trim();
     await dialog.getByRole('textbox', { name: 'Details' }).fill(description);
-    await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Send report' }).click();
     await expect(dialog.getByRole('status')).toContainText('it is on the clipboard: paste it into the mail');
 
     await expect.poll(async () => (await caught()).opened.length).toBe(1);
@@ -227,9 +237,9 @@ test.describe('reporting a problem', () => {
 
   test('screenshots added must be uploaded or removed before the mail can go', async ({ page }) => {
     await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
     await dialog.getByRole('textbox', { name: 'Details' }).fill('The button is cut off.');
-    const send = dialog.getByRole('button', { name: 'Send', exact: true });
+    const send = dialog.getByRole('button', { name: 'Send report' });
     await expect(send).toBeEnabled();
 
     // What is not an image is not taken.
@@ -257,7 +267,7 @@ test.describe('reporting a problem without GitHub', () => {
 
   test('screenshots that cannot be uploaded say why, and the report goes without them', async ({ page, relay }) => {
     await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
     await dialog.getByRole('textbox', { name: 'Details' }).fill('The button is cut off.');
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: PNG });
     await dialog.getByRole('button', { name: 'Upload screenshots' }).click();
@@ -269,11 +279,11 @@ test.describe('reporting a problem without GitHub', () => {
     await expect(help).toContainText('Then come back and press "Upload screenshots" again.');
     await expect(dialog.getByText('Or remove the screenshots, and drag them into the mail once it opens.')).toBeVisible();
     expect(relay.fakeLog().some((e) => e.cli === 'gh')).toBe(true);
-    await expect(dialog.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeDisabled();
 
     await dialog.getByRole('button', { name: 'Remove screenshot 1' }).click();
     await expect(help).toBeHidden();
-    await expect(dialog.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeEnabled();
   });
 
   test("signs gh in from the report dialog with GitHub's code, then uploads the screenshots by itself", async ({ page, relay }) => {
@@ -283,7 +293,7 @@ test.describe('reporting a problem without GitHub', () => {
         .filter((e) => e.cli === 'gh')
         .map((e) => e.args ?? []);
     await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
     await dialog.getByRole('textbox', { name: 'Details' }).fill('The button is cut off.');
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: PNG });
     await dialog.getByRole('button', { name: 'Upload screenshots' }).click();

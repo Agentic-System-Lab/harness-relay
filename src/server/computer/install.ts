@@ -8,36 +8,19 @@ import { t } from '../i18n';
 import { installPortableArchive, portableInstallEnv, systemArchiveTool, type ArchiveHost, type PortableBuild } from '../portableInstall';
 import { runProcess, runSync } from '../process';
 import { cliFolder } from '../protect';
+import { CUA_MIN_VERSION, CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION, type CuaTarget } from './release';
 
 /*
  * Cua's command-line tool (`cua`, https://github.com/trycua/cua), which starts the computers the computer
  * tools drive (`session.ts`): installed from Settings → Common apps → Computer on its own, into a folder
  * of Harness Relay's (`clis/cua`), from the maker's release at the version below, its checksum checked;
- * or the one the user installed themselves, when it is new enough.
+ * or the one the user installed themselves, when it is new enough. Never updated by itself: a newer Cua
+ * comes with a Harness Relay that moved `CUA_VERSION` forward (`release.ts`; the CLI versions workflow opens an
+ * issue when Cua releases one, `scripts/cli-check/cua.ts`), and Settings then offers to update its own copy
+ * (`cuaOutdated()`).
  */
 
-/** The version Settings installs, the one the computer tools were checked with. */
-export const CUA_VERSION = '0.31.2';
-/** The oldest `cua` the computer tools start: its `mcp` server's computer tools and `sb` commands as they use them. */
-export const CUA_MIN_VERSION = '0.31.0';
-
-// https://github.com/trycua/cua/releases/download/cua-sdk-v0.31.2/checksums.txt, and each archive's size.
-const SIZES: Record<string, number> = {
-  'darwin-arm64': 84_536_919,
-  'darwin-x64': 91_509_187,
-  'linux-arm64': 87_722_768,
-  'linux-x64': 95_432_014,
-  'windows-arm64': 88_650_666,
-  'windows-x64': 95_948_086,
-};
-const SUMS: Record<string, string> = {
-  'darwin-arm64': '6f27a92d7e8734391520bc5ff48962b9954c6aa9b8877136a5c6b92846656c46',
-  'darwin-x64': '9262dbf8f0b91549c2333dfebf130ef48a89e1cc0b57c6e87a4ec8b2c2ad776b',
-  'linux-arm64': 'cb3e6d19febbb3cc1c2ac6a9560db489bece0b9f33a06651fb3704c1de0a8710',
-  'linux-x64': '64c3a3299028afe2232420060c08d849f1480f506db1dcf5fa944efc8d4e60ae',
-  'windows-arm64': 'b80cb74d290a4902b51e97a1aa96375bf2d38eb20894d52a3cf75f5c0f78f6a7',
-  'windows-x64': '4ecf32607d6fa96c3ba00434615aa9d0a547d7a53b00bfe977b172bb9aa4cc10',
-};
+export { CUA_MIN_VERSION, CUA_VERSION } from './release';
 
 /** The version `cua --version` printed ("cua 0.31.2"). */
 export function parseCuaVersion(stdout: string): string | undefined {
@@ -60,8 +43,8 @@ export function cuaBuild(platform: NodeJS.Platform = process.platform, arch: str
   const cpu = architectures[arch];
   if (!system || !cpu) return undefined;
   const target = system + '-' + cpu;
-  const sha256 = SUMS[target];
-  if (!sha256) return undefined;
+  if (!(CUA_TARGETS as readonly string[]).includes(target)) return undefined;
+  const sha256 = CUA_SUMS[target as CuaTarget];
   const file = 'cua-cli-' + CUA_VERSION + '-' + target + (platform === 'win32' ? '.zip' : '.tar.gz');
   // The archive holds `cua` and the helpers it finds beside itself (its microVM monitor, the
   // cua-spacesd it puts into images that have none), at its top.
@@ -69,7 +52,7 @@ export function cuaBuild(platform: NodeJS.Platform = process.platform, arch: str
     url: 'https://github.com/trycua/cua/releases/download/cua-sdk-v' + CUA_VERSION + '/' + file,
     sha256,
     exe: platform === 'win32' ? 'cua.exe' : 'cua',
-    size: SIZES[target],
+    size: CUA_SIZES[target as CuaTarget],
   };
 }
 
@@ -104,8 +87,9 @@ export interface FoundCua {
 
 /**
  * The `cua` the computer tools start: the one Settings installed, else the user's own (on the PATH, or
- * where Cua's installer puts it) when it is at least `CUA_MIN_VERSION`; undefined when there is neither.
- * An older one of the user's is `tooOld` (Settings offers its own instead).
+ * where Cua's installer puts it), either when it is at least `CUA_MIN_VERSION`; undefined when there is
+ * neither. An older one is `tooOld`: the user's (Settings offers its own instead), or Harness Relay's own
+ * (`own`: installed by an older Harness Relay, which Settings offers to update).
  */
 export function findCua(
   o: {
@@ -116,7 +100,7 @@ export function findCua(
     hasProgram?: (path: string) => boolean;
     probe?: (bin: string) => string | undefined;
   } = {},
-): (FoundCua & { tooOld?: false }) | { tooOld: true; bin: string; version?: string } | undefined {
+): (FoundCua & { tooOld?: false }) | { tooOld: true; bin: string; version?: string; own?: true } | undefined {
   const env = o.env ?? process.env;
   const platform = o.platform ?? process.platform;
   const home = o.home ?? homedir();
@@ -127,7 +111,8 @@ export function findCua(
   const own = path.join(o.folder ?? cuaFolder(), exe);
   if (hasProgram(own)) {
     const version = versionOf(own, probe);
-    if (version) return { bin: own, version, own: true };
+    if (version)
+      return atLeast(version, CUA_MIN_VERSION) ? { bin: own, version, own: true } : { tooOld: true, bin: own, version, own: true };
   }
   // Cua's installer: ~/.local/bin on macOS and Linux, %LOCALAPPDATA%\Programs\cua\bin on Windows.
   const local = env.LOCALAPPDATA ?? env.LocalAppData;
@@ -147,6 +132,15 @@ export function usableCua(): FoundCua | undefined {
 
 export function cuaAvailable(): boolean {
   return Boolean(usableCua());
+}
+
+/**
+ * Whether Harness Relay's own `cua` is older than the version Settings installs (`CUA_VERSION`): installed by
+ * an older Harness Relay, it stays as it was until Settings' Update installs this one over it. The user's own
+ * is theirs to update: never.
+ */
+export function cuaOutdated(found: ReturnType<typeof findCua> = findCua()): boolean {
+  return Boolean(found?.own && found.version && !atLeast(found.version, CUA_VERSION));
 }
 
 export function canInstallCua(platform = process.platform, arch: string = process.arch, tool = systemArchiveTool): boolean {
@@ -176,7 +170,11 @@ export async function uninstallCua(folder = cuaFolder(), found = findCua): Promi
   return removed ? { removed: true } : undefined;
 }
 
-/** Installs `cua` into Harness Relay's folder (even beside the user's own: Settings asked for it). */
+/**
+ * Installs `cua` into Harness Relay's folder (even beside the user's own: Settings asked for it), or over an
+ * older copy of its own (Settings' Update): that one stays in place until the new one ran
+ * (`publishPortableDirectory()`), and comes back if the swap fails.
+ */
 export async function installCua(
   job: InstallJob,
   { build = cuaBuild(), folder = cuaFolder(), probe, ...host }: CuaInstallHost = {},

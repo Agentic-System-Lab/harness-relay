@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: WebP rendition of a Chromium screenshot of the publish dialog of a previewed compose app with PostgreSQL, before publishing inside Harness Relay (zh-TW), against stand-ins for Render and Neon on this computer and a real PostgreSQL in Docker for the init script.",
-  "createdAt": "2026-11-22T03:37:43.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Publish to the cloud dialog of a previewed sample compose app with PostgreSQL (todo-app), before publishing: its name, what it creates (a private repository, a Render web service in Singapore, a Neon PostgreSQL 16 database with its init script), the environment variables with one added, the notes and the confirmation ticked. The preview's container and the dialog's plan simulated in the browser; isolated local server. Language zh-TW, viewport 1280 × 1100, cropped to the dialog. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:20:09.903Z"
 }

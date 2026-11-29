@@ -1,6 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { highlight, indexPage, pageToMarkdown, resultsLabel, searchDocs, sectionHref, settlePages } from '../site/assets/docs.js';
+import {
+  closedAround,
+  highlight,
+  indexPage,
+  pageToMarkdown,
+  resultsLabel,
+  searchDocs,
+  sectionHref,
+  settlePages,
+  STATE_WORDS,
+  stateWords,
+} from '../site/assets/docs.js';
 import { DOC_PAGES } from './site-pages';
 
 // Search and "copy page" for the docs (site/assets/docs.js). The pages stay hand-written HTML: search indexes
@@ -23,12 +34,12 @@ describe('search over the docs', () => {
       expect(page.sections.filter((section) => section.id).length, page.file).toBeGreaterThan(0);
     }
     const overview = catalog.find((page) => page.file === 'site/docs/index.html')!;
-    expect(overview.title).toBe('Using Harness Relay');
-    expect(overview.sections.find((section) => section.id === 'words')?.text).toContain('Working directory');
+    expect(overview.title).toBe('Start with one thing');
+    expect(overview.sections.find((section) => section.id === 'words')?.text).toContain('Folder');
     const details = overview.sections.find((section) => section.heading === 'Technical details');
     expect(details?.text).toContain('Architecture');
     expect(searchDocs(inLang('en'), 'Architecture')).toEqual([
-      expect.objectContaining({ title: 'Using Harness Relay', heading: 'Technical details', id: '' }),
+      expect.objectContaining({ title: 'Start with one thing', heading: 'Technical details', id: '' }),
     ]);
   });
 
@@ -37,18 +48,18 @@ describe('search over the docs', () => {
     expect(searchDocs(inLang('en'), 'zzzz-not-in-the-docs')).toEqual([]);
     expect(searchDocs(inLang('en'), 'working zzzz-not-a-term')).toEqual([]);
 
-    const directory = searchDocs(inLang('en'), 'working directory');
-    expect(directory.find((hit) => hit.title === 'Using Harness Relay')?.id).toBe('how-it-works');
+    const directory = searchDocs(inLang('en'), 'folder');
+    expect(directory.find((hit) => hit.title === 'Start with one thing')?.id).toBe('how-it-works');
     expect(new Set(directory.map((hit) => hit.href)).size).toBe(directory.length);
     expect(directory.length).toBeLessThanOrEqual(8);
-    for (const hit of directory) expect(hit.snippet.toLowerCase()).toContain('working');
+    for (const hit of directory) expect(hit.snippet.toLowerCase()).toContain('folder');
 
     const sandboxes = searchDocs(inLang('en'), 'SANDBOX');
     expect(sandboxes.some((hit) => hit.id === 'sandboxes' && hit.heading === 'What the sandboxes do')).toBe(true);
 
-    const files = searchDocs(inLang('zh-TW'), '工作目錄');
-    expect(files.find((hit) => hit.heading === '檔案與工作目錄')?.id).toBe('files');
-    expect(files[0].snippet).toContain('工作目錄');
+    const files = searchDocs(inLang('zh-TW'), '資料夾');
+    expect(files.find((hit) => hit.heading === '檔案與資料夾')?.id).toBe('files');
+    expect(files[0].snippet).toContain('資料夾');
 
     const few = searchDocs(inLang('en'), 'the', 3);
     expect(few).toHaveLength(3);
@@ -64,6 +75,18 @@ describe('search over the docs', () => {
     const [hit] = searchDocs(inLang(lang), query);
     expect(hit?.href).toBe(catalog.find((page) => page.lang === lang && page.path === 'docs/first-chat/')?.url);
     expect(hit?.id).toBe(id);
+  });
+
+  it.each([
+    ['en', 'not been sent'],
+    ['zh-TW', '寄出'],
+  ] as const)('leads %s readers who search for %s to the mail card: the first chat, then the outbox', (lang, query) => {
+    // design/design-language.md, 7.5, the second walk-through: the summary is there, but the mail has not been sent.
+    const hits = searchDocs(inLang(lang), query);
+    const at = (path: string, id: string) =>
+      hits.findIndex((hit) => hit.href === catalog.find((page) => page.lang === lang && page.path === path)?.url && hit.id === id);
+    expect(at('docs/permissions/', 'not-sent'), query).toBeGreaterThanOrEqual(0);
+    if (lang === 'zh-TW') expect(at('docs/first-chat/', 'step-decide'), query).toBe(0);
   });
 
   it('ranks a title above a heading, a heading above a subheading, and a phrase above split words', () => {
@@ -156,6 +179,69 @@ describe('search over the docs', () => {
   });
 });
 
+describe("a docs page's states", () => {
+  it("say the design's sentences in the page's language (design/design-language.md, 9.3)", () => {
+    expect(Object.keys(STATE_WORDS)).toEqual(['en', 'zh-TW']);
+    expect(Object.keys(STATE_WORDS['zh-TW'])).toEqual(Object.keys(STATE_WORDS.en));
+    expect(STATE_WORDS['zh-TW']).toEqual({
+      retry: '重試',
+      images: '圖片還沒載入。下面的步驟可以先做。',
+      reloadImages: '重新載入圖片',
+      offline: '這頁的文字還在。圖片等網路恢復再顯示。',
+      appOnly: '這一步要在 App 裡按。這一頁只說明按哪一顆。',
+    });
+    for (const value of Object.values(STATE_WORDS.en)) expect(value.trim()).not.toBe('');
+    expect(stateWords('zh-Hant-TW')).toBe(STATE_WORDS['zh-TW']);
+    expect(stateWords('en')).toBe(STATE_WORDS.en);
+    expect(stateWords(undefined)).toBe(STATE_WORDS.en);
+  });
+
+  it('point a search hit in a subsection at it, named by its heading, and index the Advanced fold', () => {
+    const html = `<header class="doc-head"><h1>T</h1><p class="lead">Lead</p></header><div class="doc-body">
+      <section id="s" aria-labelledby="s-title"><h2 id="s-title">Step</h2><p>intro</p><h3 id="sub">Sub part</h3><p>needle</p></section>
+      <details class="doc-advanced"><summary>Advanced</summary><section id="keys" aria-labelledby="keys-title"><h2 id="keys-title">Keys</h2><p>haystack</p></section></details>
+    </div>`;
+    const page = { href: 'p/', ...indexPage(html) };
+    expect(page.sections.map((section) => [section.id, section.heading, section.subheadings])).toEqual([
+      ['', '', []],
+      ['s', 'Step', []],
+      ['sub', 'Step', ['Sub part']],
+      ['keys', 'Keys', []],
+    ]);
+    expect(searchDocs([page], 'needle')).toEqual([expect.objectContaining({ id: 'sub', heading: 'Sub part' })]);
+    expect(searchDocs([page], 'haystack')).toEqual([expect.objectContaining({ id: 'keys', heading: 'Keys' })]);
+    expect(pageToMarkdown(html, 'https://example.com/p/')).toBe(
+      '# T\n\nhttps://example.com/p/\n\nLead\n\n## Step\n\nintro\n\n### Sub part\n\nneedle\n\n## Advanced\n\n### Keys\n\nhaystack\n',
+    );
+  });
+
+  it('open the closed folds around a link’s target, the outermost last', () => {
+    // A stand-in for the DOM: each element its parent, and whether it is a closed disclosure.
+    type El = { id?: string; closed?: boolean; parentElement: El | null; closest(selector: string): El | null };
+    const el = (parent: El | null, o: { id?: string; closed?: boolean } = {}): El => {
+      const self: El = {
+        ...o,
+        parentElement: parent,
+        closest: (selector) => {
+          expect(selector).toBe('details:not([open])');
+          for (let at: El | null = self; at; at = at.parentElement) if (at.closed) return at;
+          return null;
+        },
+      };
+      return self;
+    };
+    const outer = el(null, { closed: true });
+    const inner = el(outer, { closed: true });
+    const target = el(el(inner), { id: 'keys' });
+    const open = el(null, { id: 'step' });
+    const doc = { getElementById: (id: string) => ({ keys: target, step: open })[id] ?? null };
+    expect(closedAround(doc, 'keys')).toEqual([inner, outer]);
+    expect(closedAround(doc, 'step')).toEqual([]);
+    expect(closedAround(doc, 'none')).toEqual([]);
+    expect(closedAround(doc, '')).toEqual([]);
+  });
+});
+
 describe('a docs page as Markdown', () => {
   it('keeps the title, the address and each section, and leaves the chrome out', () => {
     for (const page of DOC_PAGES) {
@@ -176,27 +262,31 @@ describe('a docs page as Markdown', () => {
 
   it('turns the overview, the permissions table and a heading written with an entity into Markdown', () => {
     const overview = pageToMarkdown(read('site/docs/index.html'), 'https://agentic-system-lab.github.io/harness-relay/docs/');
-    expect(overview).toContain('## How a question gets answered');
+    // The Advanced fold: its title a section of the page, its sections a level under it.
+    expect(overview).toContain('\n## Advanced\n\n### How a question gets answered\n');
     expect(overview).toContain('1. **You ask**');
     expect(overview).toContain(
-      "![A chat in Harness Relay: the lead agent's Team design card names a team adapted from the template Parallel comparison, says why, and lists the roles of @Claude on Claude Code, @Codex on Codex and @Grok on Grok, waiting to be confirmed.](https://agentic-system-lab.github.io/harness-relay/assets/media/poster-en.webp)",
+      "![A chat in Harness Relay: the lead member's Team design card names a team adapted from the template Parallel comparison, says why, and lists the roles of @Claude on Claude Code, @Codex on Codex and @Grok on Grok, waiting to be confirmed.](https://agentic-system-lab.github.io/harness-relay/assets/media/poster-en.webp)",
     );
     expect(overview).toContain('[Install](https://agentic-system-lab.github.io/harness-relay/docs/install/)');
-    expect(overview).toContain('**Working directory**');
+    expect(overview).toContain('**Folder**');
     expect(overview).toContain('## Technical details');
 
     const permissions = pageToMarkdown(
       read('site/docs/permissions/index.html'),
       'https://agentic-system-lab.github.io/harness-relay/docs/permissions/',
     );
-    expect(permissions).toContain('| Level | What agents do without asking |');
+    expect(permissions).toContain('| Level | What members do without asking |');
     expect(permissions).toContain('| --- |');
     expect(permissions).toContain('| Read-only |');
-    expect(permissions).toContain('> In edit mode, tests, builds');
+    expect(permissions).toContain('> When file changes are allowed, tests, builds');
 
-    const agents = pageToMarkdown(read('site/docs/agents/index.html'), 'https://agentic-system-lab.github.io/harness-relay/docs/agents/');
-    expect(agents).toContain('## Settings & sign-in');
-    expect(agents).not.toContain('&amp;');
+    const install = pageToMarkdown(
+      read('site/docs/install/index.html'),
+      'https://agentic-system-lab.github.io/harness-relay/docs/install/',
+    );
+    expect(install).toContain('**System Settings → Privacy & Security**');
+    expect(install).not.toContain('&amp;');
   });
 
   it('leaves out the previous and next links', () => {

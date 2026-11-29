@@ -16,7 +16,7 @@ import {
 } from '../shared/types';
 
 /*
- * Settings → Labs (`components/LabsSettings.tsx`): its pure logic. One mode at a time (`LAB_MODES`); RLM
+ * Settings → Advanced → Labs (`components/LabsSettings.tsx`): its pure logic. One mode at a time (`LAB_MODES`); RLM
  * needs a sub-model on a model connection set up now, or one of the accounts of a CLI it can be asked
  * through (`SUB_MODEL_CLIS`), which the server checks again (`validLabs()`).
  */

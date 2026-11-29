@@ -6,7 +6,7 @@
     <title>Troubleshooting · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: what to try when an agent is not found, a reply stops, a folder is refused, the app or your phone misbehaves, and how to report it."
+      content="Harness Relay docs: what to try when a member is not found, a reply stops, a folder is refused, the app or your phone misbehaves, and how to report it."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/troubleshooting/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/troubleshooting/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Troubleshooting · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Quick fixes for what Harness Relay's users meet most: agents not signed in or not found, replies that stop or wait, folders that are busy or refused, the desktop app, voice input and the phone; where your data is, and how to report a problem."
+      content="Quick fixes for what Harness Relay's users meet most: members not signed in or not found, replies that stop or wait, folders that are busy or refused, the desktop app, voice input and the phone; where your data is, and how to report a problem."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/troubleshooting/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -58,7 +58,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/troubleshooting/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/troubleshooting/",
         "name": "Troubleshooting · Harness Relay docs",
-        "description": "Harness Relay docs: what to try when an agent is not found, a reply stops, a folder is refused, the app or your phone misbehaves, and how to report it.",
+        "description": "Harness Relay docs: what to try when a member is not found, a reply stops, a folder is refused, the app or your phone misbehaves, and how to report it.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -220,6 +220,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>More</li>
+            <li aria-current="page">Troubleshooting</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Troubleshooting</h1>
           <div class="doc-actions">
@@ -229,29 +236,35 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Most problems have a quick fix. Find what you see below. If it is not here, the full list in the user guide covers
-          every agent, and you can report the problem from the app itself.
-        </p>
+        <p class="lead">By the end of this page, you can match the words on your screen, fix it, and go back to the same conversation.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
-          <li><a href="#agents">Signing in and finding agents</a></li>
+          <li><a href="#agents">Signing in and finding members</a></li>
           <li><a href="#replies">Replies and approvals</a></li>
-          <li><a href="#files">Files and working directories</a></li>
+          <li><a href="#files">Files and folders</a></li>
           <li><a href="#desktop-app">The desktop app</a></li>
           <li><a href="#voice">Voice input</a></li>
           <li><a href="#phone">On your phone</a></li>
           <li><a href="#your-data">Where your data is</a></li>
           <li><a href="#report">Report a problem</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#keys-and-endpoints">Keys and your own model servers</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
       <div class="doc-body">
         <section id="agents" aria-labelledby="agents-title">
-          <h2 id="agents-title">Signing in and finding agents</h2>
+          <h2 id="agents-title">Signing in and finding members</h2>
           <table class="doc-table">
             <thead>
               <tr>
@@ -261,44 +274,36 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">An agent shows <b>Not signed in</b></th>
-                <td>Sign it in on its card under <b>Settings &amp; sign-in</b>, or give it an API key (Antigravity takes a Gemini API key only), then click <b>Check again</b>.</td>
+                <th scope="row">A member shows <b>Not signed in</b></th>
+                <td>Choose <b>Connect</b> on its row under <b>Settings → Members</b> and sign it in, then click <b>Check again</b>. Antigravity takes a Gemini API key instead of a sign-in.</td>
               </tr>
               <tr>
-                <th scope="row">An agent says <i>Command not found</i></th>
-                <td>Install it from its card in Settings, or set its <b>Executable</b> (under its accounts) to the program's full path.</td>
+                <th scope="row">A member says <i>Command not found</i></th>
+                <td>Install it from its card under <b>Settings → Members</b>, or set its <b>Executable</b> (under its accounts) to the program's full path.</td>
               </tr>
               <tr>
-                <th scope="row">An agent shows <b>Too old</b></th>
+                <th scope="row">A member shows <b>Too old</b></th>
                 <td>Its version is older than Harness Relay supports, so nothing runs on it: an older one can take what Harness Relay asks it for a prompt. Update it where you installed it, or click <b>Install</b> on its card for a current copy in Harness Relay's own folder; your own copy stays as it is, and so does its sign-in. For a copy Harness Relay installed, click <b>Update</b>.</td>
               </tr>
               <tr>
-                <th scope="row">The desktop app does not find an agent that works in your terminal</th>
-                <td>After installing an agent, choose <b>Restart server…</b> in the app's menu, so it reads your setup again. If it is still not found, set the agent's <b>Executable</b> in Settings.</td>
+                <th scope="row">The desktop app does not find a member that works in your terminal</th>
+                <td>After installing a member's program, choose <b>Restart server…</b> in the app's menu, so it reads your setup again. If it is still not found, set the member's <b>Executable</b> under <b>Settings → Members</b>.</td>
               </tr>
               <tr>
-                <th scope="row"><b>Install</b> on an agent's card fails</th>
-                <td>Open the installer's output on the card to see why (a network that blocks the download, a full disk…). Try again, or install the agent as its maker's page says.</td>
+                <th scope="row"><b>Install</b> on a member's card fails</th>
+                <td>Open the installer's output on the card to see why (a network that blocks the download, a full disk…). Try again, or install the program as its maker's page says.</td>
               </tr>
               <tr>
-                <th scope="row">An open-source agent shows <b>Not ready</b></th>
-                <td>Add an API key or your own endpoint under <b>Settings → Model connections</b>, and check that the agent is installed.</td>
+                <th scope="row">An open-source member shows <b>Not ready</b></th>
+                <td>Add an API key or your own endpoint under <b>Settings → Members → Model connections</b> (open <b>＋ Add a member</b> to show it), and check that the member is installed.</td>
               </tr>
               <tr>
-                <th scope="row">An agent's model list is empty or old</th>
-                <td>For a CLI’s own models, click <b>Check again</b> at the top of Settings. For your server, expand <b>Custom endpoints</b> under <b>Settings → Model connections</b>, edit the endpoint, click <b>Load models</b>, select the IDs you need and save.</td>
-              </tr>
-              <tr>
-                <th scope="row">Saving a custom endpoint fails model verification</th>
-                <td>Read the error in the form. Check the URL and key if the server is unreachable or refuses access. If it cannot confirm an ID, check the exact spelling in the server’s catalog or individual model details. Your edits are still in the form, and your assistants keep their previous settings.</td>
-              </tr>
-              <tr>
-                <th scope="row">Saving a provider API key fails</th>
-                <td>Your system's keychain is locked, or access was refused. Unlock it (or allow access when asked), then save again.</td>
+                <th scope="row">A member's model list is empty or old</th>
+                <td>For a member’s own models, click <b>Check again</b> at the top of <b>Settings → Members</b>. For your server, expand <b>Custom endpoints</b> under <b>Settings → Members → Model connections</b>, edit the endpoint, click <b>Load models</b>, select the IDs you need and save.</td>
               </tr>
             </tbody>
           </table>
-          <p>Signing in step by step is on <a href="../agents/">Connect your agents</a>.</p>
+          <p>Signing in step by step is on <a href="../agents/">Add members</a>.</p>
         </section>
 
         <section id="replies" aria-labelledby="replies-title">
@@ -312,20 +317,24 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">An agent seems stuck</th>
-                <td>Look for a <b>Needs you</b> badge or an approval card: it may be waiting for your answer.</td>
+                <th scope="row">The summary is there, but the mail has not been sent</th>
+                <td>If its card is still there, nothing has been sent. Open the chat marked <b>Needs your decision</b> and press <b>Confirm and send</b>. <a href="../permissions/#not-sent">The mail card</a></td>
+              </tr>
+              <tr>
+                <th scope="row">A member seems stuck</th>
+                <td>Look for a <b>Needs your decision</b> badge or card: it may be waiting for your answer.</td>
               </tr>
               <tr>
                 <th scope="row">A reply ends in an error box</th>
-                <td>Read it: it is the agent's own error, such as a usage limit, a sign-in or a model that does not exist. Fix that, then press <b>Continue</b> or send your message again.</td>
+                <td>Read it: it is the member's own error, such as a usage limit, a sign-in or a model that does not exist. Fix that, then press <b>Let the team continue</b> or send your message again.</td>
               </tr>
               <tr>
-                <th scope="row">The lead agent always keeps the same team, or uses the General-question panel</th>
-                <td>The team design card says why. Check that the lead agent is signed in (<b>Settings → Lead agent</b>), or choose another one.</td>
+                <th scope="row">The lead member always keeps the same team, or uses the General-question panel</th>
+                <td>The team design card says why. Check that the lead member is signed in (<b>Settings → Members → Lead member</b>), or choose another one.</td>
               </tr>
               <tr>
-                <th scope="row">An agent seems to have forgotten the conversation</th>
-                <td>When an agent cannot pick up where it was, Harness Relay starts it afresh with the whole conversation. That is expected after you change the working directory or its agent, or raise the permission.</td>
+                <th scope="row">A member seems to have forgotten the conversation</th>
+                <td>When a member cannot pick up where it was, Harness Relay starts it afresh with the whole conversation. That is expected after you change the folder or the member’s program, or raise the permission.</td>
               </tr>
               <tr>
                 <th scope="row">Cursor or Antigravity asks about every command, even tests</th>
@@ -348,7 +357,7 @@
         </section>
 
         <section id="files" aria-labelledby="files-title">
-          <h2 id="files-title">Files and working directories</h2>
+          <h2 id="files-title">Files and folders</h2>
           <table class="doc-table">
             <thead>
               <tr>
@@ -361,25 +370,25 @@
                 <th scope="row">A chat says another conversation <i>is changing</i> its folder</th>
                 <td>
                   Both chats work at once: this one's team works in a copy of the folder, its own worktree. Once the other chat is
-                  done, apply its result (<b>Apply to working directory</b>); until then, <b>Apply</b> says which chat is still
+                  done, apply its result (<b>Apply to folder</b>); until then, <b>Apply</b> says which chat is still
                   changing the folder.
                 </td>
               </tr>
               <tr>
                 <th scope="row">Applying a result says there is a conflict</th>
-                <td>Your working directory changed since the agents started, so nothing was applied. Send a new message, and the agents start again from the folder as it is now.</td>
+                <td>Your folder changed since the members started, so nothing was applied. Send a new message, and the members start again from the folder as it is now.</td>
               </tr>
               <tr>
-                <th scope="row">Agents in parallel mode cannot run the tests</th>
+                <th scope="row">Members in parallel mode cannot run the tests</th>
                 <td>Their copies of the folder lack what git ignores, such as <code>node_modules</code>: ask them to install the project's dependencies first.</td>
               </tr>
               <tr>
-                <th scope="row">A folder is <i>too broad</i> for a working directory</th>
+                <th scope="row">A folder is <i>too broad</i> for a chat</th>
                 <td>It is inside a git repository that holds your whole home folder. Choose a project folder, or run <code>git init</code> in it.</td>
               </tr>
               <tr>
-                <th scope="row">Edit mode is refused for a folder</th>
-                <td>Edit mode is never allowed in your home folder itself, in the settings folders that decide how the agents run, or in a folder that holds Harness Relay. Choose a project folder, or use read-only.</td>
+                <th scope="row"><b>Allow file changes</b> is refused for a folder</th>
+                <td>File changes are never allowed in your home folder itself, in the settings folders that decide how the members run, or in a folder that holds Harness Relay. Choose a project folder, or use read-only.</td>
               </tr>
             </tbody>
           </table>
@@ -412,7 +421,7 @@
                 <td>Another Harness Relay (one started from a terminal, say) or another program uses it. Quit that one, then click <b>Try again</b>.</td>
               </tr>
               <tr>
-                <th scope="row">The window or your browser shows the sign-in page</th>
+                <th scope="row">The window or your browser shows the sign-in page, <b>Continue on this device</b></th>
                 <td>Choose <b>Open Harness Relay</b> in the app's menu for its window, or <b>Open in browser</b> for your browser: each signs in again.</td>
               </tr>
               <tr>
@@ -422,6 +431,10 @@
               <tr>
                 <th scope="row"><b>Open at login</b> does nothing on macOS</th>
                 <td>Allow Harness Relay in <b>System Settings → General → Login Items &amp; Extensions</b>.</td>
+              </tr>
+              <tr>
+                <th scope="row">After <b>Update once the team is done</b>, the new version has not come yet</th>
+                <td>The <b>A new version is out</b> dialog waits until no member is working, then switches to the new version. Or choose <b>Later</b>, and update later from <b>Settings → Advanced → Version</b>.</td>
               </tr>
               <tr>
                 <th scope="row">An update says Harness Relay cannot update itself, or it failed</th>
@@ -447,11 +460,11 @@
               </tr>
               <tr>
                 <th scope="row">Voice input does not install</th>
-                <td>Open <b>Settings → Voice input</b> and read the error and the install log. On macOS, install <a href="https://brew.sh">Homebrew</a> first.</td>
+                <td>Open <b>Settings → Appearance → Voice input</b> and read the error and the install log. On macOS, install <a href="https://brew.sh">Homebrew</a> first.</td>
               </tr>
               <tr>
                 <th scope="row">Speech turns into text slowly</th>
-                <td>Choose a smaller model (Small or Base) in <b>Settings → Voice input</b>. The first recording after a while also loads the model.</td>
+                <td>Choose a smaller model (Small or Base) in <b>Settings → Appearance → Voice input</b>. The first recording after a while also loads the model.</td>
               </tr>
               <tr>
                 <th scope="row">Chinese comes out in Simplified characters, or the wrong language</th>
@@ -530,8 +543,8 @@
               macOS, Credential Manager on Windows, your keyring on Linux).
             </li>
             <li>
-              <b>Each agent you sign in to</b> keeps its own session history where it always does, as when you run it
-              yourself; extra accounts and the open-source agents keep theirs in the <code>data</code> folder.
+              <b>Each member you sign in to</b> keeps its own work history where it always does, as when you run it
+              yourself; extra accounts and the open-source members keep theirs in the <code>data</code> folder.
             </li>
             <li><b>To back up</b>, quit the app, then copy its <code>data</code> folder.</li>
             <li>
@@ -549,15 +562,15 @@
           <h2 id="report-title">Report a problem</h2>
           <ol class="doc-steps">
             <li>
-              Click the speech-bubble icon right of <b>Settings &amp; sign-in</b>, at the foot of the sidebar: it opens
-              <b>Report a problem</b>.
+              Click the speech-bubble icon beside <b>Settings</b>, at the foot of the sidebar: it opens
+              <b>Tell us what's not working</b>.
             </li>
             <li>Choose <b>Problem</b>, <b>Idea</b> or <b>Other</b>, and write what happened.</li>
-            <li>Press <b>Send</b>: your mail app opens with the report filled in. Drag screenshots into the mail, then send it.</li>
+            <li>Press <b>Send report</b>: your mail app opens with the report filled in. Drag screenshots into the mail, then send it.</li>
           </ol>
           <p>
             Nothing leaves your computer until you send the mail, but screenshots you choose to upload (optional: they go up as a secret gist with your GitHub CLI, for the mail to link to). It always includes Harness Relay's version, your system and
-            browser, each agent's version and your language, so the problem is easier to track down; none of your files,
+            browser, each member's version and your language, so the problem is easier to track down; none of your files,
             folders or accounts go with it. No mail app? Use <b>Send with Gmail</b>, or <b>Copy report</b> and send it from
             any mail.
           </p>
@@ -566,10 +579,42 @@
           </p>
         </section>
 
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If what you see isn't on this page, go back to the conversation and choose <b>Retry</b> on that member.</p>
+        </section>
+
+        <p class="doc-next"><a href="../first-chat/">Back to your first chat →</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="keys-and-endpoints" aria-labelledby="keys-and-endpoints-title">
+            <h2 id="keys-and-endpoints-title">Keys and your own model servers</h2>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">What you see</th>
+                  <th scope="col">What to try</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Saving a custom endpoint fails model verification</th>
+                  <td>Read the error in the form. Check the URL and key if the server is unreachable or refuses access. If it cannot confirm an ID, check the exact spelling in the server’s catalog or individual model details. Your edits are still in the form, and your members keep their previous settings.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Saving a provider API key fails</th>
+                  <td>Your system's keychain is locked, or access was refused. Unlock it (or allow access when asked), then save again.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </details>
+
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
-            <p>Every agent's own messages, and the problems of running from source or on a server, are in the docs on GitHub:</p>
+            <p>Every member's own messages, and the problems of running from source or on a server, are in the docs on GitHub:</p>
             <ul>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#7-troubleshooting">Troubleshooting, in full</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#6-where-data-is-stored">Where data is stored</a></li>

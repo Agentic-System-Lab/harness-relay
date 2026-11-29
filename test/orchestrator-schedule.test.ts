@@ -254,7 +254,7 @@ describe('schedules', () => {
     expect(approvalParts(conv)[1]).toMatchObject({
       status: 'denied',
       review: { status: 'flagged', reason: 'Unclear why it is needed.' },
-      note: 'Refused automatically: the lead agent judged it potentially unsafe, and nobody may be watching an automation run (Unclear why it is needed.)',
+      note: 'Refused automatically: the lead member judged it potentially unsafe, and nobody may be watching an automation run (Unclear why it is needed.)',
     });
 
     // Pushing is refused at once, never reviewed.
@@ -281,7 +281,7 @@ describe('schedules', () => {
     expect(approvalParts(conv)[3]).toMatchObject({
       status: 'denied',
       review: { status: 'failed' },
-      note: 'Refused automatically: the lead agent could not review it, and nobody may be watching an automation run (The lead agent could not review it: not signed in)',
+      note: 'Refused automatically: the lead member could not review it, and nobody may be watching an automation run (The lead member could not review it: not signed in)',
     });
     fake.approverFail = undefined;
 
@@ -1207,7 +1207,7 @@ describe('schedules', () => {
       await expect(orchestrator.designForSchedule(none.id)).rejects.toThrow(/沒有自動任務/);
       const fixed = conversation({ mode: 'roundtable', permission: 'read-only' });
       schedule(fixed);
-      await expect(orchestrator.designForSchedule(fixed.id)).rejects.toThrow(/首席 agent/);
+      await expect(orchestrator.designForSchedule(fixed.id)).rejects.toThrow(/首席成員/);
     });
   });
 

@@ -99,7 +99,7 @@ body:
       label: Permission · 權限
       options:
         - Read-only · 唯讀
-        - Edit · 可編輯
+        - Allow file changes · 允許修改檔案
         - Full access · 完全存取
         - Not sure / not about a conversation · 不確定／與對話無關
 

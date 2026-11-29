@@ -114,7 +114,7 @@ test.describe("writing in each of a chat's working directories", () => {
       expect(
         r.approvals.map((a) => a.reason ?? ''),
         calls,
-      ).toContainEqual(expect.stringMatching(/another of the chat's working directories/));
+      ).toContainEqual(expect.stringMatching(/another of the chat's folders/));
     } finally {
       home.remove();
     }

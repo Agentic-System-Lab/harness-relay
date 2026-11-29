@@ -174,7 +174,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="文件" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面" data-pending="搜尋中…" data-failed="目前無法搜尋" data-results="找到 {n} 頁">
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">搜尋文件</label>
@@ -193,8 +193,8 @@
           <ul>
             <li><a href="../">總覽</a></li>
             <li><a href="../install/">安裝</a></li>
-            <li><a href="../agents/">連接你的 agent</a></li>
-            <li><a href="../first-chat/">第一個對話</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -217,6 +217,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="導覽路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>更多</li>
+            <li aria-current="page">在手機上使用</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>在手機上使用</h1>
           <div class="doc-actions">
@@ -226,11 +233,7 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Harness Relay 在你的電腦上執行，你的 agent、專案與登入都在那裡。透過
-          <a href="https://tailscale.com">Tailscale</a>（只連接你自己裝置的私人網路），你可以在任何地方用手機、平板或另一台電腦打開同樣的對話，不必把
-          Harness Relay 開放到 Wi-Fi 或網際網路。
-        </p>
+        <p class="lead">讀完你就能在手機上打開電腦裡的同一個對話。</p>
       </header>
 
       <nav class="doc-toc" aria-label="本頁內容">
@@ -259,43 +262,43 @@
             </details>
           </li>
           <li><a href="#security">誰連得到它</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+          <li>
+            <details>
+              <summary>進階</summary>
+              <ol>
+                <li><a href="#tailscale-settings">Tailscale 的設定</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
       <div class="doc-body">
         <section id="share" aria-labelledby="share-title">
           <h2 id="share-title">分享到手機</h2>
-          <p>需要準備：</p>
-          <ul>
-            <li>執行 Harness Relay 的電腦與手機都裝好 Tailscale（手機用 Tailscale App），並登入同一個 tailnet。</li>
-            <li>在 Tailscale 管理後台的 <b>DNS</b> 頁開啟 MagicDNS 與 HTTPS 憑證。</li>
-          </ul>
-          <p>接著用桌面 app：</p>
+          <p>手機可以在任何地方打開和電腦上一樣的對話。在電腦上打開<b>設定 → 通知 → 在其他裝置打開</b>：那裡會列出第一次要準備的事，再給你手機要掃的登入碼。</p>
+          <p>
+            Harness Relay 留在你的電腦上，你的成員、專案與登入都在那裡。手機透過 <a href="https://tailscale.com">Tailscale</a>（只連接你自己裝置的私人網路）連到它，不必把
+            Harness Relay 開放到 Wi-Fi 或網際網路。電腦與手機都裝好 Tailscale（手機用 Tailscale App），登入同一個 Tailscale 帳號。接著用桌面 app：
+          </p>
           <ol class="doc-steps">
             <li>打開 Harness Relay 的選單（macOS 在選單列，Windows 與 Linux 在系統匣，圖示是三個圓點），選<b>分享到手機（Tailscale）…</b>。</li>
             <li>第一次分享時，如果你的 tailnet 還不允許分享或 HTTPS，app 會在瀏覽器打開 Tailscale 的對應頁面。在那裡允許之後，再選一次<b>分享到手機</b>。</li>
-            <li>分享就緒後，電腦會打開<b>設定 → 連接手機</b>。手機還沒裝 Tailscale 時，先掃下載碼並登入相同帳號。同一個系統匣選單也可以<b>複製手機網址</b>。</li>
+            <li>分享就緒後，電腦會打開<b>設定 → 通知 → 在其他裝置打開</b>。手機還沒裝 Tailscale 時，先掃下載碼並登入相同帳號。同一個系統匣選單也可以<b>複製手機網址</b>。</li>
           </ol>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-info" /></svg>
-            <div>
-              <p>
-                在 Mac 上，裝好 Tailscale App 就夠了。在 Linux 上，如果 Tailscale 不允許你的帳號修改設定，app 會顯示要先執行一次的指令。這台電腦原本分享到 tailnet 的其他服務都不受影響。
-              </p>
-            </div>
-          </div>
         </section>
 
         <section id="sign-in" aria-labelledby="sign-in-title">
           <h2 id="sign-in-title">讓手機登入</h2>
           <p>
-            手機連上 Tailscale 後，在電腦開啟<b>設定 → 連接手機 → 讓另一個裝置登入</b>，用手機掃描登入碼。這組代碼十分鐘內可使用一次。也可以在手機打開私有 HTTPS 網址，再輸入代碼。同一頁有 iPhone 和 Android 圖解，接著可以加入主畫面並開啟通知。
+            手機連上 Tailscale 後，在電腦開啟<b>設定 → 通知 → 在其他裝置打開</b>，按<b>讓另一個裝置登入</b>，用手機掃描登入碼。這組代碼十分鐘內可使用一次。也可以在手機打開私有 HTTPS 網址，在<b>在這台裝置繼續</b>頁面輸入代碼。同一頁有 iPhone 和 Android 圖解，接著可以加入主畫面並開啟通知。
           </p>
           <ul>
-            <li><b>工作目錄</b>是那台電腦上的資料夾，不是手機上的。</li>
-            <li><b>agent 做的檔案</b>（PDF、簡報、試算表）：點回覆裡的連結，或在<b>檔案</b>裡按<b>下載</b>，檔案就會存到手機上。</li>
+            <li><b>資料夾</b>在那台電腦上，不在手機上。</li>
+            <li><b>成員做的檔案</b>（PDF、簡報、試算表）：點回覆裡的連結，或在<b>檔案</b>裡按<b>下載</b>，檔案就會存到手機上。</li>
             <li><b>對話會繼續跑</b>：手機鎖定或關掉頁面時，對話仍在電腦上進行。回來後頁面會補上進度。</li>
-            <li><b>用手機登入 agent</b>：選會顯示連結或代碼的方式。Codex 的 <b>ChatGPT 瀏覽器登入</b>會在電腦上開瀏覽器，請改用 <b>ChatGPT 裝置碼</b>。</li>
+            <li><b>用手機登入成員</b>：選會顯示連結或代碼的方式。Codex 的 <b>ChatGPT 瀏覽器登入</b>會在電腦上開瀏覽器，請改用 <b>ChatGPT 裝置碼</b>。</li>
           </ul>
         </section>
 
@@ -319,14 +322,14 @@
         <section id="notifications" aria-labelledby="notifications-title">
           <h2 id="notifications-title">手機上的通知</h2>
           <p>
-            想把手機放在口袋裡也知道團隊回覆完或需要你：在手機上打開<b>設定與登入 → 通知與提示音</b>，開啟<b>顯示系統通知</b>。iPhone 與 iPad 要在主畫面的圖示裡設定（iOS 16.4
+            想把手機放在口袋裡也知道團隊回覆完或需要你：在手機上打開<b>設定 → 通知</b>，開啟<b>顯示系統通知</b>。iPhone 與 iPad 要在主畫面的圖示裡設定（iOS 16.4
             以上）：Safari 自己的分頁收不到通知。按<b>傳送測試通知</b>可以試試看。
           </p>
           <p>之後即使手機鎖定、頁面關掉，手機也收得到通知，只要電腦在執行 Harness Relay 而且連得上網路。收通知不需要手機開著 Tailscale，打開對話才需要。</p>
-          <div class="doc-note">
+          <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
-              <p>通知會顯示回覆的開頭，或 agent 要你核准的指令，所以可能出現在鎖定畫面上。若要保密，可以在手機的通知設定裡選擇在鎖定畫面隱藏預覽。</p>
+              <p>通知會顯示回覆的開頭，或成員要你核准的指令，所以可能出現在鎖定畫面上。若要保密，可以在手機的通知設定裡選擇在鎖定畫面隱藏預覽。</p>
             </div>
           </div>
         </section>
@@ -348,7 +351,7 @@
           <ul>
             <li><b>只有你 tailnet 裡的裝置</b>，而且走 HTTPS。Harness Relay 本身仍只在那台電腦上接收連線（<code>127.0.0.1</code>）；由 Tailscale 把你裝置的請求轉給它。</li>
             <li>
-              <b>只有你登入過的瀏覽器</b>能使用它。不再使用的手機，請在<b>設定 → 已登入的瀏覽器</b>登出。如果你的 tailnet 裡還有其他人，請用 Tailscale 的存取控制，只讓你自己的裝置連到那台電腦。
+              <b>只有你登入過的瀏覽器</b>能使用它。不再使用的手機，請在<b>設定 → 進階 → 已登入的瀏覽器</b>登出。如果你的 tailnet 裡還有其他人，請用 Tailscale 的存取控制，只讓你自己的裝置連到那台電腦。
             </li>
             <li><b>絕不要用 Tailscale Funnel</b>：它會把頁面公開到整個網際網路。</li>
             <li>
@@ -356,6 +359,22 @@
             </li>
           </ul>
         </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>人已經在手機上時，畫面上不放「在其他裝置打開」。</p>
+        </section>
+
+        <p class="doc-next"><a href="../troubleshooting/">下一步 → 對照畫面上的句子</a></p>
+
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="tailscale-settings" aria-labelledby="tailscale-settings-title">
+            <h2 id="tailscale-settings-title">Tailscale 的設定</h2>
+            <p>分享需要在 Tailscale 管理後台的 <b>DNS</b> 頁開啟 MagicDNS 與 HTTPS 憑證。第一次分享時，如果你的 tailnet 還不允許分享或 HTTPS，桌面 app 會打開 Tailscale 的對應頁面。</p>
+            <p>在 Mac 上，裝好 Tailscale App 就夠了。在 Linux 上，如果 Tailscale 不允許你的帳號修改設定，app 會顯示要先執行一次的指令。這台電腦原本分享到 tailnet 的其他服務都不受影響。</p>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="技術細節">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

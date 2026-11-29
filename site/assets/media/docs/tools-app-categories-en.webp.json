@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of all Common apps categories below the shared sign-in settings in the built Harness Relay UI. Language en, viewport 1200 × 1080. Isolated local server and fictitious accounts. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T01:10:26.871Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Apps, Common apps: the four groups (Mail and calendar, Team messaging, Documents and notes, Development and browsing) and their rows, Computer (Cua) last, then Sign-in settings (OAuth 2.0) at the bottom, cropped to the list. Sample GitHub CLI account on an isolated local server. Language en, viewport 1200 × 1080. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:34:24.050Z"
 }

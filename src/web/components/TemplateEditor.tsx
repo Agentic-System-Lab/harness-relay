@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ProviderModels, ProviderStatus, TeamPreset } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { useLimits } from '../limits';
 import { revisionOutcome, sameTeam } from '../chat';
 import { teamChangeText } from '../copy';
+import { LAST_STEP, applyTeamExample, teamSentence, templateDrafts, type FlowStep, type TemplateFlowDraft } from '../flows';
 import { blankAgents, fitTemplateAgents, templateKey, templateTextChanges } from '../templates';
+import { FlowBack, FlowFill, FlowHead, FlowMore, FlowNext, FlowPills, FlowSummary } from './Flow';
 import { LeadAsk } from './LeadAsk';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 /** A template's team as the editor holds it (a template has no working directory). */
 function teamOf(p: TeamPreset): Team {
@@ -41,6 +44,8 @@ function opening(preset: TeamPreset | undefined, providers: ProviderStatus[]): {
 interface Props {
   /** The template to edit (a built-in one is saved as a copy of the user's); none: a new template. */
   preset?: TeamPreset;
+  /** The draft this editor was left with, to continue (`templateDrafts`). */
+  resume?: TemplateFlowDraft;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   onSaved: (p: TeamPreset) => void;
@@ -48,31 +53,43 @@ interface Props {
 }
 
 /**
- * A template the lead agent may choose for a question, in a dialog: its name, what it is for, its
- * members and how they take turns. The user designs teams here; the lead picks, adapts or replaces
- * them per question.
+ * A template the lead agent may choose for a question, in a dialog, in three steps: what the team does
+ * together (its description), who goes first (its members as rows, how they take turns under More
+ * settings), and the summary to confirm with its name (its team checks under More settings). A template
+ * that exists opens at the summary, each step a click away, and can be saved from any step. Closed with
+ * changes, it is kept as a draft the template library offers again. The user designs teams here; the
+ * lead picks, adapts or replaces them per question.
  */
-export function TemplateEditor({ preset, providers, catalog, onSaved, onClose }: Props) {
+export function TemplateEditor({ preset, resume, providers, catalog, onSaved, onClose }: Props) {
   const t = useT();
+  const f = t.template.flow;
   const { maxTeamAgents } = useLimits();
   const builtin = Boolean(preset?.builtin);
-  const [name, setName] = useState(() => (preset ? (builtin ? t.template.copyName(preset.name) : preset.name) : ''));
-  const [description, setDescription] = useState(preset?.description ?? '');
+  const draftKey = preset?.id ?? 'new';
+  const [name, setName] = useState(() => resume?.name ?? (preset ? (builtin ? t.template.copyName(preset.name) : preset.name) : ''));
+  const [description, setDescription] = useState(resume?.description ?? preset?.description ?? '');
   const [start] = useState(() => opening(preset, providers));
-  const [team, setTeam] = useState<Team>(start.team);
-  const [moved, setMoved] = useState(start.moved);
+  const [team, setTeam] = useState<Team>(resume?.team ?? start.team);
+  const [moved, setMoved] = useState(resume?.moved ?? start.moved);
   // What the editor opened with: a template that exists is saved (or copied) only once something
-  // changed, or its members moved off CLIs that cannot run here, and closing asks before dropping
-  // changes the user made.
+  // changed, or its members moved off CLIs that cannot run here, and closing keeps the changes the user
+  // made as a draft.
   const keyOf = (agents: Team['agents'], settings: Team['settings']) => templateKey({ name, description, agents, settings });
-  const [opened, setOpened] = useState(() => keyOf(start.team.agents, start.team.settings));
+  const [opened, setOpened] = useState(() => resume?.opened ?? keyOf(start.team.agents, start.team.settings));
   const changed = keyOf(team.agents, team.settings) !== opened;
   const unchanged = Boolean(preset) && !changed && moved.length === 0;
+  /** One that exists opens at its summary, and can be saved from any step. */
+  const existing = Boolean(preset);
+  const [step, setStep] = useState<FlowStep>(resume?.step ?? (existing ? LAST_STEP : 0));
+  const [assist, setAssist] = useState(false);
+  const whatId = useId();
+  const whatHint = useId();
+  const nameId = useId();
   // Opened before the CLIs' statuses came (the page had just loaded): once they do, and while the
   // user has changed nothing, the members are set as they would have been.
   const [saving, setSaving] = useState(false);
   const [drafting, setDrafting] = useState(false);
-  const known = useRef(start.known);
+  const known = useRef(resume ? true : start.known);
   // Once, when the statuses first come: the team opened as they say. Not while the lead agent writes it
   // (asked before they came, as on a slow start): its answer is about the team as it was, and would be
   // dropped as stale; once it is done, its team stands, or, when it changed nothing, the statuses' does.
@@ -91,13 +108,15 @@ export function TemplateEditor({ preset, providers, catalog, onSaved, onClose }:
   /** The template now, for the lead agent's answer: the user may change it while it works. */
   const latest = useRef({ name, description, team });
   latest.current = { name, description, team };
-  const problems = [
-    ...(name.trim() ? [] : [t.template.needName]),
-    ...teamProblems(team, t, { members: true, template: true, maxAgents: maxTeamAgents }),
-  ];
+  const teamIssues = teamProblems(team, t, { members: true, template: true, maxAgents: maxTeamAgents });
+  const problems = [...(name.trim() ? [] : [t.template.needName]), ...teamIssues];
+  // The description is optional: the first step always goes on; the members must be right to leave the second.
+  const stepProblems = step === 0 ? [] : step === 1 ? teamIssues : problems;
   const title = !preset ? t.template.newTitle : builtin ? t.template.builtinTitle(preset.name) : t.template.editTitle(preset.name);
+  // Closed with changes, the template is kept as a draft the library offers again; without, a draft it was is gone.
   const close = () => {
-    if (changed && !confirm(t.template.confirmDiscard)) return;
+    if (changed) templateDrafts.set({ key: draftKey, preset, name, description, team, moved, step, opened });
+    else if (templateDrafts.get()?.key === draftKey) templateDrafts.set(undefined);
     onClose();
   };
   const dialog = useRef<HTMLDivElement>(null);
@@ -116,6 +135,7 @@ export function TemplateEditor({ preset, providers, catalog, onSaved, onClose }:
         agents: team.agents,
         settings,
       });
+      if (templateDrafts.get()?.key === draftKey) templateDrafts.set(undefined);
       onSaved(saved);
     } catch (e) {
       setError((e as Error).message);
@@ -124,6 +144,134 @@ export function TemplateEditor({ preset, providers, catalog, onSaved, onClose }:
     }
   };
 
+  const drafter = (
+    <LeadAsk
+      title={t.templateDraft.title}
+      hint={t.templateDraft.hint}
+      placeholder={t.templateDraft.placeholder}
+      submit={t.templateDraft.submit}
+      working={t.templateDraft.working}
+      review={t.templateDraft.review}
+      unchanged={t.templateDraft.unchanged}
+      changedMeanwhile={t.templateDraft.changedMeanwhile}
+      onBusy={setDrafting}
+      onClose={() => setAssist(false)}
+      ask={async (request, signal) => {
+        const sent = latest.current;
+        const { mode, rounds, maxHops } = sent.team.settings;
+        const r = await api.draftTemplate(
+          { request, name: sent.name, description: sent.description, agents: sent.team.agents, settings: { mode, rounds, maxHops } },
+          signal,
+        );
+        const now = latest.current;
+        if (now.name !== sent.name || now.description !== sent.description) return 'stale';
+        const outcome = revisionOutcome({ sent: sent.team, now: now.team, blocked: false, revision: r });
+        if (outcome.kind === 'stale') return 'stale';
+        const afterTeam = outcome.kind === 'changed' ? outcome.team : sent.team;
+        // A new template's members are only a starting point (one on each CLI, no role): dropping them is not news.
+        const fresh = sent.team.agents.every((a) => !a.role.trim());
+        const changes = [
+          ...(outcome.kind === 'changed'
+            ? outcome.changes.filter((c) => !(fresh && c.kind === 'removed')).map((c) => teamChangeText(c, t))
+            : []),
+          ...templateTextChanges(sent, r, t),
+        ];
+        if (!changes.length) return { reason: r.reason, changes: [], meta: r.meta };
+        setTeam(afterTeam);
+        setName(r.name);
+        setDescription(r.description);
+        return {
+          reason: r.reason,
+          changes,
+          meta: r.meta,
+          undo: () => {
+            setTeam(sent.team);
+            setName(sent.name);
+            setDescription(sent.description);
+          },
+          // Only while the template is still as the lead agent left it: later edits are not thrown away.
+          undoable: () =>
+            sameTeam(latest.current.team, afterTeam) && latest.current.name === r.name && latest.current.description === r.description,
+        };
+      }}
+    />
+  );
+
+  // 1. What the team does together: the template's description, with examples that also give the members roles.
+  const what = (
+    <div className="field">
+      <label className="visually-hidden" htmlFor={whatId}>
+        {t.template.description}
+      </label>
+      <textarea
+        id={whatId}
+        aria-describedby={whatHint}
+        value={description}
+        rows={3}
+        maxLength={2000}
+        placeholder={f.whatPlaceholder}
+        onChange={(e) => setDescription(e.target.value)}
+      />
+      <span className="small muted" id={whatHint}>
+        {f.whatHint}
+      </span>
+      {!description.trim() && (
+        <FlowPills
+          label={f.examplesLabel}
+          items={f.examples.map((example) => ({
+            key: example.label,
+            label: example.label,
+            onClick: () => {
+              setDescription(example.text);
+              setTeam((now) => ({ ...now, agents: applyTeamExample(now.agents, example.roles) }));
+              requestAnimationFrame(() => document.getElementById(whatId)?.focus());
+            },
+          }))}
+        />
+      )}
+    </div>
+  );
+
+  // 2. Who goes first: the members as rows, how they take turns under More settings.
+  const who = <TeamEditor value={team} onChange={setTeam} providers={providers} catalog={catalog} members template layout="rows" />;
+
+  // 3. The summary to confirm, the template's name, and its team checks under More settings.
+  const confirm = (
+    <>
+      <FlowSummary
+        rows={[
+          { label: f.what, value: description.trim() || '—', onChange: () => setStep(0) },
+          { label: f.who, value: teamSentence(team.agents, team.settings.mode, t), onChange: () => setStep(1) },
+        ]}
+      />
+      <div className="field">
+        <label htmlFor={nameId}>{t.template.name}</label>
+        <input
+          id={nameId}
+          value={name}
+          maxLength={100}
+          placeholder={t.template.namePlaceholder}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <FlowMore open={Boolean(team.settings.checks)}>
+        <TeamEditor
+          value={team}
+          onChange={setTeam}
+          providers={providers}
+          catalog={catalog}
+          members
+          template
+          only="checks"
+          onDrafting={setChecksDrafting}
+        />
+      </FlowMore>
+    </>
+  );
+
+  const titles = [f.whatTitle, f.whoTitle, f.confirmTitle];
+  const last = step === LAST_STEP;
+  const saveLabel = saving ? t.template.saving : builtin ? t.template.saveCopy : preset ? t.template.save : t.flow.create;
   return (
     <div className="modal-scrim" onClick={close}>
       <div
@@ -137,110 +285,43 @@ export function TemplateEditor({ preset, providers, catalog, onSaved, onClose }:
       >
         <header className="drawer-head">
           <h2>{title}</h2>
-          <button type="button" className="icon-button" onClick={close} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={close} />
         </header>
         <div className="template-editor-body">
           {builtin && <p className="muted small">{t.template.builtinNote}</p>}
           {moved.length > 0 && <p className="muted small template-moved">{t.template.moved(moved.join(t.common.listSeparator))}</p>}
-          <LeadAsk
-            title={t.templateDraft.title}
-            hint={t.templateDraft.hint}
-            placeholder={t.templateDraft.placeholder}
-            submit={t.templateDraft.submit}
-            working={t.templateDraft.working}
-            review={t.templateDraft.review}
-            unchanged={t.templateDraft.unchanged}
-            changedMeanwhile={t.templateDraft.changedMeanwhile}
-            onBusy={setDrafting}
-            ask={async (request, signal) => {
-              const sent = latest.current;
-              const { mode, rounds, maxHops } = sent.team.settings;
-              const r = await api.draftTemplate(
-                { request, name: sent.name, description: sent.description, agents: sent.team.agents, settings: { mode, rounds, maxHops } },
-                signal,
-              );
-              const now = latest.current;
-              if (now.name !== sent.name || now.description !== sent.description) return 'stale';
-              const outcome = revisionOutcome({ sent: sent.team, now: now.team, blocked: false, revision: r });
-              if (outcome.kind === 'stale') return 'stale';
-              const afterTeam = outcome.kind === 'changed' ? outcome.team : sent.team;
-              // A new template's members are only a starting point (one on each CLI, no role): dropping them is not news.
-              const fresh = sent.team.agents.every((a) => !a.role.trim());
-              const changes = [
-                ...(outcome.kind === 'changed'
-                  ? outcome.changes.filter((c) => !(fresh && c.kind === 'removed')).map((c) => teamChangeText(c, t))
-                  : []),
-                ...templateTextChanges(sent, r, t),
-              ];
-              if (!changes.length) return { reason: r.reason, changes: [], meta: r.meta };
-              setTeam(afterTeam);
-              setName(r.name);
-              setDescription(r.description);
-              return {
-                reason: r.reason,
-                changes,
-                meta: r.meta,
-                undo: () => {
-                  setTeam(sent.team);
-                  setName(sent.name);
-                  setDescription(sent.description);
-                },
-                // Only while the template is still as the lead agent left it: later edits are not thrown away.
-                undoable: () =>
-                  sameTeam(latest.current.team, afterTeam) &&
-                  latest.current.name === r.name &&
-                  latest.current.description === r.description,
-              };
-            }}
-          />
-          {/* While the lead agent writes the template, it holds still. */}
-          <fieldset className="team-fieldset template-fieldset" disabled={drafting}>
-            <div className="template-fields">
-              <label className="field">
-                <span>{t.template.name}</span>
-                <input value={name} maxLength={100} placeholder={t.template.namePlaceholder} onChange={(e) => setName(e.target.value)} />
-              </label>
-              <label className="field">
-                <span>{t.template.description}</span>
-                <textarea
-                  value={description}
-                  rows={2}
-                  maxLength={2000}
-                  placeholder={t.template.descriptionPlaceholder}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </label>
-            </div>
-            <TeamEditor
-              value={team}
-              onChange={setTeam}
-              providers={providers}
-              catalog={catalog}
-              members
-              template
-              onDrafting={setChecksDrafting}
+          <section className="flow-step">
+            <FlowHead
+              step={step}
+              title={titles[step]!}
+              level={3}
+              action={<FlowFill open={assist} disabled={saving} onClick={() => setAssist(!assist)} />}
             />
-          </fieldset>
+            {assist && drafter}
+            {/* While the lead agent writes the template, it holds still. */}
+            <fieldset className="team-fieldset template-fieldset" disabled={drafting}>
+              {step === 0 ? what : step === 1 ? who : confirm}
+            </fieldset>
+          </section>
         </div>
         <footer className="template-editor-foot">
-          {error || problems[0] ? (
-            <span className="error-line">{error || problems[0]}</span>
+          {step > 0 && <FlowBack disabled={saving} onClick={() => setStep((step - 1) as FlowStep)} />}
+          {error || stepProblems[0] ? (
+            <span className="error-line">{error || stepProblems[0]}</span>
           ) : (
             unchanged && <span className="muted small">{builtin ? t.template.unchangedBuiltin : t.template.unchanged}</span>
           )}
-          <button type="button" className="ghost" onClick={close}>
-            {t.common.cancel}
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={saving || drafting || checksDrafting || unchanged || problems.length > 0}
-            onClick={save}
-          >
-            {saving ? t.template.saving : builtin ? t.template.saveCopy : t.template.save}
-          </button>
+          {!last && <FlowNext secondary={existing} disabled={stepProblems.length > 0} onClick={() => setStep((step + 1) as FlowStep)} />}
+          {(existing || last) && (
+            <button
+              type="button"
+              className="primary"
+              disabled={saving || drafting || checksDrafting || unchanged || problems.length > 0}
+              onClick={save}
+            >
+              {saveLabel}
+            </button>
+          )}
         </footer>
       </div>
     </div>

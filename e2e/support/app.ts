@@ -13,7 +13,6 @@ export interface NewChatOptions {
   autoConfirm?: boolean;
   /** Have the lead agent review the team's replies (off on the New chat page, and here unless a test asks). */
   leadReview?: boolean;
-  title?: string;
 }
 
 /**
@@ -33,7 +32,7 @@ export async function countPages(page: Page): Promise<() => Promise<number>> {
 }
 
 /** The home page (#/), where the app opens: the logo and its tagline. Shows once the browser is signed in. */
-export const homePage = (page: Page) => page.getByRole('heading', { name: 'From now on, let your agent team work for you' });
+export const homePage = (page: Page) => page.getByRole('heading', { name: 'Hand the work to an AI team' });
 
 /** Open the conversation's ⋯ menu, also when the test selected a different UI language. */
 export async function openChatActions(page: Page): Promise<Locator> {
@@ -57,14 +56,65 @@ export async function openToolCategory(page: Page, name: string): Promise<Locato
   return category;
 }
 
+/** Shows one of Settings' five categories (Members, Apps, Notifications, Appearance, Advanced), from its link on the page. */
+export async function openSettingsCategory(
+  page: Page,
+  name: 'Members' | 'Apps' | 'Notifications' | 'Appearance' | 'Advanced',
+): Promise<void> {
+  const link = page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name, exact: true });
+  await link.click();
+  await expect(link).toHaveAttribute('aria-current', 'page');
+}
+
+/** The guided tour from Settings → Appearance (the Settings page open). */
+export async function replayTour(page: Page): Promise<void> {
+  await openSettingsCategory(page, 'Appearance');
+  await page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' }).click();
+}
+
 /** Opens the New chat page from the sidebar. */
 export async function openNewChat(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'New chat' }).first().click();
   await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
 }
 
+/** The first question's box on the New chat page. */
+export const firstQuestion = (page: Page) => page.getByRole('textbox', { name: 'What would you like the team to do?' });
+
+/**
+ * Opens New chat's **More settings** (the folder, the file permission, the templates, confirming the team
+ * and lead review), or New automation's settings, unless open already.
+ */
+export async function openMoreSettings(page: Page): Promise<void> {
+  const details = page.locator('details.chat-options').first();
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator(':scope > summary').click();
+}
+
+/** A step flow's Next (New automation, the automation window, a template, team checks). */
+export const flowNext = (scope: Page | Locator) => scope.getByRole('button', { name: 'Next', exact: true });
+
+/** When an automation runs, as its second step offers it: three choices, and the other times under More settings. */
+export type When = 'Every day' | 'On certain days' | 'When something happens' | 'Once' | 'Every few hours' | 'No set times';
+
+/** Opens a flow step's More settings (or its Detailed settings), unless open already. */
+export async function openFlowMore(scope: Page | Locator, name = 'More settings'): Promise<void> {
+  const details = scope.locator(`details.flow-more:has(> summary > strong:text-is("${name}"))`).first();
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator(':scope > summary').click();
+}
+
+/** Picks when an automation runs, on the flow's second step (the rarer times under its More settings). */
+export async function chooseWhen(scope: Page | Locator, when: When): Promise<void> {
+  if (!['Every day', 'On certain days', 'When something happens'].includes(when)) await openFlowMore(scope);
+  await scope.getByRole('radio', { name: when, exact: true }).click();
+}
+
+/** From a flow's summary (an automation, a template, team checks), goes back to the step a row is about. */
+export async function changeStep(scope: Page | Locator, row: string): Promise<void> {
+  await scope.getByRole('button', { name: `Change ${row}`, exact: true }).click();
+}
+
 export async function submitFirstQuestion(page: Page, question: string): Promise<void> {
-  await page.getByRole('textbox', { name: 'What would you like to accomplish?' }).fill(question);
+  await firstQuestion(page).fill(question);
   await page.getByRole('button', { name: 'Send question' }).click();
   await page.waitForURL(/#\/c\//);
 }
@@ -72,11 +122,10 @@ export async function submitFirstQuestion(page: Page, question: string): Promise
 /** Starts a chat from the New chat page (the lead agent designs each question's team) and waits for it to open. */
 export async function startChat(page: Page, question: string, o: NewChatOptions = {}): Promise<string> {
   await openNewChat(page);
-  if (o.permission || o.title) await page.locator('.chat-options > summary').click();
+  await openMoreSettings(page);
   if (o.permission) await page.getByRole('button', { name: permissionLabel(o.permission), exact: true }).click();
   await page.getByRole('radio', { name: o.autoConfirm ? 'Start answering right away' : 'Wait for my confirmation' }).check();
   await page.getByRole('checkbox', { name: LEAD_REVIEW }).setChecked(o.leadReview ?? false);
-  if (o.title) await page.getByPlaceholder(/Conversation title/).fill(o.title);
   await submitFirstQuestion(page, question);
   return chatId(page);
 }
@@ -88,7 +137,7 @@ export function chatId(page: Page): string {
   return decodeURIComponent(m[1]!);
 }
 
-export const permissionLabel = (p: Permission) => ({ 'read-only': 'Read-only', edit: 'Edit', full: 'Full access' })[p];
+export const permissionLabel = (p: Permission) => ({ 'read-only': 'Read-only', edit: 'Allow file changes', full: 'Full access' })[p];
 
 /** The composer's text box. */
 export const composer = (page: Page) => page.locator('.composer-row textarea');
@@ -114,7 +163,7 @@ const firstLine = (text: string) =>
     .slice(0, 40) || text.slice(0, 40);
 
 /** The checkbox that has the lead agent review the team's replies (New chat, Team settings). */
-export const LEAD_REVIEW = "Have the lead agent review the team's replies";
+export const LEAD_REVIEW = "Have the lead member review the team's replies";
 
 /** The lead agent's review cards (lead review), oldest first. */
 export const reviewCards = (page: Page) => page.locator('.review-card');
@@ -138,10 +187,34 @@ export async function confirmTeam(page: Page, timeoutMs = DESIGN_MS): Promise<vo
   await expect(awaitingPlan(page)).toHaveCount(0);
 }
 
-/** Asks in a new or open auto-team chat and confirms the team: the reply comes next. */
+/**
+ * Sends a question to the whole team (in an auto-team chat, a new team design). Once the turn is over,
+ * the box goes to a member who answered the last question alone by default: **Ask the whole team** first.
+ */
+export async function sendToTeam(page: Page, text: string): Promise<void> {
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: TURN_MS });
+  const box = composer(page);
+  await box.fill(text);
+  const whole = page.locator('.composer-context').getByRole('button', { name: 'Ask the whole team' });
+  if (await whole.isVisible()) await whole.click();
+  await box.press('Enter');
+  await expect(
+    page
+      .locator('.msg-user')
+      .filter({ hasText: firstLine(text) })
+      .last(),
+  ).toBeVisible();
+}
+
+/** Asks the whole team in a new or open auto-team chat and confirms the team: the reply comes next. */
 export async function askAndConfirm(page: Page, text: string): Promise<void> {
-  await send(page, text);
+  await sendToTeam(page, text);
   await confirmTeam(page);
+}
+
+/** Opens a team design used at once that folded once its team answered (View team). */
+export async function unfoldPlan(page: Page, card: Locator = page.locator('.plan-card.plan-folded').last()): Promise<void> {
+  await card.getByRole('button', { name: 'View team' }).click();
 }
 
 /** A member's replies, by its name in the chat (`Claude`, not `@Claude`). */
@@ -258,4 +331,29 @@ export async function heightWithoutAddCard(page: Page, card: Locator): Promise<{
 /** Accepts the next `confirm()` / `alert()` the page shows (Playwright dismisses them by default). */
 export function acceptNextDialog(page: Page, answer?: string): void {
   page.once('dialog', (d) => void d.accept(answer));
+}
+
+/**
+ * How far, in pixels, the message box's line of text (its placeholder or what is typed, one line) is from
+ * the middle of the buttons on its row, at most (the design language's vertical centring: within 1px).
+ * A button's middle is its text's, where it has some, else its box's (an icon).
+ */
+export async function composerRowOffset(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const box = document.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    const style = getComputedStyle(box);
+    const rect = box.getBoundingClientRect();
+    const textMid = rect.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+    const mids = [...document.querySelectorAll<HTMLElement>('.composer-row button')]
+      .map((b) => ({ b, r: b.getBoundingClientRect() }))
+      .filter(({ b, r }) => b.offsetParent && r.width > 0 && r.top < rect.bottom && r.bottom > rect.top)
+      .map(({ b, r }) => {
+        if (!b.innerText.trim()) return r.top + r.height / 2;
+        const range = document.createRange();
+        range.selectNodeContents(b);
+        const t = range.getBoundingClientRect();
+        return t.top + t.height / 2;
+      });
+    return mids.length ? Math.max(...mids.map((m) => Math.abs(m - textMid))) : Infinity;
+  });
 }

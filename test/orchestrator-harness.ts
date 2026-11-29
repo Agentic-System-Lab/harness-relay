@@ -502,8 +502,9 @@ beforeAll(() => {
 afterAll(() => {
   removeTree(root, { restore: true });
   // Windows: a process of the last test (a git command, say) may still be letting go of a file in it, which
-  // refuses its removal for a moment (EPERM, EBUSY): again, as Node retries those.
-  if (process.platform === 'win32' && existsSync(root)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // refuses its removal for a moment (EPERM, EBUSY): again, as Node retries those. A busy runner (its
+  // antivirus scanning what git wrote) can hold one for seconds: up to 15 s.
+  if (process.platform === 'win32' && existsSync(root)) rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 500 });
   expect(existsSync(root)).toBe(false);
 });
 

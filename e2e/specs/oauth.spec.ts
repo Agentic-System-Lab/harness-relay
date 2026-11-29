@@ -293,7 +293,7 @@ base('Mail, Calendar and Drive open the same Google registration and use its sav
   await page.goto(relay.base + '/#/settings/apps');
   const panel = signInSettings(page);
   const summary = panel.locator(':scope > summary');
-  await expect(summary).toHaveText('Account sign-in settings (OAuth 2.0)');
+  await expect(summary).toHaveText('Sign-in settings (OAuth 2.0)');
   await expect(summary).toBeVisible();
   await expect(panel).toHaveJSProperty('open', false);
   await summary.click();
@@ -301,8 +301,9 @@ base('Mail, Calendar and Drive open the same Google registration and use its sav
     await expect(panel.getByRole('group', { name: provider, exact: true })).toContainText('Not set up');
   }
   await summary.click();
-  const firstApp = page.getByRole('listitem', { name: 'Mail', exact: true });
-  expect((await summary.boundingBox())!.y).toBeLessThan((await firstApp.boundingBox())!.y);
+  // Below the services that use them, the last thing on the page (design 9.2).
+  const lastApp = page.getByRole('listitem', { name: 'GitHub', exact: true });
+  expect((await summary.boundingBox())!.y).toBeGreaterThan((await lastApp.boundingBox())!.y);
   await expect(panel.locator('xpath=ancestor::*[@role="listitem" or self::li]')).toHaveCount(0);
   const google = panel.getByRole('form', { name: 'Google sign-in settings' });
   const clientId = google.getByRole('textbox', { name: 'Client ID' });

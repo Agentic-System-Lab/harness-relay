@@ -6,7 +6,7 @@
     <title>團隊與對話模式 · Harness Relay 文件</title>
     <meta
       name="description"
-      content="Harness Relay 文件：首席 agent 怎麼為新問題挑團隊，它能替你撰寫的範本與團隊檢查，以及團隊成員與三種對話模式。"
+      content="Harness Relay 文件：首席成員怎麼為新問題挑團隊，它能替你撰寫的範本與團隊檢查，以及團隊成員與三種對話模式。"
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/teams/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/teams/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="團隊與對話模式 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="Harness Relay 的團隊怎麼運作：首席 agent 為新問題從你的範本挑選或設計團隊，你要求時也會替你撰寫範本或團隊檢查；每位成員都有角色、使用的 coding agent 與模型，團隊以圓桌、平行或接力模式輪流，Harness Relay 再依你的團隊檢查驗收成果。"
+      content="Harness Relay 的團隊怎麼運作：首席成員為新問題從你的範本挑選或設計團隊，你要求時也會替你撰寫範本或團隊檢查；每位成員都有角色、使用的程式與模型，團隊以圓桌、平行或接力模式輪流，Harness Relay 再依你的團隊檢查驗收成果。"
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/teams/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-zh-TW.png" />
@@ -55,7 +55,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/teams/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/teams/",
         "name": "團隊與對話模式 · Harness Relay 文件",
-        "description": "Harness Relay 文件：首席 agent 怎麼為新問題挑團隊，它能替你撰寫的範本與團隊檢查，以及團隊成員與三種對話模式。",
+        "description": "Harness Relay 文件：首席成員怎麼為新問題挑團隊，它能替你撰寫的範本與團隊檢查，以及團隊成員與三種對話模式。",
         "inLanguage": "zh-TW",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -174,7 +174,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="文件" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面" data-pending="搜尋中…" data-failed="目前無法搜尋" data-results="找到 {n} 頁">
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">搜尋文件</label>
@@ -193,8 +193,8 @@
           <ul>
             <li><a href="../">總覽</a></li>
             <li><a href="../install/">安裝</a></li>
-            <li><a href="../agents/">連接你的 agent</a></li>
-            <li><a href="../first-chat/">第一個對話</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -217,6 +217,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="導覽路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>和團隊一起工作</li>
+            <li aria-current="page">團隊與對話模式</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>團隊與對話模式</h1>
           <div class="doc-actions">
@@ -226,48 +233,54 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          團隊是幾個 agent，各有角色，依你選的方式輪流。首席 agent 會為新問題從你的範本組出一個團隊；你隨時都可以修改。
-        </p>
+        <p class="lead">讀完你就能看出誰先做、誰接著做，也能把這個團隊存下來。</p>
       </header>
 
       <nav class="doc-toc" aria-label="本頁內容">
         <p class="doc-toc-title">本頁內容</p>
         <ol>
-          <li><a href="#auto-team">首席 agent 怎麼挑團隊</a></li>
+          <li><a href="#auto-team">首席成員怎麼挑團隊</a></li>
           <li><a href="#templates">範本</a></li>
           <li><a href="#members">團隊成員</a></li>
           <li><a href="#modes">三種對話模式</a></li>
+          <li><a href="#change-the-team">在對話中修改團隊</a></li>
+          <li><a href="#writing-roles">寫出好的角色</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
           <li>
             <details>
-              <summary>團隊檢查</summary>
+              <summary>進階</summary>
               <ol>
-                <li><a href="#checks" aria-label="團隊檢查概覽">概覽</a></li>
-                <li><a href="#configure-checks">設定檢查與 hook</a></li>
-                <li><a href="#review-check-results">檢閱檢查結果</a></li>
+                <li>
+                  <details>
+                    <summary>團隊檢查</summary>
+                    <ol>
+                      <li><a href="#checks" aria-label="團隊檢查概覽">概覽</a></li>
+                      <li><a href="#configure-checks">設定檢查與 hook</a></li>
+                      <li><a href="#review-check-results">檢閱檢查結果</a></li>
+                    </ol>
+                  </details>
+                </li>
               </ol>
             </details>
           </li>
-          <li><a href="#change-the-team">在對話中修改團隊</a></li>
-          <li><a href="#writing-roles">寫出好的角色</a></li>
         </ol>
       </nav>
 
       <div class="doc-body">
         <section id="auto-team" aria-labelledby="auto-team-title">
-          <h2 id="auto-team-title">首席 agent 怎麼挑團隊</h2>
+          <h2 id="auto-team-title">首席成員怎麼挑團隊</h2>
           <p>
-            每個新問題，首席 agent 都會讀過問題、目前為止的對話、目前的團隊，以及你所有的範本。接著它會沿用目前的團隊、直接套用某個範本、調整一個範本（增減成員、改寫角色、換對話模式），或設計新的團隊，並在<b>團隊設計</b>卡片上說明理由。
+            每個新問題，首席成員都會讀過問題、目前為止的對話、目前的團隊，以及你所有的範本。接著它會沿用目前的團隊、直接套用某個範本、調整一個範本（增減成員、改寫角色、換對話模式），或設計新的團隊，並在<b>團隊設計</b>卡片上說明理由。
           </p>
           <p>
-            它依每個 agent 能做什麼來安排成員：它們的模型，以及各自有哪些工具。要上網查資料的成員，會放在查得到的 agent 上；需要深入推理的，會給更強的模型或推理強度。它寫的每個角色，也會照該成員所用模型最能理解的方式來寫；你範本裡的角色則維持你寫的樣子。
+            它依每位成員的程式能做什麼來安排：它們的模型，以及各自有哪些工具。要上網查資料的成員，會放在查得到的程式上；需要深入推理的，會給更強的模型或推理強度。它寫的每個角色，也會照該成員所用模型最能理解的方式來寫；你範本裡的角色則維持你寫的樣子。
           </p>
           <figure class="doc-figure">
             <img
               src="../../../assets/media/docs/teams-design-zh-TW.webp"
               width="1280"
               height="800"
-              alt="首席 agent（Claude Code）的團隊設計卡片：依範本「平行解題比較」調整的團隊「平行修 bug（各自 worktree）」，平行 · 1 輪。它說明為什麼保留範本的三位成員並改寫角色，接著列出 Claude Code 上的 @Claude、Codex 上的 @Codex 與 Grok 上的 @Grok 的角色，各有「顯示更多」。"
+              alt="首席成員（Claude Code）的團隊設計卡片：依範本「平行解題比較」調整的團隊「平行修 bug（各自 worktree）」，平行 · 1 輪，上方是收合的「團隊設計進度」。它說明範本的三位成員剛好是指定的 Claude Code、Codex 和 Grok，並把角色改成在各自的 worktree 裡實際修好，接著列出 Claude Code 上的 @Claude、Codex 上的 @Codex 與 Grok 上的 @Grok 的角色，各有「顯示更多」。"
               loading="lazy"
             />
             <figcaption>
@@ -276,26 +289,26 @@
           </figure>
           <ul>
             <li>
-              <a href="../first-chat/#follow-up">追問一位成員</a>時，該成員會直接回答一個回合。回答 agent 的提問、在訊息裡 @ 成員、按<b>繼續</b>或執行自動任務，也都沿用目前的團隊。
+              <a href="../first-chat/#follow-up">追問一位成員</a>時，該成員會直接回答一個回合。回答成員的提問、在訊息裡 @ 成員、按<b>讓團隊繼續</b>或執行自動任務，也都沿用目前的團隊。
             </li>
             <li>
-              <b>留下來的成員記得之前的事。</b>留下來的成員（名字和使用的 coding agent 都一樣）會保有它學到的東西；新成員則從頭讀過對話。
+              <b>留下來的成員記得之前的事。</b>留下來的成員（名字和使用的程式都一樣）會保有它學到的東西；新成員則從頭讀過對話。
             </li>
             <li>
-              <b>資料夾與權限由你決定。</b>首席 agent 不能改工作目錄，也不能改權限。
+              <b>資料夾與權限由你決定。</b>首席成員不能改資料夾，也不能改權限。
             </li>
             <li>
-              <b>只用準備好的 agent。</b>成員用的 agent 還沒登入（或開源 agent 還沒有模型來源）時，會改用首席 agent 自己的 agent。
+              <b>只用準備好的成員。</b>成員用的程式還沒登入（或開源成員還沒有模型來源）時，會改用首席成員自己的程式。
             </li>
           </ul>
           <p>
-            誰擔任首席 agent、用什麼模型，在<b>設定</b>裡選：通常小而快的模型就夠了。團隊組好後會直接回答（<b>直接開始回答</b>，第一次的新對話就是這樣），卡片仍會顯示它的選擇與理由；想先確認，就在新對話選<b>等我確認團隊</b>。<a href="../first-chat/#team-design">確認團隊</a>
+            誰擔任首席成員、用什麼模型，在<b>設定 → 成員 → 首席成員</b>裡選：通常小而快的模型就夠了。團隊組好後會直接回答（<b>直接開始回答</b>，第一次的新對話就是這樣），卡片仍會顯示它的選擇與理由；想先確認，就在新對話選<b>等我確認團隊</b>。<a href="../first-chat/#team-design">確認團隊</a>
           </p>
         </section>
 
         <section id="templates" aria-labelledby="templates-title">
           <h2 id="templates-title">範本</h2>
-          <p>範本是你設計團隊的地方，首席 agent 從這裡挑選。內建五個：</p>
+          <p>範本是你設計團隊的地方，首席成員從這裡挑選。內建五個：</p>
           <table class="doc-table">
             <thead>
               <tr>
@@ -327,20 +340,20 @@
             </tbody>
           </table>
           <p>
-            在<b>新對話</b>頁展開<b>管理團隊範本</b>。點一個範本打開它，或按<b>新增範本</b>從空白團隊開始。範本有名稱、<b>說明</b>（首席 agent
+            在<b>新對話</b>頁展開<b>管理團隊範本</b>。點一個範本打開它，或按<b>新增範本</b>從空白團隊開始。範本有名稱、<b>說明</b>（首席成員
             挑範本時會讀它，所以寫清楚這個團隊適合什麼）、成員，以及輪流的方式。
           </p>
           <ul>
             <li>你自己的範本用<b>儲存範本</b>儲存，用它的 × 按鈕（<b>刪除範本</b>）刪除。</li>
             <li>內建範本不能直接修改，但改過之後，<b>另存成我的範本</b>會留下你的版本。</li>
-            <li>團隊設計卡片上的<b>存成範本</b>，會把首席 agent 設計或調整的團隊留下來。</li>
+            <li>團隊設計卡片上的<b>存成範本</b>，會把首席成員設計或調整的團隊留下來。</li>
           </ul>
           <p>
-            也可以請首席 agent 撰寫：在對話框最上面的<b>請首席 agent 撰寫範本</b>說說這個團隊要處理什麼問題，或想怎麼調整，例如「審 PR
+            也可以請首席成員撰寫：在對話框最上面的<b>請首席成員撰寫範本</b>說說這個團隊要處理什麼問題，或想怎麼調整，例如「審 PR
             的三人團隊，一位找 bug、一位看安全性、一位最後總結」，再按<b>撰寫範本</b>。它會在對話框裡寫好成員、角色、名稱與說明，並列出改了什麼；<b>復原</b>會把範本改回原樣。按<b>儲存範本</b>之前，什麼都不會保存。
           </p>
           <p>
-            範本沒有工作目錄與權限：這些屬於每個對話。範本裡有成員用的 agent 在這台電腦上不能用時，打開範本會改用能用的 agent，對話框也會說明。
+            範本沒有資料夾與權限：這些屬於每個對話。範本裡有成員用的程式在這台電腦上不能用時，打開範本會改用能用的程式，對話框也會說明。
           </p>
         </section>
 
@@ -348,23 +361,23 @@
           <h2 id="members-title">團隊成員</h2>
           <p>每位成員是團隊中的一張卡片，有這些欄位：</p>
           <dl class="doc-terms">
-            <dt>Agent 名稱</dt>
+            <dt>成員名稱</dt>
             <dd>@ 它時用的名字，團隊中不能重複：可以用字母、數字、<code>_</code> 與 <code>-</code>（中文也可以）。</dd>
-            <dt>使用的 coding agent</dt>
-            <dd>由哪個 agent 執行這位成員。好幾位成員可以用同一個 agent，扮演不同角色。</dd>
+            <dt>使用的程式</dt>
+            <dd>由哪個程式執行這位成員。好幾位成員可以用同一個程式，扮演不同角色。</dd>
             <dt>帳號</dt>
-            <dd>用這個 agent 的哪個帳號執行；這個 agent 有一個以上的帳號時才會出現。</dd>
+            <dd>用這個程式的哪個帳號執行；這個程式有一個以上的帳號時才會出現。</dd>
             <dt>定位 / 角色</dt>
             <dd>
               最重要的欄位：這位成員負責什麼、不該做什麼、要交棒給誰。見<a href="#writing-roles">寫出好的角色</a>。
             </dd>
             <dt>模型與推理強度</dt>
             <dd>
-              從這個 agent 的模型中挑一個，或選<b>自訂…</b>自己輸入。<i>預設</i>會用設定裡的預設值，或 agent 自己的預設。
+              從這個程式的模型中挑一個，或選<b>自訂…</b>自己輸入。<i>預設</i>會用<b>設定 → 成員</b>裡的預設值，或程式自己的預設。
             </dd>
             <dt>上限</dt>
             <dd>
-              Claude Code（每一輪的費用，以美元計）、Copilot（整個 session 的 AI 點數）、Goose（每一輪的模型呼叫次數）與 OpenCode（每一輪的步數）：這位成員最多可以用多少，由它的 agent 自己遵守。留空就是不設上限。
+              Claude Code（每一輪的費用，以美元計）、Copilot（整個 session 的 AI 點數）、Goose（每一輪的模型呼叫次數）與 OpenCode（每一輪的步數）：這位成員最多可以用多少，由它的程式自己遵守。留空就是不設上限。
             </dd>
             <dt>工具</dt>
             <dd>這位成員可以用工具庫裡的哪些項目。<a href="../tools/">工具</a></dd>
@@ -377,16 +390,16 @@
               alt="正在把 Claude Code 成員的「每一輪的費用上限」改成 2 美元，並說明這個上限的意思。"
               loading="lazy"
             />
-            <figcaption>上限欄會寫明它的 agent 用什麼單位計算。</figcaption>
+            <figcaption>上限欄會寫明它的程式用什麼單位計算。</figcaption>
           </figure>
           <p>
-            用箭頭把成員往前或往後移：順序就是發言順序，接力模式中由第一位帶頭。要新增成員，按標著各個 coding agent 名稱的按鈕；一個團隊最多八位成員。
+            用箭頭把成員往前或往後移：順序就是發言順序，接力模式中由第一位帶頭。要新增成員，按標著各個程式名稱的按鈕；一個團隊最多八位成員。
           </p>
         </section>
 
         <section id="modes" aria-labelledby="modes-title">
           <h2 id="modes-title">三種對話模式</h2>
-          <p>對話模式決定成員怎麼輪流。每個範本都有一種，首席 agent 也會為每個團隊選一種。</p>
+          <p>對話模式決定成員怎麼輪流。每個範本都有一種，首席成員也會為每個團隊選一種。</p>
           <table class="doc-table">
             <thead>
               <tr>
@@ -418,102 +431,27 @@
             </tbody>
           </table>
           <p>
-            在可編輯模式下，圓桌與接力的成員輪流直接修改你的工作目錄；平行模式則是每位成員在自己的副本裡工作，由你選要套用誰的結果。<a href="../permissions/#changes">檢視與套用修改</a>
+            允許修改檔案時，圓桌與接力的成員輪流直接修改你的資料夾；平行模式則是每位成員在自己的副本裡工作，由你選要套用誰的結果。<a href="../permissions/#changes">檢視與套用修改</a>
           </p>
-        </section>
-
-        <section id="checks" aria-labelledby="checks-title">
-          <h2 id="checks-title">團隊檢查</h2>
-          <p>
-            團隊檢查在<b>可編輯</b>與<b>完全存取</b>的對話中，讓整個團隊遵守同一份規則。Harness Relay 會自行檢查磁碟上的檔案和 commit，並執行指令。
-            在<b>團隊設定</b>中，展開<b>進階設定</b>即可編輯規則。在<b>新對話</b>或<b>新自動任務</b>中，請先展開<b>工作目錄與對話設定</b>。編輯範本時，請展開<b>團隊檢查</b>。
-          </p>
-          <h3 id="configure-checks">設定檢查與 hook</h3>
-          <dl class="doc-terms">
-            <dt>受保護路徑</dt>
-            <dd>
-              團隊不能新增、修改或刪除的檔案，一行一條，寫法同 <code>.gitignore</code>：<code>.env</code>、<code>*.pem</code>、<code>secrets/</code>。被
-              git 忽略的檔案也會檢查。大多數 agent 也會在寫入前就拒絕：見<a href="../permissions/#sandboxes">沙箱做了什麼</a>。
-            </dd>
-            <dt>commit 格式</dt>
-            <dd>每個 commit 的標題都要符合的正規表示式；<b>填入 Conventional Commits</b> 會幫你填一個。只在圓桌和接力模式檢查。</dd>
-            <dt>指令</dt>
-            <dd>
-              必須成功的指令，例如 <code>npm test</code> 或 <code>npm run lint</code>（<b>新增指令</b>），各有要執行的資料夾和時間上限；<b>試跑</b>會現在跑一次，確認它能跑。低於完全存取時，指令在
-              Harness Relay 自己的沙箱裡執行，沒有網路。原生 Windows 上還不能執行。
-            </dd>
-            <dt>團隊做的應用程式必須能在預覽中開啟</dt>
-            <dd>
-              每一輪新增或修改的應用程式，都必須能在<a href="../conversations/#app-preview">應用程式預覽</a>中執行：從 <code>Dockerfile</code> 或 compose
-              檔、作為有 lockfile 和指令碼的 npm 專案，或作為首頁。Harness Relay 只讀檔案，不會建置任何東西。agent 會被告知：伺服器和終端機程式都要有
-              <code>Dockerfile</code>，並在回覆中連結它。
-            </dd>
-            <dt>沒通過時自動交回團隊修正</dt>
-            <dd>
-              未通過的結果會自動交給造成問題的成員，訊息標著 <b>Relay 自動修正 1/3</b>，連續最多三次，之後卡片會等你決定。團隊在等你回答或你寫的訊息在等著、按了
-              <b>■ 停止</b>，或沒人看著的自動任務，都不會自動交回。
-            </dd>
-            <dt>Hook</dt>
-            <dd>
-              成員每次使用自己的工具時，在前後執行的指令（<b>新增 hook</b>）：<b>執行前</b>的 hook 對指令、檔案修改或所有呼叫執行，沒有成功就拒絕那次呼叫，它的輸出就是
-              agent 收到的原因；<b>執行後</b>的 hook 沒有成功，輸出會交回給 agent 修正。hook 從 <code>RELAY_HOOK_COMMAND</code>、<code>RELAY_HOOK_FILES</code>
-              這類變數讀取這次呼叫。Harness Relay 也會保護 hook 指定的工作目錄腳本。Hook 可在 macOS 和 Linux 上用於 Claude Code、Codex、Copilot、Muse Code 和 Pi
-              支援的工具呼叫。成員未使用團隊 hook 時，回覆會註明。
-            </dd>
-          </dl>
-          <p>
-            也可以請首席 agent 撰寫：在編輯區最上面的<b>請首席 agent 撰寫規則</b>說說團隊不能弄壞什麼，例如「改完都要跑測試和 lint，不能動
-            .env」，再按<b>撰寫規則</b>。在對話裡，它會先唯讀查看專案（<code>package.json</code> 的 scripts、CI workflow、測試與 lint
-            設定、貢獻指南），讓它提出的指令確實存在；範本或預設規則則依你描述的專案類型來寫。這時什麼都不會執行，也不會儲存：看過規則，指令可以先按<b>試跑</b>，再儲存。
-          </p>
-          <h3 id="review-check-results">檢閱檢查結果</h3>
-          <p>
-            agent 一開始就會知道這些規則。在可以修改檔案的對話裡，回覆後面會有一張<b>團隊檢查</b>卡片，說明每條規則的結果：<b>通過</b>、<b>未通過</b>（附上檔案、
-            commit 或應用程式，以及是誰發言時發生的）、<b>無法執行</b>（不算通過，原因寫在卡片上）或<b>不適用</b>。這一輪沒改到規則涵蓋的東西，就不會有卡片。最新的結果未通過時：
-          </p>
-          <ul>
-            <li>每位成員下一次發言時，會看到哪裡沒過，並被要求修正。</li>
-            <li>團隊回覆期間你送出的訊息會在佇列裡等著；<b>仍要送出</b>會送出。</li>
-            <li>
-              <b>重新檢查</b>會再檢查一次：檔案改回原樣就會通過。<b>請成員修正</b>讓一位成員發言一次來修正。<b>略過</b>不再要求 agent 修正；未通過的紀錄會保留，不會變成通過。
-            </li>
-          </ul>
-          <p>
-            平行模式會在套用成員的結果前，比對檔案與受保護路徑，並在套用結果後的工作目錄副本中執行指令。檢查未通過時，可以修正後重試，或選<b>仍要套用</b>。
-            如果結果修改了指令會讀取的設定，檢視後可選<b>確認後執行指令，通過就套用</b>。
-            <a href="../permissions/#changes">檢視與套用修改</a>
-          </p>
-          <p>
-            <b>設定 → App 與工具 → 工具庫</b>的 <b>Hooks</b> 與<b>團隊檢查預設</b>決定每個新對話和新自動任務一開始帶著的規則。自動任務在沒人看著時執行，未通過就是那一次的結果，不會等你。
-          </p>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>
-                團隊檢查只回報，不會撤銷任何修改：agent 改了的東西，要等成員或你改回來。要避免指令在執行當下造成傷害，請用低於完全存取的權限。另外，指令檢查的是程式碼現在的樣子：agent
-                關掉的測試照樣會通過。
-              </p>
-            </div>
-          </div>
         </section>
 
         <section id="change-the-team" aria-labelledby="change-the-team-title">
           <h2 id="change-the-team-title">在對話中修改團隊</h2>
           <p>
-            按對話上方的 <b>⋯ → 團隊設定</b>，可以改角色、模型、推理強度、對話模式、權限或工作目錄。修改從下一回合開始生效。團隊回覆時不能儲存（首席 agent 審閱與直接送進回合的勾選框除外）。
+            按對話上方的 <b>⋯ → 團隊設定</b>，可以改角色、模型、推理強度、對話模式、權限或資料夾。修改從下一回合開始生效。團隊回覆時不能儲存（首席成員審閱與直接送進回合的勾選框除外）。
           </p>
           <p>
-            <b>團隊工作時，把訊息直接送進進行中的回合</b>預設關閉。打開後，團隊工作時你寫的訊息會直接送進正在發言那位成員進行中的回合（它的 agent 能接收時：Claude Code、Codex、Grok、Antigravity、Goose 與 Pi）；否則照常等到下一回合。
+            <b>團隊工作時，把訊息直接送進進行中的回合</b>預設關閉。打開後，團隊工作時你寫的訊息會直接送進正在發言那位成員進行中的回合（它的程式能接收時：Claude Code、Codex、Grok、Antigravity、Goose 與 Pi）；否則照常等到下一回合。
             <a href="../first-chat/#while-they-work">團隊工作時</a>
           </p>
           <p>
-            也可以交給首席 agent：在<b>團隊設定</b>最上方的<b>請首席 agent 調整</b>寫下你想怎麼改，例如「加一位用 Codex 的測試人員」、「改成接力模式」或「讓
-            Reviewer 專注在安全性」，再按<b>請首席 agent 調整</b>。它會改好下方的團隊，並說明改了什麼、為什麼；按<b>復原</b>可以改回來，按<b>儲存</b>才會套用。它不能改權限，遇到時會說明。
+            也可以交給首席成員：在<b>團隊設定</b>最上方的<b>請首席成員調整</b>寫下你想怎麼改，例如「加一位用 Codex 的測試人員」、「改成接力模式」或「讓
+            Reviewer 專注在安全性」，再按<b>請首席成員調整</b>。它會改好下方的團隊，並說明改了什麼、為什麼；按<b>復原</b>可以改回來，按<b>儲存</b>才會套用。它不能改權限，遇到時會說明。
           </p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
-              <p>改用另一個 coding agent 的成員，會在那個 agent 開始新的 session，先讀過目前為止的對話。</p>
+              <p>改用另一個程式的成員，會在那個程式開始新的 session，先讀過目前為止的對話。</p>
             </div>
           </div>
         </section>
@@ -525,16 +463,101 @@
             <li>接力模式中，寫清楚要交棒給誰、什麼時候交棒（「完成後列出改過的檔案，然後 <code>@Reviewer</code>」）。</li>
             <li>讓一位成員負責最後的結論（「你最後發言，給使用者最終的答案」）。</li>
             <li>
-              想比較好幾種解法，用平行模式搭配可編輯權限：每位成員都有自己的副本，你套用喜歡的那一份。規劃、實作、審查這種流程，用接力，讓每一位接著前一位的修改做下去。
+              想比較好幾種解法，用平行模式搭配允許修改檔案：每位成員都有自己的副本，你套用喜歡的那一份。規劃、實作、審查這種流程，用接力，讓每一位接著前一位的修改做下去。
             </li>
-            <li>把好用的團隊存成範本，並為每個範本寫說明：首席 agent 挑範本時會讀。</li>
+            <li>把好用的團隊存成範本，並為每個範本寫說明：首席成員挑範本時會讀。</li>
           </ul>
         </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>不知道這句會交給誰，看提問框上方那一行。</p>
+        </section>
+
+        <p class="doc-next"><a href="../permissions/">下一步 → 遇到要你決定的時候</a></p>
+
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="checks" aria-labelledby="checks-title">
+            <h2 id="checks-title">團隊檢查</h2>
+            <p>
+              團隊檢查在<b>允許修改檔案</b>與<b>完全存取</b>的對話中，讓整個團隊遵守同一份規則。Harness Relay 會自行檢查磁碟上的檔案和 commit，並執行指令。
+              在<b>團隊設定</b>中，展開<b>進階設定</b>即可編輯規則。在<b>新對話</b>或<b>新自動任務</b>中，請先展開<b>更多設定</b>。編輯範本時，請展開<b>團隊檢查</b>。
+            </p>
+            <h3 id="configure-checks">設定檢查與 hook</h3>
+            <dl class="doc-terms">
+              <dt>受保護路徑</dt>
+              <dd>
+                團隊不能新增、修改或刪除的檔案，一行一條，寫法同 <code>.gitignore</code>：<code>.env</code>、<code>*.pem</code>、<code>secrets/</code>。被
+                git 忽略的檔案也會檢查。大多數成員也會在寫入前就拒絕：見<a href="../permissions/#sandboxes">沙箱做了什麼</a>。
+              </dd>
+              <dt>commit 格式</dt>
+              <dd>每個 commit 的標題都要符合的正規表示式；<b>填入 Conventional Commits</b> 會幫你填一個。只在圓桌和接力模式檢查。</dd>
+              <dt>指令</dt>
+              <dd>
+                必須成功的指令，例如 <code>npm test</code> 或 <code>npm run lint</code>（<b>新增指令</b>），各有要執行的資料夾和時間上限；<b>試跑</b>會現在跑一次，確認它能跑。低於完全存取時，指令在
+                Harness Relay 自己的沙箱裡執行，沒有網路。原生 Windows 上還不能執行。
+              </dd>
+              <dt>團隊做的應用程式必須能在預覽中開啟</dt>
+              <dd>
+                每一輪新增或修改的應用程式，都必須能在<a href="../conversations/#app-preview">應用程式預覽</a>中執行：從 <code>Dockerfile</code> 或 compose
+                檔、作為有 lockfile 和指令碼的 npm 專案，或作為首頁。Harness Relay 只讀檔案，不會建置任何東西。成員會被告知：伺服器和終端機程式都要有
+                <code>Dockerfile</code>，並在回覆中連結它。
+              </dd>
+              <dt>沒通過時自動交回團隊修正</dt>
+              <dd>
+                未通過的結果會自動交給造成問題的成員，訊息標著 <b>Relay 自動修正 1/3</b>，連續最多三次，之後卡片會等你決定。團隊在等你回答或你寫的訊息在等著、按了
+                <b>■ 停止</b>，或沒人看著的自動任務，都不會自動交回。
+              </dd>
+              <dt>Hook</dt>
+              <dd>
+                成員每次使用自己的工具時，在前後執行的指令（<b>新增 hook</b>）：<b>執行前</b>的 hook 對指令、檔案修改或所有呼叫執行，沒有成功就拒絕那次呼叫，它的輸出就是
+                成員收到的原因；<b>執行後</b>的 hook 沒有成功，輸出會交回給成員修正。hook 從 <code>RELAY_HOOK_COMMAND</code>、<code>RELAY_HOOK_FILES</code>
+                這類變數讀取這次呼叫。Harness Relay 也會保護 hook 指定的資料夾腳本。Hook 可在 macOS 和 Linux 上用於 Claude Code、Codex、Copilot、Muse Code 和 Pi
+                支援的工具呼叫。成員未使用團隊 hook 時，回覆會註明。
+              </dd>
+            </dl>
+            <p>
+              也可以請首席成員撰寫：在編輯區最上面的<b>請首席成員撰寫規則</b>說說團隊不能弄壞什麼，例如「改完都要跑測試和 lint，不能動
+              .env」，再按<b>撰寫規則</b>。在對話裡，它會先唯讀查看專案（<code>package.json</code> 的 scripts、CI workflow、測試與 lint
+              設定、貢獻指南），讓它提出的指令確實存在；範本或預設規則則依你描述的專案類型來寫。這時什麼都不會執行，也不會儲存：看過規則，指令可以先按<b>試跑</b>，再儲存。
+            </p>
+            <h3 id="review-check-results">檢閱檢查結果</h3>
+            <p>
+              成員一開始就會知道這些規則。在可以修改檔案的對話裡，回覆後面會有一張<b>團隊檢查</b>卡片，說明每條規則的結果：<b>通過</b>、<b>未通過</b>（附上檔案、
+              commit 或應用程式，以及是誰發言時發生的）、<b>無法執行</b>（不算通過，原因寫在卡片上）或<b>不適用</b>。這一輪沒改到規則涵蓋的東西，就不會有卡片。最新的結果未通過時：
+            </p>
+            <ul>
+              <li>每位成員下一次發言時，會看到哪裡沒過，並被要求修正。</li>
+              <li>團隊回覆期間你送出的訊息會在佇列裡等著；<b>仍要送出</b>會送出。</li>
+              <li>
+                <b>重新檢查</b>會再檢查一次：檔案改回原樣就會通過。<b>請成員修正</b>讓一位成員發言一次來修正。<b>略過</b>不再要求成員修正；未通過的紀錄會保留，不會變成通過。
+              </li>
+            </ul>
+            <p>
+              平行模式會在套用成員的結果前，比對檔案與受保護路徑，並在套用結果後的資料夾副本中執行指令。檢查未通過時，可以修正後重試，或選<b>仍要套用</b>。
+              如果結果修改了指令會讀取的設定，檢視後可選<b>確認後執行指令，通過就套用</b>。
+              <a href="../permissions/#changes">檢視與套用修改</a>
+            </p>
+            <p>
+              <b>設定 → 進階 → 工具庫</b>的 <b>Hooks</b> 與<b>團隊檢查預設</b>決定每個新對話和新自動任務一開始帶著的規則。自動任務在沒人看著時執行，未通過就是那一次的結果，不會等你。
+            </p>
+            <div class="doc-note is-warn">
+              <svg aria-hidden="true"><use href="#i-shield" /></svg>
+              <div>
+                <p>
+                  團隊檢查只回報，不會撤銷任何修改：成員改了的東西，要等成員或你改回來。要避免指令在執行當下造成傷害，請用低於完全存取的權限。另外，指令檢查的是程式碼現在的樣子：成員
+                  關掉的測試照樣會通過。
+                </p>
+              </div>
+            </div>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="技術細節">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
-            <p>首席 agent 讀了什麼、成員的每個欄位、各對話模式的規則，以及團隊檢查的每種情況，都在 GitHub 上的使用者說明裡：</p>
+            <p>首席成員讀了什麼、成員的每個欄位、各對話模式的規則，以及團隊檢查的每種情況，都在 GitHub 上的使用者說明裡：</p>
             <ul>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#自動組隊">自動組隊</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#範本">範本</a></li>
@@ -547,7 +570,7 @@
         </aside>
 
         <nav class="doc-pager" aria-label="頁面">
-          <a href="../first-chat/" rel="prev"><span>上一頁</span><b>第一個對話</b></a>
+          <a href="../first-chat/" rel="prev"><span>上一頁</span><b>第一次對話</b></a>
           <a href="../permissions/" rel="next"><span>下一頁</span><b>權限與核准</b></a>
         </nav>
       </div>

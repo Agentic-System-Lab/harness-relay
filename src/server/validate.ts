@@ -294,7 +294,7 @@ export function validateLead(input: unknown): LeadAgentSettings {
 }
 
 /**
- * Settings → Labs: one of its modes; with RLM, its sub-model as `<backend>/<model>` on a model connection
+ * Settings → Advanced → Labs: one of its modes; with RLM, its sub-model as `<backend>/<model>` on a model connection
  * set up now (`configured`: the API backends with a key and the endpoints, by id), or through one of the
  * accounts of a CLI of `SUB_MODEL_CLIS` (`cli:<provider>[:<account>][/<model>]`, `hasAccount`).
  */

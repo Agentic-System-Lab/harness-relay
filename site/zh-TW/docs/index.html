@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Harness Relay 文件：怎麼使用這個 app</title>
+    <title>Harness Relay 文件：怎麼使用這個 App</title>
     <meta
       name="description"
-      content="Harness Relay 文件，給日常使用：安裝 app、連接你的 coding agent、請團隊做事、掌握 agent 做的每件事，以及把工作自動化。"
+      content="Harness Relay 文件，給日常使用：安裝 App、加入成員、請團隊做事、由你決定它能做什麼，以及把工作自動化。"
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/" />
@@ -16,10 +16,10 @@
     <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Harness Relay" />
-    <meta property="og:title" content="Harness Relay 文件：怎麼使用這個 app" />
+    <meta property="og:title" content="Harness Relay 文件：怎麼使用這個 App" />
     <meta
       property="og:description"
-      content="一步一步學會使用 Harness Relay：安裝桌面 app、登入你手上的 coding agent、提出第一個問題、讓首席 agent 設計團隊、核准 agent 想做的事，並用自動任務讓工作持續進行。"
+      content="一步一步說明怎麼使用 Harness Relay：安裝桌面版、登入你手上的成員、提出第一個問題、讓首席成員設計團隊、決定成員能做什麼，再用自動任務讓工作持續進行。"
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-zh-TW.png" />
@@ -54,8 +54,8 @@
         "@type": "WebPage",
         "@id": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/",
-        "name": "Harness Relay 文件：怎麼使用這個 app",
-        "description": "Harness Relay 文件，給日常使用：安裝 app、連接你的 coding agent、請團隊做事、掌握 agent 做的每件事，以及把工作自動化。",
+        "name": "Harness Relay 文件：怎麼使用這個 App",
+        "description": "Harness Relay 文件，給日常使用：安裝 App、加入成員、請團隊做事、由你決定它能做什麼，以及把工作自動化。",
         "inLanguage": "zh-TW",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -174,7 +174,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="文件" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面" data-pending="搜尋中…" data-failed="目前無法搜尋" data-results="找到 {n} 頁">
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">搜尋文件</label>
@@ -193,8 +193,8 @@
           <ul>
             <li><a href="./" aria-current="page">總覽</a></li>
             <li><a href="install/">安裝</a></li>
-            <li><a href="agents/">連接你的 agent</a></li>
-            <li><a href="first-chat/">第一個對話</a></li>
+            <li><a href="agents/">加入成員</a></li>
+            <li><a href="first-chat/">第一次對話</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -218,7 +218,7 @@
 
       <header class="doc-head">
         <div class="doc-title-row">
-          <h1>使用 Harness Relay</h1>
+          <h1>先做一件事</h1>
           <div class="doc-actions">
             <button class="doc-copy" type="button" data-doc-copy data-copied="已複製" data-failed="無法複製">
               <svg aria-hidden="true"><use href="#i-copy" /></svg>
@@ -226,119 +226,145 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Harness Relay 是在你自己電腦上的任務助理。你提出問題或交代一件工作，首席 agent 就從你手上的 coding agent
-          挑出一個團隊，大家在同一個對話裡一起完成；你還沒允許的事，agent 預設都會先問你。這幾頁一步一步說明怎麼使用。
-        </p>
+        <p class="lead">讀完你就能知道第一次要做的三件事：裝好、問一句、卡住時對照句子。</p>
       </header>
 
       <nav class="doc-toc" aria-label="本頁內容">
         <p class="doc-toc-title">本頁內容</p>
         <ol>
-          <li><a href="#how-it-works">一個問題怎麼被回答</a></li>
-          <li><a href="#start-here">從哪裡開始</a></li>
-          <li><a href="#words">會看到的詞</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+          <li>
+            <details>
+              <summary>進階</summary>
+              <ol>
+                <li><a href="#how-it-works">一個問題怎麼被回答</a></li>
+                <li><a href="#start-here">所有頁面</a></li>
+                <li><a href="#words">會看到的詞</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
       <div class="doc-body">
-        <section id="how-it-works" aria-labelledby="how-it-works-title">
-          <h2 id="how-it-works-title">一個問題怎麼被回答</h2>
-          <p>開始之前不必先組團隊。每個問題都走同樣幾步，重要的地方都由你決定：</p>
-          <ol class="doc-steps">
-            <li>
-              <b>你提問</b>：對話在你選的資料夾（<b>工作目錄</b>）裡進行，權限也由你選：唯讀、可編輯、替我核准（可編輯，超出的動作由首席 agent 先放行它認為安全的）或完全存取。
-            </li>
-            <li>
-              <b>首席 agent 設計團隊</b>：它會沿用目前的團隊、挑一個你的範本、改編一個範本，或從頭設計一個新的，並說明理由。由你確認，或先調整再確認。
-            </li>
-            <li>
-              <b>團隊開始工作</b>，依團隊的對話模式輪流發言。需要只有你知道的事，agent 會先問你；想做權限沒涵蓋的事，會等你核准。
-            </li>
-            <li>
-              <b>首席 agent 審閱回覆</b>：一段摘要、需要特別留意的地方，以及接下來的步驟。每個對話都可以關掉這項。這一輪有團隊檢查結果時，首席 agent
-              會先讀取結果，再審閱回覆。
-            </li>
-          </ol>
-          <figure class="doc-figure">
-            <img
-              src="../../assets/media/poster-zh-TW.webp"
-              width="1600"
-              height="1000"
-              alt="Harness Relay 的一個對話：首席 agent 的「團隊設計」卡片列出它組的團隊、為什麼這樣組，以及每位成員的角色，等你確認。"
-              loading="lazy"
-            />
-            <figcaption>等你確認的團隊設計，取自<a href="first-chat/#demo">第一個對話的示範影片</a>。</figcaption>
-          </figure>
-          <p>
-            一切都在你的電腦上執行：Harness Relay 以你的登入身分啟動各個 agent 自己的程式，對話也存在電腦上它自己的資料夾裡。它沒有自己的帳號或雲端服務；agent
-            連到它們各自的服務，就和你自己執行時一樣。
-          </p>
+        <ol class="doc-start" aria-label="先看這三頁">
+          <li>
+            <a href="install/"><span><b>安裝 App</b>下載後打開，第一次的系統提示照頁面做。</span><svg aria-hidden="true"><use href="#i-chevron" /></svg></a>
+          </li>
+          <li>
+            <a href="first-chat/"><span><b>第一次對話</b>用一句話，交出這週的會議摘要。</span><svg aria-hidden="true"><use href="#i-chevron" /></svg></a>
+          </li>
+          <li>
+            <a href="troubleshooting/"><span><b>遇到問題</b>對照你看到的句子，做完再回到同一個對話。</span><svg aria-hidden="true"><use href="#i-chevron" /></svg></a>
+          </li>
+        </ol>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>不知道先做哪一件，點「<a href="install/">安裝 App</a>」。</p>
         </section>
 
-        <section id="start-here" aria-labelledby="start-here-title">
-          <h2 id="start-here-title">從哪裡開始</h2>
-          <p>第一次使用 Harness Relay？依序讀前四頁；其他頁等需要時再回來看。</p>
-          <ul class="doc-index">
-            <li>
-              <a href="install/"><b>安裝</b>下載適合你系統的 app、第一次打開它，並保持最新版本。</a>
-            </li>
-            <li>
-              <a href="agents/"><b>連接你的 agent</b>登入你手上的 coding agent，或給開源 agent 一把 API key，並決定它們用不用自己的 subagent。</a>
-            </li>
-            <li>
-              <a href="first-chat/"><b>第一個對話</b>開一個對話、確認團隊，並在它工作時和它對話。</a>
-            </li>
-            <li>
-              <a href="teams/"><b>團隊與對話模式</b>首席 agent 怎麼挑團隊、你的範本、成員怎麼輪流，以及團隊成果的檢查。</a>
-            </li>
-            <li>
-              <a href="permissions/"><b>權限與核准</b>agent 可以自己做什麼、什麼要先問你，以及怎麼檢視它們的修改。</a>
-            </li>
-            <li>
-              <a href="conversations/"><b>對話</b>找到、分組、分支與分享你的對話，試用並發布團隊做的應用程式，並在團隊需要你時收到通知。</a>
-            </li>
-            <li>
-              <a href="automations/"><b>自動任務</b>在設定的時間，或收到郵件、行程將開始、檔案出現時，把訊息傳給團隊。</a>
-            </li>
-            <li>
-              <a href="tools/"><b>工具</b>連結郵件、行事曆與其他服務，選擇哪些助理可以使用這些服務、瀏覽器或每個工作目錄的電腦，加入自己的 MCP 伺服器、skill 與 hook，或試試實驗室，例如 agent 的長期記憶。</a>
-            </li>
-            <li>
-              <a href="phone/"><b>在手機上使用</b>透過 Tailscale 在手機上使用 Harness Relay，也收得到通知。</a>
-            </li>
-            <li>
-              <a href="troubleshooting/"><b>疑難排解</b>出問題時可以試什麼、資料存在哪裡，以及怎麼回報問題。</a>
-            </li>
-          </ul>
-        </section>
+        <p class="doc-next"><a href="install/">下一步 → 在這台電腦打開 App</a></p>
 
-        <section id="words" aria-labelledby="words-title">
-          <h2 id="words-title">會看到的詞</h2>
-          <dl class="doc-terms">
-            <dt>Agent</dt>
-            <dd>
-              coding agent 自己的程式，例如 Claude Code、Codex 或 Grok，以團隊成員的身分執行。每位成員都有一個可以
-              <code>@mention</code> 的名字，以及一段說明它負責什麼的角色。
-            </dd>
-            <dt>首席 agent</dt>
-            <dd>為每個問題設計團隊、審閱團隊的回覆，並把新對話歸進你的群組的那個 agent。在設定裡選擇由誰擔任。</dd>
-            <dt>範本</dt>
-            <dd>留著以後用的團隊：成員、各自的角色，以及輪流的方式。內建五個，你也可以存自己的。</dd>
-            <dt>對話模式</dt>
-            <dd>成員輪流的方式：<b>圓桌</b>（一個接一個）、<b>平行</b>（同時各自作答）或<b>接力</b>（一個交棒給下一個）。</dd>
-            <dt>工作目錄</dt>
-            <dd>agent 工作的資料夾。在可編輯模式下，Harness Relay 會記錄每則回覆在這裡改了什麼。</dd>
-            <dt>權限</dt>
-            <dd>對話裡每個 agent 不必問你就能做的事：<b>唯讀</b>、<b>可編輯</b>或<b>完全存取</b>。</dd>
-            <dt>核准</dt>
-            <dd>agent 想做權限沒涵蓋的事時，對話裡出現的卡片。它會等你允許或拒絕。</dd>
-            <dt>團隊檢查</dt>
-            <dd>Harness Relay 在可編輯與完全存取的對話中檢查的規則，包括受保護路徑、commit 格式和 <code>npm test</code> 這類指令。</dd>
-            <dt>模型來源</dt>
-            <dd>開源 agent 執行時用的 API key 或你自己的模型伺服器；它們沒有自己的登入。</dd>
-          </dl>
-        </section>
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="how-it-works" aria-labelledby="how-it-works-title">
+            <h2 id="how-it-works-title">一個問題怎麼被回答</h2>
+            <p>開始之前不必先組團隊。每個問題都走同樣幾步，重要的地方都由你決定：</p>
+            <ol class="doc-steps">
+              <li>
+                <b>你提問</b>。對話在你選的資料夾裡進行，檔案權限也由你選：<b>唯讀</b>、<b>允許修改檔案</b>、<b>替我核准</b>（允許修改檔案，超出的動作由首席成員先放行它認為安全的）或<b>完全存取</b>。兩者都在<b>更多設定</b>裡；第一次沿用預設即可。
+              </li>
+              <li>
+                <b>首席成員設計團隊</b>：它會沿用目前的團隊、挑一個你的範本、改編一個範本，或從頭設計一個新的，並說明理由。第一次對話會直接開始；之後你可以選擇先確認團隊。
+              </li>
+              <li>
+                <b>團隊開始工作</b>，依團隊的對話模式輪流發言。需要只有你知道的事，成員會先問你。想做權限沒涵蓋的事，或有信件準備寄出時，卡片會寫「<b>需要你決定</b>」，等你回覆。
+              </li>
+              <li>
+                <b>首席成員審閱回覆</b>（開啟首席成員審閱時）：一段摘要、需要特別留意的地方，以及接下來的步驟。這一輪有團隊檢查結果時，首席成員會先讀取結果，再審閱回覆。
+              </li>
+            </ol>
+            <figure class="doc-figure">
+              <img
+                src="../../assets/media/poster-zh-TW.webp"
+                width="1600"
+                height="1000"
+                alt="Harness Relay 的一個對話：首席成員的「團隊設計」卡片列出它組的團隊、為什麼這樣組，以及每位成員的角色，等你確認。"
+                loading="lazy"
+              />
+              <figcaption>等你確認的團隊設計，取自<a href="first-chat/#demo">第一次對話的示範影片</a>。</figcaption>
+            </figure>
+            <p>
+              一切都在你的電腦上執行。Harness Relay 以你的登入身分啟動各位成員自己的程式，對話也存在電腦上它自己的資料夾裡。它沒有自己的帳號或雲端服務；成員連到各自的服務，就和你自己執行時一樣。
+            </p>
+          </section>
+
+          <section id="start-here" aria-labelledby="start-here-title">
+            <h2 id="start-here-title">所有頁面</h2>
+            <p>其他頁等需要時再回來看。</p>
+            <ul class="doc-index">
+              <li>
+                <a href="install/"><b>安裝</b>下載適合你系統的 App、第一次打開它，並保持最新版本。</a>
+              </li>
+              <li>
+                <a href="agents/"><b>加入成員</b>登入你手上的成員，或給開源成員一把 API key，並決定它們用不用自己的 subagent。</a>
+              </li>
+              <li>
+                <a href="first-chat/"><b>第一次對話</b>提出第一個問題、看是誰在工作，並決定要寄出什麼。</a>
+              </li>
+              <li>
+                <a href="teams/"><b>團隊與對話模式</b>首席成員怎麼挑團隊、你的範本、成員怎麼輪流，以及團隊成果的檢查。</a>
+              </li>
+              <li>
+                <a href="permissions/"><b>權限與核准</b>成員可以自己做什麼、什麼需要你決定，以及怎麼檢視它們的修改。</a>
+              </li>
+              <li>
+                <a href="conversations/"><b>對話</b>找到、分組、分支與分享你的對話，試用並發布團隊做的應用程式，並在團隊需要你時收到通知。</a>
+              </li>
+              <li>
+                <a href="automations/"><b>自動任務</b>在設定的時間，或收到郵件、行程將開始、檔案出現時，把訊息傳給團隊。</a>
+              </li>
+              <li>
+                <a href="tools/"><b>工具</b>連結郵件、行事曆與其他服務，選擇哪些成員可以使用這些服務、瀏覽器或每個資料夾的電腦，加入自己的 MCP 伺服器、skill 與 hook，或試試實驗室，例如成員的長期記憶。</a>
+              </li>
+              <li>
+                <a href="phone/"><b>在手機上使用</b>透過 Tailscale 在手機上使用 Harness Relay，也收得到通知。</a>
+              </li>
+              <li>
+                <a href="troubleshooting/"><b>疑難排解</b>出問題時可以試什麼、資料存在哪裡，以及怎麼回報問題。</a>
+              </li>
+            </ul>
+          </section>
+
+          <section id="words" aria-labelledby="words-title">
+            <h2 id="words-title">會看到的詞</h2>
+            <dl class="doc-terms">
+              <dt>團隊、成員</dt>
+              <dd>
+                成員是你團隊裡的程式，例如 Claude Code、Codex 或 Grok。每位成員都有一個可以 <code>@mention</code> 的名字，以及一段說明它負責什麼的角色。
+              </dd>
+              <dt>首席成員</dt>
+              <dd>為每個問題設計團隊、審閱團隊的回覆，並把新對話歸進你的群組的那位成員。在<b>設定 → 成員 → 首席成員</b>選擇由誰擔任。</dd>
+              <dt>範本</dt>
+              <dd>留著以後用的團隊：成員、各自的角色，以及輪流的方式。內建五個，你也可以存自己的。</dd>
+              <dt>對話模式</dt>
+              <dd>成員輪流的方式：<b>圓桌</b>（一個接一個）、<b>平行</b>（同時各自作答）或<b>接力</b>（一個交棒給下一個）。</dd>
+              <dt>資料夾</dt>
+              <dd>成員工作的資料夾。允許修改檔案時，Harness Relay 會記錄每則回覆在這裡改了什麼。</dd>
+              <dt>檔案權限</dt>
+              <dd>對話裡每位成員不必問你就能做的事：<b>唯讀</b>、<b>允許修改檔案</b>、<b>替我核准</b>或<b>完全存取</b>。</dd>
+              <dt>需要你決定</dt>
+              <dd>成員想做權限沒涵蓋的事，或有東西準備寄出時，對話裡出現的卡片。它會等你回覆。</dd>
+              <dt>成果</dt>
+              <dd>團隊交給你的東西，例如可以開啟或下載的檔案。</dd>
+              <dt>團隊檢查</dt>
+              <dd>Harness Relay 在允許修改檔案與完全存取的對話中檢查的規則，包括受保護路徑、commit 格式和 <code>npm test</code> 這類指令。</dd>
+              <dt>模型來源</dt>
+              <dd>開源成員執行時用的 API key 或你自己的模型伺服器；它們沒有自己的登入。</dd>
+            </dl>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="技術細節">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

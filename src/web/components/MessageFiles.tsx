@@ -15,6 +15,7 @@ import { isTouchScreen } from '../chat';
 import { useT } from '../i18n';
 import { formatBytes, toBase64 } from '../util';
 import { FolderIcon, PaperclipIcon } from './icons';
+import { Loading } from './Loading';
 
 let nextFileId = 0;
 
@@ -385,9 +386,11 @@ export function AttachmentTray({
             <>
               <FolderIcon size={14} />
               <span className="ellipsis">{f.name}</span>
-              <span className="muted" {...(f.reading ? { role: 'status' } : {})}>
-                {f.reading ? t.composer.folderReading : t.composer.folderSize(f.count, formatBytes(f.size))}
-              </span>
+              {f.reading ? (
+                <Loading label={t.composer.folderReading} />
+              ) : (
+                <span className="muted">{t.composer.folderSize(f.count, formatBytes(f.size))}</span>
+              )}
             </>
           )}
           <button type="button" className="attach-remove" onClick={f.remove} aria-label={t.composer.removeFile(f.name)}>

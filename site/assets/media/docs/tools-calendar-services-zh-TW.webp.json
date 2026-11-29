@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the four calendar services in Google, iCloud, Outlook and other service order in the built Harness Relay UI. Language zh-TW, viewport 1200 × 1080. Isolated local server and fictitious accounts. Encoded with cwebp -q 92.",
-  "createdAt": "2026-11-21T01:10:28.790Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Apps → Calendar opened, nothing connected: Choose your calendar service with Google Calendar, iCloud Calendar, Outlook and Other (CalDAV), and Choose members to enable this tool. Isolated local server. Language zh-TW, viewport 1200 × 1080. Dark theme. Encoded with cwebp -q 86.",
+  "createdAt": "2026-11-29T02:21:39.081Z"
 }

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { codeLanguage, crumbs, filterEntries, isMarkdown, joinPath, lineCount, parentPath, zipChoice } from '../src/web/files';
-import type { FileEntry } from '../src/shared/types';
+import {
+  codeLanguage,
+  crumbs,
+  fileTouches,
+  filterEntries,
+  isMarkdown,
+  joinPath,
+  lineCount,
+  parentPath,
+  touchInside,
+  zipChoice,
+} from '../src/web/files';
+import { TEAM_WORKTREE, type ChatMessage, type FileEntry, type MessageChanges } from '../src/shared/types';
 
 describe('file browser paths', () => {
   it('builds the breadcrumb from the root down', () => {
@@ -60,5 +71,113 @@ describe('downloading a folder as a ZIP file', () => {
     expect(zipChoice({ all: null, unignored: { files: 0, bytes: 0 } })).toBe('tooBig'); // all of it ignored
     expect(zipChoice({ all: null, unignored: null })).toBe('tooBig');
     expect(zipChoice({ all: null })).toBe('tooBig');
+  });
+});
+
+describe("who of the team changed a file, from the replies' own record", () => {
+  const agents = [
+    { id: 'a1', name: 'Claude', provider: 'claude' as const },
+    { id: 'a2', name: 'Codex', provider: 'codex' as const },
+  ];
+  const change = (root: string, files: [string, 'A' | 'M' | 'D'][], o: Partial<MessageChanges> = {}): MessageChanges => ({
+    root,
+    base: 'b',
+    head: 'h',
+    files: files.map(([path, status]) => ({ path, status, added: 1, deleted: 0 })),
+    isolated: false,
+    ...o,
+  });
+  const reply = (agentId: string, at: number, changes: MessageChanges[], durationMs?: number): ChatMessage => ({
+    id: `m${at}`,
+    author: { kind: 'agent', agentId },
+    createdAt: at,
+    parts: [],
+    status: 'done',
+    changes,
+    ...(durationMs ? { meta: { durationMs } } : {}),
+  });
+
+  it('names the member whose turn changed each file last, when that turn ended, and leaves out a file deleted since', () => {
+    const messages = [
+      reply('a1', 1000, [
+        change('/repo', [
+          ['notes.md', 'A'],
+          ['old.txt', 'A'],
+        ]),
+      ]),
+      { id: 'u', author: { kind: 'user' }, createdAt: 1500, parts: [], status: 'done' } as ChatMessage,
+      reply(
+        'a2',
+        2000,
+        [
+          change('/repo', [
+            ['notes.md', 'M'],
+            ['old.txt', 'D'],
+            ['src/app.ts', 'A'],
+          ]),
+        ],
+        500,
+      ),
+    ];
+    const touches = fileTouches(messages, agents, { path: '/repo' }, '/repo', {});
+    expect(touches.get('notes.md')).toEqual({ name: 'Codex', provider: 'codex', at: 2500 });
+    expect(touches.has('old.txt')).toBe(false);
+    expect(touches.get('src/app.ts')?.name).toBe('Codex');
+    // A folder: the latest change to a file in it.
+    expect(touchInside(touches, 'src')).toEqual({ name: 'Codex', provider: 'codex', at: 2500 });
+    expect(touchInside(touches, 'docs')).toBeUndefined();
+  });
+
+  it("goes by the reply's own name and CLI, also for a member removed since", () => {
+    const m = { ...reply('gone', 1000, [change('/repo', [['a.txt', 'M']])]), agentName: 'Grok', provider: 'grok' as const };
+    expect(fileTouches([m], agents, { path: '/repo' }, '/repo', {}).get('a.txt')).toEqual({ name: 'Grok', provider: 'grok', at: 1000 });
+  });
+
+  it('finds the files of a folder inside the repository, by their path from that folder, and none outside it', () => {
+    const messages = [
+      reply('a1', 1000, [
+        change('/repo', [
+          ['web/index.html', 'A'],
+          ['api/server.ts', 'A'],
+        ]),
+      ]),
+    ];
+    const touches = fileTouches(messages, agents, { path: '/repo/web' }, '/repo/web', {});
+    expect([...touches.keys()]).toEqual(['index.html']);
+  });
+
+  it("matches Windows' paths whatever their separators and the drive letter's case", () => {
+    const messages = [reply('a1', 1000, [change('C:\\Users\\me\\work', [['Docs/Notes/A.md', 'A']])])];
+    const touches = fileTouches(messages, agents, { path: 'c:\\users\\me\\work\\docs' }, 'c:\\Users\\me\\WORK\\docs\\', {});
+    // As the reply spells it, which is how the folder lists it.
+    expect([...touches.keys()]).toEqual(['Notes/A.md']);
+    // Elsewhere, letter case counts.
+    expect(
+      fileTouches(
+        messages.map((m) => ({ ...m, changes: [change('/Repo', [['a.md', 'A']])] })),
+        agents,
+        { path: '/repo' },
+        '/repo',
+        {},
+      ).size,
+    ).toBe(0);
+  });
+
+  it("keeps a worktree's changes to the worktree, and the working directory's to it", () => {
+    const worktrees = {
+      a2: [{ root: '/repo', path: '/data/wt/a2', branch: 'relay/c/a2', base: 'b', needsReset: false }],
+      [TEAM_WORKTREE]: [{ root: '/repo', path: '/data/wt/team', branch: 'relay/c/team', base: 'b', needsReset: false }],
+    };
+    const messages = [
+      reply('a1', 1000, [change('/repo', [['main.txt', 'M']])]),
+      reply('a2', 2000, [change('/repo', [['mine.txt', 'A']], { isolated: true, branch: 'relay/c/a2' })]),
+      reply('a1', 3000, [change('/repo', [['team.txt', 'A']], { isolated: true, branch: 'relay/c/team' })]),
+    ];
+    expect([...fileTouches(messages, agents, { path: '/repo' }, '/repo', worktrees).keys()]).toEqual(['main.txt']);
+    expect([...fileTouches(messages, agents, { path: '/data/wt/a2', agentId: 'a2' }, '/private/data/wt/a2', worktrees).keys()]).toEqual([
+      'mine.txt',
+    ]);
+    const team = fileTouches(messages, agents, { path: '/data/wt/team', agentId: TEAM_WORKTREE }, '/data/wt/team', worktrees);
+    expect([...team.entries()]).toEqual([['team.txt', { name: 'Claude', provider: 'claude', at: 3000 }]]);
   });
 });

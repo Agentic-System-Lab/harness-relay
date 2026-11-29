@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { open, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import {
@@ -40,6 +40,7 @@ import { t } from '../i18n';
 import { overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { HOOK_WAIT, type HookCall, type TurnHooks } from '../hooks';
 import { guardGlobs, guardedNow, type WriteGuard } from '../writeGuard';
+import { antigravityProjectFingerprint } from './antigravity';
 
 /*
  * Claude Code runs as `claude -p` with stream-json in both directions. The prompt goes in as a
@@ -431,6 +432,8 @@ export function claudeRunSettings(
   env?: Record<string, string>,
   guard?: WriteGuard,
   on: readonly NativeOnPart[] = [],
+  /** What keeps the working directories' own setup as the turn found it (`claudeProjectRules`). */
+  project?: ClaudeProjectRules,
 ): Record<string, unknown> | undefined {
   const native = claudeNativeSettings(off, pluginIds, items, on);
   const sandbox = claudeSandboxSettings(permission, platform, denyRead);
@@ -441,14 +444,469 @@ export function claudeRunSettings(
     return { ...settings, permissions: { ...rules, deny: [...(rules.deny ?? []), ...guarded] } };
   };
   const withEnv = (settings: Record<string, unknown> | undefined) => (env ? { ...settings, env: { ...env } } : settings);
-  if (!native || !sandbox) return withEnv(withGuard(native ?? sandbox));
+  const withProject = (settings: Record<string, unknown> | undefined) => withProjectRules(settings, project);
+  if (!native || !sandbox) return withEnv(withProject(withGuard(native ?? sandbox)));
   type Rules = { deny?: string[]; ask?: string[] };
   const a = (native.permissions ?? {}) as Rules;
   const b = sandbox.permissions as Rules;
   const deny = [...(a.deny ?? []), ...(b.deny ?? [])];
   return withEnv(
-    withGuard({ ...native, ...sandbox, permissions: { ...(deny.length ? { deny } : {}), ask: [...(a.ask ?? []), ...(b.ask ?? [])] } }),
+    withProject(
+      withGuard({ ...native, ...sandbox, permissions: { ...(deny.length ? { deny } : {}), ask: [...(a.ask ?? []), ...(b.ask ?? [])] } }),
+    ),
   );
+}
+
+/** `claudeProjectRules` added to a turn's settings: its rules to its permissions, its paths to its sandbox's `denyWrite`. */
+function withProjectRules(
+  settings: Record<string, unknown> | undefined,
+  project: ClaudeProjectRules | undefined,
+): Record<string, unknown> | undefined {
+  if (!project || (!project.ask.length && !project.deny.length && !project.denyWrite.length)) return settings;
+  const rules = (settings?.permissions ?? {}) as { deny?: string[]; ask?: string[] };
+  const deny = [...(rules.deny ?? []), ...project.deny];
+  const ask = [...(rules.ask ?? []), ...project.ask];
+  const out: Record<string, unknown> = {
+    ...settings,
+    ...(deny.length || ask.length ? { permissions: { ...rules, ...(deny.length ? { deny } : {}), ...(ask.length ? { ask } : {}) } } : {}),
+  };
+  const sandbox = settings?.sandbox as { filesystem?: { denyWrite?: string[] } } | undefined;
+  if (sandbox && project.denyWrite.length) {
+    const fs = sandbox.filesystem ?? {};
+    out.sandbox = { ...sandbox, filesystem: { ...fs, denyWrite: [...new Set([...(fs.denyWrite ?? []), ...project.denyWrite])] } };
+  }
+  return out;
+}
+
+// --- What a working directory makes Claude Code run or open by itself ------------------------------
+
+/*
+ * Claude Code takes a project's own setup as the user's (tried with claude 2.1.332 in `-p`, in a folder
+ * it had never seen): the hooks of the working directory's `.claude/settings.json` and
+ * `settings.local.json` run when its session opens and on its tool calls, and the `apiKeyHelper` there
+ * runs as it starts, outside its sandbox, in read-only too (only the working directory's own files: not
+ * those of the folders above it, nor of `--add-dir`'s); a `.mcp.json` server starts as it starts, from
+ * the working directory or any folder above it, inside a repository or not; and the skills and
+ * subagents of every `.claude` from the working directory up (and the skills it finds below it) are
+ * loaded, with the hooks, MCP servers, tools and permissions they may carry. Another agent in edit mode
+ * can write all of it, and so can whoever made the repository. So below full access a turn takes them
+ * only once the user allowed them as they are (`claudeProjectGate`), and otherwise starts with
+ * `--setting-sources user`, which leaves out the project's settings files, `.mcp.json`, skills,
+ * subagents, rules and `CLAUDE.md` (all tried). What counts is found by presence, not by reading what
+ * a file would do, so that what Harness Relay cannot read or does not know counts too.
+ */
+
+/**
+ * The keys of a project's settings that change nothing about what Claude Code runs, where it may write,
+ * what it costs or whom it talks to: a settings file that holds only these (and `permissions` that only
+ * deny or ask) is taken without asking. Any other key counts, one Harness Relay does not know yet
+ * included: hooks, `apiKeyHelper` and the other helpers it runs, `env` (its address and keys among
+ * them), `sandbox`, plugins, `model` and `alwaysThinkingEnabled` (what a turn costs), allow rules…
+ */
+const CLAUDE_SAFE_SETTINGS = new Set([
+  '$schema',
+  'includeCoAuthoredBy',
+  'includeGitInstructions',
+  'attribution',
+  'outputStyle',
+  'language',
+  'spinnerTipsEnabled',
+  'respectGitignore',
+  'claudeMdExcludes',
+  'companyAnnouncements',
+  'skillOverrides',
+]);
+
+/**
+ * The parts of a project's `permissions` that change nothing a turn below full access may do: rules
+ * that deny or ask, and the mode (Harness Relay passes its own, `--permission-mode`). Allow rules count,
+ * whatever tool they name: a `Bash` one lets every sandboxed command run without asking, a `Read` one
+ * opens reads outside the working directories.
+ */
+const CLAUDE_SAFE_PERMISSIONS = new Set(['deny', 'ask', 'defaultMode', 'disableBypassPermissionsMode']);
+
+/** The parts of a `.claude` folder that count when they hold anything: its skills, subagents and commands, which may carry hooks, MCP servers, tools and permissions of their own. */
+const CLAUDE_CONFIG_PARTS = [
+  ['skills', 'skills'],
+  ['agents', 'subagents'],
+  ['commands', 'commands'],
+] as const;
+
+/** How many folders below a working directory are looked through for more `.claude` folders: one past it counts as setup Harness Relay could not look through. */
+export const NESTED_FOLDERS = 20_000;
+/** How many folders that walk lists at once. */
+const WALK_AT_ONCE = 16;
+
+/** A JSON file's object, or null when it is not there; a file that is there but not such an object counts as one that could not be read. */
+function settingsObject(file: string): Record<string, unknown> | null | 'unreadable' {
+  let text: string;
+  try {
+    if (!statSync(file).isFile()) return 'unreadable';
+    text = readFileSync(file, 'utf8');
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR' ? null : 'unreadable';
+  }
+  try {
+    const v = JSON.parse(text) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : 'unreadable';
+  } catch {
+    return 'unreadable';
+  }
+}
+
+/** Every string in a JSON value (the commands of hooks, a helper, a server's arguments…). */
+function strings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) for (const v of value) strings(v, out);
+  else if (value && typeof value === 'object') for (const v of Object.values(value)) strings(v, out);
+  return out;
+}
+
+/**
+ * The files a command line names, as Claude Code would run it from `projectDir` (its
+ * `$CLAUDE_PROJECT_DIR`): each word of it (quoted parts and the rest joined as a shell joins them,
+ * `"$CLAUDE_PROJECT_DIR"/x.sh` included) that is a file in the working directories, and its real path.
+ * What such a file runs or imports in turn is not followed.
+ */
+export function claudeHookFiles(command: string, projectDir: string, inside: (path: string) => boolean): string[] {
+  const text = command.replace(/\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR\b/g, () => projectDir);
+  const words = [...text.matchAll(/(?:"[^"]*"|'[^']*'|[^\s;&|<>()`'"])+/g)].map((m) => m[0].replace(/"([^"]*)"|'([^']*)'/g, '$1$2'));
+  const out = new Set<string>();
+  for (const word of words) {
+    if (!word || word.startsWith('-')) continue;
+    // Normalized, an absolute word too: `$CLAUDE_PROJECT_DIR/x` on Windows is `D:\…\work/x`, which its real path
+    // spells with backslashes only, and the same file would be counted twice.
+    const path = resolve(projectDir, word);
+    try {
+      if (!statSync(path).isFile()) continue;
+      const real = realpathSync(path);
+      if (inside(path)) out.add(path);
+      if (inside(real)) out.add(real);
+    } catch {
+      // not a file
+    }
+  }
+  return [...out];
+}
+
+/** The folders a `.claude` or `.mcp.json` is looked for in from `dir` up: every one to the file system's root. */
+function upFrom(dir: string): string[] {
+  const out: string[] = [];
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    out.push(d);
+    if (dirname(d) === d) return out;
+  }
+}
+
+/** Whether a path is a folder, a link to one included. */
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The `.claude` folders below `root` (not its own), where Claude Code finds more skills as it works in
+ * them (a link named `.claude` included), and whether there were more folders than `NESTED_FOLDERS` to
+ * look through (`cut`). Other links are not followed, and `node_modules` and the other dot folders are
+ * not looked in. Asynchronous, so that a large tree does not hold the server.
+ */
+async function nestedClaudeDirs(root: string, limit = NESTED_FOLDERS): Promise<{ dirs: string[]; cut: boolean }> {
+  const dirs: string[] = [];
+  let seen = 0;
+  let level = [root];
+  while (level.length) {
+    const next: string[] = [];
+    // A few folders at a time, a level at a time.
+    for (let i = 0; i < level.length; i += WALK_AT_ONCE) {
+      const batch = level.slice(i, i + WALK_AT_ONCE);
+      const lists = await Promise.all(batch.map((d) => readdir(d, { withFileTypes: true }).catch(() => [])));
+      for (const [k, entries] of lists.entries()) {
+        const dir = batch[k]!;
+        for (const e of entries) {
+          const path = join(dir, e.name);
+          if (e.name === '.claude') {
+            if (dir !== root && (e.isDirectory() || (e.isSymbolicLink() && isFolder(path)))) dirs.push(path);
+            continue;
+          }
+          if (!e.isDirectory() || e.name === 'node_modules' || e.name.startsWith('.')) continue;
+          if (++seen > limit) return { dirs, cut: true };
+          next.push(path);
+        }
+      }
+    }
+    level = next;
+  }
+  return { dirs, cut: false };
+}
+
+/** What a working directory's own setup would have Claude Code run or open by itself (`claudeProjectSetup`). */
+export interface ClaudeProjectSetup {
+  /** Each file or folder that would, with what in it (`hooks (SessionStart, Stop)`, `env`, `MCP servers (db)`, `skills`…), as the card lists it. */
+  found: { file: string; what: string[] }[];
+  /**
+   * What "always allow" holds for while its contents stay the same, and what an allowed turn may not
+   * write: the files and folders found, the files their commands name in the working directories
+   * (`claudeHookFiles`) and `.claude/hooks`.
+   */
+  covered: string[];
+  /** The `.claude` folders below the working directories, which a turn below full access may not write either. */
+  nested: string[];
+}
+
+/**
+ * What the working directories' own setup would have Claude Code run or open by itself in a turn
+ * (see above): from the working directory's settings files, every key `CLAUDE_SAFE_SETTINGS` does not
+ * name (`hooks` not when the turn leaves hooks out: then they do not run); `.mcp.json` servers from
+ * each working directory up (not when it leaves out its own MCP servers: `--strict-mcp-config`); and
+ * the skills, subagents and commands of each `.claude` from each working directory up and below it.
+ * A file that cannot be read counts (`?`), and so does a tree with more folders than are looked through.
+ * The user's own Claude Code folder (`configDir`, and `~/.claude`) is the user's, not a project's.
+ */
+export async function claudeProjectSetup(
+  cwd: string,
+  addDirs: readonly string[] = [],
+  o: { off?: readonly NativePart[]; configDir?: string; nestedLimit?: number } = {},
+): Promise<ClaudeProjectSetup> {
+  const off = o.off ?? [];
+  const dirs = [...new Set([cwd, ...addDirs].map((d) => resolve(d)))];
+  const inside = (path: string) =>
+    dirs.some((d) => {
+      const rel = relative(d, path);
+      return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+    });
+  const own = new Set([resolve(o.configDir ?? join(homedir(), '.claude')), resolve(homedir(), '.claude')]);
+  const found: ClaudeProjectSetup['found'] = [];
+  const covered = new Set<string>();
+  const projectDir = resolve(cwd);
+  const named = (value: unknown) => {
+    for (const s of strings(value)) for (const f of claudeHookFiles(s, projectDir, inside)) covered.add(f);
+  };
+
+  for (const name of ['settings.json', 'settings.local.json']) {
+    const file = join(projectDir, '.claude', name);
+    const settings = settingsObject(file);
+    if (!settings) continue;
+    const what: string[] = [];
+    if (settings === 'unreadable') what.push('?');
+    else {
+      for (const [key, value] of Object.entries(settings)) {
+        if (CLAUDE_SAFE_SETTINGS.has(key)) continue;
+        if (key === 'disableAllHooks' && (value === true || off.includes('hooks'))) continue;
+        if (key === 'permissions' && value && typeof value === 'object' && !Array.isArray(value)) {
+          const parts = Object.keys(value).filter((k) => !CLAUDE_SAFE_PERMISSIONS.has(k));
+          what.push(...parts.map((k) => `permissions.${k}`));
+          continue;
+        }
+        if (key === 'hooks') {
+          if (off.includes('hooks')) continue;
+          const events = value && typeof value === 'object' ? Object.keys(value as object) : [];
+          if (!events.length) continue;
+          what.push(`hooks (${events.join(', ')})`);
+        } else what.push(key);
+        named(value);
+      }
+    }
+    if (what.length) {
+      found.push({ file, what });
+      covered.add(file);
+    }
+  }
+  if (found.length) {
+    const hooksDir = join(projectDir, '.claude', 'hooks');
+    if (existsSync(hooksDir)) covered.add(hooksDir);
+  }
+
+  const ups = [...new Set(dirs.flatMap(upFrom))];
+  if (!off.includes('mcp')) {
+    for (const d of ups) {
+      const file = join(d, '.mcp.json');
+      const config = settingsObject(file);
+      if (!config) continue;
+      const servers = config === 'unreadable' ? undefined : config.mcpServers;
+      const names = servers && typeof servers === 'object' ? Object.keys(servers as object) : [];
+      if (config !== 'unreadable' && !names.length && Object.keys(config).every((k) => k === 'mcpServers')) continue;
+      found.push({ file, what: [config === 'unreadable' || !names.length ? '?' : `MCP servers (${names.join(', ')})`] });
+      covered.add(file);
+      if (config !== 'unreadable') {
+        // A server's program and its arguments, from the folder Claude Code starts it in.
+        for (const s of Object.values((servers ?? {}) as Record<string, any>)) {
+          const line = [s?.command, ...(Array.isArray(s?.args) ? s.args : [])].filter((x) => typeof x === 'string').join(' ');
+          for (const f of claudeHookFiles(line, projectDir, inside)) covered.add(f);
+          for (const f of claudeHookFiles(line, d, inside)) covered.add(f);
+        }
+      }
+    }
+  }
+
+  const limit = o.nestedLimit ?? NESTED_FOLDERS;
+  const below = await Promise.all(dirs.map((d) => nestedClaudeDirs(d, limit)));
+  const nested = [...new Set(below.flatMap((b) => b.dirs))];
+  // Past that nothing is looked at, nor covered: allowed, what lies further holds whatever it holds.
+  for (const [i, b] of below.entries()) if (b.cut) found.push({ file: dirs[i]!, what: [`> ${limit} folders`] });
+  const claudeDirs = [...ups.map((d) => join(d, '.claude')).filter((d) => !own.has(d)), ...nested];
+  for (const dir of [...new Set(claudeDirs)]) {
+    if (!isFolder(dir)) continue;
+    const what: string[] = [];
+    for (const [part, label] of CLAUDE_CONFIG_PARTS) {
+      if (part === 'skills' && off.includes('skills')) continue;
+      if (part === 'commands' && off.includes('skills')) continue;
+      const folder = join(dir, part);
+      if (!existsSync(folder)) continue;
+      let names: string[];
+      try {
+        names = readdirSync(folder);
+      } catch {
+        names = ['?'];
+      }
+      if (!names.length) continue;
+      what.push(label);
+      covered.add(folder);
+      named(frontMatters(folder));
+    }
+    if (what.length) found.push({ file: dir, what });
+  }
+  return { found, covered: [...covered].sort(), nested };
+}
+
+/** The front matter of the Markdown files in a folder of skills, subagents or commands (two levels down), for the files their hooks name. */
+function frontMatters(folder: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const path = join(dir, name);
+      if (isFolder(path)) {
+        if (depth < 2) walk(path, depth + 1);
+        continue;
+      }
+      if (!/\.md$/i.test(name)) continue;
+      try {
+        if (statSync(path).size > 1 << 20) continue;
+        const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(path, 'utf8'));
+        if (m) out.push(m[1]!);
+      } catch {
+        // unreadable: its folder counts all the same
+      }
+    }
+  };
+  walk(folder, 0);
+  return out;
+}
+
+/** What keeps the working directories' own setup as the turn found it (`claudeProjectRules`), in its settings. */
+export interface ClaudeProjectRules {
+  /** `Edit` rules its own file tools ask about. */
+  ask: string[];
+  /** `Edit` rules its own file tools are refused. */
+  deny: string[];
+  /** Paths its sandbox does not let commands write. */
+  denyWrite: string[];
+}
+
+/** Whether a path holds `*`, `?` or `[`, which a rule would read as a pattern. */
+const patterned = (p: string) => /[*?[\]]/.test(p);
+
+/**
+ * Below full access, what keeps a turn from changing the working directories' own setup, which
+ * decides what a later turn runs by itself (`claudeProjectSetup`): its own file tools ask before they
+ * write a `.claude` folder or a `.mcp.json` anywhere in them, and its sandbox does not let commands
+ * write the working directories' own (on Linux only those there as the turn starts, as its sandbox
+ * would put a stand-in on a name that is not there) or the `.claude` folders below them: on macOS any
+ * (a pattern, `**`, which its sandbox takes there), on Linux those found as the turn starts (a command
+ * Claude Code asked about and the user allowed can make a new one there). A turn that was allowed its setup (`allowed`: what that covered) may not write that at all.
+ * None with full access, and none on native Windows, where Claude Code has no sandbox. A path that
+ * holds a pattern's characters gets no rule (`claudeProjectGate` leaves an allowed setup out instead).
+ */
+export function claudeProjectRules(
+  permission: Permission,
+  dirs: readonly string[],
+  setup: Pick<ClaudeProjectSetup, 'nested'> | undefined,
+  allowed: readonly string[] = [],
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => boolean = existsSync,
+): ClaudeProjectRules | undefined {
+  if (permission === 'full' || platform === 'win32') return undefined;
+  const plain = (p: string) => !patterned(p);
+  const rule = (path: string, folder: boolean) => `Edit(/${path.split('\\').join('/')}${folder ? '/**' : ''})`;
+  const roots = [...new Set(dirs.map((d) => resolve(d)))].filter(plain);
+  const ask = roots.flatMap((d) => [
+    rule(join(d, '.claude'), true),
+    rule(join(d, '**', '.claude'), true),
+    rule(join(d, '.mcp.json'), false),
+    rule(join(d, '**', '.mcp.json'), false),
+  ]);
+  const own = roots.flatMap((d) => [join(d, '.claude'), join(d, '.mcp.json')]);
+  const denyWrite = [
+    ...own.filter((p) => platform !== 'linux' || exists(p)),
+    // On macOS its sandbox takes a pattern: a `.claude` made anywhere below, during the turn, too.
+    ...(platform === 'darwin' ? roots.map((d) => join(d, '**', '.claude')) : []),
+    ...(setup?.nested ?? []).filter(plain),
+    ...allowed.filter(plain),
+  ];
+  const deny = allowed.filter(plain).map((p) => rule(p, isFolder(p)));
+  return { ask, deny, denyWrite: [...new Set(denyWrite)] };
+}
+
+/** What a turn does with the working directories' own setup (`claudeProjectGate`). */
+export interface ClaudeProjectChoice {
+  /** What it found, for the rules (`claudeProjectRules`). */
+  setup?: ClaudeProjectSetup;
+  /** The user allowed it: what that covers, which the turn may not write. */
+  allowed?: string[];
+  /** It is left out (the turn starts with `--setting-sources user`): its files, as the notice names them, and why. */
+  leftOut?: { files: string[]; why: 'refused' | 'changed' | 'pattern' };
+}
+
+/**
+ * Below full access, before Claude Code starts: when the working directories' own setup would have it
+ * run or open something by itself (`claudeProjectSetup`), the user decides first (its card lists the
+ * files and what in them; "always allow" holds while what it covers stays the same; "Approve for me"
+ * never decides it, `grant`). Refused, or when the turn cannot ask (the lead agent's turns, a chat that
+ * refuses automatically), the turn starts without any of the project's own setup (`--setting-sources
+ * user`), and says so; so it does when what it covers changed while the user was asked, or holds a
+ * pattern's characters, which no rule could keep from being written. Nothing for RLM's sub-model, whose
+ * turns run in an empty folder of their own with the user's settings only.
+ */
+export async function claudeProjectGate(o: RunOptions): Promise<ClaudeProjectChoice> {
+  if (o.permission === 'full' || o.toolless) return {};
+  const find = () => claudeProjectSetup(o.cwd, o.addDirs ?? [], { off: o.nativeOff, configDir: o.env.CLAUDE_CONFIG_DIR });
+  const setup = await find();
+  if (!setup.found.length) return { setup };
+  const show = (f: string) => {
+    const rel = relative(o.cwd, f);
+    return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f;
+  };
+  const files = setup.found.map((f) => show(f.file));
+  // A path no rule could keep from being written: left out without asking, as allowing it would.
+  if ([o.cwd, ...(o.addDirs ?? []), ...setup.covered].some(patterned)) return { setup, leftOut: { files, why: 'pattern' } };
+  const fingerprint = (s: ClaudeProjectSetup) => antigravityProjectFingerprint(s.covered, 16);
+  const before = fingerprint(setup);
+  const answer = o.requestApproval
+    ? await o.requestApproval({
+        kind: 'other',
+        // Not translated: it names the "always allow" rule, which must be the same in every language.
+        tool: `Claude Code project setup ${before}`,
+        detail: setup.found.map((f) => `${show(f.file)}: ${f.what.join(', ')}`).join('; '),
+        reason: t().claudeProjectSetup,
+        // More than this turn's permission covers: "Approve for me" leaves it to the user.
+        grant: true,
+      })
+    : { allow: false };
+  if (o.signal.aborted) throw new AgentRunError(t().stopped, true);
+  if (!answer.allow) return { setup, leftOut: { files, why: 'refused' } };
+  // What was allowed is what Claude Code now finds: else it is left out, and asked about next turn.
+  const now = await find();
+  if (fingerprint(now) !== before || now.found.length !== setup.found.length) return { setup: now, leftOut: { files, why: 'changed' } };
+  if ([o.cwd, ...(o.addDirs ?? []), ...now.covered].some(patterned)) return { setup: now, leftOut: { files, why: 'pattern' } };
+  return { setup: now, allowed: now.covered };
 }
 
 /**
@@ -994,6 +1452,10 @@ export function claudeArgs(o: {
   endpointEnv?: Record<string, string>;
   /** The team's protected paths, refused as `Edit` deny rules (`claudeGuardRules`). */
   guard?: WriteGuard;
+  /** What keeps the working directories' own setup as the turn found it (`claudeProjectRules`). */
+  project?: ClaudeProjectRules;
+  /** The working directories' own setup was not allowed (`claudeProjectGate`): `--setting-sources user` leaves it out. */
+  projectLeftOut?: boolean;
   /** The lead agent's turns: the answer's JSON shape (`--json-schema`), which the result carries as `structured_output`. */
   jsonSchema?: OutputSchema;
   /** The member's own limit: the US dollars the turn may cost, by Claude Code's own estimate (`--max-budget-usd`). */
@@ -1028,7 +1490,12 @@ export function claudeArgs(o: {
           '--setting-sources',
           'user',
         ]
-      : ['--append-system-prompt', o.systemPrompt]),
+      : [
+          '--append-system-prompt',
+          o.systemPrompt,
+          // Without the project's own settings files, `.mcp.json`, skills, subagents, rules and `CLAUDE.md`.
+          ...(o.projectLeftOut ? ['--setting-sources', 'user'] : []),
+        ]),
     // Variadic; the next `--flag` ends the list. RLM's sub-model pre-approves nothing.
     ...(o.toolless ? [] : withAllowedTools([...claudeAllowedTools(o.permission), ...reads])),
     ...(disallowed.length ? ['--disallowedTools', ...disallowed] : []),
@@ -1055,6 +1522,7 @@ export function claudeArgs(o: {
         o.endpointEnv,
         o.guard,
         o.nativeOn,
+        o.project,
       ),
     ),
     '--permission-mode',
@@ -1650,6 +2118,11 @@ async function runClaude(given: Parameters<AgentRunner['run']>[0], mcpConfig?: s
         env: claudeEndpointProcessEnv(given.env, endpointEnv!),
       }
     : given;
+  // What the working directories' own setup would run or open by itself: asked about first, else left out.
+  // Before anything else of Claude Code's starts in the project.
+  const choice = await claudeProjectGate(o);
+  if (choice.leftOut)
+    o.onEvent({ type: 'notice', text: t().claudeProjectSetupLeftOut(choice.leftOut.files.join(', '), choice.leftOut.why) });
   const pluginIds = await pluginIdsForRun(o);
   const nativeItems = claudeItemsBesideLibrary(o.nativeItems ?? {}, o.mcpServers ?? []);
   const protectedPaths = o.protectedPaths ?? agentProtectedReads();
@@ -1661,6 +2134,7 @@ async function runClaude(given: Parameters<AgentRunner['run']>[0], mcpConfig?: s
     const reopened = claudeReopening([claudeUserSettings(o.env), ...claudeManagedSettings()], protectedPaths, { cwd: o.cwd });
     if (reopened) throw new AgentRunError(t().claudeReopens(...reopened));
   }
+  const project = o.toolless ? undefined : claudeProjectRules(o.permission, [o.cwd, ...(o.addDirs ?? [])], choice.setup, choice.allowed);
   // The endpoint's key goes in this private file, never on the command line.
   const settings = claudeSettingsFile(
     claudeRunSettings(
@@ -1673,6 +2147,7 @@ async function runClaude(given: Parameters<AgentRunner['run']>[0], mcpConfig?: s
       endpointEnv,
       o.guard,
       o.nativeOn,
+      project,
     ),
   );
   // Its maker's models only: on the user's own endpoint the answer's shape is not asked for, and no
@@ -1690,6 +2165,8 @@ async function runClaude(given: Parameters<AgentRunner['run']>[0], mcpConfig?: s
       settingsFile: settings?.file,
       protectedPaths,
       endpointEnv,
+      ...(project ? { project } : {}),
+      ...(choice.leftOut ? { projectLeftOut: true } : {}),
       ...(jsonSchema ? { jsonSchema } : {}),
       ...(maxBudgetUsd ? { maxBudgetUsd } : {}),
     });
@@ -1730,6 +2207,8 @@ async function runClaudeTurn(
     settingsFile?: string;
     protectedPaths: readonly string[];
     endpointEnv?: Record<string, string>;
+    project?: ClaudeProjectRules;
+    projectLeftOut?: boolean;
     jsonSchema?: OutputSchema;
     maxBudgetUsd?: number;
     systemPromptFile?: string;
@@ -1764,6 +2243,8 @@ async function runClaudeTurn(
     protectedPaths: run.protectedPaths,
     endpointEnv: run.endpointEnv,
     ...(o.guard ? { guard: o.guard } : {}),
+    ...(run.project ? { project: run.project } : {}),
+    ...(run.projectLeftOut ? { projectLeftOut: true } : {}),
     ...(run.jsonSchema ? { jsonSchema: run.jsonSchema } : {}),
     ...(run.maxBudgetUsd ? { maxBudgetUsd: run.maxBudgetUsd } : {}),
     ...(o.toolless ? { toolless: true } : {}),

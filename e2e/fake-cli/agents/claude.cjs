@@ -349,6 +349,8 @@ function claudeStream() {
       mcp: turn.mcp,
       model: flag('--model') || null,
       effort: flag('--effort') || null,
+      // Which settings it loads: `user` leaves out the project's own setup (`claudeProjectGate`).
+      settingSources: flag('--setting-sources') ?? null,
       skills: claudeSkills().map((s) => s.name),
       mods,
       // What it may do by itself in the turn: its subagents (a deny rule for the whole Agent tool takes

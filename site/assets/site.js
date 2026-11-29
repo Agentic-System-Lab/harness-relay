@@ -77,6 +77,161 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   });
 }
 
+// ---------- The hero's ask box: a preview of the app's chat, the team handing over the example ----------
+// An example fills the box with its whole sentence and picks its scenario (the meeting notes, the three quotes,
+// the weekly report); a question of the visitor's own gets a reply saying it is a preview. Send question,
+// enabled once the box has words, opens a small copy of the app's chat under it: the question, the team's
+// status row (Working… then Done, a member at a time), each reply with its result card, and the card that
+// waits for the visitor's decision, which the reminder above the box goes back to. Nothing is sent: the
+// page says it is a preview. The scenarios are templates in the page, in its language. With reduced motion
+// everything shows at once; without JavaScript the meeting notes' preview shows as it is.
+
+const ask = document.querySelector('[data-ask]');
+const askPreview = document.querySelector('[data-ask-preview]');
+if (ask && askPreview) {
+  const input = ask.querySelector('[data-ask-input]');
+  const send = ask.querySelector('[data-ask-send]');
+  const mock = askPreview.querySelector('[data-mock-root]');
+  const title = mock.querySelector('[data-mock-title]');
+  const question = mock.querySelector('[data-mock-question]');
+  const replies = mock.querySelector('[data-mock-replies]');
+  const statusRow = mock.querySelector('[data-mock-status]');
+  const reminder = mock.querySelector('[data-mock-reminder]');
+  const route = mock.querySelector('[data-mock-route]');
+  const examples = [...ask.querySelectorAll('[data-ask-fill]')];
+  // The meeting notes' scenario is the page's own markup (shown without JavaScript): kept as a template too.
+  const scenarios = {
+    notes: {
+      title: title.textContent,
+      members: ['claude'],
+      route: route.innerHTML,
+      nodes: [...replies.children].map((n) => n.cloneNode(true)),
+    },
+  };
+  for (const template of askPreview.querySelectorAll('template[data-mock]')) {
+    scenarios[template.dataset.mock] = {
+      title: template.dataset.title,
+      members: template.dataset.members.split(','),
+      route: `${template.dataset.route} · ${route.querySelector('u')?.outerHTML ?? ''}`,
+      nodes: [...template.content.children].map((n) => n.cloneNode(true)),
+    };
+  }
+  const memberRow = statusRow.firstElementChild?.cloneNode(true);
+  let timers = [];
+  const later = (ms, fn) => timers.push(window.setTimeout(fn, reduceMotion.matches ? 0 : ms));
+
+  const update = () => {
+    send.disabled = ask.classList.contains('is-sending') || !input.value.trim();
+  };
+  const settle = (card, outcome) => {
+    card.classList.add('is-settled', `is-${outcome}`);
+    for (const button of card.querySelectorAll('[data-decide]')) button.disabled = true;
+    const said = card.querySelector('[data-decision-status]');
+    if (said) said.textContent = said.dataset[outcome] ?? '';
+    // Nothing waits any more: the reminder goes, the route says who answers next.
+    reminder.hidden = !replies.querySelector('[data-decision]:not(.is-settled)');
+    route.hidden = !reminder.hidden;
+  };
+  const scenarioOf = (text) => examples.find((e) => e.dataset.askFill === text.trim())?.dataset.askScenario ?? 'own';
+
+  /** Plays a scenario: each member working, then its reply in turn, then the decision waiting. */
+  const play = (key, text) => {
+    for (const t of timers) window.clearTimeout(t);
+    timers = [];
+    const s = scenarios[key] ?? scenarios.own;
+    title.textContent = s.title;
+    question.textContent = text;
+    replies.replaceChildren();
+    route.innerHTML = s.route;
+    reminder.hidden = true;
+    route.hidden = false;
+    statusRow.replaceChildren(
+      ...s.members.map((agent) => {
+        const row = memberRow.cloneNode(true);
+        const face = row.querySelector('.app-mock-face');
+        const name = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }[agent] ?? agent;
+        row.dataset.member = agent;
+        face.textContent = name[0];
+        row.querySelector('b').textContent = name;
+        row.querySelector('.app-mock-state').textContent = askPreview.dataset.working;
+        row.className = `app-mock-member t-${agent} is-working`;
+        return row;
+      }),
+    );
+    statusRow.hidden = false;
+    s.nodes.forEach((node, i) => {
+      later(900 + i * 900, () => {
+        const reply = node.cloneNode(true);
+        replies.append(reply);
+        const row = statusRow.querySelector(`[data-member="${reply.dataset.by}"]`);
+        if (row) {
+          row.className = `app-mock-member t-${reply.dataset.by} is-done`;
+          row.querySelector('.app-mock-state').textContent = askPreview.dataset.done;
+        }
+        if (i === s.nodes.length - 1) {
+          const card = reply.querySelector('[data-decision]');
+          reminder.hidden = !card;
+          route.hidden = Boolean(card);
+        }
+      });
+    });
+  };
+
+  input.addEventListener('input', update);
+  for (const example of examples) {
+    example.addEventListener('click', () => {
+      input.value = example.dataset.askFill;
+      update();
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+  }
+  // Enter sends on a computer (not while an input method is composing); Shift+Enter, and Enter on a phone, start a line.
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    if (window.matchMedia('(hover: none) and (pointer: coarse)').matches && !event.metaKey && !event.ctrlKey) return;
+    event.preventDefault();
+    if (!send.disabled) ask.requestSubmit(send);
+  });
+  ask.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || ask.classList.contains('is-sending')) return;
+    ask.classList.add('is-sending');
+    ask.setAttribute('aria-busy', 'true');
+    update();
+    window.setTimeout(
+      () => {
+        ask.classList.remove('is-sending');
+        ask.removeAttribute('aria-busy');
+        update();
+        play(scenarioOf(text), text);
+        askPreview.classList.remove('is-open');
+        void askPreview.offsetWidth;
+        askPreview.classList.add('is-open');
+        askPreview.focus({ preventScroll: true });
+        askPreview.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      },
+      reduceMotion.matches ? 0 : 600,
+    );
+  });
+  // The decision card's buttons, in whichever reply holds it; the reminder goes back to the card.
+  replies.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-decide]');
+    const card = button?.closest('[data-decision]');
+    if (button && card && !card.classList.contains('is-settled')) settle(card, button.dataset.decide);
+  });
+  reminder.addEventListener('click', () => {
+    const card = replies.querySelector('[data-decision]:not(.is-settled)');
+    if (!card) return;
+    card.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+    card.focus({ preventScroll: true });
+  });
+  // Without a send yet (the page's own markup): the meeting notes' decision waits, as the reminder says.
+  route.hidden = true;
+  update();
+}
+
 // ---------- The repository's star count on the GitHub buttons ----------
 
 // Read from GitHub's API when the page loads. The API allows a visitor 60 unauthenticated requests
@@ -517,6 +672,9 @@ if (toc) {
     const target = document.getElementById(id);
     const section = target?.closest('.doc-body section');
     if (!section) return;
+    // A section in the page's Advanced fold (.doc-advanced) opens with the link to it.
+    for (let fold = target.closest('details:not([open])'); fold; fold = fold.parentElement?.closest('details:not([open])'))
+      fold.open = true;
     // Older links also point to section titles, paragraphs and figures. Use their last preceding heading.
     const entry = entries.findLast(
       ({ target: heading }) =>
@@ -536,8 +694,10 @@ if (toc) {
     const line = readingLine();
     const top = fragment?.target.getBoundingClientRect().top;
     // The last headings cannot all scroll to the top. Keep a visible deep-link target selected there.
+    // Headings in a closed fold (the page's Advanced, .doc-advanced) are not on screen, so none of them is read.
+    const shown = entries.filter(({ target }) => !target.closest('details:not([open])'));
     if (fragment && top >= 0 && (top <= line || (atEnd && top < window.innerHeight))) select(fragment.entry);
-    else select(atEnd ? entries.at(-1) : entries.findLast(({ target }) => target.getBoundingClientRect().top <= line));
+    else select(atEnd ? shown.at(-1) : shown.findLast(({ target }) => target.getBoundingClientRect().top <= line));
   };
   followHash();
   if (!fragment) mark();
@@ -556,6 +716,8 @@ if (toc) {
     { passive: true },
   );
   window.addEventListener('resize', mark, { passive: true });
+  // Opening or closing the Advanced fold shows or hides its headings.
+  article?.addEventListener('toggle', () => mark(), true);
 }
 
 // ---------- Codespaces: what to expect, before GitHub's page ----------

@@ -772,8 +772,18 @@ export function studioMailbox(lang: DemoLang): { uid: number; raw: string }[] {
   return by(lang, en, zh).map((m, i) => raw(i + 1, m));
 }
 
-/** What comes in before the second run: the first half from Bayside Dental, and a date from Paper Lantern Books. */
+/** A day `days` from today as a mail writes it: "6 December", 「12 月 6 日」. */
+function dayInText(days: number, lang: DemoLang): string {
+  const d = at(days, 12);
+  return lang === 'en' ? `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })}` : `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+}
+
+/**
+ * What comes in before the second run: the first half from Bayside Dental, and a date from Paper Lantern
+ * Books, a week after the day it is recorded (a fixed date passed would leave the team rightly unsure).
+ */
 export function studioLaterMail(lang: DemoLang): { uid: number; raw: string }[] {
+  const promised = dayInText(7, lang);
   const en: Mail[] = [
     {
       from: ['Harbour Bank', BANK],
@@ -784,7 +794,7 @@ export function studioLaterMail(lang: DemoLang): { uid: number; raw: string }[] 
     {
       from: ['Hana Ito', 'hana@paperlantern.example'],
       subject: 'Re: Invoice INV-1046',
-      body: 'Hi Alex,\n\nSo sorry, your invoice got lost in our end-of-month pile. We will pay the full USD 3,800.00 on 28 November; our accountant has it scheduled.\n\nHana\nPaper Lantern Books',
+      body: `Hi Alex,\n\nSo sorry, your invoice got lost in our end-of-month pile. We will pay the full USD 3,800.00 on ${promised}; our accountant has it scheduled.\n\nHana\nPaper Lantern Books`,
       sent: at(0, 10, 47),
     },
   ];
@@ -798,7 +808,7 @@ export function studioLaterMail(lang: DemoLang): { uid: number; raw: string }[] 
     {
       from: ['伊藤花', 'hana@paperlantern.example'],
       subject: 'Re: 發票 INV-1046',
-      body: 'Alex 你好：\n\n非常抱歉，你的發票被壓在月底的文件堆裡了。我們會在 11 月 28 日付清 NT$114,000，會計已經排好了。\n\n伊藤花\n紙燈籠書店',
+      body: `Alex 你好：\n\n非常抱歉，你的發票被壓在月底的文件堆裡了。我們會在 ${promised}付清 NT$114,000，會計已經排好了。\n\n伊藤花\n紙燈籠書店`,
       sent: at(0, 10, 47),
     },
   ];

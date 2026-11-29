@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { ProviderModels, ProviderStatus, TeamPreset } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { Deferred, lazyPart } from './Deferred';
 import { MemberDots } from './MemberDots';
+import { FlowDraftNotice } from './Flow';
+import { templateDrafts, type TemplateFlowDraft } from '../flows';
+import { Loading } from './Loading';
 
 const TemplateEditor = lazyPart(() => import('./TemplateEditor').then((m) => m.TemplateEditor));
 
-type Editing = { key: string; preset?: TeamPreset };
+type Editing = { key: string; preset?: TeamPreset; resume?: TemplateFlowDraft };
 
 /** The same saved teams are available when starting a chat or an automation. */
 export function TemplateLibrary({ providers, catalog }: { providers: ProviderStatus[]; catalog: ProviderModels[] }) {
@@ -17,6 +20,8 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
   const [presets, setPresets] = useState<TeamPreset[]>();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [error, setError] = useState('');
+  /** A template's editor closed with changes: kept, and offered here until it is saved or discarded. */
+  const kept = useSyncExternalStore(templateDrafts.subscribe, templateDrafts.get);
 
   // The built-in names and descriptions follow the current language.
   useEffect(() => {
@@ -37,7 +42,19 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
     };
   }, [expanded, lang]);
 
-  const open = (preset?: TeamPreset) => setEditing({ key: preset ? preset.id : `new-${Date.now()}`, preset });
+  /** Opens a template, or a new one: the draft kept for it continues; another one's is discarded first, if the user agrees. */
+  const open = (preset?: TeamPreset) => {
+    const key = preset ? preset.id : 'new';
+    if (kept && kept.key !== key) {
+      if (!confirm(t.flow.confirmDiscard)) return;
+      templateDrafts.set(undefined);
+    }
+    setEditing({ key: preset ? preset.id : `new-${Date.now()}`, preset, resume: kept?.key === key ? kept : undefined });
+  };
+  const resume = (draft: TemplateFlowDraft) => setEditing({ key: `${draft.key}-${Date.now()}`, preset: draft.preset, resume: draft });
+  const discard = () => {
+    if (confirm(t.flow.confirmDiscard)) templateDrafts.set(undefined);
+  };
 
   const saved = (p: TeamPreset) => {
     setPresets((ps) => (ps?.some((x) => x.id === p.id) ? ps.map((x) => (x.id === p.id ? p : x)) : [...(ps ?? []), p]));
@@ -49,6 +66,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
     try {
       await api.deletePreset(p.id);
       setPresets((ps) => ps?.filter((x) => x.id !== p.id));
+      if (templateDrafts.get()?.key === p.id) templateDrafts.set(undefined);
       if (editing?.preset?.id === p.id) setEditing(null);
     } catch (e) {
       setError((e as Error).message);
@@ -58,8 +76,22 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
   return (
     <>
       <details className="template-library" onToggle={(e) => setExpanded(e.currentTarget.open)}>
-        <summary>{t.newChat.templates}</summary>
+        <summary>
+          {t.newChat.templates}
+          {kept && <span className="muted small template-draft-note"> · {t.flow.draftKept}</span>}
+        </summary>
         <p className="muted small">{t.newChat.templatesHint}</p>
+        {kept && (
+          <FlowDraftNotice
+            what={kept.name.trim() || (kept.preset ? kept.preset.name : t.template.newTitle)}
+            stoppedAt={t.flow.stoppedAt(
+              kept.step + 1,
+              [t.template.flow.whatTitle, t.template.flow.whoTitle, t.template.flow.confirmTitle][kept.step]!,
+            )}
+            onResume={() => resume(kept)}
+            onDiscard={discard}
+          />
+        )}
         {error && (
           <p className="error-line" role="alert">
             {error}
@@ -99,11 +131,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
             </div>
           </div>
         ) : (
-          !error && (
-            <p className="muted small" role="status">
-              {t.common.loading}
-            </p>
-          )
+          !error && <Loading />
         )}
       </details>
       {editing &&
@@ -112,6 +140,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
             <TemplateEditor
               key={editing.key}
               preset={editing.preset}
+              resume={editing.resume}
               providers={providers}
               catalog={catalog}
               onSaved={saved}
