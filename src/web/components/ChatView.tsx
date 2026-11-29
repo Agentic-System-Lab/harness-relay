@@ -99,6 +99,8 @@ import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
 import { Loading } from './Loading';
+import { placeFiles } from '../filePlaces';
+import type { FilePlace } from './ResultCard';
 
 // Loaded when first opened, not with the chat: the file browser, the schedule and sharing.
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
@@ -333,6 +335,14 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     }
   }, []);
   const [filesOpen, setFilesOpen] = useState(false);
+  /** A reply's result card's Open: the Files panel, on that file. */
+  const openFileInPanel = useCallback(
+    (place: FilePlace) => {
+      placeFiles(id, place.root, place.path);
+      setFilesOpen(true);
+    },
+    [id],
+  );
   /** The share dialog is open: for the whole conversation, or up to and including one reply (`upTo`). */
   const [share, setShare] = useState<{ upTo?: string } | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
@@ -1191,6 +1201,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
                 onPreview={openReplyPreview}
                 onDiff={onDiff}
                 onApply={onApply}
+                onOpenFile={openFileInPanel}
                 onResend={onResend}
                 onConfirmPlan={onConfirmPlan}
                 onDeclinePlan={onDeclinePlan}

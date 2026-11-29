@@ -39,6 +39,8 @@ export const SHARE_DROP = [
   '.memory-card',
   '.event-block',
   '.changes-card',
+  // A result card keeps its file and preview: Open and Download are the app's own.
+  '.result-card-actions',
   '.ask-card',
   // A steps card keeps its steps and how the user left them: not what it asks of the user in the chat.
   '.steps-wait',

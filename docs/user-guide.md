@@ -856,6 +856,8 @@ It has no terminal, so a program that needs one (a full-screen program, or a pro
 
 ### Reviewing and applying changes
 
+When a member's turn adds or changes a document (a PDF, Word file, spreadsheet, slides, Markdown, text, CSV or an image), its reply shows a **result card** for each, above the list of changes: the file's name, its kind and size, its first three lines (or the picture), **Open** (the Files panel, on that file) and **Download**. Code gets none. A card says so if the file is no longer in the folder, and a reply that made more than four counts the rest, which are in **Files**. On a [shared page](#sharing-a-conversation) the cards keep the name and the preview, without the buttons.
+
 When an agent changes files, its reply ends with a card listing the files (A added, M modified, D deleted, with lines added/removed):
 
 - **View this turn's diff** — what the agent changed in this turn.

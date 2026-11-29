@@ -3717,6 +3717,83 @@ a.branch-source:hover {
 
 /* File changes */
 
+/* What a reply made (ResultCards; the design language's result card, as the website draws it): its file,
+   kind and size, three lines of it or a picture, Open and Download. */
+.result-cards {
+  display: grid;
+  gap: 8px;
+}
+
+.result-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  min-width: 0;
+}
+
+.result-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.result-card-icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.result-card-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.result-card-head .muted {
+  margin-left: auto;
+  flex: none;
+}
+
+.result-card-preview {
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.result-card-preview p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-card-image {
+  max-width: 100%;
+  max-height: 160px;
+  width: fit-content;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  object-fit: contain;
+}
+
+.result-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.result-card-actions .button-link {
+  gap: 6px;
+  color: var(--text);
+}
+
 .changes-card {
   border: 1px solid var(--border);
   border-radius: 12px;

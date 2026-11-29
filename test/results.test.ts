@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import type { MessageChanges } from '../src/shared/types';
+import { extensionOf, locateFile, previewLines, resultFiles } from '../src/web/results';
+
+const set = (root: string, files: [string, 'A' | 'M' | 'D'][]): MessageChanges => ({
+  root,
+  base: 'a',
+  head: 'b',
+  isolated: false,
+  files: files.map(([path, status]) => ({ path, status, added: 1, deleted: 0 })),
+});
+
+describe("a reply's results", () => {
+  it('are the documents its turn added or changed, not code, nor what it deleted, each once', () => {
+    const files = resultFiles([
+      set('/work/app', [
+        ['src/index.ts', 'M'],
+        ['docs/Weekly report.md', 'A'],
+        ['quotes/報價比較.pdf', 'A'],
+        ['old.docx', 'D'],
+        ['data/q3.CSV', 'M'],
+        ['chart.png', 'A'],
+        ['README', 'M'],
+      ]),
+      set('/work/app', [['docs/Weekly report.md', 'M']]),
+    ]);
+    expect(files.map((f) => [f.path, f.kind, f.lines])).toEqual([
+      ['/work/app/docs/Weekly report.md', 'text', true],
+      ['/work/app/quotes/報價比較.pdf', 'document', false],
+      ['/work/app/data/q3.CSV', 'sheet', true],
+      ['/work/app/chart.png', 'image', false],
+    ]);
+    expect(files[1]!.name).toBe('報價比較.pdf');
+    expect(resultFiles(undefined)).toEqual([]);
+  });
+
+  it("join a Windows repository's root with its own separator", () => {
+    expect(resultFiles([set('C:\\Users\\me\\work\\', [['notes/summary.md', 'A']])])[0]!.path).toBe(
+      'C:\\Users\\me\\work\\notes\\summary.md',
+    );
+  });
+
+  it("take a file's extension, never a dotfile's name", () => {
+    expect(extensionOf('a.tar.GZ')).toBe('gz');
+    expect(extensionOf('.env')).toBe('');
+    expect(extensionOf('Makefile')).toBe('');
+  });
+});
+
+describe('where the Files panel finds a result', () => {
+  const roots = [
+    { id: 'cwd', path: '/work/app' },
+    { id: 'agent-1', path: '/data/worktrees/agent-1' },
+    { id: 'cwd:1', path: '/work/app/packages/site' },
+  ];
+
+  it('is the deepest root holding it, and the path in it with /', () => {
+    expect(locateFile(roots, '/work/app/docs/a.md')).toEqual({ root: 'cwd', path: 'docs/a.md' });
+    expect(locateFile(roots, '/work/app/packages/site/b.md')).toEqual({ root: 'cwd:1', path: 'b.md' });
+    expect(locateFile(roots, '/data/worktrees/agent-1/c.pdf')).toEqual({ root: 'agent-1', path: 'c.pdf' });
+  });
+
+  it('is nowhere for a path outside every root, or a root itself, or a sibling sharing its start', () => {
+    expect(locateFile(roots, '/elsewhere/a.md')).toBeUndefined();
+    expect(locateFile(roots, '/work/app')).toBeUndefined();
+    expect(locateFile(roots, '/work/apple/a.md')).toBeUndefined();
+  });
+
+  it("ignores a Windows drive's case and its separators", () => {
+    expect(locateFile([{ id: 'cwd', path: 'C:\\Work\\App' }], 'c:\\Work\\App\\Notes\\a.md')).toEqual({ root: 'cwd', path: 'Notes/a.md' });
+  });
+});
+
+describe('the lines a result card previews', () => {
+  it('reads Markdown as text: no front matter, comments, marks, rules or code fences', () => {
+    const md = [
+      '---',
+      'title: Weekly',
+      '---',
+      '<!-- draft -->',
+      '# **Weekly** report',
+      '',
+      '---',
+      '- [x] Shipped the [new sign-in](https://example.com)',
+      '> Waiting on `legal`',
+      '```',
+      '1. Fourth line',
+    ].join('\n');
+    expect(previewLines(md, 'md')).toEqual(['Weekly report', 'Shipped the new sign-in', 'Waiting on legal']);
+  });
+
+  it('shows a table row of Markdown, or a CSV or TSV row, as its cells', () => {
+    expect(previewLines('| Vendor | Price |\n| --- | --- |\n| A | 120 |', 'md')).toEqual(['Vendor · Price', 'A · 120']);
+    expect(previewLines('vendor,"price",weeks\r\nA,120,6\n\nB,140,2\nC,150,1', 'csv')).toEqual([
+      'vendor · price · weeks',
+      'A · 120 · 6',
+      'B · 140 · 2',
+    ]);
+    expect(previewLines('a\tb\n1\t2', 'tsv')).toEqual(['a · b', '1 · 2']);
+  });
+
+  it('takes at most three lines with words, trimmed', () => {
+    expect(previewLines('\n  one  \n\ntwo\nthree\nfour', 'txt')).toEqual(['one', 'two', 'three']);
+    expect(previewLines('', 'txt')).toEqual([]);
+  });
+});

@@ -39,9 +39,7 @@ import { useAfter } from './useAfter';
 import { useDialog } from './useDialog';
 import '../dialogs.css';
 import { Loading } from './Loading';
-
-/** Where each conversation's browser was last, so reopening it comes back there. */
-const lastPlace = new Map<string, { root: string; dir: string; file?: string }>();
+import { lastPlace } from '../filePlaces';
 
 /** A dialog to browse the conversation's working directory (or an agent's worktree) and preview files. */
 export function FileBrowser({

@@ -4,7 +4,18 @@ import { inflateRawSync } from 'node:zlib';
 import type { Download, Locator, Page } from '@playwright/test';
 import { FILE_LIMITS } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { chooseChatAction, acceptNextDialog, finishedReply, openTeamChat, send, settled, startChat, confirmTeam } from '../support/app';
+import {
+  TURN_MS,
+  chooseChatAction,
+  acceptNextDialog,
+  finishedReply,
+  openTeamChat,
+  replies,
+  send,
+  settled,
+  startChat,
+  confirmTeam,
+} from '../support/app';
 import { CLIS, eachCli, eachHalf, endsTurnNote, logged, member, needsBelowFull, teamOf, teams, withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -133,6 +144,43 @@ test.describe('files and changes', () => {
       if (!cli.readOnlyWriteAsks) await expect(reply.locator('.approval-done')).toHaveCount(0);
       expect(existsSync(join(relay.workDir, 'out.txt'))).toBe(false);
     });
+  });
+
+  test('a document a reply made gets a result card: its name and first lines, Open in Files and Download; code gets none', async ({
+    page,
+    relay,
+  }) => {
+    await startChat(page, 'Write the summary e2e:write=notes/summary.md', { permission: 'edit' });
+    await confirmTeam(page);
+    const reply = await finishedReply(page, 'Claude');
+    const card = reply.getByRole('region', { name: 'summary.md' });
+    await expect(card.locator('.result-card-preview')).toHaveText('Written by Claude (Claude Code).');
+    await expect(card.locator('.result-card-head')).toContainText('MD · 33 B');
+    const download = card.getByRole('link', { name: 'Download' });
+    await expect(download).toHaveAttribute('download', 'summary.md');
+    await expect(download).toHaveAttribute('href', /\/files\/download\?root=cwd&path=notes%2Fsummary\.md$/);
+    // Above the list of what changed, which still has it.
+    expect(
+      await reply.evaluate((el) => {
+        const [result, changes] = [el.querySelector('.result-cards'), el.querySelector('.changes-card')];
+        return Boolean(result && changes && result.compareDocumentPosition(changes) & Node.DOCUMENT_POSITION_FOLLOWING);
+      }),
+    ).toBe(true);
+
+    // Open: the Files panel, on the file.
+    await card.getByRole('button', { name: 'Open' }).click();
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    await expect(browser).toContainText('Written by Claude (Claude Code).');
+    await expect(browser).toContainText('summary.md');
+    await page.keyboard.press('Escape');
+    await expect(browser).toHaveCount(0);
+
+    // A turn that changes code only: what changed, and no result card.
+    await send(page, '@Claude fix it e2e:write=src/fix.ts');
+    const second = replies(page, 'Claude').last();
+    await expect(second.locator('.changes-card')).toContainText('src/fix.ts', { timeout: TURN_MS });
+    await expect(second.locator('.result-card')).toHaveCount(0);
+    expect(readFileSync(join(relay.workDir, 'notes', 'summary.md'), 'utf8')).toBe('Written by Claude (Claude Code).\n');
   });
 
   test('grok: a read-only chat that refuses automatically says why', async ({ page, relay }) => {
