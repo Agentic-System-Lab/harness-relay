@@ -6,6 +6,7 @@ import { hashFor, sectionId } from '../route';
 import { filesGistUrl, ghProblem, shareScope } from '../share';
 import { GhHelp } from './GhHelp';
 import { SectionTitle } from './SectionTitle';
+import { Loading } from './Loading';
 
 type Note = { text: string; error?: boolean };
 
@@ -74,7 +75,7 @@ export function SharesCard() {
       <SectionTitle section="shares">{l.title}</SectionTitle>
       <p className="muted small">{l.hint}</p>
       {shares === null ? (
-        !note.text && <p className="muted small">{t.common.loading}</p>
+        !note.text && <Loading />
       ) : shares.length === 0 ? (
         <p className="muted small">{l.empty}</p>
       ) : (

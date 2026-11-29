@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { hashFor, sectionId } from '../route';
 import { siteDocUrl } from '../siteDocs';
 import { SectionTitle } from './SectionTitle';
+import { Loading } from './Loading';
 
 type Note = { text: string; error?: boolean };
 
@@ -203,7 +204,7 @@ export function PublishCard() {
       <SectionTitle section="publish">{c.title}</SectionTitle>
       <p className="muted small">{c.hint}</p>
       {view === null ? (
-        !note.text && <p className="muted small">{t.common.loading}</p>
+        !note.text && <Loading />
       ) : (
         <>
           {!view.storage && <p className="warn-line">{c.noStorage}</p>}

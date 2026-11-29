@@ -5,6 +5,7 @@ import { useT } from '../i18n';
 import { AppRow } from './AppRow';
 import { AppDependencyInstall } from './AppDependencyInstall';
 import { GhSignIn } from './GhHelp';
+import { Loading } from './Loading';
 
 export function GithubConnectionRow({ access }: { access: ReactNode }) {
   const t = useT();
@@ -86,7 +87,7 @@ export function GithubConnectionRow({ access }: { access: ReactNode }) {
           }}
         />
       ) : (
-        !error && t.common.loading
+        !error && <Loading />
       )}
       {error && <p role="alert">{error}</p>}
       {error && (

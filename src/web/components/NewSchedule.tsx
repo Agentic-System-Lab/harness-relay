@@ -31,6 +31,7 @@ import { CreationPage } from './CreationPage';
 import { CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { FlowBack, FlowDraftNotice } from './Flow';
 import { teamProblems, type Team } from './TeamEditor';
+import { Loading } from './Loading';
 
 export interface NewAutomationDraft {
   apps?: DraftApp[];
@@ -133,7 +134,7 @@ export function NewSchedule({
     [],
   );
 
-  if (!team || !lead) return <div className="page-center muted">{loadError || t.common.loading}</div>;
+  if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
   const intro = (
     <>

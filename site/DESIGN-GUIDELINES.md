@@ -204,7 +204,7 @@ Avoid: icon-plus-heading card grids, eyebrow labels above headings, section numb
 | --- | --- |
 | `media/demo-en.mp4`, `media/demo-zh-TW.mp4` | Copied from `docs/media/` by the Pages workflow; not stored twice |
 | `assets/media/poster-en.webp` | Frame at 0:34.4 of `docs/media/demo-en.mp4` |
-| `assets/media/poster-zh-TW.webp` | Frame at 0:31.5 of `docs/media/demo-zh-TW.mp4` |
+| `assets/media/poster-zh-TW.webp` | Frame at 0:30.7 of `docs/media/demo-zh-TW.mp4` |
 | `assets/media/og-en.png`, `og-zh-TW.png` | Social preview cards (1200×630) rendered from the page's own styles |
 | `assets/media/docs/<page>-<what>-<lang>.webp` | The docs' pictures: frames of the use cases' recordings (`assets/media/use-cases/`), cut with ffmpeg and encoded with `cwebp -q 80`, each frame's origin in a `.webp.json` sidecar |
 | `assets/media/docs/publish-<service>-<n>-<what>.webp`, `publish-<service>-relay-<lang>.webp` | The publishing setup guides' steps (`docs/conversations/`, `#render-setup` and `#neon-setup`): screenshots of Render's, Neon's and GitHub's own pages, taken setting up real accounts, shared by both languages since those pages are in English, and of Harness Relay's Settings, one per language. Each crops to its step and outlines the action to take in orange (`#e8590c`); every name, email, avatar (its initial too), account, workspace, organization and project, and every key or token, is blurred before the picture is taken, never after. Each one's origin, and what it blurs, in a `.webp.json` sidecar. The app links those two ids (`src/web/siteDocs.ts`): keep them |

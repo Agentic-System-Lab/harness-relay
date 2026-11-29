@@ -3,6 +3,7 @@ import type { AppDependency, AppDependencyView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
 import { useT } from '../i18n';
+import { Loading } from './Loading';
 
 /**
  * Shown when a local prerequisite is missing. Reopening Settings resumes a running install. `checkAgain`:
@@ -72,7 +73,7 @@ export function AppDependencyInstall({
   const label = name === 'github' ? t.apps.installGh : name === 'cua' ? t.apps.installCua : t.apps.installBrowser;
   return (
     <div className="app-dependency">
-      {!view && !error && <p role="status">{t.common.loading}</p>}
+      {!view && !error && <Loading />}
       {busy && !view?.job?.progress && <p role="status">{t.apps.installingDependency}</p>}
       {busy && view?.job?.progress && <DownloadProgress done={view.job.progress.done} total={view.job.progress.total} />}
       {(error || installError) && <p role="alert">{error || installError}</p>}

@@ -3,7 +3,19 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { devices, type Download, type Locator, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { chooseChatAction, acceptNextDialog, composer, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
+import {
+  TURN_MS,
+  chooseChatAction,
+  acceptNextDialog,
+  composer,
+  confirmTeam,
+  finishedReply,
+  openTeamChat,
+  replies,
+  send,
+  settled,
+  startChat,
+} from '../support/app';
 import type { RelayServer } from '../support/relay';
 import { FAKE_OWNER, fakeGithub, openShared, writeGist } from '../support/share';
 import { shareViewerUrl } from '../../src/shared/share';
@@ -194,6 +206,37 @@ test.describe('sharing as a secret gist', () => {
     await expect(earlier.getByRole('region', { name: 'Attach the files the replies link to' })).toHaveCount(0);
     expect(prefix).toContain('Hello from Claude (Claude Code). You said: “Outline the slides”.');
     expect(prefix).not.toContain('Build the deck');
+  });
+
+  test('a team design folded into one line still opens on the shared page, from its line, with no script', async ({ page, relay }) => {
+    await startChat(page, 'Plan the trip', { title: 'Trip plan' });
+    await confirmTeam(page);
+    await finishedReply(page, 'Claude', TURN_MS);
+    await expect(page.locator('.plan-card.plan-folded')).toBeVisible();
+
+    const dialog = await shareChat(page);
+    await dialog.getByRole('button', { name: /^Create (share )?link$/ }).click();
+    const gists = () => (existsSync(join(fakeGithub(relay), 'gists')) ? readdirSync(join(fakeGithub(relay), 'gists')) : []);
+    await expect.poll(gists).toHaveLength(1);
+    const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gists()[0]!));
+    const fold = shared.frame.locator('details.plan-share-fold');
+    const line = fold.locator('summary');
+    // Folded, as the app showed it: the line, and View team.
+    await expect(line).toContainText('Answered: @Claude');
+    await expect(line).toContainText('View team', { useInnerText: true });
+    await expect(line).not.toContainText('Hide', { useInnerText: true });
+    await expect(fold.locator('.plan-members')).toBeHidden();
+    // Opened from its line: the whole design, its members and roles; Hide folds it again.
+    await line.click();
+    await expect(fold.locator('.plan-members')).toContainText('@Claude');
+    await expect(line).toContainText('Hide', { useInnerText: true });
+    await expect(line).not.toContainText('View team', { useInnerText: true });
+    await line.click();
+    await expect(fold.locator('.plan-members')).toBeHidden();
+    // Nothing of the app's to press inside it.
+    await expect(fold.getByRole('button')).toHaveCount(0);
+    await expect(fold.getByRole('checkbox')).toHaveCount(0);
+    await shared.page.close();
   });
 
   test('a card still waiting for a decision goes into the copy grey, with its buttons disabled and nothing it held, under the copy’s info bar', async ({

@@ -34,6 +34,7 @@ import { formatBytes, relativeTime } from '../util';
 import { TextContent } from './FileBrowser';
 import { GrokTrustNote } from './GrokTrust';
 import { useDialog } from './useDialog';
+import { Loading } from './Loading';
 
 type ItemState = { enabled?: boolean; leftOut?: boolean; stillLoaded?: boolean };
 
@@ -552,7 +553,7 @@ function ReportedFile({ provider, account, path, onClose }: { provider: Provider
         {error ? (
           <p className="error-line">{error}</p>
         ) : !preview ? (
-          <p className="muted small">{t.common.loading}</p>
+          <Loading />
         ) : (
           <TextContent name={name} preview={preview} source={source} />
         )}

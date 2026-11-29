@@ -14,6 +14,7 @@ import {
   tidyStatus,
 } from '../memory';
 import { PinIcon } from './icons';
+import { Loading } from './Loading';
 
 /** How often the view is read again while the lead agent tidies the notes. */
 const TIDY_POLL_MS = 3000;
@@ -69,7 +70,7 @@ export function LongTermMemorySection() {
     return () => clearInterval(timer);
   }, [view?.tidying]);
 
-  if (!view) return error ? <p className="error-line">{error}</p> : <p className="muted small">{t.common.loading}</p>;
+  if (!view) return error ? <p className="error-line">{error}</p> : <Loading />;
 
   const counts = memoryCounts(view.notes);
   const state = filter ?? firstFilter(counts);

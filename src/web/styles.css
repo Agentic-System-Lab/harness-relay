@@ -1512,6 +1512,28 @@ p {
   animation-name: none;
 }
 
+/* Something loading (Loading): the logo turning, never the word; on its own line where it stands for a
+   block, centred on the line of anything beside it. */
+.loading-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  min-height: 22px;
+}
+
+/* A page's or a panel's whole content. */
+.loading-spinner.page {
+  min-height: 48px;
+}
+
+/* Still loading after a while: the spinner and a sentence beside it. */
+.loading-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 @keyframes logo-orbit {
   from {
     transform: rotate(-300deg);

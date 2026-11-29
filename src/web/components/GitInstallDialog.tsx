@@ -6,6 +6,7 @@ import { logTail } from '../clis';
 import { useT } from '../i18n';
 import { useDialog } from './useDialog';
 import { DialogClose } from './DialogShell';
+import { Loading } from './Loading';
 
 export function GitInstallDialog({ requirement, open, onClose }: { requirement: GitRequirement; open: boolean; onClose: () => void }) {
   const t = useT();
@@ -87,7 +88,7 @@ export function GitInstallDialog({ requirement, open, onClose }: { requirement: 
             {view?.method && !appleWaiting && <p className="muted small">{d.methods[view.method]}</p>}
             {appleWaiting && <p role="status">{d.appleWaiting}</p>}
             {(starting || running) && <p role="status">{d.installing}</p>}
-            {!view && !error && <p role="status">{t.common.loading}</p>}
+            {!view && !error && <Loading />}
             {view && !view.method && (
               <p>
                 {d.manual}{' '}

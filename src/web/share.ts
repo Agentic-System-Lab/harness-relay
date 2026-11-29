@@ -175,6 +175,20 @@ export const SHARE_KEEP_BUTTONS = ['chat-title', 'mermaid-zoom', 'review-reply-l
 export const SHARE_FOLD = { box: 'role-text', folded: 'folded', button: 'show-more' };
 
 /**
+ * A team design the app shows folded into one line (MessageItem's PlanCard, which keeps the whole design
+ * hidden under it): on a shared page a native <details>, its line the summary, which opens the design
+ * with no script, its "View team" reading "Hide" while open (sharePage's strip).
+ */
+export const SHARE_PLAN_FOLD = {
+  folded: 'plan-folded',
+  full: 'plan-folded-full',
+  copy: 'plan-card-copy',
+  details: 'plan-share-fold',
+  view: 'plan-share-view',
+  hide: 'plan-share-hide',
+} as const;
+
+/**
  * How wide a window a shared page's roles are measured in (sharePage.tsx): wide enough for its widest
  * layout, with the chat's column at its widest and none of styles.css's narrow layouts (max-width media
  * queries) in force.
@@ -259,6 +273,11 @@ export const SHARE_CSS = `
 .share-fold > summary::-webkit-details-marker { display: none; }
 .share-fold[open] .share-fold-more,
 .share-fold:not([open]) .share-fold-less { display: none; }
+.${SHARE_PLAN_FOLD.details} > summary { list-style: none; cursor: pointer; }
+.${SHARE_PLAN_FOLD.details} > summary::-webkit-details-marker { display: none; }
+.${SHARE_PLAN_FOLD.details}[open] > summary { margin-bottom: 8px; }
+.${SHARE_PLAN_FOLD.details}[open] .${SHARE_PLAN_FOLD.view},
+.${SHARE_PLAN_FOLD.details}:not([open]) .${SHARE_PLAN_FOLD.hide} { display: none; }
 `;
 
 /**

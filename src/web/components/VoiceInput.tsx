@@ -11,6 +11,7 @@ import { MicIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { useDialog } from './useDialog';
 import { settingsHref } from '../route';
+import { Loading } from './Loading';
 
 type RecState = 'idle' | 'starting' | 'recording' | 'transcribing';
 
@@ -268,7 +269,7 @@ function VoiceSetupDialog({
         </header>
 
         {!status || !engine ? (
-          <p className="muted">{t.common.loading}</p>
+          <Loading />
         ) : running || done ? (
           <>
             <JobProgress job={job!} onCancel={cancelInstall} />

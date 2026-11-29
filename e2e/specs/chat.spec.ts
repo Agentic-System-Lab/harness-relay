@@ -183,6 +183,13 @@ test.describe('team design progress and model checks', () => {
 
     const activity = awaitingPlan(page).locator(progress);
     await expect(activity).toHaveAttribute('open', '', { timeout: 45_000 });
+    // Right under the card's title, before the team and its roles.
+    expect(
+      await awaitingPlan(page).evaluate(
+        (card, sel) => Boolean(card.querySelector(':scope > .plan-head')?.nextElementSibling?.matches(sel)),
+        progress,
+      ),
+    ).toBe(true);
     await expect(activity.locator('li.tool.done').last()).toContainText('Testing model response');
     const probes = relay.fakeLog(true).filter((e) => e.prompt?.includes('Reply with exactly RELAY_MODEL_OK.'));
     expect(probes.map((e) => e.cli)).toEqual(['claude']);
@@ -346,6 +353,25 @@ test.describe('a new chat', () => {
     await expect(page.locator('.plan-card.planning').last()).toContainText('Team design was stopped');
   });
 
+  test('something still loading shows the logo turning, named for a screen reader, not the word', async ({ page }) => {
+    // The notifications held back: the inbox waits for them.
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route('**/api/notifications', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByRole('button', { name: /^Notifications/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Notifications' });
+    const loading = dialog.getByRole('status', { name: 'Loading…' });
+    await expect(loading).toBeVisible();
+    await expect(loading.locator('.logo-spinner')).toBeVisible();
+    await expect(dialog).not.toContainText('Loading', { useInnerText: true });
+    release();
+    await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
+    await expect(loading).toHaveCount(0);
+  });
+
   for (const lang of ['en', 'zh-TW'] as const)
     test.describe(lang, () => {
       test.use({ lang });
@@ -396,12 +422,12 @@ test.describe('a new chat', () => {
     await expect(page.locator('.plan-card.plan-folded')).toHaveCount(0);
     await confirmTeam(page);
     const folded = page.locator('.plan-card.plan-folded');
-    await expect(folded).toHaveText(/^(Team confirmed|Answering): @Claude.*View team$/);
+    await expect(folded).toHaveText(/^(Team confirmed|Answering): @Claude.*View team\s*$/s, { useInnerText: true });
     await unfoldPlan(page);
     await expect(page.locator('.plan-card').last()).toContainText('Team confirmed');
     await page.locator('.plan-card').last().getByRole('button', { name: 'Hide' }).click();
     await expect(folded).toBeVisible();
-    await expect(folded).toHaveText(/^Answer(ing|ed): @Claude.*View team$/, { timeout: TURN_MS });
+    await expect(folded).toHaveText(/^Answer(ing|ed): @Claude.*View team\s*$/s, { timeout: TURN_MS, useInnerText: true });
   });
 
   test("with the lead agent's teams used without asking, the team answers right away", async ({ page }) => {
@@ -410,7 +436,8 @@ test.describe('a new chat', () => {
     await expect(awaitingPlan(page)).toHaveCount(0);
     // Once its team answered, the design gives the answer the room: one line, and View team opens it.
     const folded = page.locator('.plan-card.plan-folded');
-    await expect(folded).toHaveText(/^Answered: @Claude.*View team$/);
+    // What it shows (the whole design is kept hidden in it, for a shared page).
+    await expect(folded).toHaveText(/^Answered: @Claude.*View team\s*$/s, { useInnerText: true });
     await unfoldPlan(page);
     await expect(page.locator('.plan-card').last()).toContainText('Used without asking');
     await expect(page.locator('.plan-card').last().locator('.plan-members strong')).toHaveText(['@Claude']);

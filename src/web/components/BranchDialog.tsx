@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { DialogShell } from './DialogShell';
 import { BranchIcon, PlusIcon } from './icons';
+import { Loading } from './Loading';
 
 /**
  * A new conversation from one reply (design §11.1): up to which reply it takes, how (a topic of its own,
@@ -118,7 +119,7 @@ export function BranchDialog({
           </span>
         </label>
       </fieldset>
-      {!point && !error && <p role="status">{point === null ? s.noReply : t.common.loading}</p>}
+      {!point && !error && (point === null ? <p role="status">{s.noReply}</p> : <Loading />)}
       {/* Said on the main button too: here for a screen reader. */}
       {busy && (
         <p role="status" className="visually-hidden">

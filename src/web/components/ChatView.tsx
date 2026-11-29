@@ -98,6 +98,7 @@ import { RoleText } from './RoleText';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
+import { Loading } from './Loading';
 
 // Loaded when first opened, not with the chat: the file browser, the schedule and sharing.
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
@@ -873,7 +874,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   const slow = useSlow(state.running);
 
   const { conv, running, active, command, held } = state;
-  if (!conv) return <div className="page-center muted">{error || t.common.loading}</div>;
+  if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
   // Approval requests still waiting for an answer (only while the agent's turn is running), but those
   // the lead agent still reviews ("Approve for me"): they wait for nobody yet. And the browser handed to
@@ -1504,7 +1505,7 @@ function DiffModal({ title, load, onClose }: { title: string; load: () => Promis
         {error ? (
           <p className="error-line">{error}</p>
         ) : text === null ? (
-          <p className="muted">{t.common.loading}</p>
+          <Loading />
         ) : text.trim() ? (
           <DiffView text={text} />
         ) : (

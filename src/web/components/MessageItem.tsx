@@ -982,30 +982,41 @@ function PlanCard({
 
   if (plan.status === 'failed')
     return (
-      <PlanCardLayout msg={msg} className="failed">
-        {leadWarning}
-        <div className="msg-error" role="status">
-          ⚠ {plan.reason}
-        </div>
-      </PlanCardLayout>
+      <PlanCardLayout
+        msg={msg}
+        className="failed"
+        head={
+          <>
+            {leadWarning}
+            <div className="msg-error" role="status">
+              ⚠ {plan.reason}
+            </div>
+          </>
+        }
+      />
     );
 
   if (plan.status === 'planning') {
     const live = msg.status === 'streaming';
     const status = plan.leadUnavailable ? t.plan.preparingFallback : wording.planning;
     return (
-      <PlanCardLayout msg={msg} className="planning">
-        <div className="plan-status" role="status">
-          {/* While the lead agent designs the team: the home page's mark, turning until the design is in. */}
-          {live ? (
-            <AnimatedLogo className="plan-logo" turning />
-          ) : (
-            <span className="tool-icon plan-logo-stopped" aria-hidden>
-              ✦
-            </span>
-          )}
-          <span>{live ? status : wording.aborted}</span>
-        </div>
+      <PlanCardLayout
+        msg={msg}
+        className="planning"
+        head={
+          <div className="plan-status" role="status">
+            {/* While the lead agent designs the team: the home page's mark, turning until the design is in. */}
+            {live ? (
+              <AnimatedLogo className="plan-logo" turning />
+            ) : (
+              <span className="tool-icon plan-logo-stopped" aria-hidden>
+                ✦
+              </span>
+            )}
+            <span>{live ? status : wording.aborted}</span>
+          </div>
+        }
+      >
         {leadWarning}
       </PlanCardLayout>
     );
@@ -1072,37 +1083,25 @@ function PlanCard({
     !plan.leadUnavailable &&
     !plan.declinedAt &&
     (plan.autoConfirmed ? Boolean(answeredBy) : Boolean(plan.confirmedAt));
-  if (foldable && !open)
-    return (
-      <section className="plan-card plan-folded" aria-label={t.plan.title}>
-        <Logo size={16} />
-        <span>
-          {answeredBy
-            ? answering
-              ? t.plan.answering(answeredBy)
-              : t.plan.answered(answeredBy)
-            : t.plan.confirmedTeam((plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator))}
-        </span>
-        <span className="plan-fold-sep" aria-hidden>
-          ·
-        </span>
-        <button type="button" className="route-choice plan-unfold" aria-expanded={false} onClick={() => setOpen(true)}>
-          {t.plan.viewTeam}
-        </button>
-      </section>
-    );
-  return (
-    <PlanCardLayout msg={msg} className={`${plan.source ?? ''} ${awaiting ? 'awaiting' : ''}`}>
-      <header className="plan-head">
-        <Logo size={18} />
-        <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
-        {!fallback && !plan.leadUnavailable && <span className="muted small">{t.plan.by(lead)}</span>}
-        {foldable && (
-          <button type="button" className="route-choice plan-fold" aria-expanded onClick={() => setOpen(false)}>
-            {t.plan.hideTeam}
-          </button>
-        )}
-      </header>
+  // The whole design; `copy`: kept hidden under its folded line, for a shared page (sharePage opens it there).
+  const card = (copy: boolean) => (
+    <PlanCardLayout
+      msg={msg}
+      copy={copy}
+      className={`${plan.source ?? ''} ${awaiting ? 'awaiting' : ''}`}
+      head={
+        <header className="plan-head">
+          <Logo size={18} />
+          <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
+          {!fallback && !plan.leadUnavailable && <span className="muted small">{t.plan.by(lead)}</span>}
+          {foldable && (
+            <button type="button" className="route-choice plan-fold" aria-expanded onClick={() => setOpen(false)}>
+              {t.plan.hideTeam}
+            </button>
+          )}
+        </header>
+      }
+    >
       {fallback ? (
         <>
           {fallback.explanation && <p className="plan-reason">{fallback.explanation}</p>}
@@ -1174,15 +1173,57 @@ function PlanCard({
       </div>
     </PlanCardLayout>
   );
+  if (foldable && !open)
+    return (
+      <section className="plan-card plan-folded" aria-label={t.plan.title}>
+        <Logo size={16} />
+        <span>
+          {answeredBy
+            ? answering
+              ? t.plan.answering(answeredBy)
+              : t.plan.answered(answeredBy)
+            : t.plan.confirmedTeam((plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator))}
+        </span>
+        <span className="plan-fold-sep" aria-hidden>
+          ·
+        </span>
+        <button type="button" className="route-choice plan-unfold" aria-expanded={false} onClick={() => setOpen(true)}>
+          {t.plan.viewTeam}
+        </button>
+        {/* The whole design, kept in its line (a share copies each message on its own) for a shared page,
+            where the line opens it (sharePage). */}
+        <div className="plan-folded-full" hidden>
+          {card(true)}
+        </div>
+      </section>
+    );
+  return card(false);
 }
 
-/** The disclosure stays mounted inside the card when the design changes from planning to its result. */
-function PlanCardLayout({ msg, className, children }: { msg: ChatMessage; className: string; children: ReactNode }) {
+/**
+ * The card's head (its status while designing, its title once designed), the design's progress right
+ * under it, then the rest. The progress keeps its place, so the disclosure stays mounted (and open or
+ * shut) when the design changes from planning to its result.
+ */
+function PlanCardLayout({
+  msg,
+  className,
+  copy,
+  head,
+  children,
+}: {
+  msg: ChatMessage;
+  className: string;
+  copy?: boolean;
+  head: ReactNode;
+  children?: ReactNode;
+}) {
   const t = useT();
   return (
-    <section className={`plan-card ${className}`} aria-label={t.plan.title}>
-      {children}
+    <section className={`${copy ? 'plan-card-copy' : 'plan-card'} ${className}`} aria-label={copy ? undefined : t.plan.title}>
+      {head}
       <PlanActivity msg={msg} />
+      {children}
     </section>
   );
 }

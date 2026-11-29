@@ -8,6 +8,7 @@ import { hashFor } from '../route';
 import { relativeTime } from '../util';
 import { useDialog } from './useDialog';
 import { DialogClose } from './DialogShell';
+import { Loading } from './Loading';
 
 interface Props {
   /** The latest summary the page has: the list loads again when it changes. */
@@ -122,7 +123,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
         )}
         <div className="inbox-body">
           {items === undefined ? (
-            !error && <p className="muted small">{m.loading}</p>
+            !error && <Loading label={m.loading} />
           ) : items.length === 0 ? (
             <p className="inbox-empty muted">{m.empty}</p>
           ) : (

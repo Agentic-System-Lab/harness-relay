@@ -31,6 +31,7 @@ import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
 import { SectionTitle } from './SectionTitle';
 import { useDialog } from './useDialog';
+import { Loading } from './Loading';
 
 /** Settings → Tool library: MCP servers, skills and the shared memory every agent can be given. */
 /**
@@ -173,8 +174,10 @@ export function ToolsCard({
                 refreshAccounts={refreshAccounts}
               />
             </AccountSignInProvider>
+          ) : error ? (
+            <p>{error}</p>
           ) : (
-            <p>{error || t.common.loading}</p>
+            <Loading />
           )}
         </div>
       </section>
@@ -189,7 +192,7 @@ export function ToolsCard({
         </p>
         {error && <p className="error-line">{error}</p>}
         {!lib ? (
-          !error && <p className="muted small">{t.common.loading}</p>
+          !error && <Loading />
         ) : (
           <div className="library-categories">
             <McpSection lib={lib} change={change} />

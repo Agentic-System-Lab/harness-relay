@@ -7,6 +7,7 @@ import { Deferred, lazyPart } from './Deferred';
 import { MemberDots } from './MemberDots';
 import { FlowDraftNotice } from './Flow';
 import { templateDrafts, type TemplateFlowDraft } from '../flows';
+import { Loading } from './Loading';
 
 const TemplateEditor = lazyPart(() => import('./TemplateEditor').then((m) => m.TemplateEditor));
 
@@ -130,11 +131,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
             </div>
           </div>
         ) : (
-          !error && (
-            <p className="muted small" role="status">
-              {t.common.loading}
-            </p>
-          )
+          !error && <Loading />
         )}
       </details>
       {editing &&

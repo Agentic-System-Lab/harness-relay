@@ -30,6 +30,7 @@ import '../dialogs.css';
 // The publish dialog comes only when the user opens it.
 const PublishDialog = lazyPart(() => import('./PublishDialog').then((m) => m.PublishDialog));
 import { ChevronIcon, ExternalIcon } from './icons';
+import { Loading } from './Loading';
 
 // xterm.js comes only with a container preview's terminal.
 const PreviewTerminal = lazyPart(() => import('./PreviewTerminal').then((m) => m.PreviewTerminal));
@@ -481,7 +482,7 @@ export function AppPreview({
               <span className="muted small">
                 {p.folder} · {target.label}
               </span>
-              <code dir="auto">{folder ?? (failure ? target.request.folder || '.' : t.common.loading)}</code>
+              {folder || failure ? <code dir="auto">{folder ?? (target.request.folder || '.')}</code> : <Loading />}
             </div>
             {mode === 'server' && <p className="muted small">{p.serverHint}</p>}
             {mode === 'container' && <p className="muted small">{p.containerHint}</p>}

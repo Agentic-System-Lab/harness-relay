@@ -27,6 +27,7 @@ import { MODEL_LIMIT_RANGE } from '../../shared/modelLimits';
 import { useT } from '../i18n';
 import { sectionId } from '../route';
 import { SectionTitle } from './SectionTitle';
+import { Loading } from './Loading';
 
 type Note = { text: string; error?: boolean };
 
@@ -382,7 +383,7 @@ function EndpointForm({
       )}
       <div className="button-row">
         <button type="button" className="ghost" disabled={!validBaseUrl(d.baseUrl) || loading || busy} onClick={() => void loadModels()}>
-          {loading ? b.loadingModels : b.loadModels}
+          {loading ? <Loading label={b.loadingModels} /> : b.loadModels}
         </button>
       </div>
       {catalogError && (

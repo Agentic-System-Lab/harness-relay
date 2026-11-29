@@ -27,6 +27,7 @@ import { TemplateLibrary } from './TemplateLibrary';
 import { CreationPage } from './CreationPage';
 import { CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
+import { Loading } from './Loading';
 
 /**
  * A new conversation: the lead agent designs the team for each question, so only the settings are
@@ -114,7 +115,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
     };
   }, [lang]);
 
-  if (!team || !lead) return <div className="page-center muted">{loadError || t.common.loading}</div>;
+  if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
   const problems = teamProblems(team, t, { maxAgents: maxTeamAgents });
   const leadText = leadLabel(lead);

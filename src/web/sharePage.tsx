@@ -15,6 +15,7 @@ import {
   SHARE_DECISIONS,
   SHARE_DROP,
   SHARE_FOLD,
+  SHARE_PLAN_FOLD,
   SHARE_KEEP_BUTTONS,
   SHARE_WIDEST,
   anchorPlan,
@@ -158,12 +159,47 @@ function rolesTooLong(copies: Element[], css: string, lang: string): Map<Element
 }
 
 /**
+ * A team design folded into one line (SHARE_PLAN_FOLD): a <details> whose summary is that line, its
+ * "View team" a toggle reading "Hide" while open, over the whole design the app keeps hidden under it.
+ */
+function unfoldablePlans(root: HTMLElement, t: Messages): void {
+  root.querySelectorAll(`.${SHARE_PLAN_FOLD.folded}`).forEach((line) => {
+    const full = line.querySelector(`:scope > .${SHARE_PLAN_FOLD.full}`);
+    const copy = full?.querySelector(`.${SHARE_PLAN_FOLD.copy}`);
+    if (!full || !copy) return;
+    full.remove();
+    copy.classList.replace(SHARE_PLAN_FOLD.copy, 'plan-card');
+    const doc = line.ownerDocument;
+    const toggle = doc.createElement('span');
+    toggle.className = 'route-choice plan-unfold';
+    for (const [cls, text] of [
+      [SHARE_PLAN_FOLD.view, t.plan.viewTeam],
+      [SHARE_PLAN_FOLD.hide, t.plan.hideTeam],
+    ] as const) {
+      const word = doc.createElement('span');
+      word.className = cls;
+      word.textContent = text;
+      toggle.append(word);
+    }
+    line.querySelector('.plan-unfold')?.replaceWith(toggle);
+    const summary = doc.createElement('summary');
+    summary.className = line.className;
+    summary.append(...Array.from(line.childNodes));
+    const details = doc.createElement('details');
+    details.className = SHARE_PLAN_FOLD.details;
+    details.append(summary, copy);
+    line.replaceWith(details);
+  });
+}
+
+/**
  * Leaves out what a shared page does not show (see SHARE_DROP), and what does nothing outside the app.
  * A link to one of `files` (of conversation `convId`) points at its placeholder (see anchorPlan).
  * `long`: whether each role is too long for its lines on any screen (see shareRoleFolds).
  * Returns the room those links need for their addresses on GitHub.
  */
 function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[] = [], long = new Map<Element, boolean>()): number {
+  unfoldablePlans(root, t);
   // The cards that waited for a decision stay, neutral and with nothing to press (shareDecision): each
   // waits in a slot of its own while the rest goes, then comes back once the buttons have gone.
   const decisions = Array.from(root.querySelectorAll(SHARE_DECISIONS.join(','))).map((card) => {

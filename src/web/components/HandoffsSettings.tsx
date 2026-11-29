@@ -7,6 +7,7 @@ import { sectionId } from '../route';
 import { relativeTime } from '../util';
 import { SectionTitle } from './SectionTitle';
 import '../handoffs.css';
+import { Loading } from './Loading';
 
 type Note = { text: string; error?: boolean };
 
@@ -121,7 +122,7 @@ export function HandoffsCard() {
       <SectionTitle section="handoffs">{t.settings.handoffsTitle}</SectionTitle>
       <p className="muted small">{c.intro}</p>
       {view === null ? (
-        !note.text && <p className="muted small">{t.common.loading}</p>
+        !note.text && <Loading />
       ) : (
         <>
           {!view.storage && <p className="warn-line">{c.noStorage}</p>}

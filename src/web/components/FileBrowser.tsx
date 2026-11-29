@@ -38,6 +38,7 @@ import { NotebookPreview } from './NotebookPreview';
 import { useAfter } from './useAfter';
 import { useDialog } from './useDialog';
 import '../dialogs.css';
+import { Loading } from './Loading';
 
 /** Where each conversation's browser was last, so reopening it comes back there. */
 const lastPlace = new Map<string, { root: string; dir: string; file?: string }>();
@@ -343,11 +344,15 @@ export function FileBrowser({
             {listError ? (
               <Failure sentence={t.files.listFailed} reason={listError} onRetry={() => setReload((n) => n + 1)} />
             ) : loading ? (
-              showLoading && (
-                <p className="muted small" role="status">
-                  {stillLoading ? t.dialogs.stillWorking : t.common.loading}
+              showLoading &&
+              (stillLoading ? (
+                <p className="muted small loading-line" role="status">
+                  <Loading />
+                  {t.dialogs.stillWorking}
                 </p>
-              )
+              ) : (
+                <Loading />
+              ))
             ) : (
               <>
                 <ul className="file-list">
@@ -705,11 +710,15 @@ function Preview({
           }}
         />
       ) : !preview ? (
-        showLoading && (
-          <p className="muted small" role="status">
-            {stillLoading ? t.dialogs.stillWorking : t.common.loading}
+        showLoading &&
+        (stillLoading ? (
+          <p className="muted small loading-line" role="status">
+            <Loading />
+            {t.dialogs.stillWorking}
           </p>
-        )
+        ) : (
+          <Loading />
+        ))
       ) : preview.kind === 'image' ? (
         <div className="preview-media">
           <img src={raw} alt={name} />

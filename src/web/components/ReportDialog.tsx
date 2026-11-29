@@ -43,6 +43,7 @@ import { CopyButton } from './CopyButton';
 import { DialogShell } from './DialogShell';
 import { GhHelp } from './GhHelp';
 import { CopyIcon, MailIcon } from './icons';
+import { Loading } from './Loading';
 
 /** A screenshot added to the report: the image, and its preview. */
 interface Shot {
@@ -419,7 +420,8 @@ export function ReportDialog({ providers, onClose }: Props) {
       <details className="report-info">
         <summary className="muted small">{r.infoSummary}</summary>
         <p className="muted small">{r.infoHint}</p>
-        <pre className="report-info-lines">{about === undefined ? `${r.infoLoading}\n${info.join('\n')}` : info.join('\n')}</pre>
+        {about === undefined && <Loading label={r.infoLoading} />}
+        <pre className="report-info-lines">{info.join('\n')}</pre>
       </details>
     </DialogShell>
   );
