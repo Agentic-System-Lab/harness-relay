@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 693 tests in 56 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 696 tests in 56 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -47,7 +47,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [The lead agent's review](#the-lead-agents-review) | [`review.spec.ts`](specs/review.spec.ts) | 13 | [User guide → Lead review](../docs/user-guide.md#lead-review), [Architecture → Lead review](../docs/architecture.md#lead-review) |
 | [Team checks](#team-checks) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [User guide → Team checks](../docs/user-guide.md#team-checks), [Architecture → Team checks](../docs/architecture.md#team-checks) |
 | [A member's model and reasoning effort](#a-members-model-and-reasoning-effort) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [User guide → Default model and reasoning effort](../docs/user-guide.md#default-model-and-reasoning-effort), [Team members](../docs/user-guide.md#team-members) |
-| [How members take turns](#how-members-take-turns) | [`turns.spec.ts`](specs/turns.spec.ts) | 58 | [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes), [How agents share context](../docs/architecture.md#how-agents-share-context) |
+| [How members take turns](#how-members-take-turns) | [`turns.spec.ts`](specs/turns.spec.ts) | 59 | [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes), [How agents share context](../docs/architecture.md#how-agents-share-context) |
 | [Sending a message into a running turn](#sending-a-message-into-a-running-turn) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [Steps for the user](#steps-for-the-user) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [What an agent does on its way to a reply](#what-an-agent-does-on-its-way-to-a-reply) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [Architecture → Agent activity](../docs/architecture.md#agent-activity) |
@@ -92,7 +92,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
-| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 22 | [Use it from your phone](../docs/remote-access.md) |
+| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 24 | [Use it from your phone](../docs/remote-access.md) |
 
 ## Documentation contents
 
@@ -254,6 +254,7 @@ The landing page's preview of the app: on the Chinese page each example (整理�
 | A member whose CLI lost its session starts a new one with the chat so far | Claude Code | With the CLI's sessions deleted, the next prompt carries the whole chat, the first message too. |
 | A failed reply shows the CLI's error, and Retry answers again | each | A CLI that exits with an error: its error is on the reply, and **Retry** answers. |
 | A message sent while the team replies waits, then reaches the next member | Claude Code, Grok | The message waits in the tray while the first member answers slowly, and the next member answers it. |
+| The message box's text sits in the middle of the buttons beside it, with a mouse | Claude Code | Its line of text (the placeholder, then what is typed) is within 1px of the middle of each button on its row (`composerRowOffset()`): empty beside **Let the team continue**, typed beside **Send**, and while the team works beside **Stop** (bordered, as tall as the rest: 38px). |
 | A member that failed stays in the team status row after the run, with Retry, which asks it again | Claude Code | `e2e:error`: after the run the row still shows Claude with "Couldn't finish." and **Retry**, which sends its turn again (a second prompt to Claude Code). Its avatar's letter sits in the middle of its circle (the row's own line height once put it low). |
 | After ten seconds of work, a line says the user can do something else meanwhile; the box stays usable | Claude Code | With the page's clock under the test's control, a slow reply (`e2e:slow=30`) shows no line at first; ten seconds on, "Still working on it. You can do something else meanwhile." shows above the box, which still takes a draft; **Stop** takes the line away. |
 
@@ -895,6 +896,7 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 
 | Scenario | CLI | What is checked |
 | --- | --- | --- |
+| The message box's text sits in the middle of its buttons by touch (2 scenarios, English and Chinese) | Claude Code | With a finger's 44px buttons, its line of text is within 1px of the middle of each button on its row: empty (the placeholder beside **Let the team continue**), typed, and while the team works (beside **Stop** and **Send**, tapped: by touch Enter writes a new line). |
 | Desktop phone pairing | — | The sidebar and collapsed home link open pairing inside the **Open on another device** guide. Signed-in browsers retains the sign-out controls. The phone opens the illustrated guide, switches Android/iPhone, and reaches notification settings. Closing and signing out the phone update the desktop status. |
 | Phone setup and single-use pairing | — | Shows a separate Tailscale download QR. A stand-in Serve address on port 8443 and a real code pair an independent browser once. |
 | Lost acknowledgement, approval and download | Claude Code | Drops the response after task acceptance, retries once, and checks for one task. Another client approves while the phone is offline. A simulated notification click refreshes the result and the phone downloads the report. |

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、693 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、696 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -47,7 +47,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 13 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
-| [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 58 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
+| [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 59 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
@@ -92,7 +92,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 22 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 24 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -256,6 +256,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | CLI 遺失 session 的成員，帶著到目前為止的對話重新開始 | Claude Code | 刪掉 CLI 的 session 後，下一個 prompt 帶著整段對話，連第一則訊息也在。 |
 | 失敗的回答顯示 CLI 的錯誤，重試後再回答 | 各一 | CLI 帶著錯誤結束：錯誤顯示在回答上，按**重試**（Retry）後回答。 |
 | 團隊回答途中送出的訊息先等待，再交給下一位成員 | Claude Code、Grok | 第一位成員慢慢回答時，訊息在等待送出的區塊裡，下一位成員會回答它。 |
+| 用滑鼠時，輸入框的文字在旁邊按鈕的垂直中線上 | Claude Code | 那一行字（先是 placeholder，再是輸入的字）和同一列每個按鈕的中線相差不超過 1px（`composerRowOffset()`）：空白時在**讓團隊繼續**（Let the team continue）旁，輸入後在**送出**（Send）旁，團隊工作時在有邊框的**停止**（Stop）旁，它和其他按鈕一樣高（38px）。 |
 | 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。頭像的字母在圓的正中間（以前列本身的行高讓它偏下）。 |
 | 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |
 
@@ -897,6 +898,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
+| 用觸控時，輸入框的文字在按鈕的垂直中線上（2 個情境，英文與中文） | Claude Code | 按鈕是手指大小的 44px，那一行字和同一列每個按鈕的中線相差不超過 1px：空白時（placeholder 在**讓團隊繼續**旁）、輸入後，以及團隊工作時（在**停止**與**送出**旁，用點的：觸控時 Enter 是換行）。 |
 | 從電腦首頁連接手機 | — | 側欄和收合後的首頁入口可直達「連接手機」內的配對操作。登出仍在「已登入的瀏覽器」中。手機能切換 Android／iPhone 圖解並開啟通知設定，關閉網頁、登出後電腦端狀態會更新。 |
 | 安裝 Tailscale 後配對 | — | 下載碼與登入碼分開；用帶有 8443 port 的模擬分享位址產生連結，獨立瀏覽器用真實代碼登入一次。 |
 | 遺失送出回應、核准與下載 | Claude Code | 任務送達後切斷回應，重新送出只執行一次。手機斷線時另一個用戶端核准，模擬通知開啟後取得最新結果並下載報告。 |

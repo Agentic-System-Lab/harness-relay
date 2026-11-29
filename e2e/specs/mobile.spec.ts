@@ -8,6 +8,7 @@ import { expect, test } from '../fixtures';
 import {
   changeStep,
   composer,
+  composerRowOffset,
   finishedReply,
   flowNext,
   homePage,
@@ -292,6 +293,32 @@ test.describe('on a phone', () => {
     ]);
     expect(readFileSync(await download.path(), 'utf8')).toBe('Written by Claude (Claude Code).\n');
   });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`the message box's text sits in the middle of its 44px buttons, empty, typed and while the team works (${lang})`, async ({
+        page,
+        relay,
+      }) => {
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+        // By touch, Enter writes a new line: Send is tapped.
+        const sendNow = async (text: string) => {
+          await composer(page).fill(text);
+          await page.locator('.composer .send').tap();
+        };
+        await sendNow('Hi');
+        await finishedReply(page, 'Claude');
+        await expect(page.locator('.composer .mic-button')).toHaveCSS('height', '44px');
+        expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+        await composer(page).fill(lang === 'en' ? 'A follow-up question' : '想接著問的問題');
+        expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+        await composer(page).fill('');
+        await sendNow('Go slowly e2e:slow=8');
+        await expect(page.locator('.composer .stop')).toBeVisible();
+        expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+      });
+    });
 
   test('the sidebar opens from the menu, and a chat works by touch', async ({ page, relay }) => {
     await openTeamChat(page, relay, [{ name: 'Grok', provider: 'grok' }], {}, 'On the go');

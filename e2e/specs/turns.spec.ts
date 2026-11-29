@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures';
-import { composer, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
+import { composer, composerRowOffset, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
 import { chatWith, CLIS, eachCli, withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -240,6 +240,24 @@ test.describe('how members take turns', () => {
     // Delivered before Grok's turn: Grok answers it.
     await expect(await finishedReply(page, 'Grok')).toContainText('You said: “Also look at the tests”.', { timeout: 30_000 });
   });
+});
+
+test("the message box's text sits in the middle of the buttons beside it: empty, typed and while the team works", async ({
+  page,
+  relay,
+}) => {
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  await send(page, 'Hi');
+  await finishedReply(page, 'Claude');
+  // Empty: the placeholder beside Let the team continue; typed: the text beside Send.
+  expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+  await composer(page).fill('A follow-up question');
+  expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
+  await composer(page).fill('');
+  // While the team works: Stop (bordered) as tall as the rest.
+  await send(page, 'Go slowly e2e:slow=8');
+  await expect(replies(page, 'Claude').last().locator('.live-tag')).toBeVisible();
+  expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
 });
 
 test.describe('the team status row', () => {

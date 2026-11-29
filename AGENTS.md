@@ -135,6 +135,12 @@ Before you commit, run `npm run format`, `npm run typecheck`, `npm test` and `np
 - Tests run in a Node environment without a DOM. Put client logic you want to test in plain modules (like `src/web/chat.ts` and `src/web/copy.ts`), not inside components.
 - `node:sqlite` cannot bind `undefined`: pass optional values through `nul()`, and wrap multi-statement writes in `transaction(db, fn)` (it doesn't nest).
 
+### Design
+
+- Every change to what users see (the app's UI, the website in `site/`, the user docs) follows `design/design-language.md`: its type, colours, spacing and shape (vertical centring included), components and states, words, and page types. Read the parts your change touches first; `site/DESIGN-GUIDELINES.md` adds the website's own rules.
+- A change the design language does not cover, or one that departs from it on purpose, gets its rule written there in the same commit, so the next change follows it too.
+- Check the result as the design language's acceptance list says (section 10.7): measured in a browser with mouse and touch, from a phone's width to a desktop's, in both languages, not by eye alone.
+
 ### Security
 
 The server can start agents with write access, so keep its defences intact (see [Architecture → Security](docs/architecture.md#security)):

@@ -4352,6 +4352,9 @@ video.chat-media {
 }
 
 .composer {
+  /* The height of every control in the box's row, and of its text on one line (design language, section 3:
+     vertical centring): a finger's 44px on a touch screen. */
+  --composer-control: 38px;
   border: 1px solid var(--border);
   border-radius: 26px;
   background: var(--surface);
@@ -4377,8 +4380,8 @@ video.chat-media {
 }
 
 .composer .attach-button {
-  width: 38px;
-  height: 38px;
+  width: var(--composer-control);
+  height: var(--composer-control);
   border-radius: 50%;
 }
 
@@ -4514,7 +4517,9 @@ video.chat-media {
   border: none;
   background: transparent;
   resize: none;
-  padding: 7px 0;
+  /* One line as tall as the buttons beside it, its text (and placeholder) in their middle. */
+  min-height: var(--composer-control);
+  padding: calc((var(--composer-control) - 1.5em) / 2) 0;
   max-height: 260px;
   line-height: 1.5;
 }
@@ -4534,8 +4539,8 @@ video.chat-media {
 }
 
 .composer .send {
-  width: 38px;
-  height: 38px;
+  width: var(--composer-control);
+  height: var(--composer-control);
   border-radius: 50%;
   border: none;
   background: var(--primary);
@@ -4546,8 +4551,8 @@ video.chat-media {
 
 /* Voice input: the microphone, and the recording pill that replaces it while recording. */
 .composer .mic-button {
-  width: 38px;
-  height: 38px;
+  width: var(--composer-control);
+  height: var(--composer-control);
   border-radius: 50%;
   position: relative;
 }
@@ -4590,11 +4595,15 @@ video.chat-media {
 
 /* Next to Send while the team replies: Send (add to the discussion) stays the main action. */
 .composer .stop {
+  height: var(--composer-control);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
   color: var(--text);
-  padding: 8px 14px;
+  padding: 0 14px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -6074,7 +6083,7 @@ details.sub summary {
 
   .composer-actions .ghost,
   .composer .stop {
-    padding: 7px 12px;
+    padding: 0 12px;
   }
 
   .messages-inner {
@@ -12290,7 +12299,7 @@ summary:focus-visible,
 }
 
 .composer .resume {
-  height: 38px;
+  height: var(--composer-control);
   white-space: nowrap;
 }
 
@@ -12305,18 +12314,11 @@ summary:focus-visible,
   font-size: 14px;
 }
 
-/* Touch first: every control of the message box a finger's size (44px), with room between them. */
+/* Touch first: every control of the message box a finger's size (44px), with room between them; its
+   text on one line as tall, so that it stays in their middle. */
 @media (pointer: coarse) {
-  .composer .attach-button,
-  .composer .mic-button {
-    width: 44px;
-    height: 44px;
-  }
-
-  .composer .send,
-  .composer .resume,
-  .composer .stop {
-    min-height: 44px;
+  .composer {
+    --composer-control: 44px;
   }
 
   .composer .send {

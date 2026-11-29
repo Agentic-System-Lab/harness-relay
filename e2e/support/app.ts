@@ -334,3 +334,28 @@ export async function heightWithoutAddCard(page: Page, card: Locator): Promise<{
 export function acceptNextDialog(page: Page, answer?: string): void {
   page.once('dialog', (d) => void d.accept(answer));
 }
+
+/**
+ * How far, in pixels, the message box's line of text (its placeholder or what is typed, one line) is from
+ * the middle of the buttons on its row, at most (the design language's vertical centring: within 1px).
+ * A button's middle is its text's, where it has some, else its box's (an icon).
+ */
+export async function composerRowOffset(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const box = document.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    const style = getComputedStyle(box);
+    const rect = box.getBoundingClientRect();
+    const textMid = rect.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+    const mids = [...document.querySelectorAll<HTMLElement>('.composer-row button')]
+      .map((b) => ({ b, r: b.getBoundingClientRect() }))
+      .filter(({ b, r }) => b.offsetParent && r.width > 0 && r.top < rect.bottom && r.bottom > rect.top)
+      .map(({ b, r }) => {
+        if (!b.innerText.trim()) return r.top + r.height / 2;
+        const range = document.createRange();
+        range.selectNodeContents(b);
+        const t = range.getBoundingClientRect();
+        return t.top + t.height / 2;
+      });
+    return mids.length ? Math.max(...mids.map((m) => Math.abs(m - textMid))) : Infinity;
+  });
+}
