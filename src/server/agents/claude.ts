@@ -574,7 +574,9 @@ export function claudeHookFiles(command: string, projectDir: string, inside: (pa
   const out = new Set<string>();
   for (const word of words) {
     if (!word || word.startsWith('-')) continue;
-    const path = isAbsolute(word) ? word : resolve(projectDir, word);
+    // Normalized, an absolute word too: `$CLAUDE_PROJECT_DIR/x` on Windows is `D:\…\work/x`, which its real path
+    // spells with backslashes only, and the same file would be counted twice.
+    const path = resolve(projectDir, word);
     try {
       if (!statSync(path).isFile()) continue;
       const real = realpathSync(path);
