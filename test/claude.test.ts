@@ -1268,13 +1268,17 @@ describe("Claude Code's sandbox below full access", () => {
       return { result, start };
     }
 
-    /** A turn's settings with what keeps the working directory's own setup as it found it (`claudeProjectRules`). */
+    /**
+     * A turn's settings with what keeps the working directory's own setup as it found it (`claudeProjectRules`):
+     * its sandbox's denyWrite only where the rules add a path to it (on Linux, with no `.claude` there yet, none).
+     */
     const withProject = (settings: Record<string, any>): Record<string, any> => {
       const rules = claudeProjectRules('edit', [dir], { nested: [] })!;
       const fs = settings.sandbox.filesystem;
+      const denyWrite = [...new Set([...(fs.denyWrite ?? []), ...rules.denyWrite])];
       return {
         ...settings,
-        sandbox: { ...settings.sandbox, filesystem: { ...fs, denyWrite: [...(fs.denyWrite ?? []), ...rules.denyWrite] } },
+        sandbox: { ...settings.sandbox, filesystem: { ...fs, ...(rules.denyWrite.length ? { denyWrite } : {}) } },
         permissions: { ...settings.permissions, ask: [...settings.permissions.ask, ...rules.ask] },
       };
     };
