@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A chat whose first member asks before the chat’s browser opens a site it has not opened yet (browser_open): the approval card with the address, a box to say what to do instead, Allow, Always allow for that host and port in this chat, and Decline; the sidebar marks the chat as needing a decision. The user’s message text was set to a sample request after it was sent. Sample team and made-up wavecut.localhost address, with the e2e fake CLIs, on an isolated local server. Language en, viewport 1280 × 800. Encoded with cwebp -q 86.",
-  "createdAt": "2026-11-29T02:21:39.081Z"
+  "prompt": "Origin: frame at 0:31.2 of site/assets/media/use-cases/launch-copy-en.mp4 (Harness Relay's own use-case recording), extracted with ffmpeg, encoded with cwebp -q 80.\n",
+  "createdAt": "2026-11-29T07:31:54.247Z"
 }

@@ -85,9 +85,9 @@ export interface RecordOptions {
 /** The CLIs the demo's first question asks for, one member each. */
 export const DEMO_PROVIDERS: readonly Provider[] = ['claude', 'codex', 'grok'];
 
-/** Those CLIs installed and signed in, and Grok trusting this repository (it asks otherwise, and the demo would stop there). */
-export function checkProviders(base: string, log: Log): Promise<void> {
-  return checkCliProviders(base, log, DEMO_PROVIDERS);
+/** Those CLIs installed and signed in, and Grok trusting the chat's folder, `cwd` (it asks otherwise, and the demo would stop there). */
+export function checkProviders(base: string, log: Log, cwd: string): Promise<void> {
+  return checkCliProviders(base, log, DEMO_PROVIDERS, cwd);
 }
 
 /** Records one language. Returns the number of frames saved. */

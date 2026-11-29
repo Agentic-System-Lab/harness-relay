@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A branch open: in the sidebar it is listed under Studio plan launch post, which shows one branch, and its title says Continued from Studio plan launch post above the copied replies of @Copywriter and @Editor. Sample conversation with two Claude Code members, the replies' text set in the database, on an isolated local server with the end-to-end tests' fake CLIs. Language en, viewport 1280 × 800. Encoded with cwebp -q 86.",
-  "createdAt": "2026-11-29T02:24:07.655Z"
+  "prompt": "Origin: frame at 1:21.5 of site/assets/media/use-cases/launch-copy-en.mp4 (Harness Relay's own use-case recording), extracted with ffmpeg, encoded with cwebp -q 80.\n",
+  "createdAt": "2026-11-29T07:31:54.173Z"
 }

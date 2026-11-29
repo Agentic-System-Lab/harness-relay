@@ -387,6 +387,17 @@ export async function recordSession(
       const el = (typeof target === 'string' ? page.locator(target) : target).first();
       await el.waitFor({ state: 'visible', timeout: o.timeout ?? 30_000 });
       await el.scrollIntoViewIfNeeded({ timeout: o.timeout ?? 30_000 });
+      // Something on top of it where the cursor would press (the floating ↓ over the messages' last lines,
+      // which took a Confirm team at the bottom edge): brought to the middle of its scroller first.
+      const covered = await el.evaluate((node) => {
+        const r = node.getBoundingClientRect();
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return !top || !(node === top || node.contains(top));
+      });
+      if (covered) {
+        await el.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+        await sleep(700);
+      }
       const box = await el.boundingBox();
       if (!box) throw new Error(`Not on screen: ${String(target)}`);
       await moveTo(box.x + box.width / 2, box.y + box.height / 2, o.ms ?? 600);
