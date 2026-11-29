@@ -18,9 +18,10 @@ export function CreationOptions({
   onTeam: (team: Team) => void;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
-  title: string;
-  onTitle: (title: string) => void;
-  titlePlaceholder: string;
+  /** Its title field (New automation's); New chat has none: the first question names it, then the lead member. */
+  title?: string;
+  onTitle?: (title: string) => void;
+  titlePlaceholder?: string;
   schedule?: ConversationSchedule;
   /** Told while the lead agent writes the team checks: the page holds its submit button meanwhile. */
   onDrafting?: (busy: boolean) => void;
@@ -39,10 +40,12 @@ export function CreationOptions({
         schedule={schedule}
         onDrafting={onDrafting}
       />
-      <label className="field">
-        <span>{t.newChat.optionalTitle}</span>
-        <input className="title-input" value={title} placeholder={titlePlaceholder} onChange={(e) => onTitle(e.target.value)} />
-      </label>
+      {onTitle && (
+        <label className="field">
+          <span>{t.newChat.optionalTitle}</span>
+          <input className="title-input" value={title ?? ''} placeholder={titlePlaceholder} onChange={(e) => onTitle(e.target.value)} />
+        </label>
+      )}
     </>
   );
   if (bare) return fields;

@@ -13,7 +13,6 @@ export interface NewChatOptions {
   autoConfirm?: boolean;
   /** Have the lead agent review the team's replies (off on the New chat page, and here unless a test asks). */
   leadReview?: boolean;
-  title?: string;
 }
 
 /**
@@ -127,7 +126,6 @@ export async function startChat(page: Page, question: string, o: NewChatOptions 
   if (o.permission) await page.getByRole('button', { name: permissionLabel(o.permission), exact: true }).click();
   await page.getByRole('radio', { name: o.autoConfirm ? 'Start answering right away' : 'Wait for my confirmation' }).check();
   await page.getByRole('checkbox', { name: LEAD_REVIEW }).setChecked(o.leadReview ?? false);
-  if (o.title) await page.getByPlaceholder(/Conversation title/).fill(o.title);
   await submitFirstQuestion(page, question);
   return chatId(page);
 }

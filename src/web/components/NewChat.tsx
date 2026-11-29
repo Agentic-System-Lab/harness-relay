@@ -57,10 +57,9 @@ export interface NewChatDraft {
   apps?: DraftApp[];
   files: PendingFile[];
   question: string;
-  title: string;
   team?: Team;
 }
-export const emptyChatDraft: NewChatDraft = { question: '', title: '', files: [] };
+export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
 interface Props {
   appStatus: DraftAppStatus;
@@ -131,8 +130,8 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
       const conv = await orCreateCwd(
         async (createCwd) => {
           await appChoices.verify();
+          // No title: the first question names it, then the lead member (Settings → Lead member).
           return api.createConversation({
-            title: draft.title,
             firstMessage,
             ...(attachments.length ? { attachments } : {}),
             agents: [],
@@ -217,9 +216,6 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
           onTeam={(next) => update({ team: next })}
           providers={providers}
           catalog={catalog}
-          title={draft.title}
-          onTitle={(title) => update({ title })}
-          titlePlaceholder={t.newChat.titlePlaceholder}
           onDrafting={setDrafting}
         />
         <TemplateLibrary providers={providers} catalog={catalog} />

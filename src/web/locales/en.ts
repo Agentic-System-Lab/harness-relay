@@ -223,7 +223,6 @@ export const en: Messages = {
     deleteTemplate: 'Delete template',
     confirmDeleteTemplate: (name) => `Delete the template "${name}"?`,
     confirmCreateCwd: (dirs) => `These folders do not exist:\n${dirs}\nCreate them and start the conversation?`,
-    titlePlaceholder: 'Conversation title (optional; defaults to the first question)',
     templateNamePrompt: 'Template name',
     creating: 'Creating…',
   },

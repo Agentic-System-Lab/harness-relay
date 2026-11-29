@@ -237,7 +237,6 @@ export const zhTW = {
     deleteTemplate: '刪除範本',
     confirmDeleteTemplate: (name: string) => `刪除範本「${name}」？`,
     confirmCreateCwd: (dirs: string) => `資料夾不存在：\n${dirs}\n要建立並開始對話嗎？`,
-    titlePlaceholder: '對話標題（選填，預設取第一個問題）',
     templateNamePrompt: '範本名稱',
     creating: '建立中…',
   },

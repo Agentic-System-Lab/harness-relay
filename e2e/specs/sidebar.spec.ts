@@ -8,6 +8,8 @@ import {
   chatId,
   finishedReply,
   homePage,
+  openMoreSettings,
+  openNewChat,
   openTeamChat,
   send,
   settled,
@@ -178,12 +180,15 @@ test.describe('the sidebar', () => {
     await expect(page.locator('.chat-title')).toHaveText('About pelicans');
   });
 
-  test('a conversation started in the UI keeps its title from the first question', async ({ page }) => {
-    await startChat(page, 'Anything', { title: 'My named chat' });
+  test('a conversation started in the UI is named by its first question: New chat asks for no title', async ({ page }) => {
+    await openNewChat(page);
+    await openMoreSettings(page);
+    await expect(page.locator('.title-input')).toHaveCount(0);
+    await startChat(page, 'Plan the spring offsite');
     await confirmTeam(page);
     await finishedReply(page, 'Claude');
-    await expect(page.locator('.chat-title')).toHaveText('My named chat');
-    await expect(page.locator('.conv-link', { hasText: 'My named chat' })).toBeVisible();
+    await expect(page.locator('.chat-title')).toHaveText('Plan the spring offsite');
+    await expect(page.locator('.conv-link', { hasText: 'Plan the spring offsite' })).toBeVisible();
   });
 
   test("while its agents reply, a conversation's row shows the app's loader in its state dot's place, and none once they are done", async ({

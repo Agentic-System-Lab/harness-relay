@@ -209,7 +209,7 @@ test.describe('sharing as a secret gist', () => {
   });
 
   test('a team design folded into one line still opens on the shared page, from its line, with no script', async ({ page, relay }) => {
-    await startChat(page, 'Plan the trip', { title: 'Trip plan' });
+    await startChat(page, 'Plan the trip');
     await confirmTeam(page);
     await finishedReply(page, 'Claude', TURN_MS);
     await expect(page.locator('.plan-card.plan-folded')).toBeVisible();

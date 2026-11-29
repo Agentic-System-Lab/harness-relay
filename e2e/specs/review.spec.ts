@@ -339,7 +339,7 @@ test.describe('lead review', () => {
     page,
     relay,
   }) => {
-    const id = await startChat(page, 'Check my plan e2e:long', { autoConfirm: true, leadReview: true, title: 'Reviewed chat' });
+    const id = await startChat(page, 'Check my plan e2e:long', { autoConfirm: true, leadReview: true });
     await finishedReply(page, 'Claude');
     await expect(reviewCards(page)).toContainText('Suggested next steps');
     // Used at once, the design folded once its team answered: opened, it has the box.
