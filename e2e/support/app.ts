@@ -359,10 +359,12 @@ export async function composerRowOffset(page: Page): Promise<number> {
 }
 
 /**
- * The room around the lines over the message box (who works now, still working, who answers next, a decision
- * waiting): from the messages' last line to the first line's words, and from the last line's words to the box.
+ * Where the words of the last line over the message box (who works now, still working, who answers next, a
+ * decision waiting) sit between its top edge and the box, as the eye sees them: read from a screenshot's
+ * pixels, decoded by the page itself (a canvas), so no image library is needed. `gap` is the room between
+ * the line's bottom edge and the box; `inLine` the room over and under its words.
  */
-export async function linesOverBoxRoom(page: Page): Promise<{ above: number; below: number }> {
+export async function linesOverBoxRoom(page: Page): Promise<{ gap: number; inLine: { above: number; below: number } }> {
   // Messages enough to fill the list, scrolled to their end: else the room above is the screen's.
   await expect
     .poll(() =>
@@ -372,22 +374,48 @@ export async function linesOverBoxRoom(page: Page): Promise<{ above: number; bel
       }),
     )
     .toBe(true);
-  return page.evaluate(() => {
-    const box = document.querySelector('.composer')!.getBoundingClientRect().top;
-    const words = [...document.querySelectorAll('.composer-dock > :is(.team-status, .still-working), .composer-context')]
+  const { lines, box } = await page.evaluate(() => ({
+    lines: [...document.querySelectorAll('.composer-dock > :is(.team-status, .still-working), .composer-context')]
       .filter((line) => (line as HTMLElement).offsetParent)
-      .flatMap((line) => {
-        const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-        const rects: DOMRect[] = [];
-        for (let text = texts.nextNode(); text; text = texts.nextNode()) {
-          if (!text.textContent!.trim()) continue;
-          const range = document.createRange();
-          range.selectNodeContents(text);
-          rects.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0));
+      .map((line) => line.getBoundingClientRect())
+      .map((r) => ({ top: r.top, bottom: r.bottom })),
+    box: document.querySelector('.composer')!.getBoundingClientRect().top,
+  }));
+  const top = lines[0]!.top - 40;
+  const end = lines[lines.length - 1]!.bottom;
+  const shot = await page.screenshot({ clip: { x: 0, y: top, width: page.viewportSize()!.width, height: end - top } });
+  // The rows with ink (text or an icon: far enough from the background's colour), in CSS pixels.
+  const ink = await page.evaluate(
+    async ({ data, top }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const px = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const scale = image.width / innerWidth;
+      const rows: number[] = [];
+      for (let y = 0; y < canvas.height; y++)
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4;
+          if (Math.abs(px[i]! - px[0]!) + Math.abs(px[i + 1]! - px[1]!) + Math.abs(px[i + 2]! - px[2]!) > 150) {
+            rows.push(top + y / scale);
+            break;
+          }
         }
-        return rects;
-      });
-    const last = Math.max(...[...document.querySelectorAll('.messages-inner > *')].map((m) => m.getBoundingClientRect().bottom));
-    return { above: Math.min(...words.map((r) => r.top)) - last, below: box - Math.max(...words.map((r) => r.bottom)) };
-  });
+      return { rows, pixel: 1 / scale };
+    },
+    { data: shot.toString('base64'), top },
+  );
+  // Not the box's own edge and shadow, which reach a few pixels over its top.
+  const rows = ink.rows.filter((y) => y < box - 5);
+  const last = lines[lines.length - 1]!;
+  const words = rows.filter((y) => y >= last.top && y < last.bottom);
+  return {
+    gap: box - last.bottom,
+    inLine: { above: Math.min(...words) - last.top, below: last.bottom - (Math.max(...words) + ink.pixel) },
+  };
 }

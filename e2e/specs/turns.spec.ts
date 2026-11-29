@@ -326,7 +326,7 @@ test('a reply picked, or the whole team, does not outlive a run started another 
   await expect(route).toContainText('@Claude answers next');
 });
 
-test('the lines over the message box sit close to it, in the middle between the last message and the box, with a mouse', async ({
+test('the lines over the message box run down to it, their words in the middle from the top edge of a line to the box, with a mouse', async ({
   page,
   relay,
 }) => {
@@ -337,10 +337,24 @@ test('the lines over the message box sit close to it, in the middle between the 
   await finishedReply(page, 'Claude');
   await expect(page.locator('.composer-context')).toContainText('@Claude answers next');
   const close = async (what: string) => {
-    const { above, below } = await linesOverBoxRoom(page);
-    expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(12);
-    // Within 3px: the list's end lands on a whole pixel when scrolled, up to 2px off its last line.
-    expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(3);
+    // From the last line's top edge to the box its words are in the middle, as the eye sees them: the line
+    // runs down to the box, none of the lines has a margin (a browser's inspector outlines the same box), and
+    // its words are in its middle. WebKit draws glyphs and underlines about 1.5px lower than Chromium.
+    const { gap, inLine } = await linesOverBoxRoom(page);
+    expect(gap, what).toBeLessThanOrEqual(0.5);
+    const margins = await page.evaluate(() =>
+      [...document.querySelectorAll('.composer-context, .still-working, .team-status')].map(
+        (l) => `${getComputedStyle(l).marginTop} ${getComputedStyle(l).marginBottom}`,
+      ),
+    );
+    expect(
+      margins.every((m) => m === '0px 0px'),
+      `${what}: ${margins.join(', ')}`,
+    ).toBe(true);
+    expect(Math.abs(inLine.above - inLine.below), `${what}: ${inLine.above} over, ${inLine.below} under its words`).toBeLessThanOrEqual(
+      test.info().project.name === 'webkit' ? 4 : 2,
+    );
+    expect(inLine.below, `${what}: close to the box`).toBeLessThanOrEqual(12);
   };
   await close('who answers next');
   // The team at work, then still working after ten seconds: its two lines as close.

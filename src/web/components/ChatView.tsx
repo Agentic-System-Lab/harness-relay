@@ -1353,7 +1353,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
         {/* Not while a card waits for the user: then it is the user the team waits for. */}
         {slow && running && !decisions.length && (
           <p className="still-working" role="status">
-            {t.chat.stillWorking}
+            <span>{t.chat.stillWorking}</span>
           </p>
         )}
         <QueueTray
