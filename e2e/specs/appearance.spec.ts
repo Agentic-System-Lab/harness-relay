@@ -218,7 +218,7 @@ test.describe('the guided tour', () => {
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
     await expect(tour(page)).toContainText('Share under a reply');
-    await expect(tour(page)).toContainText('Question usage below your question');
+    await expect(tour(page)).toContainText('Question usage shows tokens and cost by stage');
     await listed(page, 'Common apps').click();
     await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
     await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);
