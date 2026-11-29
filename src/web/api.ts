@@ -901,7 +901,7 @@ export const api = {
   getSettings: () => request<SettingsView>('GET', '/api/settings'),
   // Model backends (the open agents): keys come back masked
   backends: () => request<ModelBackendsView>('GET', '/api/backends'),
-  // Settings → Labs
+  // Settings → Advanced → Labs
   labs: () => request<LabsView>('GET', '/api/labs'),
   updateLabs: (b: LabSettings) => request<LabsView>('PUT', '/api/labs', b),
   endpointModels: (b: { baseUrl: string; endpointId?: string; apiKey?: string | null }, signal?: AbortSignal) =>

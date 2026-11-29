@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Connect your agents · Harness Relay docs</title>
+    <title>Add members · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: install an assistant’s CLI or sign in. In Model connections, add provider keys for open-source assistants or connect your own model server."
+      content="Harness Relay docs: install a member’s program or sign it in. In Model connections, add provider keys for open-source members or connect your own model server."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/agents/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/agents/" />
@@ -16,10 +16,10 @@
     <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Harness Relay" />
-    <meta property="og:title" content="Connect your agents · Harness Relay docs" />
+    <meta property="og:title" content="Add members · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Install CLIs, sign in and use Model connections to give assistants API keys or your own endpoint. Add accounts, check plan usage and choose the lead assistant."
+      content="Install your members’ programs, sign them in and use Model connections to give members API keys or your own endpoint. Add accounts, check plan usage and choose the lead member."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/agents/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -57,8 +57,8 @@
         "@type": "WebPage",
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/agents/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/agents/",
-        "name": "Connect your agents · Harness Relay docs",
-        "description": "Harness Relay docs: install an assistant’s CLI or sign in. In Model connections, add provider keys for open-source assistants or connect your own model server.",
+        "name": "Add members · Harness Relay docs",
+        "description": "Harness Relay docs: install a member’s program or sign it in. In Model connections, add provider keys for open-source members or connect your own model server.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -188,7 +188,7 @@
         </form>
         <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
           <span>Docs</span>
-          <b>Connect your agents</b>
+          <b>Add members</b>
           <svg aria-hidden="true"><use href="#i-chevron" /></svg>
         </button>
         <div class="doc-nav-list" id="doc-pages">
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/" aria-current="page">Connect your agents</a></li>
+            <li><a href="../agents/" aria-current="page">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -220,8 +220,15 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Get started</li>
+            <li aria-current="page">Add members</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
-          <h1>Connect your agents</h1>
+          <h1>Add members</h1>
           <div class="doc-actions">
             <button class="doc-copy" type="button" data-doc-copy data-copied="Copied" data-failed="Could not copy">
               <svg aria-hidden="true"><use href="#i-copy" /></svg>
@@ -229,29 +236,14 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Harness Relay drives the coding agents you already use, signed in as you are. Sign each one in once under
-          Settings &amp; sign-in, or give the open-source agents an API key or a model server of your own, and they are
-          ready for any team.
-        </p>
+        <p class="lead">By the end of this page, you can add a member, so your first question gets an answer.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
-          <li><a href="#settings">Settings &amp; sign-in</a></li>
-          <li><a href="#sign-in">Sign in to an agent</a></li>
-          <li><a href="#api-keys">Or use an API key</a></li>
-          <li>
-            <details>
-              <summary>Model connections</summary>
-              <ol>
-                <li><a href="#open-agents" aria-label="Model connections overview">Overview</a></li>
-                <li><a href="#agents-on-your-server">Other agents can use your own models</a></li>
-                <li><a href="#context-windows">Context windows of your own models</a></li>
-              </ol>
-            </details>
-          </li>
+          <li><a href="#settings">Members in Settings</a></li>
+          <li><a href="#sign-in">Sign in to a member</a></li>
           <li>
             <details>
               <summary>Accounts and plan usage</summary>
@@ -264,29 +256,51 @@
           </li>
           <li>
             <details>
-              <summary>Default models and the lead agent</summary>
+              <summary>Default models and the lead member</summary>
               <ol>
-                <li><a href="#models" aria-label="Default models and the lead agent overview">Overview</a></li>
+                <li><a href="#models" aria-label="Default models and the lead member overview">Overview</a></li>
                 <li><a href="#default-model">Default model and reasoning effort</a></li>
-                <li><a href="#lead-agent">Choose the lead agent</a></li>
+                <li><a href="#lead-agent">Choose the lead member</a></li>
               </ol>
             </details>
           </li>
-          <li><a href="#subagents">Subagents and workflows</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#api-keys">Or use an API key</a></li>
+                <li>
+                  <details>
+                    <summary>Model connections</summary>
+                    <ol>
+                      <li><a href="#open-agents" aria-label="Model connections overview">Overview</a></li>
+                      <li><a href="#agents-on-your-server">Other members can use your own models</a></li>
+                      <li><a href="#context-windows">Context windows of your own models</a></li>
+                    </ol>
+                  </details>
+                </li>
+                <li><a href="#subagents">Subagents and workflows</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
       <div class="doc-body">
         <section id="settings" aria-labelledby="settings-title">
-          <h2 id="settings-title">Settings &amp; sign-in</h2>
+          <h2 id="settings-title">Members in Settings</h2>
           <p>
-            Click <b>Settings &amp; sign-in</b> at the foot of the sidebar. <b>Available AI assistants</b> lists the assistants ready to use.
-            Open <b>Connect another assistant</b> to see who needs installation, sign-in or a model backend. Choose an assistant to open its setup.
-            <b>Model connections</b> comes before the agents, then each agent has a card. A card shows the agent's version, or, when Harness
-            Relay does not find it on your computer, a button that <a href="../install/#what-else">installs it</a>. Each of its
-            accounts has a box of its own, with its sign-in, its API key and its default model.
+            Click <b>Settings</b> at the foot of the sidebar, then <b>Members</b>. It lists the members ready to start work, one
+            per row, with the <b>Lead member</b> line below them. A member that is not ready yet is not in that list: choose
+            <b>＋ Add a member</b> at the bottom to see who needs installing or signing in, and choose one to set it up.
           </p>
-          <p>The dots at the bottom of the sidebar show at a glance which agents are ready:</p>
+          <p>
+            Each member has a card. It shows the member's version, or, when Harness Relay does not find it on your computer, a
+            button that <a href="../install/#what-else">installs it</a>. Each of its accounts has a box of its own, with its
+            sign-in, its API key and its default model; the member's <b>More settings</b> hold its model connections.
+          </p>
+          <p>The members listed at the bottom of the sidebar show at a glance which are ready:</p>
           <table class="doc-table">
             <thead>
               <tr>
@@ -301,30 +315,26 @@
               </tr>
               <tr>
                 <th scope="row">Orange</th>
-                <td>Not signed in yet; for an open-source agent, no model backend yet.</td>
-              </tr>
-              <tr>
-                <th scope="row">Red</th>
-                <td>The agent's program was not found on this computer.</td>
+                <td>Not signed in yet, or its program needs an update; for an open-source member, no model backend yet.</td>
               </tr>
             </tbody>
           </table>
           <p>
-            Beside them, how many are ready (<i>4/12 ready</i>). Point at a dot to see its agent's name, or click it to open
-            that agent's settings.
+            A member whose program is not on this computer is not listed there. Click a member to open its card, or
+            <b>＋ Add a member</b> for the others.
           </p>
         </section>
 
         <section id="sign-in" aria-labelledby="sign-in-title">
-          <h2 id="sign-in-title">Sign in to an agent</h2>
+          <h2 id="sign-in-title">Sign in to a member</h2>
           <p>
-            On the agent's card, pick a way to sign in and click <b>Sign in</b>. Harness Relay runs the agent's own sign-in
+            On the member's card, pick a way to sign in and click <b>Sign in</b>. Harness Relay runs the member's own sign-in
             and shows you what to do:
           </p>
           <table class="doc-table">
             <thead>
               <tr>
-                <th scope="col">Agent</th>
+                <th scope="col">Member</th>
                 <th scope="col">How to sign in</th>
               </tr>
             </thead>
@@ -360,131 +370,27 @@
             </tbody>
           </table>
           <p>
-            The panel turns green with <b>Signed in ✓</b> when the agent is done. If something goes wrong, open <b>CLI output</b>
-            to see what the agent said. <b>Check again</b> at the top of Settings looks at every agent anew, for example after
+            The panel turns green with <b>Signed in ✓</b> when the member is done. If something goes wrong, open <b>CLI output</b>
+            to see what the member said. <b>Check again</b> at the top of Settings looks at every member anew, for example after
             you signed one in in a terminal.
           </p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
               <p>
-                It is the agent's own sign-in, the same one you use in a terminal. So <b>Sign out</b> signs the agent out on this
+                It is the member's own sign-in, the same one you use in a terminal. So <b>Sign out</b> signs the member out on this
                 computer everywhere, and a new Codex sign-in first signs the current Codex account out (the page asks first).
               </p>
             </div>
           </div>
         </section>
 
-        <section id="api-keys" aria-labelledby="api-keys-title">
-          <h2 id="api-keys-title">Or use an API key</h2>
-          <p>
-            Instead of signing in, each of the seven takes a key under <b>API key</b> in its account's box (Antigravity takes nothing else). Claude Code's, Codex's,
-            Grok's, Antigravity's and Muse Code's are billed by use, by the agent's maker, rather than counted against a
-            subscription:
-          </p>
-          <ul>
-            <li><b>Claude Code</b>: an Anthropic API key. It takes precedence over your Claude subscription.</li>
-            <li><b>Codex</b>: an OpenAI API key. Codex keeps it, and it replaces your ChatGPT sign-in.</li>
-            <li><b>Grok</b>: an xAI API key.</li>
-            <li><b>Cursor</b>: a Cursor API key, for Harness Relay's runs only; your own Cursor sign-in stays as it was.</li>
-            <li><b>Antigravity</b>: a Gemini API key, for every account: without one, Antigravity doesn't start. A Google sign-in you use with <code>agy</code> yourself stays as it is, and Harness Relay doesn't use it.</li>
-            <li><b>Copilot</b>: a fine-grained GitHub token with the “Copilot Requests” permission (classic tokens don't work). It uses that GitHub account's plan.</li>
-            <li><b>Muse Code</b>: a Meta API key.</li>
-          </ul>
-          <p>
-            Harness Relay keeps the other keys in your system's credential store (the macOS Keychain, Windows Credential Manager, or your
-            keyring on Linux), and only ever shows them masked.
-          </p>
-          <p>
-            A key you export in the shell that starts Harness Relay goes only to its own CLI: Claude Code does not get your
-            <code>OPENAI_API_KEY</code>, and no CLI gets <code>HF_TOKEN</code>. When an agent needs one, say because the project's
-            tests call OpenAI, pass it on under <b>Environment variables</b> on that CLI's card, which lists the keys it is not given.
-          </p>
-        </section>
-
-        <section id="open-agents" aria-labelledby="open-agents-title">
-          <h2 id="open-agents-title">Model connections</h2>
-          <p>
-            OpenCode, Goose, Cline, OpenHands and Pi have no sign-in. They run on the model backends you set up under
-            <b>Settings → Model connections</b>.
-          </p>
-          <ul>
-            <li>
-              Expand <b>API keys for open-source assistants</b> to give these five assistants an <b>OpenAI</b>, <b>Anthropic</b> or <b>xAI</b> key. Paste the key and click <b>Save</b>.
-              Your Claude subscription and Grok sign-in cannot be used here: Anthropic does not allow its subscription in other
-              agents.
-            </li>
-            <li>
-              <b>Custom endpoints</b> lists its supported assistants even when collapsed. The five open-source assistants, plus Claude Code, Codex, Grok and GitHub Copilot, can use your own server. Expand this section to connect vLLM, Ollama, LM Studio or another OpenAI-compatible server such as llama.cpp.
-              Choose <b>Add endpoint</b>, give it a name and short ID (such as <code>homelab</code>), and enter its base URL
-              (for local Ollama, <code>http://localhost:11434/v1</code>) and optional key. Click <b>Load models</b>,
-              select the IDs you want in the assistants’ menus, or use <b>Enter model IDs manually</b> to add an ID. Previously saved IDs stay selected.
-              A name-only edit saves locally. When adding an endpoint or changing its URL, key or models, click <b>Save</b> to verify every selected or manually entered ID. Relay reads the catalog again and checks
-              individual model details for IDs missing from the list or when the server does not support listing models.
-              If the server offers neither the catalog nor any of the requested model records, Relay asks whether to save the IDs unverified.
-              Declining keeps the editor open. Connection or access errors, mismatched IDs and unknown IDs on a server with working model metadata
-              block the save and leave your edits in the form. These checks do not run a model.
-            </li>
-          </ul>
-          <figure class="doc-figure">
-            <img
-              src="../../assets/media/docs/agents-backends-en.webp"
-              width="1280"
-              height="800"
-              alt="Model connections shows two collapsed sections, each listing the assistants it supports."
-              loading="lazy"
-            />
-            <figcaption>Connect your own model server in Settings → Model connections. The <a href="../../use-cases/#contract-review">contract review example</a> shows how to use an endpoint like this in a chat.</figcaption>
-          </figure>
-          <figure class="doc-figure">
-            <img
-              src="../../assets/media/docs/agents-endpoint-models-en.webp"
-              width="910"
-              height="574"
-              alt="In the endpoint form, muse-glimmer-30b-nvfp4 and qwen3:8b are selected, and gemma3:4b is unchecked."
-              loading="lazy"
-            />
-            <figcaption>After loading the catalog, check the models you want to appear in your assistants’ menus.</figcaption>
-          </figure>
-          <p>
-            A member of an open-source agent then gets a model written as backend and name: <code>openai/…</code>,
-            <code>anthropic/…</code>, <code>xai/…</code>, or your endpoint's id and a model, such as
-            <code>homelab/muse-glimmer-30b-nvfp4</code>. Its card in Settings says <b>Ready</b> once the agent is installed and at least one
-            backend is set up.
-          </p>
-          <h3 id="agents-on-your-server">Other agents can use your own models</h3>
-          <p>
-            Claude Code, Codex, Grok and Copilot can run on your custom endpoints too: their model menus list your endpoints'
-            models after their own. Give a member one of them, and that agent works on your server instead of its maker's
-            service. Your server must speak the API that agent uses; vLLM, Ollama, LM Studio and llama.cpp serve them all.
-            Claude Code, Codex and Copilot then need no sign-in; Grok still needs its own. Cursor, Antigravity and Muse Code
-            run on their own services only.
-          </p>
-          <h3 id="context-windows">Context windows of your own models</h3>
-          <p>
-            Under <b>Context windows and output limits</b>, each model you chose on an endpoint has the most tokens it can hold
-            at once and the most one answer may have. <b>Save</b> reads the context window from the server where it reports
-            one (vLLM and llama.cpp do); a number you type wins. The open-source agents then compact their conversation before
-            a small model's window is full, and keep long tool output within it.
-          </p>
-          <figure class="doc-figure">
-            <img
-              src="../../assets/media/docs/agents-context-en.webp"
-              width="910"
-              height="338"
-              alt="Context windows and output limits of an endpoint's two models: one typed in, 16,384 tokens with an output limit of 4,096, and one read from the server, 32,768."
-              loading="lazy"
-            />
-            <figcaption>A value you type wins over the one the server reports.</figcaption>
-          </figure>
-        </section>
-
         <section id="accounts" aria-labelledby="accounts-title">
           <h2 id="accounts-title">Accounts and plan usage</h2>
           <h3 id="multiple-accounts">More than one account</h3>
           <p>
-            Each agent can be signed in to several accounts at once, such as a work and a personal Claude subscription: open
-            <b>Add an account</b> under the agent's accounts, name it and click <b>Add an account</b>. Each account signs in on
+            Each member can be signed in to several accounts at once, such as a work and a personal Claude subscription: open
+            <b>Add an account</b> under the member's accounts, name it and click <b>Add an account</b>. Each account signs in on
             its own, and has its own API key and default model. In a team, choose which account each member runs on with
             <b>Account</b> on its card; a member with none chosen uses the default account. <b>Remove</b> signs an extra account
             out and deletes it.
@@ -496,38 +402,38 @@
           </p>
           <h3 id="plan-usage">Plan usage</h3>
           <p>
-            Once an account is signed in, its box shows <b>Plan usage</b>: how much of its plan is left, as the agent reports
+            Once an account is signed in, its box shows <b>Plan usage</b>: how much of its plan is left, as the member reports
             it, with a bar for each limit and when it starts over (Claude Code's 5-hour and weekly limits, say, or Copilot's
             premium requests this month). Harness Relay asks without sending a prompt, so checking uses nothing up.
             <b>Check again</b> asks anew. An account on an API key (Claude Code, Codex, Grok, Muse Code, and every Antigravity
             account) has no plan limits: its provider bills the key by use, so see the balance in the provider's console. Copilot on a GitHub
             token shows that GitHub account's plan. For Cursor, the box names the plan only, and nothing for an account on a
-            Cursor API key. A limit used up that the agent keeps running past, billed (credits, Claude Code's usage credits,
+            Cursor API key. A limit used up that the member keeps running past, billed (credits, Claude Code's usage credits,
             Copilot's additional paid usage, Grok's pay-as-you-go), says
-            <b>Plan limit reached</b> and what it uses instead; the lead agent still staffs that account, but prefers others
+            <b>Plan limit reached</b> and what it uses instead; the lead member still staffs that account, but prefers others
             that fit as well, since each turn costs money.
           </p>
         </section>
 
         <section id="models" aria-labelledby="models-title">
-          <h2 id="models-title">Default models and the lead agent</h2>
+          <h2 id="models-title">Default models and the lead member</h2>
           <h3 id="default-model">Default model and reasoning effort</h3>
           <p>
             Each account's box has <b>Default model and reasoning effort</b>: what its members use when their own model is left
-            on <i>Default</i>. Left on <b>CLI default</b>, the agent uses its own settings, as in a terminal. You can always
+            on <i>Default</i>. Left on <b>CLI default</b>, the member uses its own settings, as in a terminal. You can always
             give a single member another model in the team.
           </p>
-          <h3 id="lead-agent">Choose the lead agent</h3>
+          <h3 id="lead-agent">Choose the lead member</h3>
           <p>
-            <b>Lead agent</b> in Settings picks the agent, and optionally its model and effort, that designs a team for each
+            <b>Settings → Members → Lead member</b> picks the member, and optionally its model and effort, that designs a team for each
             question, reviews the team's replies, names new chats and sorts them into your groups, and tidies the long-term memory while it is on. Choose one that is signed in, or an
-            open-source agent with a model backend. A small, fast model is usually enough.
+            open-source member with a model backend. A small, fast model is usually enough.
           </p>
           <p>
             It also writes for you when you ask: a template, the <a href="../teams/#checks">team checks</a> or an
             <a href="../automations/#create">automation</a> from a sentence, and suggestions to
             <a href="../conversations/#conversation-groups">organize your groups</a>. You review what it wrote, and nothing is
-            saved until you save it. <b>Name new chats</b>, under it, is on by default: untick it to keep naming new chats
+            saved until you save it. <b>Name new chats</b>, beside it, is on by default: untick it to keep naming new chats
             after the first line of their first message.
           </p>
           <figure class="doc-figure">
@@ -535,49 +441,163 @@
               src="../../assets/media/docs/agents-lead-en.webp"
               width="1280"
               height="800"
-              alt="Lead agent settings with Claude Code selected, a model from the Homelab vLLM endpoint, and reasoning effort set to the CLI default."
+              alt="Lead member settings with Claude Code selected, a model from the Homelab vLLM endpoint, and reasoning effort set to the CLI default."
               loading="lazy"
             />
-            <figcaption>The lead agent can use a model from your custom endpoint. See the <a href="../../use-cases/#contract-review">contract review example</a> for this setup.</figcaption>
+            <figcaption>The lead member can use a model from your custom endpoint. See the <a href="../../use-cases/#contract-review">contract review example</a> for this setup.</figcaption>
           </figure>
         </section>
 
-        <section id="subagents" aria-labelledby="subagents-title">
-          <h2 id="subagents-title">Subagents and workflows</h2>
-          <p>
-            Most agents can hand part of a turn to subagents of their own, and Claude Code and Grok can run whole workflows of them.
-            Each account's box has <b>Subagents and workflows</b>: its subagents are on by default, and Claude Code's and
-            Grok's workflows, which can run a dozen subagents at once, are off until you turn them on. <b>Ultracode</b> has Claude
-            Code plan a workflow for every substantial task. What a subagent does shows in the chat under the step that
-            started it.
-          </p>
-          <p>
-            Below full access Harness Relay always turns off the subagents of Codex, Grok, OpenCode, OpenHands and Cline,
-            which could otherwise act without asking or outside the protections of the chat. Cursor, Antigravity, Copilot
-            and Muse Code have no switch for them, and the box says so.
-          </p>
-          <figure class="doc-figure">
-            <img
-              src="../../assets/media/docs/agents-subagents-en.webp"
-              width="880"
-              height="301"
-              alt="The Subagents and workflows box of Claude Code's account: its own subagents on, workflows on, and Ultracode off."
-              loading="lazy"
-            />
-            <figcaption>The switches apply to Harness Relay's runs only; the agent's own settings stay as they are.</figcaption>
-          </figure>
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If a member is greyed out, choose <b>Connect</b> on its row.</p>
         </section>
+
+        <p class="doc-next"><a href="../first-chat/">Next → Get your first summary</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="api-keys" aria-labelledby="api-keys-title">
+            <h2 id="api-keys-title">Or use an API key</h2>
+            <p>
+              Instead of signing in, each of the seven takes a key under <b>API key</b> in its account's box (Antigravity takes nothing else). Claude Code's, Codex's,
+              Grok's, Antigravity's and Muse Code's are billed by use, by the member's maker, rather than counted against a
+              subscription:
+            </p>
+            <ul>
+              <li><b>Claude Code</b>: an Anthropic API key. It takes precedence over your Claude subscription.</li>
+              <li><b>Codex</b>: an OpenAI API key. Codex keeps it, and it replaces your ChatGPT sign-in.</li>
+              <li><b>Grok</b>: an xAI API key.</li>
+              <li><b>Cursor</b>: a Cursor API key, for Harness Relay's runs only; your own Cursor sign-in stays as it was.</li>
+              <li><b>Antigravity</b>: a Gemini API key, for every account: without one, Antigravity doesn't start. A Google sign-in you use with <code>agy</code> yourself stays as it is, and Harness Relay doesn't use it.</li>
+              <li><b>Copilot</b>: a fine-grained GitHub token with the “Copilot Requests” permission (classic tokens don't work). It uses that GitHub account's plan.</li>
+              <li><b>Muse Code</b>: a Meta API key.</li>
+            </ul>
+            <p>
+              Harness Relay keeps the other keys in your system's credential store (the macOS Keychain, Windows Credential Manager, or your
+              keyring on Linux), and only ever shows them masked.
+            </p>
+            <p>
+              A key you export in the shell that starts Harness Relay goes only to its own member: Claude Code does not get your
+              <code>OPENAI_API_KEY</code>, and no member gets <code>HF_TOKEN</code>. When a member needs one, say because the project's
+              tests call OpenAI, pass it on under <b>Settings → Advanced → Environment variables</b>, which lists the keys each member is not given.
+            </p>
+          </section>
+
+          <section id="open-agents" aria-labelledby="open-agents-title">
+            <h2 id="open-agents-title">Model connections</h2>
+            <p>
+              OpenCode, Goose, Cline, OpenHands and Pi have no sign-in. They run on the model backends you set up under
+              <b>Settings → Members → More settings → Model connections</b>.
+            </p>
+            <ul>
+              <li>
+                Expand <b>API keys for open-source members</b> to give these five members an <b>OpenAI</b>, <b>Anthropic</b> or <b>xAI</b> key. Paste the key and click <b>Save</b>.
+                Your Claude subscription and Grok sign-in cannot be used here: Anthropic does not allow its subscription in other
+                apps.
+              </li>
+              <li>
+                <b>Custom endpoints</b> lists its supported members even when collapsed. The five open-source members, plus Claude Code, Codex, Grok and GitHub Copilot, can use your own server. Expand this section to connect vLLM, Ollama, LM Studio or another OpenAI-compatible server such as llama.cpp.
+                Choose <b>Add endpoint</b>, give it a name and short ID (such as <code>homelab</code>), and enter its base URL
+                (for local Ollama, <code>http://localhost:11434/v1</code>) and optional key. Click <b>Load models</b>,
+                select the IDs you want in the members’ menus, or use <b>Enter model IDs manually</b> to add an ID. Previously saved IDs stay selected.
+                A name-only edit saves locally. When adding an endpoint or changing its URL, key or models, click <b>Save</b> to verify every selected or manually entered ID. Relay reads the catalog again and checks
+                individual model details for IDs missing from the list or when the server does not support listing models.
+                If the server offers neither the catalog nor any of the requested model records, Relay asks whether to save the IDs unverified.
+                Declining keeps the editor open. Connection or access errors, mismatched IDs and unknown IDs on a server with working model metadata
+                block the save and leave your edits in the form. These checks do not run a model.
+              </li>
+            </ul>
+            <figure class="doc-figure">
+              <img
+                src="../../assets/media/docs/agents-backends-en.webp"
+                width="1280"
+                height="800"
+                alt="Model connections shows two collapsed sections, each listing the members it supports."
+                loading="lazy"
+              />
+              <figcaption>Connect your own model server in Settings → Members → More settings → Model connections. The <a href="../../use-cases/#contract-review">contract review example</a> shows how to use an endpoint like this in a chat.</figcaption>
+            </figure>
+            <figure class="doc-figure">
+              <img
+                src="../../assets/media/docs/agents-endpoint-models-en.webp"
+                width="910"
+                height="574"
+                alt="In the endpoint form, muse-glimmer-30b-nvfp4 and qwen3:8b are selected, and gemma3:4b is unchecked."
+                loading="lazy"
+              />
+              <figcaption>After loading the catalog, check the models you want to appear in your members’ menus.</figcaption>
+            </figure>
+            <p>
+              An open-source member then gets a model written as backend and name: <code>openai/…</code>,
+              <code>anthropic/…</code>, <code>xai/…</code>, or your endpoint's id and a model, such as
+              <code>homelab/muse-glimmer-30b-nvfp4</code>. Its card in Settings says <b>Ready</b> once the member is installed and at least one
+              backend is set up.
+            </p>
+            <h3 id="agents-on-your-server">Other members can use your own models</h3>
+            <p>
+              Claude Code, Codex, Grok and Copilot can run on your custom endpoints too: their model menus list your endpoints'
+              models after their own. Give a member one of them, and that member works on your server instead of its maker's
+              service. Your server must speak the API that member uses; vLLM, Ollama, LM Studio and llama.cpp serve them all.
+              Claude Code, Codex and Copilot then need no sign-in; Grok still needs its own. Cursor, Antigravity and Muse Code
+              run on their own services only.
+            </p>
+            <h3 id="context-windows">Context windows of your own models</h3>
+            <p>
+              Under <b>Context windows and output limits</b>, each model you chose on an endpoint has the most tokens it can hold
+              at once and the most one answer may have. <b>Save</b> reads the context window from the server where it reports
+              one (vLLM and llama.cpp do); a number you type wins. The open-source members then compact their conversation before
+              a small model's window is full, and keep long tool results within it.
+            </p>
+            <figure class="doc-figure">
+              <img
+                src="../../assets/media/docs/agents-context-en.webp"
+                width="910"
+                height="338"
+                alt="Context windows and output limits of an endpoint's two models: one typed in, 16,384 tokens with an output limit of 4,096, and one read from the server, 32,768."
+                loading="lazy"
+              />
+              <figcaption>A value you type wins over the one the server reports.</figcaption>
+            </figure>
+          </section>
+
+          <section id="subagents" aria-labelledby="subagents-title">
+            <h2 id="subagents-title">Subagents and workflows</h2>
+            <p>
+              Most members can hand part of a turn to subagents of their own, and Claude Code and Grok can run whole workflows of them.
+              Each account's box has <b>Subagents and workflows</b>: its subagents are on by default, and Claude Code's and
+              Grok's workflows, which can run a dozen subagents at once, are off until you turn them on. <b>Ultracode</b> has Claude
+              Code plan a workflow for every substantial task. What a subagent does shows in the chat under the step that
+              started it.
+            </p>
+            <p>
+              Below full access Harness Relay always turns off the subagents of Codex, Grok, OpenCode, OpenHands and Cline,
+              which could otherwise act without asking or outside the protections of the chat. Cursor, Antigravity, Copilot
+              and Muse Code have no switch for them, and the box says so.
+            </p>
+            <figure class="doc-figure">
+              <img
+                src="../../assets/media/docs/agents-subagents-en.webp"
+                width="880"
+                height="301"
+                alt="The Subagents and workflows box of Claude Code's account: its own subagents on, workflows on, and Ultracode off."
+                loading="lazy"
+              />
+              <figcaption>The switches apply to Harness Relay's runs only; the member's own settings stay as they are.</figcaption>
+            </figure>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
-            <p>The user guide has the details: each agent's sign-in and its quirks, which APIs each agent needs from your server, what each account keeps apart, and what each agent loads by itself.</p>
+            <p>The user guide has the details: each member's sign-in and its quirks, which APIs each member needs from your server, what each account keeps apart, and what each member loads by itself.</p>
             <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#2-sign-in-to-each-agent--settings--sign-in">Sign in to each agent</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#2-sign-in-to-each-agent--settings--sign-in">Sign in to each member</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#model-connections">Model connections</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#more-than-one-account">More than one account</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#subagents-and-workflows">Subagents and workflows</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/open-agents.md">Open agents</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/open-agents.md">Open-source members</a></li>
             </ul>
           </div>
         </aside>

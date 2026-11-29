@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
+import { openSettingsCategory, replayTour } from '../support/app';
 
 /** The guided tour. */
 const tour = (page: Page) => page.getByRole('dialog', { name: 'Guided tour' });
@@ -61,20 +62,39 @@ async function appShown(page: Page): Promise<void> {
   await expect(page.locator('.app main.main')).toBeVisible();
 }
 
-/** A first visit again: nothing read, nothing answered. */
+/** A first visit: the home page offers the tour beside a first question; it opens from there. */
+async function takeTour(page: Page): Promise<void> {
+  await page.locator('.home-actions').getByRole('button', { name: 'Take the tour' }).click();
+  await expect(tour(page)).toBeVisible();
+}
+
+/** A first visit again: nothing read, nothing answered; the tour opened from the home page. */
 async function firstVisit(page: Page): Promise<void> {
-  // Once the tour the page opened has marked its first topic read, or that would come after.
+  // Once the tour opened has marked its first topic read, or that would come after.
   await expect.poll(() => page.evaluate(() => localStorage.getItem('relay:guide'))).not.toBeNull();
   await page.evaluate(() => localStorage.removeItem('relay:guide'));
   await page.reload();
-  await expect(tour(page)).toBeVisible();
+  await takeTour(page);
 }
 
 test.describe('the guided tour', () => {
   test.use({ tour: true });
 
-  test('opens on a first visit at its first topic, checks each topic shown, and does not open again by itself', async ({ page }) => {
-    await expect(tour(page)).toBeVisible();
+  // A first visit: the home page offers a first question with the tour beside it, which opens it.
+  test.beforeEach(async ({ page }, info) => {
+    if (info.title.startsWith('a first visit')) return;
+    await takeTour(page);
+  });
+
+  test('a first visit offers a first question and the tour, which opens at its first topic, checks each topic shown, and does not open again by itself', async ({
+    page,
+  }) => {
+    // Not opened by itself: the home page offers it beside a first question.
+    await appShown(page);
+    await expect(tour(page)).toHaveCount(0);
+    const actions = page.locator('.home-actions');
+    await expect(actions.getByRole('link', { name: 'Try a question' })).toHaveAttribute('href', '#/new');
+    await takeTour(page);
     await expect(shown(page)).toHaveText(titles[0]!);
     await expect(tour(page).getByText(`1 of ${titles.length} read`)).toBeVisible();
     await expect(checked(page)).toHaveText([titles[0]]);
@@ -90,7 +110,7 @@ test.describe('the guided tour', () => {
     await expect(checked(page)).toHaveText([titles[0], titles[1], 'Automations']);
     // The arrow keys step too.
     await page.keyboard.press('ArrowLeft');
-    await expect(shown(page)).toHaveText('Connect your phone');
+    await expect(shown(page)).toHaveText('Open on another device');
     await page.keyboard.press('ArrowRight');
     await expect(shown(page)).toHaveText('Automations');
 
@@ -142,8 +162,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toHaveCount(0);
 
     // Settings opens it still, with its checks, at the first topic not read.
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
-    await page.locator('#settings-tour').getByRole('button', { name: 'Replay the tour' }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await replayTour(page);
     await expect(shown(page)).toHaveText(titles[2]!);
     await expect(checked(page)).toHaveText(titles.slice(0, 3));
   });
@@ -160,8 +180,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toHaveCount(0);
     await expect(nudge(page)).toContainText('The guided tour has 9 topics you have not read. Take a look?');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    await expect(shown(page)).toHaveText('Get an agent ready');
-    await expect(checked(page)).toHaveText(['Meet Harness Relay', 'Get an agent ready']);
+    await expect(shown(page)).toHaveText('Get a member ready');
+    await expect(checked(page)).toHaveText(['Meet Harness Relay', 'Get a member ready']);
     await expect(tour(page).locator('.tour-changed')).toHaveText(Array(5).fill('Updated'));
     await expect(listed(page, 'Start a chat')).toContainText('Updated');
 
@@ -197,8 +217,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Share under a reply');
     await expect(tour(page)).toContainText('Question usage below your question');
     await listed(page, 'Common apps and tools').click();
-    await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library.');
-    await expect(tour(page).getByRole('link', { name: 'Open Apps and tools' })).toHaveAttribute('href', /#\/settings\/apps$/);
+    await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
+    await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await listed(page, 'Computer').click();
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
@@ -223,10 +243,10 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toBeHidden();
     await expect(page).toHaveURL(/#\/new$/);
 
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
-    await page.locator('#settings-tour').getByRole('button', { name: 'Replay the tour' }).click();
-    await listed(page, 'Connect your phone').click();
-    await tour(page).getByRole('link', { name: 'Connect your phone' }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await replayTour(page);
+    await listed(page, 'Open on another device').click();
+    await tour(page).getByRole('link', { name: 'Open on another device' }).click();
     await expect(tour(page)).toBeHidden();
     await expect(page).toHaveURL(/#\/settings\/home-screen$/);
     await expect(page.locator('#settings-home-screen')).toBeInViewport();
@@ -235,7 +255,7 @@ test.describe('the guided tour', () => {
     // Settings came after New chat (a draft, whose link back is at the card's top): on a window this tall the
     // card's top would show the row's title, but not its Install Cua; the row wins.
     await page.setViewportSize({ width: 1280, height: 1200 });
-    await page.locator('#settings-tour').getByRole('button', { name: 'Replay the tour' }).click();
+    await replayTour(page);
     await listed(page, 'Computer').click();
     await tour(page).getByRole('link', { name: 'Install Cua' }).click();
     await expect(tour(page)).toBeHidden();
@@ -248,7 +268,7 @@ test.describe('the guided tour', () => {
     // Again from that same address, the row folded and scrolled away meanwhile: the link opens it again.
     await row.locator('.app-options > summary').click();
     await expect(row.locator('.app-options')).not.toHaveAttribute('open', '');
-    await page.locator('#settings-tour').getByRole('button', { name: 'Replay the tour' }).click();
+    await replayTour(page);
     await listed(page, 'Computer').click();
     await tour(page).getByRole('link', { name: 'Install Cua' }).click();
     await expect(tour(page)).toBeHidden();
@@ -355,11 +375,11 @@ test.describe('the guided tour', () => {
     await page.keyboard.press('Escape');
     await expect(tour(page)).toBeHidden();
     const replay = async () => {
-      await page.locator('#settings-tour').getByRole('button', { name: 'Replay the tour' }).click();
+      await replayTour(page);
       await expect(tour(page)).toBeVisible();
     };
-    await page.getByRole('button', { name: 'Open sidebar' }).click();
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await replay();
     await expect.poll(() => tourAnimations(page).then((a) => a.map((x) => x.name))).toEqual(['tour-scrim-in', 'tour-sheet-in']);
     await expect.poll(() => tourAnimations(page).then((a) => a.every((x) => x.state === 'finished'))).toBe(true);
@@ -525,8 +545,9 @@ async function barColors(page: Page): Promise<(string | null)[]> {
 }
 
 async function openAppearance(page: Page) {
-  await page.getByRole('link', { name: /Settings & sign-in/ }).click();
-  return page.locator('#settings-appearance').getByRole('radiogroup', { name: 'Appearance' });
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await openSettingsCategory(page, 'Appearance');
+  return page.locator('#settings-theme').getByRole('radiogroup', { name: 'Appearance' });
 }
 
 test.describe('the theme', () => {
@@ -545,7 +566,7 @@ test.describe('the theme', () => {
     await page.reload();
     await expect(html).toHaveAttribute('data-theme', 'dark');
     await expect(body).toHaveCSS('background-color', BACKGROUND.dark);
-    themes = page.locator('#settings-appearance').getByRole('radiogroup', { name: 'Appearance' });
+    themes = page.locator('#settings-theme').getByRole('radiogroup', { name: 'Appearance' });
     await expect(themes.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
 
     // Light stays light when the system turns dark.

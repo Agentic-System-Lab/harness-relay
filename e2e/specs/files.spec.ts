@@ -76,6 +76,39 @@ test.describe('files and changes', () => {
     await expect(diff.locator('.diff-view')).toHaveCount(0);
     await diff.getByRole('button', { name: 'Close' }).click();
     await expect(diff).toBeHidden();
+
+    // In Files: the folders by name only, and under each file who of the team changed it, in that member's colour.
+    await page.evaluate(() => {
+      const copied: string[] = [];
+      (window as unknown as { e2eCopied: string[] }).e2eCopied = copied;
+      navigator.clipboard.writeText = async (text: string) => void copied.push(text);
+    });
+    await chooseChatAction(page, 'Files');
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    const top = relay.workDir.split(/[\\/]/).pop()!;
+    await expect(browser.locator('.file-crumbs')).toHaveText(top);
+    await expect(browser).not.toContainText(relay.workDir);
+    const row = (name: string) =>
+      browser.locator('.file-row').filter({ has: page.locator('.file-name', { hasText: new RegExp(`^${name}$`) }) });
+    await expect(row('notes').locator('.file-sub')).toHaveText('Claude changed files in it just now');
+    await expect(row('README.md').locator('.file-sub')).toHaveText('Not changed yet');
+    await browser.getByRole('button', { name: 'notes', exact: true }).click();
+    await expect(browser.locator('.file-crumbs')).toHaveText(`${top}›notes`);
+    await expect(row('plan.md').locator('.file-sub')).toHaveText('Changed by Claude just now');
+    await expect(row('plan.md').locator('.file-sub-dot')).toHaveCSS('background-color', 'rgb(217, 119, 87)');
+    // The whole path is under ⋯, to copy.
+    await browser.locator('.file-crumbs-row').getByRole('button', { name: 'More actions' }).click();
+    await browser.locator('.file-crumbs-row').getByRole('button', { name: 'Copy path' }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { e2eCopied: string[] }).e2eCopied))
+      .toEqual([join(relay.workDir, 'notes')]);
+    // Escape closes the menu first (the focus back on ⋯), then the files.
+    await page.keyboard.press('Escape');
+    await expect(browser.locator('.file-crumbs-row').getByRole('button', { name: 'Copy path' })).toBeHidden();
+    await expect(browser.locator('.file-crumbs-row').getByRole('button', { name: 'More actions' })).toBeFocused();
+    await expect(browser).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(browser).toBeHidden();
   });
 
   // A read-only chat as each CLI is set up for it: without file tools (Claude Code, Pi), or its write
@@ -152,7 +185,7 @@ test.describe('files and changes', () => {
     expect(existsSync(join(relay.workDir, 'result.txt'))).toBe(false);
 
     acceptNextDialog(page);
-    await codex.getByRole('button', { name: 'Apply to working directory' }).click();
+    await codex.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(relay.workDir, 'result.txt'))).toBe(true);
     expect(readFileSync(join(relay.workDir, 'result.txt'), 'utf8')).toBe('Written by Codex (Codex).\n');
   });
@@ -176,23 +209,32 @@ test.describe('files and changes', () => {
     expect(existsSync(join(relay.workDir, 'second.txt'))).toBe(false);
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
-    await expect(browser.getByRole('combobox', { name: 'Folder' }).locator('option', { hasText: "This chat's worktree" })).toHaveCount(1);
+    const roots = browser.getByRole('combobox', { name: 'Folder' });
+    await expect(roots.locator('option', { hasText: "This chat's worktree" })).toHaveCount(1);
+    // There, the file Codex wrote in it, saying so; read only, as a worktree is in Files.
+    await roots.selectOption({ label: "This chat's worktree" });
+    const second = browser.locator('.file-row').filter({ has: page.locator('.file-name', { hasText: /^second\.txt$/ }) });
+    await expect(second.locator('.file-sub')).toHaveText('Changed by Codex just now');
+    await second.locator('.file-item').click();
+    await expect(browser.locator('.code-text')).toContainText('Written by Codex (Codex).');
+    await expect(browser.locator('.file-locked')).toContainText("This file can't be changed right now. It's read-only for now.");
+    await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(browser).toHaveCount(0);
 
     // Not applied while the first chat writes there; once it is done, it is.
     acceptNextDialog(page);
-    await card.getByRole('button', { name: 'Apply to working directory' }).click();
+    await card.getByRole('button', { name: 'Apply to folder' }).click();
     await expect(page.getByRole('alert')).toContainText('Conversation "First chat" is changing');
     expect(existsSync(join(relay.workDir, 'second.txt'))).toBe(false);
     await relay.api(`/api/conversations/${first}/stop`, { method: 'POST', body: {} });
     await settled(relay, first);
     acceptNextDialog(page);
-    await card.getByRole('button', { name: 'Apply to working directory' }).click();
+    await card.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(relay.workDir, 'second.txt'))).toBe(true);
     expect(readFileSync(join(relay.workDir, 'second.txt'), 'utf8')).toBe('Written by Codex (Codex).\n');
     await expect(page.locator('.msg-system').filter({ hasText: "Applied the team's changes" })).toBeVisible();
-    await expect(card.getByRole('button', { name: 'Apply to working directory' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Apply to folder' })).toHaveCount(0);
   });
 
   test('the file browser shows the working directory and previews a file', async ({ page, relay }) => {
@@ -228,6 +270,7 @@ test.describe('files and changes', () => {
       ],
     });
     writeFileSync(join(relay.workDir, 'src', 'baseline.ipynb'), notebook);
+    writeFileSync(join(relay.workDir, 'src', 'data.bin'), Buffer.from([0, 1, 2, 0, 255, 0]));
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
@@ -240,6 +283,11 @@ test.describe('files and changes', () => {
     // Highlighted as TypeScript (src/web/highlight.ts): its keywords and types in their own colours.
     await expect(browser.locator('.code-text.hljs .hljs-keyword').first()).toHaveText('export');
     await expect(browser.locator('.code-text.hljs .hljs-built_in, .code-text.hljs .hljs-type').first()).toHaveText('string');
+
+    // What cannot be shown says so, with Download in its place.
+    await list.getByText('data.bin', { exact: true }).click();
+    await expect(browser.locator('.preview-unshown')).toContainText("This file can't be shown here.");
+    await expect(browser.locator('.preview-unshown').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'data.bin');
 
     await list.getByText('baseline.ipynb', { exact: true }).click();
     await expect(browser.getByRole('heading', { name: 'Baseline' })).toBeVisible();
@@ -318,19 +366,20 @@ test.describe('files and changes', () => {
     await expect(box).toHaveCount(0);
     expect(readFileSync(join(relay.workDir, 'queue.csv'), 'utf8')).toBe('date,text\n2026-11-25,Written by an agent\n2026-11-26,Again\n');
 
-    // Unsaved changes: closing asks first, and staying keeps them.
+    // Unsaved changes: closing asks first (the dialogs' own question), and staying keeps them.
     await browser.getByRole('button', { name: 'Edit', exact: true }).click();
     await box.fill('draft');
-    let asked = '';
-    page.once('dialog', (d) => {
-      asked = d.message();
-      void d.dismiss();
-    });
     await page.keyboard.press('Escape');
-    await expect.poll(() => asked).toBe('Discard the changes you have not saved?');
+    const asked = page.getByRole('alertdialog', { name: 'Discard what you typed?' });
+    await expect(asked).toContainText("Once this closes, what you just typed won't be kept.");
+    await expect(asked.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+    // Escape again answers Keep editing: the files stay open, what was typed with them.
+    await page.keyboard.press('Escape');
+    await expect(asked).toHaveCount(0);
+    await expect(browser).toBeVisible();
     await expect(box).toHaveValue(/draft/);
-    acceptNextDialog(page);
     await browser.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await asked.getByRole('button', { name: 'Discard' }).click();
     await expect(box).toHaveCount(0);
     expect(readFileSync(join(relay.workDir, 'queue.csv'), 'utf8')).not.toContain('draft');
   });
@@ -434,7 +483,7 @@ test.describe('files and changes', () => {
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
     // The whole working directory, named after its folder.
-    const all = await downloadZip(page, browser.getByRole('button', { name: 'Download "Working directory" as a ZIP file' }));
+    const all = await downloadZip(page, browser.getByRole('button', { name: 'Download "Folder" as a ZIP file' }));
     expect(all.download.suggestedFilename()).toBe('work.zip');
     expect([...all.entries.keys()].sort()).toEqual([
       'work/',
@@ -586,7 +635,7 @@ test.describe('files and changes', () => {
 
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
-    const button = browser.getByRole('button', { name: 'Download "Working directory" as a ZIP file' });
+    const button = browser.getByRole('button', { name: 'Download "Folder" as a ZIP file' });
     // Declined, nothing is downloaded.
     let asked = '';
     page.once('dialog', (d) => {

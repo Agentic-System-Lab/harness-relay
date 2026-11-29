@@ -6,7 +6,7 @@
     <title>Your first chat · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs for your first chat. Confirm the team, read its review, ask a member a follow-up question and see token use and cost for each stage."
+      content="Harness Relay docs for your first chat: write the result you want, see who is working, and decide whether the summary is sent."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/first-chat/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/first-chat/" />
@@ -58,7 +58,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/first-chat/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/first-chat/",
         "name": "Your first chat · Harness Relay docs",
-        "description": "Harness Relay docs for your first chat. Confirm the team, read its review, ask a member a follow-up question and see token use and cost for each stage.",
+        "description": "Harness Relay docs for your first chat: write the result you want, see who is working, and decide whether the summary is sent.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/" aria-current="page">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -220,6 +220,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Get started</li>
+            <li aria-current="page">Your first chat</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Your first chat</h1>
           <div class="doc-actions">
@@ -229,75 +236,111 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Start a chat and ask your question; the lead agent designs a team, which answers right away or once you confirm it: the agents answer in the same chat, and you can join in
-          at any time. This page walks through one question from start to finish.
-        </p>
+        <p class="lead">By the end of this page, you can turn this week's meeting notes into a one-page summary, and decide yourself whether to send it.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
-          <li><a href="#new-chat">Start a new chat</a></li>
           <li>
             <details>
-              <summary>Ask your question</summary>
+              <summary>Write the result you want</summary>
               <ol>
-                <li><a href="#ask" aria-label="Ask your question overview">Overview</a></li>
-                <li><a href="#use-connected-apps">Use connected apps</a></li>
-                <li><a href="#write-your-question">Write your question</a></li>
+                <li><a href="#step-write" aria-label="Write the result you want overview">Overview</a></li>
+                <li><a href="#new-chat">More settings in a new chat</a></li>
+                <li><a href="#ask">Write your question</a></li>
               </ol>
             </details>
           </li>
-          <li><a href="#team-design">Confirm the team</a></li>
-          <li><a href="#while-they-work">While the team works</a></li>
-          <li><a href="#questions">When an agent asks you</a></li>
           <li>
             <details>
-              <summary>The lead agent's review</summary>
+              <summary>See who is working</summary>
               <ol>
-                <li><a href="#lead-review" aria-label="The lead agent's review overview">Overview</a></li>
+                <li><a href="#step-watch" aria-label="See who is working overview">Overview</a></li>
+                <li><a href="#team-design">Confirm the team</a></li>
+                <li><a href="#while-they-work">While the team works</a></li>
+                <li><a href="#questions">When a member asks you</a></li>
+              </ol>
+            </details>
+          </li>
+          <li>
+            <details>
+              <summary>Decide whether to send it</summary>
+              <ol>
+                <li><a href="#step-decide" aria-label="Decide whether to send it overview">Overview</a></li>
+                <li><a href="#lead-review">The lead member's review</a></li>
                 <li><a href="#app-preview">Try a page from a reply</a></li>
+                <li><a href="#follow-up">Ask one member a follow-up question</a></li>
               </ol>
             </details>
           </li>
-          <li><a href="#follow-up">Ask one member a follow-up question</a></li>
-          <li><a href="#question-usage">Question usage</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#use-connected-apps">Use connected apps</a></li>
+                <li><a href="#question-usage">Question usage</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
       <div class="doc-body">
-        <section id="new-chat" aria-labelledby="new-chat-title">
-          <h2 id="new-chat-title">Start a new chat</h2>
-          <p id="demo"><a href="../../media/demo-en.mp4">Watch a complete chat (MP4)</a> to see how the lead agent picks a team for your question and handles a follow-up.</p>
-          <p>Choose <b>Start a new chat</b> on the home page or <b>New chat</b> in the sidebar. Type your first question. Open <b>Workspace and chat settings</b> to change folders, permissions or the title. If you visit lead settings, <b>Return to new chat draft</b> brings you back to the question and choices in this window.</p>
+        <section id="step-write" aria-labelledby="step-write-title">
+          <h2 id="step-write-title">Write the result you want</h2>
+          <p>Open the app and choose <b>Start a new chat</b>. Paste: “Turn this week's meeting notes into a one-page summary and send it to the team.” Then press <b>Send question</b>.</p>
+          <figure class="doc-figure">
+            <div class="mock">
+              <div class="ask">
+                <div class="ask-box">
+                  <p class="ask-input">Turn this week's meeting notes into a one-page summary and send it to the team</p>
+                  <div class="ask-tools">
+                    <span class="ask-attach"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 13 6-6a3 3 0 0 1 4.2 4.2L10 19.4a5 5 0 0 1-7.1-7.1l9-9" /></svg></span>
+                    <span class="btn btn-primary ask-send">Send question</span>
+                  </div>
+                </div>
+                <ul class="ask-examples">
+                  <li><span class="ask-example">Summarize meeting notes</span></li>
+                  <li><span class="ask-example">Compare three quotes</span></li>
+                  <li><span class="ask-example">Write my weekly report</span></li>
+                </ul>
+              </div>
+            </div>
+            <figcaption>The ask box in a new chat, recreated with the example. Each example under it fills the box with its whole sentence.</figcaption>
+          </figure>
+          <p>To use your own notes, attach them with the paper clip or drag the file onto the box. You can skip <b>More settings</b>: the first time, its defaults are fine.</p>
+          <h3 id="new-chat">More settings in a new chat</h3>
+          <p id="demo"><a href="../../media/demo-en.mp4">Watch a complete chat (MP4)</a> to see how the lead member picks a team for your question and handles a follow-up.</p>
+          <p>Choose <b>Start a new chat</b> on the home page or <b>New chat</b> in the sidebar. Type your first question. Open <b>More settings</b> to change the folders, the file permission or the title. If you visit the lead member’s settings, <b>Return to new chat draft</b> brings you back to the question and choices in this window.</p>
           <ul>
             <li>
-              <b>Working directories</b>: the folder the agents work in. Type a path and press <kbd>Enter</kbd>, pick one
+              <b>Folders</b>: the folder the members work in. Type a path and press <kbd>Enter</kbd>, pick one
               you used before from the list, or, in a browser on the computer that runs Harness Relay, use the folder button to choose it in your system's own dialog. You can
-              add up to eight; the agents start in the first. If a folder does not exist yet, Harness Relay asks whether
+              add up to eight; the members start in the first. If a folder does not exist yet, Harness Relay asks whether
               to create it.
             </li>
             <li>
-              <b>File permission</b>: what every agent may do without asking you: <b>Read-only</b>, <b>Edit</b>,
-              <b>Approve for me</b> (edit, with the lead agent approving what it judges safe beyond it) or
+              <b>File permission</b>: what every member may do without asking you: <b>Read-only</b>, <b>Allow file changes</b>,
+              <b>Approve for me</b> (file changes, with the lead member approving what it judges safe beyond them) or
               <b>Full access</b>. If you are not sure, start with read-only. <a href="../permissions/#levels">What each level allows</a>
             </li>
             <li>
-              <b>Actions beyond the permission</b>: <b>Ask me</b> (the chat asks you, and the agent waits) or
-              <b>Refuse automatically</b> (the agent is told no, and tries another way). Not shown for Approve for me
+              <b>Actions beyond the permission</b>: <b>Ask me</b> (the chat asks you, and the member waits) or
+              <b>Refuse automatically</b> (the member is told no, and tries another way). Not shown for Approve for me
               or full access.
             </li>
             <li>
               Under <b>Once the team is ready</b>, choose <b>Wait for my confirmation</b> or <b>Start answering right away</b>. The first new chat answers right away; the next chat remembers your choice.
             </li>
             <li>
-              <b>Have the lead agent review the team's replies</b> sits below the team confirmation options and starts unchecked; tick it when you want it. Once the team has
-              answered, the lead agent reads the replies and points out what to check (see
+              <b>Have the lead member review the team's replies</b> sits below the team confirmation options and starts unchecked; tick it when you want it. Once the team has
+              answered, the lead member reads the replies and points out what to check (see
               <a href="#lead-review">below</a>).
             </li>
           </ul>
-          <p>Type or dictate your question to enable <b>Send question</b>. You can send files with your question. Relay checks app connections in the background when you sign in. Select <b>Common apps</b> (the four squares before the paperclip) to choose the available apps you want the team to use. Disabled options show what needs attention. If Slack needs verification, select <b>Check Slack connection</b> to let Codex read your own Slack profile. The names are sent with your question. Each assistant uses its existing access. To set up a service, select <b>Manage app connections</b>, then <b>Return to new chat draft</b>. Your question, files and apps you can still use stay in place. The send button stays at the bottom of the form card. Use the down arrow to see more settings.</p>
+          <p>Type or dictate your question to enable <b>Send question</b>. You can send files with your question. Relay checks app connections in the background when you sign in. Select <b>Common apps</b> (the four squares before the paperclip) to choose the available apps you want the team to use. Disabled options show what needs attention. If Slack needs verification, select <b>Check Slack connection</b> to let Codex read your own Slack profile. The names are sent with your question. Each member uses its existing access. To set up a service, select <b>Manage app connections</b>, then <b>Return to new chat draft</b>. Your question, files and apps you can still use stay in place. The send button stays at the bottom of the form card. Use the down arrow to see more settings.</p>
           <figure class="doc-figure">
             <img
               src="../../assets/media/docs/first-chat-new-chat-en.webp"
@@ -311,18 +354,7 @@
               <a href="../../use-cases/#fix-a-bug">Fix a bug three ways, keep the best one</a>.
             </figcaption>
           </figure>
-        </section>
-
-        <section id="ask" aria-labelledby="ask-title">
-          <h2 id="ask-title">Ask your question</h2>
-          <h3 id="use-connected-apps">Use connected apps</h3>
-          <p>To try a file in your first chat, open <b>Common apps</b> (the four squares before the paperclip). If <b>Google Drive</b> is disabled, select <a href="../tools/#common-apps">Manage app connections</a>. Find <b>Google Drive</b> under <b>Documents and notes</b>, open the Drive row, keep the default search and read option, then select <b>Sign in with Google</b>. If you see <b>Set up Google sign-in</b>, follow the <a href="../tools/#google-oauth-setup">Google OAuth setup</a> first. Under <b>Choose assistants to enable this tool</b>, choose an assistant, return to your draft, check <b>Google Drive</b> and ask it to find a document by name. To write a Google Doc, open the connected Google account in the Drive row and click <b>Allow creating and editing documents</b>. Ask your chosen assistant to draft a document. Review the account, title and text before selecting <b>Create document</b> or <b>Discard</b>. <a href="../tools/#google-drive">Set up Google Docs editing</a></p>
-          <p>For <b>Microsoft Teams</b>, open its row under <b>Team messaging</b>, install PowerShell 7 if prompted, then sign in with a work or school account. Reading channel messages requires administrator consent for <code>ChannelMessage.Read.All</code> unless your tenant already granted it to Microsoft Graph PowerShell. Choose which assistants may read channels. To send a message, enable sending separately and confirm the draft in Relay. <a href="../tools/#microsoft-teams">Set up Microsoft Teams</a></p>
-          <p>For Slack, open <b>Team messaging → Slack</b>, follow the connection link for Claude or Codex and return to verify that account. You can also select <b>Check connections</b>. To post through Relay, enable <b>Send from Relay</b> and choose <b>Assistants who can draft messages</b>. These posts wait for your <b>Send</b> in the Relay chat. Claude and Codex manage permissions for posts made through their hosted connectors. <a href="../tools/#common-apps">Connect Slack</a></p>
-          <p>Under <b>Mail and calendar</b>, open <b>Mail</b> and select <b>Gmail</b>, <b>iCloud Mail</b>, <b>Outlook</b> or <b>Other mailbox</b> under <b>Choose your mail service</b>. To connect a calendar, open <b>Calendar</b>. Under <b>Choose your calendar service</b>, select <b>Google Calendar</b>, <b>iCloud Calendar</b>, <b>Outlook</b> or <b>Other (CalDAV)</b> to see the setup for your service. For Gmail or Google Calendar, select <b>Sign in with Google</b>. If prompted, choose <b>Set up Google sign-in</b> to register the shared client first. Use <b>Choose assistants to enable this tool</b> within either row to choose an assistant. Each Google or Microsoft account appears once under <b>Connected mailboxes</b> or <b>Connected calendars</b>, with its mailboxes or calendars underneath. You can remove one mailbox or calendar there. To disconnect the account from all its services, find its email under Google or Microsoft in <b>Account sign-in settings (OAuth 2.0)</b>. <a href="../tools/#accounts">Manage mail and calendar accounts</a></p>
-          <p>To try a local note, open <b>Obsidian → Choose vault</b> in Common apps. Use <b>Add vaults</b> for additional vaults. Assistants you enable can use every connected vault. Ask one to turn a decision from the chat into a Markdown note in a named vault. Review the vault’s full path, the note path and the proposed text, then select <b>Create note</b> or <b>Discard</b>.</p>
-          <p>To ask about a pull request, connect <b>GitHub</b> under <b>Development and browsing</b> in Common apps. If Relay offers <b>Install GitHub CLI</b>, select it and wait for the sign-in button. The same GitHub CLI account handles chat sharing and GitHub automations. <a href="../tools/#github">Manage or sign out of that account</a></p>
-          <h3 id="write-your-question">Write your question</h3>
+          <h3 id="ask">Write your question</h3>
           <p>
             Write your question as you would to a colleague: what you need, what you have tried, and what a good answer
             looks like. <kbd>Enter</kbd> sends it, and <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. On a phone
@@ -333,7 +365,7 @@
               <b>Attach files and folders</b>: paste a screenshot straight into the message box, drag files or folders
               onto it, or click the paper clip and choose <b>Files…</b> or <b>Folder…</b>. Up to 10 files and folders go
               with a message, each file up to 20 MB, a folder up to 1,000 files, 200 MB in all; a folder leaves out
-              <code>.git</code> and <code>node_modules</code>. Every agent that reads it can open them, and it sees the
+              <code>.git</code> and <code>node_modules</code>. Every member that reads it can open them, and it sees the
               images too.
             </li>
             <li>
@@ -348,10 +380,22 @@
           </ul>
         </section>
 
-        <section id="team-design" aria-labelledby="team-design-title">
-          <h2 id="team-design-title">Confirm the team</h2>
+        <section id="step-watch" aria-labelledby="step-watch-title">
+          <h2 id="step-watch-title">See who is working</h2>
+          <p>Only one member works at a time. Claude organizes the notes first; when it is done, Codex writes the page. The sentence next to each name tells you how far they are.</p>
+          <figure class="doc-figure">
+            <div class="mock">
+              <ul class="member-list">
+                <li class="member is-done t-claude"><span class="member-face" aria-hidden="true">C</span><span class="member-name">Claude</span><span class="member-action">Notes organized</span><span class="member-status" aria-hidden="true"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg></span></li>
+                <li class="member is-working t-codex"><span class="member-face" aria-hidden="true">C</span><span class="member-name">Codex</span><span class="member-action">Writing the one-page summary…</span><span class="member-status" aria-hidden="true"><span class="member-dot"></span></span></li>
+                <li class="member t-grok"><span class="member-face" aria-hidden="true">G</span><span class="member-name">Grok</span><span class="member-action">Waiting</span><span class="member-status" aria-hidden="true"><span class="member-dot"></span></span></li>
+              </ul>
+            </div>
+            <figcaption>The members’ status, recreated with the example: a check for a member that is done, a blue dot for the one working.</figcaption>
+          </figure>
+          <h3 id="team-design">Confirm the team</h3>
           <p>
-            Before anyone answers, the lead agent reads your question and puts a <b>Team design</b> card in the chat:
+            Before anyone answers, the lead member reads your question and puts a <b>Team design</b> card in the chat:
             the team it chose (the current team, one of your templates, a template it adapted, or a new team), why, and
             each member's role. With <b>Start answering right away</b> (a first new chat's choice) the team starts at
             once, and the card says it was used without asking. With <b>Wait for my confirmation</b>, the sidebar marks
@@ -361,35 +405,32 @@
             <li><b>Confirm team</b>: the team starts on your question.</li>
             <li>
               <b>Adjust team</b>: opens the team settings, where you change members, roles or the mode yourself, or ask
-              the lead agent to. Saving there confirms the team.
+              the lead member to. Saving there confirms the team.
             </li>
             <li>
               <b>No, keep the current team</b>: the team you already had answers instead. It is not offered for the
               first question.
             </li>
             <li>
-              <b>Save as template</b>: keep a team the lead agent designed or adapted, so it can pick it again later.
+              <b>Save as template</b>: keep a team the lead member designed or adapted, so it can pick it again later.
             </li>
           </ul>
           <p>
             Whatever you write while the card waits goes to the team together with your question. A follow-up directed
-            to one member, an answer to an agent's question, a message that <code>@mentions</code> members and
-            <b>Continue</b> all use the current team. <a href="../teams/#auto-team">How the lead agent chooses</a>
+            to one member, an answer to a member's question, a message that <code>@mentions</code> members and
+            <b>Let the team continue</b> all use the current team. <a href="../teams/#auto-team">How the lead member chooses</a>
           </p>
-        </section>
-
-        <section id="while-they-work" aria-labelledby="while-they-work-title">
-          <h2 id="while-they-work-title">While the team works</h2>
+          <h3 id="while-they-work">While the team works</h3>
           <p>
-            Replies appear as they are written, and the chips under the chat's title show who is speaking. The steps an
-            agent takes (reading files, running commands) and its thinking between them are folded into one row under
+            Replies appear as they are written, and the chips under the chat's title show who is working. In Parallel mode, the members all work at once. The steps a
+            member takes (reading files, running commands) and its thinking between them are folded into one row under
             its name, such as <b>5 actions · 4 thoughts</b>; open it to see every step, and what failed or was refused.
-            Each reply shows how long it took, and its cost and tokens when the agent reports them.
+            Each reply shows how long it took, and its cost and tokens when the member reports them.
           </p>
           <p>
-            When an agent hands part of its work to a subagent of its own, the subagent's steps fold under the step that
+            When a member hands part of its work to a subagent of its own, the subagent's steps fold under the step that
             started it, with its name, model and number of actions; open it to see each step and what it reported. A note
-            in the reply says when the agent's CLI compacted its context, retried a request or switched models.
+            in the reply says when the member's program compacted its context, retried a request or switched models.
           </p>
           <figure class="doc-figure">
             <img
@@ -399,17 +440,17 @@
               alt="A Claude Code reply with one action opened: its subagent Explore, on haiku, with three actions of its own, among them a subagent of its own, and what each reported."
               loading="lazy"
             />
-            <figcaption>A subagent counts as one action of its agent; its own steps are listed inside it.</figcaption>
+            <figcaption>A subagent counts as one action of its member; its own steps are listed inside it.</figcaption>
           </figure>
           <ul>
             <li>
               <b>Add to the discussion</b>: the message box stays open. <kbd>Enter</kbd> puts your message in a tray
-              above the box, and it reaches the next agent before its turn. Until then you can <b>Edit</b> it or
+              above the box, and it reaches the next member before its turn. Until then you can <b>Edit</b> it or
               <b>Withdraw</b> it; once delivered, it is marked <b>Added mid-reply</b>.
             </li>
             <li>
               <b>Send into the running turn</b>: with <b>Send messages into running turns while the team works</b> on in
-              Team settings, your message goes straight into the turn of the member speaking now, where its agent can take
+              Team settings, your message goes straight into the turn of the member speaking now, where its program can take
               one (Claude Code, Codex, Grok, Antigravity, Goose and Pi), and is marked <b>Sent into …'s turn</b>. Otherwise
               it waits in the tray as above.
             </li>
@@ -422,7 +463,7 @@
               to send, edit or withdraw.
             </li>
             <li>
-              <b>Continue</b> lets the team go on without a new message: another set of rounds, or another relay. It is
+              <b>Let the team continue</b> lets the team go on without a new message: another set of rounds, or another relay. It is
               handy when a relay reached its limit of hand-offs.
             </li>
           </ul>
@@ -437,49 +478,74 @@
             <figcaption>The member answers it in the turn it is in, instead of its next one.</figcaption>
           </figure>
           <p>
-            An agent with nothing to add says so with <code>[PASS]</code>, shown dimmed as <i>Nothing to add (PASS)</i>.
-            When an agent wants to do something its permission does not cover, its reply shows an approval card and it
+            A member with nothing to add says so with <code>[PASS]</code>, shown dimmed as <i>Nothing to add (PASS)</i>.
+            When a member wants to do something its permission does not cover, its reply shows a card that says <b>Needs your decision</b>, and it
             waits for you: see <a href="../permissions/#approvals">Approvals</a>.
           </p>
-        </section>
-
-        <section id="questions" aria-labelledby="questions-title">
-          <h2 id="questions-title">When an agent asks you</h2>
+          <h3 id="questions">When a member asks you</h3>
           <p>
             When a good answer depends on something only you know, such as your situation, your goal or what you prefer,
-            an agent asks you instead of guessing. The team stops: nobody else speaks, the question is marked
+            a member asks you instead of guessing. The team stops: nobody else speaks, the question is marked
             <b>Waiting for your answer</b> and the sidebar shows <b>Answer needed</b>.
           </p>
           <p>
-            Reply in the message box. The agent that asked answers first, with your answer in hand, then the rest of the
+            Reply in the message box. The member that asked answers first, with your answer in hand, then the rest of the
             team goes on. To let them go on without your answer, press <b>Skip question</b> (or
             <b>Skip, let the team go on</b> under the question).
           </p>
           <p>
             When the work needs something only you can do outside Harness Relay, such as signing in to a site, creating
-            an app or a key in a developer console, or paying, the agent gives you the steps instead, and the team waits
-            the same way. They come as a card, <b>Steps from</b> the agent, with a box for each step: tick each one as you
+            an app or a key in a developer console, or paying, the member gives you the steps instead, and the team waits
+            the same way. They come as a card, <b>Steps from</b> the member, with a box for each step: tick each one as you
             go, and a reload or another browser shows your ticks too. Add a note if you like, then press <b>Done</b>, or
             <b>I'm stuck</b> to say at which step. Your answer goes into the chat as your message, each step marked done,
-            not done or stuck, and the agent that gave the steps goes on first. If other agents wait for you too, the card
-            says so: an answer there goes to its agent alone, and the others keep waiting for theirs.
+            not done or stuck, and the member that gave the steps goes on first. If other members wait for you too, the card
+            says so: an answer there goes to its member alone, and the others keep waiting for theirs.
           </p>
           <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
+            <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
               <p>
-                Agents are told never to ask you for a password, token or key, in their steps or anywhere in the chat:
+                Members are told never to ask you for a password, token or key, in their steps or anywhere in the chat:
                 when they need a secret, they ask with a secrets card. Don't paste one in the chat.
               </p>
             </div>
           </div>
         </section>
 
-        <section id="lead-review" aria-labelledby="lead-review-title">
-          <h2 id="lead-review-title">The lead agent's review</h2>
+        <section id="step-decide" aria-labelledby="step-decide-title">
+          <h2 id="step-decide-title">Decide whether to send it</h2>
+          <p>When the summary is ready, the mail card shows <b>Needs your decision</b>. Only <b>Confirm and send</b> sends it to your 3 teammates. With <b>Not now</b>, the file stays on this computer.</p>
+          <figure class="doc-figure">
+            <div class="mock">
+              <div class="result-card">
+                <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Weekly meeting summary.pdf</p>
+                <ul class="result-preview">
+                  <li>4 meetings this week.</li>
+                  <li>The quote comparison is due next Wednesday.</li>
+                  <li>The to-dos wait until you confirm before they are sent.</li>
+                </ul>
+                <div class="card-actions">
+                  <span class="card-btn">Open</span>
+                  <span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>Download</span>
+                </div>
+              </div>
+              <div class="decision-card">
+                <p class="decision-title">Needs your decision</p>
+                <p class="decision-text">The summary is in the file above. Send it to your 3 teammates now?</p>
+                <div class="card-actions">
+                  <span class="card-btn is-primary">Confirm and send</span>
+                  <span class="card-btn">Not now</span>
+                </div>
+              </div>
+            </div>
+            <figcaption>The result card and the decision card, recreated with the example.</figcaption>
+          </figure>
+          <p>Sending mail needs a mailbox connected for the member that sends it: <a href="../tools/#mail">Connect Mail</a>. If the summary is there but the mail has not gone out, see <a href="../permissions/#not-sent">The summary is there, but the mail has not been sent</a>.</p>
+          <h3 id="lead-review">The lead member's review</h3>
           <p>
-            With lead review on, the lead agent reads the team's new replies once they are done and adds a
-            <b>Lead agent's review</b> card after them:
+            With lead review on, the lead member reads the team's new replies once they are done and adds a
+            <b>Lead member's review</b> card after them:
           </p>
           <ul>
             <li>A summary of where the team got to.</li>
@@ -498,83 +564,102 @@
               src="../../assets/media/docs/first-chat-review-en.webp"
               width="1280"
               height="800"
-              alt="A Lead agent's review card under the team's replies: a summary paragraph, then Look closely with points marked Check this and Disagreement, each naming @Claude_Synthesizer, quoting the words of its reply and saying why they need a check."
+              alt="A Lead member's review card under the team's replies: a summary paragraph, then Look closely with points marked Check this and Disagreement, each naming @Claude_Synthesizer, quoting the words of its reply and saying why they need a check."
               loading="lazy"
             />
             <figcaption>
-              The lead agent's review, from the use case
+              The lead member's review, from the use case
               <a href="../../use-cases/#literature-review">What the research says, with every source</a>.
             </figcaption>
           </figure>
           <p>
             If the run produces a <a href="../teams/#checks">Team checks</a> card, it appears before the review, and the
-            lead agent reads it.
+            lead member reads it.
           </p>
           <p>
-            The lead agent only reads: it changes no file, and the agents never see its review. Each review is one more
-            run of the lead agent's coding agent, and the chat stays busy until it ends; sending a message stops the
-            review and goes at once. To turn it off for a chat, untick <b>Have the lead agent review the team's replies</b>
+            The lead member only reads: it changes no file, and the other members never see its review. Each review is one more
+            run of the lead member's program, and the chat stays busy until it ends; sending a message stops the
+            review and goes at once. To turn it off for a chat, untick <b>Have the lead member review the team's replies</b>
             in <b>Team settings</b>, or on the latest team design card.
           </p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-spark" /></svg>
             <div>
               <p>
-                <b>Tip:</b> choose the branch icon in the sidebar or under a reply. Start a new topic to reuse the research for another goal, or create a child branch to explore the same question. For an example,
-                see <a href="../conversations/">Conversations</a>.
+                <b>Tip:</b> the branch icon in the sidebar or under a reply opens <b>Start a new conversation from this reply</b>:
+                carry the research into a new chat and ask another way, or branch off from here to try another direction.
+                See <a href="../conversations/">Conversations</a>.
               </p>
             </div>
           </div>
           <h3 id="app-preview">Try a page from a reply</h3>
           <p>Choose <b>Preview app</b> beside the HTML link in the team’s reply. The page opens in the panel. Try a button, then choose <b>Reload page</b> to try it again in the same run. If it reports an error, choose <b>Add errors to message</b>, describe what you clicked and send the draft. <a href="../conversations/#app-preview">Preview from Files, or a project with npm, a Dockerfile or a compose file</a>. When it works, <b>Publish…</b> puts it online in your own free Render and Neon accounts. <a href="../conversations/#app-publish">Publish an app</a>.</p>
-        </section>
-
-        <section id="follow-up" aria-labelledby="follow-up-title">
-          <h2 id="follow-up-title">Ask one member a follow-up question</h2>
+          <h3 id="follow-up">Ask one member a follow-up question</h3>
           <p>
-            When the team has finished, select the question-mark bubble under a member's reply and type your question.
-            For example, choose QA's reply and ask “What caused the timeout?” The message box shows <b>Answered by @QA</b>.
-            Send it to give QA one turn. Lead review still runs if enabled.
+            When the team has finished, your next question goes to the member who answered last: above the box it says
+            <b>Claude answers next · Ask the whole team</b>. To ask another member, select the question-mark bubble under
+            their reply and type your question. For example, choose QA's reply and ask “What caused the timeout?” The line
+            above the box changes to <b>QA answers next</b>. Send it to give QA one turn. Lead review still runs if enabled.
           </p>
           <p>
             You can also type “What caused <code>LOGIN_TIMEOUT</code>?” directly. If only QA mentioned that error code
             in the replies to your last question, Relay selects QA for you. A test name, file path or quotation can also identify a
-            member. If several members match, Relay uses the usual team mode. To choose that mode yourself, select
-            <b>Ask the whole team</b> before sending.
+            member. To give the question to the whole team, select <b>Ask the whole team</b> before sending: your draft
+            stays, and the line says <b>A new team will take this question</b>.
           </p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/first-chat-follow-up-en.webp">
               <img src="../../assets/media/docs/first-chat-follow-up-en.webp" width="860" height="494" loading="lazy"
-                alt="QA reports LOGIN_TIMEOUT. The message box shows Answered by @QA and the Ask the whole team button above the follow-up question." />
+                alt="QA reports LOGIN_TIMEOUT. Above the follow-up question, the message box names QA as the member who answers next, beside the Ask the whole team button." />
             </a>
             <figcaption>Dev replied last, but the question about the timeout goes to QA, who reported it.</figcaption>
           </figure>
         </section>
 
-        <section id="question-usage" aria-labelledby="question-usage-title">
-          <h2 id="question-usage-title">Question usage</h2>
-          <p>
-            Expand <b>Question usage</b> below your question to see the input tokens, output tokens and cost in US
-            dollars for each completed stage. Team planning, each model check, each member's turn and lead review
-            have their own rows. Older chats may show planning and model checks together.
-          </p>
-          <p>
-            A figure the agent's CLI did not report appears as <b>Unknown</b>. The <b>Reported subtotal</b> adds
-            the available figures in each column.
-          </p>
-          <figure class="doc-figure">
-            <a href="../../assets/media/docs/first-chat-question-usage-en.webp">
-              <img src="../../assets/media/docs/first-chat-question-usage-en.webp" width="818" height="358" loading="lazy"
-                alt="Expanded Question usage table showing team planning, a Claude Code model check, Claude's turn and lead review. The reported cost subtotal is $0.0048." />
-            </a>
-            <figcaption>For this release checklist, the four stages reported 480 input tokens and 160 output tokens in total.</figcaption>
-          </figure>
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p><a href="../permissions/#not-sent">The summary is there, but the mail hasn't gone</a>. While the card is still there, nothing was sent. It's sent only when you choose <b>Confirm and send</b>.</p>
         </section>
+
+        <p class="doc-next"><a href="../teams/">Next → See how members take turns</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="use-connected-apps" aria-labelledby="use-connected-apps-title">
+            <h2 id="use-connected-apps-title">Use connected apps</h2>
+            <p>To try a file in your first chat, open <b>Common apps</b> (the four squares before the paperclip). If <b>Google Drive</b> is disabled, select <a href="../tools/#common-apps">Manage app connections</a>. Find <b>Google Drive</b> under <b>Documents and notes</b>, open the Drive row, keep the default search and read option, then select <b>Sign in with Google</b>. If you see <b>Set up Google sign-in</b>, follow the <a href="../tools/#google-oauth-setup">Google OAuth setup</a> first. Under <b>Choose members to enable this tool</b>, choose a member, return to your draft, check <b>Google Drive</b> and ask it to find a document by name. To write a Google Doc, open the connected Google account in the Drive row and click <b>Allow creating and editing documents</b>. Ask your chosen member to draft a document. Review the account, title and text before selecting <b>Create document</b> or <b>Discard</b>. <a href="../tools/#google-drive">Set up Google Docs editing</a></p>
+            <p>For <b>Microsoft Teams</b>, open its row under <b>Team messaging</b>, install PowerShell 7 if prompted, then sign in with a work or school account. Reading channel messages requires administrator consent for <code>ChannelMessage.Read.All</code> unless your tenant already granted it to Microsoft Graph PowerShell. Choose which members may read channels. To send a message, enable sending separately and confirm the draft in Relay. <a href="../tools/#microsoft-teams">Set up Microsoft Teams</a></p>
+            <p>For Slack, open <b>Team messaging → Slack</b>, follow the connection link for Claude or Codex and return to verify that account. You can also select <b>Check connections</b>. To post through Relay, enable <b>Send from Relay</b> and choose <b>Members who can draft messages</b>. These posts wait for your <b>Confirm and send</b> in the Relay chat. Claude and Codex manage permissions for posts made through their hosted connectors. <a href="../tools/#common-apps">Connect Slack</a></p>
+            <p>Under <b>Mail and calendar</b>, open <b>Mail</b> and select <b>Gmail</b>, <b>iCloud Mail</b>, <b>Outlook</b> or <b>Other mailbox</b> under <b>Choose your mail service</b>. To connect a calendar, open <b>Calendar</b>. Under <b>Choose your calendar service</b>, select <b>Google Calendar</b>, <b>iCloud Calendar</b>, <b>Outlook</b> or <b>Other (CalDAV)</b> to see the setup for your service. For Gmail or Google Calendar, select <b>Sign in with Google</b>. If prompted, choose <b>Set up Google sign-in</b> to register the shared client first. Use <b>Choose members to enable this tool</b> within either row to choose a member. Each Google or Microsoft account appears once under <b>Connected mailboxes</b> or <b>Connected calendars</b>, with its mailboxes or calendars underneath. You can remove one mailbox or calendar there. To disconnect the account from all its services, find its email under Google or Microsoft in <b>Settings → Apps → Sign-in settings (OAuth 2.0)</b>. <a href="../tools/#accounts">Manage mail and calendar accounts</a></p>
+            <p>To try a local note, open <b>Obsidian → Choose vault</b> in <b>Settings → Apps</b>. Use <b>Add vaults</b> for additional vaults. Members you enable can use every connected vault. Ask one to turn a decision from the chat into a Markdown note in a named vault. Review the vault’s full path, the note path and the proposed text, then select <b>Create note</b> or <b>Discard</b>.</p>
+            <p>To ask about a pull request, connect <b>GitHub</b> under <b>Development and browsing</b> in <b>Settings → Apps</b>. If Relay offers <b>Install GitHub CLI</b>, select it and wait for the sign-in button. The same GitHub CLI account handles chat sharing and GitHub automations. <a href="../tools/#github">Manage or sign out of that account</a></p>
+          </section>
+
+          <section id="question-usage" aria-labelledby="question-usage-title">
+            <h2 id="question-usage-title">Question usage</h2>
+            <p>
+              Expand <b>Question usage</b> below your question to see the input tokens, output tokens and cost in US
+              dollars for each completed stage. Team planning, each model check, each member's turn and lead review
+              have their own rows. Older chats may show planning and model checks together.
+            </p>
+            <p>
+              A figure the member's program did not report appears as <b>Unknown</b>. The <b>Reported subtotal</b> adds
+              the available figures in each column.
+            </p>
+            <figure class="doc-figure">
+              <a href="../../assets/media/docs/first-chat-question-usage-en.webp">
+                <img src="../../assets/media/docs/first-chat-question-usage-en.webp" width="818" height="358" loading="lazy"
+                  alt="Expanded Question usage table showing team planning, a Claude Code model check, Claude's turn and lead review. The reported cost subtotal is $0.0048." />
+              </a>
+              <figcaption>For this release checklist, the four stages reported 480 input tokens and 160 output tokens in total.</figcaption>
+            </figure>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
-            <p>Every detail of a chat (attachments, streaming, the review's timing and cost) is in the user guide on GitHub:</p>
+            <p>Every detail of a chat (attachments, replies as they are written, the review's timing and cost) is in the user guide on GitHub:</p>
             <ul>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#3-start-a-chat--new-chat-and-templates">Start a chat</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#4-chat">Chat</a></li>
@@ -587,7 +672,7 @@
         </aside>
 
         <nav class="doc-pager" aria-label="Pages">
-          <a href="../agents/" rel="prev"><span>Previous</span><b>Connect your agents</b></a>
+          <a href="../agents/" rel="prev"><span>Previous</span><b>Add members</b></a>
           <a href="../teams/" rel="next"><span>Next</span><b>Teams and modes</b></a>
         </nav>
       </div>

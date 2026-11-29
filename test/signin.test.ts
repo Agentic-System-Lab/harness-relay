@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  codeFromInput,
   inDesktopWindow,
   pageStart,
   runFirstCheck,
+  signInFailure,
   signInWhere,
   signInWithLink,
   type HeldCheck,
   type LinkDeps,
   type PageStart,
 } from '../src/web/signin';
+
+/** A link's code the server refused, as the page has it. */
+const WRONG = { message: 'wrong code', problem: 'expired' };
 
 const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const APP =
@@ -46,7 +51,8 @@ function fakePage(hash: string, o: { good?: string; signedIn?: boolean; desktop?
     },
     signIn: async (code) => {
       page.calls.push(`signIn ${code}`);
-      if (code !== o.good) throw new Error('wrong code');
+      // As the server refuses a code that does not work: 400.
+      if (code !== o.good) throw Object.assign(new Error('wrong code'), { status: 400 });
       o.good = undefined;
       page.signedIn = true;
     },
@@ -76,13 +82,13 @@ describe('signing in with a link', () => {
 
   it('gives the error of a code that does not work, and takes that code out of the address too', async () => {
     const { page, deps } = fakePage('#code=WXYZ-0000');
-    expect(await signInWithLink(deps)).toEqual({ signedIn: false, error: 'wrong code' });
+    expect(await signInWithLink(deps)).toEqual({ signedIn: false, error: WRONG });
     expect(page.hash).toBe('#/');
     expect(page.calls).toEqual(['dropCode', 'signIn WXYZ-0000', 'status']);
     // Also when the server cannot say whether the browser is signed in.
     expect(await signInWithLink(fakePage('#code=WXYZ-0000', { statusFails: true }).deps)).toEqual({
       signedIn: false,
-      error: 'wrong code',
+      error: WRONG,
     });
   });
 
@@ -104,7 +110,7 @@ describe('signing in with a link', () => {
       tabSignedIn = false;
       return signIn(code);
     };
-    expect(await signInWithLink(deps, () => tabSignedIn)).toEqual({ signedIn: false, error: 'wrong code' });
+    expect(await signInWithLink(deps, () => tabSignedIn)).toEqual({ signedIn: false, error: WRONG });
   });
 });
 
@@ -127,12 +133,12 @@ describe("the page's first check", () => {
 
   it('shows the error of a link that does not work, asking the server once', async () => {
     const { page, deps } = fakePage('#code=WXYZ-0000');
-    expect(await pageStart(deps)).toEqual({ signedIn: false, desktop: false, error: 'wrong code' });
+    expect(await pageStart(deps)).toEqual({ signedIn: false, desktop: false, error: WRONG });
     expect(page.calls).toEqual(['status', 'dropCode', 'signIn WXYZ-0000']);
     expect(await pageStart(fakePage('#code=WXYZ-0000', { desktop: true }).deps)).toEqual({
       signedIn: false,
       desktop: true,
-      error: 'wrong code',
+      error: WRONG,
     });
   });
 
@@ -198,5 +204,30 @@ describe("the first check shared by the runs of the page's effect", () => {
     await settle();
     expect(later).toEqual([{ signedIn: false, desktop: false }]);
     expect(page.calls).toEqual(['status', 'dropCode', 'signIn ABCD-EFGH', 'status']);
+  });
+});
+
+describe('what the sign-in page takes and says', () => {
+  it('takes a pasted sign-in link for its code, and a code as it is', () => {
+    expect(codeFromInput('ABCD-EFGH')).toBe('ABCD-EFGH');
+    expect(codeFromInput('  abcd efgh \n')).toBe('abcd efgh');
+    expect(codeFromInput('http://127.0.0.1:8787/#code=ABCD-EFGH')).toBe('ABCD-EFGH');
+    expect(codeFromInput('https://relay.tail1234.ts.net/?pair=1#code=WXYZ-0000')).toBe('WXYZ-0000');
+    expect(codeFromInput('https://relay.example/#code=AB%43D-EFGH')).toBe('ABCD-EFGH');
+    // A link without a code: tried as it is (the server refuses it).
+    expect(codeFromInput('http://127.0.0.1:8787/#/settings')).toBe('http://127.0.0.1:8787/#/settings');
+    expect(codeFromInput('')).toBe('');
+  });
+
+  it('says a refused link is used or expired, an answer that never came is Harness Relay out of reach', () => {
+    expect(signInFailure(Object.assign(new Error('That code is wrong or has expired.'), { status: 400 }))).toEqual({
+      message: 'That code is wrong or has expired.',
+      problem: 'expired',
+    });
+    expect(signInFailure(Object.assign(new Error('Too many'), { status: 429 })).problem).toBe('tooMany');
+    expect(signInFailure(Object.assign(new Error('Signing in is off'), { status: 404 })).problem).toBe('other');
+    // fetch's own failure, the time running out, or no key in the answer: no status.
+    expect(signInFailure(new TypeError('Failed to fetch'))).toEqual({ message: 'Failed to fetch', problem: 'offline' });
+    expect(signInFailure('gone').problem).toBe('offline');
   });
 });

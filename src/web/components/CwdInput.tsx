@@ -21,6 +21,7 @@ import {
 } from '../cwds';
 import { useT } from '../i18n';
 import { ChevronIcon, EnterIcon, FolderIcon } from './icons';
+import { folderName } from '../memory';
 
 interface Props {
   /** The working directories, the first where the agents start. */
@@ -179,7 +180,8 @@ export function CwdInput({ value, onChange, placeholder, id, ariaLabel }: Props)
     <div className={`cwd-input ${list?.pick ? 'can-pick' : ''}`} onMouseDown={focusBox}>
       {value.map((dir, i) => (
         <span key={dir} className="cwd-chip" title={dir}>
-          <span className="cwd-chip-path">{dir}</span>
+          {/* The folder's name only (design 9.2); its whole path on hover. */}
+          <span className="cwd-chip-path">{folderName(dir)}</span>
           <button
             type="button"
             className="cwd-chip-remove"

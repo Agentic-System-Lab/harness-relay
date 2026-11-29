@@ -18,39 +18,43 @@ export interface SettingsReturn {
 }
 
 /**
- * The cards of the settings page, in page order; each is the element `settings-<section>`. The model
- * backends come before every CLI: the open agents run on them, and Claude Code, Codex and Grok can run
- * on their endpoints too.
+ * Settings' five categories, in the order the page lists them on its left (a row on a phone): clicking one
+ * shows its cards alone. Each category's own name leads to its top (#/settings/members).
  */
-export const SETTINGS_SECTIONS = [
-  'overview',
-  'version',
-  'language',
-  'appearance',
-  'notifications',
-  'sandboxes',
-  'backends',
-  ...PROVIDERS.filter((p) => !isOpenProvider(p)),
-  ...OPEN_PROVIDERS,
-  'lead',
-  'apps',
-  'voice',
-  'cwd',
-  'sessions',
-  'shares',
-  'publish',
-  'handoffs',
-  'browsers',
-  'home-screen',
-  'tour',
-  'labs',
-] as const;
-/** The tool library tab and the menu of agent settings each have a direct link. */
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number] | 'tools' | 'agents';
-export const settingsCard = (section: SettingsSection) => (section === 'tools' ? 'apps' : section);
+export const SETTINGS_CATEGORIES = ['members', 'apps', 'notifications', 'appearance', 'advanced'] as const;
+export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /**
- * The rows of Settings → Apps and tools, each with a link of its own that opens it: Common apps' services
+ * The cards of each category, in page order; each is the element `settings-<section>`. A category's first
+ * entry is its own name (the top of its column; Apps and Notifications are also their first card's). The
+ * model connections come after the members: the open agents run on them, the others on their endpoints too.
+ */
+export const CATEGORY_SECTIONS = {
+  members: ['members', 'lead', 'overview', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'backends'],
+  apps: ['apps'],
+  notifications: ['notifications', 'home-screen'],
+  appearance: ['appearance', 'language', 'theme', 'voice', 'tour'],
+  advanced: ['advanced', 'version', 'cwd', 'tools', 'sandboxes', 'env', 'handoffs', 'sessions', 'publish', 'shares', 'browsers', 'labs'],
+} as const;
+
+/** Every card of the settings page and every category's top, category by category. */
+export const SETTINGS_SECTIONS = SETTINGS_CATEGORIES.flatMap((c) => CATEGORY_SECTIONS[c]);
+/** `agents`: the members' list, as older links to the agents' menu name it. */
+export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | 'agents';
+export const settingsCard = (section: SettingsSection) => (section === 'agents' ? 'overview' : section);
+
+const isSection = (name: string): name is SettingsSection => name === 'agents' || (SETTINGS_SECTIONS as readonly string[]).includes(name);
+export const isCategory = (section: SettingsSection | undefined): section is SettingsCategory =>
+  (SETTINGS_CATEGORIES as readonly string[]).includes(section ?? '');
+
+/** The category that holds a card (Members for none: the page opens there). */
+export function categoryOf(section: SettingsSection | undefined): SettingsCategory {
+  if (!section || section === 'agents') return 'members';
+  return SETTINGS_CATEGORIES.find((c) => (CATEGORY_SECTIONS[c] as readonly string[]).includes(section)) ?? 'members';
+}
+
+/**
+ * The rows of Settings → Apps, each with a link of its own that opens it: Common apps' services
  * and the computer (#/settings/apps/<item>), then the tool library's parts (#/settings/tools/<item>), each
  * in page order.
  */
@@ -84,35 +88,6 @@ export const itemId = (item: SettingsItem) => `settings-${itemTab(item)}-${item}
 /** Whether a settings card is an agent's (one per CLI). */
 export const isAgentSection = (section: SettingsSection): section is Provider => (PROVIDERS as readonly string[]).includes(section);
 
-/** The agents' cards, in page order: the links row lists them in one menu, "Agents". */
-export const AGENT_SECTIONS: Provider[] = SETTINGS_SECTIONS.filter(isAgentSection);
-
-/** An entry of the settings page's links row: a card's own link, or the agents' menu. */
-export type SettingsNavEntry = Exclude<SettingsSection, Provider | 'tools'> | 'agents';
-
-/** The entry of the links row that leads to a card: the agents' menu for an agent's card. */
-export function navEntryOf(section: SettingsSection): SettingsNavEntry {
-  const card = settingsCard(section);
-  return isAgentSection(card) ? 'agents' : card;
-}
-
-/** The links row, in page order: every card's link, the agents' gathered into one menu where the first of them is. */
-export const SETTINGS_NAV: SettingsNavEntry[] = SETTINGS_SECTIONS.map(navEntryOf).filter((e, i, all) => all.indexOf(e) === i);
-
-/**
- * Which item of a menu of `count` a key moves the focus to from item `index` (-1: none yet): the
- * arrows to the next or previous one, round the ends; Home and End to the first or last. Undefined
- * for any other key.
- */
-export function menuMove(key: string, index: number, count: number): number | undefined {
-  if (count <= 0) return undefined;
-  if (key === 'ArrowDown') return index < 0 ? 0 : (index + 1) % count;
-  if (key === 'ArrowUp') return index < 0 ? count - 1 : (index - 1 + count) % count;
-  if (key === 'Home') return 0;
-  if (key === 'End') return count - 1;
-  return undefined;
-}
-
 export function routeFromHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
   if (h.startsWith('c/')) return { page: 'chat', id: h.slice(2) };
@@ -121,8 +96,8 @@ export function routeFromHash(hash: string): Route {
   if (h === 'settings') return { page: 'settings' };
   if (h.startsWith('settings/')) {
     const [name = '', item, ...more] = h.slice('settings/'.length).split('/');
-    const section = name as SettingsSection;
-    if (section !== 'tools' && section !== 'agents' && !SETTINGS_SECTIONS.includes(section)) return { page: 'settings' };
+    if (!isSection(name)) return { page: 'settings' };
+    const section = name;
     // A row of Apps and tools, on its own tab; any other row (or more after it) opens the card alone.
     if (item !== undefined && !more.length && ((section === 'apps' && isAppsItem(item)) || (section === 'tools' && isLibraryItem(item)))) {
       return { page: 'settings', section, item };
@@ -190,76 +165,7 @@ export function openItem(item: SettingsItem): HTMLElement | null {
   return row;
 }
 
-/**
- * Whether a row its link opened shows whole with its card's top, both below the sticky links (`linksHeight`
- * and the cards' scroll margin, `gap`) in a view `viewHeight` tall: the opened row's bottom `rowBottom`
- * pixels below the card's top. Coming from a draft, the card's top holds the link back to it.
- */
-export function rowFitsUnderCard(v: { rowBottom: number; linksHeight: number; viewHeight: number }, gap = 16): boolean {
-  return v.linksHeight + gap + v.rowBottom <= v.viewHeight;
-}
-
 /** Opens a row of Apps and tools and scrolls to it, for a link whose address may be the one shown already. */
 export function revealItem(item: SettingsItem): void {
   openItem(item)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-}
-
-/** The settings card being read: the last one whose top has scrolled up to `line`, else the first card. */
-export function currentSection(tops: { section: SettingsSection; top: number }[], line: number): SettingsSection | undefined {
-  if (!tops.length) return undefined;
-  let current = tops[0]!.section;
-  for (const t of tops) if (t.top <= line) current = t.section;
-  return current;
-}
-
-/** How wide the settings links' faded ends are (`.settings-nav-links` in styles.css). */
-export const LINKS_FADE = 12;
-
-/**
- * Where the row of settings links (scrolling sideways where it does not fit) should scroll so the
- * highlighted link shows: undefined while it already does, so the row stays still as the page scrolls;
- * otherwise just far enough to bring it clear of the faded end. `link.left` is from the row's start.
- */
-export function revealLink(
-  row: { scrollLeft: number; clientWidth: number; scrollWidth: number },
-  link: { left: number; width: number },
-  fade = LINKS_FADE,
-): number | undefined {
-  const right = link.left + link.width;
-  if (link.left >= row.scrollLeft && right <= row.scrollLeft + row.clientWidth) return undefined;
-  const target = link.left < row.scrollLeft ? link.left - fade : right + fade - row.clientWidth;
-  return Math.round(Math.min(Math.max(0, row.scrollWidth - row.clientWidth), Math.max(0, target)));
-}
-
-/** The least room left between the corner button and the settings links' row below it (px). */
-export const CORNER_GAP = 6;
-
-/**
- * Whether the settings links make room for the button in the page's top-left corner (the menu on
- * phones, the collapsed sidebar's on wide screens): as soon as their row comes up to the button's
- * bottom edge (`cornerBottom`, none without such a button), not only once stuck to the top, so that
- * the button never covers a link.
- */
-export function makeRoomForCorner(linksTop: number, cornerBottom: number | undefined, gap = CORNER_GAP): boolean {
-  return cornerBottom !== undefined && linksTop < cornerBottom + gap;
-}
-
-/**
- * Where a card's top must reach to count as being read: just under the sticky links. Over the last
- * half screen of scrolling the line moves down to the bottom of the view, so the short cards at the
- * end of the page, which can never scroll up to the links, are each reached in turn.
- */
-export function readingLine(v: {
-  linksBottom: number;
-  viewBottom: number;
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-}): number {
-  const line = v.linksBottom + 24;
-  const scrollable = v.scrollHeight - v.clientHeight;
-  const sweep = Math.min(v.clientHeight / 2, scrollable);
-  const remaining = scrollable - v.scrollTop;
-  if (sweep <= 0 || remaining >= sweep) return line;
-  return line + (v.viewBottom - line) * (1 - Math.max(0, remaining) / sweep);
 }

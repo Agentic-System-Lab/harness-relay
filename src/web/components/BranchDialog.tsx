@@ -1,11 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { BranchPoint, ConversationBranchKind } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { DialogShell } from './DialogShell';
 import { BranchIcon, PlusIcon } from './icons';
-import { useDialog } from './useDialog';
 
+/**
+ * A new conversation from one reply (design §11.1): up to which reply it takes, how (a topic of its own,
+ * or a branch under this one), then Create conversation. Opened from a reply, or from the sidebar for
+ * the conversation's latest one.
+ */
 export function BranchDialog({
   id,
   title,
@@ -21,16 +25,13 @@ export function BranchDialog({
 }) {
   const { t, lang } = useI18n();
   const s = t.branchDialog;
-  const heading = useId();
-  const dialog = useRef<HTMLDivElement>(null);
+  const choice = useId();
+  const choices = useRef<HTMLFieldSetElement>(null);
   const [point, setPoint] = useState<BranchPoint | null>();
+  const [kind, setKind] = useState<ConversationBranchKind>('topic');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const creating = useRef(false);
-  const close = () => {
-    if (!creating.current) onClose();
-  };
-  useDialog(dialog, close);
 
   useEffect(() => {
     let current = true;
@@ -46,8 +47,15 @@ export function BranchDialog({
       current = false;
     };
   }, [id, messageId]);
+  // The choices come once the reply is found: the focus goes to the one picked, unless the user moved it.
+  useEffect(() => {
+    if (!point) return;
+    const box = choices.current;
+    const dialog = box?.closest<HTMLElement>('[role="dialog"]');
+    if (box && dialog && document.activeElement === dialog) box.querySelector<HTMLInputElement>('input:checked')?.focus();
+  }, [point]);
 
-  const create = async (kind: ConversationBranchKind) => {
+  const create = async () => {
     if (!point || creating.current) return;
     const sourceRoute = window.location.hash;
     creating.current = true;
@@ -55,7 +63,7 @@ export function BranchDialog({
     setError('');
     try {
       const chat = await api.branch(id, point.id, kind);
-      if (dialog.current?.isConnected && sourceRoute === window.location.hash) onCreated(chat.id);
+      if (choices.current?.isConnected && sourceRoute === window.location.hash) onCreated(chat.id);
     } catch (e) {
       creating.current = false;
       setBusy(false);
@@ -63,60 +71,65 @@ export function BranchDialog({
     }
   };
 
-  return createPortal(
-    <div className="modal-scrim" onClick={close}>
-      <div
-        className="modal branch-dialog"
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={heading}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="drawer-head">
-          <h2 id={heading}>{s.title}</h2>
-          <button type="button" className="icon-button" disabled={busy} onClick={close} aria-label={t.common.close}>
-            ×
+  return (
+    <DialogShell
+      title={s.title}
+      portal
+      className="branch-dialog"
+      closeDisabled={busy}
+      onClose={onClose}
+      footer={(close) => (
+        <>
+          <button type="button" className="ghost" disabled={busy} onClick={close}>
+            {t.common.cancel}
           </button>
-        </header>
-        <p className="branch-origin">{title}</p>
-        {point && (
-          <>
-            <div className="branch-point">
-              <span className="small muted">
-                {s.through} ·{' '}
-                <time dateTime={new Date(point.createdAt).toISOString()}>{new Date(point.createdAt).toLocaleString(lang)}</time>
-              </span>
-              {point.excerpt && <p>{point.excerpt}</p>}
-            </div>
-            <div className="branch-choices">
-              <button type="button" disabled={busy} onClick={() => void create('topic')}>
-                <PlusIcon size={18} />
-                <span>
-                  <strong>{s.topic}</strong>
-                  <small>{s.topicHint}</small>
-                </span>
-              </button>
-              <button type="button" disabled={busy} onClick={() => void create('child')}>
-                <BranchIcon size={18} />
-                <span>
-                  <strong>{s.child}</strong>
-                  <small>{s.childHint}</small>
-                </span>
-              </button>
-            </div>
-          </>
-        )}
-        {!point && !error && <p role="status">{point === null ? s.noReply : t.common.loading}</p>}
-        {busy && <p role="status">{s.copying}</p>}
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    </div>,
-    document.body,
+          <button type="button" className="primary relay-dialog-primary" disabled={!point || busy} onClick={() => void create()}>
+            {busy ? s.copying : s.create}
+          </button>
+        </>
+      )}
+    >
+      <p className="relay-dialog-intro">{s.intro}</p>
+      {point && (
+        <div className="branch-point">
+          <span className="small muted">
+            {s.through} · <span className="branch-origin">{title}</span> ·{' '}
+            <time dateTime={new Date(point.createdAt).toISOString()}>{new Date(point.createdAt).toLocaleString(lang)}</time>
+          </span>
+          {point.excerpt && <p>{point.excerpt}</p>}
+        </div>
+      )}
+      <fieldset ref={choices} className="choice-cards branch-choices" disabled={!point || busy} hidden={!point}>
+        <legend className="visually-hidden">{s.kind}</legend>
+        <label className="choice-card">
+          <input type="radio" name={choice} checked={kind === 'topic'} onChange={() => setKind('topic')} />
+          <PlusIcon size={18} />
+          <span className="choice-card-text">
+            <strong>{s.topic}</strong>
+            <small>{s.topicHint}</small>
+          </span>
+        </label>
+        <label className="choice-card">
+          <input type="radio" name={choice} checked={kind === 'child'} onChange={() => setKind('child')} />
+          <BranchIcon size={18} />
+          <span className="choice-card-text">
+            <strong>{s.child}</strong>
+            <small>{s.childHint}</small>
+          </span>
+        </label>
+      </fieldset>
+      {!point && !error && <p role="status">{point === null ? s.noReply : t.common.loading}</p>}
+      {/* Said on the main button too: here for a screen reader. */}
+      {busy && (
+        <p role="status" className="visually-hidden">
+          {s.copying}
+        </p>
+      )}
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+    </DialogShell>
   );
 }

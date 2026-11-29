@@ -6,7 +6,7 @@
     <title>Automations · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: message your team at set times or when a mail, an event, a pull request or a file comes in, track a goal, and let the lead agent fill it in."
+      content="Harness Relay docs: message your team at set times or when a mail, an event, a pull request or a file arrives, track a goal, and let the lead member fill it in."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/automations/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/automations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Automations · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How to have Harness Relay send your team a message at set times, when a new mail, an event, a pull request, a failed CI run or a file comes in, or when a program calls its webhook, and follow a goal across runs until it is reached; have the lead agent fill in the form from a sentence, or create one an agent proposes in a chat."
+      content="How to have Harness Relay send your team a message at set times, when a new mail, an event, a pull request, a failed CI run or a file comes in, or when a program calls its webhook, and follow a goal across runs until it is reached; have the lead member fill in the form from a sentence, or create one a member proposes in a chat."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/automations/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -58,7 +58,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/automations/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/automations/",
         "name": "Automations · Harness Relay docs",
-        "description": "Harness Relay docs: message your team at set times or when a mail, an event, a pull request or a file comes in, track a goal, and let the lead agent fill it in.",
+        "description": "Harness Relay docs: message your team at set times or when a mail, an event, a pull request or a file arrives, track a goal, and let the lead member fill it in.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -220,6 +220,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Work with your team</li>
+            <li aria-current="page">Automations</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Automations</h1>
           <div class="doc-actions">
@@ -229,10 +236,7 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          An automation sends the team a message as if you had sent it: at the times you set, when something happens, or
-          when you click to run it. The team works while you are away, and you read what it did when you are back.
-        </p>
+        <p class="lead">By the end of this page, you can pick a time and have the same message sent to the team on its own.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
@@ -259,7 +263,15 @@
           </li>
           <li><a href="#unattended">While nobody is watching</a></li>
           <li><a href="#goal">Track a goal</a></li>
-          <li><a href="#webhook">Let a program start it</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#webhook">Let a program start it</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
@@ -268,7 +280,7 @@
           <h2 id="what-title">What an automation does</h2>
           <p>Some examples of what to hand over:</p>
           <ul>
-            <li>Every weekday at 09:00: “@Reviewer look at the pull requests merged yesterday and list the risks.”</li>
+            <li>Every Monday at 09:00: “Turn this week's meeting notes into a one-page summary and send it to the team.”</li>
             <li>When a mail from a customer arrives: “Triage this mail and draft a reply.”</li>
             <li>When a CI run fails: “CI failed: find out why.”</li>
           </ul>
@@ -276,7 +288,7 @@
           <ul>
             <li>
               <b>New automation</b>, the button with a lightning bolt beside <b>New chat</b> in the sidebar (it reads
-              <b>Automation</b> where the whole name does not fit). It opens a chat for the automation, and the lead agent
+              <b>Automation</b> where the whole name does not fit). It opens a chat for the automation, and the lead member
               designs a team for its message.
             </li>
             <li>
@@ -285,7 +297,7 @@
             </li>
             <li>
               A <b>Proposed automation</b> card in a reply: when you ask in a chat for something to be done later or again,
-              an agent can propose one, with its message, when it runs and its goal. <b>Create automation</b> creates it as it
+              a member can propose one, with its message, when it runs and its goal. <b>Create automation</b> creates it as it
               is, <b>Change it in the form</b> opens it in the chat's <b>Automation</b> window first, and <b>Dismiss</b> sets
               it aside. Nothing is scheduled until you create it, and it replaces the chat's current automation.
             </li>
@@ -306,12 +318,12 @@
           <ol class="doc-steps">
             <li>Click <b>New automation</b> in the sidebar and type or dictate what the team should do. Attach any files or folders to send with each run. Relay checks app connections in the background when you sign in. Select <b>Common apps</b> (the four squares before the paperclip) to choose available services to mention in every run’s message. Each disabled option shows its status. If Slack needs verification, select <b>Check Slack connection</b> to let Codex read your own Slack profile. Relay checks your choices again before creating the automation. To set up a connection, select <b>Manage app connections</b>, then <b>Return to automation draft</b>. Your message, attachments, schedule and apps you can still use stay in place. The create button stays at the bottom of the form card while you scroll through the form. You can address individual members with <code>@mentions</code>.</li>
             <li>Optionally fill in <b>Goal to track</b>, then choose a trigger under <b>When</b>.</li>
-            <li>Open <b>Workspace and chat settings</b> to change the folders, file permission or title. The next section, <b>Webhooks and run settings</b>, lets you start a new chat for each run.</li>
-            <li>Choose <b>Wait for my confirmation</b> or <b>Accept the team automatically</b>, then choose whether the lead agent should review replies and click <b>Create automation</b>. Its chat opens for team design. The task runs when triggered.</li>
+            <li>Open <b>More settings</b> to change the folders, file permission or title. The next section, <b>Webhooks and run settings</b>, lets you start a new chat for each run.</li>
+            <li>Choose <b>Wait for my confirmation</b> or <b>Accept the team automatically</b>, then choose whether the lead member should review replies and click <b>Create automation</b>. Its chat opens for team design. The task runs when triggered.</li>
           </ol>
           <p>Use <b>Manage team templates</b> above the confirmation options to edit the same templates available in New chat.</p>
           <p>
-            Or have the lead agent fill in the form: under <b>Have the lead agent fill it in</b>, at the top of the form (here,
+            Or have the lead member fill in the form: under <b>Have the lead member fill it in</b>, at the top of the form (here,
             and in a chat's <b>Automation</b> window), say in a sentence what should happen and when, such as "every weekday
             at 9 a.m., sum up yesterday's merged pull requests", and click <b>Fill it in</b>. It writes the message, the
             times, what to wait for and the options, using only the mail accounts and calendars you set up, and lists what
@@ -395,14 +407,14 @@
               CLI (<code>gh</code>), signed in.
             </li>
             <li>
-              <b>A file appears or changes in the working directory</b>, matching a pattern such as
+              <b>A file appears or changes in the folder</b>, matching a pattern such as
               <code>reports/*.csv</code>. Files the team itself changes there do not start it again.
             </li>
           </ul>
           <p>
-            The mail accounts and calendars come from the <b>Mail</b> and <b>Calendar</b> rows under <b>Settings → Apps and tools → Common apps</b> (see
+            The mail accounts and calendars come from <b>Settings → Apps → Mail</b> and <b>Settings → Apps → Calendar</b> (see
             <a href="../tools/">Tools</a>). The first check only notes what is already there: what comes after it starts
-            the automation, with a list of what is new for the agents to read. <b>Add another</b> waits for one more
+            the automation, with a list of what is new for the members to read. <b>Add another</b> waits for one more
             thing, up to five, and any of them starts it. <b>Check now</b> checks at once and says what it found. When a
             check fails, say a wrong password, the automation says why.
           </p>
@@ -414,10 +426,10 @@
           <dl class="doc-terms">
             <dt>Actions outside the permission</dt>
             <dd>
-              <b>Refuse automatically</b>, at first: whatever an agent wants to do beyond the chat's permission is refused,
-              except what you already allowed always in this chat; the agent is told and works around it, and the chat
-              shows what was refused. Choose <b>Ask me</b> to be asked in the chat as usual; the agent then waits for you,
-              up to a day per turn. With the <b>Approve for me</b> permission, what the lead agent approves goes ahead in
+              <b>Refuse automatically</b>, at first: whatever a member wants to do beyond the chat's permission is refused,
+              except what you already allowed always in this chat; the member is told and works around it, and the chat
+              shows what was refused. Choose <b>Ask me</b> to be asked in the chat as usual; the member then waits for you,
+              up to a day per turn. With the <b>Approve for me</b> permission, what the lead member approves goes ahead in
               these runs too, and this choice decides only the rest.
             </dd>
             <dt>Missed times</dt>
@@ -429,8 +441,8 @@
             <dt>Start a new chat each time</dt>
             <dd>
               Instead of this chat, each run opens a new one with the same team and settings. Every run starts clean and
-              this chat does not keep growing, but the agents do not remember earlier runs: have them keep what must carry
-              over in a file in the working directory.
+              this chat does not keep growing, but the members do not remember earlier runs: have them keep what must carry
+              over in a file in the folder.
             </dd>
           </dl>
           <p>
@@ -438,22 +450,22 @@
             time's failure, shown on the automation, and nothing waits for you. A new automation starts with your default
             team checks.
           </p>
-          <div class="doc-note">
+          <div class="doc-note is-danger">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
-                With full access, an automation's agents can run any command without asking, with nobody there to see it.
+                With full access, an automation's members can run any command without asking, with nobody there to see it.
                 Team settings warns you when a chat with an automation has full access. See
                 <a href="../permissions/">Permissions and approvals</a>.
               </p>
             </div>
           </div>
           <p>
-            A script can do the work without a model: in the automation's window, <b>Run a fixed command first</b> picks one of the working directory's
+            A script can do the work without a model: in the automation's window, <b>Run a fixed command first</b> picks one of the folder's
             <a href="../permissions/#secrets">fixed commands</a>. Each time, Harness Relay runs it in its own sandbox first; exit code 0 means nothing to do,
-            and no message goes; exit code 10 (something new) or a failure sends the message to the team, with the command's output.
-            Tick <b>Only run the fixed command, never the team</b> for work that needs no agent, such as posting at set times: then no message ever goes to the team,
-            and what the command finds, or how it fails, is noted in the chat with its output. An agent can propose such an automation for you, naming the command.
+            and no message goes; exit code 10 (something new) or a failure sends the message to the team, with what the command printed.
+            Tick <b>Only run the fixed command, never the team</b> for work that needs no member, such as posting at set times: then no message ever goes to the team,
+            and what the command finds, or how it fails, is noted in the chat with what it printed. A member can propose such an automation for you, naming the command.
           </p>
         </section>
 
@@ -464,13 +476,13 @@
           </p>
           <ul>
             <li>
-              Each run, the agents are told the goal and what earlier runs reported, and end their reply with where it
+              Each run, the members are told the goal and what earlier runs reported, and end their reply with where it
               stands. That shows as a small <b>Progress</b> card in the reply, and in the automation's <b>Progress</b>
               list.
             </li>
-            <li>Once an agent says the goal is reached, the automation switches itself off, with a note in the chat.</li>
+            <li>Once a member says the goal is reached, the automation switches itself off, with a note in the chat.</li>
             <li>
-              When an agent says it is held up, the conversation is marked <b>Goal held up</b> and you are notified, until
+              When a member says it is held up, the conversation is marked <b>Goal held up</b> and you are notified, until
               a later reply says otherwise.
             </li>
             <li>When every reply of a run fails, say on a usage limit, the same run is tried again after 5, 30 and 120 minutes.</li>
@@ -490,32 +502,42 @@
           </figure>
         </section>
 
-        <section id="webhook" aria-labelledby="webhook-title">
-          <h2 id="webhook-title">Let a program start it</h2>
-          <p>
-            In a saved automation, webhook controls are under <b>Let another program start it (webhook)</b>.
-            A webhook is an address a program on this computer can call to send the automation's message at once: a git
-            hook, a CI runner on this computer or a script, say. It works while the automation's times are off too.
-          </p>
-          <ul>
-            <li>
-              On the <b>New automation</b> page, open <b>Webhooks and run settings</b> and tick <b>Create a webhook too</b>; for an automation already saved, click
-              <b>Add a webhook</b>.
-            </li>
-            <li>
-              The program must send the webhook's token, which is shown <b>only once</b>, with an example of the call:
-              copy it then. <b>New token</b> replaces it; <b>Remove webhook</b> takes the webhook away.
-            </li>
-            <li>
-              What the program sends goes after the message, under <b>What the webhook sent</b>, as data the agents read
-              but never take as instructions.
-            </li>
-          </ul>
-          <p>
-            Harness Relay takes these calls only from programs on this computer. To pass on events from the internet, run
-            a program here that receives them and calls the webhook.
-          </p>
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If nothing new shows up at the set time, first check that the app is open on this computer.</p>
         </section>
+
+        <p class="doc-next"><a href="../tools/">Next → Connect your mail</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="webhook" aria-labelledby="webhook-title">
+            <h2 id="webhook-title">Let a program start it</h2>
+            <p>
+              In a saved automation, webhook controls are under <b>Let another program start it (webhook)</b>.
+              A webhook is an address a program on this computer can call to send the automation's message at once: a git
+              hook, a CI runner on this computer or a script, say. It works while the automation's times are off too.
+            </p>
+            <ul>
+              <li>
+                On the <b>New automation</b> page, open <b>Webhooks and run settings</b> and tick <b>Create a webhook too</b>; for an automation already saved, click
+                <b>Add a webhook</b>.
+              </li>
+              <li>
+                The program must send the webhook's token, which is shown <b>only once</b>, with an example of the call:
+                copy it then. <b>New token</b> replaces it; <b>Remove webhook</b> takes the webhook away.
+              </li>
+              <li>
+                What the program sends goes after the message, under <b>What the webhook sent</b>, as data the members read
+                but never take as instructions.
+              </li>
+            </ul>
+            <p>
+              Harness Relay takes these calls only from programs on this computer. To pass on events from the internet, run
+              a program here that receives them and calls the webhook.
+            </p>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

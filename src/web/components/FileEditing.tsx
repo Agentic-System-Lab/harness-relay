@@ -7,6 +7,7 @@ import { useT } from '../i18n';
 import type { Messages } from '../locales/zh-TW';
 import { toBase64 } from '../util';
 import { CopyButton } from './CopyButton';
+import { DiscardConfirm } from './DiscardConfirm';
 import { CopyIcon, PlusIcon } from './icons';
 import '../filesEdit.css';
 
@@ -41,6 +42,8 @@ export function FileEditor({
   const [draft, setDraft] = useState(original);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<{ changed: boolean; message: string } | null>(null);
+  /** Cancel with changes not saved: asking whether to discard them (DiscardConfirm). */
+  const [asking, setAsking] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const dirty = isDirty(original, draft);
   const report = useRef(onDirty);
@@ -79,10 +82,13 @@ export function FileEditor({
       setSaving(false);
     }
   };
-  const cancel = () => {
-    if (dirty && !confirm(t.filesEdit.discard)) return;
+  const discard = () => {
     report.current(false);
     onDone(false);
+  };
+  const cancel = () => {
+    if (dirty) setAsking(true);
+    else discard();
   };
 
   return (
@@ -134,6 +140,15 @@ export function FileEditor({
         // Prose wraps; code and tables (a CSV's rows) keep a line to a line.
         wrap={isMarkdown(name) || /\.txt$/i.test(name) ? 'soft' : 'off'}
       />
+      {asking && (
+        <DiscardConfirm
+          onDiscard={() => {
+            setAsking(false);
+            discard();
+          }}
+          onKeep={() => setAsking(false)}
+        />
+      )}
     </div>
   );
 }

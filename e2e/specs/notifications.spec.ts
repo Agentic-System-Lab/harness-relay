@@ -119,7 +119,7 @@ test.describe('notifications and sound', () => {
     expect(notes).toEqual([
       {
         title: 'Harness Relay',
-        body: "Notifications are on: you'll be told here when an agent finishes or needs you.",
+        body: "Notifications are on: you'll be told here when a member finishes or needs you.",
         tag: 'relay-test',
         silent: true,
       },
@@ -141,7 +141,7 @@ test.describe('notifications and sound', () => {
 
     const id = await startChat(page, 'Tell me when you are done');
     await expect(awaitingPlan(page)).toBeVisible();
-    await expect.poll(() => bodies(page), { timeout: 15_000 }).toContain("The lead agent's team is ready for you to confirm");
+    await expect.poll(() => bodies(page), { timeout: 15_000 }).toContain("The lead member's team is ready for you to confirm");
     await confirmTeam(page);
     await finishedReply(page, 'Claude');
     await expect
@@ -246,7 +246,7 @@ test.describe('the notification inbox', () => {
     await expect(items.nth(0)).toContainText('Tell me when you are done');
     await expect(items.nth(0)).toContainText('Claude finished replying');
     await expect(items.nth(0)).toContainText('Hello from Claude (Claude Code). You said: “Tell me when you are done”.');
-    await expect(items.nth(1)).toContainText("The lead agent's team is ready for you to confirm");
+    await expect(items.nth(1)).toContainText("The lead member's team is ready for you to confirm");
 
     await items.nth(0).click();
     await page.waitForURL(new RegExp(`#/c/${id}$`));
@@ -262,7 +262,7 @@ test.describe('the notification inbox', () => {
     await expect(dialog.getByRole('button', { name: 'Mark all as read' })).toBeDisabled();
     acceptNextDialog(page);
     await dialog.getByRole('button', { name: 'Clear all' }).click();
-    await expect(dialog).toContainText('No notifications yet.');
+    await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
     await expect(dialog.getByRole('button', { name: 'Clear all' })).toBeDisabled();
     expect(await relay.api<InboxItem[]>('/api/notifications')).toEqual([]);
     await page.keyboard.press('Escape');

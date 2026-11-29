@@ -69,9 +69,9 @@ describe("the landing page's header", () => {
     expect(inside(480, '.ui-approval .ui-btn')).toContain('white-space: normal;');
     // So do the changes card's ("Apply to working directory").
     expect(inside(480, '.ui-changes .ui-btn')).toContain('white-space: normal;');
-    // The headline scales with the screen, so that the phrases it keeps whole fit.
+    // The headline takes the display token's phone size (32/42), so that the phrases it keeps whole fit.
     expect(rule('.phrase')).toContain('white-space: nowrap;');
-    expect(inside(380, 'h1')).toContain('font-size: min(2.6rem, 11.4vw);');
+    expect(inside(640, 'h1')).toContain('font-size: 32px;');
     // The header's controls draw closer, and the page's sides narrow.
     expect(inside(360, ':root')).toContain('--gutter: 12px;');
     expect(inside(360, '.header-tools')).toContain('gap: 6px;');

@@ -12,6 +12,7 @@ export function CreationOptions({
   titlePlaceholder,
   schedule,
   onDrafting,
+  bare,
 }: {
   team: Team;
   onTeam: (team: Team) => void;
@@ -23,14 +24,12 @@ export function CreationOptions({
   schedule?: ConversationSchedule;
   /** Told while the lead agent writes the team checks: the page holds its submit button meanwhile. */
   onDrafting?: (busy: boolean) => void;
+  /** Inside a disclosure of the page's own (New chat's "More settings"): the fields alone. */
+  bare?: boolean;
 }) {
   const t = useT();
-  return (
-    <details className="chat-options">
-      <summary>
-        <strong>{t.newChat.options}</strong>
-        <span className="muted small">{[t.permissions[permissionLevel(team.settings)].label, ...cwdsOf(team.settings)].join(' · ')}</span>
-      </summary>
+  const fields = (
+    <>
       <TeamEditor
         value={team}
         onChange={onTeam}
@@ -44,6 +43,16 @@ export function CreationOptions({
         <span>{t.newChat.optionalTitle}</span>
         <input className="title-input" value={title} placeholder={titlePlaceholder} onChange={(e) => onTitle(e.target.value)} />
       </label>
+    </>
+  );
+  if (bare) return fields;
+  return (
+    <details className="chat-options">
+      <summary>
+        <strong>{t.newChat.options}</strong>
+        <span className="muted small">{[t.permissions[permissionLevel(team.settings)].label, ...cwdsOf(team.settings)].join(' · ')}</span>
+      </summary>
+      {fields}
     </details>
   );
 }

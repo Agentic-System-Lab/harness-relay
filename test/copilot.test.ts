@@ -983,7 +983,7 @@ describe("Copilot's home and settings for one run", () => {
     expect(copilotEnv({ COPILOT_HOME: join(home, '.copilot') }, '/run', [], undefined, home).COPILOT_SKILLS_DIRS).toBe(agents);
     // The user's own skill folders stay, first.
     expect(copilotEnv({ COPILOT_SKILLS_DIRS: '/s' }, '/run', [], undefined, home).COPILOT_SKILLS_DIRS).toBe(`/s,${agents}`);
-    // Another account, or the CLIs' own folder (Settings → Agent sessions): Copilot does not read them in
+    // Another account, or the CLIs' own folder (Settings → Advanced → Members' work history): Copilot does not read them in
     // that home, nor does its run.
     expect(copilotEnv({ COPILOT_HOME: '/acct' }, '/run', [], undefined, home)).not.toHaveProperty('COPILOT_SKILLS_DIRS');
     // Skills left out: no skill folder at all.

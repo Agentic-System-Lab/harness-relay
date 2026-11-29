@@ -87,7 +87,7 @@ Put several names in one list, separated by commas. On the computer itself, http
 
 ## 3. Open it on your phone
 
-Turn Tailscale on in the phone and open the address from step 1, for example `https://my-computer.tail1234.ts.net`. The first time, it shows the sign-in page: on the computer, open **Settings → Connect your phone → Sign in another device**, and type the code it shows on the phone (or open its link there). The chat, **Settings & sign-in** and voice input then work as they do on the computer, in a layout made for small screens.
+Turn Tailscale on in the phone and open the address from step 1, for example `https://my-computer.tail1234.ts.net`. The first time, it shows the sign-in page: on the computer, open **Settings → Notifications → Open on another device → Sign in another device**, and on the phone paste its link or type its code under **Paste the link or code**, then press **Continue** (or open the link there). The chat, **Settings & sign-in** and voice input then work as they do on the computer, in a layout made for small screens.
 
 - **Working directories** are folders on the computer, not on the phone.
 - **Files the agents make** (a PDF, slides, a spreadsheet…): tap the link in the reply, or **Download** in **Files**, and the file is saved on the phone: on an iPhone or iPad in the Files app under **Downloads** (Safari may ask first), on Android in **Downloads**.
@@ -105,7 +105,7 @@ On the computer running Relay, previews use a fresh `p-….localhost` hostname o
 
 An icon on the home screen, Harness Relay's three dots, opens the chat with one tap. It only works while Tailscale is on in the phone and the computer can be reached.
 
-In Harness Relay, open **Settings → Connect your phone** for an illustrated walkthrough. Pick iPhone or Android to see where to tap. [Apple’s iPhone guide](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [Google’s Android guide](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid).
+In Harness Relay, open **Settings → Notifications → Open on another device** for an illustrated walkthrough. Pick iPhone or Android to see where to tap. [Apple’s iPhone guide](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [Google’s Android guide](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid).
 
 <img src="media/mobile-home-screen-en.png" alt="The Android home screen guide as it appears on a phone" width="320">
 
@@ -127,7 +127,7 @@ Installed this way, Harness Relay opens as its own app, without Chrome's address
 
 ### Notifications on the phone
 
-To hear when agents finish or need you with the phone in your pocket, open **Settings & sign-in → Notifications and sound** on the phone (on an iPhone or iPad, in the icon on the home screen: Safari's own tabs get no notifications) and turn on **Show notifications**. The phone then gets push notifications even when Harness Relay is closed or the phone is locked, while the computer runs Harness Relay and reaches the internet; Tailscale need not be on in the phone for them, only to open the chat. See [Notifications and sound](user-guide.md#notifications-and-sound).
+To hear when agents finish or need you with the phone in your pocket, open **Settings & sign-in → Notifications** on the phone (on an iPhone or iPad, in the icon on the home screen: Safari's own tabs get no notifications) and turn on **Show notifications**. The phone then gets push notifications even when Harness Relay is closed or the phone is locked, while the computer runs Harness Relay and reaches the internet; Tailscale need not be on in the phone for them, only to open the chat. See [Notifications and sound](user-guide.md#notifications-and-sound).
 
 ### Check the flow on your phone
 
@@ -160,7 +160,7 @@ If you send conversations to [AgentsView](user-guide.md#agent-sessions-the-clis-
    The sharing comes back by itself after a restart of the computer; AgentsView doesn't, so start it again then.
 4. Open `https://my-computer.tail1234.ts.net:9999` on the phone. You can add it to the home screen like Harness Relay.
 
-In **Settings → Agent sessions → AgentsView**, keep `http://127.0.0.1:9999` as the address: Harness Relay sends the conversations from the computer itself. Enter the tailnet address (`https://my-computer.tail1234.ts.net:9999`) under **Address to open it**, so that **Open AgentsView** opens it, on the phone too.
+In **Settings → Advanced → Members' work history → AgentsView**, keep `http://127.0.0.1:9999` as the address: Harness Relay sends the conversations from the computer itself. Enter the tailnet address (`https://my-computer.tail1234.ts.net:9999`) under **Address to open it**, so that **Open AgentsView** opens it, on the phone too.
 
 ## Keep it running
 
@@ -245,7 +245,7 @@ On a server:
 
 ## Security
 
-- **Only browsers you signed in can use it**, with the permissions the agents have on that computer; every device in your tailnet can still reach its sign-in page. If other people share your tailnet, also use Tailscale's [access controls](https://tailscale.com/kb/1018/acls) so that only your own devices can reach that computer. Sign out a phone you no longer use in **Settings → Signed-in browsers**.
+- **Only browsers you signed in can use it**, with the permissions the agents have on that computer; every device in your tailnet can still reach its sign-in page. If other people share your tailnet, also use Tailscale's [access controls](https://tailscale.com/kb/1018/acls) so that only your own devices can reach that computer. Sign out a phone you no longer use in **Settings → Advanced → Signed-in browsers**.
 - **Don't use `tailscale funnel`.** It publishes the page to the whole internet.
 - **Don't start the server with `HOST=0.0.0.0`** to reach it over your Wi-Fi. Anyone on the same network could then drive agents with write access, over plain HTTP, and the phone's browser would not allow the microphone.
 - **Your machine's name becomes public.** With HTTPS certificates on, Tailscale records the full name of each machine that gets a certificate (`my-computer.tail1234.ts.net`) in public Certificate Transparency logs. Don't use a machine name you want to keep private.

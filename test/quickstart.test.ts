@@ -22,10 +22,10 @@ describe('commands people copy', () => {
     }
   });
 
-  it('starts with downloading, connecting an assistant and asking a question, with a manual choice of system', () => {
+  it('starts with downloading, adding a member and asking a question, with a manual choice of system', () => {
     for (const [page, titles] of [
-      ['site/index.html', ['Download the desktop app', 'Connect one assistant', 'Ask your first question']],
-      ['site/zh-TW/index.html', ['下載桌面版', '連接一個助理', '提出第一個問題']],
+      ['site/index.html', ['Download the desktop app', 'Add one member', 'Ask your first question']],
+      ['site/zh-TW/index.html', ['下載桌面版', '加入一位成員', '提出第一個問題']],
     ] as const) {
       const steps = read(page).match(/<ol class="steps">([\s\S]*?)<\/ol>/)![1];
       expect([...steps.matchAll(/<h3>([^<]+)<\/h3>/g)].map((title) => title[1])).toEqual(titles);

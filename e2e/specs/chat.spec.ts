@@ -8,11 +8,16 @@ import {
   awaitingPlan,
   chatId,
   confirmTeam,
+  composer,
   finishedReply,
+  openTeamChat,
   replies,
   send,
   settled,
   startChat,
+  sendToTeam,
+  unfoldPlan,
+  TURN_MS,
 } from '../support/app';
 import { eachHalf, sharedPermission, teamOf, withClis } from '../support/clis';
 
@@ -114,9 +119,12 @@ test.describe('auto team with exhausted CLI quotas', () => {
     const claudeUsage = relay.fakeLog().find((entry) => entry.cli === 'claude' && entry.usage === 42);
     expect(claudeUsage?.home).toBeTruthy();
     writeFileSync(join(claudeUsage!.home!, 'e2e-plan-exhausted'), '');
-    await send(page, 'Choose Claude again e2e:team=claude');
-    await expect(page.locator('.plan-card').last()).toContainText('adjusted to use available accounts or models');
+    // Claude answered alone: the whole team (a new design) only when asked.
+    await sendToTeam(page, 'Choose Claude again e2e:team=claude');
     await expect((await finishedReply(page, 'Claude')).locator('.provider-tag')).toHaveText('Codex');
+    // Used at once, the design folds once its team answered (unless it explains a fallback); opened, it says what it adjusted.
+    if (await page.locator('.plan-card.plan-folded').count()) await unfoldPlan(page);
+    await expect(page.locator('.plan-card').last()).toContainText('adjusted to use available accounts or models');
 
     const conv = await settled(relay, id);
     expect(conv.messages.findLast((m) => m.plan)?.plan?.agents?.map((a) => a.provider)).toEqual(['codex']);
@@ -132,7 +140,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
       await relay.api('/api/settings', { method: 'PUT', body: { lead: { provider: 'claude' } } });
       const id = await startChat(page, 'Choose a team', { permission: 'read-only' });
       const card = awaitingPlan(page);
-      const warning = card.getByText(/The lead agent \(Claude Code\) reached its 5-hour limit/);
+      const warning = card.getByText(/The lead member \(Claude Code\) reached its 5-hour limit/);
       await expect(warning).toContainText('reported reset time');
       await expect(card).toContainText('Default team for this task · General-question panel');
       await page.reload();
@@ -152,7 +160,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
       const id = await startChat(page, 'Choose a team', { autoConfirm: true, permission: 'read-only' });
       const card = page.locator('.plan-card.failed');
       await expect(card.getByRole('status').filter({ hasText: 'No models are available for this team.' })).toBeVisible();
-      await expect(card.getByRole('status').filter({ hasText: /lead agent .* was unavailable for this design/ })).toBeVisible();
+      await expect(card.getByRole('status').filter({ hasText: /lead member .* was unavailable for this design/ })).toBeVisible();
 
       const conv = await settled(relay, id);
       expect(conv.messages.find((m) => m.plan)?.plan?.status).toBe('failed');
@@ -316,9 +324,16 @@ test.describe('a new chat', () => {
 
   test("with the lead agent's teams used without asking, the team answers right away", async ({ page }) => {
     await startChat(page, 'Hello there', { autoConfirm: true });
-    await expect(page.locator('.plan-card').last()).toContainText('Used without asking', { timeout: DESIGN_MS });
-    await expect(await finishedReply(page, 'Claude')).toContainText('You said: “Hello there”.');
+    await expect(await finishedReply(page, 'Claude', DESIGN_MS + TURN_MS)).toContainText('You said: “Hello there”.');
     await expect(awaitingPlan(page)).toHaveCount(0);
+    // Once its team answered, the design gives the answer the room: one line, and View team opens it.
+    const folded = page.locator('.plan-card.plan-folded');
+    await expect(folded).toHaveText(/^Answered: @Claude.*View team$/);
+    await unfoldPlan(page);
+    await expect(page.locator('.plan-card').last()).toContainText('Used without asking');
+    await expect(page.locator('.plan-card').last().locator('.plan-members strong')).toHaveText(['@Claude']);
+    await page.locator('.plan-card').last().getByRole('button', { name: 'Hide' }).click();
+    await expect(folded).toBeVisible();
   });
 
   // The CLIs with a sign-in, then the open agents (those whose fake is written), each in teams the lead
@@ -356,4 +371,20 @@ test.describe('a new chat', () => {
     await expect(await finishedReply(page, 'Codex')).toContainText('You said: “Second question”.');
     await expect(replies(page, 'Claude')).toHaveCount(1);
   });
+});
+
+test('offline, the chat says it cannot reach Harness Relay, keeps the draft, and reconnects by itself', async ({ page, relay }) => {
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  const box = composer(page);
+  await box.fill('Half a thought');
+  await page.context().setOffline(true);
+  const banner = page.locator('.offline-banner');
+  await expect(banner).toContainText("Can't reach Harness Relay on this computer. Your draft is still here.");
+  await expect(banner).toContainText('Reconnecting');
+  // Neutral, its dot amber: no card waits for the user here.
+  await expect(banner.locator('i.warn')).toHaveCount(1);
+  await expect(box).toHaveValue('Half a thought');
+  await page.context().setOffline(false);
+  await expect(banner).toBeHidden();
+  await expect(box).toHaveValue('Half a thought');
 });

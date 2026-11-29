@@ -101,7 +101,7 @@ describe('naming the team the lead agent chose', () => {
     expect(question.aborted).toBe(en.plan.aborted);
     const schedule = planWording({ status: 'planning', lead, forSchedule: true }, zhTW, 'Claude Code');
     expect(schedule).toEqual({
-      planning: '首席 agent（Claude Code）正在為這個自動任務組隊…',
+      planning: '首席成員（Claude Code）正在為這個自動任務組隊…',
       confirmHint: zhTW.plan.confirmHintSchedule,
       aborted: zhTW.plan.abortedSchedule,
     });
@@ -124,12 +124,12 @@ describe('naming the team the lead agent chose', () => {
     const base = { status: 'ready', source: 'fallback', lead } as const;
     const reason = '首席 agent 沒有給出可用的團隊設計（You’ve hit your weekly limit · resets Nov 20, 6pm (Asia/Taipei)），改用預設範本。';
     expect(fallbackExplanation({ ...base, reason }, zhTW, 'zh-TW')).toEqual({
-      explanation: '首席 agent（Claude Code）的每週額度已達上限。服務回報的重設時間為 Nov 20, 6pm (Asia/Taipei)。',
+      explanation: '首席成員（Claude Code）的每週額度已達上限。服務回報的重設時間為 Nov 20, 6pm (Asia/Taipei)。',
       diagnostic: reason,
     });
     const quota = 'The lead agent did not produce a usable team design (quota exceeded); keeping the current team.';
     expect(fallbackExplanation({ ...base, reason: quota }, en, 'en').explanation).toBe(
-      'The lead agent (Claude Code) reached its usage limit.',
+      'The lead member (Claude Code) reached its usage limit.',
     );
     for (const detail of [
       'Reached your weekly usage limit. The provider could not provide a reset time.',
@@ -203,7 +203,7 @@ describe("the lead agent's review in a copied conversation", () => {
     );
     expect(md).toContain(
       [
-        "*Lead agent's review*: Both agree.",
+        "*Lead member's review*: Both agree.",
         '',
         '**Look closely**',
         '',

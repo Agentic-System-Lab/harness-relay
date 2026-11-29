@@ -78,7 +78,7 @@ test('Settings keeps the keys, a static preview publishes in one click, and Sett
   }
 
   const { panel } = await previewSite(page, relay, 'Hello from Relay');
-  await panel.getByRole('button', { name: 'Publish…' }).click();
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Publish to the cloud' });
   await expect(dialog).toContainText('A private GitHub repository, relay-test/site');
   await expect(dialog).toContainText('A free Render static site');
@@ -114,7 +114,7 @@ test('Settings keeps the keys, a static preview publishes in one click, and Sett
   await expect(dialog).toHaveCount(0);
 
   // Publishing again updates the same site with a new commit.
-  await panel.getByRole('button', { name: 'Publish…' }).click();
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(dialog).toContainText('A new commit pushed to relay-test/site, then deployed');
   await expect(dialog.getByLabel('Name')).toHaveCount(0);
   await dialog.getByLabel('I understand that anyone with its address can open this app.').check();
@@ -141,18 +141,21 @@ test('Settings keeps the keys, a static preview publishes in one click, and Sett
 
 test('publishing says what Settings still needs, and refuses files changed since the preview', async ({ page, relay, cloud }) => {
   const { panel, site } = await previewSite(page, relay, 'Before');
-  await panel.getByRole('button', { name: 'Publish…' }).click();
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Publish to the cloud' });
   const setup = dialog.getByRole('alert').filter({ hasText: 'Set these up first:' });
   await expect(setup).toContainText("Render's API key");
-  await expect(setup.getByRole('link', { name: 'Go to Settings → Publish to the cloud' })).toHaveAttribute('href', '#/settings/publish');
+  await expect(setup.getByRole('link', { name: 'Go to Settings → Advanced → Publish to the cloud' })).toHaveAttribute(
+    'href',
+    '#/settings/publish',
+  );
   await dialog.getByLabel('I understand that anyone with its address can open this app.').check();
   await expect(dialog.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
 
   // The files change after the preview started: what is published would not be what was tried.
   writeFileSync(join(site, 'index.html'), '<h1>After</h1>');
-  await panel.getByRole('button', { name: 'Publish…' }).click();
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText("The folder's files changed since the preview started. Rebuild the preview");
   expect(cloud.requests).toEqual([]);
 });

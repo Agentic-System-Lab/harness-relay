@@ -6,8 +6,9 @@ const FOCUSABLE =
 
 /**
  * Basic modal dialog behaviour for the element in `ref` (give it tabIndex={-1}): focus moves into it on
- * open, Tab stays inside it, Escape closes it, and focus goes back to where it was on close. Only the
- * top dialog takes keys, when one opens over another (src/web/dialogs.ts).
+ * open (to the element marked `data-autofocus`, its first field or, with none, its main button; else the
+ * dialog itself), Tab stays inside it, Escape closes it, and focus goes back to where it was on close.
+ * Only the top dialog takes keys, when one opens over another (src/web/dialogs.ts).
  */
 export function useDialog(ref: RefObject<HTMLElement | null>, onClose: () => void, enabled = true): void {
   const close = useRef(onClose);
@@ -17,7 +18,8 @@ export function useDialog(ref: RefObject<HTMLElement | null>, onClose: () => voi
     const dialog = ref.current;
     if (!enabled || !dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.focus();
+    const first = dialog.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)');
+    (first ?? dialog).focus();
     const entry = openDialog();
 
     const onKey = (e: KeyboardEvent) => {

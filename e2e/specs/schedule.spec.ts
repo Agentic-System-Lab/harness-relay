@@ -5,7 +5,18 @@ import { join } from 'node:path';
 import { expect, test } from '../fixtures';
 import type { Conversation, VoiceStatus } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
-import { chooseChatAction, confirmTeam, finishedReply, openTeamChat, send } from '../support/app';
+import {
+  changeStep,
+  chooseChatAction,
+  chooseWhen,
+  confirmTeam,
+  finishedReply,
+  flowNext,
+  openFlowMore,
+  openMoreSettings,
+  openTeamChat,
+  send,
+} from '../support/app';
 import { syntheticMicrophone } from '../support/voice';
 import { withClis } from '../support/clis';
 
@@ -19,6 +30,8 @@ test.describe('schedules', () => {
     await chooseChatAction(page, 'Automation');
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await expect(drawer).toBeVisible();
+    // A new one, in three steps: the message first.
+    await expect(drawer.getByRole('heading', { name: 'What should the team do?' })).toBeVisible();
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Check the build');
     await drawer
       .locator('input[type=file]:not([webkitdirectory])')
@@ -29,9 +42,15 @@ test.describe('schedules', () => {
     await expect(drawer.getByRole('button', { name: en.voice.start })).toBeVisible();
     await expect(drawer.getByRole('textbox', { name: 'Message to send the team' })).toHaveValue('Check the build');
     await expect(drawer.getByRole('button', { name: en.composer.removeFile('build.txt') })).toBeVisible();
-    await drawer.getByRole('radio', { name: 'Every day' }).click();
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
-    // Saved, it closes; the sidebar shows the chat has a schedule.
+    await flowNext(drawer).click();
+    // Then when, with its next time; then the summary to confirm.
+    await chooseWhen(drawer, 'Every day');
+    await expect(drawer.getByText(/^Next: (today|tomorrow) at 09:00$/)).toBeVisible();
+    await flowNext(drawer).click();
+    await expect(drawer.locator('.flow-summary')).toContainText('Check the build');
+    await expect(drawer.locator('.flow-summary')).toContainText('Every day at 09:00');
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
+    // Created, it closes; the sidebar shows the chat has a schedule.
     await expect(drawer).toBeHidden();
     await expect(page.locator('.conv-item.active .conv-schedule')).toBeVisible();
 
@@ -45,7 +64,10 @@ test.describe('schedules', () => {
     const attached = sent.getByRole('link', { name: /build.txt/ });
     await expect(attached).toBeVisible();
     await finishedReply(page, 'Codex');
+    // A saved one opens at its summary, each step a click away, and saves from any step.
     await chooseChatAction(page, 'Automation');
+    await expect(drawer.getByRole('heading', { name: 'It starts only once you confirm' })).toBeVisible();
+    await changeStep(drawer, 'What');
     await drawer.getByRole('button', { name: en.composer.removeFile('build.txt') }).click();
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(drawer).toBeHidden();
@@ -53,6 +75,7 @@ test.describe('schedules', () => {
     expect(await download.text()).toBe('build instructions');
     // A slow attachment read from a dismissed draft cannot reinstate an automation deleted afterwards.
     await chooseChatAction(page, 'Automation');
+    await changeStep(drawer, 'What');
     await drawer
       .locator('input[type=file]:not([webkitdirectory])')
       .setInputFiles({ name: 'late.txt', mimeType: 'text/plain', buffer: Buffer.from('late') });
@@ -97,10 +120,13 @@ test.describe('schedules', () => {
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await chooseChatAction(page, 'Automation');
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Pending upload');
-    await drawer.getByRole('radio', { name: 'Every day' }).click();
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await flowNext(drawer).click();
+    await chooseWhen(drawer, 'Every day');
+    await flowNext(drawer).click();
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(drawer).toBeHidden();
     await chooseChatAction(page, 'Automation');
+    await changeStep(drawer, 'What');
     await drawer
       .locator('input[type=file]:not([webkitdirectory])')
       .setInputFiles({ name: 'late.txt', mimeType: 'text/plain', buffer: Buffer.from('late') });
@@ -138,9 +164,13 @@ test.describe('schedules', () => {
     await chooseChatAction(page, 'Automation');
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Check the build e2e:progress=done');
+    // The goal waits under the first step's More settings.
+    await openFlowMore(drawer);
     await drawer.getByRole('textbox', { name: 'Goal to track (optional)' }).fill('The build passes');
-    await drawer.getByRole('radio', { name: 'Every day' }).click();
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await flowNext(drawer).click();
+    await chooseWhen(drawer, 'Every day');
+    await flowNext(drawer).click();
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(drawer).toBeHidden();
 
     await chooseChatAction(page, 'Automation');
@@ -171,8 +201,11 @@ test.describe('schedules', () => {
     await chooseChatAction(page, 'Automation');
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Check the build e2e:progress=blocked');
+    await openFlowMore(drawer);
     await drawer.getByRole('textbox', { name: 'Goal to track (optional)' }).fill('The build passes');
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await flowNext(drawer).click();
+    await flowNext(drawer).click();
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(drawer).toBeHidden();
     await chooseChatAction(page, 'Automation');
     await drawer.getByRole('button', { name: 'Run once now' }).click();
@@ -198,13 +231,15 @@ test.describe('schedules', () => {
     await chooseChatAction(page, 'Automation');
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('CI reported');
-    // No set times: only Run once now and the webhook send it, so there is nothing to switch on or off,
-    // and no missed times.
-    await drawer.getByRole('radio', { name: 'No set times' }).click();
+    await flowNext(drawer).click();
+    // No set times (under More settings, with the other rarer times): only Run once now and the webhook
+    // send it, so there is nothing to switch on or off, and no missed times.
+    await chooseWhen(drawer, 'No set times');
     await expect(drawer).toContainText('Sent only when you click Run once now, or a program calls its webhook');
-    await expect(drawer.getByRole('checkbox', { name: 'On' })).toHaveCount(0);
     await expect(drawer.getByRole('radiogroup', { name: 'Missed times' })).toHaveCount(0);
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await flowNext(drawer).click();
+    await expect(drawer.getByRole('checkbox', { name: 'On' })).toHaveCount(0);
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(drawer).toBeHidden();
     await expect(page.locator('.conv-item.active .conv-schedule')).toHaveAccessibleName(
       'Automation: no set times (Run once now or its webhook)',
@@ -263,18 +298,16 @@ test.describe('schedules', () => {
     });
     await page.getByRole('button', { name: 'New automation' }).click();
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
-    await expect(task).toHaveAttribute('placeholder', 'For example, list today’s plans with the time and place for each.');
+    await expect(task).toHaveAttribute('placeholder', "For example: turn this week's meeting notes into a one-page summary");
     await expect(task).toBeEmpty();
-    const when = page.getByRole('combobox', { name: en.schedule.repeat });
-    const extras = page.getByText(en.newSchedule.runOptions, { exact: true });
+    await expect(page.locator('.flow-counter')).toHaveText('1 / 3');
     const goal = page.getByPlaceholder(en.schedule.goalPlaceholder);
-    const options = page.locator('.chat-options > summary');
     const title = page.getByPlaceholder(en.newSchedule.titlePlaceholder);
-    const create = page.getByRole('button', { name: en.newSchedule.create });
-    await expect(create).toBeDisabled();
-    await expect(goal).toBeVisible();
-    await expect(goal).toHaveAttribute('placeholder', 'For example, finish when everyone has confirmed a time and place for dinner.');
-    await expect(goal).toBeEmpty();
+    const next = flowNext(page);
+    const create = page.getByRole('button', { name: en.newSchedule.create, exact: true });
+    await expect(next).toBeDisabled();
+    // The goal waits under the first step's More settings.
+    await expect(goal).toBeHidden();
     const attach = page.getByRole('button', { name: en.composer.attachFilesOrFolder });
     const mic = page.getByRole('button', { name: en.voice.start, exact: true });
     await task.press('Tab');
@@ -284,15 +317,17 @@ test.describe('schedules', () => {
     await expect(attach).toBeFocused();
     await attach.press('Tab');
     await expect(mic).toBeFocused();
+    // Then the examples, while the box is empty.
     await mic.press('Tab');
-    await expect(goal).toBeFocused();
-    await goal.press('Tab');
-    await expect(when).toBeFocused();
+    await expect(page.getByRole('button', { name: en.schedule.flow.examples[0].label })).toBeFocused();
+    await openFlowMore(page);
+    await expect(goal).toHaveAttribute('placeholder', 'For example, finish when everyone has confirmed a time and place for dinner.');
+    await expect(goal).toBeEmpty();
     await expect(title).toBeHidden();
     await page
       .locator('.first-input input[type=file]:not([webkitdirectory])')
       .setInputFiles({ name: 'scope.txt', mimeType: 'text/plain', buffer: Buffer.from('main') });
-    await expect(create).toBeDisabled();
+    await expect(next).toBeDisabled();
     await task.fill('Summarize');
     await mic.click();
     const stop = page.getByRole('button', { name: en.voice.stop });
@@ -300,39 +335,48 @@ test.describe('schedules', () => {
     await stop.click();
     await expect(task).toHaveValue('Summarize merged pull requests');
     await goal.fill('All changes reviewed');
-    await when.selectOption('weekly');
-    await page.getByLabel(en.schedule.time, { exact: true }).fill('11:15');
     await apps.press('Enter');
     const choices = page.getByRole('group', { name: en.apps.title, exact: true });
     await choices.getByRole('checkbox', { name: 'Calendar', exact: true }).check();
     await choices.getByRole('checkbox', { name: 'GitHub' }).check();
     await expect(page.locator('.draft-app-selection')).toHaveText('Please use Calendar and GitHub for this task.');
     await task.fill('A'.repeat(4_000));
-    await expect(create).toBeDisabled();
+    await expect(next).toBeDisabled();
     await expect(page.getByText(en.schedule.problems.tooLong(4_000), { exact: true })).toBeVisible();
     await task.fill('Summarize merged pull requests');
     await choices.getByRole('link', { name: en.apps.manageConnections }).click();
-    await expect(page.getByRole('tab', { name: en.apps.title })).toHaveAttribute('aria-selected', 'true');
+    await expect(
+      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Apps', exact: true }),
+    ).toHaveAttribute('aria-current', 'page');
     await page.getByRole('listitem', { name: 'Google Drive', exact: true }).locator('summary').first().click();
     await page.getByRole('link', { name: en.newSchedule.returnToDraft }).press('Enter');
     await expect(task).toHaveValue('Summarize merged pull requests');
     await expect(goal).toHaveValue('All changes reviewed');
     await expect(page.getByRole('button', { name: en.composer.removeFile('scope.txt') })).toBeVisible();
-    await expect(when).toHaveValue('weekly');
     await expect(page.locator('.draft-app-selection')).toHaveText('Please use Calendar and GitHub for this task.');
-    await expect(page.getByLabel(en.schedule.time, { exact: true })).toHaveValue('11:15');
+    // When: certain days, with the next time under them.
+    await next.click();
+    await expect(page.locator('.flow-counter')).toHaveText('2 / 3');
+    await chooseWhen(page, 'On certain days');
+    await page.getByLabel(en.schedule.time, { exact: true }).fill('11:15');
+    await expect(page.getByText(/^Next: .* at 11:15$/)).toBeVisible();
     expect(await relay.api('/api/conversations')).toEqual([]);
-    await extras.click();
+    // The summary, with the chat's settings and how it runs under More settings.
+    await next.click();
+    await expect(page.locator('.flow-summary')).toContainText('Summarize merged pull requests');
+    await expect(page.locator('.flow-summary')).toContainText('Weekdays at 11:15');
+    await openMoreSettings(page);
     await page.getByRole('checkbox', { name: en.schedule.newChat }).check();
-    await options.click();
     await title.fill('Weekly review');
     await page.getByRole('radio', { name: en.newSchedule.useTeam }).check();
     await page.getByRole('link', { name: en.newChat.changeLead }).click();
     await page.getByRole('link', { name: en.newSchedule.returnToDraft }).click();
-    await expect(task).toHaveValue('Summarize merged pull requests');
-    await expect(page.getByRole('button', { name: en.composer.removeFile('scope.txt') })).toBeVisible();
-    await expect(when).toHaveValue('weekly');
+    // Back at the step it was left on, all of it kept.
+    await expect(page.locator('.flow-summary')).toContainText('Summarize merged pull requests');
+    await expect(page.locator('.flow-summary')).toContainText('Weekdays at 11:15');
+    await openMoreSettings(page);
     await expect(page.getByRole('radio', { name: en.newSchedule.useTeam })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: en.schedule.newChat })).toBeChecked();
     await create.click();
     await page.waitForURL(/#\/c\//);
     const conv = await relay.api<Conversation>('/api/conversations/' + page.url().split('/').pop());
@@ -348,35 +392,68 @@ test.describe('schedules', () => {
       },
     });
     expect(conv.messages.filter((m) => m.author.kind === 'user')).toHaveLength(0);
+    // A new one starts afresh: every day (the suggested time), the last team choice remembered.
     await page.getByRole('button', { name: 'New automation' }).click();
     await expect(task).toHaveValue('');
     await expect(page.getByRole('button', { name: en.composer.removeFile('scope.txt') })).toHaveCount(0);
-    await expect(when).toHaveValue('manual');
     await expect(page.locator('.draft-app-selection')).toHaveCount(0);
+    await task.fill('Again');
+    await next.click();
+    await expect(page.getByRole('radio', { name: 'Every day', exact: true })).toBeChecked();
+    await next.click();
+    await openMoreSettings(page);
     await expect(page.getByRole('radio', { name: en.newSchedule.useTeam })).toBeChecked();
+  });
+
+  test('New automation keeps a draft left for another page, and offers to continue it or start over', async ({ page }) => {
+    await page.getByRole('button', { name: 'New automation' }).click();
+    const task = page.getByRole('textbox', { name: en.newSchedule.task });
+    // An example puts its whole sentence in the box.
+    await page.getByRole('button', { name: en.schedule.flow.examples[0].label }).click();
+    await expect(task).toHaveValue(en.schedule.flow.examples[0].text);
+    await expect(task).toBeFocused();
+    await flowNext(page).click();
+    await chooseWhen(page, 'On certain days');
+    // Left for a chat: back on the page, the draft is offered first.
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    await page.getByRole('button', { name: 'New automation' }).click();
+    const draft = page.getByRole('region', { name: en.flow.draftKept });
+    await expect(draft).toContainText(en.schedule.flow.examples[0].text);
+    await expect(draft).toContainText(en.flow.stoppedAt(2, en.schedule.flow.whenTitle));
+    await page.getByRole('button', { name: en.flow.resume }).click();
+    await expect(page.getByRole('radio', { name: 'On certain days', exact: true })).toBeChecked();
+    // Left again and started over: an empty form, after asking.
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    await page.getByRole('button', { name: 'New automation' }).click();
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: en.flow.startOver }).click();
+    await expect(task).toHaveValue('');
+    await expect(page.locator('.flow-counter')).toHaveText('1 / 3');
   });
 
   test('an event automation keeps its trigger when visiting connector settings', async ({ page, relay }) => {
     await page.getByRole('button', { name: 'New automation' }).click();
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
     await task.fill('Review changed files');
-    await page.getByRole('combobox', { name: en.schedule.repeat }).selectOption('event');
+    await flowNext(page).click();
+    await chooseWhen(page, 'When something happens');
     await page.getByRole('link', { name: en.schedule.watch.openSettings }).click();
     // Mail's own row, opened, below the card's link back to the draft, both in view.
     await expect(page).toHaveURL(/#\/settings\/apps\/mail$/);
-    const mail = page.getByRole('tabpanel', { name: 'Common apps' }).getByRole('listitem', { name: 'Mail', exact: true });
+    const mail = page.getByRole('region', { name: 'Common apps' }).getByRole('listitem', { name: 'Mail', exact: true });
     await expect(mail.locator('.app-options')).toHaveAttribute('open', '');
     await expect(mail.locator('.app-options > summary')).toBeInViewport();
     await expect(page.getByRole('link', { name: en.newSchedule.returnToDraft })).toBeInViewport();
     await page.getByRole('link', { name: en.newSchedule.returnToDraft }).click();
-    await expect(task).toHaveValue('Review changed files');
-    await expect(page.getByRole('combobox', { name: en.schedule.repeat })).toHaveValue('event');
+    await expect(page.getByRole('radio', { name: 'When something happens', exact: true })).toBeChecked();
     // The calendar source's link goes to Calendar's own row.
     await page.getByRole('combobox', { name: en.schedule.watch.source }).selectOption('calendar');
     await expect(page.getByRole('link', { name: en.schedule.watch.openSettings })).toHaveAttribute('href', '#/settings/apps/calendar');
     await page.getByRole('combobox', { name: en.schedule.watch.source }).selectOption('file');
     await page.getByPlaceholder(en.schedule.watch.patternPlaceholder).fill('notes/*.md');
-    await page.getByRole('button', { name: en.newSchedule.create }).click();
+    await flowNext(page).click();
+    await expect(page.locator('.flow-summary')).toContainText('Review changed files');
+    await page.getByRole('button', { name: en.newSchedule.create, exact: true }).click();
     await page.waitForURL(/#\/c\//);
     const conv = await relay.api<Conversation>('/api/conversations/' + page.url().split('/').pop());
     expect(conv.schedule?.repeat).toEqual({ kind: 'event', triggers: [{ source: 'file', pattern: 'notes/*.md' }] });
@@ -387,17 +464,19 @@ test.describe('schedules', () => {
   }) => {
     await page.getByRole('button', { name: 'New automation' }).click();
     await page.getByRole('textbox', { name: en.newSchedule.task }).fill('Deploy finished');
-    await page.getByRole('combobox', { name: en.schedule.repeat }).selectOption('manual');
-    // Folded away at first, under words anyone can read.
+    await flowNext(page).click();
+    await chooseWhen(page, 'No set times');
+    await flowNext(page).click();
+    // Folded away at first, under the summary's More settings.
     const withHook = page.getByRole('checkbox', { name: 'Create a webhook too' });
     await expect(withHook).toBeHidden();
-    await page.getByText(en.newSchedule.runOptions, { exact: true }).click();
+    await openMoreSettings(page);
     await expect(withHook).not.toBeChecked();
     await withHook.check();
     await expect(page.getByText("the automation's drawer opens with the webhook's address and token")).toBeVisible();
     // Its team waits to be confirmed (a first one is taken without asking).
     await page.getByRole('radio', { name: en.newChat.waitForMe }).check();
-    await page.getByRole('button', { name: 'Create automation' }).click();
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
     await page.waitForURL(/#\/c\//);
 
     // Its drawer opens by itself, the token shown there.
@@ -449,13 +528,16 @@ test.describe('schedules', () => {
       await chooseChatAction(page, 'Automation');
       const drawer = page.getByRole('dialog', { name: 'Automation' });
       await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Triage the new mail');
-      await drawer.getByRole('radio', { name: 'When something happens' }).click();
+      await flowNext(drawer).click();
+      await chooseWhen(drawer, 'When something happens');
       // The account from Settings, picked as the only one; no times, so no missed times.
       await expect(drawer.getByRole('combobox', { name: 'Mail account' })).toHaveValue('work');
       await expect(drawer.getByRole('radiogroup', { name: 'Missed times' })).toHaveCount(0);
       await expect(drawer).toContainText('The first check only notes the mail already there');
       await drawer.getByRole('textbox', { name: 'The sender contains (optional)' }).fill('carol');
-      await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(drawer.getByText(en.schedule.flow.onEvent)).toBeVisible();
+      await flowNext(drawer).click();
+      await drawer.getByRole('button', { name: 'Create', exact: true }).click();
       await expect(drawer).toBeHidden();
       await expect(page.locator('.conv-item.active .conv-schedule')).toHaveAccessibleName('Automation: when a new mail from carol arrives');
 
@@ -498,16 +580,16 @@ test.describe('schedules', () => {
     await chooseChatAction(page, 'Automation');
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Summarize the new report');
-    await drawer.getByRole('radio', { name: 'When something happens' }).click();
-    await drawer
-      .getByRole('combobox', { name: 'What to wait for' })
-      .selectOption({ label: 'A file appears or changes in the working directory' });
+    await flowNext(drawer).click();
+    await chooseWhen(drawer, 'When something happens');
+    await drawer.getByRole('combobox', { name: 'What to wait for' }).selectOption({ label: 'A file appears or changes in the folder' });
     await drawer.getByRole('textbox', { name: 'File pattern' }).fill('reports/*.csv');
     await expect(drawer).toContainText('never its contents');
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await flowNext(drawer).click();
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(drawer).toBeHidden();
     await expect(page.locator('.conv-item.active .conv-schedule')).toHaveAccessibleName(
-      'Automation: when a file matching reports/*.csv appears or changes in the working directory',
+      'Automation: when a file matching reports/*.csv appears or changes in the folder',
     );
 
     // Check now: the first check notes jan.csv, and sends nothing.
@@ -552,10 +634,9 @@ test.describe('schedules', () => {
     await chooseChatAction(page, 'Automation');
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('File what came in');
-    await drawer.getByRole('radio', { name: 'When something happens' }).click();
-    await drawer
-      .getByRole('combobox', { name: 'What to wait for' })
-      .selectOption({ label: 'A file appears or changes in the working directory' });
+    await flowNext(drawer).click();
+    await chooseWhen(drawer, 'When something happens');
+    await drawer.getByRole('combobox', { name: 'What to wait for' }).selectOption({ label: 'A file appears or changes in the folder' });
     await drawer.getByRole('textbox', { name: 'File pattern' }).fill('reports/*.csv');
     // One thing alone has nothing to remove.
     await expect(drawer.getByRole('button', { name: /^Remove thing/ })).toHaveCount(0);
@@ -566,17 +647,19 @@ test.describe('schedules', () => {
     await expect(second.getByRole('textbox', { name: 'File pattern' })).toHaveValue('');
     await second.getByRole('textbox', { name: 'File pattern' }).fill('./reports/*.csv');
     await expect(drawer.locator('.drawer-foot .error-line')).toHaveText(/^Two of the things to wait for are the same/);
-    await expect(drawer.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await expect(flowNext(drawer)).toBeDisabled();
     await second.getByRole('textbox', { name: 'File pattern' }).fill('invoices/*.pdf');
     await expect(drawer).toContainText('Each is checked on its own');
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await flowNext(drawer).click();
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(drawer).toBeHidden();
     await expect(page.locator('.conv-item.active .conv-schedule')).toHaveAccessibleName(
-      'Automation: when a file matching reports/*.csv appears or changes in the working directory, or when a file matching invoices/*.pdf appears or changes in the working directory',
+      'Automation: when a file matching reports/*.csv appears or changes in the folder, or when a file matching invoices/*.pdf appears or changes in the folder',
     );
 
     // Check now: each notes the files already there, on a line of its own, and nothing is sent.
     await chooseChatAction(page, 'Automation');
+    await changeStep(drawer, 'When');
     await expect(drawer.getByRole('group', { name: 'Thing 1 to wait for' }).getByRole('textbox', { name: 'File pattern' })).toHaveValue(
       'reports/*.csv',
     );
@@ -584,8 +667,8 @@ test.describe('schedules', () => {
     await drawer.getByRole('button', { name: 'Check now' }).click();
     const states = drawer.locator('.schedule-trigger-state');
     await expect(states).toHaveCount(2);
-    await expect(states.nth(0)).toContainText('When a file matching reports/*.csv appears or changes in the working directory · Checked');
-    await expect(states.nth(1)).toContainText('When a file matching invoices/*.pdf appears or changes in the working directory · Checked');
+    await expect(states.nth(0)).toContainText('When a file matching reports/*.csv appears or changes in the folder · Checked');
+    await expect(states.nth(1)).toContainText('When a file matching invoices/*.pdf appears or changes in the folder · Checked');
     const sent = page.locator('.msg-user', { hasText: 'File what came in' });
     await expect(sent).toHaveCount(0);
 
@@ -619,7 +702,7 @@ test.describe('schedules', () => {
 
     // Turned off: the status says paused, with no line for each.
     const both =
-      'When a file matching reports/*.csv appears or changes in the working directory, or when a file matching invoices/*.pdf appears or changes in the working directory';
+      'When a file matching reports/*.csv appears or changes in the folder, or when a file matching invoices/*.pdf appears or changes in the folder';
     const status = drawer.locator('.schedule-status-text strong');
     await chooseChatAction(page, 'Automation');
     await drawer.getByRole('checkbox', { name: 'On' }).uncheck();
@@ -629,6 +712,7 @@ test.describe('schedules', () => {
     await expect(status).toHaveText(`${both} · paused`);
     await expect(states).toHaveCount(0);
     // Remove takes that one away and leaves the other, alone, with nothing to remove.
+    await changeStep(drawer, 'When');
     await drawer.getByRole('button', { name: 'Remove thing 1 to wait for' }).click();
     await expect(drawer.getByRole('group', { name: /^Thing \d to wait for$/ })).toHaveCount(0);
     await expect(drawer.getByRole('textbox', { name: 'File pattern' })).toHaveValue('invoices/*.pdf');
@@ -636,7 +720,7 @@ test.describe('schedules', () => {
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(drawer).toBeHidden();
     await chooseChatAction(page, 'Automation');
-    await expect(status).toHaveText('When a file matching invoices/*.pdf appears or changes in the working directory · paused');
+    await expect(status).toHaveText('When a file matching invoices/*.pdf appears or changes in the folder · paused');
   });
 
   test('an automation that starts when a pull request opens on GitHub: checked through gh, the first check notes those there, and a new one reaches the team as data', async ({
@@ -652,14 +736,16 @@ test.describe('schedules', () => {
     await chooseChatAction(page, 'Automation');
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Review the new pull request');
-    await drawer.getByRole('radio', { name: 'When something happens' }).click();
+    await flowNext(drawer).click();
+    await chooseWhen(drawer, 'When something happens');
     await drawer.getByRole('combobox', { name: 'What to wait for' }).selectOption({ label: 'A pull request or a failed CI run on GitHub' });
     // The form says what the server would: not a repository.
     await drawer.getByRole('textbox', { name: 'GitHub repository' }).fill('not a repo');
     await expect(drawer).toContainText('Give the GitHub repository as owner/name');
     await drawer.getByRole('textbox', { name: 'GitHub repository' }).fill('https://github.com/octo/app');
     await expect(drawer).toContainText('your own GitHub CLI');
-    await drawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await flowNext(drawer).click();
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(drawer).toBeHidden();
     await expect(page.locator('.conv-item.active .conv-schedule')).toHaveAccessibleName(
       'Automation: when a pull request is opened in octo/app',

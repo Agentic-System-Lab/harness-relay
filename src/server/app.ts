@@ -271,7 +271,7 @@ export interface AppDeps {
   /** The tool library MCP servers' own sign-ins (`oauth/mcp.ts`), with `oauth`'s sign-ins; Settings' own when not given. */
   mcpOAuth?: McpOAuth;
   /**
-   * Why Settings → Labs' modes cannot run on this computer (no sandbox for the code, no Node.js), in the
+   * Why Settings → Advanced → Labs' modes cannot run on this computer (no sandbox for the code, no Node.js), in the
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
    */
   labsUnavailable?: () => Promise<string | undefined>;
@@ -719,7 +719,7 @@ export function createApp({
 
   // --- Labs: experimental ways agents use Harness Relay's own tools (runCode.ts) --------------------
 
-  /** Settings → Labs as the page shows it: the mode on now, where it comes from, and whether it can run here. */
+  /** Settings → Advanced → Labs as the page shows it: the mode on now, where it comes from, and whether it can run here. */
   const labsView = async (): Promise<LabsView> => {
     const unavailable = await labsUnavailable();
     return { ...settings.labs(), ...(unavailable ? { unavailable } : {}) };

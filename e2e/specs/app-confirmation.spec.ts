@@ -23,7 +23,7 @@ test('Obsidian previews the exact note in full access, supports discard, and che
   await expect(card).toContainText('Project.md');
   await expect(card.locator('pre')).toHaveText('# Project\nFirst draft.\n', { useInnerText: false });
   expect(existsSync(path)).toBe(false);
-  await card.getByRole('button', { name: 'Discard' }).click();
+  await card.getByRole('button', { name: 'Not now' }).click();
   await expect(card).toContainText('Discarded');
   expect(existsSync(path)).toBe(false);
   card = await propose('create', '# Project\nFirst draft.\n', 2);
@@ -71,7 +71,7 @@ test.describe('Slack workspace posting', () => {
     const row = page.getByRole('listitem', { name: 'Slack', exact: true });
     await row.locator('.app-options > summary').click();
     const direct = row.getByText('Send from Relay', { exact: true }).locator('..');
-    const accessLabel = 'Assistants who can draft messages';
+    const accessLabel = 'Members who can draft messages';
     await expect(row.getByText(accessLabel, { exact: true })).toHaveCount(0);
     await direct.locator(':scope > summary').click();
     await expect(direct.getByText(accessLabel, { exact: true })).toHaveCount(0);
@@ -82,9 +82,9 @@ test.describe('Slack workspace posting', () => {
     await expect(direct.getByRole('button', { name: 'Claude Code', exact: true })).toBeHidden();
     await direct.getByText(accessLabel, { exact: true }).click();
     await direct.getByRole('button', { name: 'Claude Code', exact: true }).click();
-    await expect(direct).toContainText('Assistants who can draft messages · 1');
+    await expect(direct).toContainText('Members who can draft messages · 1');
     await direct.locator(':scope > summary').click();
-    await expect(direct.getByText('Assistants who can draft messages · 1', { exact: true })).toBeHidden();
+    await expect(direct.getByText('Members who can draft messages · 1', { exact: true })).toBeHidden();
     await expect(row.getByRole('link', { name: 'Connect Slack in Claude' })).toBeVisible();
     await expect(row.locator('.app-options > summary')).not.toContainText('Connected in Claude');
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Slack message');
@@ -97,15 +97,15 @@ test.describe('Slack workspace posting', () => {
     await expect(first.locator('.outbox-body')).toHaveJSProperty('textContent', text);
     await finishedReply(page, 'Claude');
     expect(existsSync(posts)).toBe(false);
-    await first.getByRole('button', { name: 'Discard' }).click();
-    await expect(first).toContainText('Discarded');
+    await first.getByRole('button', { name: 'Not now' }).click();
+    await expect(first).toContainText('Kept on this computer');
     expect(existsSync(posts)).toBe(false);
     await send(page, proposal);
     const last = page.locator('.outbox-card').nth(1);
-    await expect(last).toContainText('Waiting for you');
+    await expect(last).toContainText('Needs your decision');
     await page.reload();
     expect(existsSync(posts)).toBe(false);
-    await last.getByRole('button', { name: 'Send', exact: true }).click();
+    await last.getByRole('button', { name: 'Confirm and send', exact: true }).click();
     await expect(last).toContainText('Delivered to Slack');
     const [payload] = readFileSync(posts, 'utf8')
       .trimEnd()
@@ -143,7 +143,7 @@ test('common app disclosure typography matches and setup labels stay above field
     await page.setViewportSize({ width, height: 900 });
     const expected = await mailStyle.locator('.app-chat-access > summary').evaluate(typography);
     expect(await slack.getByText('Send from Relay', { exact: true }).evaluate(typography)).toEqual(expected);
-    await expect(row.getByText('Choose assistants to enable this tool')).toHaveCount(0);
+    await expect(row.getByText('Choose members to enable this tool')).toHaveCount(0);
     const help = (await row.locator('.drive-permission-form > p').boundingBox())!;
     const action = (await row.getByRole('button', { name: 'Sign in with Google' }).boundingBox())!;
     expect(action.y - help.y - help.height).toBeGreaterThanOrEqual(16);
@@ -795,9 +795,9 @@ test.describe('Google Docs editing with Relay confirmation', () => {
     await expect(drive.locator('.app-options > summary')).toContainText('1 account connected');
     await expect(drive.getByRole('group', { name: email })).toContainText('Can create and edit Google Docs after your confirmation');
     await expect(drive.getByRole('button', { name: 'Enable file search and reading' })).toBeVisible();
-    await drive.getByText('Choose assistants to enable this tool', { exact: true }).click();
+    await drive.getByText('Choose members to enable this tool', { exact: true }).click();
     await drive.getByRole('button', { name: 'Claude Code', exact: true }).click();
-    await expect(drive).toContainText('Assistants using this tool · 1');
+    await expect(drive).toContainText('Members using this tool · 1');
 
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Google Docs decisions');
     const propose = async (tool: 'drive_create_document' | 'drive_edit_document', args: Record<string, string>, count: number) => {
@@ -816,7 +816,7 @@ test.describe('Google Docs editing with Relay confirmation', () => {
     await expect(card).toContainText(title);
     await expect(card.locator('.document-preview pre')).toHaveJSProperty('textContent', content);
     expect(existsSync(stateFile)).toBe(false);
-    await card.getByRole('button', { name: 'Discard' }).click();
+    await card.getByRole('button', { name: 'Not now' }).click();
     await expect(card).toContainText('Discarded');
     expect(existsSync(stateFile)).toBe(false);
 

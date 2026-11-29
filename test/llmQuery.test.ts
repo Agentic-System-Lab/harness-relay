@@ -43,8 +43,10 @@ describe("RLM's sub-model: where it is asked", () => {
 
   it('says what to set up when the model is not one, or its connection is not set up', () => {
     expect(() => llmTarget(backends, 'gemma')).toThrow('gemma is not a model as <backend>/<model>');
-    expect(() => llmTarget(backends, 'xai/grok-4.3')).toThrow('no xAI API key is set up in Settings → Model connections');
-    expect(() => llmTarget(backends, 'gone/model')).toThrow('the model connection gone is not set up in Settings → Model connections');
+    expect(() => llmTarget(backends, 'xai/grok-4.3')).toThrow('no xAI API key is set up in Settings → Members → Model connections');
+    expect(() => llmTarget(backends, 'gone/model')).toThrow(
+      'the model connection gone is not set up in Settings → Members → Model connections',
+    );
   });
 });
 

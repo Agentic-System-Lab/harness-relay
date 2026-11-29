@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -220,6 +220,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>More</li>
+            <li aria-current="page">Use it from your phone</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Use it from your phone</h1>
           <div class="doc-actions">
@@ -229,12 +236,7 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Harness Relay runs on your computer, with your agents, projects and sign-ins. With
-          <a href="https://tailscale.com">Tailscale</a>, a private network of your own devices, you can open the same chats
-          on your phone, a tablet or another computer, wherever you are, without opening Harness Relay to your Wi-Fi or the
-          internet.
-        </p>
+        <p class="lead">By the end of this page, you can open the same conversation from your computer on your phone.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
@@ -263,18 +265,32 @@
             </details>
           </li>
           <li><a href="#security">Who can reach it</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#tailscale-settings">Tailscale's settings</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
       <div class="doc-body">
         <section id="share" aria-labelledby="share-title">
           <h2 id="share-title">Share it with your phone</h2>
-          <p>You need:</p>
-          <ul>
-            <li>Tailscale on the computer that runs Harness Relay and on the phone (the Tailscale app), signed in to the same tailnet.</li>
-            <li>MagicDNS and HTTPS certificates turned on in Tailscale's admin console, on its <b>DNS</b> page.</li>
-          </ul>
-          <p>Then, with the desktop app:</p>
+          <p>
+            Your phone can open the same chats as your computer, wherever you are. On the computer, open
+            <b>Settings → Notifications → Open on another device</b>: it shows what to set up once, then the code your phone
+            scans to sign in.
+          </p>
+          <p>
+            Harness Relay stays on your computer, with your members, projects and sign-ins. The phone reaches it through
+            <a href="https://tailscale.com">Tailscale</a>, a private network of your own devices, so Harness Relay is never
+            opened to your Wi-Fi or the internet. Install Tailscale on the computer and on the phone (the Tailscale app), signed in
+            to the same Tailscale account. Then, with the desktop app:
+          </p>
           <ol class="doc-steps">
             <li>
               Open Harness Relay's menu (the three dots in the menu bar on macOS, in the system tray on Windows and Linux) and
@@ -285,34 +301,24 @@
               your browser. Allow it there, then choose <b>Share with your phone</b> again.
             </li>
             <li>
-              When sharing is ready, the app opens <b>Settings → Connect your phone</b> on the computer.
+              When sharing is ready, the app opens <b>Settings → Notifications → Open on another device</b> on the computer.
               If the phone needs Tailscale, scan the download QR code and sign in with the same account.
               <b>Copy phone address</b> in the tray menu also copies the private HTTPS address.
             </li>
           </ol>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-info" /></svg>
-            <div>
-              <p>
-                On a Mac, the Tailscale app is enough. On Linux, if Tailscale does not let your user change its settings,
-                the app shows the one command to run first. Whatever else the computer already shares with your tailnet stays
-                as it is.
-              </p>
-            </div>
-          </div>
         </section>
 
         <section id="sign-in" aria-labelledby="sign-in-title">
           <h2 id="sign-in-title">Sign the phone in</h2>
           <p>
-            With Tailscale connected, choose <b>Settings → Connect your phone → Sign in another device</b> on the computer.
-            Scan the sign-in QR code with your phone. It works once, for ten minutes. You can also open the private HTTPS
-            address on the phone and enter the code. The same guide shows how to add the home-screen icon and enable notifications.
+            With Tailscale connected, open <b>Settings → Notifications → Open on another device</b> on the computer and choose
+            <b>Sign in another device</b>. Scan the sign-in QR code with your phone. It works once, for ten minutes. You can also
+            open the private HTTPS address on the phone and enter the code on its <b>Continue on this device</b> page. The same guide shows how to add the home-screen icon and enable notifications.
           </p>
           <ul>
-            <li><b>The working directories</b> are folders on the computer, not on the phone.</li>
+            <li><b>The folders</b> are on the computer, not on the phone.</li>
             <li>
-              <b>Files the agents make</b> (a PDF, slides, a spreadsheet): tap the link in the reply, or <b>Download</b> in
+              <b>Files the members make</b> (a PDF, slides, a spreadsheet): tap the link in the reply, or <b>Download</b> in
               <b>Files</b>, and the file is saved on the phone.
             </li>
             <li>
@@ -320,7 +326,7 @@
               back, the page catches up.
             </li>
             <li>
-              <b>Signing an agent in from the phone</b>: pick a method that shows a link or a code. Codex's
+              <b>Signing a member in from the phone</b>: pick a method that shows a link or a code. Codex's
               <b>ChatGPT browser sign-in</b> opens a browser on the computer, so use <b>ChatGPT device code</b> instead.
             </li>
           </ul>
@@ -353,7 +359,7 @@
           <h2 id="notifications-title">Notifications on the phone</h2>
           <p>
             To know when the team finishes or needs you, with the phone in your pocket: on the phone, open
-            <b>Settings &amp; sign-in → Notifications and sound</b> and turn on <b>Show notifications</b>. On an iPhone or
+            <b>Settings → Notifications</b> and turn on <b>Show notifications</b>. On an iPhone or
             iPad, do it in the icon on the home screen (iOS 16.4 or later): Safari's own tabs get no notifications.
             <b>Send a test notification</b> tries it out.
           </p>
@@ -361,11 +367,11 @@
             The phone then gets them even when it is locked and the page is closed, as long as the computer runs Harness
             Relay and is online. Tailscale need not be on in the phone for them, only to open the chat.
           </p>
-          <div class="doc-note">
+          <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
-                A notification shows the start of a reply, or the command an agent asks about, so it may show on a locked
+                A notification shows the start of a reply, or the command a member asks about, so it may show on a locked
                 screen. To keep that private, hide notification previews on the lock screen in the phone's settings.
               </p>
             </div>
@@ -397,7 +403,7 @@
             </li>
             <li>
               <b>Only browsers you signed in</b> can use it. Sign out a phone you no longer use in
-              <b>Settings → Signed-in browsers</b>. If other people share your tailnet, use Tailscale's access controls so
+              <b>Settings → Advanced → Signed-in browsers</b>. If other people share your tailnet, use Tailscale's access controls so
               that only your own devices reach that computer.
             </li>
             <li>
@@ -410,6 +416,28 @@
             </li>
           </ul>
         </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>Once you're on the phone, <b>Open on another device</b> isn't shown there.</p>
+        </section>
+
+        <p class="doc-next"><a href="../troubleshooting/">Next → Look up the words on your screen</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="tailscale-settings" aria-labelledby="tailscale-settings-title">
+            <h2 id="tailscale-settings-title">Tailscale's settings</h2>
+            <p>
+              Sharing needs MagicDNS and HTTPS certificates turned on in Tailscale's admin console, on its <b>DNS</b> page. The
+              first time, if your tailnet does not allow sharing or HTTPS yet, the desktop app opens Tailscale's page for it.
+            </p>
+            <p>
+              On a Mac, the Tailscale app is enough. On Linux, if Tailscale does not let your user change its settings, the app
+              shows the one command to run first. Whatever else the computer already shares with your tailnet stays as it is.
+            </p>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、682 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、688 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -25,7 +25,7 @@ npx playwright test --ui                      # 在 Playwright 的視窗中挑�
 Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。即使 Windows 上的伺服器啟動較慢，瀏覽器測試仍有完整的執行時間。
 
 - **自己的伺服器**：從測試開始前打包好一次的伺服器啟動（[`support/server-bundle.ts`](support/server-bundle.ts)，打包到 `dist/e2e-server/`），比透過 tsx 從原始碼啟動快得多（在伺服器裡預先載入 hook 的測試，即 `serverEnv` 的 `NODE_OPTIONS=--import=…`，從原始碼啟動，因為 hook 可能會改掉它的某個模組；打包之後伺服器的檔案有改過時，例如在 `--ui` 或 watch 模式中，以及設了 `E2E_SERVER_SOURCE=1` 時，每個測試也都從原始碼啟動，這時錯誤的 stack trace 會指向原始碼的檔案），使用空閒的 port，資料、家目錄與各 CLI 的家目錄（那個家目錄裡的 `.claude`、`.codex`、`.grok`、`.gemini`、`.copilot`、`.config/cursor`，以及 Muse Code 的 `.config/muse` 與 `.local/share/muse`，開源 agent 的則在資料資料夾裡）都在暫存資料夾裡，並關閉作業系統的鑰匙圈：不會讀取或更動你自己的 Harness Relay、CLI 或鑰匙圈，你的憑證（Cursor、Antigravity 與 Google 的也一樣）不會留在它的環境變數裡（Antigravity 的預設帳號改拿測試自己的替身 Gemini API key，放在 `GEMINI_API_KEY`，這是它在 Harness Relay 唯一的登入方式），git 找 repository 時也不會超出測試的資料夾（[`support/relay.ts`](support/relay.ts)）。在 macOS 與 Linux 上，它的資料夾放在 `/tmp`（或 `E2E_TMP_DIR`），路徑短到放得下 Harness Relay 自己的沙箱的 socket。
-- **自己的假模型端點**：一個小 HTTP 伺服器，設成模型來源 `e2e`（**設定 → 模型連線**），有 `e2e-model` 與 `e2e-model-mini` 兩個模型，每個開源 agent 的預設模型都設成 `e2e/e2e-model`，所以測試安裝的開源 agent 都可使用（OpenHands 的終端機開關也已打開）。伺服器列出這兩個模型，另外提供只能按 ID 查到的 `unlisted-model`，並收下在沙箱裡執行的假 CLI 送來的紀錄。測試可以不要它（`openBackend: false`）、關掉 OpenHands 的開關（`sandboxTerminal: false`），或讓某些 CLI 未安裝（`missingClis`）。
+- **自己的假模型端點**：一個小 HTTP 伺服器，設成模型來源 `e2e`（**設定 → 成員 → 模型連線**），有 `e2e-model` 與 `e2e-model-mini` 兩個模型，每個開源 agent 的預設模型都設成 `e2e/e2e-model`，所以測試安裝的開源 agent 都可使用（OpenHands 的終端機開關也已打開）。伺服器列出這兩個模型，另外提供只能按 ID 查到的 `unlisted-model`，並收下在沙箱裡執行的假 CLI 送來的紀錄。測試可以不要它（`openBackend: false`）、關掉 OpenHands 的開關（`sandboxTerminal: false`），或讓某些 CLI 未安裝（`missingClis`）。
 - **一個工作目錄**，裡面是一個小專案：`README.md`、`src/hello.ts` 與 `src/lib/math.ts`（`seedProject()`）。需要其他資料夾的測試會在它旁邊新增（`relay.addProject()`）。
 - **已登入的瀏覽器頁面**：用一組新的一次性代碼登入，使用導覽已完成，沙箱元件的詢問已回答過（所以不論這台電腦缺什麼，新對話都不會詢問），「CLI 拿不到的金鑰」提示已看過（所以 spec 的 `serverEnv` 裡有金鑰時，新對話也不會提），介面為英文（[`fixtures.ts`](fixtures.ts)）。測試可用 `test.use()` 改變這些：`lang: 'zh-TW'`、`signIn: false`、`tour: true`、`sandboxAsk: true`、`envNotice: true`，或給伺服器更多環境變數（`serverEnv`）。
 - **假的 CLI**（[`fake-cli/`](fake-cli/)），十二個 CLI 各一個。測試的伺服器裝了 Claude Code，以及測試要用的 CLI（每個 CLI 各一的測試裝它自己，兩個團隊的測試裝它那一隊的，其他的用 [`support/clis.ts`](support/clis.ts) 的 `withClis()`，整個 spec 都用到 Codex 與 Grok 的則在檔案開頭呼叫 `withClis('codex', 'grok')`）：其餘的在那裡都未安裝，因為每次開啟頁面時，伺服器會向每個已安裝的 CLI 詢問版本、登入、模型與它自己會載入的東西，每個大約啟動六次。它們說各 CLI 的協定，回答 `Hello from <名稱> (<CLI>). You said: “<使用者最新的訊息>”.`。測試用訊息中的 `e2e:` 指令操控它們（`e2e:write=notes.md`、`e2e:approve`、`e2e:slow`…）。假 CLI 總是會嘗試指令要求的事，成不成功只取決於 Harness Relay 給了 CLI 什麼（權限、參數與設定、沙箱、資料夾，以及它的核准請求得到的回答），所以在不該寫的地方寫檔的測試，能看出轉接器有沒有把 CLI 設定對。Claude Code、Codex、Grok、Copilot 與 Muse Code 的假 CLI 自己推算它們 CLI 的沙箱會允許什麼；沒有沙箱的 Cursor 與 Antigravity，假 CLI 像真正的一樣先詢問；開源 agent 的假 CLI 則真的寫檔、真的連線，所以在完全存取以外，不屬於它們的事由 Harness Relay 自己的沙箱本身拒絕（在 macOS 與 Linux 上）。在沙箱裡的假 CLI 無法寫入假 CLI 的紀錄檔，所以把紀錄送到假模型端點。
@@ -41,13 +41,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [文件目錄](#文件目錄) | [`docs-navigation.spec.ts`](specs/docs-navigation.spec.ts) | 7 | [工具文件](../site/zh-TW/docs/tools/index.html) |
 | [登入](#登入) | [`signin.spec.ts`](specs/signin.spec.ts) | 14 | [架構 → 登入](../docs/architecture.zh-TW.md#登入) |
 | [首頁](#首頁) | [`home.spec.ts`](specs/home.spec.ts) | 10 | [使用者說明 → 開始對話](../docs/user-guide.zh-TW.md#對話規則) |
-| [新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊) | [`chat.spec.ts`](specs/chat.spec.ts) | 12 | [使用者說明 → 自動組隊](../docs/user-guide.zh-TW.md#自動組隊)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
-| [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 7 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
+| [新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊) | [`chat.spec.ts`](specs/chat.spec.ts) | 13 | [使用者說明 → 自動組隊](../docs/user-guide.zh-TW.md#自動組隊)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
+| [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 13 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席-agent-審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席-agent-審閱) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
-| [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 56 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
+| [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 58 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
@@ -72,11 +72,11 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [直接連結 Microsoft Teams](#直接連結-microsoft-teams) | [`teams.spec.ts`](specs/teams.spec.ts) | 3 | [使用者說明 → 連結 Microsoft Teams](../docs/user-guide.zh-TW.md#連結-microsoft-teams-並發送訊息) |
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
-| [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 17 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 13 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
+| [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 18 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
+| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 14 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
-| [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 12 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
-| [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席助理)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
+| [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
+| [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 26 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席助理)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [安裝 CLI](#安裝-cli) | [`install.spec.ts`](specs/install.spec.ts) | 3 | [使用者說明 → 從設定頁安裝 CLI](../docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[架構 → 從設定頁安裝 CLI](../docs/architecture.zh-TW.md#從設定頁安裝-cli) |
 | [安裝 Git](#安裝-git) | [`git-install.spec.ts`](specs/git-install.spec.ts) | 3 | [使用者說明 → 對話設定](../docs/user-guide.zh-TW.md#對話規則) |
 | [沙箱需要的元件](#沙箱需要的元件) | [`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts) | 6 | [使用者說明 → 安裝沙箱需要的元件](../docs/user-guide.zh-TW.md#安裝沙箱需要的元件)、[各平台的 OS 沙箱 → 由 Harness Relay 安裝它們需要的東西](../docs/sandboxing.zh-TW.md#由-harness-relay-安裝它們需要的東西) |
@@ -92,13 +92,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 21 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 22 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
 ## 文件目錄
 
-以本機網站檔案驗證繁中工具頁的深層連結、手機鍵盤展開與返回、英文手機指南捲動時的小節標示，以及停用 JavaScript 後仍能展開目錄並開啟 Google 設定步驟。捲動時，原先自動展開的分支會收起，手機上的閱讀位置會保持穩定。手動展開的分支和仍有鍵盤焦點的分支會保持開啟。手機與平板會檢查固定的單行目錄、跳到章節後的鍵盤焦點、長目錄內捲、切換搜尋及文件頁面，以及調整到桌面寬度。測試也會延後版面切換事件，確認只有即將隱藏的目錄控制項會移交焦點；搜尋與正文則維持原焦點。在 390、1024 和 1366 CSS 像素寬度，實際檢查文件選單從上排下緣展開，整列接收點擊，且鍵盤無法聚焦被蓋住的「本頁內容」。
+以本機網站檔案驗證繁中工具頁的深層連結（連到頁面「進階」折疊裡的登入設定步驟時，折疊與目錄的「進階」分支都會打開）、手機鍵盤展開與返回、英文手機指南捲動時的小節標示，以及停用 JavaScript 後仍能經由目錄的「Advanced」分支展開並開啟 Google 設定步驟（關著的折疊由 Chromium 自己打開）。捲動時，原先自動展開的分支會收起，手機上的閱讀位置會保持穩定；關著的折疊裡的標題不會被標示：捲到頁尾時標示的是「遇到問題」。手動展開的分支和仍有鍵盤焦點的分支會保持開啟。手機與平板會檢查固定的單行目錄、跳到章節後的鍵盤焦點、長目錄內捲、切換搜尋及文件頁面，以及調整到桌面寬度。測試也會延後版面切換事件，確認只有即將隱藏的目錄控制項會移交焦點；搜尋與正文則維持原焦點。在 390、1024 和 1366 CSS 像素寬度，實際檢查文件選單從上排下緣展開，整列接收點擊，且鍵盤無法聚焦被蓋住的「本頁內容」。
 
 [收合的本頁內容](../docs/media/docs-contents-phone-zh-TW.webp) · [展開的本頁內容](../docs/media/docs-contents-open-phone-zh-TW.webp) · [文件選單蓋住本頁內容](../docs/media/docs-pages-over-contents-phone-zh-TW.webp)
 
@@ -108,16 +108,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 還沒登入的瀏覽器看到登入頁，輸入代碼後登入 | 顯示登入頁，API 回應 401；錯誤的代碼會顯示代碼錯誤或已過期；新的代碼會打開 app 的首頁，重新載入後仍保持登入。 |
-| 登入連結只能用一次 | `/#code=…` 會登入，代碼也會從網址列消失；另一個頁面開同一個連結時顯示它的錯誤。 |
+| 還沒登入的瀏覽器看到登入頁，輸入代碼後登入 | 顯示登入頁（**在這台裝置繼續**，Continue on this device）與三個編號步驟，API 回應 401；錯誤的代碼會說連結已經用過或過期了，以及怎麼取得新的，不出現 token、session 這類字；把整個登入連結貼進**貼上連結或代碼**，會用它的代碼打開 app 的首頁，重新載入後仍保持登入。 |
+| 登入連結只能用一次 | `/#code=…` 會登入，代碼也會從網址列消失；另一個頁面開同一個連結時說它已經用過或過期了。 |
 | 在已顯示登入頁的分頁打開連結就會登入 | 分頁從登入頁進入 app。 |
 | 用代碼登入後又被登出時，不再顯示連結的錯誤 | 再次登出後，登入頁沒有過時的錯誤。 |
 | 在已登入的分頁打開登入連結，帶舊金鑰還在路上的請求不會讓它登出 | 這些請求的「已登出」回應與登入的回應同時到達，頁面一次也不會登出。 |
 | 顯示登入頁的分頁跟著同一個瀏覽器的另一個分頁登入 | 不需要自己的代碼就進入 app。 |
 | 在另一個分頁打開登入連結，所有分頁都保持登入 | 第一個分頁即使有請求還在路上，也留在 app 裡。 |
 | 還在做第一次檢查的分頁跟著別的分頁登入 | 它的第一個回答那時已過時，仍會登入。 |
-| 登入沒有回應時，30 秒後放棄並顯示訊息 | 把頁面的時鐘往前調，登入頁會說明原因。 |
-| 瀏覽器在設定中自己登出 | **設定 → 已登入的瀏覽器**列出「this browser」；按**登出**（Sign out）後回到登入頁。 |
+| 登入沒有回應時，30 秒後放棄並顯示訊息 | 把頁面的時鐘往前調，登入頁說連不上電腦上的 Harness Relay，**繼續**（Continue）可以再按。 |
+| 瀏覽器在設定中自己登出 | **設定 → 進階 → 已登入的瀏覽器**列出「this browser」；按**登出**（Sign out）後回到登入頁。 |
 | 開發版 build：登入連結第一次載入就進入 app，只問一次是否已登入 | StrictMode 第二次執行 effect 時不會再問，也不會弄丟代碼。 |
 | 開發版 build：在已登入的分頁或另一個分頁打開連結 | 同上，在 StrictMode 下。 |
 | 開發版 build：無效的連結在第一次載入時顯示錯誤 | 錯誤顯示在登入頁上。 |
@@ -128,9 +128,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 新對話與新自動任務的固定操作區（兩個案例） | 長說明在文字框內捲動。內容少時外框隨內容縮短，送出按鈕固定在框內底部。有無捲動箭頭時，按鈕列的上下留白都相等。組隊選項與首席審閱隨表單捲動，點箭頭會往下捲。最後一個欄位完全可見時箭頭隱藏，包含下方只剩留白的情況，偏好減少動態效果時箭頭靜止，並在圓框內水平垂直置中。 |
-| 從收合側欄的首頁提出第一個問題 | 問題尚未填寫、只有空白或清除後，即使有附檔也不能送出。瀏覽器裡第一次的新對話會直接開始回答。在手機版可從問題欄位用 Tab 移到下方第一個按鈕「常用 App」，按 Enter 展開選擇器。勾選與取消勾選會更新隨提問送出的 App 名單，從管理連線返回後，問題、附件與 App 選項仍在，也尚未建立對話或變更任何助理權限。前往首席 agent 設定也會保留標題、資料夾、權限與組隊確認方式。問題和附件一起送出一次，首頁能回到待確認團隊，下一個對話反映記住的確認偏好。 |
-| 新對話與新自動任務的建立請求較慢時（各測一次） | 從設定返回後，失敗訊息、草稿與表單上的審閱選擇都保留。重試成功時仍停留在設定，在手機寬度也能從該頁直接開啟剛建立的對話或自動任務、取得一次性 webhook 權杖。 |
+| 新對話與新自動任務的固定操作區（兩個案例） | 長說明在文字框內捲動。內容少時外框隨內容縮短，送出按鈕固定在框內底部（新自動任務是**下一步**，最後一步是**建立**）。有無捲動箭頭時，按鈕列的上下留白都相等。組隊選項與首席審閱隨表單捲動，收在**更多設定**，打開前是收合的（新自動任務的在最後一步），點箭頭會往下捲。最後一個欄位完全可見時箭頭隱藏，包含下方只剩留白的情況，偏好減少動態效果時箭頭靜止，並在圓框內水平垂直置中。 |
+| 從收合側欄的首頁提出第一個問題 | 提問框寫著*What would you like the team to do?*，空白時下方有三個範例：點一個會把完整的問題放進框裡並聚焦。資料夾、檔案權限、範本、組隊確認與審閱收在**更多設定**（More settings），預設收合，那一行寫著權限、資料夾名稱與團隊怎麼開始。問題尚未填寫、只有空白或清除後，即使有附檔也不能送出。瀏覽器裡第一次的新對話會直接開始回答。在手機版可從問題欄位用 Tab 移到下方第一個按鈕「常用 App」，按 Enter 展開選擇器。勾選與取消勾選會更新隨提問送出的 App 名單，從管理連線返回後，問題、附件與 App 選項仍在，也尚未建立對話或變更任何助理權限。前往首席 agent 設定也會保留標題、資料夾、權限與組隊確認方式。問題和附件一起送出一次，首頁能回到待確認團隊，下一個對話反映記住的確認偏好。 |
+| 新對話與新自動任務的建立請求較慢時（各測一次） | 從設定返回後，失敗訊息、草稿與審閱選擇都保留（新自動任務回到摘要，上面寫著訊息）。重試成功時仍停留在設定，在手機寬度也能從該頁直接開啟剛建立的對話或自動任務、取得一次性 webhook 權杖。 |
 | app 打開時是首頁，點 logo 與名稱會回到首頁 | 首頁顯示 logo 與下面的標語；從新對話頁和對話中點側邊欄的 logo 與 **Harness Relay**（在首頁時標為目前的頁面），都會回到首頁（`#/`）。 |
 | logo 每次進入首頁播放一次動畫，只動 transform 與 opacity，減少動態效果時不播放 | logo 的圓點、轉圈與標語都有一段播放時間（而不是像沒寫名稱的 `animation` 簡寫被壓縮成 `none` 那樣完全不播），只播一次，只改變 `transform` 與 `opacity`；播完會自己結束，再次打開首頁時會重播；開啟減少動態效果時完全沒有動畫。 |
 | 載入不了的頁面部分：頁面為它重新載入一次，之後說明原因；說明可以關閉，「重新載入」會把它找回來 | 回報對話框的檔案不見時（404，就像頁面在更新前就開著），點 **回報問題** 會讓頁面重新載入一次；一分鐘內再點一次，會顯示說明而不是一片空白：按 **關閉** 會關掉它，按 **重新載入** 會重新載入頁面，之後對話框就能打開。每個頁面在開始時就計數，不會漏算。 |
@@ -145,15 +145,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 首席 agent 提議團隊，確認後團隊回答 | Claude Code | 從新對話送出問題會直接看到團隊卡片，列出團隊、理由與成員；按**確認團隊**（Confirm team）後，回答帶著它的 CLI 標籤；對話以第一個問題列在側邊欄，回答存成已完成。 |
 | 首席 agent 組隊時，卡片顯示首頁的 logo，轉一圈後停半秒再轉下一圈，不停地轉；減少動態效果時則靜止不動 | Claude Code | 首席 agent 慢慢組隊時（`e2e:slowplan`），寫著它正在組隊的卡片會顯示首頁的 logo：三個圓點先旋轉著聚合一次（`logo-join-*`、`logo-orbit`），之後不停地轉（`logo-turn`，執行中）：每 1.9 秒轉 1.4 秒，從第一圈轉完半秒後開始，全部只改變 `transform` 與 `opacity`，而且沒有任何元素同時有兩個 `transform` 動畫（那樣 Chrome 兩個都不會交給 compositor）。把它的動畫暫停並跳到各個時間點，logo 在 0.3、2.2、4.1 秒時正在轉，在 1.5、1.8、3.4、3.7 秒時靜止；靜止時大小是 18px，也就是設計完成後卡片上 Logo 的大小，每個圓點都在 Logo 畫它那個圓的位置。按 **■ 停止**後，卡片顯示已中斷，logo 不見了，也沒有任何動畫，✦ 佔著 logo 原本的位置（文字不會移動），已展開的進度也維持展開；減少動態效果並使用強制色彩時，下一次組隊的卡片顯示靜止的 logo，三個圓點保持各自的顏色。 |
-| 不詢問直接採用首席 agent 組的團隊 | Claude Code | 卡片寫著**已直接採用**（Used without asking），團隊不必等待就回答。 |
+| 不詢問直接採用首席 agent 組的團隊 | Claude Code | 團隊不必等待就回答；回答之後卡片收合成一行（*Answered: @Claude · View team*），把畫面讓給答案；按 **View team**（查看團隊）展開，寫著**已直接採用**（Used without asking）與成員，按 **Hide**（收合）再收起來。 |
 | 所有 CLI 組成的團隊依序回答 | 兩個團隊 | 每位成員帶著自己 CLI 的標籤回答，依圓桌順序：Claude Code、Codex、Grok、Cursor；Antigravity、Copilot、Muse Code；以及 OpenCode、Goose、Cline、OpenHands、Pi（團隊裡有在這裡只能以完全存取執行的 CLI 時，對話以完全存取執行）。首席 agent 為新問題組的團隊最多五位成員，所以有登入的七個分成四人與三人的兩個團隊，各在自己的對話中回答。 |
-| 追問時再組一次團隊 | Claude Code、Codex | 第二個問題有自己的團隊，只有那位成員回答。 |
+| 追問時再組一次團隊 | Claude Code、Codex | 第二個問題改問全隊（**Ask the whole team**，成員單獨回答過時 `askAndConfirm()` 會這樣做），有自己的團隊，只有那位成員回答。 |
 | 下一次設計重新查詢額度 | Claude Code、Codex | Claude Code 回答第一個問題。它的額度用完後，第二次組隊不提供它作為候選，首席 agent 仍選到它時也會用 Codex 取代。 |
 | 指定的首席 agent 無法使用 | Claude Code | 卡片先列出這次採用的預設團隊，再說明首席 agent 的五小時額度已用盡，並顯示回報的重設時間。重新載入後仍看得到。 |
 | 沒有可用的模型 | Claude Code、Codex、Grok | 三個 CLI 的額度都用完時，失敗卡片標明無法使用的首席 agent，並說明直接採用為何無法啟動團隊。 |
 | 可展開的團隊設計進度 | Claude Code | 在設計卡片裡展開進度，模型實測完成後仍在同一卡片內維持展開。團隊回答前，模型只收到固定測試提示。 |
 | 完全存取團隊確認後才實測 | Claude Code | 等待確認時沒有用完全存取實測。確認後才實測並啟動團隊。 |
 | 模型實測全數失敗 | Claude Code | 直接採用會顯示實測失敗，且不會啟動團隊。 |
+| 離線時，對話說明連不上 Harness Relay，保留草稿並自動重新連線 | Claude Code | 瀏覽器離線時，一條中性色的橫幅寫著「Can't reach Harness Relay on this computer. Your draft is still here.」與**Reconnecting**，左邊的點是琥珀色（沒有卡片在等）；打到一半的草稿留著，恢復連線後橫幅自己消失，草稿仍在。 |
 
 ## 範本
 
@@ -161,11 +162,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 在新自動任務另存範本後，可在新對話找到它 | — | 兩個表單都把範本放在「本次組隊後」上方，展開時卡片與分隔線之間留有間距。另存後返回自動任務，任務內容、目標和每週排程都還在。 |
-| 列出內建範本，打開其中一個可看到成員 | — | 「三方辯論」（Three-way debate）標為內建，對話框列出 Proposer、Pragmatist 與 Skeptic。 |
-| 新範本只放這裡已安裝 CLI 的成員，在各 CLI 狀態還沒到時打開也一樣 | — | 重新載入後擋住 `/api/providers`，**＋ 新增範本**打開時沒有成員；狀態到了之後，Claude Code、Codex 與 Grok（測試伺服器的）各一位，關閉時不會詢問。 |
-| 範本裡用了這裡沒安裝的 CLI 的成員改用已安裝的，會說明，也能照這樣儲存 | — | 沒有安裝 Grok 時：新範本只有 Claude Code 與 Codex；打開「三方辯論」時 Skeptic 改用 Claude Code（另外兩個 CLI 都已用到），對話框列出 Skeptic 被改過，雖然沒有其他修改，**另存成我的範本**（Save as my template）也可以按。 |
-| 範本編輯視窗有三欄時，新增成員卡自己一列就列出所有 CLI，在成員旁邊就和成員一樣高 | — | 1280px 下編輯視窗的格線有三欄：內建接力範本的三位成員填滿第一列，新增成員卡自己一列，全部列出、不用捲動；加入第四位、以及移除兩位後在第一列兩位成員旁邊時，清單可以捲動，那些成員保有自己的高度（隱藏新增成員卡再量一次比對：同一列的卡片本來就一樣高，互相比較證明不了什麼）。 |
+| 在新自動任務另存範本後，可在新對話找到它 | — | 兩個表單都把範本放在「本次組隊後」上方（新自動任務的在摘要的**更多設定**裡），展開時卡片與分隔線之間留有間距。另存後去新對話再回到新自動任務，會先提供草稿（**1 unfinished draft**），按 **Continue** 回到摘要（平日），任務內容和目標都還在。 |
+| 列出內建範本，打開其中一個可看到成員 | — | 「三方辯論」（Three-way debate）標為內建，對話框直接打開在摘要（**Confirm this team**），那一句話寫出 Proposer、Pragmatist 與 Skeptic。 |
+| 新範本只放這裡已安裝 CLI 的成員，在各 CLI 狀態還沒到時打開也一樣 | — | 重新載入後擋住 `/api/providers`，**＋ 新增範本**打開在 **What should this team do together?**；按 **Next** 後沒有成員；狀態到了之後，Claude Code、Codex 與 Grok（測試伺服器的）各一列，關閉時不會詢問。 |
+| 範本裡用了這裡沒安裝的 CLI 的成員改用已安裝的，會說明，也能照這樣儲存 | — | 沒有安裝 Grok 時：新範本第二步只有 Claude Code 與 Codex；「三方辯論」打開在摘要，第二步裡 Skeptic 改用 Claude Code（另外兩個 CLI 都已用到），對話框列出 Skeptic 被改過，雖然沒有其他修改，**另存成我的範本**（Save as my template）也可以按。 |
+| 範本的成員一列一位：上移、下移（或 Alt + 方向鍵）調整順序，加入成員列出每個程式 | — | 內建接力範本的第二步（摘要上的 **Change**）列出 @Architect、@Builder、@Reviewer：第一位不能上移，最後一位不能下移；**Move down @Architect** 把它移到第二，焦點留在那個按鈕上，Alt + ↑ 再移回去。**Detailed settings @Builder** 打開它的名稱；**＋ Add a member** 列出十二個 CLI，加入一位 Codex 的成員，它的設定隨即打開；摘要寫出成員，**另存成我的範本**可以按。 |
+| 有修改就關閉的範本會留成草稿，範本庫提供繼續填寫或放棄 | — | 在**＋ 新增範本**按 **Write, then check**，會填好說明，並把職責交給兩位成員，它們的列上看得到；摘要寫著 *First @Claude (Write a first draft), then @Codex (Check the content and the details).* 命名為「Draft pair」後按 Esc 關閉，不會詢問：**管理團隊範本**顯示 **1 unfinished draft**，卡片寫出名稱和第 3 步；**Continue** 帶回名稱。打開另一個範本會先問要不要放棄草稿：拒絕時什麼都不會打開，草稿還在。繼續並按 **Create** 建立後，「Draft pair」成為範本，草稿也消失。 |
 | 首席 agent 直接使用範本 | Claude Code、Codex、Grok | 卡片寫著使用「三方辯論」；兩輪中每位成員先以自己的 CLI 回答，再 PASS（共六則回答）。 |
 | 把首席 agent 設計的團隊存成範本 | Claude Code、Grok | **存成範本**（Save as template）預設帶入團隊的名稱，卡片顯示已儲存，新對話頁也出現這個範本。 |
 
@@ -175,27 +177,27 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 請首席 agent 調整團隊，儲存後新成員回答 | Claude Code、Grok | 已有成員的空白對話會顯示團隊介紹。在**團隊設定 → 請首席 agent 調整**（Team settings → Ask the lead agent）中，要求會交給首席 agent；它工作時（`e2e:slowrevise=2`），app 的載入標示排在它說的話前面，在同一行裡：14px，在文字之前並對齊文字的中線；之後抽屜顯示它加入的成員，按**儲存**後兩位成員都回答。 |
+| 請首席 agent 調整團隊，儲存後新成員回答 | Claude Code、Grok | 已有成員的空白對話會顯示團隊介紹。在**團隊設定 → 請首席成員調整**（Team settings → Ask the lead member）中，要求會交給首席 agent；它工作時（`e2e:slowrevise=2`），app 的載入標示排在它說的話前面，在同一行裡：14px，在文字之前並對齊文字的中線；之後抽屜顯示它加入的成員，按**儲存**後兩位成員都回答。 |
 | 首席 agent 的回答無法解讀時，改用範本 | Claude Code | 卡片顯示改用的預設團隊，原始回應收在「技術細節」。確認到完成期間會顯示任務狀態，提出新問題後，舊卡片的即時狀態會消失。 |
 | 拒絕為新問題提議的團隊 | Claude Code、Codex | 按**不採用，沿用目前的團隊**（No, keep the current team）：卡片顯示沒有採用，由目前的團隊回答，提議的成員不回答。 |
-| agent 工作時（團隊回答中、首席 agent 審閱中）團隊設計卡片的「調整團隊」不能按，調整團隊後卡片顯示調整後的團隊 | Claude Code | 回覆緩慢串流時，卡片的**調整團隊**（Adjust team）是停用的，提示說明原因，審閱很慢時也一樣；按 **■ 停止**停止審閱後可以按。在它開啟的抽屜中為成員改名並儲存：卡片列出 **@Ada** 而不是 **@Claude**，寫著*你調整過這個團隊*（You adjusted this team），伺服器保存的設計（`adjustedAt`）與重新載入後的卡片也是。 |
+| agent 工作時（團隊回答中、首席 agent 審閱中）團隊設計卡片的「調整團隊」不能按，調整團隊後卡片顯示調整後的團隊 | Claude Code | 回覆緩慢串流時，卡片的**調整團隊**（Adjust team）是停用的，提示說明原因，審閱很慢時也一樣；按 **■ 停止**停止審閱後可以按。直接採用的卡片在團隊回答時收合，按 **View team** 展開。在它開啟的抽屜中為成員改名並儲存：卡片列出 **@Ada** 而不是 **@Claude**，寫著*你調整過這個團隊*（You adjusted this team），伺服器保存的設計（`adjustedAt`）與重新載入後的卡片（又收合，展開後）也是。 |
 | 新增成員卡和旁邊的成員一樣高，下面還有 CLI 時底部有陰影，自己一列時列出所有 CLI，一張卡變高只撐高自己那一列 | — | 在**團隊設定**中（1280px 下兩欄），清單是名為**新增成員**（Add member）的群組：在一位成員旁邊時，那位成員保有自己的高度（隱藏新增成員卡再量一次比對），十二個 CLI 的清單可以捲動。瀏覽器支援捲動驅動動畫時，清單底部邊緣有陰影（那一條的截圖和拿掉陰影時不同），減少動態效果時也有，取得焦點的每個按鈕都停在它上方，捲到底後陰影消失。兩位成員時它自己一列，全部列出、不用捲動，也沒有陰影；硬讓它取用沒有給它的高度時（欄數算錯時就會這樣），它至少有 280px 高並可以捲動，不會變成空框。在第三位旁邊時那一位保有自己的高度，而第一列的角色框拉高後，第二列的卡片高度不變。 |
 
 ## 首席 agent 的審閱
 
-[`review.spec.ts`](specs/review.spec.ts)：**團隊回答後，請首席 agent 審閱回覆**（Have the lead agent review the team's replies）。假首席 agent 會把它讀到的第一則回覆開頭的幾個字標成風險，並建議一個給使用者、一個給團隊的下一步（`e2e:badreview`、`e2e:slowreview` 與 `e2e:reviewkind` 會改變這些）。新對話頁面每個新對話都不勾選這個勾選框，`startChat()` 只在測試要求時（`leadReview: true`）才勾選，其他 spec 就不會出現審閱。`startChat()` 也一定會選好團隊怎麼開始：除非測試要求（`autoConfirm: true`），都是等待確認，而瀏覽器裡第一次的新對話則會直接開始回答；自己在這個頁面開始對話的測試（`folders.spec.ts`、`i18n.spec.ts` 與 `schedule.spec.ts` 裡的）也會自己選。
+[`review.spec.ts`](specs/review.spec.ts)：**團隊回答後，請首席成員審閱回覆**（Have the lead member review the team's replies）。假首席 agent 會把它讀到的第一則回覆開頭的幾個字標成風險，並建議一個給使用者、一個給團隊的下一步（`e2e:badreview`、`e2e:slowreview` 與 `e2e:reviewkind` 會改變這些）。新對話頁面每個新對話都不勾選這個勾選框，`startChat()` 只在測試要求時（`leadReview: true`）才勾選，其他 spec 就不會出現審閱。`startChat()` 也一定會選好團隊怎麼開始：除非測試要求（`autoConfirm: true`），都是等待確認，而瀏覽器裡第一次的新對話則會直接開始回答；自己在這個頁面開始對話的測試（`folders.spec.ts`、`i18n.spec.ts` 與 `schedule.spec.ts` 裡的）也會自己選。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 首席 agent 審閱團隊的回覆，把它引用的文字標在回覆中，給團隊的下一步可以放進輸入框 | Claude Code | 勾選後開始的新對話，回覆之後出現**首席 agent 的審閱**（Lead agent's review）卡片：摘要、一個**風險**（Risk）及回覆的原文與說明，以及下一步（**你**，與附上**交給團隊**的**團隊**）。引用的文字標在回覆中（`CSS.highlights` 的 `review-risk` 裡有一個範圍），回覆標頭顯示 **⚑ 1 處注意**（1 to note）：點它跳到卡片（卡片會閃一下），點卡片上的 **@Claude** 跳到引用的那段話，那段話會在標記上短暫加強顯示（`review-focus`），焦點移到那則回覆。**交給團隊**（Ask the team）會把那一步的訊息放進輸入框；送出後團隊回答並再次被審閱，每則回覆各有一個標記範圍（第一則回覆不會重複標記）。首席 agent 拿到了編號的回覆；設定有保存，以勾選開始一個對話之後，新對話頁面又會是未勾選的。 也驗證問題用量明細含組隊、模型檢查、成員回合和審閱；重新載入後，點名追問只列成員回合與審閱。 |
+| 首席 agent 審閱團隊的回覆，把它引用的文字標在回覆中，給團隊的下一步可以放進輸入框 | Claude Code | 勾選後開始的新對話，回覆之後出現**首席成員的審閱**（Lead member's review）卡片：摘要、一個**風險**（Risk）及回覆的原文與說明，以及下一步（**你**，與附上**交給團隊**的**團隊**）。引用的文字標在回覆中（`CSS.highlights` 的 `review-risk` 裡有一個範圍），回覆標頭顯示 **⚑ 1 處注意**（1 to note）：點它跳到卡片（卡片會閃一下），點卡片上的 **@Claude** 跳到引用的那段話，那段話會在標記上短暫加強顯示（`review-focus`），焦點移到那則回覆。**交給團隊**（Ask the team）會把那一步的訊息放進輸入框；送出後團隊回答並再次被審閱，每則回覆各有一個標記範圍（第一則回覆不會重複標記）。首席 agent 拿到了編號的回覆；設定有保存，以勾選開始一個對話之後，新對話頁面又會是未勾選的。 也驗證問題用量明細含組隊、模型檢查、成員回合和審閱；重新載入後，點名追問只列成員回合與審閱。 |
 | 對話沒要求就不審閱；在團隊設定開啟後，讀的是最新一個問題的回覆 | Claude Code | 透過 API 建立、沒開啟的對話沒有卡片；在**團隊設定**勾選並儲存後，下一次回答的卡片只讀了那次的回答（**讀了 1 則回覆**，Read 1 reply），第一個問題則作為背景放在首席 agent 的 prompt 中。 |
 | 「停止」會停止它，讀不懂首席 agent 的回答時也會說明 | Claude Code | 審閱很慢時，卡片顯示首席 agent 正在審閱，並有團隊設計卡片那個旋轉中的標誌（`.plan-logo.turning`），輸入框也這樣說明；**■ 停止**讓卡片顯示已中斷，標誌消失，原處換成 ✦。下一次回答的審閱會再讀那些回覆（prompt 中有被停止的那次審閱的問題，並編了兩則回覆），回答不是 JSON 時卡片會說明無法審閱，以及原因。 |
-| 審閱期間送出的訊息會停止審閱並立刻送出，下一次審閱從被停止的那次開始讀的地方讀起，團隊設定也能在審閱途中關閉它 | Claude Code | 審閱很慢時，輸入框的提示說明按 Enter 會停止審閱並立刻送出（Enter to stop the review and send it now），提示文字也說明送出訊息會停止審閱。這時按 Enter 送出的訊息讓卡片顯示已中斷，並立刻送出：佇列區從頭到尾都不會出現。它的回答有第二次審閱，同樣很慢，因為它從被停止的那次開始讀的地方讀起（prompt 中有第一個問題和新的訊息）。這段期間 **團隊設定** 會說明只改首席 agent 審閱或插話方式的話現在就能儲存（lead review and steering alone can be saved now）：**儲存**（Save）在取消勾選之前是停用的，之後就能儲存，那次審閱也隨之停止。之後兩張被停止的卡片都說明 *審閱已中斷。首席 agent 審閱目前已關閉…*（The review was stopped. Lead review is off now…），對話的審閱是關閉的、沒有等待中的訊息，也沒有多出 *已停止*（Stopped.）的說明。 |
-| 審閱期間到期的排程訊息會在佇列區等審閱，「略過審閱並立即送出」會立刻送出它 | Claude Code | 對話裡有排程（透過 API 設定），審閱很慢時執行排程（`POST …/schedule/run`，和到期時一樣）：佇列區顯示 **1 則等待送出**（1 waiting）與 *首席 agent 審閱完回覆後送出*（Sent once the lead agent has reviewed the replies）。**略過審閱並立即送出**（Skip the review and send now）讓卡片顯示已中斷，佇列區消失，由團隊回答排程訊息。 |
-| 團隊設計卡片上有勾選框，首席 agent 不會去動它：在卡片上勾選後，正在回答的問題與之後的問題都會被審閱 | Claude Code | 在以未勾選開始的新對話中，設計卡片顯示未勾選的勾選框與說明，首席 agent 組隊的 prompt 完全不提它。在卡片上勾選後對話就開啟審閱；確認團隊後，回答會被審閱。下一個問題的設計卡片上勾選框仍是勾選的（第一張卡片已經沒有勾選框），它的回答也會被審閱；在最新的卡片上取消勾選後，下一個回答就不審閱。 |
-| 新自動任務頁的勾選框一開始是未勾選的，排程的對話照那裡的設定 | — | 在**新自動任務**，勾選框一開始是未勾選的。勾選它並勾選**每次開新對話**（Start a new chat each time；它開的新對話會像複製其他設定一樣複製這個設定）後，**建立自動任務**（Create schedule）開的對話有開啟審閱，它的**團隊設定**中勾選框是勾選的；再建立一次、讓（一開始又是未勾選的）勾選框保持未勾選，對話就是關閉的。 |
+| 審閱期間送出的訊息會停止審閱並立刻送出，下一次審閱從被停止的那次開始讀的地方讀起，團隊設定也能在審閱途中關閉它 | Claude Code | 審閱很慢時，輸入框的提示說明按 Enter 會停止審閱並立刻送出（Enter to stop the review and send it now），提示文字也說明送出訊息會停止審閱。這時按 Enter 送出的訊息讓卡片顯示已中斷，並立刻送出：佇列區從頭到尾都不會出現。它的回答有第二次審閱，同樣很慢，因為它從被停止的那次開始讀的地方讀起（prompt 中有第一個問題和新的訊息）。這段期間 **團隊設定** 會說明只改首席 agent 審閱或插話方式的話現在就能儲存（lead review and steering alone can be saved now）：**儲存**（Save）在取消勾選之前是停用的，之後就能儲存，那次審閱也隨之停止。之後兩張被停止的卡片都說明 *審閱已中斷。首席成員審閱目前已關閉…*（The review was stopped. Lead review is off now…），對話的審閱是關閉的、沒有等待中的訊息，也沒有多出 *已停止*（Stopped.）的說明。 |
+| 審閱期間到期的排程訊息會在佇列區等審閱，「略過審閱並立即送出」會立刻送出它 | Claude Code | 對話裡有排程（透過 API 設定），審閱很慢時執行排程（`POST …/schedule/run`，和到期時一樣）：佇列區顯示 **1 則等待送出**（1 waiting）與 *首席成員審閱完回覆後送出*（Sent once the lead member has reviewed the replies）。**略過審閱並立即送出**（Skip the review and send now）讓卡片顯示已中斷，佇列區消失，由團隊回答排程訊息。 |
+| 團隊設計卡片上有勾選框，首席 agent 不會去動它：在卡片上勾選後，正在回答的問題與之後的問題都會被審閱 | Claude Code | 在以未勾選開始的新對話中，設計卡片顯示未勾選的勾選框與說明，首席 agent 組隊的 prompt 完全不提它。在卡片上勾選後對話就開啟審閱；確認團隊後，回答會被審閱。下一個問題改問全隊（**Ask the whole team**：Claude 單獨回答過）後，它的設計卡片上勾選框仍是勾選的（第一張卡片已經沒有勾選框），它的回答也會被審閱；在最新的卡片上取消勾選後，下一個回答就不審閱。 |
+| 新自動任務頁的勾選框一開始是未勾選的，排程的對話照那裡的設定 | — | 在**新自動任務**，勾選框（在摘要的**更多設定**裡）一開始是未勾選的。勾選它並勾選**每次開新對話**（Start a new chat each time；它開的新對話會像複製其他設定一樣複製這個設定）後，**建立**（Create）開的對話有開啟審閱，它的**團隊設定**中勾選框是勾選的；再建立一次、讓（一開始又是未勾選的）勾選框保持未勾選，對話就是關閉的。 |
 | 重點上的 @名稱 把它引用的文字帶到對話中間，即使在比視窗還高的回覆開頭 | Claude Code | 用 `e2e:long`（回覆多了四十段），卡片引用回覆開頭的幾個字，在畫面中的卡片上方很遠處；按它的 **@Claude** 會捲動對話，直到那段標記離中間不到 30px，並在標記上加強顯示（`review-focus`），對話停在那裡。 |
-| 分享的對話保留審閱與它的標記，每個重點的 @名稱 連到它引用的文字，但不含 app 的按鈕與設計卡片的勾選框 | Claude Code | 分享頁面（假 `gh` 的 gist）有審閱的摘要、那一點與下一步；引用的文字在回覆中是 `<mark class="review-quote-mark risk">`，那一點的 **@Claude** 變成連結（`#quote-…`），指向它的 id。在 Harness Relay 的分享頁開啟（離線攔截），在它不執行腳本的框架裡捲到底後，點連結會把標記帶進畫面，成為框架的 `:target`（`about:srcdoc#quote-…`）並加上底線，分享頁本身的網址不變。沒有設計卡片的勾選框、**交給團隊**（Ask the team）、回覆的標籤，也沒有任何按鈕。 |
+| 分享的對話保留審閱與它的標記，每個重點的 @名稱 連到它引用的文字，但不含 app 的按鈕與設計卡片的勾選框 | Claude Code | 直接採用的設計在回答後收合，按 **View team** 展開後有勾選框。分享頁面（假 `gh` 的 gist）有審閱的摘要、那一點與下一步；引用的文字在回覆中是 `<mark class="review-quote-mark risk">`，那一點的 **@Claude** 變成連結（`#quote-…`），指向它的 id。在 Harness Relay 的分享頁開啟（離線攔截），在它不執行腳本的框架裡捲到底後，點連結會把標記帶進畫面，成為框架的 `:target`（`about:srcdoc#quote-…`）並加上底線，分享頁本身的網址不變。沒有設計卡片的勾選框、**交給團隊**（Ask the team）、回覆的標籤，也沒有任何按鈕。 |
 | 標出回覆中跨越清單項目的引用，用它類型的顏色 | Claude Code | 用 `e2e:markdown`、`e2e:reviewquote=list` 與 `e2e:reviewkind=decision`，卡片以**待你決定**（Your call）引用「first point second point」，`CSS.highlights` 中（`review-decision`）有一個範圍從第一個項目延伸到第二個（聊天畫面在區塊之間視為有空白）。在分享頁上它們是兩個標記，每個項目各一個、項目之間沒有，那一點的 **@Claude** 連到第一個。 |
 | 針對回覆但沒有引用文字的重點會跳到回覆，在分享頁上它的 @名稱 連到回覆 | Claude Code | 用 `e2e:reviewquote=none`，那一點不引用任何文字：它的 **@Claude** 讓回覆閃一下並取得焦點，不加強顯示任何文字；在分享頁上它連到回覆（`#msg-…`），也沒有任何標記。 |
 | 伺服器拒絕變更時，設計卡片的勾選框會恢復原狀並說明原因 | Claude Code | 變更被拒絕時（以替代的回應模擬），勾選框恢復為未勾選，錯誤列說明原因。 |
@@ -208,18 +210,18 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
 | 團隊寫入受保護檔案時檢查未通過，擋住使用者這段時間寫的訊息，略過後才送出 | Claude Code | 在保護 `secret.txt`（透過 API 設定）的編輯對話裡，一則很慢的回覆寫入它，同時使用者再送出一則訊息。回覆後，**Team checks** 卡片顯示 **Failed**、**Protected paths**、「secret.txt added · in @Claude's turn」，以及不會撤銷任何修改；佇列說等待的訊息還沒送出，並提供 **Send anyway**。按 **Skip**（確認）後卡片標為已略過，佇列消失、訊息送出；卡片仍顯示 **Failed**，也不再有 **Skip**。 |
-| 在團隊設定設定；檔案移除後重新檢查會通過，也能請成員修正 | Claude Code | 在**團隊設定**底部展開**進階設定**，每條規則的名稱都在輸入框上方，`../outside` 會被拒絕並說明原因，接著存下 `*.key`（對話設定裡有它）。寫入 `deploy.key` 的回覆未通過；**Ask @Claude to fix it** 會把使用者的訊息傳給 @Claude，卡片顯示已請 @Claude 修正。把檔案移走後，**Check again** 會貼出第二張顯示 **Passed** 和 **Checked again** 的卡片。 |
-| 團隊做的應用程式必須能在預覽中開啟，沒通過時自動交回團隊 | Claude Code | 在**團隊設定**的**進階設定**勾選**團隊做的應用程式必須能在預覽中開啟**和**沒通過時自動交回團隊修正**（對話的清單兩個都有）。假 CLI 寫出 `snake/main.py`：卡片上 **應用程式預覽** 未通過，指出 `snake` 和缺少的 Dockerfile，Relay 自動送出的訊息（「sent by Relay automatically, attempt 1 of 3」，標著 **Relay's fix 1/3**）讓 Claude 再發言一次；卡片說明已自動交回。那一輪沒改任何東西，所以不會再有新卡片。 |
-| 團隊設定重新載入後保留新版規則 | — | 另一個工作階段更新受保護路徑。抽屜重新載入後，修改 commit 格式並儲存會保留新版路徑。 |
-| 記憶下方的 Hooks 與團隊檢查預設分別驗證、儲存 | — | 在**設定 → App 與工具 → 工具庫**中，**Hooks** 緊接在**記憶**之後（長期記憶在實驗室）；展開 **Hooks** 與**團隊檢查預設**才會顯示各自的編輯欄位。兩區各自驗證資料夾與時限。收合團隊檢查並儲存 hook 後，再展開團隊檢查時，草稿指令及無效的資料夾仍在。儲存團隊檢查也會保留 hook 的草稿。重新載入可看到已儲存的值。在桌面與 320 px 寬的畫面上，移除按鈕都在 hook 卡片右上角。移除最後一個 hook 也會保留已儲存的指令。 |
-| 團隊設定要求有效的 hook 資料夾和時限 | — | 資料夾或時限無效時不可儲存。修正後，儲存按鈕重新啟用。 |
-| 在團隊設定設的 hook 在成員的呼叫前後執行：「執行前」的 hook 拒絕指令，「執行後」的 hook 沒通過時交回給它 | Claude Code | 在完整權限的對話裡，**Team settings** 加上兩個 hook：**Before**、**Commands**，印出指令後失敗；**After**、**File changes**，印出檔名後失敗（對話設定裡兩個都有）。執行 `echo e2e-approval` 的回覆說團隊的 hook 拒絕了它，附上 hook 的話，回覆裡的註記說 hook 拒絕了 `` `echo e2e-approval` ``；寫入 `notes.txt` 的回覆說出「執行後」hook 的話（`lint: notes.txt has 1 problem`），註記說它沒有通過，檔案也寫入了（「執行後」的 hook 不會撤銷任何事）。Windows 上略過（那裡還不能執行 hook）。 |
+| 在團隊設定設定；檔案移除後重新檢查會通過，也能請成員修正 | Claude Code | 在**團隊設定**底部展開**進階設定**，打開在 **After each answer, what should be checked?**，還沒有規則；在**詳細設定**（Detailed settings）裡，每條規則的名稱都在輸入框上方，`../outside` 會被拒絕並說明原因，`*.key` 寫成句子 *After each answer, check that nothing in \*.key changed*。在 **When a check fails, who fixes it?**，預設選 **Ask the member who just answered to try again**；改選 **Ask me first** 後，**Confirm these rules** 上看得到，儲存後對話設定裡只有這條路徑。寫入 `deploy.key` 的回覆未通過；**Ask @Claude to fix it** 會把使用者的訊息傳給 @Claude，卡片顯示已請 @Claude 修正。把檔案移走後，**Check again** 會貼出第二張顯示 **Passed** 和 **Checked again** 的卡片。 |
+| 團隊做的應用程式必須能在預覽中開啟，沒通過時自動交回團隊 | Claude Code | 在**團隊設定**的**進階設定**按 **The result must open**，加上 *After each answer, check that the app the team built opens in the preview*，第二步維持預設的 **Ask the member who just answered to try again**（對話的清單兩個都有）。假 CLI 寫出 `snake/main.py`：卡片上 **應用程式預覽** 未通過，指出 `snake` 和缺少的 Dockerfile，Relay 自動送出的訊息（「sent by Relay automatically, attempt 1 of 3」，標著 **Relay's fix 1/3**）讓 Claude 再發言一次；卡片說明已自動交回。那一輪沒改任何東西，所以不會再有新卡片。 |
+| 團隊設定重新載入後保留新版規則 | — | 清單打開在摘要。另一個工作階段更新受保護路徑：重新載入的摘要寫出新路徑，在**詳細設定**修改 commit 格式並儲存會保留新版路徑。 |
+| 記憶下方的 Hooks 與團隊檢查預設分別驗證、儲存 | — | 在**設定 → 進階 → 工具庫**中，**Hooks** 緊接在**記憶**之後（長期記憶在實驗室）；展開 **Hooks** 與**團隊檢查預設**才會顯示各自的編輯欄位；**團隊檢查預設**沒有自己的收合、也沒有 hook，欄位在第一步的**詳細設定**裡。兩區各自驗證資料夾與時限。收合團隊檢查並儲存 hook 後，再展開團隊檢查時，草稿指令及無效的資料夾仍在。儲存團隊檢查也會保留 hook 的草稿。重新載入可看到已儲存的值：團隊檢查打開在摘要，寫著沒過時交回剛剛回答的成員（預設），存下的清單有它的指令和 `autoFix`。在桌面與 320 px 寬的畫面上，移除按鈕都在 hook 卡片右上角。移除最後一個 hook 也會保留已儲存的指令。 |
+| 團隊設定要求有效的 hook 資料夾和時限 | — | 在**詳細設定**裡，資料夾或時限無效時不可儲存。修正後，儲存按鈕重新啟用。 |
+| 在團隊設定設的 hook 在成員的呼叫前後執行：「執行前」的 hook 拒絕指令，「執行後」的 hook 沒通過時交回給它 | Claude Code | 在完整權限的對話裡，**Team settings** 在**詳細設定**加上兩個 hook，第一步隨即寫成句子（*Before a member runs a command, run … first*、*After a member changes a file, run …*）：**Before**、**Commands**，印出指令後失敗；**After**、**File changes**，印出檔名後失敗（對話設定裡兩個都有）。執行 `echo e2e-approval` 的回覆說團隊的 hook 拒絕了它，附上 hook 的話，回覆裡的註記說 hook 拒絕了 `` `echo e2e-approval` ``；寫入 `notes.txt` 的回覆說出「執行後」hook 的話（`lint: notes.txt has 1 problem`），註記說它沒有通過，檔案也寫入了（「執行後」的 hook 不會撤銷任何事）。Windows 上略過（那裡還不能執行 hook）。 |
 | 唯讀對話不檢查 | Claude Code | 唯讀對話設了同樣的清單，想寫入的回覆不會有卡片。 |
-| 未通過的指令顯示它怎麼結束和它的輸出；團隊設定可以試跑指令 | Claude Code | 在完整權限的對話裡，指令在 `broken.txt` 存在時會失敗；寫入它的回覆後，卡片顯示 **Failed**、指令列、「exit 3」、沒有在沙箱裡執行，以及 **Output (the end)** 裡它印出的內容。在 **Team settings** 按 **Add a command**、再按 **Try it**，顯示 **Passed**；存檔後對話有兩條指令。Windows 上略過（那裡還不能執行指令）。 |
+| 未通過的指令顯示它怎麼結束和它的輸出；團隊設定可以試跑指令 | Claude Code | 在完整權限的對話裡，指令在 `broken.txt` 存在時會失敗；寫入它的回覆後，卡片顯示 **Failed**、指令列、「exit 3」、沒有在沙箱裡執行，以及 **Output (the end)** 裡它印出的內容。在 **Team settings**，清單打開在摘要；在第一步的**詳細設定**按 **Add a command**、再按 **Try it**，顯示 **Passed**；存檔後對話有兩條指令。Windows 上略過（那裡還不能執行指令）。 |
 | 低於完整權限時，指令在 Harness Relay 自己的沙箱裡執行，不能寫到工作目錄以外 | Claude Code | 在編輯對話裡，寫入工作目錄的指令通過，並說明它自己改了 `inside.txt`；寫到家目錄的指令無法執行（被沙箱擋下），整份結果也是無法執行，絕不是 **Failed**。Harness Relay 自己的沙箱不能用的地方略過。 |
-| 平行模式下，沒通過檢查的結果不會套用，直到使用者仍要套用 | Claude Code | 在保護 `secret.txt` 的平行編輯對話裡，回覆在它的 worktree 裡寫入它，回覆後的卡片在那裡找到它。按 **Apply to working directory** 會貼出套用前檢查的卡片（目前的工作目錄加上 @Claude 的結果），顯示 **Failed** 和沒有套用（不說是事後檢查），工作目錄裡也沒有這個檔案；按 **Apply anyway**（確認）會套用它，按鈕也隨之消失。 |
+| 平行模式下，沒通過檢查的結果不會套用，直到使用者仍要套用 | Claude Code | 在保護 `secret.txt` 的平行編輯對話裡，回覆在它的 worktree 裡寫入它，回覆後的卡片在那裡找到它。按 **Apply to folder** 會貼出套用前檢查的卡片（目前的工作目錄加上 @Claude 的結果），顯示 **Failed** 和沒有套用（不說是事後檢查），工作目錄裡也沒有這個檔案；按 **Apply anyway**（確認）會套用它，按鈕也隨之消失。 |
 | 平行模式下，結果的指令在 Harness Relay 自己的沙箱裡、在加上結果的工作目錄上執行 | Claude Code | 在平行編輯對話裡，指令需要 `result.txt`；套用回覆的結果時，會在真正的沙箱裡、在檢查樹上檢查它：卡片顯示 **Passed** 和已套用，檔案進了工作目錄，指令寫出的檔案則沒有。Harness Relay 自己的沙箱不能用的地方略過。 |
-| 設定裡的預設讓每個新對話和新自動任務一開始就帶著，可以修改或拿掉 | — | 在 **設定 → App 與工具 → 工具庫 → 團隊檢查預設** 存下 `.env` 和 `*.pem`（伺服器的設定裡有它們）。**新對話**和**新自動任務**的**工作目錄與對話設定 → 進階設定**一開始就帶著這些路徑，開出來的對話也有，並標記為預設。在自動任務中清除路徑後，它的對話是空清單。之後再存另一份預設（`*.key`），兩個之前建立的對話都不受影響。 |
+| 設定裡的預設讓每個新對話和新自動任務一開始就帶著，可以修改或拿掉 | — | 在 **設定 → 進階 → 工具庫 → 團隊檢查預設** 的**詳細設定**存下 `.env` 和 `*.pem`，並選 **Ask me first**（伺服器的設定裡只有這兩條路徑）。**新對話**的**更多設定**和**新自動任務**最後一步的**更多設定**裡，**進階設定**打開在寫著這些路徑的摘要，開出來的對話也有，並標記為預設。在自動任務中按規則句子旁的 ×，就沒有規則，它的對話是空清單。之後再存另一份預設（`*.key`），兩個之前建立的對話都不受影響。 |
 
 ## 成員的模型與推理強度
 
@@ -241,7 +243,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 略過問題，團隊其他人繼續 | Claude Code、Grok | 按**略過，讓團隊繼續**（Skip, let the team go on），下一位成員回答。 |
 | 接力模式：成員把發言權交給它 @ 的隊友 | Claude Code、Codex | 第一位成員先回答並 @ 第二位，第二位接著回答；之後發言權交還給使用者（共兩則回答）。 |
 | @ 某位成員的訊息只由那位成員回答 | Claude Code、Codex、Grok | 只有 @Grok 回答。 |
-| 直接追問線索的作者，也能從回覆追問或改問全隊 | Claude Code、Codex | 最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問；在 Dev 回覆下方標示「追問 @Dev」的問號對話泡泡按 Enter，游標會移到輸入框，「為什麼？」交給 Dev；改問全隊後兩位都回答。 |
+| 直接追問線索的作者，之後由單獨回答的成員接手，也能從回覆追問或改問全隊 | Claude Code、Codex | 兩位都回答後，輸入框上方寫著*The whole team answers next*；最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問（*@QA answers next*）。QA 單獨回答後，預設由 QA 接手。在 Dev 回覆下方的 **Follow up**（標示「Ask @Dev a follow-up question」）按 Enter，游標會移到輸入框，「為什麼？」交給 Dev（*@Dev answers next*）；Dev 單獨回答後，下一題預設仍交給 Dev，直到按 **Ask the whole team**：草稿保留，寫著*The whole team answers next*，並提供 **Ask @Dev instead**；送出後兩位都回答。 |
 | 之後的回合沒有補充的成員 PASS，提前結束 | Claude Code、Codex | 設定三輪：兩人都回答、兩人都 PASS，沒有第三輪。 |
 | 回答可以停止 | 各一 | 回答串流時按**停止**（Stop），回答以「(stopped)」結束，即時標籤與停止按鈕都消失。 |
 | CLI 協定之內的錯誤顯示在回答上 | 各一 | 各 CLI 以自己的方式回報的錯誤都顯示在回答上：Claude 的錯誤結果、失敗的 Codex 回合、ACP agent 的 JSON-RPC 錯誤（Cursor 則像它實際那樣，把錯誤文字放在回答裡）、Pi 失敗的訊息。 |
@@ -249,6 +251,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | CLI 遺失 session 的成員，帶著到目前為止的對話重新開始 | Claude Code | 刪掉 CLI 的 session 後，下一個 prompt 帶著整段對話，連第一則訊息也在。 |
 | 失敗的回答顯示 CLI 的錯誤，重試後再回答 | 各一 | CLI 帶著錯誤結束：錯誤顯示在回答上，按**重試**（Retry）後回答。 |
 | 團隊回答途中送出的訊息先等待，再交給下一位成員 | Claude Code、Grok | 第一位成員慢慢回答時，訊息在等待送出的區塊裡，下一位成員會回答它。 |
+| 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。 |
+| 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |
 
 ## 直接送進進行中的回合
 
@@ -299,17 +303,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 使用者允許的指令會執行 | 各一 | 卡片顯示指令，側邊欄顯示**等你核准**（Needs you）；按**允許**（Allow）後指令執行，卡片顯示已允許。CLI 只能以完全存取執行的地方跳過。 |
+| 使用者允許的指令會執行 | 各一 | 卡片顯示指令，側邊欄顯示**需要你決定**（Needs your decision）；按**允許**（Allow）後指令執行，卡片顯示已允許。CLI 只能以完全存取執行的地方跳過。 |
 | 使用者拒絕的指令不會執行，附註會一起交給它 | 各一 | 卡片顯示「Declined: Not now」。Claude Code、Grok、OpenCode、Goose 與 Pi 拒絕時會收到附註；Codex 的回答沒有附註的位置，Cursor、Muse Code、Cline 與 OpenHands 則丟掉附註（回答只說指令被拒絕）；Antigravity 與 Copilot 一被拒絕就結束它們的回合，回答只說明這一點，不再多說。CLI 只能以完全存取執行的地方跳過。 |
 | 「本對話都允許」讓下一次同樣的請求自動通過 | Claude Code | 第二次請求自動允許，沒有卡片。 |
 | 請求等待時停止團隊，指令不會執行 | Claude Code | 回答以「(stopped)」結束，請求被拒絕或沒有回答。 |
 | 完全存取時，指令直接執行，也能不詢問就寫到任何地方 | 各一 | 標題列警告**完全存取**（Full access）；指令執行，檔案寫到另一個資料夾，沒有卡片（在每個系統上都一樣：完全存取的 CLI 外面沒有沙箱）。 |
 | 很長的指令回答後只顯示第一行、後面還有幾行與回答，點開可看完整指令 | Claude Code | 等待時卡片顯示完整指令（`e2e:approve=long`）。附上很長的說明拒絕之後，那一行顯示 `python3 - <<'EOF'`、**+5 lines** 和含說明的「Declined: …」；指令本身在點那一行之前是隱藏的，點開後保留換行，在那一行按 Enter 會再收起來。 |
 | 自動拒絕的對話不詢問就拒絕 | Claude Code | 指令被拒絕，沒有卡片。 |
-| 在團隊設定選「替我核准」：首席 agent 放行一個指令，把它標記的那個留給使用者 | Claude Code | 在可編輯的對話中，於團隊設定選 **替我核准**：顯示它的說明，權限範圍以外的動作那個選項消失，標頭的標籤顯示 **替我核准**，對話存成可編輯加上 `approvals: "auto"`。假的首席 agent 核准第一個指令：它直接執行，沒有等待的卡片，那一行顯示 **首席 agent 已替你核准** 與理由。被要求標記第二個（`e2e:flag`）時，它把指令留給使用者：卡片附上首席 agent 的理由等待，不提供 **本對話都允許**，並說明只能允許這一次，側邊欄顯示 **等你核准**，按 **允許** 後執行。 |
-| 「替我核准」：首席 agent 審查時不等任何人，使用者可以先回答；推送一律不送審 | Claude Code | 假的首席 agent 慢慢審查時（`e2e:slowapprove`），卡片顯示 **首席 agent 審查中…**，說明接下來會怎樣、也可以現在就決定，而且看起來不像等使用者的卡片（logo 轉動、按鈕是次要樣式、沒有留言欄），沒有提示列，也沒有 **等你核准**；按 **不等審查，直接允許** 後指令執行，那一行顯示 **已允許**（使用者的回答）。`npm publish`（`e2e:approve=publish`）立即等使用者決定，卡片說明推送與發佈一律由使用者決定，並出現提示列；按 **拒絕** 後被拒絕。 |
-| 背景子代理在這一輪回答時提出的請求，回覆出來之後仍然可以回答 | Claude Code | 在唯讀對話中，假的 Claude Code 開了一個背景子代理，它在這一輪回答時要求執行 `echo e2e-approval`（`e2e:bgask`）。回覆出來、又過了一下之後，卡片仍顯示 **等你決定**；按 **允許** 後回答送到子代理，它執行了指令，Claude Code 之後自己的一輪（「The background job's command ran: e2e-approval.」）也接在同一則回覆裡，那一行顯示 **已允許**。 |
-| 首席 agent 審查期間 CLI 就不再等待的請求會立即標明，回覆照樣繼續 | Claude Code | 在 **替我核准** 的對話中，假的首席 agent 還在審查（`e2e:slowapprove`）時，假的 Claude Code 撤回了它的請求（`e2e:withdraw=2`）：卡片立即消失，那一行顯示 **已撤回**（它的 CLI 不再等使用者回答）和它自己的標記，絕不顯示 **首席 agent 已替你核准**，對話也不會顯示 **等你核准**，回覆照樣繼續（指令執行了）。 |
+| 在團隊設定選「替我核准」：首席 agent 放行一個指令，把它標記的那個留給使用者 | Claude Code | 在可編輯的對話中，於團隊設定選 **替我核准**：顯示它的說明，權限範圍以外的動作那個選項消失，標頭的標籤顯示 **替我核准**，對話存成可編輯加上 `approvals: "auto"`。假的首席 agent 核准第一個指令：它直接執行，沒有等待的卡片，那一行顯示 **首席成員已替你核准** 與理由。被要求標記第二個（`e2e:flag`）時，它把指令留給使用者：卡片附上首席 agent 的理由等待，不提供 **本對話都允許**，並說明只能允許這一次，側邊欄顯示 **需要你決定**，按 **允許** 後執行。 |
+| 「替我核准」：首席 agent 審查時不等任何人，使用者可以先回答；推送一律不送審 | Claude Code | 假的首席 agent 慢慢審查時（`e2e:slowapprove`），卡片顯示 **首席成員審查中…**，說明接下來會怎樣、也可以現在就決定，而且看起來不像等使用者的卡片（logo 轉動、按鈕是次要樣式、沒有留言欄），輸入框上方沒有提醒，也沒有 **需要你決定**；按 **不等審查，直接允許** 後指令執行，那一行顯示 **已允許**（使用者的回答）。`npm publish`（`e2e:approve=publish`）立即等使用者決定，卡片說明推送與發佈一律由使用者決定，輸入框上方的提醒（*1 thing needs your decision*）會帶回這張卡片並聚焦；按 **拒絕** 後被拒絕。 |
+| 背景子代理在這一輪回答時提出的請求，回覆出來之後仍然可以回答 | Claude Code | 在唯讀對話中，假的 Claude Code 開了一個背景子代理，它在這一輪回答時要求執行 `echo e2e-approval`（`e2e:bgask`）。回覆出來、又過了一下之後，卡片仍顯示 **需要你決定**；按 **允許** 後回答送到子代理，它執行了指令，Claude Code 之後自己的一輪（「The background job's command ran: e2e-approval.」）也接在同一則回覆裡，那一行顯示 **已允許**。 |
+| 首席 agent 審查期間 CLI 就不再等待的請求會立即標明，回覆照樣繼續 | Claude Code | 在 **替我核准** 的對話中，假的首席 agent 還在審查（`e2e:slowapprove`）時，假的 Claude Code 撤回了它的請求（`e2e:withdraw=2`）：卡片立即消失，那一行顯示 **已撤回**（它的 CLI 不再等使用者回答）和它自己的標記，絕不顯示 **首席成員已替你核准**，對話也不會顯示 **需要你決定**，回覆照樣繼續（指令執行了）。 |
 
 ## 使用者自己執行的指令
 
@@ -327,43 +331,43 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 編輯模式下 agent 修改檔案，聊天中顯示改了什麼 | Claude Code | 檔案在工作目錄裡，工作目錄也變成 git repository；變更卡片列出它，並能打開這一回合的 diff：檔案一個區塊，預設收合（顯示狀態、路徑與 `+1`，看不到它的行；只有一個檔案時沒有「Expand all」），點一下展開顯示新增的那一行，再點一下收合。 |
+| 編輯模式下 agent 修改檔案，聊天中顯示改了什麼 | Claude Code | 檔案在工作目錄裡，工作目錄也變成 git repository；變更卡片列出它，並能打開這一回合的 diff：檔案一個區塊，預設收合（顯示狀態、路徑與 `+1`，看不到它的行；只有一個檔案時沒有「Expand all」），點一下展開顯示新增的那一行，再點一下收合。在**檔案**裡，麵包屑只寫資料夾名稱（工作目錄自己的名稱，再來是 `notes`），不顯示完整路徑；`notes` 寫著 Claude 剛剛修改了裡面的檔案，`README.md` 寫著尚未修改，`plan.md` 寫著剛剛由 Claude 修改，前面一顆 Claude 顏色的點；**⋯ → 複製路徑**（Copy path）複製資料夾的完整路徑，按 Escape 先關掉選單（焦點回到 ⋯），再關掉「檔案」。 |
 | 唯讀對話中不會寫入任何檔案 | 各一 | Claude Code、Muse Code 與 Pi 執行時沒有檔案工具，Cursor 的寫入被它自己的規則拒絕，Copilot 的被它的沙箱拒絕（唯讀對話中每個工作目錄在那裡都是唯讀），都沒有卡片；其他的會詢問，然後被拒絕（Antigravity 接著結束它的回合）；沒有寫入檔案，也沒有變更卡片。CLI 只能以完全存取執行的地方跳過。（使用者允許的寫入仍然寫不進資料夾：見 [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱)。） |
 | 自動拒絕的唯讀對話中，Grok 說明原因 | Grok | 工具的錯誤寫著唯讀模式下不允許。 |
 | 每個 CLI 都能在編輯模式寫檔，每一回合各自記下變更 | 兩個團隊 | 每位成員寫自己的檔案（`<cli>.txt`），每則回答的變更卡片都列出它。在這裡只能以完全存取執行的 CLI，在自己的對話中以完全存取執行。 |
-| 平行模式中每位成員在自己的 worktree 工作，可以套用其中一份結果 | Claude Code、Codex | 兩張變更卡片都寫著「in worktree」，工作目錄裡什麼都沒有，直到按**套用到工作目錄**（Apply to working directory）帶進 Codex 的檔案。 |
-| 這段期間在同一個資料夾寫入的第二個對話在自己的 worktree 裡工作，按「套用」帶進它的修改 | Claude Code、Codex | Claude Code 的對話正在資料夾裡寫入時（很慢的回覆，`e2e:slow`），送到那裡的 Codex 對話不會被拒絕：一則說明指出是哪個對話正在修改資料夾，它的卡片寫著「in this chat's worktree」，資料夾裡什麼都沒有，**檔案**（Files）列出 **This chat's worktree**。第一個對話寫入期間**套用**會被拒絕並說明原因；停止它之後，套用就帶進 Codex 的檔案，有一則說明，卡片上也不再有套用。 |
-| 檔案瀏覽器顯示工作目錄並預覽檔案 | Claude Code | **檔案**（Files）列出專案；`src/hello.ts` 打開後顯示程式碼，並以 TypeScript 上色（關鍵字與型別各有自己的 class）。開啟存成單行的 Jupyter 筆記本會顯示排版後的 Markdown、上色的程式碼及已儲存的輸出，也檢查內嵌圖片、展開最後幾格，以及檔案過大時改顯示部分原始內容。「原始內容」與「編輯」顯示原本的 JSON。重新整理時若筆記本不完整，會改顯示原始內容。按 Escape 關閉。 |
+| 平行模式中每位成員在自己的 worktree 工作，可以套用其中一份結果 | Claude Code、Codex | 兩張變更卡片都寫著「in worktree」，工作目錄裡什麼都沒有，直到按**套用到資料夾**（Apply to folder）帶進 Codex 的檔案。 |
+| 這段期間在同一個資料夾寫入的第二個對話在自己的 worktree 裡工作，按「套用」帶進它的修改 | Claude Code、Codex | Claude Code 的對話正在資料夾裡寫入時（很慢的回覆，`e2e:slow`），送到那裡的 Codex 對話不會被拒絕：一則說明指出是哪個對話正在修改資料夾，它的卡片寫著「in this chat's worktree」，資料夾裡什麼都沒有，**檔案**（Files）列出 **This chat's worktree**，裡面的 `second.txt` 寫著剛剛由 Codex 修改，打開後說這份檔案在那裡不能改（只能讀），沒有**編輯**。第一個對話寫入期間**套用**會被拒絕並說明原因；停止它之後，套用就帶進 Codex 的檔案，有一則說明，卡片上也不再有套用。 |
+| 檔案瀏覽器顯示工作目錄並預覽檔案 | Claude Code | **檔案**（Files）列出專案；`src/hello.ts` 打開後顯示程式碼，並以 TypeScript 上色（關鍵字與型別各有自己的 class）。不是文字的檔案說無法在這裡看，原處放著**下載**（Download）。開啟存成單行的 Jupyter 筆記本會顯示排版後的 Markdown、上色的程式碼及已儲存的輸出，也檢查內嵌圖片、展開最後幾格，以及檔案過大時改顯示部分原始內容。「原始內容」與「編輯」顯示原本的 JSON。重新整理時若筆記本不完整，會改顯示原始內容。按 Escape 關閉。 |
 | 資料夾可下載成 ZIP 檔，裡面沒有 .git | Claude Code | 工作目錄的 ZIP（`work.zip`）剛好包含它的檔案與內容，沒有 `.git`；某個資料夾自己的 ZIP（`src.zip`）只有那個資料夾。 |
 | 太大而無法整個壓縮的資料夾，改為提供不含 git 忽略的檔案 | Claude Code | 一個長度設為超過 1 GiB、但沒有真的寫入的被忽略檔案（Windows 上仍會佔用磁碟空間）讓資料夾太大：拒絕時不下載任何東西，接受時得到不含被忽略資料夾的 ZIP。 |
-| 在「檔案」中編輯並儲存文字檔，儲存時檔案已有較新版本會提議重新載入 | Claude Code | 在唯讀對話中，`queue.csv`（CRLF 換行）用**編輯**（Edit）打開，文字框取得焦點，有修改之前**儲存**（Save）不能按，修改後顯示**尚未儲存**（Not saved）；存檔後檔案多了新的一列且保留 CRLF 換行，預覽也顯示出來。編輯期間磁碟上的檔案被改過時，Ctrl+S（⌘S）會被拒絕並說明檔案已改變，檔案維持另一方寫入的內容；**重新載入**（Reload）把新版本放進文字框，再存一次就會保留。有未儲存的修改時按 Escape 會先詢問，拒絕就保留修改；確認後按**取消**（Cancel），檔案維持原樣。 |
+| 在「檔案」中編輯並儲存文字檔，儲存時檔案已有較新版本會提議重新載入 | Claude Code | 在唯讀對話中，`queue.csv`（CRLF 換行）用**編輯**（Edit）打開，文字框取得焦點，有修改之前**儲存**（Save）不能按，修改後顯示**尚未儲存**（Not saved）；存檔後檔案多了新的一列且保留 CRLF 換行，預覽也顯示出來。編輯期間磁碟上的檔案被改過時，Ctrl+S（⌘S）會被拒絕並說明檔案已改變，檔案維持另一方寫入的內容；**重新載入**（Reload）把新版本放進文字框，再存一次就會保留。有未儲存的修改時按 Escape 會先用對話框共用的問題詢問（**要放棄剛輸入的內容嗎？**，焦點在**繼續編輯**）；在那裡按 Escape 會保留修改，「檔案」也還開著；按**取消**（Cancel）再按**放棄**（Discard），檔案維持原樣。 |
 | 新檔案與上傳的檔案放進目前所在的資料夾，同名檔案確認後才取代 | Claude Code | 在 `src` 裡：**新增檔案**（New file）拒絕 `a/b.md` 並說明原因，接著建立 `notes.md` 並在編輯器中打開，存入它的內容。選了兩個檔案，其中一個是 `hello.ts`：拒絕取代時只上傳 `photo.png`（**Uploaded 1 file.**），`hello.ts` 維持原樣；再選一次並同意，就會取代它。拖放到列表上的檔案（`dragenter` 顯示放置區域）會放進 `src`。 |
 | 有任務在資料夾寫入時，儲存要等它結束 | Claude Code | 在可編輯模式的對話中，緩慢的回覆（`e2e:slow`）執行期間儲存會被拒絕，說明有任務正在改動資料夾裡的檔案，文字留在文字框裡；停止任務後，同樣的儲存就會成功。 |
-| 在「檔案」中確認後刪除檔案與資料夾，預覽中的檔案跟著關閉 | Claude Code | **刪除 scratch.txt** 會先詢問（「刪除後無法復原」）：拒絕時檔案留著；同意後它從列表和磁碟上消失，並有狀態訊息說明。預覽中開著 `drafts/b.md` 時，**刪除 drafts** 會詢問是否刪除資料夾和裡面的所有東西，整個刪除，預覽回到 **選一個檔案預覽內容。** |
+| 在「檔案」中確認後刪除檔案與資料夾，預覽中的檔案跟著關閉 | Claude Code | **刪除 scratch.txt** 會先詢問（「刪除後無法復原」）：拒絕時檔案留著；同意後它從列表和磁碟上消失，並有狀態訊息說明。預覽中開著 `drafts/b.md` 時，**刪除 drafts** 會詢問是否刪除資料夾和裡面的所有東西，整個刪除，預覽回到 **選一個檔案，就能預覽。** |
 | 附加到訊息的資料夾以路徑交給 agent，不含 .git 與 node_modules，並可下載成 ZIP 檔 | Claude Code | 迴紋針的選單提供 **檔案…** 和 **資料夾…**（焦點在第一個，方向鍵在兩者間移動，Escape 關閉選單並把焦點放回迴紋針；在迴紋針上按向下鍵會打開選單，點選單外面會關閉）。透過 **資料夾…** 選取空資料夾時，會說明裡面沒有可以附加的檔案（WebKit 除外，Playwright 在那裡無法給資料夾選擇器空資料夾）。透過 **資料夾…** 選取一個含有 `.git` 與 `node_modules` 的資料夾，會顯示成一個寫著 2 個檔案的標籤，它的提示文字列出略過的項目；agent 的提示詞把它列成 `site/`（2 個檔案的資料夾）並附上路徑，檔案都在那裡，`.git` 不在；送出的訊息標籤寫著 2 個檔案，下載的 `site.zip` 裡有資料夾的兩個檔案。 |
 
 ## 應用程式預覽
 
 | 情境 | CLI | 驗證內容 |
 | --- | --- | --- |
-| 從「檔案」試用靜態網站 | Claude Code | 資料夾會直接開啟並載入 JavaScript 模組，全程不需設定 Docker。修改原始檔後重建可以看見新頁面。錯誤與原本的草稿一起保留，手機上可以回到仍在執行的預覽。停止後 frame 移除。 |
-| 桌面 app 視窗裡的「新分頁」 | Claude Code | user agent 帶著 Electron 的名稱，`window.open()` 也像 app 的視窗那樣回傳 null（它的防護會拒絕空白頁，並把不是伺服器的網頁交給預設瀏覽器開啟）：**New tab** 的提示說明會在預設瀏覽器開啟，頁面不先開空白分頁，而是直接開啟預覽的一次性網址（`_blank`、`noopener,noreferrer`），也不說彈出式視窗被擋下；另一個沒有登入 Relay 的瀏覽器，用這個網址就能打開網頁。 |
+| 從「檔案」試用靜態網站 | Claude Code | 資料夾會直接開啟並載入 JavaScript 模組，全程不需設定 Docker。網頁出現後，工具列有**重新整理**、**在新視窗開啟**與**發布**，步驟（準備 → 建置 → 啟動）也不見了。修改原始檔後重建可以看見新頁面。錯誤與原本的草稿一起保留，手機上可以回到仍在執行的預覽。停止後 frame 移除。 |
+| 桌面 app 視窗裡的「在新視窗開啟」 | Claude Code | user agent 帶著 Electron 的名稱，`window.open()` 也像 app 的視窗那樣回傳 null（它的防護會拒絕空白頁，並把不是伺服器的網頁交給預設瀏覽器開啟）：**在新視窗開啟**（Open in new window）的提示說明會在預設瀏覽器開啟，頁面不先開空白分頁，而是直接開啟預覽的一次性網址（`_blank`、`noopener,noreferrer`），也不說彈出式視窗被擋下；另一個沒有登入 Relay 的瀏覽器，用這個網址就能打開網頁。 |
 | 大到無法整個複製的工作目錄最上層的網頁 | Claude Code | 旁邊的資料夾有 4,097 個檔案時，在工作目錄最上層按 **Preview this folder**，會開啟它的 `index.html` 並帶著它引用的樣式表（標題是紅色），面板說明只帶了網頁和它引用的檔案。 |
 | 平行成員回覆中的同名檔案 | Claude Code、Codex | 手機上，團隊寫出的網頁不會自動打開，改由卡片提供。每個連結可繼續下載，預覽則開啟該成員自己的版本。在 320 CSS 像素寬的手機上，內嵌網頁能使用整個面板寬度，標題列按鈕也都在畫面內。 |
-| 團隊做出的應用程式自動打開 | Claude Code | 還沒有應用程式時，頂端的 **預覽** 停用並說明原因。假 CLI 在編輯模式寫出 `site/index.html`：這一輪結束後面板自動打開並開始預覽，訊息框保留焦點，**預覽** 呈按下狀態。來源與按鈕收成一列，顯示資料夾與 agent，可展開與收起。回覆後的卡片提供這個應用程式。**新分頁**（提示說明是瀏覽器的，不是桌面 app 的）在按下的當下、伺服器給出網址之前先開一個空白分頁，再在裡面開啟網頁，與 Relay 的頁面切斷關係，可以自己重新整理。**預覽** 會隱藏面板，再按一次顯示同一次執行；關閉後可從卡片重新開始。重新載入後不會自動打開，按 **預覽** 才開啟；下一個問題送出後卡片收起。點預覽 iframe 裡的頁面會收起已展開的 ⋯ 選單。 |
+| 團隊做出的應用程式自動打開 | Claude Code | 還沒有應用程式時，頂端的 **預覽** 停用並說明原因。假 CLI 在編輯模式寫出 `site/index.html`：這一輪結束後面板自動打開並開始預覽，訊息框保留焦點，**預覽** 呈按下狀態。來源與按鈕收成一列，顯示資料夾與 agent，可展開與收起。回覆後的卡片提供這個應用程式。**在新視窗開啟**（提示說明是瀏覽器的，不是桌面 app 的）在按下的當下、伺服器給出網址之前先開一個空白分頁，再在裡面開啟網頁，與 Relay 的頁面切斷關係，可以自己重新整理。**預覽** 會隱藏面板，再按一次顯示同一次執行；關閉後可從卡片重新開始。重新載入後不會自動打開，按 **預覽** 才開啟；下一個問題送出後卡片收起。點預覽 iframe 裡的頁面會收起已展開的 ⋯ 選單。 |
 | 應用程式只自動打開一次，也不會蓋過其他預覽 | Claude Code | 從「檔案」開著預覽時，團隊寫出的網頁只出現在卡片裡，面板保留使用者的網頁。另一個應用程式會自動打開；關閉後，下一輪修改同一個資料夾時不會再打開，改由卡片提供。 |
 | 團隊做出的 Dockerfile 在完全存取以外會等待 | Claude Code | 假 CLI 在編輯模式寫出 `api/Dockerfile`：面板打開並顯示資料夾與 **開始預覽**，說明建置可以連上網路，不會詢問 Docker 也不會開始預覽。 |
 | 團隊做出的應用程式無法在預覽中執行 | Claude Code | 假 CLI 寫出 `snake/main.py`，沒有能執行它的東西：面板不會打開，頂端的 **預覽** 維持停用；卡片寫著「The app in snake cannot be previewed yet」和原因，按 **Ask @Claude to fix it** 會把請求放進訊息框。送出後卡片就消失。 |
 | 聊天與面板之間的分隔線 | Claude Code | 在網頁的 frame 上拖曳時，面板縮小相同的寬度，聊天跟著調整；向左方向鍵會加寬；聊天至少保留 360 像素，此時有每日自動任務的對話仍可點開 ⋯ 選單；寬度在重新載入後保留，按兩下恢復預設寬度。 |
-| 從回覆開啟 npm 專案 | Claude Code | 自動啟動後端。Relay 在檢查 Docker 前就會指出缺少的 lockfile，可將錯誤放入草稿並標註該成員。關閉正在啟動的預覽會清除遲到的結果。 |
-| 建置時缺少 Docker | Claude Code | 取消設定後預覽仍為停止狀態。選擇安裝 Docker 才會啟動安裝。模擬的引擎就緒後，預覽只會啟動一次建置。 |
+| 從回覆開啟 npm 專案 | Claude Code | 自動啟動後端。Relay 在檢查 Docker 前就會指出缺少的 lockfile：準備沒有完成，在步驟上標出，附上**重試**，原因收在**詳細資訊**；可將錯誤放入草稿並標註該成員。關閉正在啟動的預覽會清除遲到的結果。 |
+| 建置時缺少 Docker | Claude Code | 取消設定後預覽仍為停止狀態，原處說這個預覽需要 Docker，旁邊有**設定 Docker**。選擇安裝 Docker 才會啟動安裝。模擬的引擎就緒後，預覽只會啟動一次建置。 |
 | 團隊做出的 npm 專案，缺少 Docker | Claude Code | 假 CLI 在有建置指令的專案底下寫出 `web/public/index.html`：面板開啟這個專案（`web`），提供 **設定 Docker**，在使用者要求前不打開它的對話框，也不開始任何東西。 |
 | 已安裝的引擎尚未就緒 | Claude Code | 可重新檢查已停止的引擎。引擎就緒後，同時有兩種 npm 指令的專案只會啟動後端一次。 |
 | 從登入後的面板建置前端與執行 SQLite 後端 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1` 且本機有能執行 Linux 容器的 Docker 時，從兩個專案連結直接預覽，先檢查前端建置的 HTML，再用另一個專案的後端 API 儲存資料。重新整理後資料仍在，重建後變回空白，停止後關閉 frame。 |
 | Dockerfile 的容器預覽（模擬） | Claude Code | 用模擬的引擎與終端機串流：面板說明應用程式沒有網路，應用程式提供網頁時開啟網頁，且不會傳訊息給還沒載入網頁的 frame（透過 CDP 讀取 Chromium 自己的記錄），終端機顯示建置與應用程式的輸出，提供正在執行的指令，送出按鍵（手機上面板是對話框時，Escape 與 Tab 也一樣），並能原樣、用修改後的指令列，以及以 shell 再執行一次。 |
 | 容器建置失敗（模擬） | Claude Code | 從「檔案」開啟 compose 檔：建置失敗時說明，不提供再執行一次，終端機最後幾行（去掉顏色）連同原本的草稿放進回報。 |
 | 終端機重新連線時預覽已不在（模擬） | Claude Code | 串流結束，重新連線找不到預覽：面板不再提供再執行一次，也不再顯示重新連線。 |
-| 沒有執行方式的資料夾 | Claude Code | 沒有 Dockerfile 的 Go 資料夾：面板提到 Dockerfile，**請 agent 加上 Dockerfile** 會在輸入框放一份給團隊的草稿。 |
+| 沒有執行方式的資料夾 | Claude Code | 沒有 Dockerfile 的 Go 資料夾：面板提到 Dockerfile，**請成員加上 Dockerfile** 會在輸入框放一份給團隊的草稿。 |
 | 透過 Docker 執行的 WebSocket 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：沒有任何函式庫的 Node WebSocket 伺服器，它的網頁經由預覽自己的 origin 連到 `/live`，送出 ping 後顯示伺服器的回答，瀏覽器的 Cookie 不會到達應用程式。 |
 | 透過 Docker 執行 Python 的 Dockerfile 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：面板先顯示終端機，再顯示網頁；網頁沒有網路，由映像檔 `EXPOSE` 的 port 提供；終端機有伺服器的輸出。 |
 | 透過 Docker 執行終端機程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`，從「檔案」開啟：出現提示，輸入得到回應，顯示結束代碼；修改後的指令會帶參數再執行，以錯誤結束時放進回報，**開啟 shell** 得到設有 `PORT` 的 shell。 |
@@ -375,7 +379,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
-| 設定、一鍵發布、更新與取消發布 | Claude Code | 在 **設定 → 發布到雲端** 裡，錯的 Render 金鑰被拒絕，對的金鑰保存後只顯示遮蔽的結尾與它的工作區，選了區域，Neon 的金鑰保存後顯示組織，任何金鑰都不顯示；每一區都連到網站上它的設定說明（網址正確、在新分頁開啟）。從「檔案」預覽靜態網站：**發布…** 顯示計畫（私人儲存庫 `relay-test/site`、免費靜態網站、名稱），確認公開後才能按 **發布**，接著顯示各個步驟直到上線（進行中的步驟會轉動 app 的標誌，上線後沒有步驟再轉），附上網址與儲存庫的連結。Render 從只含預覽頁面的儲存庫建立靜態網站，沒有建立 Neon 專案。**發布更新** 推送第二個 commit，並在同一個網站上部署。設定列出這個應用程式與它的網址，**取消發布** 會移除它的服務並保留儲存庫。 |
+| 設定、一鍵發布、更新與取消發布 | Claude Code | 在 **設定 → 進階 → 發布到雲端** 裡，錯的 Render 金鑰被拒絕，對的金鑰保存後只顯示遮蔽的結尾與它的工作區，選了區域，Neon 的金鑰保存後顯示組織，任何金鑰都不顯示；每一區都連到網站上它的設定說明（網址正確、在新分頁開啟）。從「檔案」預覽靜態網站：**發布** 顯示計畫（私人儲存庫 `relay-test/site`、免費靜態網站、名稱），確認公開後才能按 **發布**，接著顯示各個步驟直到上線（進行中的步驟會轉動 app 的標誌，上線後沒有步驟再轉），附上網址與儲存庫的連結。Render 從只含預覽頁面的儲存庫建立靜態網站，沒有建立 Neon 專案。**發布更新** 推送第二個 commit，並在同一個網站上部署。設定列出這個應用程式與它的網址，**取消發布** 會移除它的服務並保留儲存庫。 |
 | 缺少設定與改變的檔案 | Claude Code | 沒有設定時，對話框列出 Render 的金鑰並連到設定，即使確認了公開，**發布** 仍無法按。預覽的頁面改變後，對話框說明預覽之後檔案已改變、要重建預覽；Render 與 Neon 都沒有收到任何請求。 |
 
 ## 工作目錄與其他資料夾
@@ -386,11 +390,11 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 編輯模式下，對話沒有的資料夾碰不到 | 各一（Grok 不在 Windows 上） | 自動拒絕時，隔壁的資料夾不會寫入任何東西：Copilot 與 Muse Code 以外有登入的 CLI 會詢問，然後被拒絕（Antigravity 接著結束它的回合）；Copilot 的寫入由它自己的沙箱不詢問就拒絕，它的回合繼續；Muse Code 的檔案工具不詢問就拒絕，接著試的寫入指令在編輯模式下由轉接器允許，再被它的沙箱拒絕；開源 agent 不詢問就寫，由 Harness Relay 自己的沙箱拒絕。CLI 只能以完全存取執行的地方跳過；Grok 在原生 Windows 上沒有沙箱，所以那裡也跳過。 |
 | 寫到對話沒有的資料夾前先詢問，使用者允許後才寫 | Claude Code、Codex、Cursor、Antigravity | 在「想修改檔案」卡片按**允許**，檔案就寫在那裡。Grok 不在其中，因為它的沙箱照樣會拒絕；Copilot 也不在其中，因為它的沙箱不詢問就拒絕；Muse Code 也不在其中，因為它在那裡什麼都不詢問（它的檔案工具拒絕，它的沙箱拒絕它接著試的指令）；開源 agent 也不在其中，因為沒有任何回答能放寬它們的沙箱。 |
-| 在輸入框加入與移除資料夾，對話在所有資料夾中工作 | Claude Code | 在**工作目錄**（Working directories）輸入的資料夾變成標籤，也能移除；對話存下留下的資料夾，agent 在第一個與第二個寫檔，被移除的沒有。 |
+| 在輸入框加入與移除資料夾，對話在所有資料夾中工作 | Claude Code | 在**資料夾**（Folders）輸入的資料夾變成標籤，也能移除；對話存下留下的資料夾，agent 在第一個與第二個寫檔，被移除的沒有。 |
 | 各 CLI 在每個資料夾寫檔，變更卡片依資料夾列出 | 各一 | 兩個資料夾各一個檔案：卡片寫著「Changed 2 files」，每個資料夾一組，diff 每個檔案一個收合的區塊，前面是資料夾名稱，「Expand all」全部展開（各自新增的那一行），「Collapse all」全部收合。Cursor 寫入第二個資料夾前會詢問，並得到允許。 |
 | 檔案瀏覽器列出每個工作目錄 | Claude Code | **檔案**有**資料夾**（Folder）選單，列出兩個資料夾；第二個顯示它自己的檔案。 |
 | 平行模式中每位成員在每個資料夾都有 worktree，套用時全部一起套用 | Claude Code、Codex | 兩則回答在每個資料夾都有 worktree 的變更；**套用**會把 Codex 的檔案寫進兩個資料夾。 |
-| 新對話從設定中的預設工作目錄開始 | — | 在**設定 → 預設工作目錄**存下的資料夾，出現在下一個新對話的輸入框裡。 |
+| 新對話從設定中的預設工作目錄開始 | — | 在**設定 → 進階 → 預設資料夾**存下的資料夾，出現在下一個新對話的輸入框裡。 |
 | 選擇資料夾視窗加入在其中選的資料夾，對話在所有資料夾中開始 | 只在 Linux | **選擇資料夾…**（Choose folders…，假的 `zenity`）加入兩個資料夾；視窗開在最後一個資料夾裡，允許多選，標題是英文；新對話有這三個資料夾。 |
 | 在沒有 UTF-8 locale 的伺服器上，以中文開啟選擇資料夾視窗 | 只在 Linux | 視窗標題是中文，並帶 `LC_CTYPE=C.UTF-8`；按取消不會加入任何資料夾。 |
 
@@ -419,7 +423,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 工具庫
 
-[`tools.spec.ts`](specs/tools.spec.ts)：**設定 → App 與工具 → 工具庫**。工具庫是空的時候成員的「工具」怎麼說，只檢查一次；其他每個測試都跑兩次：一次在有登入的七個 CLI 各一位成員的對話中，一次在五個開源 agent 各一位成員的對話中（`open agents: …`）。對某個 CLI 關掉項目、或對某位成員打開或關掉項目的測試，用的是團隊的第二與第三位成員（Codex 與 Grok；Goose 與 Cline）。
+[`tools.spec.ts`](specs/tools.spec.ts)：**設定 → 進階 → 工具庫**。工具庫是空的時候成員的「工具」怎麼說，只檢查一次；其他每個測試都跑兩次：一次在有登入的七個 CLI 各一位成員的對話中，一次在五個開源 agent 各一位成員的對話中（`open agents: …`）。對某個 CLI 關掉項目、或對某位成員打開或關掉項目的測試，用的是團隊的第二與第三位成員（Codex 與 Grok；Goose 與 Cline）。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
@@ -431,13 +435,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 給所有成員與給某個 CLI 的記憶會進入各自的簡報，成員的工具可以不帶 | 兩個團隊 | 第二個 CLI（Codex；Goose）依序拿到共享記憶與它自己的筆記，其他人只有共享記憶；在第三位（Grok；Cline）的**工具**中取消勾選**共享記憶**後，它一則都沒有。 |
 | 在頁面上給 MCP 伺服器新的值，下一回合就拿到它；移除後不再給出去 | 兩個團隊 | 修改後頁面顯示新的遮蔽值，每個 CLI 的下一回合只拿到新的值，而且不在任何參數裡；移除後下一回合既沒有它的名稱也沒有它的值。另一個伺服器全程保留，所以「什麼都沒給」不會因為某個回合完全沒拿到工具庫而通過。 |
 | 在頁面上移除的 skill 與記憶筆記不再給出去 | 兩個團隊 | 移除兩個 skill 之一與共享記憶後，下一份簡報與回答都沒有它們，另一個 skill 與每個 CLI 自己的筆記仍然送到。 |
-| 成員透過 MCP gateway 使用 Harness Relay 自己的工具，它寄出的郵件會在待送出匣等到使用者按送出 | Claude Code | 用 API 設定一個郵件帳號（SMTP 是這台電腦上的替身，因為是本機伺服器所以可以不加密），並把 **郵件** 給 Claude Code；假 CLI 啟動它拿到的 `relay` MCP server（伺服器寫出的真程式），呼叫 `mail_send`（`e2e:mcp`）：回覆說郵件還沒寄出，正在待送出匣等待；回覆中的卡片顯示收件人與內文、**等你決定**（Waiting for you），對話標為 **等你核准**（Needs you）；SMTP 伺服器沒有收到任何東西。按 **送出**（Send）只寄一次（卡片顯示 **已送出**（Sent），對話中有說明，替身收到寄給收件人、帶著主旨的郵件）。第二封郵件按 **捨棄**（Discard）：卡片顯示 **已捨棄**（Discarded），不再有送出按鈕，對話中有說明，伺服器沒有再收到任何東西。 |
-| 在設定中指定要啟動的瀏覽器：沒有檔案的路徑會被拒絕並說明原因，是檔案的會保存並使用，清空後重新自己找 | — | 工具庫的五列一開始都收合，MCP 伺服器那一列有螢幕閱讀器可讀的說明。在**常用 App** 用 Enter 展開**瀏覽器**。**選擇助理以啟用工具**正在儲存選擇時，會暫停其他助理的按鈕。只開放給 Codex 的設定在重新整理後保留。**要啟動的瀏覽器**會拒絕不存在的路徑，允許使用測試自己的 Node.js 執行檔，重新整理仍顯示儲存的路徑。清空後，標題就不再顯示路徑。 |
+| 成員透過 MCP gateway 使用 Harness Relay 自己的工具，它寄出的郵件會在待送出匣等到使用者按確認寄出 | Claude Code | 用 API 設定一個郵件帳號（SMTP 是這台電腦上的替身，因為是本機伺服器所以可以不加密），並把 **郵件** 給 Claude Code；假 CLI 啟動它拿到的 `relay` MCP server（伺服器寫出的真程式），呼叫 `mail_send`（`e2e:mcp`）：回覆說郵件還沒寄出，正在待送出匣等待；回覆中的卡片顯示收件人與內文、**需要你決定**（Needs your decision），對話標為 **需要你決定**（Needs your decision）；SMTP 伺服器沒有收到任何東西。按 **確認寄出**（Confirm and send）只寄一次（卡片顯示 **已送出**（Sent），對話中有說明，替身收到寄給收件人、帶著主旨的郵件）。第二封郵件按 **先不要**（Not now）：卡片顯示 **已留在這台電腦**（Kept on this computer），不再有確認寄出按鈕，對話中有說明，伺服器沒有再收到任何東西。 |
+| 在設定中指定要啟動的瀏覽器：沒有檔案的路徑會被拒絕並說明原因，是檔案的會保存並使用，清空後重新自己找 | — | 工具庫的五列一開始都收合，MCP 伺服器那一列有螢幕閱讀器可讀的說明。在**常用 App** 用 Enter 展開**瀏覽器**。**選擇成員以啟用工具**正在儲存選擇時，會暫停其他助理的按鈕。只開放給 Codex 的設定在重新整理後保留。**要啟動的瀏覽器**會拒絕不存在的路徑，允許使用測試自己的 Node.js 執行檔，重新整理仍顯示儲存的路徑。清空後，標題就不再顯示路徑。 |
 | 完全存取時，開源 agent（OpenCode）也能使用 Harness Relay 自己的工具，它的郵件在待送出匣等待 | OpenCode | 完全存取時，透過 API 設定一個郵件帳號（這裡不會真的連線），並把**郵件**給 OpenCode：假 OpenCode 照它 session 拿到的 MCP server（ACP 的 `mcpServers`）連到 gateway 的本機 HTTP 端點，header 中帶著這一回合的權杖，並呼叫 `mail_send`，回覆說郵件在待送出匣等待，卡片寫出收件人並等使用者處理。完全存取以下 Goose、Cline、OpenHands 與 Pi 拿不到這些工具（單元測試 `test/orchestrator-gateway.test.ts`）。 |
 | 完全存取以下，在 Harness Relay 自己的沙箱中，OpenCode 連到 gateway 的本機連接埠（只對它開放），它對工具的詢問由 Harness Relay 代為回答，它的郵件在待送出匣等待 | OpenCode | 在唯讀模式下做同樣的事，經過 Harness Relay 自己的沙箱，沙箱只對 OpenCode 開放 gateway 的連接埠（`connectPorts`）；OpenCode 會用它的名稱（`relay_mail_send`）詢問這次 MCP 呼叫，由 Harness Relay 代為回答：沒有卡片。只在 OpenCode 能在完全存取以下執行的地方：macOS。 |
-| 完全存取以下，Codex 透過本機 HTTP 使用 Harness Relay 自己的工具，不啟動任何程式，它的郵件在待送出匣等待 | Codex | 在可編輯模式下，把**郵件**給 Codex：假 Codex 在 thread 設定中拿到 gateway，是 `127.0.0.1` 上的 HTTP server，這一回合的權杖放在 `http_headers`；它像 Codex 一樣詢問 `relay:mail_send`（由 Harness Relay 代為回答：沒有卡片），再連過去呼叫，回覆說郵件在待送出匣等待，並有它的卡片。權杖不在 Codex 啟動時的任何參數中。 |
-| 完全存取以下，Copilot 透過本機 HTTP 使用 Harness Relay 自己的工具，權杖只在 header 裡，它的郵件在待送出匣等待 | Copilot | 在可編輯模式下，把**郵件**給 Copilot：假 Copilot（和真的一樣只接受 HTTP 與 SSE 的 MCP server）在 `session/new` 拿到 gateway，是 `127.0.0.1` 上的 HTTP server，這一回合的權杖放在 `Authorization` header；它在那裡呼叫 `mail_send`，沒有卡片：回覆說郵件在待送出匣等待，並附上它的卡片。啟動 Copilot 的參數中都沒有這個權杖。 |
-| 完全存取以下，CLI 自己對 Harness Relay 工具的詢問由 Harness Relay 代為回答，gateway 則對 act 呼叫說明它會做什麼並詢問 | Claude Code | 在可編輯模式下，這台電腦上有一個行事曆（收下放進來的活動的替身），並把 **行事曆** 給 Claude Code，假 CLI 呼叫 `calendar_create`：它自己對 `mcp__relay__calendar_create` 的詢問沒有卡片；gateway 的卡片（"wants to use a tool relay:calendar_create"）寫出要加的活動、時間與加進哪個行事曆，按 **允許**（Allow）之前什麼都不會加入；允許後替身收到活動，回覆說已經加入。 |
+| 完全存取以下，Codex 透過本機 HTTP 使用 Harness Relay 自己的工具，不啟動任何程式，它的郵件在待送出匣等待 | Codex | 在「允許修改檔案」模式下，把**郵件**給 Codex：假 Codex 在 thread 設定中拿到 gateway，是 `127.0.0.1` 上的 HTTP server，這一回合的權杖放在 `http_headers`；它像 Codex 一樣詢問 `relay:mail_send`（由 Harness Relay 代為回答：沒有卡片），再連過去呼叫，回覆說郵件在待送出匣等待，並有它的卡片。權杖不在 Codex 啟動時的任何參數中。 |
+| 完全存取以下，Copilot 透過本機 HTTP 使用 Harness Relay 自己的工具，權杖只在 header 裡，它的郵件在待送出匣等待 | Copilot | 在「允許修改檔案」模式下，把**郵件**給 Copilot：假 Copilot（和真的一樣只接受 HTTP 與 SSE 的 MCP server）在 `session/new` 拿到 gateway，是 `127.0.0.1` 上的 HTTP server，這一回合的權杖放在 `Authorization` header；它在那裡呼叫 `mail_send`，沒有卡片：回覆說郵件在待送出匣等待，並附上它的卡片。啟動 Copilot 的參數中都沒有這個權杖。 |
+| 完全存取以下，CLI 自己對 Harness Relay 工具的詢問由 Harness Relay 代為回答，gateway 則對 act 呼叫說明它會做什麼並詢問 | Claude Code | 在「允許修改檔案」模式下，這台電腦上有一個行事曆（收下放進來的活動的替身），並把 **行事曆** 給 Claude Code，假 CLI 呼叫 `calendar_create`：它自己對 `mcp__relay__calendar_create` 的詢問沒有卡片；gateway 的卡片（"wants to use a tool relay:calendar_create"）寫出要加的活動、時間與加進哪個行事曆，按 **允許**（Allow）之前什麼都不會加入；允許後替身收到活動，回覆說已經加入。 |
 
 ## 密鑰與固定指令
 
@@ -445,21 +449,21 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
-| 回覆要的密鑰在卡片上提供，之後不再顯示，並在設定頁依名稱列出 | Claude Code | 回覆裡沒有 `<secret` 標籤，而是一張 **Secrets @Claude asks for** 卡片，列出 `E2E_TOKEN` 和 agent 的理由，以及 agent 指出的網頁（`e2e:secreturl`），在 **Where to get it (open it in your own browser):** 之下以連結顯示，會在新分頁開啟；按 **Show** 之前輸入框都是密碼欄位；**Save** 後標成 **Saved**，並把「I gave E2E_TOKEN…」當作使用者的回答送出；值不在頁面上，也不在伺服器送出的對話裡，`GET /api/handoffs` 只列出名稱，**設定 → 密鑰與固定指令**也列出它，按 **Remove** 就刪除。 |
-| 提議的固定指令儲存、帶著輸入試跑且密鑰已遮蔽、分享結果，並從待送出匣執行一次 | Claude Code | 提供密鑰後，**Fixed command "e2e-check"** 卡片顯示 **No network**；按 **Show the code it runs** 一個檔案一列地列出程式碼（資料夾的 `helper.py` 以目前的內容、預設打開）；程式碼打開時 `helper.py` 改了，**Save** 被拒絕（*Its code changed after it was read*），內容換成現在的樣子；再按 **Hide the code**，然後在程式碼收起時按 **Save**（鎖定當時的程式碼；卡片接著提供 **Tell the team it is saved**），**Input for this run** 一開始是 agent 建議的內容（`hello from the agent`），改打一行後再按 **Try it**：在 Harness Relay 自己的沙箱裡執行，結束時是 **Done**，輸出顯示 `E2E_TOKEN=••••` 而不是值，也顯示它從標準輸入讀到的那一行；卡片這時只提供 **Send the result to the team**，按下就把那段輸出送出；之後回覆裡的待送出匣卡片 **Run the fixed command "e2e-check" once** 顯示它的輸入，按 **Send** 就執行（*done (exit code 0)*），聊天裡的說明是 *Ran the fixed command "e2e-check" once: done (exit code 0).*，附上輸出，密鑰已遮蔽；`helper.py` 再改一次，裡面有一行 `### other.py (as it is now)`，**Try it** 顯示 *Its code changed*，**Show the changes** 一個檔案一列地列出 `helper.py`，那一行在它裡面（沒有 `other.py` 這一列），按 **Approve the changes** 不會執行（卡片不再顯示 *Its code changed*），再按 **Try it** 結束時是 **Done**；`helper.py` 又改一次，再把一次執行放進待送出匣（*Post again*）：它的卡片說程式碼在儲存或核准之後改過了，並列出 `helper.py`，按 **Send** 被拒絕（*look at the changes on this card and approve them*），項目仍是 **Waiting for you**，**Show the changes** 顯示新的那一行，**Approve the changes** 之後警告消失，再按 **Send** 就執行（*done (exit code 0)*）。Harness Relay 自己的沙箱不能執行的地方（Windows）會略過。 |
+| 回覆要的密鑰在卡片上提供，之後不再顯示，並在設定頁依名稱列出 | Claude Code | 回覆裡沒有 `<secret` 標籤，而是一張 **Secrets @Claude asks for** 卡片，列出 `E2E_TOKEN` 和 agent 的理由，以及 agent 指出的網頁（`e2e:secreturl`），在 **Where to get it (open it in your own browser):** 之下以連結顯示，會在新分頁開啟；按 **Show** 之前輸入框都是密碼欄位；**Save** 後標成 **Saved**，並把「I gave E2E_TOKEN…」當作使用者的回答送出；值不在頁面上，也不在伺服器送出的對話裡，`GET /api/handoffs` 只列出名稱，**設定 → 進階 → 密鑰與固定指令**也列出它，按 **Remove** 就刪除。 |
+| 提議的固定指令儲存、帶著輸入試跑且密鑰已遮蔽、分享結果，並從待送出匣執行一次 | Claude Code | 提供密鑰後，**Fixed command "e2e-check"** 卡片顯示 **No network**；按 **Show the code it runs** 一個檔案一列地列出程式碼（資料夾的 `helper.py` 以目前的內容、預設打開）；程式碼打開時 `helper.py` 改了，**Save** 被拒絕（*Its code changed after it was read*），內容換成現在的樣子；再按 **Hide the code**，然後在程式碼收起時按 **Save**（鎖定當時的程式碼；卡片接著提供 **Tell the team it is saved**），**Input for this run** 一開始是 agent 建議的內容（`hello from the agent`），改打一行後再按 **Try it**：在 Harness Relay 自己的沙箱裡執行，結束時是 **Done**，輸出顯示 `E2E_TOKEN=••••` 而不是值，也顯示它從標準輸入讀到的那一行；卡片這時只提供 **Send the result to the team**，按下就把那段輸出送出；之後回覆裡的待送出匣卡片 **Run the fixed command "e2e-check" once** 顯示它的輸入，按 **Confirm and send** 就執行（*done (exit code 0)*），聊天裡的說明是 *Ran the fixed command "e2e-check" once: done (exit code 0).*，附上輸出，密鑰已遮蔽；`helper.py` 再改一次，裡面有一行 `### other.py (as it is now)`，**Try it** 顯示 *Its code changed*，**Show the changes** 一個檔案一列地列出 `helper.py`，那一行在它裡面（沒有 `other.py` 這一列），按 **Approve the changes** 不會執行（卡片不再顯示 *Its code changed*），再按 **Try it** 結束時是 **Done**；`helper.py` 又改一次，再把一次執行放進待送出匣（*Post again*）：它的卡片說程式碼在儲存或核准之後改過了，並列出 `helper.py`，按 **Confirm and send** 被拒絕（*look at the changes on this card and approve them*），項目仍是 **Needs your decision**，**Show the changes** 顯示新的那一行，**Approve the changes** 之後警告消失，再按 **Confirm and send** 就執行（*done (exit code 0)*）。Harness Relay 自己的沙箱不能執行的地方（Windows）會略過。 |
 | 執行時會發布東西的指令試跑前先確認，和它一起提議的自動任務在它儲存後只執行它、不必按送出 | Claude Code | 同一則回覆提議指令（`e2e:command e2e:publishes`）和只執行它的 **Proposed automation**（`e2e:propose=command`）：自動任務卡片指名 `e2e-check`，*runs alone each time, never the team*，並說它還沒儲存；指令卡片說它會發布、貼文或寄出東西，按 **Save** 後自動任務卡片會再讀一次指令（不再顯示還沒儲存），並提醒建立後到時間就會直接執行、不再詢問，而且會發布；按 **Try it** 會先詢問（*Trying it really publishes, posts or sends*），**Cancel** 不執行，**Yes, try it once** 才執行（**Done**）；按 **Create automation** 後顯示 **Automation created**，對話的排程保存指令的 id 和 `commandOnly`；之後資料夾裡多了一個腳本，**Run now** 不會執行它，聊天的說明會這樣寫，並列出檔案、**Show the changes** 和 **Approve the changes**，核准後顯示 *Approved: it runs at its next time*。Harness Relay 自己的沙箱不能執行的地方（Windows）會略過。 |
 | 執行中的指令顯示何時會停止和目前為止的輸出（收起來，點開才展開），卡片上的 Stop 能結束它，以 0 結束的執行被擋下的主機會寫出來 | Claude Code | 指令儲存後，在 **Added for this run** 填 `&& sleep 120`，讓它印完之後繼續執行；按 **Try it**：卡片的結果顯示 **Running** 和 *If it is still running at …*，**Try it** 不見了，收起來的 **Output so far (N lines, secrets masked)** 點開前什麼都不顯示，點開後是 `E2E_TOKEN=••••` 和它讀到的那一行，從不顯示值；這段期間聊天也提供自己的 **Stop**，而且什麼都不送（placeholder 寫著 *Send once the fixed command ends, or Stop it*，**Send** 停用，按 Enter 草稿還在，這時輸入框下面那一行會說明原因，沒有錯誤），卡片也不提供 **Tell the team it is saved**；卡片上的 **Stop** 結束它（**Stopped**，不是 *Could not run*，保留輸出，不再有收起來的輸出），**Try it** 回來了，聊天的 **Stop** 也不見了，草稿還在，可以送出；再試跑一次，聊天的 **Stop** 一出現就按（可能在沙箱啟動指令之前），結果一樣是 **Stopped**，不會是沙箱的失敗；再用 `; curl … https://refused.example.com/ ; true` 試跑一次，結果是 **Done**（結束碼 0），卡片寫著 *The sandbox refused the hosts it tried to reach: refused.example.com*（沙箱的 proxy 擋下它：沒有任何東西離開這台電腦）。Harness Relay 自己的沙箱不能執行的地方（Windows）會略過。 |
 | 寫了固定指令用的腳本、回覆卻漏掉卡片時，同一則回覆會補上卡片 | 每個（完整權限） | `e2e:secretscript`：回覆保留原本的文字（*I wrote fetch.sh: give the token on its card…*），並多一則提示 *This reply left out a card it needs, so Harness Relay asked @… for it.*，以及同一個 session 補問那次執行給的 **Secrets @… asks for** 卡片（列出 `E2E_TOKEN`）和執行 `sh fetch.sh` 的 **Fixed command "e2e-fetch"** 卡片；看不到 `<command` 標籤，對話只有一則回覆，並等待使用者。在 Windows 上略過：那裡不執行固定指令，Harness Relay 也就不會要卡片。 |
 
 ## 長期記憶
 
-[`memory.spec.ts`](specs/memory.spec.ts)：成員跨對話保留的記憶，這是**設定 → 實驗室**裡的實驗功能，要使用者開啟才會使用（用到它的測試會先透過 API 開啟）。假 CLI 用 `e2e:remember` 把使用者說的話記成一則記憶（回覆最後的 `<remember>` 區塊），用 `e2e:recall` 說出這個回合拿到哪些記憶（簡報 `<memory_notes>` 裡的與 prompt `<recalled_memory>` 裡的）。假首席 agent 整理時，會釘選第一則還沒釘選、由 agent 寫的記憶（`fake-cli/lib/plan.cjs` 的 `tidyReply`）。
+[`memory.spec.ts`](specs/memory.spec.ts)：成員跨對話保留的記憶，這是**設定 → 進階 → 實驗室**裡的實驗功能，要使用者開啟才會使用（用到它的測試會先透過 API 開啟）。假 CLI 用 `e2e:remember` 把使用者說的話記成一則記憶（回覆最後的 `<remember>` 區塊），用 `e2e:recall` 說出這個回合拿到哪些記憶（簡報 `<memory_notes>` 裡的與 prompt `<recalled_memory>` 裡的）。假首席 agent 整理時，會釘選第一則還沒釘選、由 agent 寫的記憶（`fake-cli/lib/plan.cjs` 的 `tidyReply`）。
 
 | 情境 | CLI | 檢查內容 |
 | --- | --- | --- |
 | 每個 CLI 記下的記憶從回覆文字中取出成卡片，之後對話的成員會拿到它 | 兩組團隊 | 每位成員的回覆有使用者說的話、沒有 `<remember>` 標籤，並有一張顯示這則記憶與**使用中**的**長期記憶**卡片；這則記憶只保留一則，記為使用者說的（`basis: user`），由 agent 寫下；在新對話中，相關的問題（`Which script do I deploy with?`）讓每位成員在它的回合拿到這則記憶。 |
-| 從卡片擱置再還原一則記憶、在設定中釘選，並由首席 agent 整理 | Claude Code | 先透過 API 加入一則使用者的記憶；卡片的**擱置**與**還原**會改變它顯示的狀態；**設定 → 實驗室 → 長期記憶**顯示每則記憶怎麼知道的與作者；在使用者的記憶按**釘選**後變成**取消釘選**；**立即整理**顯示假首席 agent 的摘要，以及它釘選了 agent 的記憶（檢視中：一則由使用者釘選、一則由首席 agent 釘選、一項變更）；之後新對話的回合不論問什麼，都拿到這兩則釘選的記憶。 |
-| 在實驗室開啟之前都是關閉的：不記下記憶、沒有卡片，實驗室只顯示開關 | Claude Code | 記憶維持一開始的關閉狀態，假 CLI 沒有拿到任何記憶，回覆沒有卡片；寫了一則記憶的回覆（`e2e:remember`）也沒有卡片，什麼都沒保留。工具庫沒有**長期記憶**類別；在**設定 → 實驗室**中，**長期記憶**顯示關閉的開關，沒有**新增記憶**和**立即整理**；開啟後才顯示它們，重新載入後仍是開啟。 |
+| 從卡片擱置再還原一則記憶、在設定中釘選，並由首席 agent 整理 | Claude Code | 先透過 API 加入一則使用者的記憶；卡片的**擱置**與**還原**會改變它顯示的狀態；**設定 → 進階 → 實驗室 → 長期記憶**顯示每則記憶怎麼知道的與作者；在使用者的記憶按**釘選**後變成**取消釘選**；**立即整理**顯示假首席 agent 的摘要，以及它釘選了 agent 的記憶（檢視中：一則由使用者釘選、一則由首席 agent 釘選、一項變更）；之後新對話的回合不論問什麼，都拿到這兩則釘選的記憶。 |
+| 在實驗室開啟之前都是關閉的：不記下記憶、沒有卡片，實驗室只顯示開關 | Claude Code | 記憶維持一開始的關閉狀態，假 CLI 沒有拿到任何記憶，回覆沒有卡片；寫了一則記憶的回覆（`e2e:remember`）也沒有卡片，什麼都沒保留。工具庫沒有**長期記憶**類別；在**設定 → 進階 → 實驗室**中，**長期記憶**顯示關閉的開關，沒有**新增記憶**和**立即整理**；開啟後才顯示它們，重新載入後仍是開啟。 |
 
 ## 草稿中可用的 App
 
@@ -470,7 +474,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 登入後在背景檢查 | 首頁先檢查四組狀態，新對話與新自動任務共用結果。慢速的 Teams 請求只送一次，且不會讀取 Slack 個人檔案。 |
 | 切換至曾經無法使用的權限（兩種情境） | 分別經過 1 秒和 61 秒後切換權限。重新檢查期間會保留草稿的選擇，新結果確認授權後即可使用。 |
 | 在新對話選取可用的 App | 確認可用前無法勾選。遠端檢查較慢或失敗時，已確認的本機項目仍可選取。重新檢查、重開選單、返回視窗或更改檔案權限會更新可用狀態。 |
-| 建立自動任務前再次檢查 | 從設定返回會移除已失去權限的選項。若剩下的 App 在建立前也失去連線，訊息和附件仍保留在草稿中，系統不會建立任務。 |
+| 建立自動任務前再次檢查 | 從設定返回會移除已失去權限的選項。若剩下的 App 在最後一步按**建立**前也失去連線，訊息和附件仍保留在草稿中（回到第一步可以看到），系統不會建立任務。 |
 | 主動確認 Slack 連線 | 展開或返回草稿不會查詢個人檔案。按下確認後可選擇 Slack。送出前若失去連線，系統會保留草稿。 |
 | 保留已選取但驗證已過期的 Slack | 返回新自動任務時會保留已選的 Slack，送出時再次確認；僅在確認成功後才建立自動任務。 |
 | Obsidian 實際可用狀態 | 新增測試 Vault 並授權已登入的測試助理後可以勾選。移除 Vault 後，選項再次停用並取消勾選。 |
@@ -481,14 +485,14 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 在完全存取對話中於所選的 Obsidian 筆記庫建立或編輯筆記 | Claude Code | 兩個筆記庫有同名筆記時，預覽會顯示所選筆記庫的完整路徑，只有所選的筆記會變更。若在確認前解除該筆記庫的連結，就無法儲存待確認的修改。每項提案都會在聊天中等候確認。**捨棄**會取消提案，**建立筆記**與**儲存變更**會將預覽的 Markdown 寫入筆記庫。預覽後在磁碟上變動過的筆記會保留較新的內容。 |
+| 在完全存取對話中於所選的 Obsidian 筆記庫建立或編輯筆記 | Claude Code | 兩個筆記庫有同名筆記時，預覽會顯示所選筆記庫的完整路徑，只有所選的筆記會變更。若在確認前解除該筆記庫的連結，就無法儲存待確認的修改。每項提案都會在聊天中等候確認。**先不要**會取消提案，**建立筆記**與**儲存變更**會將預覽的 Markdown 寫入筆記庫。預覽後在磁碟上變動過的筆記會保留較新的內容。 |
 | 編輯舊的 Gmail 密碼信箱 | — | 改用 OAuth 登入前已儲存的信箱仍能編輯，不需重新輸入已儲存的密碼。 |
 | 暫停與恢復 Google 存取 | Claude Code | Drive 已連結時，停用 Google 前會列出受影響服務並要求確認。取消後連線仍有效。確認並重新整理後，Google 維持停用、Outlook 仍可使用，再啟用 Google 會沿用原用戶端與帳號授權。 |
 | 連結 Google Drive 並開啟文件編輯 | Claude Code | Drive 預設為唯讀。卡片說明如何授權該帳號編輯，以及每次變更前都會預覽並確認。「新增另一個 Google 帳號」獨立顯示。授權編輯後會更新原帳號。在共用 OAuth 設定解除整個帳號的連結後，兩項授權一併移除。 |
 | 從兩個已連結的帳號移除其中一個帳號的 Drive | Claude Code | 取消會保留存取權。確認後，該帳號的檔案存取與文件編輯會移除，Gmail、行事曆及另一個帳號的 Drive 仍可使用。重新連結只會恢復這次要求的權限。 |
 | 移除最後一個只有編輯權限的 Drive 帳號 | — | Drive 回到預設唯讀的設定畫面。OAuth 設定保留 Google 登入，並顯示未連結任何服務。在該處解除整個帳號的連結後，才會撤銷儲存的憑證。 |
 | 在完全存取對話中建立及編輯 Google 文件 | Claude Code | 使用本機 Google OAuth 與 Docs 替身，驗證另外授予的文件編輯權限。建立文件或替換唯一符合的原文前，都要核對帳號、目標與文字並確認。捨棄不會寫入，重新整理後仍可檢閱待建立的文件；即使標題含另一份文件的網址，儲存結果仍連到實際建立的文件。文件版本變更後則無法套用舊提案。 |
-| 在完全存取對話中傳送 Slack 訊息 | Claude Code | 工作區權杖啟用發文後，才會在**從 Relay 傳送訊息**中顯示助理選擇。開放 Claude Code 使用這項工具後，它的代管 Slack 連線仍可維持未設定。預覽顯示傳送者、目的地與純文字訊息。**捨棄**會取消提案，第二則草稿在重新整理後仍保留，按**送出**才會依預覽內容發送一次。 |
+| 在完全存取對話中傳送 Slack 訊息 | Claude Code | 工作區權杖啟用發文後，才會在**從 Relay 傳送訊息**中顯示助理選擇。開放 Claude Code 使用這項工具後，它的代管 Slack 連線仍可維持未設定。預覽顯示傳送者、目的地與純文字訊息。**先不要**會取消提案，第二則草稿在重新整理後仍保留，按**送出**才會依預覽內容發送一次。 |
 | 桌面與手機上的常用 App 與設定表單 | — | 檢查 Google Drive、郵件與行事曆控制項的字型及間距、服務按鈕在桌面與手機寬度下是否貼合單行標籤、**其他（CalDAV）**表單中 iCloud 預設的密碼說明，以及 OpenHands 執行檔標籤在 1280、390 與 320 像素寬度下的位置。 |
 | 選擇行事曆服務並連結 Apple 行事曆 | — | 檢查四個服務選項、Google 設定按鈕及 CalDAV 表單。選 Apple 後只會開啟 Apple 的設定。表單要求 Apple 帳號電子郵件和 App 專用密碼，並提供 Apple 帳號網站連結。尋找行事曆時會使用 iCloud 伺服器，變更憑證後會捨棄舊的查詢結果。已加入的行事曆無法重複選擇；同名的其他行事曆以帳號電子郵件和必要的編號區分。選取行事曆後才能按**儲存**，只儲存選取的行事曆，回應中也不會出現密碼。再次開啟時會清空表單，儲存或取消後鍵盤焦點會回到 **iCloud 行事曆**。 |
 | 區分 Gmail 登入與手動信箱，並儲存 iCloud 郵件 | — | 選取 Gmail 後會顯示 Google OAuth 登入按鈕與相關說明。手動新增信箱使用其他服務的預設值。iCloud 郵件接受地址與 App 專用密碼，儲存時使用預設的 IMAP 與 SMTP 主機，回應中不含密碼。鍵盤焦點回到服務按鈕。Fastmail 和 Yahoo Mail 的預設值互相切換時會清空之前的密碼。 |
@@ -516,10 +520,10 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 用滑鼠與按鍵透過畫面串流登入，附上給助理的話交回 | 卡片（agent 的原因、網頁、使用者登入的帳號會留在對話的瀏覽器中）、側邊欄的**需要你**；**在這裡顯示** 開啟面板，網址就是那個網頁；在畫面上點一下讓欄位取得焦點，在打字框打的按鍵和輸入法的文字會送到欄位，點按鈕送出（網頁的伺服器收到 `someone注音`），網址也跟著變；**先隱藏**、在卡片上寫給助理的話、**完成，交回給 agent**；回覆只說使用者交回了，附上那句話，絕不包含打的字；卡片顯示**已交回（在聊天中）**。 |
+| 用滑鼠與按鍵透過畫面串流登入，附上給助理的話交回 | 卡片（agent 的原因、網頁、使用者登入的帳號會留在對話的瀏覽器中）、側邊欄的**需要你**；**在這裡顯示** 開啟面板，網址就是那個網頁；在畫面上點一下讓欄位取得焦點，在打字框打的按鍵和輸入法的文字會送到欄位，點按鈕送出（網頁的伺服器收到 `someone注音`），網址也跟著變；**先隱藏**、在卡片上寫給助理的話、**完成，交回給成員**；回覆只說使用者交回了，附上那句話，絕不包含打的字；卡片顯示**已交回（在聊天中）**。 |
 | 婉拒 | 附上一句話按**不用了**：agent 會聽到，卡片顯示**已婉拒**，沒有送出任何東西。 |
 | 從視窗交回 | 設定 `RELAY_HEADLESS_WINDOWS=on`（代替能顯示視窗的電腦，視窗以無頭模式開啟）時，卡片說明視窗會開在哪裡，按 **Open in a window** 不會開面板：卡片說明瀏覽器開在那裡的視窗中；按 **Done: hand it back** 後，agent 拿回在沒有視窗的瀏覽器中重新開啟的網頁，卡片顯示 **Handed back (in a window)**。 |
-| 在手機上，中文介面 | 390 像素寬、繁體中文的觸控螢幕：面板佔滿螢幕，在畫面上點一下就是點擊，在打字框打的字會送到網頁，**完成，交回給 agent** 交回。 |
+| 在手機上，中文介面 | 390 像素寬、繁體中文的觸控螢幕：面板佔滿螢幕，在畫面上點一下就是點擊，在打字框打的字會送到網頁，**完成，交回給成員** 交回。 |
 
 交接的視窗在這裡只以無頭模式開啟（`RELAY_HEADLESS_WINDOWS`），所以沒有人在裡面點擊：它的啟動、環境變數與交接的票在 `test/handover.test.ts`，用真的 Chromium 測試畫面串流與視窗（無頭模式）則在 `test/browser.test.ts`。
 
@@ -529,17 +533,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| agent 查看電腦，使用者旁觀、接手、點擊與打字、交還；在設定刪除它，再移除 Cua | 設定的**電腦（Cua）**那一列顯示 **Cua 0.31.2 (installed by Harness Relay)**；`computer_screenshot` 在第一次使用時建立電腦（`sb create linux --name relay-…`），並說明截圖的大小；**⋯ → Computer** 開啟面板，**On**、agent 在操作、畫面是 PNG；旁觀時點擊畫面不會送出；**Take control**：點畫面中央會送到 Cua 上大約對應的像素，打的按鍵送成文字，Enter 送成按鍵；這段期間 agent 的呼叫會被拒絕並說明原因；**Hand back to the agents**，**Lately** 列出使用者接手；面板上沒有刪除按鈕；在設定的**電腦（Cua）**列出它的工作目錄與 **used by 1 chat**，確認後在那裡刪除它（`sb rm`），清單變空；確認 **Remove Cua** 後顯示 **Removed Cua.**，等電腦刪除後向假的 cua 要求 `--json cache prune`，絕不要求 `host`（那會取消使用者自己設定的 Cua 主機）；在 Linux 上沒有 Cua 沙箱留下時，會要求假 Docker 刪掉 Cua 的輔助容器與它的兩個映像檔，而且只有這些（絕不刪 `node:22`）；在 macOS 與 Windows 上不會要求 Docker 刪任何東西；那一列又提供 **Install Cua**。 |
-| agent 請使用者接手 | `computer_hand_over`：卡片 **@Claude asks you to take over the computer** 附上原因；**Take control of the computer** 開啟面板，由使用者操作並顯示 agent 的原因；在面板留言並按 **Hand back to the agents** 結束：agent 只知道這件事與留言，卡片顯示 **Handed back (computer): Signed in**。 |
+| agent 查看電腦，使用者旁觀、接手、點擊與打字、交還；在設定刪除它，再移除 Cua | 設定的**電腦（Cua）**那一列顯示 **Cua 0.31.2 (installed by Harness Relay)**；`computer_screenshot` 在第一次使用時建立電腦（`sb create linux --name relay-…`），並說明截圖的大小；**⋯ → Computer** 開啟面板，**On**、agent 在操作、畫面是 PNG；旁觀時點擊畫面不會送出；**Take control**：點畫面中央會送到 Cua 上大約對應的像素，打的按鍵送成文字，Enter 送成按鍵；這段期間 agent 的呼叫會被拒絕並說明原因；**Hand back to the members**，**Lately** 列出使用者接手；面板上沒有刪除按鈕；在設定的**電腦（Cua）**列出它的工作目錄與 **used by 1 chat**，確認後在那裡刪除它（`sb rm`），清單變空；確認 **Remove Cua** 後顯示 **Removed Cua.**，等電腦刪除後向假的 cua 要求 `--json cache prune`，絕不要求 `host`（那會取消使用者自己設定的 Cua 主機）；在 Linux 上沒有 Cua 沙箱留下時，會要求假 Docker 刪掉 Cua 的輔助容器與它的兩個映像檔，而且只有這些（絕不刪 `node:22`）；在 macOS 與 Windows 上不會要求 Docker 刪任何東西；那一列又提供 **Install Cua**。 |
+| agent 請使用者接手 | `computer_hand_over`：卡片 **@Claude asks you to take over the computer** 附上原因；**Take control of the computer** 開啟面板，由使用者操作並顯示 agent 的原因；在面板留言並按 **Hand back to the members** 結束：agent 只知道這件事與留言，卡片顯示 **Handed back (computer): Signed in**。 |
 | 設定頁下載桌面映像檔 | 設定的那一列說映像檔 **Not downloaded yet**；假 cua 的下載失敗時，**Download the desktop image** 失敗並用 cua 的話說明（**Could not download the desktop image: cua: provider not configured: …**）；放慢的 **Download again** 顯示進度條，按 **Cancel** 停止，設定列回到原樣；接著 **Download the desktop image** 下載它，顯示 **Downloading the desktop image…**、324 MB 中已下載多少與進度條，接著 **The desktop image is downloaded**，重新載入後也一樣，不再有按鈕；三次都要求假 cua 下載 `ghcr.io/trycua/linux:24.04`，並帶 `CUA_LOG=info,bollard::read=debug`。 |
-| Cua 的檢視器經過 Harness Relay 的代理開啟，只有使用者接手時才能輸入 | **Open in Cua's viewer** 在 `127.0.0.1` 上、不是伺服器的 port 開啟分頁，網址與儲存空間裡都沒有 Cua 的票證；它以觀看串流、剪貼簿關閉，按鍵只會送到票證只能看的串流；在面板按 **Take control**：分頁自己重新載入，以能輸入的串流與剪貼簿串流，按鍵送到能輸入的串流；**Hand back to the agents**：它重新載入回到觀看，下一個按鍵送到只能看的串流；每個呼叫都帶著 Cua 的票證到達檢視器，頁面也沒有帶瀏覽器的 cookie（127.0.0.1 上其他應用程式的 cookie，瀏覽器會送給代理）；**Turn off**：分頁的網址不再回應。 |
+| Cua 的檢視器經過 Harness Relay 的代理開啟，只有使用者接手時才能輸入 | **Open in Cua's viewer** 在 `127.0.0.1` 上、不是伺服器的 port 開啟分頁，網址與儲存空間裡都沒有 Cua 的票證；它以觀看串流、剪貼簿關閉，按鍵只會送到票證只能看的串流；在面板按 **Take control**：分頁自己重新載入，以能輸入的串流與剪貼簿串流，按鍵送到能輸入的串流；**Hand back to the members**：它重新載入回到觀看，下一個按鍵送到只能看的串流；每個呼叫都帶著 Cua 的票證到達檢視器，頁面也沒有帶瀏覽器的 cookie（127.0.0.1 上其他應用程式的 cookie，瀏覽器會送給代理）；**Turn off**：分頁的網址不再回應。 |
 | 沒有 Cua | 設定的那一列提供 **Install Cua** 並說明會安裝什麼；面板說明沒有安裝 Cua，它的 **Install it in Settings** 開啟 `#/settings/apps/computer`：**Computer (Cua)** 那一列已展開，它的 **Install Cua** 在畫面上。 |
 
 安裝 Cua 會從 GitHub 下載它的發行版，這些測試從不這麼做：`test/computer.test.ts` 用替身壓縮檔安裝它，並回報下載進度；`test/computer-routes.test.ts` 則確認安裝成功後會自動開始下載桌面映像檔。
 
 ## 用 OAuth 登入的帳號
 
-[`oauth.spec.ts`](specs/oauth.spec.ts)：在**設定 → App 與工具 → 常用 App** 選**郵件 → Outlook** 或**行事曆 → Outlook**，對這台電腦上 Microsoft 登入頁面與 Graph 的替身，以及只接受替身給的 Exchange Online 權杖、以 XOAUTH2 登入的 Exchange Online IMAP 與 SMTP 替身測試，測試的伺服器指向它們（`RELAY_MICROSOFT_LOGIN_URL`、`RELAY_MICROSOFT_GRAPH_URL`、`RELAY_MICROSOFT_IMAP`、`RELAY_MICROSOFT_SMTP`）。
+[`oauth.spec.ts`](specs/oauth.spec.ts)：在**設定 → App 連線** 選**郵件 → Outlook** 或**行事曆 → Outlook**，對這台電腦上 Microsoft 登入頁面與 Graph 的替身，以及只接受替身給的 Exchange Online 權杖、以 XOAUTH2 登入的 Exchange Online IMAP 與 SMTP 替身測試，測試的伺服器指向它們（`RELAY_MICROSOFT_LOGIN_URL`、`RELAY_MICROSOFT_GRAPH_URL`、`RELAY_MICROSOFT_IMAP`、`RELAY_MICROSOFT_SMTP`）。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
@@ -568,7 +572,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 需要登入的 MCP 伺服器
 
-[`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts)：**設定 → App 與工具 → 工具庫 → MCP 伺服器**，HTTP 伺服器自己的登入（MCP 的授權），對這台電腦上的替身測試：一台回 401 並指出它受保護資源中繼資料的 MCP 伺服器，以及它的授權伺服器，發行者帶有路徑（RFC 8414 的中繼資料、註冊、有「Allow」連結的授權頁面（測試要求時放在它自己的另一個位址）、檢查 PKCE、重新導向網址與 `resource` 的權杖端點、只能用一秒的存取權杖、撤銷）。
+[`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts)：**設定 → 進階 → 工具庫 → MCP 伺服器**，HTTP 伺服器自己的登入（MCP 的授權），對這台電腦上的替身測試：一台回 401 並指出它受保護資源中繼資料的 MCP 伺服器，以及它的授權伺服器，發行者帶有路徑（RFC 8414 的中繼資料、註冊、有「Allow」連結的授權頁面（測試要求時放在它自己的另一個位址）、檢查 PKCE、重新導向網址與 `resource` 的權杖端點、只能用一秒的存取權杖、撤銷）。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
@@ -586,8 +590,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 編輯訊息後重新送出：取代它之後的內容 | Claude Code | 編輯框警告重新送出會刪掉之後的內容；之後對話裡是修改過的訊息與一則新的回答。 |
 | 對已完成的回答重試，成員再回答一次 | Grok | CLI 再次收到 prompt，對話裡仍然只有一則回答。 |
-| 從回覆建立的子分支獨立繼續 | Codex | 在回覆下方選 **建立子分支**。新對話保留來源連結，下一則訊息只出現在子分支。 |
-| 開新議題帶入指定紀錄 | Codex | 側欄預覽最近可用回覆，訊息操作預覽指定回覆；Escape 還原焦點。兩個新議題各自在頂層，建立後聚焦輸入框。把新議題單獨移到業務群組，再刪除訪談來源，仍可用複製的紀錄繼續對話。 |
+| 從回覆建立的子分支獨立繼續 | Codex | 在回覆下方打開的對話框預設選著**帶著紀錄，換個問法**；選**從這裡分出去**只是選取，按**建立新對話**才建立。新對話保留來源連結，下一則訊息只出現在子分支。 |
+| 開新議題帶入指定紀錄 | Codex | 側欄預覽最近可用回覆，訊息操作預覽指定回覆；找到回覆後焦點移到選著的選項，畫面很矮時**建立新對話**仍在畫面中；Escape 還原焦點。兩個新議題各自在頂層，建立後聚焦輸入框。把新議題單獨移到業務群組，再刪除訪談來源，仍可用複製的紀錄繼續對話。 |
 
 ## 複製與分享
 
@@ -597,20 +601,21 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 複製以網址開頭、下方有中文段落的使用者訊息 | Codex | 模擬 iPhone 的瀏覽器識別字串，確認按鈕讓瀏覽器複製選取的文字，貼回輸入框時保留網址、空行與段落。 |
 | 回答的複製按鈕複製的是 Markdown，而不是畫面上的文字 | Codex | 剪貼簿裡是原始內容（標題、表格的直線、程式碼區塊的圍欄），按鈕顯示已複製。只在 Chromium。 |
-| 分享對話框把整個對話，或到某則回答為止的部分，複製成 Markdown | Claude Code | 標題列的對話框複製整段對話；某則回答自己的**分享**只複製到它為止。只在 Chromium。 |
+| 分享對話框把整個對話，或到某則回答為止的部分，複製成 Markdown | Claude Code | 標題列的對話框（**把這段對話分享出去**，沒有分享範圍可選，焦點在**建立分享連結**）用**複製成 Markdown** 複製整段對話；某則回答自己的**分享**預設選著並聚焦**到 @Claude 這則回覆為止**，只複製到它為止，選**整段對話**後則複製整段；**取消**會關掉它。只在 Chromium。 |
 | 分享有應用程式預覽卡的對話 | Claude Code | 分享整段對話時可選擇回覆連結的 HTML 檔，分享頁包含兩個問題。從第一則回覆分享時，內容到該則為止。預覽卡只出現在聊天畫面。 |
-| 分享的對話是瀏覽器產生的頁面做成的 secret gist，在 Harness Relay 的網站上打開，在設定中列出直到移除 | Claude Code | `gh gist create --filename index.html …` 存下一個 secret gist，頁面有問題與回答，但沒有中間的步驟（思考、工具）；連結是 Harness Relay 的分享頁（`…/harness-relay/share/#relay-e2e/<id>`），旁邊是 gist 本身的連結。打開時（儲存庫的 `site/` 放在網站的網址、假 `gh` 的 gist 放在 GitHub 原始檔的網址，都由測試攔截，離線進行），分享頁只讀一次 gist 的原始 `index.html`，完全不呼叫 GitHub 的 API，說明這是誰的 gist 並附上它在 GitHub 上的連結，使用頁面的標題，並把回覆顯示在只允許彈出視窗的 sandbox 框架裡。**設定 → 分享**列出它，按**移除**會刪掉 gist（`gist delete <id> --yes`）；之後它的連結會在問過一次 GitHub 的 API 它是否在別處（這裡被拒絕）後，說 GitHub 上沒有這個對話。 |
-| gh 未登入時，分享會說明如何登入，什麼都不分享 | Grok | `E2E_FAKE_SIGNED_OUT=gh`：說明中寫著 `gh auth login`，可以再按一次**建立連結**，也沒有存下任何東西。 |
+| 分享的對話是瀏覽器產生的頁面做成的 secret gist，在 Harness Relay 的網站上打開，在設定中列出直到移除 | Claude Code | `gh gist create --filename index.html …` 存下一個 secret gist，頁面有問題與回答，但沒有中間的步驟（思考、工具）；對話框裡直接寫著**連結已建立。**，不再有**建立分享連結**；連結是 Harness Relay 的分享頁（`…/harness-relay/share/#relay-e2e/<id>`），旁邊是 gist 本身的連結。打開時（儲存庫的 `site/` 放在網站的網址、假 `gh` 的 gist 放在 GitHub 原始檔的網址，都由測試攔截，離線進行），分享頁只讀一次 gist 的原始 `index.html`，完全不呼叫 GitHub 的 API，說明這是誰的 gist 並附上它在 GitHub 上的連結，使用頁面的標題，並把回覆顯示在只允許彈出視窗的 sandbox 框架裡。**設定 → 分享**列出它，按**移除**會刪掉 gist（`gist delete <id> --yes`）；之後它的連結會在問過一次 GitHub 的 API 它是否在別處（這裡被拒絕）後，說這個分享已經不在了，並附上**回到首頁**（Back to the home page）。 |
+| 分享時還在等待決定的卡片，在副本裡是灰色的，按鈕停用，也不含卡片裡的內容，上方有副本的資訊列 | Claude Code | 在完全存取下提議的 Obsidian 筆記成為待送出匣卡片；分享出去的頁面最上方是資訊列（標題、*Shared on* 與日期、*This is a shared copy*、*Start your own team with Harness Relay →*），卡片是 `share-decision`：卡片的種類、*Was waiting for a decision*（當時等待決定），**Create note** 與 **Not now** 都停用，旁邊是 *This is a shared copy*；頁面內文沒有 *Needs your decision*（需要你決定）也沒有 `decision-card`，卡片裡沒有筆記的內容與路徑。在分享頁的**免費下載**（Download free）下方，框架顯示資訊列與卡片，按鈕停用。 |
+| gh 未登入時，分享會說明如何登入，什麼都不分享 | Grok | `E2E_FAKE_SIGNED_OUT=gh`：說明中寫著 `gh auth login`，可以再按一次**建立分享連結**，也沒有存下任何東西。 |
 | gh 未登入時，對話框用 GitHub 的代碼登入它，再建立連結 | Grok | **登入 GitHub** 在伺服器上執行 `gh auth login --web --hostname github.com`；對話框顯示 GitHub 的代碼和它的裝置頁面（終端機的指令仍保留，作為另一種方法）；測試核准之後（假 `gh` 的 `fake-github/approve`），gh 就登入了，對話框會自己建立連結。 |
 | 從對話框開始的登入可以取消，也能再開始 | Grok | **取消**會停止 gh 的登入（對話框顯示已取消，代碼消失），什麼都沒分享，**登入 GitHub** 會開始新的登入並顯示它的代碼。 |
 | 被 GitHub 拒絕的登入會說明，附上 gh 的訊息，也能再試 | Grok | 被拒絕（假 `gh` 的 `fake-github/deny`）：顯示登入失敗與 gh 自己的錯誤，什麼都沒分享，**登入 GitHub** 又出現。 |
-| 對話框再次打開時接手仍在等待的登入，一次失敗的詢問也保留它的代碼 | Grok | 在 gh 等待時關掉再打開對話框、再按**建立連結**：顯示同一組代碼，不會開始新的登入（只有一次 `auth login`）；中斷一次詢問，代碼仍留在畫面上；核准後，接手的登入只建立一個連結。 |
+| 對話框再次打開時接手仍在等待的登入，一次失敗的詢問也保留它的代碼 | Grok | 在 gh 等待時關掉再打開對話框、再按**建立分享連結**：顯示同一組代碼，不會開始新的登入（只有一次 `auth login`）；中斷一次詢問，代碼仍留在畫面上；核准後，接手的登入只建立一個連結。 |
 | gh 未登入時，在設定移除分享會在那裡登入，再移除 | Grok | 先透過對話框的登入建立一個分享，再讓 gh 登出（刪掉假 gh 的 `signed-in`）：在設定按**移除**會顯示同樣的說明，在那裡登入（說明接著只寫已登入 GitHub。與接下來怎麼做，卡片上也不再說 gh 沒有登入），下一次就移除成功（移除會先詢問，所以不會自己重做）。 |
 | 網路很慢時，登入後仍只建立一個連結，而且只建立一次 | Grok | 每次詢問登入狀態都要 2.5 秒（比兩次詢問的間隔一秒還久）：核准後對話框只建立一個連結，還在路上的回應不會再建立第二個。 |
 | 沒有 gh 時，分享會說明如何安裝並登入 | Claude Code | 無法啟動的 `gh` 得到含安裝指令與重新啟動提醒的說明。Windows 上跳過，因為那裡不能用 `#!` 行代替不存在的程式。 |
 | 分享頁：一起附上的檔案在新分頁下載 | — | 一個 gist 頁面（由測試寫入，沒有伺服器）連到第二個 gist 裡不是文字的檔案，GitHub 會以下載提供：在分享頁的框架裡點它會完整下載（框架的 `allow-downloads`）。不在 WebKit 執行，Playwright 下的 WebKit 不會下載連結打開的任何東西。 |
 | 分享頁：gist 的頁面不執行、不載入任何東西，也不能把頁面導到別處 | — | 一個惡意的 gist 頁面：它的腳本和圖片的 `onerror` 什麼都加不進去，別處的圖片與重新整理都連不到；它指向最上層、帶 `rel="opener"` 與沒有 target 的連結，都在新分頁打開，新分頁的頁面拿不到 `opener`（所以不能把分享頁的分頁導走），表單也送不出去；分享頁的網址保持不變。 |
-| 分享頁用頁面或瀏覽器的語言說明它不能顯示的情況 | — | 中文頁面的上方列也是中文，並使用它的標題；`#` 後面換成另一個 gist（不重新載入）、而它沒說是 Harness Relay 做的，就不顯示，也不用它的標題；沒有指向 gist 的網址不會問 GitHub，並有回首頁的連結；GitHub 回 503 時會說明，也不問它的 API。 |
+| 分享頁用頁面或瀏覽器的語言說明它不能顯示的情況 | — | 中文頁面的上方列也是中文，並使用它的標題，網站的頂列也是（標誌連到 `../zh-TW/`，**免費下載**連到 `../zh-TW/#start`）；`#` 後面換成另一個 gist（不重新載入）、而它沒說是 Harness Relay 做的，就不顯示，也不用它的標題；沒有指向 gist 的網址不會問 GitHub，並說這個分享已經不在了，附上**回到首頁**，沒有**重試**；GitHub 回 503 時說「現在無法載入這份分享。」，HTTP 503 收在**詳細資訊**（Details），也不問它的 API，GitHub 有回應後按**重試**（Retry）就會顯示頁面；離線時有一行說明這頁的文字還在，恢復連線後消失。 |
 | 擁有者改了名稱或連結沒寫擁有者時，分享頁透過 GitHub 的 API 找到 gist | — | 原始檔在舊名稱底下回 404：問一次（替身）API，它指出新名稱底下的原始檔，上方列寫出新的擁有者；只有 id 的連結先問 API；在現在的擁有者底下則完全不問 API。 |
 
 ## 側邊欄
@@ -627,11 +632,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 在 UI 開始的對話保留一開始給的標題 | Claude Code | 第一個問題之後標題不變。 |
 | agent 回覆時，對話那一列在狀態圓點的位置顯示 app 的載入標示，回覆完就消失 | Claude Code | 回覆很慢時（`e2e:slow=3`），這一列的「回覆中」狀態是旋轉的標誌（`.logo-spinner`，三個圓點），12px，置中在圓點 8px 的位置上（所以標題留在圓點會讓它在的地方）；回覆完成後就消失。 |
 | 拖進群組的對話會留在那裡，拖出來則回到「其他」 | — | 伺服器存下群組，重新載入後仍在；拖到「其他」後群組被清除，群組裡又顯示可以把對話拖到這裡。 |
-| 分支對話的家族在群組之間一起移動（從側欄建立） | Codex | 拖動分支時，原本的對話跟著移動，分支仍在它底下；把原本的對話拖回來時兩個都回來。 |
+| 分支對話的家族在群組之間一起移動（從側欄建立：**從這裡分出去**，再按**建立新對話**） | Codex | 拖動分支時，原本的對話跟著移動，分支仍在它底下；把原本的對話拖回來時兩個都回來。 |
 | 對話左上角的釘選按鈕在滑過時出現，把對話列在群組上方的「已釘選」，最後釘選的在最上面，也能取消釘選 | — | 游標移到對話上之前，釘選按鈕是隱藏的（opacity 0），之後出現，中心落在對話列的左上角，不碰到標題，圖示在圓圈正中央，圖釘是斜的（`rotate(-45…)`）、沒有填色；按下後對話列在群組上方的**已釘選**（Pinned），也仍在「其他」，游標移開後釘選按鈕仍顯示，圖釘立起來、變成黃色，名稱是**取消釘選**（Unpin）；伺服器回報 `pinnedAt`。第二個用鍵盤釘選的對話（從對話按 Tab 會到它的釘選按鈕，按鈕隨之出現；按 Enter）排在前面，重新載入後也一樣，它的 `pinnedAt` 較晚。已釘選那一列的資料夾選單顯示它的群組（在別處移到 Billing），也能把它移回「其他」。從箭頭收合**已釘選**（也包括箭頭左下角、第一列釘選按鈕旁邊）後只顯示數量，重新載入後仍收合，再打開。桌面右上角的 ⋯ 選單預設收起，按 Enter 顯示六個操作，Tab 可移到「釘選」。按 Escape 會把焦點移回 ⋯，點選單外也會收起。選單可釘選與取消釘選，並反映側邊欄的狀態。啟用每日自動任務時，911px 寬的視窗仍容得下標題與預覽按鈕。延遲儲存時，只有這個對話的各處釘選按鈕會暫時停用。伺服器拒絕右上角送出的變更（500）時顯示**無法變更釘選**，什麼都沒改。一個從「已釘選」取消、另一個從它的群組取消後，「已釘選」區消失，兩個都仍在「其他」；從「已釘選」刪除釘選的對話，它也會離開那裡。 |
-| 每個 CLI 的狀態點與可用數量排得進一行 | — | 十二個 CLI 都已安裝且可用時（在傳到頁面的途中改掉伺服器的回答，「12/12 ready」），這一行沒有超出邊界，第一個點在設定的 ⚙ 正下方，箭頭的尖端對齊下方回報問題圖示的右緣；顯示名稱、箭頭轉向下時也一樣。 |
+| 每個 CLI 的狀態點、加入成員與可用數量排得進一行 | — | 十二個 CLI 都已安裝且可用時（在傳到頁面的途中改掉伺服器的回答，「12/12 ready」），這一行沒有超出邊界，第一個點在設定的 ⚙ 正下方，箭頭的尖端對齊下方回報問題圖示的右緣；顯示名稱、箭頭轉向下時也一樣。狀態點後面的虛線 **＋**（**加入成員**）連到設定的成員清單，下面列出還不能用的成員。 |
 | 回報問題左邊的星星請使用者到 GitHub 給一顆星星、說明怎麼按，並在新分頁打開 repo | — | 星星在回報問題圖示左邊、同一行；對話框請使用者給星星並說明要按哪裡；示意圖寫出 repo 名稱，按下的動畫播三次，只用 `transform` 與 `opacity`；**到 GitHub 按星星**（Star it on GitHub）連到 repo（`REPO_URL`），在新分頁以 `noopener` 開啟，新分頁確實打開（GitHub 的頁面由測試代替，不會連上網路），對話框接著謝謝使用者；**稍後再說**（Later）關閉對話框；用鍵盤再打開時還沒有道謝，按 Escape 關閉後焦點回到星星；按 × 或點對話框外面也會關閉。側邊欄的星星與連結上的星星是黃色的（連結上的是實心；側邊欄的在滑鼠移上去時）。 |
 | 減少動態效果時，星星對話框的游標停在 Star 上，不播按下的動畫 | — | 示意圖裡沒有動畫在跑；看得到游標與 **Star**，看不到 **Starred** 與實心的星星。 |
+| 還沒有對話時，側邊欄會說明並提供開始的入口 | — | 全新的伺服器上，側邊欄寫著**還沒有對話。**（No conversations yet.），它的**開始新對話**（Start a new chat）會打開 `#/new`。 |
 
 ## 首席 agent 在團隊之外的協助
 
@@ -639,14 +645,14 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查內容 |
 | --- | --- | --- |
-| 撰寫新範本，可以復原，儲存後會保留 | Claude Code | 在**＋ 新增範本**裡按**請首席 agent 撰寫範本**：說明列出*名稱改為「Review pair」*和*改寫說明*，名稱欄和成員（Reviewer、Tester）都填好了；**復原**會再清空；再問一次並儲存後，範本庫列出「Review pair」。 |
-| 在各 CLI 狀態到之前請首席 agent 撰寫的新範本，照樣套用 | Claude Code | 擋住 `/api/providers` 並重新載入，讓**＋ 新增範本**打開時沒有成員；按**請首席 agent 撰寫範本**，然後在它的回答被擋住時放行狀態（就像 Windows 上狀態來得晚）：回答照樣套用（說明、Reviewer），不會出現*首席 agent 撰寫期間範本已經變更*。以前狀態的團隊會取代它被問的那一個，回答就被丟掉。 |
-| 讀過專案後撰寫對話的團隊檢查，儲存團隊後會保留 | Claude Code | 在**團隊設定 → 進階設定**按**請首席 agent 撰寫規則**：說明寫它讀了專案，列出*保護 .env*和*新增指令 npm test*，欄位也顯示它們；團隊設定自己的**請首席 agent 調整**仍是另一個輸入框。之後把成員改名為「Claudia」，**復原**會清空規則並保留新名字，再問一次時規則套用在團隊目前的樣子上；**儲存**後對話有這兩條規則和 Claudia。 |
-| 開源 agent 當首席時，在它的沙箱能讀的空資料夾裡起草，不在 Harness Relay 的暫存資料夾 | Pi | 以 Pi 當首席 agent，在**新自動任務**按**請首席 agent 填寫**會得到回覆（假 CLI 的排程填好訊息）：它的執行在 Harness Relay 自己的沙箱裡啟動，那個沙箱不能讀暫存資料夾。只在那個沙箱能運作的地方執行。 |
-| 用一句話填好新的自動任務 | Claude Code | 在**新自動任務**按**請首席 agent 填寫**，會填好訊息、**每天**和 18:00；**建立自動任務**可以按。 |
-| 成員提議的排程是一張卡片，可以直接建立、先在表單中修改，或略過 | Claude Code | 回覆裡看不到 `<schedule>` 區塊，只有一張**提議的自動任務**卡片：**建立自動任務**會儲存它（每天 08:00、開啟），卡片顯示*已建立自動任務*，按鈕消失。第二張說它會取代對話目前的自動任務；**在表單中修改**會打開**自動任務**抽屜並帶入訊息，在那裡修改並儲存後，卡片顯示已建立。第三張是等郵件的（`e2e:propose=mail`）：**建立自動任務**不能按，說觸發條件還沒有帳號；**略過**後自動任務維持原樣。 |
-| 首席 agent 建議側邊欄的群組，並套用使用者勾選的 | Claude Code | 有兩個對話時，**請首席 agent 整理群組** → **取得建議**：新群組「E2E projects」和兩項搬移都已勾選；取消勾選群組會擋下搬進它的搬移，**套用**也跟著不能按；再勾回來，**套用 3 項**會關閉對話框，側邊欄顯示這個群組裝著兩個對話。 |
-| 首席 agent 依第一則訊息替新對話命名，直到在設定裡關掉 | Claude Code | 開啟命名時，新對話（`e2e:title=Flaky_test_hunt`）在側邊欄顯示為「Flaky test hunt」。在**設定 → 首席 agent**，**自動為新對話命名**是勾選的；取消勾選（立即儲存，說明會這麼說）後，下一個對話保留第一行「Second question」。 |
+| 撰寫新範本，可以復原，儲存後會保留 | Claude Code | 在**＋ 新增範本**按 **Fill it in for me**，打開**請首席成員撰寫範本**，輸入框取得焦點：說明列出*名稱改為「Review pair」*和*改寫說明*；後面的步驟裡，成員列是 @Reviewer 和 @Tester，名稱也填好了；**復原**會清空名稱，摘要也不再有這些成員；再問一次並按 **Create** 建立後，範本庫列出「Review pair」。 |
+| 在各 CLI 狀態到之前請首席 agent 撰寫的新範本，照樣套用 | Claude Code | 擋住 `/api/providers` 並重新載入，讓**＋ 新增範本**打開時沒有成員；按 **Fill it in for me** 再按**請首席成員撰寫範本**，然後在它的回答被擋住時放行狀態（就像 Windows 上狀態來得晚）：回答照樣套用（說明、@Reviewer 那一列），不會出現*首席成員撰寫期間範本已經變更*。以前狀態的團隊會取代它被問的那一個，回答就被丟掉。 |
+| 讀過專案後撰寫對話的團隊檢查，儲存團隊後會保留 | Claude Code | 在**團隊設定 → 進階設定**按 **Fill it in for me**，打開**請首席成員撰寫規則**：說明寫它讀了專案，列出*保護 .env*和*新增指令 npm test*，規則寫成兩個句子，**詳細設定**裡的欄位也顯示它們；團隊設定自己的**請首席成員調整**仍是另一個輸入框。之後把成員改名為「Claudia」，**復原**會清空規則並保留新名字，再問一次時規則套用在團隊目前的樣子上；**儲存**後對話有這兩條規則和 Claudia。 |
+| 開源 agent 當首席時，在它的沙箱能讀的空資料夾裡起草，不在 Harness Relay 的暫存資料夾 | Pi | 以 Pi 當首席 agent，在**新自動任務**按 **Fill it in for me** → **請首席成員填寫**會得到回覆（假 CLI 的排程填好訊息）：它的執行在 Harness Relay 自己的沙箱裡啟動，那個沙箱不能讀暫存資料夾。只在那個沙箱能運作的地方執行。 |
+| 用一句話填好新的自動任務 | Claude Code | 在**新自動任務**按 **Fill it in for me** → **請首席成員填寫**，會填好訊息；下一步選好了**每天**和 18:00，摘要寫著 *Every day at 18:00*，**Create** 可以按。 |
+| 成員提議的排程是一張卡片，可以直接建立、先在表單中修改，或略過 | Claude Code | 回覆裡看不到 `<schedule>` 區塊，只有一張**提議的自動任務**卡片：**建立自動任務**會儲存它（每天 08:00、開啟），卡片顯示*已建立自動任務*，按鈕消失。第二張說它會取代對話目前的自動任務；**在表單中修改**會打開**自動任務**抽屜的摘要，第一步（**Change**）帶入訊息，在那裡修改並儲存後，卡片顯示已建立。第三張是等郵件的（`e2e:propose=mail`）：**建立自動任務**不能按，說觸發條件還沒有帳號；**略過**後自動任務維持原樣。 |
+| 首席 agent 建議側邊欄的群組，並套用使用者勾選的 | Claude Code | 有兩個對話時，**請首席成員整理群組** → **取得建議**：新群組「E2E projects」和兩項搬移都已勾選；取消勾選群組會擋下搬進它的搬移，**套用**也跟著不能按；再勾回來，**套用 3 項**會關閉對話框，側邊欄顯示這個群組裝著兩個對話。 |
+| 首席 agent 依第一則訊息替新對話命名，直到在設定裡關掉 | Claude Code | 開啟命名時，新對話（`e2e:title=Flaky_test_hunt`）在側邊欄顯示為「Flaky test hunt」。在**設定 → 成員 → 首席成員**，**自動為新對話命名**是勾選的；取消勾選（立即儲存，說明會這麼說）後，下一個對話保留第一行「Second question」。 |
 
 ## 自動任務
 
@@ -654,47 +660,46 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 儲存對話的排程，立即執行一次會把訊息送給團隊 | Codex | 存成「每天」（Every day）後，側邊欄標出這個對話；按**立即執行一次**（Run once now）送出標為自動任務的訊息與附件，成員回答。按 Esc 取消錄音時，抽屜保留已編輯的訊息和附件。讀取附件時關閉抽屜會取消這次編輯，稍後刪除的任務不會重新出現。從任務移除附件後，仍可從先前的訊息下載原本的內容。 |
-| 上傳附件時重開自動任務並刪除 | Codex | 上傳途中關閉抽屜，重開後刪除任務。瀏覽器等上傳完成才送出刪除請求，並向伺服器確認任務已刪除。 |
-| 追蹤目標的排程會顯示回覆回報的進度，目標達成時自動關閉 | Codex | 加上目標儲存後，視窗的**進度**（Progress）說還沒有紀錄；按**立即執行一次**（假 CLI 用 `e2e:progress` 在回覆最後加上 `<progress status="done">` 區塊，寫出 briefing 給它的目標）：回覆顯示**已達成**（Done）卡片而不是區塊的文字，一則說明寫著目標已達成、自動任務已關閉，視窗列出這一則紀錄、**已達成**，**啟用**（On）也取消了勾選。 |
+| 儲存對話的排程，立即執行一次會把訊息送給團隊 | Codex | 在抽屜新增自動任務要走三步：訊息和附件、**每天**（Every day）與 *Next: today at 09:00* 或 *tomorrow at 09:00*、寫著訊息和 *Every day at 09:00* 的摘要；按 **Create** 儲存後，側邊欄標出這個對話；按**立即執行一次**（Run once now）送出標為自動任務的訊息與附件，成員回答。按 Esc 取消錄音時，抽屜保留已編輯的訊息和附件。再打開時在摘要（**It starts only once you confirm**）；按訊息的 **Change** 回到附件，移除後在那裡儲存。讀取附件時關閉抽屜會取消這次編輯，稍後刪除的任務不會重新出現。從任務移除附件後，仍可從先前的訊息下載原本的內容。 |
+| 上傳附件時重開自動任務並刪除 | Codex | 走完三步建立，重開在摘要再回到第一步：上傳途中關閉抽屜，重開後刪除任務。瀏覽器等上傳完成才送出刪除請求，並向伺服器確認任務已刪除。 |
+| 追蹤目標的排程會顯示回覆回報的進度，目標達成時自動關閉 | Codex | 加上目標（在第一步的**更多設定**）建立後，視窗的**進度**（Progress）說還沒有紀錄；按**立即執行一次**（假 CLI 用 `e2e:progress` 在回覆最後加上 `<progress status="done">` 區塊，寫出 briefing 給它的目標）：回覆顯示**已達成**（Done）卡片而不是區塊的文字，一則說明寫著目標已達成、自動任務已關閉，視窗列出這一則紀錄、**已達成**，**啟用**（On）也取消了勾選。 |
 | 回覆說目標卡住的執行，會把對話標為需要你，自動任務維持啟用 | Codex | 回覆（假 CLI 的 `e2e:progress=blocked`）顯示 **卡住了**（Blocked）卡片和目標卡住的說明；側邊欄把對話標為 **目標卡住了**（Goal held up），分頁標題也算進去；抽屜的 **進度**（Progress）顯示 **卡住了**。使用者回答、成員回覆之後，標記就消失。 |
-| 排程的 webhook 只顯示一次權杖，程式呼叫時會連同送來的內容送出訊息 | Codex | 選**不定時**（No set times）時，抽屜說明只有**立即執行一次**（Run once now）和 webhook 會送出，沒有**啟用**（On）也沒有**錯過的時間**（Missed times）；儲存後側邊欄的時鐘也這麼說，狀態顯示**不定時**。**讓其他程式啟動它（Webhook）**（Let another program start it (webhook)）收起來，打開才看得到；**建立 webhook**（Add a webhook）會顯示帶權杖與網址的 `curl` 指令（Windows 上是 PowerShell 的 `Invoke-RestMethod`），以及**還沒有被呼叫過**（Not called yet）；從瀏覽器以外呼叫時，權杖錯誤是 404，正確是 202，視窗會顯示上次呼叫的時間。訊息標為自動任務，顯示**Webhook 傳來的內容**（What the webhook sent）與送來的 JSON，成員回答它。再次打開時，視窗不再顯示權杖，只有**換一個新的權杖**（New token）。 |
-| 收到新郵件時啟動的自動任務自己檢查收件匣：第一次檢查只記下已經在的郵件，之後收到的郵件會送到團隊，訊息中有它的寄件者與主旨 | Codex | 郵件帳號的 IMAP 是這台電腦上的替身；**當某件事發生時**（When something happens）自動選了唯一的帳號，說明第一次檢查只記下已經在的郵件，也沒有**錯過的時間**（Missed times）；填了**寄件者包含（選填）**（The sender contains (optional)）後，側邊欄的時鐘顯示 **when a new mail from carol arrives**。**立即檢查**（Check now）只記錄（狀態顯示 **Checked**），不送出任何東西；收到兩封信後，再按一次**立即檢查**會送出一次標為自動任務的訊息，**新郵件**（The new mail）區塊裡有 Carol 的主旨，沒有另一封新郵件，也沒有舊郵件；Codex 的回覆引用了它的 `<event source="mail">` 區塊。 |
-| 工作目錄中出現檔案時啟動的自動任務：第一次檢查記下已經在的檔案，新的檔案以路徑送到團隊，從不送出內容 | Codex | **要等的事** → **工作目錄中的檔案出現或變動**（When something happens → A file appears or changes in the working directory），樣式 `reports/*.csv`；說明寫著只列出檔名、不列內容，側邊欄的時鐘寫著 **when a file matching reports/\*.csv appears or changes in the working directory**。**立即檢查** 記下 `reports/jan.csv`，什麼都不送；新的 `reports/feb.csv`（以及樣式不包含的 `notes.txt`），都在一分鐘前就寫完了，讓下一次 **立即檢查** 送出訊息一次，它的 **The files that appeared or changed** 區塊把 `reports/feb.csv` 列為新檔案，沒有 `jan.csv`、`notes.txt`，也沒有檔案裡的內容；agent 收到的是 `<event source="file">` |
-| 等兩件事的自動任務，任何一件發生都會啟動：每件各自檢查、各一行顯示，各送自己的訊息 | Codex | **當某件事發生時**選**工作目錄中的檔案出現或變動**（A file appears or changes in the working directory），樣式 `reports/*.csv`：只有一件時沒有**移除**（Remove）；**再等一件事**（Add another）加上**要等的第 2 件事**（Thing 2 to wait for），同樣是檔案樣式，樣式還是空的。在那裡填 `./reports/*.csv` 時表單說 **Two of the things to wait for are the same**，**儲存**變灰；改填 `invoices/*.pdf` 就能儲存，說明寫著每件各自檢查，側邊欄的時鐘寫著 **when a file matching reports/\*.csv appears or changes in the working directory, or when a file matching invoices/\*.pdf appears or changes in the working directory**。再打開時抽屜列出兩件，各在自己的群組裡、各有**移除**；**立即檢查**記下已經在的檔案，什麼都不送，狀態裡每件的檢查情況各一行。新的 `reports/feb.csv` 讓下一次**立即檢查**送出訊息一次，它的區塊寫著 `reports/*.csv` 並列出 `reports/feb.csv`；Codex 回覆之後，新的 `invoices/inv-7.pdf` 讓再下一次送出另一則訊息，只列出這張發票（沒有 `feb.csv`，也沒有舊的發票）；Codex 收到的是 `<event source="file">`。關掉之後（取消勾選**啟用**（On）並儲存），狀態寫著兩件事與 **paused**，沒有每件一行；**移除要等的第 1 件事**（Remove thing 1 to wait for）之後只剩 `invoices/*.pdf`，不在群組裡，也沒有**移除**，儲存後狀態只寫著它，仍然是 **paused**。 |
+| 排程的 webhook 只顯示一次權杖，程式呼叫時會連同送來的內容送出訊息 | Codex | 在第二步的**更多設定**選**不定時**（No set times）時，抽屜說明只有**立即執行一次**（Run once now）和 webhook 會送出，沒有**錯過的時間**（Missed times），摘要也沒有**啟用**（On）；建立後側邊欄的時鐘也這麼說，狀態顯示**不定時**。**讓其他程式啟動它（Webhook）**（Let another program start it (webhook)）收起來，打開才看得到；**建立 webhook**（Add a webhook）會顯示帶權杖與網址的 `curl` 指令（Windows 上是 PowerShell 的 `Invoke-RestMethod`），以及**還沒有被呼叫過**（Not called yet）；從瀏覽器以外呼叫時，權杖錯誤是 404，正確是 202，視窗會顯示上次呼叫的時間。訊息標為自動任務，顯示**Webhook 傳來的內容**（What the webhook sent）與送來的 JSON，成員回答它。再次打開時，視窗不再顯示權杖，只有**換一個新的權杖**（New token）。 |
+| 收到新郵件時啟動的自動任務自己檢查收件匣：第一次檢查只記下已經在的郵件，之後收到的郵件會送到團隊，訊息中有它的寄件者與主旨 | Codex | 郵件帳號的 IMAP 是這台電腦上的替身；**當某件事發生時**（When something happens）自動選了唯一的帳號，說明第一次檢查只記下已經在的郵件，也沒有**錯過的時間**（Missed times），下一次那一行寫著 *It starts when something happens*；填了**寄件者包含（選填）**（The sender contains (optional)）後，側邊欄的時鐘顯示 **when a new mail from carol arrives**。**立即檢查**（Check now）只記錄（狀態顯示 **Checked**），不送出任何東西；收到兩封信後，再按一次**立即檢查**會送出一次標為自動任務的訊息，**新郵件**（The new mail）區塊裡有 Carol 的主旨，沒有另一封新郵件，也沒有舊郵件；Codex 的回覆引用了它的 `<event source="mail">` 區塊。 |
+| 工作目錄中出現檔案時啟動的自動任務：第一次檢查記下已經在的檔案，新的檔案以路徑送到團隊，從不送出內容 | Codex | **要等的事** → **資料夾中的檔案出現或變動**（When something happens → A file appears or changes in the folder），樣式 `reports/*.csv`；說明寫著只列出檔名、不列內容，側邊欄的時鐘寫著 **when a file matching reports/\*.csv appears or changes in the folder**。**立即檢查** 記下 `reports/jan.csv`，什麼都不送；新的 `reports/feb.csv`（以及樣式不包含的 `notes.txt`），都在一分鐘前就寫完了，讓下一次 **立即檢查** 送出訊息一次，它的 **The files that appeared or changed** 區塊把 `reports/feb.csv` 列為新檔案，沒有 `jan.csv`、`notes.txt`，也沒有檔案裡的內容；agent 收到的是 `<event source="file">` |
+| 等兩件事的自動任務，任何一件發生都會啟動：每件各自檢查、各一行顯示，各送自己的訊息 | Codex | **當某件事發生時**選**資料夾中的檔案出現或變動**（A file appears or changes in the folder），樣式 `reports/*.csv`：只有一件時沒有**移除**（Remove）；**再等一件事**（Add another）加上**要等的第 2 件事**（Thing 2 to wait for），同樣是檔案樣式，樣式還是空的。在那裡填 `./reports/*.csv` 時表單說 **Two of the things to wait for are the same**，**下一步**變灰；改填 `invoices/*.pdf` 就能往下並建立，說明寫著每件各自檢查，側邊欄的時鐘寫著 **when a file matching reports/\*.csv appears or changes in the folder, or when a file matching invoices/\*.pdf appears or changes in the folder**。再打開時在摘要，按時間的 **Change** 列出兩件，各在自己的群組裡、各有**移除**；**立即檢查**記下已經在的檔案，什麼都不送，狀態裡每件的檢查情況各一行。新的 `reports/feb.csv` 讓下一次**立即檢查**送出訊息一次，它的區塊寫著 `reports/*.csv` 並列出 `reports/feb.csv`；Codex 回覆之後，新的 `invoices/inv-7.pdf` 讓再下一次送出另一則訊息，只列出這張發票（沒有 `feb.csv`，也沒有舊的發票）；Codex 收到的是 `<event source="file">`。關掉之後（取消勾選**啟用**（On）並儲存），狀態寫著兩件事與 **paused**，沒有每件一行；再回到第二步，**移除要等的第 1 件事**（Remove thing 1 to wait for）之後只剩 `invoices/*.pdf`，不在群組裡，也沒有**移除**，儲存後狀態只寫著它，仍然是 **paused**。 |
 | GitHub 上開了 pull request 時啟動的自動任務：透過 gh 檢查，第一次檢查記下已經在的，新開的以資料送到團隊 | Codex | **要等的事** → **GitHub 上有新的 pull request 或 CI 失敗**（A pull request or a failed CI run on GitHub）；填 `not a repo` 時表單說 **Give the GitHub repository as owner/name**（和伺服器一樣），`https://github.com/octo/app` 當作 `octo/app`；說明提到你自己的 GitHub CLI，側邊欄的時鐘寫著 **when a pull request is opened in octo/app**。**立即檢查** 執行假的 `gh`（`pr list --repo octo/app --state all …`），記下 #41，什麼都不送；標題含有 `</event>` 的 #42 讓下一次 **立即檢查** 送出訊息一次，它的 **What is new on GitHub** 區塊列出 #42 與它的分支，沒有 #41；Codex 收到的是 `<event source="github">`，標題的 `<` 寫成 `\u003c`。 |
-| 每週自動任務草稿 | Claude Code | 以合成音訊錄音並將轉寫結果插入任務欄位。只加附件時不能建立。用 Tab 依序經過常用 App、附件與麥克風，再用鍵盤開啟常用 App，可複選多項。管理連線後返回，訊息、App 選項、附件、目標與每週排程仍保留。確認建立才會把選取的 App 名稱寫入任務。經過首席設定仍保留標題、執行與確認方式。建立時只組隊，下次新建是空白任務。 |
-| 事件草稿 | Claude Code | 跟著缺少帳號的連結到帳號設定（`#/settings/apps/mail`：**Mail** 那一列已展開、在畫面上，回到草稿的連結也在），再返回，保留事件草稿（行事曆來源的連結開到 `#/settings/apps/calendar`），改選檔案事件並儲存。 |
-| 建立 webhook | Claude Code | 從「Webhook 與執行設定」建立 webhook；權杖只顯示一次，外部程式可用它啟動任務。 |
+| 每週自動任務草稿 | Claude Code | **新自動任務**打開在「1 / 3」，訊息是空的，**下一步**（Next）變灰，目標收在**更多設定**。以合成音訊錄音並將轉寫結果插入任務欄位。只加附件時不能往下。用 Tab 依序經過常用 App、附件、麥克風與第一個範例，再用鍵盤開啟常用 App，可複選多項。管理連線後返回，訊息、App 選項、附件與目標仍保留，還沒建立任何任務。在「2 / 3」選**每週幾**（On certain days）11:15，下面寫出下一次。摘要寫著訊息和 *Weekdays at 11:15*；在它的**更多設定**勾選每次開新對話、填標題並自動採用團隊，經過首席設定回來仍在摘要，全部都在。確認建立才會把選取的 App 名稱寫入任務。建立時只組隊，下次新建是空白任務，預設每天，並記得自動採用團隊。 |
+| 新自動任務離開去別頁時保留草稿，回來可以繼續填寫或重新開始 | — | **Sum up meeting notes** 把整句放進框裡並聚焦；第二步選 **On certain days**。去新對話再回來，**1 unfinished draft** 寫出訊息和 *You stopped at step 2: When should it run?*；**Continue** 回到第二步，選擇還在。再離開一次，按 **Start over**（確認後）回到空白的「1 / 3」。 |
+| 事件草稿 | Claude Code | 在第二步選**事情發生時**（When something happens），跟著缺少帳號的連結到帳號設定（`#/settings/apps/mail`：**Mail** 那一列已展開、在畫面上，回到草稿的連結也在），再返回同一步，保留事件草稿（行事曆來源的連結開到 `#/settings/apps/calendar`），改選檔案事件，從摘要建立。 |
+| 建立 webhook | Claude Code | 選**不定時**後，摘要的**更多設定**裡有**同時建立 webhook**（Create a webhook too；打開前收合）；權杖只顯示一次，外部程式可用它啟動任務。 |
 
 ## 設定
 
 [`settings.spec.ts`](specs/settings.spec.ts)
 
-從工具庫點「前往助理設定」會展開助理選單。測試涵蓋鍵盤選擇 Codex（Codex 的卡片成為目前的卡片後選單會關閉）、返回，以及重新開啟書籤後的焦點。 按「前進」後再選已開啟的助理卡，選單會關閉，焦點回到助理選單按鈕。
+工具庫的**前往成員設定**（Open member settings）會打開設定的**成員**，成員清單在畫面上；點某位成員那一列會打開它的卡片，按上一頁回到清單。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 在 GitHub 和瀏覽器列安裝缺少的工具 | — | 缺少時顯示安裝按鈕，重新整理保留進度，失敗可重試。完成後顯示 GitHub 登入或瀏覽器路徑。 |
-| 全新安裝時會先檢查助理，再展開初次設定選項 | — | 繁中介面的總覽先顯示檢查中，取得狀態後列出需要安裝的助理，點 Codex 可前往它的設定卡。 |
+| 全新安裝時會先檢查成員，再展開加入成員 | — | 繁中介面的成員清單在取得狀態前顯示檢查中。所有 CLI 都缺少時，寫著**還沒有成員。**，**＋ 加入成員**自動展開，Codex 列出它還缺什麼，按它的**連接**會打開它的卡片，焦點在卡片標題。 |
 | 找到每個 CLI，顯示版本，且已登入 | 各一，同一個測試 | 每張卡片顯示 CLI 的版本，以及**已登入**（Claude Code 附帳號），開源 agent 在假端點上則是**可使用**（Ready）；側邊欄十二個狀態點都正常（「12/12 ready」，開源 agent 的標題是「Model access set up」）；要求時顯示它們的名稱，重新載入後仍保留。 |
-| 版本太舊的 CLI 在設定與側邊欄說明，提供新版，它的回合說明需要哪個版本 | Codex | `E2E_FAKE_TOO_OLD=codex`：它的假程式說自己是 0.0.1，其他指令都會失敗，就像 Codex 0.27 在沒有終端機時那樣。它的狀態點顯示「Too old: needs an update」，總覽顯示 **Needs an update**；卡片與帳號的標籤都是 **Too old**，帶著 v0.0.1、需要的版本、使用者自己的那份維持原樣的說明，以及 **Install Codex**（不點它）；**Sign in** 不能按。它的回覆錯誤說它太舊、Harness Relay 需要哪個版本，而且 Codex 除了 `--version` 之外從沒被啟動。 |
-| 未安裝的 CLI 在設定與側邊欄顯示未安裝 | Cursor、Antigravity | 設成未安裝（`missingClis`）：它們的狀態點與卡片顯示**未安裝**（Not installed）。助理總覽顯示 Claude Code 已可用，展開**連接另一個助理**就能選 Cursor 前往設定。 |
-| 沒有模型來源的開源 agent 還不能用，它的回合說明要先設定一個 | OpenCode | `openBackend: false`：助理總覽裡的 OpenCode 連到**模型連線**。按 Enter 後焦點到達標題，Tab 會走進該區的設定。狀態點寫著「Model access not set up」，卡片顯示**尚未就緒**（Not ready）與「No model backend set up yet (Settings → Model connections)」，回答的錯誤說 OpenCode 沒有模型。 |
+| 版本太舊的 CLI 在設定與側邊欄說明，提供新版，它的回合說明需要哪個版本 | Codex | `E2E_FAKE_TOO_OLD=codex`：它的假程式說自己是 0.0.1，其他指令都會失敗，就像 Codex 0.27 在沒有終端機時那樣。它的狀態點寫著「Too old: needs an update」，**＋ 加入成員**列出它並寫著 **Needs an update**，按它的**連接**打開卡片：卡片與帳號的標籤都是**太舊**（Too old），附上 v0.0.1、需要的版本、使用者自己的那一份不會被動到，以及**安裝 Codex**（Install Codex，不按）；**登入**無法按。它的回覆錯誤說明它太舊、Harness Relay 需要哪個版本，而且除了 `--version` 之外從未啟動 Codex。 |
+| 未安裝的 CLI 在設定與側邊欄顯示未安裝 | Cursor、Antigravity | 設成未安裝（`missingClis`）：它們的狀態點與卡片顯示**未安裝**（Not installed）。成員清單顯示 Claude Code 已可用；Cursor 不在清單裡，卡片也不顯示，直到按**＋ 加入成員**（＋ Add a member）才列出它、它還缺什麼與**還不能用**（Not ready yet），按它的**連接**（Connect）打開它的卡片。 |
+| 沒有模型來源的開源 agent 還不能用，它的回合說明要先設定一個 | OpenCode | `openBackend: false`：**＋ 加入成員**列出 OpenCode，寫著**設定模型連線**（Set up model connections）；按它的**連接**後焦點到達清單下方**模型連線**的標題，Tab 會走進該區的設定。狀態點寫著「Model access not set up」，卡片顯示**尚未就緒**（Not ready）與「No model connection set up yet (Settings → Members → Model connections)」，它的回覆錯誤說明 OpenCode 沒有模型。 |
 | 可以指定 CLI 的執行檔路徑，錯誤的路徑顯示找不到 | Grok | 不存在的路徑顯示**未安裝**（Not installed）；清空後又找到它。 |
-| 常用 App 與工具庫共用一張設定卡片 | — | 設定導覽列只有一個 **App 與工具**連結。開啟 `#/settings/apps` 會選到**常用 App**，`#/settings/tools` 則會選到**工具庫**。只會顯示選定分頁的內容。End 與向左鍵可在分頁間移動焦點。重新載入後同一個導覽連結仍會標亮；用瀏覽器的上一頁回到工具庫時，尚未儲存的記憶草稿會保留。常用 App 的十一列（十個服務和電腦）中，內建工具的列各有一組聊天存取選項，連線前即可設定。 十一列也依順序列在正確的四個具名區域中。 |
-| App 與工具的每一列都有自己的網址 | — | `#/settings/apps/computer` 的書籤直接打開到 **Computer (Cua)** 那一列，已展開、焦點在它的標題。接著依序開啟常用 App 的十一列（`#/settings/apps/<列>`）與工具庫的五個部分（`#/settings/tools/<列>`：MCP 伺服器、Skills、記憶、Hooks、團隊檢查預設）：選到它的分頁、展開那一列，位在固定的連結列正下方，焦點在它的標題（Notion 與 Heptabase 連線前沒有標題，焦點在那一列本身）。點目前已選的分頁，網址仍是那一列的。這個版本沒有的列只會開啟它的分頁。 |
-| 連結列把 agent 合成一個選單，選單通往每個 agent 的卡片，並顯示正在看的那一個 | — | 連結列從**助理總覽**開始，放著除了 agent 以外每張卡片的連結（兩個分頁共用一個 **App 與工具**連結），模型連線與首席助理之間有一個**助理設定**（Agents）按鈕。打開後選單列出十二個 agent，開源 agent 在名為**開源 agent**（Open-source agents）的群組中，焦點在第一個；方向鍵（到兩端會繞回）、Home、End 與 Escape（回到按鈕）可以移動與關閉；在按鈕上按 ArrowUp 會打開並停在最後一個，Tab 會關閉並移到**首席 agent**（Lead agent），Shift+Tab 回到按鈕。點選單的標題時焦點留在原本的項目，按鍵照常有效；焦點移到別的連結會關閉選單。選 **Codex** 會關閉選單、前往 `#/settings/codex` 且卡片在畫面內，按鈕的名稱是 **助理設定：Codex**（Agents: Codex）並標亮；再打開時 Codex 有標記與焦點；點別處會關閉。點**首席 agent** 後標亮回到它，而且它不會移動（按鈕寬度不變）；`#/settings/opencode` 的按鈕名稱是 **助理設定：OpenCode**（Agents: OpenCode）。 |
-| 在矮的視窗裡，agent 選單留在視窗內，按鍵會顯示移到的項目 | — | 在 1280×480 下，從設定頁頂端（連結列比固定後低）打開時，選單底部在視窗內；End 讓 **Pi** 取得焦點並捲進選單的可見範圍，Home 回到第一個。 |
-| 在手機上，agent 按鈕完整顯示，選單留在螢幕內並跟著按鈕，並通往卡片 | — | 在 390×844 下，從 `#/settings/codex` 進來時連結列會讓出左上角按鈕的位置而變窄，**助理設定：Codex**（Agents: Codex）仍完整顯示；用 Tab 離開選單時會把**首席 agent**（Lead agent）捲進畫面；按鈕在連結列右端時選單在螢幕內打開，連結列捲動時選單保持打開並跟著按鈕移動；選 **Pi** 會前往它的卡片。 |
-| 連結列在收合的側邊欄按鈕旁固定時，agent 選單跟著按鈕移動 | — | 在 900×900 下收合側邊欄，在設定頁頂端打開選單；用滾輪捲動頁面後連結列固定並往右移，選單跟著按鈕移動。 |
+| 常用 App 在 App 連線、工具庫在進階，各有自己的網址，切到別的分類時草稿留著 | — | **App 連線**（`#/settings/apps`）顯示**常用 App**：四個區塊（郵件與行事曆、團隊通訊、文件與筆記、開發與瀏覽）共十一列，裝置與帳號工具那幾列有成員選擇，託管 App 的列沒有。`#/settings/tools` 顯示**進階**與其中的**工具庫**，那裡的列沒有成員選擇；在那裡打到一半的記憶草稿，切到 **App 連線** 時隱藏，按上一頁回來仍在；重新載入後工具庫在畫面上，**進階**標示為目前分類。 |
+| App 與工具的每一列都有自己的網址，會在它的分類裡打開到畫面頂端 | — | `#/settings/apps/computer` 的書籤直接打開到 **Computer (Cua)** 那一列，已展開、焦點在它的標題。接著依序開啟常用 App 的十一列（`#/settings/apps/<列>`）與工具庫的五個部分（`#/settings/tools/<列>`：MCP 伺服器、Skills、記憶、Hooks、團隊檢查預設）：它的分類（**App 連線**或**進階**）標示為目前分類，那一列展開、取得焦點（它的標題；沒有標題時是那一列本身：這裡沒連接的 Notion 與 Heptabase），並在畫面頂端。這個版本沒有的列只打開工具庫。 |
+| 設定的五個分類一次顯示一個，各有第一句說明，捲動時留在左側；卡片的網址會打開它的分類 | — | 在 1280×800 下，分類是**成員**、**App 連線**、**通知**、**外觀**與**進階**。先顯示**成員**：它的說明、成員清單，以及清單下方的首席成員，介面語言卡片不顯示。**進階**（`#/settings/advanced`）只顯示自己的卡片，並有它的說明：版本排第一，接著是預設資料夾，實驗室在最後；捲到最底時分類仍在畫面上。`#/settings/voice` 會把**外觀**標示為目前分類，並把語音輸入卡片捲到頂端，下方有**第一次用？看 1 分鐘導覽**。 |
+| 在手機上，分類排成卡片上方的一列，每個都夠大可以點 | — | 在 390×844 下，五個分類排在同一行，每個至少 44px 高，在成員清單的上方；點**進階**會顯示實驗室並隱藏成員。 |
 | 選擇自訂端點提供給助理的模型 | Claude Code | 開啟頁面時可直接看到開源助理的 API Key。展開**自訂端點**，從測試伺服器載入模型，勾選一個，再手動輸入一個只能在端點按 ID 查到的模型。重新載入頁面、編輯端點並改選另一個模型後，Claude Code 的預設模型選單會列出新選的模型與手動輸入的 ID，並移除取消勾選的模型。 |
 | 儲存手動輸入的模型 ID | — | 在編輯器中直接輸入不存在的模型 ID 並儲存，會顯示該 ID 並保留草稿。新增失敗時不會建立端點，編輯失敗時已儲存的名稱與模型維持原值。分別改成只能按 ID 查到的模型與清單上的模型後，兩次都能成功儲存。也測試兩種模型資料查詢都不支援時，取消會保留草稿，確認則儲存未驗證的 ID。 |
 | 端點模型的上下文長度在儲存時從伺服器讀取，自己填的優先 | — | 在測試伺服器上新增端點並勾選兩個模型：**上下文長度與輸出上限** 中，上下文長度顯示會在儲存時從伺服器讀取。儲存後，端點那一行顯示第二個模型的 32,768 token *（伺服器回報）*，與測試伺服器回報的一樣（`max_model_len`）。再編輯時，它的欄位以伺服器的數字當提示文字；填入不是數字的值會說明原因，**儲存** 維持停用；為第一個模型填的上下文長度與輸出上限顯示為自己的，旁邊是第二個模型伺服器回報的值，並照這樣儲存（`limits`）。 |
-| 實驗室：一次一種模式，重新整理後保留 | — | `#/settings/labs`：選的是**關閉（預設）**，**儲存**無法按；每種模式的選項只以名稱為名，並以它做什麼、代價為說明。選**分段閱讀長文字（RLM）**會出現模型欄位：不是 `backend/model` 的名稱、以及來源不在模型連線裡的名稱，各自說明原因，儲存仍無法按。**透過什麼來問**先列模型連線，再列能透過的已安裝 CLI 的帳號（這裡是 Claude Code 的，絕不會有 Codex 的）；選 Claude Code 的帳號時模型欄位留空就是帳號的預設，並說明每個問題都會啟動拿掉工具的 Claude Code，可以儲存，重新整理後仍是那個帳號。選**讓助理寫程式來用工具（CodeAct）**會隱藏欄位；儲存後說明從下一個回合開始生效，重新整理後仍保留。 |
-| 桌面與手機的設定小標題間距 | — | 檢查**開源助理的 API Key**、**自訂端點**、**已刪除的端點**及 session 設定的小標題與第一個欄位或說明之間的距離。展開自訂端點後才會看到已刪除的端點。 |
-| 切換語言，選擇會保留 | — | 選繁體中文後頁面改變，重新載入後仍保留，選 English 再改回來。翻譯後的「模型連線」連結都開啟同一張卡片，開源助理的 API Key與自訂端點的標籤也會跟著切換。 |
-| 選另一個 CLI 擔任首席 agent | Codex 當首席 agent | 新對話頁寫出它，團隊卡片寫著「Lead agent: Codex」，首席 agent 的 prompt 交給了 Codex。 |
+| 實驗室：一次一種模式，重新整理後保留 | — | `#/settings/labs`：選的是**關閉（預設）**，**儲存**無法按；每種模式的選項只以名稱為名，並以它做什麼、代價為說明。選**分段閱讀長文字（RLM）**會出現模型欄位：不是 `backend/model` 的名稱、以及來源不在模型連線裡的名稱，各自說明原因，儲存仍無法按。**透過什麼來問**先列模型連線，再列能透過的已安裝 CLI 的帳號（這裡是 Claude Code 的，絕不會有 Codex 的）；選 Claude Code 的帳號時模型欄位留空就是帳號的預設，並說明每個問題都會啟動拿掉工具的 Claude Code，可以儲存，重新整理後仍是那個帳號。選**讓成員寫程式來用工具（CodeAct）**會隱藏欄位；儲存後說明從下一個回合開始生效，重新整理後仍保留。 |
+| 桌面與手機的設定小標題間距 | — | 檢查**開源成員的 API Key**、**自訂端點**、**已刪除的端點**（在 `#/settings/backends`，屬於成員）及成員的工作紀錄的小標題（在 `#/settings/sessions`，屬於進階）與第一個欄位或說明之間的距離。展開自訂端點後才會看到已刪除的端點。 |
+| 切換語言，選擇會保留 | — | 在**外觀**選繁體中文後頁面改變，重新載入後仍保留：分類寫著成員、App 連線、通知、外觀、進階，**模型連線**（`#/settings/backends`）的標題是模型連線，開源成員的 API Key 與自訂端點的標籤也是中文；選 English 全部改回來。 |
+| 選另一個 CLI 擔任首席 agent | Codex 當首席 agent | 新對話頁寫出它，團隊卡片寫著「Lead member: Codex」，首席 agent 的 prompt 交給了 Codex。 |
 | 未登入的 CLI 顯示未登入，它的回答說明原因 | 有登入的各一 | `E2E_FAKE_SIGNED_OUT=<cli>`：狀態點與卡片顯示**未登入**（不含 CLI 自己的說法），並有**登入**按鈕，另一個 CLI 則仍然登入；它的回答帶著 CLI 的錯誤。Harness Relay 只用 Gemini API key 執行的 Antigravity：伺服器以空的 `GEMINI_API_KEY` 執行，而它的假 CLI 保留它（假的）Google 登入；它照樣顯示**未登入**，沒有**登入**按鈕，API key 欄位已展開，附上 Harness Relay 只用 Gemini API key 執行它的說明；它的回答說它沒有 Gemini API key、所以沒有啟動，agy 除了 `--version` 之外從沒被啟動。 |
 
 ## 安裝 CLI
@@ -703,7 +708,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 找不到的 CLI 裝進專屬的資料夾，再移除 | Copilot | 卡片顯示**未安裝**（Not installed，沒有「找不到」那一行，也沒有官網連結），有 **Install Copilot** 與資料夾（`<data>/clis/copilot`），不顯示會執行的指令。安裝中（`fake-npm/hold`）：**Installing Copilot…**、目前為止 npm 的輸出（第一行是它的指令），以及 **Cancel install**；這時關掉設定頁，裝好後側欄的紅點一樣會消失。完成：「Installed by Harness Relay in …」、標題顯示版本且沒有狀態標籤、**執行檔**是裝好的程式、側邊欄的圓點不再是紅色，而 npm 收到的是 `install --global --prefix <資料夾> --cache <資料夾>/install-cache/npm … @github/copilot`，裝完後那個快取（假的 npm 會寫入它）已經不在。**Remove**（確認後）刪掉資料夾，卡片又提供安裝，顯示**未安裝**（執行檔設定改回安裝前的）。 |
+| 找不到的 CLI 裝進專屬的資料夾，再移除 | Copilot | 卡片顯示**未安裝**（Not installed，沒有「找不到」那一行，也沒有官網連結），有 **Install Copilot** 與資料夾（`<data>/clis/copilot`），不顯示會執行的指令。安裝中（`fake-npm/hold`）：**Installing Copilot…**、目前為止 npm 的輸出（第一行是它的指令），以及 **Cancel install**；這時關掉設定頁，裝好後側邊欄的成員一樣會列出 Copilot（旁邊有 **加入成員**）。完成：「Installed by Harness Relay in …」、標題顯示版本且沒有狀態標籤、**執行檔**是裝好的程式、側邊欄列出它，而 npm 收到的是 `install --global --prefix <資料夾> --cache <資料夾>/install-cache/npm … @github/copilot`，裝完後那個快取（假的 npm 會寫入它）已經不在。**Remove**（確認後）刪掉資料夾，卡片又提供安裝，顯示**未安裝**（執行檔設定改回安裝前的）。 |
 | 安裝失敗會說明原因且不留下任何東西；安裝中可以取消 | Cline | `fake-npm/fail`：**Install failed**、「npm install -g --prefix … cline@3.0.74 failed (exit 1)」、安裝程式的輸出裡有 npm 自己的 404，而且沒有資料夾。用 `fake-npm/hold` 按 **Try again**，再按 **Cancel install**：「Install cancelled; nothing was left behind.」、**Try again**，且沒有資料夾。 |
 | 提供官方安裝程式：macOS 與 Linux 上是 bash 腳本，Windows 上是 PowerShell 版，但不顯示它的指令 | Grok | **Install Grok** 與安裝程式會以那個資料夾當家目錄的說明（不按：那是官方在網路上的腳本），不顯示它的指令；`GET /api/clis` 說那是 `curl -fsSL https://x.ai/cli/install.sh \| bash`（Windows 上是 `irm https://x.ai/cli/install.ps1 \| iex`），沒有「找不到」那一行，也沒有官網連結。 |
 
@@ -713,16 +718,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 沙箱需要的元件
 
-[`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts)：agent 的沙箱在這台電腦上缺東西時，新對話跳出的對話框，以及**設定 → 沙箱**（`sandboxAsk: true`）。每台電腦缺的東西不同，所以伺服器的回答（`GET /api/sandbox-setup` 與安裝）由測試提供（`page.route`）；伺服器那一端由 `test/sandbox-setup.test.ts` 涵蓋。
+[`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts)：agent 的沙箱在這台電腦上缺東西時，新對話跳出的對話框，以及**設定 → 進階 → 沙箱**（`sandboxAsk: true`）。每台電腦缺的東西不同，所以伺服器的回答（`GET /api/sandbox-setup` 與安裝）由測試提供（`page.route`）；伺服器那一端由 `test/sandbox-setup.test.ts` 涵蓋。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 新對話詢問是否安裝、強烈建議；按「先不要」就留給設定頁 | — | 對話框 **Installing what the sandboxes need is strongly recommended**：寫著「installing it now is strongly recommended」、給 Claude Code 與開源 agent 的沙箱用的「Linux packages: bubblewrap, socat」、會跳出 pkexec 的密碼視窗、**Install (strongly recommended)**，以及之後可在**設定 → 沙箱**安裝。按 **Not now** 會在新對話頁上關掉它；再按新對話、或重新整理，都不再詢問。**Sandboxes** 卡片列出這些套件，附 **Install**。 |
+| 新對話詢問是否安裝、強烈建議；按「先不要」就留給設定頁 | — | 對話框 **Installing what the sandboxes need is strongly recommended**：寫著「installing it now is strongly recommended」、給 Claude Code 與開源 agent 的沙箱用的「Linux packages: bubblewrap, socat」、會跳出 pkexec 的密碼視窗、**Install (strongly recommended)**，以及之後可在**設定 → 進階 → 沙箱**安裝。按 **Not now** 會在新對話頁上關掉它；再按新對話、或重新整理，都不再詢問。**Sandboxes** 卡片列出這些套件，附 **Install**。 |
 | 從對話框安裝會顯示輸出，接著說沙箱需要的都有了 | — | 按 **Install (strongly recommended)** 會送出 `POST /api/sandbox-setup/install`；對話框接著說「Installed: the sandboxes have everything they need.」，不再列出缺少的東西、也不再說之後可在設定頁安裝，按 **Close** 關掉，重新整理後不再詢問。 |
 | 這裡無法安裝的，附上要在終端機執行的指令，沒有安裝按鈕 | — | 沒辦法取得系統管理員權限（`blocked: 'admin'`）：說明這件事，並附「To install it yourself, run this in a terminal:」與 `sudo apt-get install -y bubblewrap socat`，沒有 **Install**。按 Escape 只在這個頁面關掉：重新整理後會再詢問。 |
-| 安裝裝好這裡能裝的之後，說剩下的要使用者自己裝 | — | 在**設定 → 沙箱**，Node.js 能裝、套件不能（`blocked: 'admin'`）：按 **Install** 送出 `POST /api/sandbox-setup/install`；成功後卡片說「Installed what Harness Relay can install here; the rest, listed here, is yours to install.」，列出套件與它們的指令，不再列出 Node.js，也沒有 **Install**。 |
+| 安裝裝好這裡能裝的之後，說剩下的要使用者自己裝 | — | 在**設定 → 進階 → 沙箱**，Node.js 能裝、套件不能（`blocked: 'admin'`）：按 **Install** 送出 `POST /api/sandbox-setup/install`；成功後卡片說「Installed what Harness Relay can install here; the rest, listed here, is yours to install.」，列出套件與它們的指令，不再列出 Node.js，也沒有 **Install**。 |
 | 什麼都不缺時，新對話不詢問 | — | 沒有對話框；**Sandboxes** 卡片寫著「The sandboxes have everything they need on this computer.」 |
-| 在開發版 build 中也一樣 | — | 在介面的開發版 build（React 的 StrictMode 會把每個 effect 執行兩次）中，新對話仍會詢問，**設定 → 沙箱**也仍列出這些套件並附 **Install**。 |
+| 在開發版 build 中也一樣 | — | 在介面的開發版 build（React 的 StrictMode 會把每個 effect 執行兩次）中，新對話仍會詢問，**設定 → 進階 → 沙箱**也仍列出這些套件並附 **Install**。 |
 
 ## 在 Windows 上是腳本的 CLI
 
@@ -785,7 +790,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## Agent 的 session 與 AgentsView
 
-[`sessions.spec.ts`](specs/sessions.spec.ts)：**設定 → Agent 的 session**。AgentsView 由 spec 裡一個在 127.0.0.1 上的 HTTP 伺服器代替。
+[`sessions.spec.ts`](specs/sessions.spec.ts)：**設定 → 進階 → 成員的工作紀錄**。AgentsView 由 spec 裡一個在 127.0.0.1 上的 HTTP 伺服器代替。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
@@ -800,13 +805,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 回報問題
 
-[`report.spec.ts`](specs/report.spec.ts)：側邊欄的**回報問題**。郵件的連結在頁面中攔下（`window.open`、剪貼簿與被取消的 `mailto:` 導覽），所以不會開啟任何東西，也不會連上網路。讀取郵件連結的四個測試，在沒有 Navigation API 的瀏覽器中跳過。
+[`report.spec.ts`](specs/report.spec.ts)：側邊欄的**回報問題**，打開**告訴我們哪裡不順**。郵件的連結在頁面中攔下（`window.open`、剪貼簿與被取消的 `mailto:` 導覽），所以不會開啟任何東西，也不會連上網路。讀取郵件連結的四個測試，在沒有 Navigation API 的瀏覽器中跳過。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 郵件的連結帶著描述、版本與系統資訊 | 沒有描述前不能送出；資訊與 `/api/about`、瀏覽器、各 CLI 的版本與語言一致，沒有暫存路徑；`mailto:` 連結有收件地址、取自第一行的主旨與內文；Gmail 連結也一樣；**複製內容**會複製整封郵件；送出後再打開時是空的。 |
+| 郵件的連結帶著描述、版本與系統資訊 | 沒有描述前不能按**寄出回報**，焦點一開始在回報類型；資訊與 `/api/about`、瀏覽器、各 CLI 的版本與語言一致，沒有暫存路徑；`mailto:` 連結有收件地址、取自第一行的主旨與內文；Gmail 連結也一樣；**複製內容**會複製整封郵件；送出後再打開時是空的。 |
 | 送出前關掉的回報會保留，選的類型與主旨會放進郵件 | 類型、主旨與描述在按 Escape 後仍在，郵件寫著 `[Harness Relay] Idea: <主旨>` 與 `Type: Idea`。 |
-| 在手機上，寄出的方式固定在對話框底部，其餘內容從它下面捲過，寄出後的結果也顯示在那裡 | 在 390×640 下對話框會捲動，它的底部（**用 Gmail 寄**、**複製內容**、**寄出**）固定在對話框底部，**寄出**在畫面中，蓋住從下面捲過的內容，捲到頂端、一半與最後都一樣；從頂端寄出時對話框不會移動，底部會說郵件程式已打開。 |
+| 在手機上，寄出的方式固定在對話框底部，其餘內容從它下面捲過，寄出後的結果也顯示在那裡 | 在 390×640 下對話框是從畫面底部滑出的面板，和畫面一樣寬，高度不超過畫面的 90%；內容會捲動，底部（**用 Gmail 寄**、**複製內容**、**取消**、**寄出回報**）固定在對話框底部，**寄出回報**在畫面中，蓋住從下面捲過的內容，捲到頂端、一半與最後都一樣；從頂端寄出時內容不會移動，底部會說郵件程式已打開；標題列的**關閉**也一直在畫面中。 |
 | 太長而放不進郵件連結的回報放到剪貼簿，郵件請你貼上 | `mailto:` 連結維持在上限內並請你貼上回報，回報已在剪貼簿裡；Gmail 連結仍帶著全部內容。 |
 | 加入的截圖要先上傳或移除，郵件才能送出 | 文字檔會被拒絕並說明原因；PNG 顯示縮圖，兩個送出按鈕都暫停，直到移除它。 |
 | 無法上傳的截圖會說明原因，回報不帶截圖送出 | 假的 `gh` 未登入時，**上傳截圖**顯示和分享對話框一樣的說明（**登入 GitHub**、終端機的指令、再上傳一次），以及改用郵件附上截圖的方法，移除截圖後就能送出。 |
@@ -814,7 +819,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 語音輸入的安裝
 
-[`voice.spec.ts`](specs/voice.spec.ts)：安裝進行中的**設定 → 語音輸入**。真正的安裝要下載引擎與模型，測試無法離線做到，所以頁面拿到的是伺服器自己對 `GET /api/voice` 的回答，再加上一個安裝。
+[`voice.spec.ts`](specs/voice.spec.ts)：安裝進行中的**設定 → 外觀 → 語音輸入**。真正的安裝要下載引擎與模型，測試無法離線做到，所以頁面拿到的是伺服器自己對 `GET /api/voice` 的回答，再加上一個安裝。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
@@ -829,13 +834,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 第一次造訪時打開在第一個主題，顯示過的主題打勾，之後不會自己打開 | 開在**認識 Harness Relay**（已打勾），顯示**已看 1 / 9**，該主題標為 `aria-current`；**下一個**、從清單點選主題與方向鍵都能切換，顯示過的主題都打勾；最後一個主題的按鈕是**完成**而不是**下一個**，按下後關閉；重新載入後不再打開，首頁改問剩下的四個主題。 |
-| 首頁詢問剩下的主題：看看會打開其中第一個，不用了就不再問 | 看完第一個主題就關掉時，同一頁不會詢問；重新載入後首頁問剩下的八個主題，在新對話頁不顯示，回到首頁又出現；**看看**打開導覽，停在第一個還沒看的主題，第一個已打勾；按 Escape 並重新載入後再問一次（剩七個），**不用了**讓問題消失，重新載入後也不再出現；**設定 → 使用導覽 → 重新觀看導覽**會帶著打勾紀錄打開，停在第一個還沒看的主題。 |
-| 看完舊版導覽的瀏覽器，可以閱讀新主題並查看哪些舊主題有更新 | 看完版本 20 的瀏覽器會看到八個未讀主題。按**看看**會打開**準備一位 agent**，版本 20 就有的其餘五個未讀主題會標示**有更新**。看完版本 47 的瀏覽器會看到三個有更新的主題，介紹如何開始對話、操作檔案及分享從開頭到某則回覆的對話。新增的第九個主題**實驗室**介紹 CodeAct、RLM 和長期記憶，按**開啟實驗室**會進入對應的設定卡。看完這四個主題後首頁就不再提醒。 |
-| 主題的按鈕會帶你到它說的地方，並關閉導覽 | **開始新對話**關閉導覽並打開新對話（`#/new`）；**連接手機**關閉導覽並打開**設定 → 連接手機**，捲動到看得見的位置；電腦主題的 **Install Cua** 關閉導覽並打開設定中的 **Computer (Cua)** 那一列（`#/settings/apps/computer`），已展開、焦點在它的標題、它自己的 **Install Cua** 在畫面上（從新對話過來、視窗高 1200 像素時，顯示的是那一列，而不是有回到草稿連結的卡片頂端）；那一列收起並捲走後，在同一個網址上再按一次也一樣。 |
+| 第一次造訪時首頁提供第一個問題與導覽，導覽打開在第一個主題，顯示過的主題打勾，之後不會自己打開 | 導覽不會自己打開：首頁提供**試問一題**（Try a question，到新對話）與**看導覽**（Take the tour），按下後開在**認識 Harness Relay**（已打勾），顯示**已看 1 / 9**，該主題標為 `aria-current`；**下一個**、從清單點選主題與方向鍵都能切換，顯示過的主題都打勾；最後一個主題的按鈕是**完成**而不是**下一個**，按下後關閉；重新載入後不再打開，首頁改問剩下的四個主題。 |
+| 首頁詢問剩下的主題：看看會打開其中第一個，不用了就不再問 | 看完第一個主題就關掉時，同一頁不會詢問；重新載入後首頁問剩下的八個主題，在新對話頁不顯示，回到首頁又出現；**看看**打開導覽，停在第一個還沒看的主題，第一個已打勾；按 Escape 並重新載入後再問一次（剩七個），**不用了**讓問題消失，重新載入後也不再出現；**設定 → 外觀 → 第一次用？看 1 分鐘導覽 → 重新觀看導覽**會帶著打勾紀錄打開，停在第一個還沒看的主題。 |
+| 看完舊版導覽的瀏覽器，可以閱讀新主題並查看哪些舊主題有更新 | 看完版本 20 的瀏覽器會看到八個未讀主題。按**看看**會打開**準備一位成員**，版本 20 就有的其餘五個未讀主題會標示**有更新**。看完版本 47 的瀏覽器會看到三個有更新的主題，介紹如何開始對話、操作檔案及分享從開頭到某則回覆的對話。新增的第九個主題**實驗室**介紹 CodeAct、RLM 和長期記憶，按**開啟實驗室**會進入對應的設定卡。看完這四個主題後首頁就不再提醒。 |
+| 主題的按鈕會帶你到它說的地方，並關閉導覽 | **開始新對話**關閉導覽並打開新對話（`#/new`）；**連接手機**關閉導覽並打開**設定 → 通知 → 在其他裝置打開**，捲動到看得見的位置；電腦主題的 **Install Cua** 關閉導覽並打開設定中的 **Computer (Cua)** 那一列（`#/settings/apps/computer`），已展開、焦點在它的標題、它自己的 **Install Cua** 在畫面上（從新對話過來、視窗高 1200 像素時，顯示的是那一列，而不是有回到草稿連結的卡片頂端）；那一列收起並捲走後，在同一個網址上再按一次也一樣。 |
 | 在手機上，導覽是貼齊底部、一次顯示一個主題的面板，全部主題會顯示清單 | 在 390×844 下，面板貼齊螢幕底部，**下一步**在面板內，清單隱藏；**全部主題**改顯示清單，目前的主題取得焦點；點選主題就顯示它，**下一步**取得焦點，面板仍貼齊底部。 |
 | 在很矮的手機上，圖先讓出空間，主題的內容在按鈕之上捲動 | 在 390×300 下，**團隊工作時**沒有圖，貼齊螢幕底部，**下一步**在面板內；內容可以捲動（**下一步**有焦點時按 End 也行），按鈕上方出現分隔線，下一個主題則從頂端開始。 |
-| 在手機上，導覽打開時從下往上滑出一次（從設定重新觀看也是），停在螢幕底部，減少動態效果時不播放 | 在 390×560 下打開，面板從螢幕下方（`translateY(100%)`）往上滑出、背後的遮罩從透明淡入（主題的圖與打勾的轉場除外），只改變 `transform` 與 `opacity`，兩者都會自己結束；之後面板的底部貼齊螢幕底部，**下一步**在畫面內且有焦點（面板還在螢幕下方時就讓**下一步**取得焦點，不會讓它移位）；換到下一個主題時仍是同樣已播完的動畫，不會重播；**設定 → 使用導覽 → 重新觀看導覽**會再播一次（開始時間較晚），面板一樣停在底部；開啟減少動態效果時完全沒有動畫，面板一樣在底部。 |
+| 在手機上，導覽打開時從下往上滑出一次（從設定重新觀看也是），停在螢幕底部，減少動態效果時不播放 | 在 390×560 下打開，面板從螢幕下方（`translateY(100%)`）往上滑出、背後的遮罩從透明淡入（主題的圖與打勾的轉場除外），只改變 `transform` 與 `opacity`，兩者都會自己結束；之後面板的底部貼齊螢幕底部，**下一步**在畫面內且有焦點（面板還在螢幕下方時就讓**下一步**取得焦點，不會讓它移位）；換到下一個主題時仍是同樣已播完的動畫，不會重播；**設定 → 外觀 → 第一次用？看 1 分鐘導覽 → 重新觀看導覽**會再播一次（開始時間較晚），面板一樣停在底部；開啟減少動態效果時完全沒有動畫，面板一樣在底部。 |
 | 在寬螢幕上，每個主題的卡片大小與「下一步」位置都相同 | 在 1280×800 下，導覽裡除了主題的圖之外沒有任何動畫；從清單逐一點選每個主題，卡片高度與**下一步**（或**完成**）的位置都一樣。 |
 | 歡迎主題的圖：請求進去、結果出來，畫出一次後靜止 | 在 1280×800 下，歡迎主題在卡片標題列與主題標題之間顯示這張圖，高度超過 180px，螢幕閱讀器不會讀它，圖裡也沒有文字：左上是你的請求，中間是 Harness Relay 的標誌（logo 的三個圓點），右下是結果：新增兩行、刪除一行，還有一個勾。它的動畫只改變 `transform`、`opacity` 與箭頭的虛線位移，而且都會自己結束：每個部分都就位，箭頭與箭頭尖端都畫好，每一行都寫完整，光圈消失。下一個主題改顯示它自己的圖；開啟減少動態效果時，再點回歡迎主題，圖會立刻以靜止的最終狀態出現，沒有任何動畫。 |
 | 每個主題都有自己的圖，沒有文字，最後會靜止 | 從清單點選九個主題，每個都只顯示一張圖（各自的 `data-art`，九張都不同），螢幕閱讀器不會讀它，圖裡沒有文字，動畫在十秒內全部結束。 |
@@ -845,7 +850,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 通知與提示音
 
-[`notifications.spec.ts`](specs/notifications.spec.ts)：**設定 → 通知與提示音**、團隊回覆完或需要使用者時頁面怎麼做，以及伺服器保存、在側邊欄鈴鐺後面的通知收件匣。瀏覽器的通知與提示音由替身記錄（`Notification`、`AudioContext`，以及模擬視窗被擋住的 `document.hasFocus()`），在 app 的程式之前就設定好；這個瀏覽器也沒有推播服務（拿掉 `PushManager`），所以由頁面自己告訴使用者，就像桌面 app 的視窗。團隊是一個 Claude 成員。收件匣情境會開啟既有的空白自動組隊對話，確認畫面沒有組隊介紹後送出第一個問題。
+[`notifications.spec.ts`](specs/notifications.spec.ts)：**設定 → 通知**、團隊回覆完或需要使用者時頁面怎麼做，以及伺服器保存、在側邊欄鈴鐺後面的通知收件匣。瀏覽器的通知與提示音由替身記錄（`Notification`、`AudioContext`，以及模擬視窗被擋住的 `document.hasFocus()`），在 app 的程式之前就設定好；這個瀏覽器也沒有推播服務（拿掉 `PushManager`），所以由頁面自己告訴使用者，就像桌面 app 的視窗。團隊是一個 Claude 成員。收件匣情境會開啟既有的空白自動組隊對話，確認畫面沒有組隊介紹後送出第一個問題。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
@@ -853,7 +858,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 視窗被擋住時，等待確認的團隊與回覆完成都會跳出通知，點一下會打開對話 | 首席 agent 的團隊等待確認（「…等你確認」）與回覆（「Claude finished replying」加上回覆的開頭），標題都是對話標題、tag 都是那個對話、都是靜音，並分別播放三個音與兩個音；在首頁點其中一則會打開對話。 |
 | agent 的提問會跳出通知，附上它問的內容 | `e2e:ask`：「Claude asked you something」與問題；提示音關掉時不播放。 |
 | 正在看的對話不通知，其他對話只播放提示音 | 視窗有焦點、正在看的對話回覆完：什麼都沒有。顯示首頁時才結束的慢回覆（`e2e:slow=5`）：只有提示音，沒有通知。在設定裡兩者都關掉：什麼都沒有。 |
-| 鈴鐺收著團隊說的話：有幾則未讀、列表、點一則打開它的對話並標為已讀，以及清除全部 | 通知與提示音都關掉、視窗被擋住時，鈴鐺在 **收合側邊欄**（Collapse sidebar）左邊，名稱是 **Notifications**（通知）；伺服器查看過之後（它每 1.5 秒讀一次狀態），等待確認的團隊讓它變成 **Notifications (1 unread)**，回覆讓它變成 **Notifications (2 unread)**、紅色數字是 **2**，而且沒有跳出任何系統通知。在首頁打開它的對話框，寫著 **2 unread**，兩則都以粗體列出、最新的在前：先是附上對話標題、「Claude finished replying」與回覆內容的回覆，再來是「The lead agent's team is ready for you to confirm」。點那則回覆會打開它的對話並關掉對話框；紅色數字消失，伺服器上兩則都已讀。再打開時兩則都沒有未讀標記，**全部標為已讀**（Mark all as read）不能按；**清除全部**（Clear all，確認後）留下「No notifications yet.」，伺服器上也沒有了；按 Escape 關掉，焦點回到鈴鐺。 |
+| 鈴鐺收著團隊說的話：有幾則未讀、列表、點一則打開它的對話並標為已讀，以及清除全部 | 通知與提示音都關掉、視窗被擋住時，鈴鐺在 **收合側邊欄**（Collapse sidebar）左邊，名稱是 **Notifications**（通知）；伺服器查看過之後（它每 1.5 秒讀一次狀態），等待確認的團隊讓它變成 **Notifications (1 unread)**，回覆讓它變成 **Notifications (2 unread)**、紅色數字是 **2**，而且沒有跳出任何系統通知。在首頁打開它的對話框，寫著 **2 unread**，兩則都以粗體列出、最新的在前：先是附上對話標題、「Claude finished replying」與回覆內容的回覆，再來是「The lead member's team is ready for you to confirm」。點那則回覆會打開它的對話並關掉對話框；紅色數字消失，伺服器上兩則都已讀。再打開時兩則都沒有未讀標記，**全部標為已讀**（Mark all as read）不能按；**清除全部**（Clear all，確認後）留下「When the team is done, or needs you to decide, it shows up here.」，伺服器上也沒有了；按 Escape 關掉，焦點回到鈴鐺。 |
 | 畫面上的對話來的消息立刻標為已讀；全部標為已讀把其餘的標為已讀；側邊欄收合時，鈴鐺在展開按鈕的右邊，展開按鈕留在角落 | 視窗有焦點時畫面上對話的回覆，記下時就是已讀，鈴鐺仍是 **Notifications**。顯示首頁時才結束的慢回覆（`e2e:slow=5`）維持未讀（**Notifications (1 unread)**）。側邊欄收合時，左上角先是 **展開側邊欄**（Expand sidebar），帶著紅色數字 **1** 的鈴鐺在它右邊；對話框的 **全部標為已讀** 讓未讀的一則都不剩，鈴鐺的名稱回到 **Notifications**；**關閉**（Close）關掉它，展開後側邊欄裡的鈴鐺也是 **Notifications**。 |
 
 ## 環境變數設定的上限
@@ -864,7 +869,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- |
 | 團隊編輯器到上限就不能再加成員，伺服器也拒絕更多 | `GET /api/limits` 回傳這三個值；第二位成員之後 **＋** 按鈕都停用；三位成員的範本以 400 拒絕。 |
 | 人數超過上限的範本說明它為何不能用，首席 agent 也不會選它 | 「三方辯論」說明一個團隊最多兩位成員；首席 agent 選它時，卡片說明原因，改用截成兩位的「一般問題智囊團」（Analyst 與 Critic）。 |
-| 排程的說明顯示回合逾時 | 選**詢問我**（Ask me）時，新自動任務頁說明 agent 每回合最多等 90 分鐘。 |
+| 排程的說明顯示回合逾時 | 在摘要的**更多設定**選**詢問我**（Ask me）時，新自動任務頁說明 agent 每回合最多等 90 分鐘。 |
 | 設定到上限就不能再加帳號 | 第二個帳號之後，**新增帳號**（Add an account）停用並說明原因。 |
 
 ## 語言
@@ -874,7 +879,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | 檢查的內容 |
 | --- | --- |
 | app、範本與首席 agent 的卡片都是中文，agent 收到英文 prompt | 在 zh-TW 下，首頁的標語、新對話頁、內建範本、必填的問題欄位、送出按鈕與團隊卡片都是中文，而回合的 prompt 是英文（見 [AGENTS.md](../AGENTS.md) 的「Prompts and languages」）。 |
-| 登入頁與伺服器自己的訊息跟著語言 | 登入頁與伺服器對錯誤代碼的訊息都是中文。 |
+| 登入頁與伺服器自己的訊息跟著語言 | 登入頁（在這台裝置繼續）是中文；伺服器用中文回應錯誤的代碼，頁面再用自己的話說連結已經用過或過期了，不出現「代碼過期」。 |
 | 只抓取顯示的語言，和頁面自己的檔案一起；另一種在選了之後才抓 | 頁面的 head 會要求記住的語言的檔案（`modulepreload` 連結），而且只抓取這種語言；在設定裡選繁體中文時才抓它，重新載入後 head 就改要求它。 |
 | 選了文字載入不了的語言：頁面為它重新載入一次，之後說明原因並維持原樣 | 中文的檔案不見時（404），選繁體中文會讓頁面重新載入一次；再選一次會說無法載入，而且仍選著 English；檔案回來後重新載入，頁面就會切換。 |
 | 在桌面 app 自己的視窗裡，頁面在打開時與每次選擇語言時告訴 app 它顯示的語言 | User agent 裡有 Electron（就像 app 的視窗）時，登入後送出一次 `PUT /api/desktop/lang`（`en`），在設定裡先選繁體中文再選 English，也各送出一次（沒有 app 時伺服器回答 200）。 |
@@ -890,24 +895,25 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 從電腦首頁連接手機 | — | 側欄和收合後的首頁入口可直達「連接手機」內的配對操作。登出仍在「已登入的瀏覽器」中。手機能切換 Android／iPhone 圖解並開啟通知設定，關閉網頁、登出後電腦端狀態會更新。 |
 | 安裝 Tailscale 後配對 | — | 下載碼與登入碼分開；用帶有 8443 port 的模擬分享位址產生連結，獨立瀏覽器用真實代碼登入一次。 |
 | 遺失送出回應、核准與下載 | Claude Code | 任務送達後切斷回應，重新送出只執行一次。手機斷線時另一個用戶端核准，模擬通知開啟後取得最新結果並下載報告。 |
-| 從選單開啟側邊欄，以觸控使用對話 | Grok | 選單按鈕的三條線（圖示）在按鈕正中央，誤差在十分之一個像素內；按**開啟側邊欄**（Open sidebar）前側邊欄不在畫面上，前往別處時又會收起；送出按鈕會送出（觸控螢幕上 Enter 是換行）；標題列的動作收在**更多**（More）之下。 |
+| 從選單開啟側邊欄，以觸控使用對話 | Grok | 選單按鈕的三條線（圖示）在按鈕正中央，誤差在十分之一個像素內；按**開啟選單**（Open menu）前側邊欄不在畫面上，前往別處時又會收起；送出按鈕會送出（觸控螢幕上 Enter 是換行）；標題列的動作收在**更多**（More）之下。 |
 | 向右滑打開側邊欄、向左滑收起；捲動、在訊息框中或在寬螢幕上滑動不會，寬螢幕會收起它 | Grok | 觸控事件從頁面送到手指底下的元素（Playwright 的觸控螢幕只能點；WebKit 沒有 `Touch` 建構式，所以在那裡和 Playwright 一樣用 `document.createTouch` 建立）：在對話中橫向 60px、往上 150px 的移動，側邊欄維持收起；從對話中間（不是螢幕邊緣）向右滑會打開它；側邊欄完全滑出後在它上面向左滑，以及在它右邊變暗的頁面上向左滑，都會收起它；從訊息框開始向右滑不會打開它；在手機寬度下打開後，螢幕變成 1000px 寬會收起它，在那裡滑動沒有作用，回到手機寬度時它是收起的。 |
 | 快速輕滑會打開側邊欄；慢慢的短距離拖動、被取消的觸控、長按、第二隻手指、對話框或選取的文字不會 | Grok | 向右 40px（不到滑動的 50px）一次送出就是輕滑，會打開側邊欄（向左輕滑會收起），同樣的 40px 被取消（`touchcancel`）則沒有作用，慢慢移動、放開前停 150ms 也沒有；手指停 450ms 才移動（長按），以及滑動中加入第二隻手指，側邊欄都維持收起；選取了訊息的文字時滑動沒有作用，但在訊息框中選取的文字，不論它有沒有焦點（這時 Chromium 仍把它當成選取），都不會擋住滑動；**檔案**開著時在它上面，或在它旁邊變暗的背景上滑動，都沒有作用，關上之後滑動會打開側邊欄。 |
 | 在左右捲動過的程式碼區塊上滑動由程式碼區塊處理，在影片上滑動由影片處理 | Grok | 一則回答有比手機寬得多的程式碼區塊（`e2e:widecode`）和工作目錄中的影片（534 位元組的 WebM）：捲動了 120px 的程式碼區塊自己處理向右滑，捲回開頭後，滑動會打開側邊欄；在載入好的影片上、它的控制列所在處滑動（整個影片都自己處理這次移動），側邊欄維持收起。 |
 | 用瀏覽器自己的觸控，滑動與輕滑會打開、收起側邊欄，在左右捲動過的程式碼區塊上則是把它捲回去 | Grok | 只在 Chromium：觸控透過 Chromium 的 DevTools 協定（`Input.dispatchTouchEvent`）送出，瀏覽器會像對真正的手指一樣判斷點到哪裡、跟著捲動；事件的時間是指定的（相隔 8ms），所以速度不受電腦快慢影響：150px 的滑動會打開側邊欄，在它旁邊向左滑會收起；32ms 內 40px 的輕滑會打開它、向左輕滑會收起，400ms 內 40px 則維持收起；在捲動了 120px 的程式碼區塊上向右滑會把它捲回去，側邊欄維持收起，捲到開頭後滑動就會打開它。 |
-| 導覽開著時滑動，側邊欄維持收起，關閉導覽後滑動就會打開 | — | 導覽開著（`tour: true`）時在它上面滑動沒有作用；按**關閉導覽**（×，Close the tour）後，在頁面上滑動會打開側邊欄。 |
+| 導覽開著時滑動，側邊欄維持收起，關閉導覽後滑動就會打開 | — | 導覽開著（`tour: true`，從首頁的**看導覽**打開）時在它上面滑動沒有作用；按**關閉導覽**（×，Close the tour）後，在頁面上滑動會打開側邊欄。 |
 | 對話的釘選按鈕不用滑過就顯示，點一下就釘到群組上方 | Grok | 從別的頁面打開側邊欄時，對話的**釘選**（Pin）不用滑過就顯示（opacity 1）；點一下後它列在**已釘選**（Pinned），兩列都顯示**取消釘選**（Unpin）；點已釘選那一列的標題會打開對話並收起側邊欄，釘選按鈕只蓋住它的角落。點 **⋯ → 取消釘選** 會同步移除側邊欄的釘選，並把焦點移回 **⋯**。 |
-| 選單按鈕會告訴你有未讀通知；從抽屜裡的鈴鐺打開一則通知會收起抽屜，正在看的對話也一樣 | Grok | 視窗當作被別的視窗擋住（正在看的對話不會自己標為已讀），Grok 回覆後選單按鈕變成**開啟側邊欄（1 則未讀通知）**（Open sidebar (1 unread notification)），上面有小紅點；抽屜裡的鈴鐺是**通知收件匣（1 則未讀）**（Notifications (1 unread)），有數字；在對話框裡點那則回覆的通知（就是正在看的對話），對話框和抽屜都會收起，選單按鈕的名稱和小紅點也恢復原樣。 |
+| 選單按鈕會告訴你有未讀通知；從抽屜裡的鈴鐺打開一則通知會收起抽屜，正在看的對話也一樣 | Grok | 視窗當作被別的視窗擋住（正在看的對話不會自己標為已讀），Grok 回覆後選單按鈕變成**開啟選單（1 則未讀通知）**（Open menu (1 unread notification)），上面有小紅點；抽屜裡的鈴鐺是**通知收件匣（1 則未讀）**（Notifications (1 unread)），有數字；在對話框裡點那則回覆的通知（就是正在看的對話），對話框和抽屜都會收起，選單按鈕的名稱和小紅點也恢復原樣。 |
 | 很長的訊息不會讓頁面左右捲動 | Claude Code | 300 個字元的單字與 Markdown 回答都不會造成左右捲動。 |
 | 回答後的長指令保持一行，點開可看完整指令，頁面不會左右捲動 | Claude Code | 點一下允許之後（`e2e:approve=long`），那一行並排顯示指令的第一行與 **Allowed**；點開後完整指令在框內換行；收起或展開時頁面都不會左右捲動。 |
 | 以觸控在「檔案」中為 CSV 檔加一列，畫面不會左右捲動 | Claude Code | 從**更多 → 檔案**（More → Files）打開，列表提供**新增檔案**（New file）與**上傳檔案**（Upload files）；打開 `queue.csv`，點**編輯**（Edit），在文字框中加一列，頁面與「檔案」對話框都不會左右捲動（最多一個像素），**儲存**（Save）寫入檔案，**返回列表**（Back to the list）回到列表。 |
 | 從迴紋針的選單附加資料夾，選單項目是手指的大小，資料夾送到 agent；新對話的迴紋針也有 | Claude Code | 用 Pixel 7 的 Chrome（Android 上的 Chrome 從 132 版起能選資料夾），新對話的迴紋針會打開整個在畫面內的選單；在對話裡，點迴紋針會打開它的選單，整個在畫面內，**檔案…**（Files…）與**資料夾…**（Folder…）都至少 44px 高；**資料夾…** 打開資料夾選擇器，選的資料夾（`notes`，一個檔案和子資料夾裡的一個）顯示成寫著 **2 個檔案** 的標籤，送出後 agent 的提示說它是 2 個檔案的資料夾。 |
 | 在 iOS 18.3 的 Safari 上，資料夾選擇器只能選檔案，迴紋針直接選檔案，沒有資料夾 | Claude Code | 以 iPhone 的 Safari 18.3 為 user agent，頁面上沒有資料夾選擇器；點**附加檔案**（Attach files）不出現選單，直接打開能選多個檔案的選擇器，選的檔案會附加上去。 |
 | 往上捲之後，回到最後的箭頭在訊息框上方中間，點一下就把對話帶到那裡 | Claude Code | 長回覆（`e2e:long`）往上捲 800px 後出現箭頭，與訊息框置中對齊（誤差一個像素內）、在它上方，顯示的圓形是 36px，手指可點的範圍是 48px（圓形四邊外 5px 仍是箭頭）。點一下對話回到最後、箭頭消失，手機的鍵盤維持原狀：沒有焦點的訊息框仍然沒有，有焦點的則保有焦點。 |
-| 很窄的手機上，範本編輯視窗和團隊設定不會左右捲動，新增成員卡列出所有 CLI | — | 在 320px（比 290px 的成員卡加上邊距還窄）和 280px（英文的 **hand-offs / message** 會自己換到下一行）下，內建接力範本的編輯視窗和接力對話的**團隊設定**左右捲動都不超過一個像素；只有一欄時，新增成員卡全部列出所有 CLI，不必自己捲動。**團隊設定**裡的四種權限維持在同一列，在列內左右捲動。 |
-| 很窄的手機上，語音輸入的語言維持一列、可以左右捲動，兩種語言都是 | — | 在 320px 和 280px、英文與中文介面下，**設定 → 語音輸入**的四種語言都在同一行，每個名稱完整不換行；列本身可以左右捲動，頁面不會。 |
-| 很窄的手機上，任何一種新排程都不會左右捲動（兩種語言），對話的排程也不會 | — | 在新自動任務頁，每一種排程方式在 320px 和 280px 下、英文另外在 400px 和 430px、中文另外在 250px 和 360px 下，都沒有東西會左右捲動。兩種語言在 250px 展開團隊範本也不會左右捲動。建立頁的時間選單在各種寬度下都會顯示選定的觸發方式。一週七天在英文 320px、280px 與中文 280px、250px 時排成兩列，其他時候一列。選**每隔幾小時**時，間隔的單位只有「小時」，說明另起一行，並且是小時數字框的無障礙說明。選**當某件事發生時**時，**再等一件事**把第二件要等的事放在自己的框裡、附上**移除**，在這些寬度下仍然不會左右捲動。對話的**自動任務**抽屜選**每週**時，在 320px 和 280px 下也不會左右捲動；儲存為這一列最後的**每隔幾小時**後，在 280px 再打開時，它在這一列的可見範圍內。 |
-| 首頁的標語變小，每一行都不換行，點 logo 會收起側邊欄 | — | 標語小於 22px，英文兩行、中文一行，頁面不會左右捲動；在首頁點側邊欄的 **Harness Relay** 會收起側邊欄。 |
+| 很窄的手機上，範本編輯視窗和團隊設定不會左右捲動，加入成員會列出所有 CLI | — | 在 320px（比 290px 的成員卡加上邊距還窄）和 280px（英文的 **hand-offs / message** 會自己換到下一行，在第二步的**更多設定**裡）下，內建接力範本的編輯視窗（**＋ Add a member** 列出十二個 CLI）和接力對話的**團隊設定**左右捲動都不超過一個像素；**團隊設定**只有一欄時，新增成員卡全部列出所有 CLI，不必自己捲動。**團隊設定**裡的四種權限維持在同一列，在列內左右捲動。 |
+| 很窄的手機上，語音輸入的語言維持一列、可以左右捲動，兩種語言都是 | — | 在 320px 和 280px、英文與中文介面下，**設定 → 外觀 → 語音輸入**的四種語言都在同一行，每個名稱完整不換行；列本身可以左右捲動，頁面不會。 |
+| 很窄的手機上，任何一種新排程都不會左右捲動（兩種語言），對話的排程也不會 | — | 在新自動任務頁，第一步，以及第二步的每一種排程方式（三個選擇，和**更多設定**裡的其他時間），在 320px 和 280px 下、英文另外在 400px 和 430px、中文另外在 250px 和 360px 下，都沒有東西會左右捲動。兩種語言在 250px 的摘要和展開的團隊範本也不會左右捲動。一週七天在英文 320px、280px 與中文 280px、250px 時排成兩列，其他時候一列。選**每隔幾小時**時，間隔的單位只有「小時」，說明另起一行，並且是小時數字框的無障礙說明。選**當某件事發生時**時，**再等一件事**把第二件要等的事放在自己的框裡、附上**移除**，在這些寬度下仍然不會左右捲動。對話的**自動任務**抽屜選**每週幾**時，在 320px 和 280px 下也不會左右捲動，摘要也不會；以其他時間裡最後的**不定時**建立後，在 280px 再打開第二步時，它在這一列的可見範圍內，雖然這一列可以捲動。 |
+| 首頁的標語變小，每一行都不換行，點 logo 會收起側邊欄 | — | 標語小於 22px，英文和中文都是一行，頁面不會左右捲動；在首頁點側邊欄的 **Harness Relay** 會收起側邊欄。 |
+| 有對話在等你決定時，選單按鈕帶琥珀色小點；抽屜寬為螢幕的 85% | Claude Code | 有核准請求在等（`e2e:approve`）時，選單按鈕的名稱是**開啟選單，還有 1 件事等你決定**（Open menu, 1 thing needs your decision），上面有琥珀色小點；抽屜寬度是螢幕的 85%（最多 320px），那個對話的列寫著**需要你決定**；點遮罩會收起抽屜，按**允許**後按鈕回到**開啟選單**，沒有小點。 |
 
 ## 各 CLI 一覽
 
@@ -933,9 +939,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 團隊檢查：找出受保護檔案和是誰發言時改的、擋住等待的訊息、略過、重新檢查、請成員修正、無法預覽的應用程式自動交回，指令（完整權限，和在 Harness Relay 自己的沙箱裡），以及平行模式的結果在仍要套用前不套用 | ✓ | — | — | — | — | — | — |
 | 接手瀏覽器（`browser_hand_over`）：用滑鼠、按鍵與觸控操作畫面串流、婉拒，以及從它的視窗（無頭模式）交回 | ✓ | — | — | — | — | — | — |
 | 對話的電腦（Cua）：截圖、使用者接手時被拒絕、它的交接 | ✓ | — | — | — | — | — | — |
-| 透過 gateway 使用 Harness Relay 自己的工具：郵件在待送出匣等到使用者按送出；完全存取以下，CLI 自己的詢問被代為回答、gateway 對 act 的卡片 | ✓ | ✓（透過本機 HTTP，完全存取以下） | — | — | — | ✓（透過本機 HTTP，完全存取以下） | — |
+| 透過 gateway 使用 Harness Relay 自己的工具：郵件在待送出匣等到使用者按確認寄出；完全存取以下，CLI 自己的詢問被代為回答、gateway 對 act 的卡片 | ✓ | ✓（透過本機 HTTP，完全存取以下） | — | — | — | ✓（透過本機 HTTP，完全存取以下） | — |
 | 在設定中開放或關閉常用 App，以同一個聊天內的兩個回合核對工具是否可用 | ✓ | — | — | — | — | — | — |
-| 已登入的 Drive 帳號可搜尋檔案，停用 Google 後會暫停存取。在完全存取中，Google 文件與 Obsidian 的提案等使用者確認才寫入，Teams 和 Slack 訊息等使用者按「送出」才張貼。 | ✓ | — | — | — | — | — | — |
+| 已登入的 Drive 帳號可搜尋檔案，停用 Google 後會暫停存取。在完全存取中，Google 文件與 Obsidian 的提案等使用者確認才寫入，Teams 和 Slack 訊息等使用者按「確認送出」才張貼。 | ✓ | — | — | — | — | — | — |
 | 在回覆中記下長期記憶、顯示成卡片，並提供給之後的對話 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 固定指令用的腳本、回覆卻漏掉卡片：再問 agent 一次，卡片出現在同一則回覆（不在 Windows 上） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 在卡片上提供密鑰，以及儲存固定指令、在 Harness Relay 自己的沙箱裡試跑、在執行中停止它，並從待送出匣執行 | ✓ | — | — | — | — | — | — |
@@ -1087,7 +1093,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - **「檔案」面板大部分的拒絕情況。** spec 測試了儲存時檔案已有較新版本、有任務在資料夾寫入時儲存，以及新檔案用了不合法的名稱；其他的在離線測試中涵蓋（`test/fileEdit.test.ts` 用真的資料夾，`test/files-edit-api.test.ts` 透過 HTTP）：路徑上的連結、`.git`、伺服器保留不給的檔案或 Harness Relay 的資料資料夾、成員的 worktree 與不允許可編輯模式的資料夾（列表的 `writable`）、唯讀檔案、某個系統不能用的名稱、超過上限的檔案，以及不是來自介面的請求。刪除只從列表試了一個檔案和一個資料夾；拒絕刪除根目錄、`.git`、保留不給的檔案、途經的連結資料夾、包含 Harness Relay 資料的資料夾、worktree 與有任務寫入的資料夾，以及連結只刪連結本身，都在同樣兩個檔案中離線測試。兩者都沒有測試其他程式在儲存或刪除最後一次檢查與改名或移除之間的瞬間改動資料夾，也沒有測試 Windows 上被其他程式開著的檔案（刪除時會回報只刪掉一部分）。
 - **拖放的資料夾。** Playwright 無法拖放資料夾（它做出的 `DataTransfer` 只能放檔案），所以 spec 透過迴紋針的資料夾選擇器附加資料夾；一批一批讀取拖放資料夾的 entry、不進入 `.git` 或 `node_modules`、超過 1,000 個檔案就停止、讀不到檔案時失敗，都在離線測試中涵蓋（`test/attachments-web.test.ts`），伺服器對資料夾路徑的檢查也是（`test/attachments.test.ts`）。拖放的資料夾還在讀取時的標籤，以及送出會等它讀完，都沒有測試。自動任務附加的資料夾同樣在離線測試中涵蓋：保存與計算（`test/store.test.ts`）、透過 HTTP 儲存（`test/app.test.ts`），以及每次執行時寫出（`test/orchestrator-schedule.test.ts`）。
 - **首席 agent 的草稿在固定回覆之外的部分**：假的首席 agent 對範本、團隊檢查、排程和群組建議都回固定的草稿，所以每個 prompt 告訴它什麼（要讀的專案、使用者時區的時間、帳號、分支家族），以及它可能寫錯的草稿（用不了的規則、沒設定的帳號、已過的時間、和現有群組同名），都在 `test/checksDraft.test.ts`、`test/scheduleDraft.test.ts`、`test/grouping.test.ts`、`test/planner.test.ts` 與 `test/orchestrator-drafts.test.ts` 裡；在分類群組的同一次執行裡替對話命名，以及使用者期間打的標題，也在那裡。
-- **還沒有 spec 走過的功能**：agent 從「設定 → 實驗室」呼叫 `run_code`，以及它 RLM 模式的子模型（沒有假 CLI 會呼叫它：`test/runCode.test.ts` 跑它真的 runner，並透過真的 gateway 發出呼叫，`test/llmQuery.test.ts` 測子模型的請求，`test/cliSubModel.test.ts` 測透過 CLI 的問題，`scripts/cli-check.ts` 的 `toolless` 情境測真的 CLI 沒有工具的執行，`scripts/sandbox-check.ts --only run-code` 在真的沙箱裡跑 runner）；同時在第二個瀏覽器裡看通知收件匣（伺服器這一端由 `test/inbox.test.ts` 與 `test/inbox-api.test.ts` 測試，頁面這一端由 `test/inbox-web.test.ts` 測試）；實體麥克風與下載的引擎一起執行語音轉寫（自動任務的瀏覽器測試使用合成音訊與固定的轉寫結果）；分享的回答所連結的檔案，以及上傳回報的截圖（兩者都用 git 推送到 gist，假的 `gh` 沒有代替這部分）；作業系統金鑰儲存區中的 API key（測試會關掉它，所以 key 加密存在資料庫）；從設定登入 Codex、Grok、Cursor、Copilot 與 Muse Code（它們自己的登入流程；Copilot 的裝置登入由 `test/providers.test.ts` 測試），以及真正的 Codex 拿到 `codex login --with-api-key` 的 key 之後做了什麼；Copilot 沙箱的政策和這次執行設定的不一樣時，完全存取以外拒絕啟動（由 `test/copilot.test.ts` 測試）；Muse Code 詢問指令要不要連網（它的假 CLI 在沙箱中會為 `e2e:approve=publish` 詢問，但沒有 spec 送出這個指令），以及對話的權限改變或伺服器重新啟動後，Muse Code 的成員開新的 session（由 `test/muse.test.ts` 測試）；AgentsView 中首席 agent 與分類對話的 session 連結、設定網址後才送出的對話，以及 Harness Relay 為開源 agent 記下的成員 session（由 `test/agentsview.test.ts` 測試，Cursor 的也是，另有 spec 試過）；Claude Code 以外每個 CLI 的 subagent，以及 Codex、Grok、Copilot 與 Pi 對自己這次執行的附註（只有 Claude Code 的假 CLI 會送出：各轉接器的測試播放它的 CLI 的訊息，`test/codex.test.ts`、`test/grok.test.ts`（用替身等一個背景 subagent，以及它喚醒 Grok 的那一輪）、`test/cursor.test.ts`、`test/copilot.test.ts`、`test/pi.test.ts`）；Pi 和 Muse Code 的團隊 hook（它們的假 CLI 不會呼叫：`test/pi.test.ts` 跑 Pi 真的 gate，`test/muse.test.ts` 測 Muse Code 的設定和答案，`scripts/cli-check.ts` 的 hook 情境則用真的 CLI）；連不含 git 忽略的檔案都太大的 ZIP；以及桌面 app 視窗裡登入之後的部分（它自己的檢查 `desktop/scripts/smoke.ts` 與 `desktop/scripts/check-package.ts` 會開一個這些假 claude、codex 與 grok 的唯讀對話，讓每一個回答一個問題，在打包好的伺服器上與打包好的 app 裡都會跑：CI 在 Linux 與 Windows 上，發佈前則在每個系統上；那裡預覽的 **New tab** 以 Electron 的 user agent 和替身 `window.open()` 測試，視窗的防護把預覽網址交給預設瀏覽器則在 `test/desktop-app.test.ts`）。其中有些有單元測試，在 [`test/`](../test/) 裡，列在開發者說明的[測試](../docs/developer-guide.zh-TW.md#測試)。
+- **還沒有 spec 走過的功能**：agent 從「設定 → 進階 → 實驗室」呼叫 `run_code`，以及它 RLM 模式的子模型（沒有假 CLI 會呼叫它：`test/runCode.test.ts` 跑它真的 runner，並透過真的 gateway 發出呼叫，`test/llmQuery.test.ts` 測子模型的請求，`test/cliSubModel.test.ts` 測透過 CLI 的問題，`scripts/cli-check.ts` 的 `toolless` 情境測真的 CLI 沒有工具的執行，`scripts/sandbox-check.ts --only run-code` 在真的沙箱裡跑 runner）；同時在第二個瀏覽器裡看通知收件匣（伺服器這一端由 `test/inbox.test.ts` 與 `test/inbox-api.test.ts` 測試，頁面這一端由 `test/inbox-web.test.ts` 測試）；實體麥克風與下載的引擎一起執行語音轉寫（自動任務的瀏覽器測試使用合成音訊與固定的轉寫結果）；分享的回答所連結的檔案，以及上傳回報的截圖（兩者都用 git 推送到 gist，假的 `gh` 沒有代替這部分）；作業系統金鑰儲存區中的 API key（測試會關掉它，所以 key 加密存在資料庫）；從設定登入 Codex、Grok、Cursor、Copilot 與 Muse Code（它們自己的登入流程；Copilot 的裝置登入由 `test/providers.test.ts` 測試），以及真正的 Codex 拿到 `codex login --with-api-key` 的 key 之後做了什麼；Copilot 沙箱的政策和這次執行設定的不一樣時，完全存取以外拒絕啟動（由 `test/copilot.test.ts` 測試）；Muse Code 詢問指令要不要連網（它的假 CLI 在沙箱中會為 `e2e:approve=publish` 詢問，但沒有 spec 送出這個指令），以及對話的權限改變或伺服器重新啟動後，Muse Code 的成員開新的 session（由 `test/muse.test.ts` 測試）；AgentsView 中首席 agent 與分類對話的 session 連結、設定網址後才送出的對話，以及 Harness Relay 為開源 agent 記下的成員 session（由 `test/agentsview.test.ts` 測試，Cursor 的也是，另有 spec 試過）；Claude Code 以外每個 CLI 的 subagent，以及 Codex、Grok、Copilot 與 Pi 對自己這次執行的附註（只有 Claude Code 的假 CLI 會送出：各轉接器的測試播放它的 CLI 的訊息，`test/codex.test.ts`、`test/grok.test.ts`（用替身等一個背景 subagent，以及它喚醒 Grok 的那一輪）、`test/cursor.test.ts`、`test/copilot.test.ts`、`test/pi.test.ts`）；Pi 和 Muse Code 的團隊 hook（它們的假 CLI 不會呼叫：`test/pi.test.ts` 跑 Pi 真的 gate，`test/muse.test.ts` 測 Muse Code 的設定和答案，`scripts/cli-check.ts` 的 hook 情境則用真的 CLI）；連不含 git 忽略的檔案都太大的 ZIP；以及桌面 app 視窗裡登入之後的部分（它自己的檢查 `desktop/scripts/smoke.ts` 與 `desktop/scripts/check-package.ts` 會開一個這些假 claude、codex 與 grok 的唯讀對話，讓每一個回答一個問題，在打包好的伺服器上與打包好的 app 裡都會跑：CI 在 Linux 與 Windows 上，發佈前則在每個系統上；那裡預覽的 **在新視窗開啟** 以 Electron 的 user agent 和替身 `window.open()` 測試，視窗的防護把預覽網址交給預設瀏覽器則在 `test/desktop-app.test.ts`）。其中有些有單元測試，在 [`test/`](../test/) 裡，列在開發者說明的[測試](../docs/developer-guide.zh-TW.md#測試)。
 
 ## 實機測試
 

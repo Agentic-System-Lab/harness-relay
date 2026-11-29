@@ -256,9 +256,9 @@ describe('the docs', () => {
       en: {
         search: 'Search the docs',
         placeholder: 'Search',
-        empty: 'No matching pages',
+        empty: 'No matching pages. Try another word, or look in Get started on the left.',
         pending: 'Searching…',
-        failed: 'Search is unavailable',
+        failed: "Search isn't available right now. The pages on the left still open.",
         results: '{n} matching pages',
         resultsOne: '1 matching page',
         copy: 'Copy page',
@@ -268,9 +268,9 @@ describe('the docs', () => {
       'zh-TW': {
         search: '搜尋文件',
         placeholder: '搜尋文件',
-        empty: '沒有符合的頁面',
+        empty: '沒有符合的頁面。換個詞，或從左邊「開始使用」找。',
         pending: '搜尋中…',
-        failed: '目前無法搜尋',
+        failed: '目前無法搜尋。左邊的目錄仍可開。',
         results: '找到 {n} 頁',
         copy: '複製本頁',
         copied: '已複製',
@@ -302,7 +302,10 @@ describe('the docs', () => {
     expect(css).toContain('.doc-search,\n.doc-actions {\n  display: none;\n}');
     expect(css).toMatch(/\.js \.doc-search \{[^}]*display: block;/s);
     expect(css).toMatch(/\.js \.doc-actions \{[^}]*display: block;/s);
-    expect(css).toMatch(/\.doc-search-field:focus-within \{[^}]*box-shadow: inset 0 0 0 1px var\(--grok-ink\)/s);
+    // The focus ring is the design language's: 2px of info blue (the field's border and an inset line).
+    expect(css).toMatch(
+      /\.doc-search-field:focus-within \{[^}]*border-color: var\(--info\);[^}]*box-shadow: inset 0 0 0 1px var\(--info\)/s,
+    );
     expect(css).not.toMatch(/\.doc-search-field:focus-within \{[^}]*outline-offset/s);
     // On a narrow screen the search field and the docs' button share one row. The field stays the narrower
     // one until it is opened, then it fills the row, and a jumped-to heading clears the search and contents rows.
@@ -387,6 +390,62 @@ describe('the docs', () => {
     }
   });
 
+  it("follow the design's order: the opening, the numbered steps, If something goes wrong, the next page's link, then the Advanced fold", () => {
+    // design/design-language.md, 8.7 and 9.1.
+    const words = {
+      en: {
+        lead: 'By the end of this page, ',
+        trouble: 'If something goes wrong',
+        next: 'Next → ',
+        back: 'Back to your first chat →',
+        fold: 'Advanced',
+      },
+      'zh-TW': { lead: '讀完你就能', trouble: '遇到問題', next: '下一步 → ', back: '回到第一次對話 →', fold: '進階' },
+    };
+    for (const page of docs) {
+      const w = words[page.lang];
+      // The opening sentence: the first paragraph under the h1, a result in plain words.
+      const lead = text(slice(page.body, '<p class="lead">', '</p>'));
+      expect(lead.startsWith(w.lead), `${page.file}: ${lead}`).toBe(true);
+      expect(lead, page.file).not.toMatch(/\b(API|OAuth|CLI|token|endpoint|MCP|sandbox|Tailscale|git|npm)\b|金鑰|端點|沙箱/i);
+      // One sentence when something goes wrong, under its own unnumbered h2.
+      const trouble = slice(page.article, '<section id="trouble" aria-labelledby="trouble-title">', '</section>');
+      expect(trouble, page.file).toContain(`<h2 id="trouble-title">${w.trouble}</h2>`);
+      expect(trouble.match(/<p\b/g), page.file).toHaveLength(1);
+      // Then a text link (not a button) to the next page, or back to the first chat from the last.
+      const after = page.article.slice(page.article.indexOf(trouble) + trouble.length);
+      const next = /^\s*<p class="doc-next"><a href="([^"]+)">([^<]+)<\/a><\/p>/.exec(after);
+      expect(next, page.file).not.toBeNull();
+      const order = DOC_PAGES.filter((p) => p.lang === page.lang);
+      const at = order.findIndex((p) => p.url === page.url);
+      const last = at === order.length - 1;
+      expect(new URL(next![1], page.url).href, page.file).toBe(
+        last ? order.find((p) => p.path === 'docs/first-chat/')!.url : order[at + 1]!.url,
+      );
+      if (last) expect(text(next![2]), page.file).toBe(w.back);
+      else expect(text(next![2]).startsWith(w.next), page.file).toBe(true);
+      // The steps are every section before it (numbered by the stylesheet); the fold, when there is one,
+      // follows the link and holds the rest, before the technical docs.
+      const fold = page.article.indexOf('<details class="doc-advanced">');
+      const rest = after.slice(0, fold >= 0 ? after.indexOf('<details class="doc-advanced">') : after.indexOf('<aside class="doc-more"'));
+      expect(rest, page.file).not.toContain('<section');
+      if (fold >= 0) {
+        expect(fold, page.file).toBeGreaterThan(page.article.indexOf('<p class="doc-next">'));
+        expect(fold, page.file).toBeLessThan(page.article.indexOf('<aside class="doc-more"'));
+        expect(page.article.slice(fold), page.file).toMatch(new RegExp(`^<details class="doc-advanced">\\s*<summary>${w.fold}</summary>`));
+        const inFold = page.article.slice(fold, page.article.indexOf('</details>\n\n        <aside class="doc-more"'));
+        expect(inFold.match(/<section\b/g)?.length ?? 0, page.file).toBeGreaterThan(0);
+        expect(page.article.slice(fold).indexOf('<section id="trouble"'), page.file).toBe(-1);
+      }
+      // At most two callouts a page (8.7), each a tip, a caution or a danger.
+      const notes = [...page.article.matchAll(/<div class="(doc-note[^"]*)"/g)].map((m) => m[1]);
+      expect(notes.length, page.file).toBeLessThanOrEqual(2);
+      for (const note of notes) expect(['doc-note', 'doc-note is-warn', 'doc-note is-danger'], page.file).toContain(note);
+    }
+    const css = read('site/assets/site.css');
+    expect(css).toContain('.doc-body > section:not(#trouble) > h2::before {\n  content: counter(doc-step);');
+  });
+
   it('end on the technical docs on GitHub and the pages before and after, never on a dead end', () => {
     for (const page of docs) {
       const more = slice(page.article, '<aside class="doc-more"', '</aside>');
@@ -413,12 +472,10 @@ describe('the docs', () => {
     }
   });
 
-  it('places the tools guides, settings and screenshots in the order of Apps and tools', () => {
-    const order = [
+  it('places the tools guides, settings and screenshots in the order of Settings: the apps, then the Advanced fold', () => {
+    // The steps: the apps in Settings → Apps' order, then the outbox and one member's tools.
+    const steps = [
       'common-apps',
-      'oauth-settings',
-      'google-oauth-setup',
-      'microsoft-oauth-setup',
       'accounts',
       'mail',
       'calendar',
@@ -431,20 +488,27 @@ describe('the docs', () => {
       'github',
       'browser-mail-calendar',
       'computer',
+      'outbox',
+      'per-member',
+    ];
+    // At the end, in the page's Advanced fold: the sign-in settings at the bottom of Settings → Apps, and what
+    // Settings → Advanced holds (the tool library, then Labs and its two parts).
+    const advanced = [
+      'oauth-settings',
+      'google-oauth-setup',
+      'microsoft-oauth-setup',
       'library',
       'mcp-servers',
       'skills',
       'memory',
       'hooks',
       'default-team-checks',
-      'outbox',
-      'per-member',
       'own-setup',
       'labs',
-      // Labs' two parts.
       'labs-tools',
       'long-term-memory',
     ];
+    const order = [...steps, 'trouble', ...advanced];
     const pages = docs.filter((d) => d.path === 'docs/tools/');
     expect(pages.map((page) => page.lang).sort()).toEqual(['en', 'zh-TW']);
     for (const page of pages) {
@@ -455,13 +519,20 @@ describe('the docs', () => {
         page.file,
       ).toEqual(order);
       expect(sections, page.file).toEqual(order);
+      const fold = slice(page.article, '<details class="doc-advanced">', '\n        </details>\n');
+      expect(
+        [...fold.matchAll(/<section id="([^"]+)"/g)].map((m) => m[1]),
+        page.file,
+      ).toEqual(advanced);
       const zh = page.lang === 'zh-TW';
       const parents = (id: string) => contents.find((item) => item.id === id)!.branches;
       const common = zh ? '常用 App' : 'Common apps';
-      const oauth = zh ? '帳號登入設定（OAuth 2.0）' : 'Account sign-in settings (OAuth 2.0)';
-      for (const provider of ['google', 'microsoft']) expect(parents(provider + '-oauth-setup')).toEqual([common, oauth]);
+      const more = zh ? '進階' : 'Advanced';
+      const oauth = zh ? '登入設定（OAuth 2.0）' : 'Sign-in settings (OAuth 2.0)';
+      for (const id of ['oauth-settings', 'oauth-accounts', 'google-oauth-setup', 'microsoft-oauth-setup'])
+        expect(parents(id), id).toEqual([more, oauth]);
       for (const [group, members] of [
-        [zh ? '郵件與行事曆' : 'Mail and calendar', ['mail', 'calendar']],
+        [zh ? '郵件與行事曆' : 'Mail and calendar', ['accounts', 'mail', 'calendar']],
         [zh ? '團隊通訊' : 'Team messaging', ['microsoft-teams', 'slack']],
         [zh ? '文件與筆記' : 'Documents and notes', ['google-drive', 'notion', 'heptabase', 'obsidian']],
         [zh ? '開發與瀏覽' : 'Development and browsing', ['github']],
@@ -474,9 +545,11 @@ describe('the docs', () => {
       // The computer's overview and taking control of it, in a branch of their own beside the browser's.
       for (const id of ['computer', 'computer-control'])
         expect(parents(id)).toEqual([common, zh ? '開發與瀏覽' : 'Development and browsing', zh ? '電腦（Cua）' : 'Computer (Cua)']);
-      for (const id of ['mcp-servers', 'skills', 'memory', 'hooks', 'default-team-checks'])
-        expect(parents(id)[0]).toBe(zh ? '工具庫' : 'Tool library');
-      for (const id of ['outbox', 'per-member', 'own-setup', 'labs']) expect(parents(id)[0]).toBe(zh ? '延伸主題' : 'Related topics');
+      for (const id of ['outbox', 'per-member']) expect(parents(id)[0]).toBe(zh ? '延伸主題' : 'Related topics');
+      expect(parents('trouble')).toEqual([]);
+      for (const id of ['library', 'mcp-servers', 'skills', 'memory', 'hooks', 'default-team-checks'])
+        expect(parents(id).slice(0, 2)).toEqual([more, zh ? '工具庫' : 'Tool library']);
+      for (const id of ['own-setup', 'labs', 'labs-tools', 'long-term-memory']) expect(parents(id)[0]).toBe(more);
       for (const [section, assets] of Object.entries({
         'oauth-settings': ['tools-oauth-accounts'],
         'google-oauth-setup': ['google-cloud-client-details', 'tools-oauth-settings'],

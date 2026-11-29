@@ -33,6 +33,9 @@ test('Files previews a static site, rebuilds edits, stops it and copies errors t
   await expect(panel.getByRole('combobox')).toHaveCount(0);
   const frame = panel.frameLocator('iframe');
   await expect(frame.getByRole('heading')).toHaveText('First version');
+  // Its page open: the toolbar (Refresh, Open in new window, Publish), and the steps gone.
+  await expect(panel.locator('.app-preview-toolbar').getByRole('button')).toHaveText(['Refresh', 'Open in new window', 'Publish']);
+  await expect(panel.locator('.preview-steps')).toHaveCount(0);
   const element = panel.locator('iframe');
   await expect(element).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
   await expect(element).toHaveAttribute('referrerpolicy', 'no-referrer');
@@ -67,7 +70,7 @@ test.describe("in the desktop app's window", () => {
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HarnessRelay/2026.11.23 Chrome/142.0.0.0 Electron/39.2.0 Safari/537.36',
   });
 
-  test('New tab hands the default browser the page’s address itself, with no blank page first, and it opens the page there', async ({
+  test('Open in new window hands the default browser the page’s address itself, with no blank page first, and it opens the page there', async ({
     page,
     relay,
     browser,
@@ -89,7 +92,7 @@ test.describe("in the desktop app's window", () => {
     await files.getByRole('button', { name: 'Preview this folder' }).click();
     const panel = page.getByLabel('App preview', { exact: true });
     await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('In the default browser');
-    const button = panel.getByRole('button', { name: 'New tab' });
+    const button = panel.getByRole('button', { name: 'Open in new window' });
     await expect(button).toHaveAttribute('title', 'Open the page in a new tab of your default browser, the whole window for it');
     await button.click();
     await expect.poll(opened).toHaveLength(1);
@@ -202,10 +205,10 @@ test.describe('the app the team made', () => {
     // Once the team has answered, a card offers it.
     const card = page.getByRole('region', { name: 'The app is ready to preview' });
     await expect(card).toContainText('site/index.html · @Claude');
-    // New tab, beside the title: the page alone in a tab of its own, cut off from this one, and its own reload works.
+    // Open in new window, in the row under the title: the page alone in a tab of its own, cut off from this one, and its own reload works.
     // In a browser, a blank tab opened on the click itself, before the server gives the address (one opened
     // after it is a blocked pop-up in Safari): window.open() is watched, and still opens the tab.
-    const newTab = panel.getByRole('button', { name: 'New tab' });
+    const newTab = panel.getByRole('button', { name: 'Open in new window' });
     await expect(newTab).toHaveAttribute('title', 'Open the page in a new tab, the whole window for it');
     await page.evaluate(() => {
       const open = window.open.bind(window);
@@ -390,7 +393,14 @@ test('a package link reports a missing lockfile before checking Docker and relea
   const reply = await finishedReply(page, 'Claude');
   await reply.getByRole('button', { name: 'Preview app' }).click();
   const panel = page.getByLabel('App preview', { exact: true });
-  await expect(panel.getByRole('alert')).toContainText('package-lock.json');
+  // Which step did not finish, then Retry, and the reason under Details; Prepare marked on the steps.
+  const failed = panel.getByRole('alert');
+  await expect(failed).toContainText("Preparing didn't finish.");
+  await expect(failed.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await expect(failed.getByText('package-lock.json')).toBeHidden();
+  await failed.getByText('Details', { exact: true }).click();
+  await expect(failed.getByText(/package-lock\.json/)).toBeVisible();
+  await expect(panel.locator('.preview-steps li.failed')).toHaveText('Prepare');
   expect(dockerChecks).toBe(0);
   expect(existsSync(join(relay.dataDir, 'preview-runtime-used'))).toBe(false);
   await expect(panel.locator('iframe')).toHaveCount(0);
@@ -493,6 +503,8 @@ test.describe('Docker setup for previews', () => {
     await expect(setup.getByRole('button', { name: 'Install Docker' })).toBeVisible();
     await setup.getByRole('button', { name: 'Cancel' }).click();
     await expect(setup).toHaveCount(0);
+    // Said in place, with the way to set it up beside it.
+    await expect(panel.locator('.app-preview-docker')).toContainText('This preview needs Docker.');
     await expect(panel.getByRole('button', { name: 'Start preview' })).toBeDisabled();
     await expect(panel.locator('iframe')).toHaveCount(0);
     expect(docker.installs).toBe(0);
@@ -706,7 +718,7 @@ test.describe('container previews', () => {
     await files.getByRole('button', { name: 'Preview this folder' }).click();
     const panel = page.getByLabel('App preview', { exact: true });
     await expect(panel.getByRole('alert')).toContainText('Dockerfile');
-    await panel.getByRole('button', { name: 'Ask the agent for a Dockerfile' }).click();
+    await panel.getByRole('button', { name: 'Ask the member for a Dockerfile' }).click();
     await expect(composer(page)).toHaveValue(/^Please add a Dockerfile to .*tool \(and a compose\.yaml/);
   });
 });

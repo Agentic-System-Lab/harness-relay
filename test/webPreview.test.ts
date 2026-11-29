@@ -14,6 +14,7 @@ import {
   nextTerminalState,
   openPreviewTab,
   opensByItself,
+  previewStep,
   previewSuggestion,
   previewWidth,
   startsByItself,
@@ -376,5 +377,30 @@ describe('the app the team made', () => {
     expect(previewWidth(400, 500)).toBe(PREVIEW_MIN_WIDTH);
     expect(storedPreviewWidth('640')).toBe(640);
     for (const bad of [null, '', 'wide', '10', 'Infinity', '-700']) expect(storedPreviewWidth(bad)).toBeUndefined();
+  });
+});
+
+describe("the preview's steps", () => {
+  const at = (o: Partial<Parameters<typeof previewStep>[0]>) =>
+    previewStep({ starting: false, launching: false, session: false, container: false, loaded: false, ...o });
+
+  it('prepares while the folder is looked at and Docker asked, then builds an npm project and starts a page', () => {
+    expect(at({})).toBeUndefined();
+    expect(at({ starting: true })).toBe('prepare');
+    expect(at({ starting: true, launching: true, mode: 'server' })).toBe('build');
+    expect(at({ starting: true, launching: true, mode: 'static' })).toBe('start');
+    // A container's session is still being made: its terminal says when it builds.
+    expect(at({ starting: true, launching: true, mode: 'container' })).toBe('prepare');
+    // Started: until its page has loaded.
+    expect(at({ session: true })).toBe('start');
+    expect(at({ session: true, loaded: true })).toBeUndefined();
+  });
+
+  it("follows a container's terminal, and leaves a running app to its own status", () => {
+    expect(at({ session: true, container: true })).toBe('build');
+    expect(at({ session: true, container: true, terminal: 'building' })).toBe('build');
+    expect(at({ session: true, container: true, terminal: 'starting' })).toBe('start');
+    for (const terminal of ['running', 'exited', 'failed'] as const)
+      expect(at({ session: true, container: true, terminal })).toBeUndefined();
   });
 });

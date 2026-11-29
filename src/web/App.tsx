@@ -25,10 +25,19 @@ import { SignIn } from './components/SignIn';
 import { TourNudge } from './components/TourNudge';
 import { UpdateDialog } from './components/UpdateDialog';
 import { hashFor, routeFromHash, type Route, type SettingsReturn } from './route';
-import { askSignedIn, runFirstCheck, signInWhere, signInWithLink, type LinkDeps, type LinkResult, type PageStart } from './signin';
+import {
+  askSignedIn,
+  runFirstCheck,
+  signInWhere,
+  signInWithLink,
+  type LinkDeps,
+  type LinkResult,
+  type PageStart,
+  type SignInFailure,
+} from './signin';
 import { useBrowserSessions } from './browserSessions';
 import { PhoneLink } from './components/PhoneLink';
-import { Sidebar } from './components/Sidebar';
+import { providerState, Sidebar } from './components/Sidebar';
 import { MenuIcon, PanelIcon } from './components/icons';
 import { useI18n, useT } from './i18n';
 import {
@@ -129,7 +138,7 @@ const LINK: LinkDeps = {
  */
 export function App() {
   const [auth, setAuth] = useState<'checking' | 'in' | 'out'>('checking');
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<SignInFailure>();
   /** Started by the desktop app: the sign-in page points at its menu, not at a terminal. */
   const [desktopApp, setDesktopApp] = useState(false);
   const state = useRef(auth);
@@ -184,16 +193,17 @@ export function App() {
       setError(undefined);
       setAuth('in');
     };
-    return <SignIn key={error} error={error} where={where} onSignedIn={signedIn} />;
+    return <SignIn key={error?.message} error={error} where={where} onSignedIn={signedIn} />;
   }
   return <RelayApp />;
 }
 
 function RelayApp() {
   const t = useT();
-  // The guided tour: open on a first visit; else, with topics left to read, the home page asks about them.
+  // The guided tour: on a first visit the home page offers it beside a first question; else, with topics
+  // left to read, the home page asks about them.
   const [tourStart] = useState(pendingTour);
-  const [tourOpen, setTourOpen] = useState(tourStart === 'open');
+  const [tourOpen, setTourOpen] = useState(false);
   const [tourAsk, setTourAsk] = useState(tourStart === 'ask');
   const openTour = () => {
     setTourAsk(false);
@@ -218,6 +228,8 @@ function RelayApp() {
   const [scheduleError, setScheduleError] = useState('');
   const [settingsReturn, setSettingsReturn] = useState<SettingsReturn>();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  /** The chats waiting for the user's decision: the menu button says so while the drawer is closed (10.6). */
+  const deciding = conversations.filter((c) => c.waiting).length;
   const [pins, setPins] = useState<PendingPins>({});
   const [groups, setGroups] = useState<ConversationGroup[]>([]);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
@@ -549,7 +561,7 @@ function RelayApp() {
   }, [offerable, tourOpen, dialogs, typing, held]);
 
   // What the sandboxes lack here, asked as New chat opens, once in this browser (src/web/sandboxSetup.ts):
-  // Not now or Install answers it for good, Escape or × for this page only; Settings → Sandboxes keeps it.
+  // Not now or Install answers it for good, Escape or × for this page only; Settings → Advanced → Sandboxes keeps it.
   const [sandboxAsked, setSandboxAsked] = useState(readAsked);
   const [sandboxClosed, setSandboxClosed] = useState(false);
   const sandbox = useSandboxSetup(route.page === 'new' && !sandboxAsked && !sandboxClosed);
@@ -671,12 +683,14 @@ function RelayApp() {
       <main className="main">
         <button
           className="menu-button"
-          aria-label={inbox.unread ? t.app.openSidebarUnread(inbox.unread) : t.app.openSidebar}
+          aria-label={
+            deciding ? t.app.openSidebarDecisions(deciding) : inbox.unread ? t.app.openSidebarUnread(inbox.unread) : t.app.openSidebar
+          }
           onClick={() => setSidebarOpen(true)}
         >
           <MenuIcon />
-          {/* Notifications unread: the bell is in the sidebar. */}
-          {inbox.unread > 0 && <span className="menu-dot" aria-hidden />}
+          {/* A chat waiting for the user's decision (amber, as its row), else notifications unread (the bell is in the sidebar). */}
+          {(deciding > 0 || inbox.unread > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
         </button>
         {collapsed && (
           <div className="sidebar-tools">
@@ -695,7 +709,13 @@ function RelayApp() {
         {route.page === 'home' && (
           <>
             {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
-            <Home mobile={mobile} waiting={conversations.find((c) => c.confirmTeam)} />
+            <Home
+              mobile={mobile}
+              waiting={conversations.find((c) => c.confirmTeam)}
+              welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
+              // How many members can answer (undefined until the server said): none, and the first step is adding one.
+              members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
+            />
           </>
         )}
         {route.page === 'new' && (
@@ -811,6 +831,7 @@ function RelayApp() {
           version={update.available.version}
           current={update.current}
           changes={update.available.changes}
+          busy={conversations.some((c) => c.running)}
           onUpdate={installUpdate}
           onLater={() => dismiss(update.available!.version)}
           onClose={() => setClosedFor(update.available!.version)}

@@ -397,8 +397,8 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
         <button
           type="button"
           className="icon-button conv-branch"
-          aria-label={t.branchDialog.title}
-          title={t.branchDialog.title}
+          aria-label={t.branchDialog.open}
+          title={t.branchDialog.open}
           aria-haspopup="dialog"
           onClick={(e) => {
             // Safari leaves pointer-clicked buttons unfocused; Escape should return here.
@@ -454,7 +454,15 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
 
   return (
     <>
-      {empty && <p className="muted small pad">{t.sidebar.empty}</p>}
+      {/* No chats yet (9.3): one sentence and one action. */}
+      {empty && (
+        <div className="sidebar-empty pad">
+          <p className="muted small">{t.sidebar.empty}</p>
+          <a href="#/new" className="small">
+            {t.sidebar.startChat}
+          </a>
+        </div>
+      )}
       {pinned.length > 0 &&
         (() => {
           // Not a drop target: a conversation is pinned with its pin.

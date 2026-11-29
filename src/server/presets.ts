@@ -126,8 +126,8 @@ const BUILTINS: Builtin[] = [
     id: 'builtin-parallel',
     name: { 'zh-TW': '平行解題比較', en: 'Parallel comparison' },
     description: {
-      'zh-TW': '平行模式：三個 agent 同時、獨立解同一個問題，方便比較。',
-      en: 'Parallel: three agents solve the same problem independently at the same time, for easy comparison.',
+      'zh-TW': '平行模式：三位成員同時、獨立解同一個問題，方便比較。',
+      en: 'Parallel: three members solve the same problem independently at the same time, for easy comparison.',
     },
     settings: { mode: 'parallel', rounds: 1, maxHops: 6, permission: 'read-only' },
     agents: [

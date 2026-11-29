@@ -297,6 +297,8 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
   const approve =
     doc && doc.before === null ? t.outbox.document.create : note && note.before === null ? t.outbox.note.create : t.outbox.note.save;
   const posting = part.tool === 'slack_send_message' || part.tool === 'teams_send_message';
+  // A mail goes out as a mail ("Confirm and send"); a post or an invitation is confirmed as such.
+  const mail = part.tool === 'mail_send';
   // A fixed command's run whose code changed since it was pinned: Send waits for the user's approval, here.
   const changed = waiting && part.command?.changed?.length ? part.command : undefined;
   const status =
@@ -306,10 +308,14 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
         ? t.outbox.note.status[part.status]
         : posting && part.status === 'failed'
           ? t.outbox.deliveryFailed
-          : t.outbox.status[part.status];
+          : mail && part.status === 'sent'
+            ? t.outbox.mailSent
+            : t.outbox.status[part.status];
   return (
     <section
-      className={`outbox-card outbox-${part.status}`}
+      id={`outbox-${part.id}`}
+      tabIndex={-1}
+      className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}`}
       aria-label={doc ? t.outbox.document.label(agentName) : note ? t.outbox.note.label(agentName) : t.outbox.label(agentName)}
     >
       <header className="approval-head">
@@ -345,7 +351,7 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
           <p className="muted small">{doc ? t.outbox.document.hint : note ? t.outbox.note.hint : t.outbox.hint}</p>
           <div className="approval-actions">
             <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
-              {saving ? approve : t.outbox.send}
+              {saving ? approve : mail ? t.outbox.send : t.outbox.confirm}
             </button>
             <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
               {t.outbox.discard}
@@ -857,6 +863,12 @@ interface Props {
   onDeclinePlan: (messageId: string) => Promise<void>;
   /** The conversation's latest team design: one used at once still says how Grok trusts the folder. */
   latestPlan?: boolean;
+  /**
+   * A team design's members who answered its question since (`@A、@B`), and whether one still answers:
+   * a design used at once folds into one line then, the answer getting the room.
+   */
+  answeredBy?: string;
+  answering?: boolean;
   /** What the user can do now, only on a fallback card for the current question. */
   fallbackStatus?: string;
   /** The message of the conversation's schedule: a team design should have the members it @mentions. */
@@ -932,12 +944,16 @@ function PlanCard({
   running,
   leadReview,
   onLeadReview,
+  answeredBy,
+  answering,
 }: Pick<
   Props,
   | 'msg'
   | 'cwd'
   | 'agents'
   | 'latestPlan'
+  | 'answeredBy'
+  | 'answering'
   | 'fallbackStatus'
   | 'scheduleText'
   | 'onConfirmPlan'
@@ -951,6 +967,8 @@ function PlanCard({
   const { t, lang } = useI18n();
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  /** A folded design opened by the user (its details: the members, saving it as a template, lead review). */
+  const [open, setOpen] = useState(false);
   const plan = msg.plan!;
   const lead = leadLabel(plan.lead);
   const wording = planWording(plan, t, lead);
@@ -1046,12 +1064,33 @@ function PlanCard({
     </div>
   );
   const fallback = plan.source === 'fallback' ? fallbackExplanation(plan, t, lang) : undefined;
+  // Used at once and answering (or answered): one line, the answer gets the room. A design waiting for
+  // the user, or a fallback explaining itself, stays open.
+  const foldable = Boolean(answeredBy) && Boolean(plan.autoConfirmed) && !awaiting && !fallback && !plan.leadUnavailable;
+  if (foldable && !open)
+    return (
+      <section className="plan-card plan-folded" aria-label={t.plan.title}>
+        <Logo size={16} />
+        <span>{answering ? t.plan.answering(answeredBy!) : t.plan.answered(answeredBy!)}</span>
+        <span className="plan-fold-sep" aria-hidden>
+          ·
+        </span>
+        <button type="button" className="route-choice plan-unfold" aria-expanded={false} onClick={() => setOpen(true)}>
+          {t.plan.viewTeam}
+        </button>
+      </section>
+    );
   return (
     <PlanCardLayout msg={msg} className={`${plan.source ?? ''} ${awaiting ? 'awaiting' : ''}`}>
       <header className="plan-head">
         <Logo size={18} />
         <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
         {!fallback && !plan.leadUnavailable && <span className="muted small">{t.plan.by(lead)}</span>}
+        {foldable && (
+          <button type="button" className="route-choice plan-fold" aria-expanded onClick={() => setOpen(false)}>
+            {t.plan.hideTeam}
+          </button>
+        )}
       </header>
       {fallback ? (
         <>
@@ -1550,6 +1589,8 @@ export const MessageItem = memo(function MessageItem({
   onConfirmPlan,
   onDeclinePlan,
   latestPlan,
+  answeredBy,
+  answering,
   fallbackStatus,
   scheduleText,
   onSavePlan,
@@ -1613,6 +1654,8 @@ export const MessageItem = memo(function MessageItem({
           running={running}
           leadReview={leadReview}
           onLeadReview={onLeadReview}
+          answeredBy={answeredBy}
+          answering={answering}
         />
       );
     }
@@ -1919,12 +1962,13 @@ function AgentMessage({
             {onFollowUp && copyable && !msg.passed && msg.status === 'done' && (
               <button
                 type="button"
-                className="msg-action icon-action"
+                className="msg-action text-action"
                 title={followUpLabel}
                 aria-label={followUpLabel}
                 onClick={() => onFollowUp(msg.id)}
               >
-                <FollowUpIcon size={18} />
+                <FollowUpIcon size={16} />
+                <span aria-hidden>{t.message.followUpText}</span>
               </button>
             )}
             {copyable && onShare && (

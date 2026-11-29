@@ -1,5 +1,15 @@
 import { expect, test } from '../fixtures';
-import { chooseChatAction, awaitingPlan, openNewChat, openTeamChat, replies, settled, startChat } from '../support/app';
+import {
+  chooseChatAction,
+  awaitingPlan,
+  flowNext,
+  openNewChat,
+  openTeamChat,
+  replies,
+  settled,
+  startChat,
+  openMoreSettings,
+} from '../support/app';
 import { withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -21,13 +31,14 @@ test.describe('limits the environment sets', () => {
 
     const three = ['A', 'B', 'C'].map((name) => ({ name, provider: 'claude', role: '' }));
     await expect(relay.api('/api/presets', { body: { name: 'Too big', agents: three } })).rejects.toThrow(
-      '400 {"error":"At most 2 agents"}',
+      '400 {"error":"At most 2 members"}',
     );
   });
 
   test('a template larger than the limit says why it cannot be used, and the lead agent does not pick one', async ({ page, relay }) => {
     // The built-in templates have three members.
     await openNewChat(page);
+    await openMoreSettings(page);
     await page.locator('.template-library > summary').click();
     await page.locator('.preset-card', { hasText: 'Three-way debate' }).locator('.preset-main').click();
     await expect(page.getByRole('dialog')).toContainText('A team may have at most 2 members');
@@ -45,13 +56,17 @@ test.describe('limits the environment sets', () => {
 
   test("a schedule's hint gives the turn timeout RELAY_TURN_TIMEOUT_MIN sets", async ({ page }) => {
     await page.getByRole('button', { name: 'New automation' }).click();
-    await page.locator('.automation-options > summary').click();
+    await page.getByRole('textbox', { name: 'What should the team do?' }).fill('Check the build');
+    await flowNext(page).click();
+    await flowNext(page).click();
+    // How it runs, under the summary's More settings.
+    await openMoreSettings(page);
     await page.getByRole('radiogroup', { name: 'Actions outside the permission' }).getByRole('radio', { name: 'Ask me' }).click();
-    await expect(page.getByText('while you are away the agent waits (up to 90 minutes per turn)')).toBeVisible();
+    await expect(page.getByText('while you are away the member waits (up to 90 minutes per turn)')).toBeVisible();
   });
 
   test('Settings stops adding accounts at RELAY_MAX_ACCOUNTS', async ({ page }) => {
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const card = page.locator('#settings-grok');
     await card.locator('summary', { hasText: 'Add an account' }).click();
     const add = card.getByRole('button', { name: 'Add an account' });

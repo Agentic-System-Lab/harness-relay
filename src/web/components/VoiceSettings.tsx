@@ -12,7 +12,7 @@ import { SectionTitle } from './SectionTitle';
 
 const PILL_CLASS: Record<VoicePill, string> = { off: '', installing: 'warn', ready: 'ok', needsModel: 'warn', broken: 'off' };
 
-/** Settings → Voice input: the engine, the install, the models and the spoken language. */
+/** Settings → Appearance → Voice input: the engine, the install, the models and the spoken language. */
 export function VoiceCard() {
   const t = useT();
   const { status, setStatus, error } = useVoiceStatus();

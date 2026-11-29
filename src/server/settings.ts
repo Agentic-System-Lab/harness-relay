@@ -152,7 +152,7 @@ export const DEFAULT_BIN: Record<Provider, string> = {
 export const OPEN_AGENT_HOME_ENV = 'HARNESS_RELAY_AGENT_HOME';
 /**
  * Where an open agent's run learns the folders its CLI's homes were in before (a JSON list): an
- * agent-home folder used earlier in **Settings → Agent sessions**, or the data folder's own. What runs
+ * agent-home folder used earlier in **Settings → Advanced → Members' work history**, or the data folder's own. What runs
  * kept in their `private/` folders there is kept from this run too (`privateRoots`).
  */
 export const OPEN_AGENT_ROOTS_ENV = 'HARNESS_RELAY_AGENT_HOMES_BEFORE';
@@ -304,7 +304,7 @@ export class SettingsStore {
   /** The mail accounts and calendars Harness Relay's mail and calendar tools use. */
   readonly connectors: ConnectorStore;
   readonly slackPosting: SlackPosting;
-  /** Settings → Publish to the cloud: the Render and Neon keys and the apps published from previews. */
+  /** Settings → Advanced → Publish to the cloud: the Render and Neon keys and the apps published from previews. */
   readonly publish: PublishStore;
   /** The working directories' secrets (values in the credential store) and fixed commands. */
   readonly handoffs: HandoffStore;
@@ -834,7 +834,7 @@ export class SettingsStore {
   }
 
   /**
-   * Settings → Labs: the mode saved there; until it is changed there, the environment's (`RELAY_RLM`,
+   * Settings → Advanced → Labs: the mode saved there; until it is changed there, the environment's (`RELAY_RLM`,
    * else `RELAY_RUN_CODE`); else off.
    */
   labs(env: Pick<ServerConfig, 'runCode' | 'rlmModel'> = CONFIG): LabSettings & { source: 'saved' | 'env' | 'default' } {
@@ -846,7 +846,7 @@ export class SettingsStore {
     return { mode: 'off', source: 'default' };
   }
 
-  /** Keeps Settings → Labs' mode (validated by the caller: `validLabs()`), over the environment's from now on. */
+  /** Keeps Settings → Advanced → Labs' mode (validated by the caller: `validLabs()`), over the environment's from now on. */
   setLabs(labs: LabSettings): void {
     this.saveAppSetting('labs', JSON.stringify({ mode: labs.mode, ...(labs.mode === 'rlm' ? { rlmModel: labs.rlmModel } : {}) }));
   }

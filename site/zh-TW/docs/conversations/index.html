@@ -6,7 +6,7 @@
     <title>你的對話 · Harness Relay 文件</title>
     <meta
       name="description"
-      content="Harness Relay 文件：釘選、首席 agent 能替你整理的群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。"
+      content="Harness Relay 文件：釘選、首席成員能替你整理的群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。"
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/conversations/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/conversations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="你的對話 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="怎麼找到、釘選、分組與搜尋你的 Harness Relay 對話（首席 agent 會替新對話命名，也會建議群組怎麼整理），分支對話換個方式再試，瀏覽與下載 agent 做出來的檔案，在預覽面板試用團隊做的應用程式並發布到你自己的雲端帳號，把對話分享成連結，並在團隊完成或需要你時收到通知。"
+      content="怎麼找到、釘選、分組與搜尋你的 Harness Relay 對話（首席成員會替新對話命名，也會建議群組怎麼整理），分支對話換個方式再試，瀏覽與下載成員做出來的檔案，在預覽面板試用團隊做的應用程式並發布到你自己的雲端帳號，把對話分享成連結，並在團隊完成或需要你時收到通知。"
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/conversations/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-zh-TW.png" />
@@ -55,7 +55,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/conversations/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/conversations/",
         "name": "你的對話 · Harness Relay 文件",
-        "description": "Harness Relay 文件：釘選、首席 agent 能替你整理的群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。",
+        "description": "Harness Relay 文件：釘選、首席成員能替你整理的群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。",
         "inLanguage": "zh-TW",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -174,7 +174,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="文件" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面" data-pending="搜尋中…" data-failed="目前無法搜尋" data-results="找到 {n} 頁">
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">搜尋文件</label>
@@ -193,8 +193,8 @@
           <ul>
             <li><a href="../">總覽</a></li>
             <li><a href="../install/">安裝</a></li>
-            <li><a href="../agents/">連接你的 agent</a></li>
-            <li><a href="../first-chat/">第一個對話</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -217,6 +217,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="導覽路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>和團隊一起工作</li>
+            <li aria-current="page">你的對話</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>你的對話</h1>
           <div class="doc-actions">
@@ -226,9 +233,7 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          團隊說過的每句話都留在它的對話裡，列在側邊欄。這一頁說明怎麼整理對話、回頭換個方式再試、查看 agent 做出來的檔案、分享對話，以及在團隊完成或需要你時收到通知。
-        </p>
+        <p class="lead">讀完你就能從側邊欄找回對話、打開成果檔，並在做完時得到通知。</p>
       </header>
 
       <nav class="doc-toc" aria-label="本頁內容">
@@ -262,8 +267,6 @@
                 <li><a href="#files" aria-label="瀏覽檔案概覽">概覽</a></li>
                 <li><a href="#app-preview">試用團隊做的應用程式</a></li>
                 <li><a href="#app-publish">發布應用程式</a></li>
-                <li><a href="#render-setup">一步步設定 Render</a></li>
-                <li><a href="#neon-setup">一步步設定 Neon</a></li>
               </ol>
             </details>
           </li>
@@ -274,6 +277,16 @@
               <ol>
                 <li><a href="#notifications" aria-label="通知概覽">概覽</a></li>
                 <li><a href="#notification-bell">鈴鐺</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#trouble">遇到問題</a></li>
+          <li>
+            <details>
+              <summary>進階</summary>
+              <ol>
+                <li><a href="#render-setup">一步步設定 Render</a></li>
+                <li><a href="#neon-setup">一步步設定 Neon</a></li>
               </ol>
             </details>
           </li>
@@ -293,16 +306,16 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row"><span class="keep">等你核准</span></th>
-                <td>有 agent 在等你核准。</td>
+                <th scope="row"><span class="keep">需要你決定</span></th>
+                <td>有成員在等你決定。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">等你確認團隊</span></th>
-                <td>首席 agent 為你的問題設計好團隊了。確認後團隊就會回答。</td>
+                <td>首席成員為你的問題設計好團隊了。確認後團隊就會回答。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">等你回答</span></th>
-                <td>有 agent 問了你問題，或給了你要做的步驟，團隊在等你回答。</td>
+                <td>有成員問了你問題，或給了你要做的步驟，團隊在等你回答。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">目標卡住了</span></th>
@@ -325,7 +338,7 @@
           <p>時間前面的時鐘代表這個對話有自動任務。滑過它可以看下一次的時間；上次沒有送出，或上次檢查失敗時，它會變成琥珀色。</p>
           <ul>
             <li>
-              <b>標題</b>：新對話會先以第一則訊息的第一行命名，接著首席 agent 會在背景替它取一個簡短的標題。你自己取的標題會保留。想一直用第一行，請到「設定」的<b>首席助理</b>下取消勾選<b>自動為新對話命名</b>。
+              <b>標題</b>：新對話會先以第一則訊息的第一行命名，接著首席成員會在背景替它取一個簡短的標題。你自己取的標題會保留。想一直用第一行，請到<b>設定 → 成員 → 首席成員</b>取消勾選<b>自動為新對話命名</b>。
             </li>
             <li><b>重新命名</b>對話：點聊天畫面上方的標題。</li>
             <li><b>刪除</b>對話：在側邊欄滑過它，按 ×。從它分支出去的對話會保留。</li>
@@ -358,11 +371,11 @@
             <li>按群組名稱可以收合它。要重新命名或刪除群組，滑過名稱，按鉛筆或 ×。</li>
           </ul>
           <p>
-            有了群組之後，首席 agent 會幫你分類新對話：它讀第一則訊息，把對話放進最適合的群組（決定前會顯示 <b>分類中…</b>），都不適合就留在 <b>其他</b>。每個對話只分類一次，你自己移動過的對話不會被移走。
+            有了群組之後，首席成員會幫你分類新對話：它讀第一則訊息，把對話放進最適合的群組（決定前會顯示 <b>分類中…</b>），都不適合就留在 <b>其他</b>。每個對話只分類一次，你自己移動過的對話不會被移走。
           </p>
           <p>
-            要整理現有的對話，按 <b>新群組</b> 旁邊有 Harness Relay 標誌的按鈕（<b>請首席 agent 整理群組</b>）。在 <b>整理群組</b> 裡，想的話可以說說要怎麼分（例如「依客戶分組」），再按
-            <b>取得建議</b>。首席 agent 會讀對話標題，建議要新增的群組、要改的名稱與要搬移的對話，每項都有勾選框，預設全部勾選。取消勾選你不要的，再按 <b>套用 N 項</b>：在那之前什麼都不會變。這樣搬移的對話算是你自己移動的。
+            要整理現有的對話，按 <b>新群組</b> 旁邊有 Harness Relay 標誌的按鈕（<b>請首席成員整理群組</b>）。在 <b>整理群組</b> 裡，想的話可以說說要怎麼分（例如「依客戶分組」），再按
+            <b>取得建議</b>。首席成員會讀對話標題，建議要新增的群組、要改的名稱與要搬移的對話，每項都有勾選框，預設全部勾選。取消勾選你不要的，再按 <b>套用 N 項</b>：在那之前什麼都不會變。這樣搬移的對話算是你自己移動的。
           </p>
           <h3 id="search-conversations">搜尋</h3>
           <p>
@@ -372,16 +385,16 @@
 
         <section id="messages" aria-labelledby="messages-title">
           <h2 id="messages-title">複製、編輯、重試與分支</h2>
-          <p>訊息下方的小按鈕都是圖示，指著按鈕就會顯示名稱。agent 回覆下方的按鈕一直顯示；你自己的訊息要滑過才會出現（手機與平板上一直顯示）。</p>
+          <p>訊息下方的小按鈕都是圖示，指著按鈕就會顯示名稱。成員回覆下方的按鈕一直顯示；你自己的訊息要滑過才會出現（手機與平板上一直顯示）。</p>
           <ul>
             <li><b>複製</b>：把這則訊息照原樣複製成 Markdown，連結與表格都保留。</li>
             <li>
               <b>編輯</b>（在你自己的訊息下方）：修改後重新送出。這則之後的內容都會被刪除，團隊從這裡重新回答。被刪除的回覆改過的檔案<b>不會</b>還原：如果有回覆改過檔案，會先請你確認。
             </li>
-            <li><b>重試</b>（在回覆下方）：讓這位 agent 重新回答。它的回覆與之後的所有內容都會被刪除；不是接力模式時，同一輪排在它後面的成員也會重新回答。</li>
+            <li><b>重試</b>（在回覆下方）：讓這位成員重新回答。它的回覆與之後的所有內容都會被刪除；不是接力模式時，同一輪排在它後面的成員也會重新回答。</li>
           </ul>
           <h3 id="branch-a-conversation">分支對話</h3>
-          <p>從側欄的 <b>從這裡開對話</b> 可帶入最近已完成的回覆；從回覆下方的 <b>分支對話</b> 則可指定截止點。確認回覆時間與開頭，選 <b>帶入紀錄，開新議題</b>，就會在目前群組的頂層開啟新對話，並保留來源連結。你可以單獨移動新議題，交代新的目標。選 <b>建立子分支</b> 則會留在同一串分支中，原有的提問也會等待回答。</p>
+          <p>從側欄的 <b>從這裡另開一個對話</b> 可帶入最近已完成的回覆；從回覆下方的 <b>分支對話</b> 則可指定截止點。對話框 <b>從這則回覆另開一個對話</b> 會標出新對話帶到哪一則為止：確認回覆時間與開頭，選 <b>帶著紀錄，換個問法</b>，就會在目前群組的頂層開啟新對話，並保留來源連結。你可以單獨移動這個新對話，交代新的目標。選 <b>從這裡分出去</b> 則會留在同一串分支中，原有的提問也會等待回答。按 <b>建立新對話</b> 就會複製過去。</p>
           <figure class="doc-figure">
             <picture>
               <source media="(max-width: 600px)" srcset="../../../assets/media/docs/conversations-choice-phone-zh-TW.webp" width="390" height="780" />
@@ -396,7 +409,7 @@
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
-              <p><b>檔案不會倒回去。</b>兩個對話在同一個資料夾工作，檔案是原本的對話留下的樣子，不是你分支的那則回覆當時的樣子。分支裡的 agent 會被告知這一點。</p>
+              <p><b>檔案不會倒回去。</b>兩個對話在同一個資料夾工作，檔案是原本的對話留下的樣子，不是你分支的那則回覆當時的樣子。分支裡的成員會被告知這一點。</p>
             </div>
           </div>
           <p>
@@ -416,22 +429,22 @@
 
         <section id="files" aria-labelledby="files-title">
           <h2 id="files-title">瀏覽檔案</h2>
-          <p>聊天畫面上方的 <b>⋯ → 檔案</b> 會打開這個對話的工作目錄。點檔案就能預覽：程式碼附行號，Markdown 會排版，Jupyter 筆記本會逐格顯示內容和已儲存的輸出，也能看圖片和影片。</p>
+          <p>聊天畫面上方的 <b>⋯ → 檔案</b> 會打開這個對話的資料夾。點檔案就能預覽：程式碼附行號，Markdown 會排版，Jupyter 筆記本會逐格顯示內容和已儲存的輸出，也能看圖片和影片。</p>
           <ul>
             <li><b>下載</b>：把任何檔案存到你正在用的裝置，手機也可以，包括無法預覽的檔案，例如 PDF 或簡報。</li>
             <li><b>複製路徑</b>：複製檔案的完整路徑。</li>
             <li>
               工具列最右邊的下載鈕會把目前所在的資料夾下載成 ZIP 檔；列表中資料夾旁的下載鈕也一樣。資料夾太大無法打包時（通常是因為 <code>node_modules</code> 這類資料夾），如果它在 git repository 裡，會改成只下載沒被 git 忽略的檔案。
             </li>
-            <li>平行模式下，也可以選某位 agent 自己的那份資料夾，在套用前先看它的結果。</li>
+            <li>平行模式下，也可以選某位成員自己的那份資料夾，在套用前先看它的結果。</li>
           </ul>
-          <p>agent 為你做出的檔案，也會在它的回覆裡顯示成附有下載箭頭的連結：點一下就能存下檔案。在手機上，列表和預覽輪流顯示，按 <b>返回列表</b> 回去。</p>
-          <p>你也可以自己修改檔案，用手機也行，不必請 agent 代勞：例如在 <code>queue.csv</code> 加一列。</p>
+          <p>成員為你做出的檔案，也會在它的回覆裡顯示成附有下載箭頭的連結：點一下就能存下檔案。在手機上，列表和預覽輪流顯示，按 <b>返回列表</b> 回去。</p>
+          <p>你也可以自己修改檔案，用手機也行，不必請成員代勞：例如在 <code>queue.csv</code> 加一列。</p>
           <ul>
-            <li><b>編輯</b>：在文字框中打開文字檔（最多 512 KB），按 <b>儲存</b> 寫回。如果你打開之後，agent 或另一台裝置存過這個檔案，儲存會被拒絕：先複製你的修改，再按 <b>重新載入</b>。</li>
+            <li><b>編輯</b>：在文字框中打開文字檔（最多 512 KB），按 <b>儲存</b> 寫回。如果你打開之後，成員或另一台裝置存過這個檔案，儲存會被拒絕：先複製你的修改，再按 <b>重新載入</b>。</li>
             <li><b>新增檔案</b>（<b>預覽這個資料夾</b>旁邊的 <b>+</b> 按鈕）：在目前所在的資料夾建立一個空檔案。<b>上傳檔案</b>（它旁邊的 <b>↑</b> 按鈕），或把檔案拖到列表上，會把檔案放進這個資料夾，每個最多 20 MB；同名的檔案要你同意後才會被取代。</li>
             <li><b>刪除</b>（每一列的垃圾桶，在大小或箭頭之前）：在你同意後刪除檔案，或資料夾連同裡面的所有東西。刪除後無法復原；在 git repository 裡，已經 commit 的內容可以用 git 找回來。</li>
-            <li>團隊正在這個資料夾寫入時，儲存、上傳和刪除會被拒絕，要等它結束再試一次，這樣每則回覆仍然只顯示那位 agent 改的內容。agent 自己的那份資料夾維持唯讀：請改為套用它的結果。</li>
+            <li>團隊正在這個資料夾寫入時，儲存、上傳和刪除會被拒絕，要等它結束再試一次，這樣每則回覆仍然只顯示那位成員改的內容。成員自己的那份資料夾維持唯讀：請改為套用它的結果。</li>
           </ul>
           <h3 id="app-preview">試用團隊做的應用程式</h3>
           <p>選取 HTML 頁面、Node.js 專案的 <code>package.json</code>，或 <code>Dockerfile</code>、compose 檔，再按 <b>預覽應用程式</b>。也可以按回覆中連結旁的同一個按鈕，或進入資料夾後按 <b>預覽這個資料夾</b>。平行模式下，回覆中的連結會使用該成員的檔案。</p>
@@ -442,14 +455,14 @@
             </a>
             <figcaption>在手機上也能直接操作預覽中的網頁。</figcaption>
           </figure>
-          <p>Relay 會自動判斷如何啟動應用程式。靜態 HTML 或含 <code>index.html</code> 的靜態資料夾會直接開啟；所在資料夾大到無法整個複製時（例如大型工作目錄的最上層），只會帶著網頁本身和它用到的檔案開啟。若 npm 專案含有 lockfile，並提供 start 指令或預設的 <code>server.js</code>，就會執行 <code>npm start</code>；只有建置指令的前端會執行 <code>npm run build</code>。<code>Dockerfile</code> 或 <code>compose.yaml</code> 可以是任何語言：面板先在終端機顯示建置過程，應用程式提供網頁後就顯示網頁；在終端機執行的程式則留在終端機，可以在裡面輸入、用其他參數再執行一次，或開啟 shell。</p>
+          <p>Relay 會自動判斷如何啟動應用程式。靜態 HTML 或含 <code>index.html</code> 的靜態資料夾會直接開啟；所在資料夾大到無法整個複製時（例如大型資料夾的最上層），只會帶著網頁本身和它用到的檔案開啟。若 npm 專案含有 lockfile，並提供 start 指令或預設的 <code>server.js</code>，就會執行 <code>npm start</code>；只有建置指令的前端會執行 <code>npm run build</code>。<code>Dockerfile</code> 或 <code>compose.yaml</code> 可以是任何語言：面板先在終端機顯示建置過程，應用程式提供網頁後就顯示網頁；在終端機執行的程式則留在終端機，可以在裡面輸入、用其他參數再執行一次，或開啟 shell。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/app-preview-terminal-zh-TW.webp">
               <img src="../../../assets/media/docs/app-preview-terminal-zh-TW.webp" width="768" height="450" alt="預覽面板中由 Dockerfile 建置的終端機程式，上方有「再執行一次」、「指令」與「開啟 shell」。" loading="lazy" />
             </a>
             <figcaption>在終端機執行的程式會留在終端機：可以直接輸入、用其他參數再執行一次，或開啟 shell。</figcaption>
           </figure>
-          <p>只有建置會連網。沒有任何執行方式的資料夾，會提供 <b>請 agent 加上 Dockerfile</b>。這類預覽需要 Docker Compose v2，Docker Desktop 與 OrbStack 都已內建。執行 Relay 的電腦若缺少 Docker，在支援的系統上可按 <b>安裝 Docker</b>。若已安裝，請啟動本機的 Linux 容器引擎。Docker 就緒後，Relay 會自動繼續預覽。</p>
+          <p>只有建置會連網。沒有任何執行方式的資料夾，會提供 <b>請成員加上 Dockerfile</b>。這類預覽需要 Docker Compose v2，Docker Desktop 與 OrbStack 都已內建。執行 Relay 的電腦若缺少 Docker，在支援的系統上可按 <b>安裝 Docker</b>。若已安裝，請啟動本機的 Linux 容器引擎。Docker 就緒後，Relay 會自動繼續預覽。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/app-preview-docker-setup-zh-TW.webp">
               <img src="../../../assets/media/docs/app-preview-docker-setup-zh-TW.webp" width="460" height="191" alt="「設定 Docker」視窗中的「安裝 Docker」、「重新檢查」與「取消」按鈕。" loading="lazy" />
@@ -458,7 +471,7 @@
           </figure>
           <p>按 <b>將錯誤加入訊息</b>，寫下剛才的操作後再送出。按 <b>重新載入頁面</b> 會重新載入這次執行的頁面。修改完成後，按 <b>重建預覽</b> 載入新副本。重新整理 Relay 聊天頁面會關閉預覽。按 <b>停止預覽</b> 會關閉這次執行並清除後端暫存資料。手機另外需要<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#應用程式預覽">專用的 HTTPS 預覽網域</a>。</p>
           <h3 id="app-publish">發布應用程式</h3>
-          <p>預覽沒問題之後，按預覽面板的 <b>發布…</b>，就能放上你自己的免費帳號：<a href="https://render.com">Render</a> 執行網站或後端，<a href="https://neon.com">Neon</a> 存放它的 PostgreSQL 資料庫。先在 <b>設定 → 發布到雲端</b> 填入它們的 API 金鑰（一步步說明：<a href="#render-setup">Render</a>、<a href="#neon-setup">Neon</a>），並和分享一樣登入 GitHub CLI（<code>gh</code>）。Render 從你 GitHub 帳號裡的私人儲存庫建置每個應用程式，所以請讓 <a href="https://github.com/apps/render/installations/new">Render 的 GitHub App</a> 能存取你的儲存庫。</p>
+          <p>預覽沒問題之後，按預覽面板的 <b>發布…</b>，就能放上你自己的免費帳號：<a href="https://render.com">Render</a> 執行網站或後端，<a href="https://neon.com">Neon</a> 存放它的 PostgreSQL 資料庫。先在 <b>設定 → 進階 → 發布到雲端</b> 填入它們的 API 金鑰（一步步說明：<a href="#render-setup">Render</a>、<a href="#neon-setup">Neon</a>），並和分享一樣登入 GitHub CLI（<code>gh</code>）。Render 從你 GitHub 帳號裡的私人儲存庫建置每個應用程式，所以請讓 <a href="https://github.com/apps/render/installations/new">Render 的 GitHub App</a> 能存取你的儲存庫。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/app-publish-settings-zh-TW.webp">
               <img src="../../../assets/media/docs/app-publish-settings-zh-TW.webp" width="952" height="807" alt="設定 → 發布到雲端：已儲存 Render 與 Neon 的金鑰，並列出一個已發布的應用程式。" loading="lazy" />
@@ -472,163 +485,39 @@
             </a>
             <figcaption>有 PostgreSQL 的 compose 應用程式：Render 執行應用程式，Neon 存放資料庫。</figcaption>
           </figure>
-          <p>上線的就是你試過的內容：預覽開始後檔案若有改變，請先重建預覽並試過。<b>發布更新</b> 會在同一個服務上部署新的 commit。免費 web service 閒置 15 分鐘會休眠，喚醒約需一分鐘。在設定按 <b>取消發布</b> 會刪除 Render 服務，勾選時也刪除它的 Neon 資料庫；儲存庫會留在 GitHub。</p>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>金鑰保存在憑證儲存區，不會交給 agent。只有你的點擊會發布：agent 不能發布、取消發布或讀取這些設定。</p>
-            </div>
-          </div>
-          <h3 id="render-setup">一步步設定 Render</h3>
-          <p>第一次發布前做一次就好。免費的 <a href="https://render.com">Render</a> 帳號就夠了；用 GitHub 註冊最簡單，因為 Render 是從你的 GitHub 建置每個應用程式。這些截圖是為 Harness Relay 設定一個真正的帳號時拍的，用這把金鑰也真的發布了一個靜態網頁和一個用 PostgreSQL 的 Node 應用程式。</p>
-          <ol class="doc-steps">
-            <li>
-              <p>在 Render 的 dashboard 右上角打開帳號選單，選 <b>Account settings</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-1-menu.webp">
-                  <img src="../../../assets/media/docs/publish-render-1-menu.webp" width="560" height="322" alt="Render 右上角的帳號選單已打開，框起 Account settings。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>在 <b>API Keys</b>（右側清單也有），選 <b>Create API key</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-2-api-keys.webp">
-                  <img src="../../../assets/media/docs/publish-render-2-api-keys.webp" width="958" height="446" alt="Render 的 Account settings 停在 API Keys，框起 Create API key 按鈕。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>幫金鑰取一個認得出來的名字，例如 <code>Harness Relay</code>，選 <b>Continue</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-3-name.webp">
-                  <img src="../../../assets/media/docs/publish-render-3-name.webp" width="592" height="280" alt="建立 API 金鑰：名稱填了 Harness Relay，框起 Continue。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>選應用程式要放的工作區。一把金鑰只能用在這個工作區。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-4-workspace.webp">
-                  <img src="../../../assets/media/docs/publish-render-4-workspace.webp" width="608" height="616" alt="建立 API 金鑰時選工作區，框起那個工作區。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>只給發布需要的權限。打開 <b>Services</b>：服務選 <b>Read &amp; write</b>，它的環境變數選 <b>Write</b>（Harness Relay 建立服務時會一起設定應用程式的環境變數）。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-5-services.webp">
-                  <img src="../../../assets/media/docs/publish-render-5-services.webp" width="592" height="600" alt="權限步驟：Services 已打開，服務設為 Read and write，環境變數設為 Write。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>打開 <b>Deploys</b>，把 <b>Run deployments</b> 設為 <b>Run</b>。其他都不用開，選 <b>Generate API key</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-6-deploys.webp">
-                  <img src="../../../assets/media/docs/publish-render-6-deploys.webp" width="592" height="600" alt="權限步驟：Deploys 已打開，Run deployments 設為 Run，框起 Generate API key。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>現在就複製金鑰：Render 只會顯示這一次。然後選 <b>Done</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-7-key.webp">
-                  <img src="../../../assets/media/docs/publish-render-7-key.webp" width="592" height="275" alt="API key created，金鑰本身已模糊處理，框起 Done。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>讓 Render 讀得到 Harness Relay 建立的私人儲存庫。在 GitHub 打開 <a href="https://github.com/settings/installations">Settings → Applications</a>，在 Render 旁選 <b>Configure</b>（還沒有的話，先<a href="https://github.com/apps/render/installations/new">安裝 Render 的 GitHub App</a>），把 <b>Repository access</b> 設為 <b>All repositories</b>（或保留 <b>Only select repositories</b>，每次加入 Harness Relay 建立的儲存庫），再選 <b>Save</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-8-github.webp">
-                  <img src="../../../assets/media/docs/publish-render-8-github.webp" width="964" height="300" alt="GitHub 上 Render 的 GitHub App 設定，Repository access 設為 All repositories，已框起。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>在 Harness Relay 打開 <b>設定 → 發布到雲端</b>，把金鑰貼進 <b>Render</b> 區，選 <b>儲存</b>。Relay 會檢查金鑰並顯示它的工作區；再選應用程式要跑的區域。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-render-relay-zh-TW.webp">
-                  <img src="../../../assets/media/docs/publish-render-relay-zh-TW.webp" width="934" height="265" alt="設定的發布到雲端：Render 區已儲存金鑰、顯示工作區，並可選擇區域。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-          </ol>
-          <h3 id="neon-setup">一步步設定 Neon</h3>
-          <p>只有用 PostgreSQL 資料庫的應用程式需要。免費的 <a href="https://neon.com">Neon</a> 帳號就夠了。Harness Relay 需要的是<b>個人</b> API 金鑰：組織的金鑰列不出你所在的組織。</p>
-          <ol class="doc-steps">
-            <li>
-              <p>在 <a href="https://console.neon.tech">Neon 的 console</a> 右上角打開帳號選單，選 <b>Account</b> 底下的 <b>Settings</b>（不是組織的 <b>Manage</b>）。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-neon-1-menu.webp">
-                  <img src="../../../assets/media/docs/publish-neon-1-menu.webp" width="520" height="442" alt="Neon 的帳號選單已打開，框起 Account 底下的 Settings。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>在 <b>Personal API keys</b>，選 <b>Create new API key</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-neon-2-api-keys.webp">
-                  <img src="../../../assets/media/docs/publish-neon-2-api-keys.webp" width="822" height="136" alt="Neon 的帳號設定停在 Personal API keys，框起 Create new API key。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>幫金鑰取名，例如 <code>Harness Relay</code>，選 <b>Create</b>。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-neon-3-name.webp">
-                  <img src="../../../assets/media/docs/publish-neon-3-name.webp" width="424" height="244" alt="建立新的 API 金鑰：名稱為 Harness Relay，框起 Create。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>現在就複製 token：Neon 只會顯示這一次。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-neon-4-key.webp">
-                  <img src="../../../assets/media/docs/publish-neon-4-key.webp" width="524" height="343" alt="API key successfully created，token 已模糊處理，框起 Copy and close。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>在 Harness Relay 把它貼進 <b>設定 → 發布到雲端</b> 的 <b>Neon</b> 區，選 <b>儲存</b>。如果金鑰能用在好幾個組織（例如一個由 Vercel 管理的），選資料庫要放的那一個。</p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/publish-neon-relay-zh-TW.webp">
-                  <img src="../../../assets/media/docs/publish-neon-relay-zh-TW.webp" width="934" height="246" alt="設定的發布到雲端：Neon 區已儲存金鑰，並可選擇組織。" loading="lazy" />
-                </a>
-              </figure>
-            </li>
-          </ol>
+          <p>上線的就是你試過的內容：預覽開始後檔案若有改變，請先重建預覽並試過。<b>發布更新</b> 會在同一個服務上部署新的 commit。免費 web service 閒置 15 分鐘會休眠，喚醒約需一分鐘。在 <b>設定 → 進階 → 發布到雲端</b> 按 <b>取消發布</b> 會刪除 Render 服務，勾選時也刪除它的 Neon 資料庫；儲存庫會留在 GitHub。</p>
+          <p>金鑰保存在憑證儲存區，不會交給成員。只有你的點擊會發布：成員不能發布、取消發布或讀取這些設定。</p>
         </section>
 
         <section id="share" aria-labelledby="share-title">
           <h2 id="share-title">分享對話</h2>
           <p>
-            聊天畫面上方的 <b>⋯ → 分享</b> 會分享整段對話；回覆下方的 <b>分享</b> 會分享到這則回覆為止的所有內容。工具呼叫、思考過程、待辦清單、核准與變更的檔案都不包含在內。對話框提供兩種方式：
+            聊天畫面上方的 <b>⋯ → 分享</b> 會分享整段對話；回覆下方的 <b>分享</b> 會分享到這則回覆為止的所有內容。工具呼叫、思考過程、待辦清單、核准與變更的檔案都不包含在內。對話框 <b>把這段對話分享出去</b> 提供兩種方式：
           </p>
           <ul>
             <li><b>複製成 Markdown</b>：複製文字，每則都標明是誰說的。</li>
             <li>
-              <b>建立連結</b>：做出一個和畫面上聊天室一樣的頁面，再用你的 GitHub CLI（<code>gh</code>）放上網路，成為一個 <i>secret gist</i>。有連結的人都能打開，但它不會被列出，也搜尋不到。
+              <b>建立分享連結</b>：做出一個和畫面上聊天室一樣的頁面，再用你的 GitHub CLI（<code>gh</code>）放上網路，成為一個 <i>secret gist</i>。有連結的人都能打開，但它不會被列出，也搜尋不到。
             </li>
           </ul>
           <p>
-            建立連結需要 <a href="https://cli.github.com">GitHub CLI</a>，並登入你的 GitHub 帳號。還沒安裝時，對話框會說明怎麼安裝；還沒登入時，按那裡的 <b>登入 GitHub</b> 會顯示一組一次性代碼，到 GitHub 的頁面輸入即可，不必開終端機。這會登入執行 Harness Relay 那台電腦上的 <code>gh</code>，那裡每個使用 gh 的程式都能用，包括 agent。
+            建立連結需要 <a href="https://cli.github.com">GitHub CLI</a>，並登入你的 GitHub 帳號。還沒安裝時，對話框會說明怎麼安裝；還沒登入時，按那裡的 <b>登入 GitHub</b> 會顯示一組一次性代碼，到 GitHub 的頁面輸入即可，不必開終端機。這會登入執行 Harness Relay 那台電腦上的 <code>gh</code>，那裡每個使用 gh 的程式都能用，包括成員。
           </p>
-          <p>回覆連到你電腦上的檔案時（例如 agent 寫的報告），對話框會列出這些檔案，由你決定附上哪些。檔名看起來可能含有機密的，例如 <code>.env</code> 或金鑰，一開始不會勾選。</p>
-          <div class="doc-note">
+          <p>回覆連到你電腦上的檔案時（例如成員寫的報告），對話框會列出這些檔案，由你決定附上哪些。檔名看起來可能含有機密的，例如 <code>.env</code> 或金鑰，一開始不會勾選。</p>
+          <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>secret gist 只是不公開列出，並不是私人的：任何拿到連結的人，都能打開頁面並下載一起附上的檔案。</p>
             </div>
           </div>
-          <p><b>設定 → 分享的對話</b> 會列出你建立的每個連結。移除連結會在 GitHub 上刪除它，連結和附上的檔案都會失效。</p>
+          <p>分享出去的頁面最上方有一列，寫著對話標題、分享的日期（例如 <b>分享於 2026年11月29日</b>）和 <b>這是分享的副本</b>，旁邊是連結 <b>用 Harness Relay 打開自己的團隊 →</b>。當時等你決定的卡片會變成灰色，標題是 <b>當時等待決定</b>，頁上的按鈕都不能按：看的人不必替你決定任何事。</p>
+          <p><b>設定 → 進階 → 分享</b> 會列出你建立的每個連結。移除連結會在 GitHub 上刪除它，連結和附上的檔案都會失效。</p>
         </section>
 
         <section id="notifications" aria-labelledby="notifications-title">
           <h2 id="notifications-title">通知</h2>
           <p>
-            Harness Relay 可以在團隊回覆完、以及需要你（核准、確認團隊、回答問題）的時候告訴你。在 <b>設定與登入 → 通知與提示音</b> 開啟；你用的每個瀏覽器、每支手機各自設定：
+            Harness Relay 可以在團隊回覆完、以及需要你決定、確認團隊或回答問題的時候告訴你。在 <b>設定 → 通知</b> 開啟；你用的每個瀏覽器、每支手機各自設定：
           </p>
           <ul>
             <li><b>顯示系統通知</b>：跳出系統通知，寫著對話標題、誰回覆了，以及回覆的開頭。點一下就會打開那個對話。</li>
@@ -638,27 +527,158 @@
           <p>
             視窗在前景時，你正在看的對話不會通知。在手機上，即使螢幕鎖定也能收到通知：見<a href="../phone/">在手機上使用</a>。在桌面 app 裡，視窗開著時才會跳出通知；想在關掉視窗後也收到回覆的通知，請同時在瀏覽器裡打開 Harness Relay，並在那裡開啟通知。
           </p>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>通知會顯示回覆的開頭，或核准要執行的指令，所以可能出現在鎖定的手機上。若要保密，請在手機的設定裡選擇在鎖定畫面隱藏通知預覽。</p>
-            </div>
-          </div>
+          <p>通知會顯示回覆的開頭，或成員要你核准的指令，所以可能出現在鎖定的手機上。若要保密，請在手機的設定裡選擇在鎖定畫面隱藏通知預覽。</p>
           <h3 id="notification-bell">鈴鐺</h3>
           <p>
-            側邊欄頂端的鈴鐺會收著每一則通知，不管你在上面怎麼選：回覆完成或出錯、等你核准或處理的項目、等你確認的團隊、問你的問題，以及卡住的目標。紅色數字是還沒讀的則數，每個登入的瀏覽器看到的都是同一份。點一則就會打開它的對話；打開對話也會把它的通知標為已讀。列表下方有 <b>全部標為已讀</b> 與 <b>清除全部</b>。
+            側邊欄頂端的鈴鐺會收著每一則通知，不管你在上面怎麼選：回覆完成或出錯、需要你決定的項目、等你確認的團隊、問你的問題，以及卡住的目標。紅色數字是還沒讀的則數，每個登入的瀏覽器看到的都是同一份。點一則就會打開它的對話；打開對話也會把它的通知標為已讀。列表下方有 <b>全部標為已讀</b> 與 <b>清除全部</b>。
           </p>
           <figure class="doc-figure">
             <img
               src="../../../assets/media/docs/conversations-inbox-zh-TW.webp"
               width="1280"
               height="800"
-              alt="從側邊欄頂端的鈴鐺打開的「通知收件匣」：一則未讀通知寫著 LogAnalyst 回覆完了，附上回覆的開頭；較早的一則寫著首席 agent 設計好團隊了，等你確認。下方有「清除全部」與「全部標為已讀」。"
+              alt="從側邊欄頂端的鈴鐺打開的「通知收件匣」：一則未讀通知寫著 LogAnalyst 回覆完了，附上回覆的開頭；較早的一則寫著首席成員設計好團隊了，等你確認。下方有「清除全部」與「全部標為已讀」。"
               loading="lazy"
             />
             <figcaption>團隊完成後，鈴鐺裡的通知。取自使用情境<a href="../../use-cases/#triage-an-alert">告警一響，就開始排查</a>的一個畫面。</figcaption>
           </figure>
         </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>側邊欄找不到對話，用上方搜尋，找的是標題。</p>
+        </section>
+
+        <p class="doc-next"><a href="../automations/">下一步 → 到時間自己做</a></p>
+
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="render-setup" aria-labelledby="render-setup-title">
+            <h2 id="render-setup-title">一步步設定 Render</h2>
+            <p>第一次發布前做一次就好。免費的 <a href="https://render.com">Render</a> 帳號就夠了；用 GitHub 註冊最簡單，因為 Render 是從你的 GitHub 建置每個應用程式。這些截圖是為 Harness Relay 設定一個真正的帳號時拍的，用這把金鑰也真的發布了一個靜態網頁和一個用 PostgreSQL 的 Node 應用程式。</p>
+            <ol class="doc-steps">
+              <li>
+                <p>在 Render 的 dashboard 右上角打開帳號選單，選 <b>Account settings</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-1-menu.webp">
+                    <img src="../../../assets/media/docs/publish-render-1-menu.webp" width="560" height="322" alt="Render 右上角的帳號選單已打開，框起 Account settings。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>在 <b>API Keys</b>（右側清單也有），選 <b>Create API key</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-2-api-keys.webp">
+                    <img src="../../../assets/media/docs/publish-render-2-api-keys.webp" width="958" height="446" alt="Render 的 Account settings 停在 API Keys，框起 Create API key 按鈕。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>幫金鑰取一個認得出來的名字，例如 <code>Harness Relay</code>，選 <b>Continue</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-3-name.webp">
+                    <img src="../../../assets/media/docs/publish-render-3-name.webp" width="592" height="280" alt="建立 API 金鑰：名稱填了 Harness Relay，框起 Continue。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>選應用程式要放的工作區。一把金鑰只能用在這個工作區。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-4-workspace.webp">
+                    <img src="../../../assets/media/docs/publish-render-4-workspace.webp" width="608" height="616" alt="建立 API 金鑰時選工作區，框起那個工作區。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>只給發布需要的權限。打開 <b>Services</b>：服務選 <b>Read &amp; write</b>，它的環境變數選 <b>Write</b>（Harness Relay 建立服務時會一起設定應用程式的環境變數）。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-5-services.webp">
+                    <img src="../../../assets/media/docs/publish-render-5-services.webp" width="592" height="600" alt="權限步驟：Services 已打開，服務設為 Read and write，環境變數設為 Write。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>打開 <b>Deploys</b>，把 <b>Run deployments</b> 設為 <b>Run</b>。其他都不用開，選 <b>Generate API key</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-6-deploys.webp">
+                    <img src="../../../assets/media/docs/publish-render-6-deploys.webp" width="592" height="600" alt="權限步驟：Deploys 已打開，Run deployments 設為 Run，框起 Generate API key。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>現在就複製金鑰：Render 只會顯示這一次。然後選 <b>Done</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-7-key.webp">
+                    <img src="../../../assets/media/docs/publish-render-7-key.webp" width="592" height="275" alt="API key created，金鑰本身已模糊處理，框起 Done。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>讓 Render 讀得到 Harness Relay 建立的私人儲存庫。在 GitHub 打開 <a href="https://github.com/settings/installations">Settings → Applications</a>，在 Render 旁選 <b>Configure</b>（還沒有的話，先<a href="https://github.com/apps/render/installations/new">安裝 Render 的 GitHub App</a>），把 <b>Repository access</b> 設為 <b>All repositories</b>（或保留 <b>Only select repositories</b>，每次加入 Harness Relay 建立的儲存庫），再選 <b>Save</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-8-github.webp">
+                    <img src="../../../assets/media/docs/publish-render-8-github.webp" width="964" height="300" alt="GitHub 上 Render 的 GitHub App 設定，Repository access 設為 All repositories，已框起。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>在 Harness Relay 打開 <b>設定 → 進階 → 發布到雲端</b>，把金鑰貼進 <b>Render</b> 區，選 <b>儲存</b>。Relay 會檢查金鑰並顯示它的工作區；再選應用程式要跑的區域。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-render-relay-zh-TW.webp">
+                    <img src="../../../assets/media/docs/publish-render-relay-zh-TW.webp" width="934" height="265" alt="設定的發布到雲端：Render 區已儲存金鑰、顯示工作區，並可選擇區域。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+            </ol>
+          </section>
+
+          <section id="neon-setup" aria-labelledby="neon-setup-title">
+            <h2 id="neon-setup-title">一步步設定 Neon</h2>
+            <p>只有用 PostgreSQL 資料庫的應用程式需要。免費的 <a href="https://neon.com">Neon</a> 帳號就夠了。Harness Relay 需要的是<b>個人</b> API 金鑰：組織的金鑰列不出你所在的組織。</p>
+            <ol class="doc-steps">
+              <li>
+                <p>在 <a href="https://console.neon.tech">Neon 的 console</a> 右上角打開帳號選單，選 <b>Account</b> 底下的 <b>Settings</b>（不是組織的 <b>Manage</b>）。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-neon-1-menu.webp">
+                    <img src="../../../assets/media/docs/publish-neon-1-menu.webp" width="520" height="442" alt="Neon 的帳號選單已打開，框起 Account 底下的 Settings。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>在 <b>Personal API keys</b>，選 <b>Create new API key</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-neon-2-api-keys.webp">
+                    <img src="../../../assets/media/docs/publish-neon-2-api-keys.webp" width="822" height="136" alt="Neon 的帳號設定停在 Personal API keys，框起 Create new API key。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>幫金鑰取名，例如 <code>Harness Relay</code>，選 <b>Create</b>。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-neon-3-name.webp">
+                    <img src="../../../assets/media/docs/publish-neon-3-name.webp" width="424" height="244" alt="建立新的 API 金鑰：名稱為 Harness Relay，框起 Create。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>現在就複製 token：Neon 只會顯示這一次。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-neon-4-key.webp">
+                    <img src="../../../assets/media/docs/publish-neon-4-key.webp" width="524" height="343" alt="API key successfully created，token 已模糊處理，框起 Copy and close。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>在 Harness Relay 把它貼進 <b>設定 → 進階 → 發布到雲端</b> 的 <b>Neon</b> 區，選 <b>儲存</b>。如果金鑰能用在好幾個組織（例如一個由 Vercel 管理的），選資料庫要放的那一個。</p>
+                <figure class="doc-figure">
+                  <a href="../../../assets/media/docs/publish-neon-relay-zh-TW.webp">
+                    <img src="../../../assets/media/docs/publish-neon-relay-zh-TW.webp" width="934" height="246" alt="設定的發布到雲端：Neon 區已儲存金鑰，並可選擇組織。" loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+            </ol>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="技術細節">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

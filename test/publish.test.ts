@@ -279,7 +279,7 @@ async function connected(s: ReturnType<typeof setup>) {
   await s.publisher.setNeonKey(NEON_KEY);
 }
 
-describe('Settings → Publish to the cloud', () => {
+describe('Settings → Advanced → Publish to the cloud', () => {
   it('checks each key before keeping it in the credential store, and shows only its masked end', async () => {
     const s = setup();
     await withLang('en', () => expect(s.publisher.setRenderKey('rnd_wrongwrongwrongwrong')).rejects.toMatchObject({ status: 400 }));

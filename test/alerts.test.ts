@@ -125,7 +125,7 @@ describe('AlertWatcher', () => {
       ['phone', 'confirm', 'Chat c2'],
     ]);
     const phone = push.payloads.find((p) => p.endpoint.endsWith('phone'))!;
-    expect(phone.payload).toMatchObject({ body: '首席 agent 設計好團隊了，等你確認', silent: true });
+    expect(phone.payload).toMatchObject({ body: '首席成員設計好團隊了，等你確認', silent: true });
     expect(phone.urgency).toBe('high');
     // Kept for a browser that is offline: a need a day (the turn timeout's default), a reply six hours.
     expect(phone.ttl).toBe(24 * 60 * 60);
@@ -316,7 +316,7 @@ describe('AlertWatcher', () => {
   it("writes notifications in the browser's language, with no conversation to read from too", () => {
     expect(alertPayload({ id: 'c9', title: '' }, 'approval', undefined, { lang: 'en', prefs })).toMatchObject({
       title: 'Harness Relay',
-      body: 'An agent is waiting for your approval',
+      body: 'A member needs your decision',
     });
     expect(testPayload({ lang: 'zh-TW', prefs: { ...prefs, sound: false } })).toMatchObject({
       kind: 'test',

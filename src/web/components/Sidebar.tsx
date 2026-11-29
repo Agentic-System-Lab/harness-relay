@@ -230,6 +230,10 @@ export function Sidebar({
                   <span className="health-name">{PROVIDER_LABEL[id]}</span>
                 </a>
               ))}
+              {/* Settings' list of members, with those that can still be added. */}
+              <a href={settingsHref('overview')} className="health-add" aria-label={t.sidebar.addMember} title={t.sidebar.addMember}>
+                <PlusIcon size={10} />
+              </a>
               <button
                 type="button"
                 className="health-toggle"

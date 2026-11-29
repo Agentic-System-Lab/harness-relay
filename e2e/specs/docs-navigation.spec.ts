@@ -57,7 +57,14 @@ test('a phone follows a deep link in the Chinese tools tree and lets the reader 
   await toggle.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(active).toHaveAttribute('href', '#microsoft-oauth-setup');
-  await expect(toc.locator('details[open] > summary')).toHaveText(['常用 App', '帳號登入設定（OAuth 2.0）']);
+  // The sign-in settings are in the page's Advanced fold, which the deep link opened, in the article and in the contents.
+  await expect(toc.locator('details[open] > summary')).toHaveText(['進階', '登入設定（OAuth 2.0）']);
+  await expect(page.locator('details.doc-advanced')).toHaveJSProperty('open', true);
+  await expect(page.locator('#microsoft-oauth-setup-title')).toBeVisible();
+  // Back to the apps, by keyboard: Common apps, then its messaging group.
+  const common = toc.getByText('常用 App', { exact: true });
+  await common.focus();
+  await common.press('Enter');
   const messaging = toc.getByText('團隊通訊', { exact: true });
   await messaging.focus();
   await messaging.press('Enter');
@@ -87,7 +94,8 @@ test('a phone follows a deep link in the Chinese tools tree and lets the reader 
     return element.getBoundingClientRect().top;
   });
   await expect(active).toHaveAttribute('href', '#default-team-checks');
-  await expect(toc.locator('details[open] > summary')).toHaveText(['工具庫']);
+  // Common apps stays open: the reader opened it, so scrolling does not close it.
+  await expect(toc.locator('details[open] > summary')).toHaveText(['常用 App', '進階', '工具庫']);
   expect(Math.abs((await heading.evaluate((element) => element.getBoundingClientRect().top)) - top)).toBeLessThanOrEqual(1);
 });
 
@@ -106,6 +114,7 @@ test('a tablet keeps a single contents row below search, scrolls its list, and s
   expect((await box(toggle)).top).toBeCloseTo((await box(nav)).bottom, 0);
   await expect(list).toBeHidden();
   await toggle.press('Space');
+  await toc.getByText('Advanced', { exact: true }).click();
   await toc.getByText('Tool library', { exact: true }).click();
   await toc.getByText('Related topics', { exact: true }).click();
   const pageScroll = await page.evaluate(() => window.scrollY);
@@ -232,36 +241,42 @@ test('a non-tools guide reveals the active subsection after a fragment jump or o
 
 test('scrolling closes only automatic branches and preserves manual choices and keyboard focus', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(SITE_URL + 'docs/tools/#google-oauth-setup');
+  await page.goto(SITE_URL + 'docs/tools/#github');
   const toc = page.getByRole('navigation', { name: 'On this page' });
   const branch = (title: string) => toc.locator('details').filter({ has: page.locator(':scope > summary', { hasText: title }) });
   const common = branch('Common apps');
-  const oauth = branch('Account sign-in settings');
+  const development = branch('Development and browsing');
   const notes = branch('Documents and notes');
   const mail = branch('Mail and calendar');
-  const library = branch('Tool library');
+  const related = branch('Related topics');
+  const advanced = branch('Advanced');
   const active = toc.locator('a[aria-current="true"]');
-  await expect(oauth).toHaveJSProperty('open', true);
+  await expect(development).toHaveJSProperty('open', true);
   await notes.locator(':scope > summary').hover();
   await expect(notes).toHaveJSProperty('open', false);
   await notes.locator(':scope > summary').click();
   await page.locator('#mail-title').evaluate((el) => el.scrollIntoView());
   await expect(active).toHaveAttribute('href', '#mail');
-  await expect(oauth).toHaveJSProperty('open', false);
+  await expect(development).toHaveJSProperty('open', false);
   await expect(notes).toHaveJSProperty('open', true);
   await mail.locator('a[href="#mail"]').focus();
-  await page.locator('#skills-title').evaluate((el) => el.scrollIntoView());
-  await expect(active).toHaveAttribute('href', '#skills');
+  await page.locator('#outbox-title').evaluate((el) => el.scrollIntoView());
+  await expect(active).toHaveAttribute('href', '#outbox');
   await expect(mail.locator('a[href="#mail"]')).toBeFocused();
   await expect(mail).toHaveJSProperty('open', true);
-  await library.locator(':scope > summary').focus();
+  await related.locator(':scope > summary').focus();
   await expect(mail).toHaveJSProperty('open', false);
   await expect(notes).toHaveJSProperty('open', true);
   await expect(common).toHaveJSProperty('open', true);
   await notes.locator(':scope > summary').click();
-  await library.locator(':scope > summary').focus();
+  await related.locator(':scope > summary').focus();
   await expect(notes).toHaveJSProperty('open', false);
   await expect(common).toHaveJSProperty('open', false);
+  // The Advanced fold is closed in the article, so none of its headings is marked while reading the steps.
+  await expect(page.locator('details.doc-advanced')).toHaveJSProperty('open', false);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(active).toHaveAttribute('href', '#trouble');
+  await expect(advanced).toHaveJSProperty('open', false);
 });
 
 test.describe('on a large landscape touch tablet', () => {
@@ -287,9 +302,9 @@ test.describe('without JavaScript', () => {
   test('native disclosure and ordinary links reach an account guide', async ({ page }) => {
     await page.goto(SITE_URL + 'docs/tools/');
     const toc = page.getByRole('navigation', { name: 'On this page' });
-    await expect(toc.locator(':scope > ol > li > details > summary')).toHaveText(['Common apps', 'Tool library', 'Related topics']);
-    await toc.getByText('Common apps', { exact: true }).press('Enter');
-    await toc.getByText('Account sign-in settings (OAuth 2.0)', { exact: true }).press('Space');
+    await expect(toc.locator(':scope > ol > li > details > summary')).toHaveText(['Common apps', 'Related topics', 'Advanced']);
+    await toc.getByText('Advanced', { exact: true }).press('Enter');
+    await toc.getByText('Sign-in settings (OAuth 2.0)', { exact: true }).press('Space');
     const google = toc.getByRole('link', { name: 'Set up Google OAuth 2.0', exact: true });
     await expect(google).toBeVisible();
     await google.click();

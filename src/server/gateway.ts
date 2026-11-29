@@ -109,7 +109,7 @@ export interface GatewayTool {
    */
   scoped?: boolean;
   /**
-   * Whether it is offered now (`run_code`: while Settings → Labs has one of its modes on): one that is not
+   * Whether it is offered now (`run_code`: while Settings → Advanced → Labs has one of its modes on): one that is not
    * is neither listed nor called. Undefined: always.
    */
   offered?(): boolean;
@@ -403,7 +403,7 @@ export class ToolGateway {
 
   /**
    * Why the stdio program cannot be given now, or undefined when it can: not started, or no Node.js to
-   * start it with (`no-node-path` on Windows, where Settings → Sandboxes installs none). The CLIs that
+   * start it with (`no-node-path` on Windows, where Settings → Advanced → Sandboxes installs none). The CLIs that
    * connect over HTTP need no Node.js (`httpPort()`).
    */
   unavailable(): GatewayUnavailable | undefined {
@@ -1034,7 +1034,7 @@ export class ToolGateway {
         };
       }
       return {
-        text: `Not sent yet: "${item.title}" is waiting in the user's outbox (item ${item.id}). Only the user can send it, with its Send button in the chat; it may happen later. Do not try to send it another way. Tell the user it is waiting for them.`,
+        text: `Not sent yet: "${item.title}" is waiting in the user's outbox (item ${item.id}). Only the user can send it, by confirming it on its card in the chat; it may happen later. Do not try to send it another way. Tell the user it is waiting for them.`,
       };
     }
     if (decision === 'ask') {

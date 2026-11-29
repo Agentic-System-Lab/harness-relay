@@ -11,7 +11,7 @@ export function memoryCounts(notes: readonly MemoryNote[]): Record<MemoryState, 
 }
 
 /**
- * Whether Settings → Labs → Long-term memory shows more than its explanation and its switch: while it is
+ * Whether Settings → Advanced → Labs → Long-term memory shows more than its explanation and its switch: while it is
  * on, or while notes are kept (to look through, change or delete with it off). Off with none, it is only
  * an experiment to turn on.
  */

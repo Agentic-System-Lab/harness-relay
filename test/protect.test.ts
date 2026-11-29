@@ -361,7 +361,9 @@ describe('what decides how the agents run, as a working directory', () => {
   });
 
   it('is refused in edit mode with its own reason', () => {
-    expect(withLang('en', () => relayFolderRefusal({ permission: 'edit', cwd: root }, o))).toMatch(/where files decide how the agents run/);
+    expect(withLang('en', () => relayFolderRefusal({ permission: 'edit', cwd: root }, o))).toMatch(
+      /where files decide how the members run/,
+    );
     expect(relayFolderRefusal({ permission: 'read-only', cwd: root }, o)).toBeUndefined();
   });
 });

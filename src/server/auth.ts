@@ -13,7 +13,7 @@ import { DEV_WEB_PORT, devWebPort, isDevRun } from './ports';
  * type, so it gets a slow hash of its own (scrypt): a fast one could be undone by trying every code.
  *
  * A browser signs in with a one-time code: from the link the server prints when it starts, from
- * `npm run login`, or from a browser already signed in (Settings → Connect your phone), for a phone.
+ * `npm run login`, or from a browser already signed in (Settings → Notifications → Open on another device), for a phone.
  */
 
 /**

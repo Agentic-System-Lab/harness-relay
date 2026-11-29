@@ -33,29 +33,13 @@ import { SectionTitle } from './SectionTitle';
 import { useDialog } from './useDialog';
 
 /** Settings → Tool library: MCP servers, skills and the shared memory every agent can be given. */
-export function ToolsCard({
-  settings,
-  tab,
-  activeApps,
-  draftLink,
-}: {
-  activeApps: boolean;
-  settings: SettingsView | null;
-  tab: 'apps' | 'tools';
-  draftLink?: ReactNode;
-}) {
-  const env = useChecksEnvironment();
-  const t = useT();
+/**
+ * What Settings' Apps (Common apps) and Advanced (the tool library) share: the library, the accounts and the
+ * connectors, read once for both; each change applied in the order made.
+ */
+export function useToolLibrary() {
   const [lib, setLib] = useState<ToolLibraryView | null>(null);
   const [error, setError] = useState('');
-
-  const tabs = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    // Back and Forward can switch tabs while focus is still on the previous tab.
-    if (tabs.current?.contains(document.activeElement)) {
-      tabs.current.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
-    }
-  }, [tab]);
   const [appError, setAppError] = useState('');
   const [oauth, setOauth] = useState<OAuthView | null>(null);
   const [connectors, setConnectors] = useState<ConnectorsView | null>(null);
@@ -107,78 +91,99 @@ export function ToolsCard({
       return false;
     }
   };
+  return {
+    lib,
+    error,
+    appError,
+    setAppError,
+    oauth,
+    connectors,
+    oauthError,
+    connectorError,
+    reloadOAuth,
+    reloadConnectors,
+    refreshAccounts,
+    change,
+  };
+}
+export type ToolLibraryState = ReturnType<typeof useToolLibrary>;
 
+/** Settings → Apps' Common apps (`part: 'apps'`), or Settings → Advanced's tool library (`part: 'tools'`). */
+export function ToolsCard({
+  part,
+  tools,
+  settings,
+  activeApps,
+}: {
+  part: 'apps' | 'tools';
+  tools: ToolLibraryState;
+  activeApps: boolean;
+  settings: SettingsView | null;
+}) {
+  const env = useChecksEnvironment();
+  const t = useT();
+  const {
+    lib,
+    error,
+    appError,
+    setAppError,
+    oauth,
+    connectors,
+    oauthError,
+    connectorError,
+    reloadOAuth,
+    reloadConnectors,
+    refreshAccounts,
+    change,
+  } = tools;
+
+  if (part === 'apps') {
+    return (
+      <section className="card tools-card" id={sectionId('apps')} aria-label={t.apps.title}>
+        <SectionTitle section="apps">{t.apps.title}</SectionTitle>
+        <div id="common-apps-panel" className="apps-tools-panel">
+          {(appError || oauthError || connectorError) && (
+            <p className="error-line" role="alert">
+              {[appError, oauthError, connectorError].filter(Boolean).join(' ')}
+            </p>
+          )}
+          {lib ? (
+            <AccountSignInProvider>
+              <CommonApps
+                activeApps={activeApps}
+                lib={lib}
+                oauth={oauth}
+                hostedAccounts={{
+                  claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
+                  codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
+                }}
+                connectors={connectors}
+                accountSettings={(kind) => (
+                  <ConnectorsSettings
+                    kind={kind}
+                    view={connectors}
+                    reloadConnectors={reloadConnectors}
+                    oauth={oauth}
+                    reloadOAuth={reloadOAuth}
+                  />
+                )}
+                relayAccess={(group) => <RelayAccess group={group} lib={lib} change={(call) => change(call, setAppError)} />}
+                browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
+                change={(call, report = setAppError) => change(call, report)}
+                refreshAccounts={refreshAccounts}
+              />
+            </AccountSignInProvider>
+          ) : (
+            <p>{error || t.common.loading}</p>
+          )}
+        </div>
+      </section>
+    );
+  }
   return (
-    <section className="card tools-card" id={sectionId('apps')} aria-label={t.settings.nav.apps}>
-      <SectionTitle section={tab}>{t.settings.nav.apps}</SectionTitle>
-      {draftLink}
-      <div ref={tabs} className="segmented apps-tools-tabs" role="tablist" aria-label={t.settings.nav.apps}>
-        {(['apps', 'tools'] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            id={'tab-' + key}
-            aria-selected={tab === key}
-            aria-controls={key === 'apps' ? 'common-apps-panel' : 'settings-tools'}
-            tabIndex={tab === key ? 0 : -1}
-            className={tab === key ? 'on' : undefined}
-            onClick={() => {
-              // The tab shown already stays where it is (a row its address opened, say).
-              if (key !== tab) location.hash = settingsHref(key);
-            }}
-            onKeyDown={(e) => {
-              let next: 'apps' | 'tools';
-              if (e.key === 'Home') next = 'apps';
-              else if (e.key === 'End') next = 'tools';
-              else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') next = key === 'apps' ? 'tools' : 'apps';
-              else return;
-              e.preventDefault();
-              document.getElementById('tab-' + next)?.focus();
-              if (next !== tab) location.hash = settingsHref(next);
-            }}
-          >
-            {key === 'apps' ? t.apps.title : t.tools.title}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel" id="common-apps-panel" aria-labelledby="tab-apps" className="apps-tools-panel" hidden={tab !== 'apps'}>
-        {(appError || oauthError || connectorError) && (
-          <p className="error-line" role="alert">
-            {[appError, oauthError, connectorError].filter(Boolean).join(' ')}
-          </p>
-        )}
-        {lib ? (
-          <AccountSignInProvider>
-            <CommonApps
-              activeApps={activeApps}
-              lib={lib}
-              oauth={oauth}
-              hostedAccounts={{
-                claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
-                codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
-              }}
-              connectors={connectors}
-              accountSettings={(kind) => (
-                <ConnectorsSettings
-                  kind={kind}
-                  view={connectors}
-                  reloadConnectors={reloadConnectors}
-                  oauth={oauth}
-                  reloadOAuth={reloadOAuth}
-                />
-              )}
-              relayAccess={(group) => <RelayAccess group={group} lib={lib} change={(call) => change(call, setAppError)} />}
-              browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
-              change={(call, report = setAppError) => change(call, report)}
-              refreshAccounts={refreshAccounts}
-            />
-          </AccountSignInProvider>
-        ) : (
-          <p>{error || t.common.loading}</p>
-        )}
-      </div>
-      <div role="tabpanel" id="settings-tools" aria-labelledby="tab-tools" className="apps-tools-panel" hidden={tab !== 'tools'}>
+    <section className="card tools-card" id={sectionId('tools')} aria-label={t.tools.title}>
+      <SectionTitle section="tools">{t.tools.title}</SectionTitle>
+      <div className="apps-tools-panel">
         <p className="muted small">
           {t.tools.hint} <a href={settingsHref('agents')}>{t.tools.agentSettings}</a>
         </p>

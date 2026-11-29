@@ -2024,7 +2024,7 @@ describe('accounts', () => {
     expect((await call('POST', '/api/conversations', { agents: team(3), settings: { cwd: project } })).status).toBe(200);
     const big = await call('POST', '/api/conversations', { agents: team(4), settings: { cwd: project } });
     expect(big.status).toBe(400);
-    expect((await big.json()).error).toBe('At most 3 agents');
+    expect((await big.json()).error).toBe('At most 3 members');
     expect((await call('POST', '/api/presets', { name: 'Big', agents: team(4) })).status).toBe(400);
   });
 
@@ -2208,7 +2208,7 @@ describe('accounts', () => {
         agents: [{ name: 'Pilot', provider: 'copilot', role: '', limits }],
       });
       expect(bad.status).toBe(400);
-      expect((await bad.json()).error).toBe('Agent "Pilot" has an invalid limit: it must be from 30 to 1000000');
+      expect((await bad.json()).error).toBe('Member "Pilot" has an invalid limit: it must be from 30 to 1000000');
     }
     const saved = await call('POST', '/api/presets', {
       name: 'Capped',
@@ -3284,10 +3284,10 @@ describe('the folder dialog', () => {
     const res = await pick(own, join(project, 'not', 'yet'), { 'x-relay-lang': 'en' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ paths: chosen });
-    expect(opened).toEqual([{ title: 'Choose a working directory', start: project, signal: expect.any(AbortSignal) }]);
+    expect(opened).toEqual([{ title: 'Choose a folder', start: project, signal: expect.any(AbortSignal) }]);
 
     await pick(own, project, { 'x-relay-lang': 'zh-TW' });
-    expect(opened[1]).toMatchObject({ title: '選擇工作目錄', start: project });
+    expect(opened[1]).toMatchObject({ title: '選擇資料夾', start: project });
   });
 
   it('opens at the default working directory when the box is empty, and reads ~ as the server does', async () => {

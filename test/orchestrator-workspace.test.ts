@@ -277,7 +277,7 @@ describe('two conversations writing in the same folder', () => {
     // The chat says why, after the user's message.
     expect(second.messages.map((m) => m.author.kind)).toEqual(['user', 'system', 'agent', 'agent']);
     expect(textOf(second.messages[1]!)).toBe(
-      `Conversation "${first.title}" is changing ${project}, so this conversation's team works in a worktree of its own (a copy of the folder), and both go on at once. The team's changes reach the folder when you apply them ("Apply to working directory"); until then, this conversation's next replies are worked on in that worktree too.`,
+      `Conversation "${first.title}" is changing ${project}, so this conversation's team works in a worktree of its own (a copy of the folder), and both go on at once. The team's changes reach the folder when you apply them ("Apply to folder"); until then, this conversation's next replies are worked on in that worktree too.`,
     );
     // Its changes are on the team's branch, not in the folder; the first conversation's only its own.
     const bob = agentMessages(second).find((m) => m.agentName === 'Bob')!;
@@ -303,7 +303,7 @@ describe('two conversations writing in the same folder', () => {
     expect(files.map((f) => f.path).sort()).toEqual(['Bob.txt', 'shared.txt']);
     expect(readFileSync(join(project, 'shared.txt'), 'utf8')).toBe('written by Bob\n');
     expect(textOf(second.messages.at(-1)!)).toMatch(
-      /^Applied the team's changes from this conversation's worktree to the working directory \(2 files/,
+      /^Applied the team's changes from this conversation's worktree to the folder \(2 files/,
     );
     expect(team[0]!.needsReset).toBe(true);
 

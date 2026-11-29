@@ -62,8 +62,8 @@ describe('guided tour', () => {
     }
   });
 
-  it('opens on a first visit only, then asks about the topics left', () => {
-    expect(guideOnStart(parseGuide(null, null))).toBe('open');
+  it('welcomes a first visit (the home page offers the tour), then asks about the topics left', () => {
+    expect(guideOnStart(parseGuide(null, null))).toBe('welcome');
     // One topic read: the others are left, none of them read before.
     const one = parseGuide(null, guide({ seen: { welcome: 17 } }));
     expect(guideOnStart(one)).toBe('ask');
@@ -90,7 +90,7 @@ describe('guided tour', () => {
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
-    expect(unread(parseGuide('20', guide({ seen: { agents: 39, chat: 48 } })))).toEqual([
+    expect(unread(parseGuide('20', guide({ seen: { agents: 39, chat: 51 } })))).toEqual([
       'team',
       'replies',
       'phone',
@@ -136,7 +136,7 @@ describe('guided tour', () => {
   it('remembers what this browser read, and its "Not now"', () => {
     const values = storage();
     try {
-      expect(pendingTour()).toBe('open');
+      expect(pendingTour()).toBe('welcome');
       markRead('welcome');
       expect(pendingTour()).toBe('ask');
       quietTour();
@@ -204,6 +204,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 50, fingerprint: '8ad71e045992' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 51, fingerprint: 'dcc8f90000ee' });
   });
 });

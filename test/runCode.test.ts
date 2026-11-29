@@ -541,7 +541,7 @@ posix('run_code through the gateway', () => {
     return { text: msg.result.content[0]!.text, isError: msg.result.isError };
   }
 
-  it('is offered only while Settings → Labs has one of its modes on, and never as a read-only tool', async () => {
+  it('is offered only while Settings → Advanced → Labs has one of its modes on, and never as a read-only tool', async () => {
     const { spec, revoke } = gateway.grant(turn(), ['browser'], { http: true })!;
     const list = async () => {
       const res = await fetch(spec.url, {
@@ -607,7 +607,7 @@ return { names, tries, title: await relay.page_title({ url: 'https://example.com
         kind: 'other',
         tool: 'relay:page_click',
         detail: 'Click Buy',
-        reason: 'Asked by code the agent runs with run_code. on example.com',
+        reason: 'Asked by code the member runs with run_code. on example.com',
         noLock: true,
       },
     ]);
@@ -637,7 +637,7 @@ return out;`,
     expect(asked[0]).toEqual({
       kind: 'fetch',
       detail: 'https://site1.example',
-      reason: 'Asked by code the agent runs with run_code. A host this browser has not opened.',
+      reason: 'Asked by code the member runs with run_code. A host this browser has not opened.',
       noLock: true,
     });
     expect(JSON.parse(valueOf(r)!)).toEqual([
@@ -667,7 +667,7 @@ return out;`,
   });
 });
 
-posix('run_code in RLM mode (Settings → Labs)', () => {
+posix('run_code in RLM mode (Settings → Advanced → Labs)', () => {
   const { scope } = fakeScope([tool('mail_read', 'read')], (_name, args) => ({ text: `Mail ${String(args.id)}` }));
 
   /**
@@ -1116,11 +1116,11 @@ describe('run_code: whether it can run here', () => {
     expect(checks).toBe(1);
   });
 
-  it('refuses to run while Settings → Labs has it off', async () => {
+  it('refuses to run while Settings → Advanced → Labs has it off', async () => {
     const t = runCodeTool(deps({ mode: () => ({ mode: 'off' }) }));
     expect(t.offered!()).toBe(false);
     expect(await t.run!({ code: 'return 1' }, ctx(), fakeScope([], () => ({ text: '' })).scope)).toEqual({
-      text: 'run_code is turned off in Settings → Labs.',
+      text: 'run_code is turned off in Settings → Advanced → Labs.',
       isError: true,
     });
   });

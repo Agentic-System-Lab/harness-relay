@@ -12,6 +12,7 @@ import type { Messages } from './i18n';
 import { quoteFinder, replyElementId, reviewElementId } from './review';
 import {
   IMAGE_STEPS,
+  SHARE_DECISIONS,
   SHARE_DROP,
   SHARE_FOLD,
   SHARE_KEEP_BUTTONS,
@@ -24,8 +25,10 @@ import {
   type ShareAnchor,
   messageElements,
   messagesUpTo,
+  shareDecision,
   shareDocument,
   shareFooter,
+  shareInfoBar,
   shareQuotes,
   shareReviewLinks,
   shareRoleFolds,
@@ -161,6 +164,23 @@ function rolesTooLong(copies: Element[], css: string, lang: string): Map<Element
  * Returns the room those links need for their addresses on GitHub.
  */
 function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[] = [], long = new Map<Element, boolean>()): number {
+  // The cards that waited for a decision stay, neutral and with nothing to press (shareDecision): each
+  // waits in a slot of its own while the rest goes, then comes back once the buttons have gone.
+  const decisions = Array.from(root.querySelectorAll(SHARE_DECISIONS.join(','))).map((card) => {
+    const outbox = card.classList.contains('outbox-card');
+    const html = shareDecision({
+      label: card.getAttribute('aria-label') ?? '',
+      icon: card.querySelector('.approval-icon')?.textContent?.trim() || (outbox ? '✉' : '⏸'),
+      waited: t.share.page.waited,
+      buttons: outbox
+        ? [card.querySelector('.approval-actions .primary')?.textContent?.trim() || t.outbox.send, t.outbox.discard]
+        : [t.approval.allow, t.approval.deny],
+      copy: t.share.page.copy,
+    });
+    const slot = document.createElement('div');
+    card.replaceWith(slot);
+    return { slot, html };
+  });
   root.querySelectorAll(SHARE_DROP.join(',')).forEach((el) => el.remove());
   // Roles are whole, and one too long for any screen keeps its "Show more" as a toggle that needs no script.
   const roles = Array.from(root.querySelectorAll(`.${SHARE_FOLD.box}`)).map((box) => ({ box, long: long.get(box) }));
@@ -170,6 +190,7 @@ function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[
     else b.remove();
   });
   root.querySelectorAll('input, textarea, select').forEach((el) => el.remove());
+  for (const { slot, html } of decisions) if (root.contains(slot)) slot.outerHTML = html;
   const plans = Array.from(root.querySelectorAll('a')).map((a) => {
     const plan = anchorPlan(anchorOf(a, false), convId, files);
     if (plan.as === 'link') {
@@ -370,7 +391,19 @@ export async function sharePage(o: {
   linkReviewPoints(page, range, marked);
   const limit = SHARE_MAX_BYTES - room;
 
-  const date = new Intl.DateTimeFormat(o.lang, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date());
+  const now = new Date();
+  // At the top, the title, the day and that this is a copy (10.5); the foot keeps the time too.
+  page.insertAdjacentHTML(
+    'afterbegin',
+    shareInfoBar({
+      title: o.title,
+      shared: t.share.page.sharedOn(new Intl.DateTimeFormat(o.lang, { dateStyle: 'long' }).format(now)),
+      copy: t.share.page.copy,
+      own: t.share.page.own,
+      lang: o.lang,
+    }),
+  );
+  const date = new Intl.DateTimeFormat(o.lang, { dateStyle: 'medium', timeStyle: 'short' }).format(now);
   page.insertAdjacentHTML(
     'beforeend',
     shareFooter({

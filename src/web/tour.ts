@@ -4,15 +4,15 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-export const TOUR_VERSION = 50;
+export const TOUR_VERSION = 51;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
   { id: 'agents', revision: 39 }, // signing in, the open agents' model connections
-  { id: 'chat', revision: 48 }, // attachments, dictation and the team the lead builds
-  { id: 'team', revision: 48 }, // replies as they come, approvals, questions and the Files panel
-  { id: 'replies', revision: 48, introduced: 47 }, // follow up, share the chat through a reply and see each stage's usage
+  { id: 'chat', revision: 51 }, // examples, More settings, attachments, dictation and the team the lead builds
+  { id: 'team', revision: 51 }, // replies as they come, the reminder of what needs a decision, the Files panel
+  { id: 'replies', revision: 51, introduced: 47 }, // whoever answered alone answers next, share through a reply, each stage's usage
   { id: 'phone', revision: 23 },
   { id: 'automations', revision: 44 },
   { id: 'apps', revision: 50 }, // common apps and the tool library
@@ -78,11 +78,12 @@ export function changed(state: GuideState | null, id: TopicId): boolean {
 }
 
 /**
- * What the page does with the tour as it opens: `open` it on a first visit, `ask` about the topics
- * left to read (unless "Not now" answered for them), or nothing.
+ * What the page does with the tour as it opens: on a first visit, `welcome` (the home page offers a
+ * first question, or adding a first member, with the tour beside it); else `ask` about the topics left
+ * to read (unless "Not now" answered for them), or nothing.
  */
-export function guideOnStart(state: GuideState | null): 'open' | 'ask' | null {
-  if (!state) return 'open';
+export function guideOnStart(state: GuideState | null): 'welcome' | 'ask' | null {
+  if (!state) return 'welcome';
   const left = TOUR_STEPS.filter((s) => !isRead(state, s.id));
   return left.some((s) => s.revision > state.quiet) ? 'ask' : null;
 }
@@ -101,7 +102,7 @@ function writeGuide(change: (state: GuideState) => GuideState): void {
 }
 
 /** What the page does with the tour as it opens; nothing without storage (Settings still opens it). */
-export function pendingTour(): 'open' | 'ask' | null {
+export function pendingTour(): 'welcome' | 'ask' | null {
   try {
     return guideOnStart(readGuide());
   } catch {

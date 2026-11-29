@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { devices, type Download, type Locator, type Page } from '@playwright/test';
@@ -21,7 +21,7 @@ const gistOfLink = (link: string) => link.split('/').pop()!;
 /** Opens the share dialog of the whole conversation, from the chat's header. */
 async function shareChat(page: Page) {
   await chooseChatAction(page, 'Share');
-  const dialog = page.getByRole('dialog', { name: 'Share conversation' });
+  const dialog = page.getByRole('dialog', { name: 'Share this conversation' });
   await expect(dialog).toBeVisible();
   return dialog;
 }
@@ -99,21 +99,35 @@ test.describe('copying', () => {
 
     const dialog = await shareChat(page);
     await expect(dialog).toContainText('The whole conversation');
-    await dialog.getByRole('button', { name: 'Copy', exact: true }).click();
+    // From the chat's header: no choice of what to share, so the focus is on its main button.
+    await expect(dialog.getByRole('radio')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Create share link' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Copy as Markdown' }).click();
     await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
     expect(await clipboard(page)).toBe(`${[...first, ...second].join('\n\n')}\n`);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(dialog).toHaveCount(0);
 
-    // From the first reply: only what came up to it.
+    // From the first reply: only what came up to it, by default; the focus on that choice.
     const reply = replies(page, 'Claude').first();
     await reply.hover();
     await reply.getByRole('button', { name: 'Share', exact: true }).click();
-    const upTo = page.getByRole('dialog', { name: "Share up to @Claude's reply" });
+    const upTo = page.getByRole('dialog', { name: 'Share this conversation' });
     await expect(upTo).toContainText("up to and including @Claude's reply");
-    await upTo.getByRole('button', { name: 'Copy', exact: true }).click();
+    const upToChoice = upTo.getByRole('radio', { name: /Up to @Claude's reply/ });
+    await expect(upToChoice).toBeChecked();
+    await expect(upToChoice).toBeFocused();
+    await upTo.getByRole('button', { name: 'Copy as Markdown' }).click();
     await expect(upTo.getByRole('button', { name: 'Copied' })).toBeVisible();
     expect(await clipboard(page)).toBe(`${first.join('\n\n')}\n`);
+
+    // Or the whole conversation, picked there.
+    await upTo.getByRole('radio', { name: /The whole conversation/ }).check();
+    await upTo.getByRole('button', { name: 'Copy as Markdown' }).click();
+    await expect.poll(() => clipboard(page)).toBe(`${[...first, ...second].join('\n\n')}\n`);
+    // Cancel closes it, nothing typed to lose.
+    await upTo.getByRole('button', { name: 'Cancel' }).click();
+    await expect(upTo).toHaveCount(0);
   });
 });
 
@@ -155,7 +169,7 @@ test.describe('sharing as a secret gist', () => {
     await expect(card).toContainText('slides.html');
 
     const sharedBody = async (dialog: Locator) => {
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const link = dialog.getByRole('textbox', { name: 'Public link' });
       await expect(link).toHaveValue(VIEWER_LINK);
       const gist = fakeGist(relay, gistOfLink(await link.inputValue()));
@@ -175,11 +189,65 @@ test.describe('sharing as a secret gist', () => {
     const first = replies(page, 'Claude').first();
     await first.hover();
     await first.getByRole('button', { name: 'Share', exact: true }).click();
-    const earlier = page.getByRole('dialog', { name: "Share up to @Claude's reply" });
+    const earlier = page.getByRole('dialog', { name: 'Share this conversation' });
     const prefix = await sharedBody(earlier);
-    await expect(earlier.getByRole('region', { name: 'Files the replies link to' })).toHaveCount(0);
+    await expect(earlier.getByRole('region', { name: 'Attach the files the replies link to' })).toHaveCount(0);
     expect(prefix).toContain('Hello from Claude (Claude Code). You said: “Outline the slides”.');
     expect(prefix).not.toContain('Build the deck');
+  });
+
+  test('a card still waiting for a decision goes into the copy grey, with its buttons disabled and nothing it held, under the copy’s info bar', async ({
+    page,
+    relay,
+  }) => {
+    // An Obsidian note a member proposes waits in the outbox for Create note (as in app-confirmation.spec.ts).
+    const vault = join(relay.root, 'Personal notes');
+    mkdirSync(join(vault, '.obsidian'), { recursive: true });
+    await relay.api('/api/apps/obsidian', { method: 'PUT', body: { path: vault } });
+    await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { obsidian: ['claude'] } } });
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Project notes');
+    await send(page, JSON.stringify({ path: 'Plans.md', content: '# Plans\nWords only the app shows.\n' }) + ' e2e:mcp=obsidian_create');
+    await expect(page.locator('.outbox-card.decision-card')).toBeVisible();
+    await finishedReply(page, 'Claude');
+    await settled(relay, id);
+
+    const dialog = await shareChat(page);
+    await dialog.getByRole('button', { name: /^Create (share )?link$/ }).click();
+    const gists = () => (existsSync(join(fakeGithub(relay), 'gists')) ? readdirSync(join(fakeGithub(relay), 'gists')) : []);
+    await expect.poll(gists).toHaveLength(1);
+    const gistId = gists()[0]!;
+    const html = readFileSync(join(fakeGist(relay, gistId).dir, 'index.html'), 'utf8');
+    // At the top, the title, the day, that it is a copy, and the website.
+    const info = html.slice(html.indexOf('<div class="share-info">'), html.indexOf('</div>', html.indexOf('<div class="share-info">')));
+    expect(info).toContain('<strong class="share-info-title">Project notes</strong>');
+    expect(info).toMatch(/<span class="share-info-date">Shared on \w+ \d{1,2}, \d{4}<\/span>/);
+    expect(info).toContain('<span class="share-info-copy">This is a shared copy</span>');
+    expect(info).toContain('>Start your own team with Harness Relay →</a>');
+    // The card: grey, its kind and "Was waiting for a decision", its buttons disabled; not what it held.
+    const at = html.indexOf('<section class="share-decision"');
+    expect(at).toBeGreaterThan(0);
+    const card = html.slice(at, html.indexOf('</section>', at));
+    expect(card).toContain('<span class="approval-waiting">Was waiting for a decision</span>');
+    expect(card).toContain('<button type="button" class="primary small-button" disabled="">Create note</button>');
+    expect(card).toContain('<button type="button" class="ghost small-button" disabled="">Not now</button>');
+    expect(card).toContain('<span class="share-copy-note">This is a shared copy</span>');
+    // (The page's styles are the app's, which name its cards: its body has none of them.)
+    const body = html.slice(html.indexOf('<body'));
+    expect(body).not.toContain('Needs your decision');
+    expect(body).not.toContain('decision-card');
+    // What the card held (the note and its path; the question itself names them, as the user wrote it).
+    expect(card).not.toContain('Words only the app shows.');
+    expect(card).not.toContain('Plans.md');
+
+    // On the website's viewer, under its top bar: the same, and nothing to press.
+    const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gistId));
+    await expect(shared.page.getByRole('link', { name: 'Download free', exact: true })).toBeVisible();
+    await expect(shared.frame.locator('.share-info')).toContainText('This is a shared copy');
+    const copy = shared.frame.locator('.share-decision');
+    await expect(copy).toContainText('Was waiting for a decision');
+    await expect(copy.getByRole('button', { name: 'Create note' })).toBeDisabled();
+    await expect(copy.getByRole('button', { name: 'Not now' })).toBeDisabled();
+    await shared.page.close();
   });
 
   test("a shared chat is a secret gist of the page the browser made, opened on Harness Relay's website, listed in Settings until removed", async ({
@@ -194,10 +262,12 @@ test.describe('sharing as a secret gist', () => {
     await settled(relay, id);
 
     const dialog = await shareChat(page);
-    await dialog.getByRole('button', { name: 'Create link' }).click();
-    // The link is Harness Relay's viewer of the gist gh made, on its website.
+    await dialog.getByRole('button', { name: 'Create share link' }).click();
+    // The link is Harness Relay's viewer of the gist gh made, on its website, shown in the dialog itself.
     const link = dialog.getByRole('textbox', { name: 'Public link' });
     await expect(link).toHaveValue(VIEWER_LINK);
+    await expect(dialog.getByRole('status').filter({ hasText: 'Link created.' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Create share link' })).toHaveCount(0);
     const url = await link.inputValue();
     const gistId = gistOfLink(url);
     await expect(dialog.getByRole('link', { name: 'View the gist on GitHub' })).toHaveAttribute(
@@ -240,7 +310,7 @@ test.describe('sharing as a secret gist', () => {
     await shared.page.close();
 
     // Settings lists it; removing it there deletes the gist.
-    await dialog.getByRole('link', { name: 'Manage or remove shares in Settings' }).click();
+    await dialog.getByRole('link', { name: 'Manage in Settings' }).click();
     const card = page.locator('section', { has: page.getByRole('heading', { name: 'Shared conversations' }) });
     const row = card.getByRole('listitem').filter({ hasText: 'Pelican facts' });
     await expect(row.getByRole('link', { name: 'Pelican facts' })).toHaveAttribute('href', url);
@@ -261,8 +331,9 @@ test.describe('sharing as a secret gist', () => {
     // Its link now says so.
     const gone = await openShared(page.context(), fakeGithub(relay), url);
     await expect(
-      gone.page.getByText('This shared conversation is not on GitHub: it was removed, or the link was not copied whole.'),
+      gone.page.getByText("This share isn't here anymore. It may have been deleted, or the link wasn't copied whole."),
     ).toBeVisible();
+    await expect(gone.page.getByRole('link', { name: 'Back to the home page', exact: true })).toHaveAttribute('href', '../');
     await expect(gone.page.locator('#share-frame')).toBeHidden();
     // Asked GitHub's API once whether it is somewhere else now (refused here: still not found).
     expect(gone.apiCalls).toEqual([`https://api.github.com/gists/${gistId}`]);
@@ -283,14 +354,14 @@ test.describe('sharing as a secret gist', () => {
       await settled(relay, id);
 
       const dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       await expect(help).toBeVisible();
       await expect(help.getByText('gh auth login', { exact: true })).toBeVisible();
-      await expect(help).toContainText('Then come back and press "Create link" again.');
+      await expect(help).toContainText('Then come back and press "Create share link" again.');
       // Not the help for a missing gh, and ready for another try.
       await expect(help).not.toContainText('brew install gh');
-      await expect(dialog.getByRole('button', { name: 'Create link' })).toBeEnabled();
+      await expect(dialog.getByRole('button', { name: 'Create share link' })).toBeEnabled();
       expect(ghCalls(relay, 'gist')).toEqual([['gist', 'create', '--filename', 'index.html', '--desc', 'Not yet · Harness Relay', '-']]);
       expect(ghCalls(relay, 'auth')).toEqual([]);
       expect(await relay.api('/api/shares')).toEqual([]);
@@ -303,7 +374,7 @@ test.describe('sharing as a secret gist', () => {
       await settled(relay, id);
 
       const dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       // The terminal's command is still there, as the other way.
       await expect(help.getByText('gh auth login', { exact: true })).toBeVisible();
@@ -337,7 +408,7 @@ test.describe('sharing as a secret gist', () => {
       await settled(relay, id);
       // A share made while gh was signed in (from the dialog), then gh signed out again.
       const dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       await help.getByRole('button', { name: 'Sign in to GitHub' }).click();
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
@@ -348,7 +419,7 @@ test.describe('sharing as a secret gist', () => {
       rmSync(join(relay.root, 'fake-github', 'signed-in'));
       rmSync(join(relay.root, 'fake-github', 'approve'));
 
-      await dialog.getByRole('link', { name: 'Manage or remove shares in Settings' }).click();
+      await dialog.getByRole('link', { name: 'Manage in Settings' }).click();
       const card = page.locator('section', { has: page.getByRole('heading', { name: 'Shared conversations' }) });
       const row = card.getByRole('listitem').filter({ hasText: 'Remove me later' });
       acceptNextDialog(page);
@@ -380,7 +451,7 @@ test.describe('sharing as a secret gist', () => {
       await settled(relay, id);
 
       let dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       let help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       await help.getByRole('button', { name: 'Sign in to GitHub' }).click();
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
@@ -390,7 +461,7 @@ test.describe('sharing as a secret gist', () => {
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
       await expect(help.getByRole('button', { name: 'Sign in to GitHub' })).toHaveCount(0);
@@ -421,7 +492,7 @@ test.describe('sharing as a secret gist', () => {
       await settled(relay, id);
 
       const dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       await help.getByRole('button', { name: 'Sign in to GitHub' }).click();
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
@@ -444,7 +515,7 @@ test.describe('sharing as a secret gist', () => {
       await settled(relay, id);
 
       const dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       await help.getByRole('button', { name: 'Sign in to GitHub' }).click();
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
@@ -467,7 +538,7 @@ test.describe('sharing as a secret gist', () => {
       });
 
       const dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' });
       await help.getByRole('button', { name: 'Sign in to GitHub' }).click();
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
@@ -502,7 +573,7 @@ test.describe('sharing as a secret gist', () => {
       await settled(relay, id);
 
       const dialog = await shareChat(page);
-      await dialog.getByRole('button', { name: 'Create link' }).click();
+      await dialog.getByRole('button', { name: 'Create share link' }).click();
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) not found' });
       await expect(help).toBeVisible();
       await expect(help.getByText('brew install gh', { exact: true })).toBeVisible();
@@ -616,15 +687,17 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
     const shared = await openShared(context, root, shareViewerUrl(FAKE_OWNER, ZH));
     await expect(shared.frame.locator('#zh')).toBeVisible();
     await expect(shared.page.locator('#share-bar')).toHaveText(/由 @relay-e2e 以 GitHub gist 分享\s*在 GitHub 上查看/);
+    // The website's top bar, in the page's language: its mark to the home page, and Download free.
+    await expect(shared.page.getByRole('link', { name: 'Harness Relay 首頁', exact: true })).toHaveAttribute('href', '../zh-TW/');
+    await expect(shared.page.getByRole('link', { name: '免費下載', exact: true })).toHaveAttribute('href', '../zh-TW/#start');
     await expect(shared.page).toHaveTitle('鵜鶘 · Harness Relay');
     expect(await shared.page.evaluate(() => document.documentElement.lang)).toBe('zh-TW');
     // Another gist after the #, without a reload: one that is not Harness Relay's is not shown, nor its title.
     await shared.page.evaluate((hash) => (location.hash = hash), `#${FAKE_OWNER}/${OTHER}`);
-    await expect(
-      shared.page.getByText('This gist is not a conversation shared from Harness Relay, so it is not shown here.'),
-    ).toBeVisible();
+    await expect(shared.page.getByText("This isn't a conversation shared from Harness Relay, so it isn't shown here.")).toBeVisible();
     await expect(shared.page.locator('#share-frame')).toBeHidden();
     await expect(shared.page).toHaveTitle('Shared conversation · Harness Relay');
+    await expect(shared.page.getByRole('link', { name: 'Download free', exact: true })).toHaveAttribute('href', '../#start');
     await expect(shared.page.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute(
       'href',
       `https://gist.github.com/${FAKE_OWNER}/${OTHER}`,
@@ -633,18 +706,30 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
     const asked = shared.rawCalls.length;
     await shared.page.evaluate(() => (location.hash = '#not-a-gist'));
     await expect(
-      shared.page.getByText('This address does not name a shared conversation. Check that the link was copied whole.'),
+      shared.page.getByText("This share isn't here anymore. It may have been deleted, or the link wasn't copied whole."),
     ).toBeVisible();
     await expect(shared.page.locator('#share-bar')).toBeHidden();
-    await expect(shared.page.getByRole('link', { name: "Harness Relay's website" })).toHaveAttribute('href', '../');
+    await expect(shared.page.getByRole('link', { name: 'Back to the home page', exact: true })).toHaveAttribute('href', '../');
+    await expect(shared.page.getByRole('button', { name: 'Retry' })).toBeHidden();
     expect(shared.rawCalls).toHaveLength(asked);
     await shared.page.close();
-    // GitHub failing: says so, with its answer, and asks its API nothing.
+    // GitHub failing: says so, with Retry and its answer under Details, and asks its API nothing.
     const down = await openShared(context, root, shareViewerUrl(FAKE_OWNER, ZH), { rawStatus: 503 });
-    await expect(
-      down.page.getByText('Could not load the shared conversation from GitHub (HTTP 503). Try again in a moment.'),
-    ).toBeVisible();
+    await expect(down.page.getByText("This share can't be loaded right now.")).toBeVisible();
+    await expect(down.page.locator('#share-detail')).toBeHidden();
+    await down.page.getByText('Details', { exact: true }).click();
+    await expect(down.page.locator('#share-detail')).toHaveText('HTTP 503');
     expect(down.apiCalls).toEqual([]);
+    // Retry reads it again: GitHub answers now, and the page shows.
+    await openShared(context, root, shareViewerUrl(FAKE_OWNER, ZH), { reuse: down.page });
+    await down.page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(down.frame.locator('#zh')).toBeVisible();
+    // No connection: the page stays, and a line says its pictures wait for the network.
+    await context.setOffline(true);
+    await expect(down.page.locator('#share-offline')).toHaveText('這頁的文字還在。圖片等網路恢復再顯示。');
+    await expect(down.frame.locator('#zh')).toBeVisible();
+    await context.setOffline(false);
+    await expect(down.page.locator('#share-offline')).toBeHidden();
     await context.close();
   });
 

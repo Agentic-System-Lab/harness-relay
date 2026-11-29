@@ -186,7 +186,7 @@ describe('the theme in the styles, the page and the words', () => {
     for (const t of [zhTW, en]) {
       expect(Object.keys(t.settings.themes).sort()).toEqual([...THEMES].sort());
       expect(t.settings.appearance).toBeTruthy();
-      expect(t.settings.nav.appearance).toBeTruthy();
+      expect(t.settings.categories.appearance).toBeTruthy();
     }
   });
 });

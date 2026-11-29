@@ -6729,7 +6729,7 @@ export class Orchestrator {
     // from Harness Relay's own record, and an open agent's state folder (one per CLI and member) is
     // emptied, so nothing a run with less permission wrote (into its session, or a cache that loads
     // code) is read with more. Kept per CLI: the folder of a CLI the member left keeps what it wrote.
-    // The same when an open agent's home moved since that run (Settings → Agent sessions): its session
+    // The same when an open agent's home moved since that run (Settings → Advanced → Members' work history): its session
     // is in the other home, and the folder in this one may hold what an older run, at any permission,
     // left there. All of it is recorded in the database before the run, never in a file the agent can
     // write, and the flag that the folder must be emptied stays there until it has been.

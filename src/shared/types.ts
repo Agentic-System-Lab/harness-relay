@@ -18,7 +18,7 @@ export function isOpenProvider(p: Provider): p is OpenProvider {
 
 /**
  * The CLIs with a sign-in of their own that can also run on one of the user's own endpoints of
- * Settings → Model connections (Claude Code, Codex, Grok, Copilot): a member's model `<endpoint id>/<model>`.
+ * Settings → Members → Model connections (Claude Code, Codex, Grok, Copilot): a member's model `<endpoint id>/<model>`.
  * Cursor, Antigravity and Muse Code have a sign-in too, but their models run only through their own
  * services (Muse Code's needs the Meta API's own model catalog, `/muse-code/models`, which an
  * OpenAI-compatible server does not serve).
@@ -674,7 +674,7 @@ export interface MemoryNote {
 }
 
 export interface MemorySettings {
-  /** Agents read the notes and save new ones. An experiment in Settings → Labs, off by default. */
+  /** Agents read the notes and save new ones. An experiment in Settings → Advanced → Labs, off by default. */
   enabled: boolean;
   /** Agents' new notes and corrections wait for the user to keep them. */
   review: boolean;
@@ -1190,13 +1190,13 @@ export const PUBLISH_CHANGED = 'publish-changed';
 /** The error code of a Render workspace that cannot read the new repository through its GitHub app. */
 export const PUBLISH_REPO_ACCESS = 'publish-repo-access';
 
-/** An account Settings → Publish to the cloud names: a Render workspace, a Neon organization. */
+/** An account Settings → Advanced → Publish to the cloud names: a Render workspace, a Neon organization. */
 export interface PublishAccount {
   id: string;
   name: string;
 }
 
-/** Settings → Publish to the cloud (`GET /api/publish`): never a key, only its masked end. */
+/** Settings → Advanced → Publish to the cloud (`GET /api/publish`): never a key, only its masked end. */
 export interface PublishSettingsView {
   /** Keys can be kept (the credential store, or the database encrypted). */
   storage: boolean;
@@ -1488,7 +1488,7 @@ export interface ShareLink {
   filesGist?: string;
 }
 
-/** A browser signed in to Harness Relay (Settings → Signed-in browsers). */
+/** A browser signed in to Harness Relay (Settings → Advanced → Signed-in browsers). */
 export interface AuthSessionView {
   id: string;
   /** A mobile browser that is still signed in, and whether it has a page in front. */
@@ -3804,7 +3804,7 @@ export interface CliInstallView {
 }
 
 /**
- * What the agents' OS sandboxes need that this computer lacks (Settings → Sandboxes, and the dialog New
+ * What the agents' OS sandboxes need that this computer lacks (Settings → Advanced → Sandboxes, and the dialog New
  * chat opens while something is missing; `src/server/sandboxSetup.ts`):
  * - `packages`: the Linux packages the sandboxes run (bubblewrap, socat, ripgrep; slirp4netns,
  *   iproute2, iptables and util-linux for Copilot's), installed with the system's package manager;
@@ -4126,7 +4126,7 @@ export interface ModelOption {
   defaultEffort?: string;
   /**
    * The id of the user's own endpoint this model is on, for Claude Code, Codex and Grok (a model of
-   * Settings → Model connections): it runs only an effort of `efforts`, and another one it would inherit
+   * Settings → Members → Model connections): it runs only an effort of `efforts`, and another one it would inherit
    * becomes `defaultEffort`, or none (`endpointEffort`).
    */
   endpoint?: string;
@@ -4249,7 +4249,7 @@ export interface ProviderSettingsUpdate {
 // --- Model backends: what the open agents run their models on --------------------------------
 
 /**
- * The model APIs the open agents reach with an API key kept in Settings (Settings → Model connections).
+ * The model APIs the open agents reach with an API key kept in Settings (Settings → Members → Model connections).
  * The Claude subscription and Grok's sign-in cannot be used by these CLIs.
  */
 export const API_BACKENDS = ['openai', 'anthropic', 'xai'] as const;
@@ -4369,7 +4369,7 @@ export function parseBackendModel(id: string): BackendModel | undefined {
 }
 
 /**
- * The CLIs RLM mode's sub-model can be asked through (Settings → Labs), as one of their accounts, with
+ * The CLIs RLM mode's sub-model can be asked through (Settings → Advanced → Labs), as one of their accounts, with
  * their plan rather than a model connection's key: those whose runs Harness Relay can give no tool at all
  * (`RunOptions.toolless`), seen in the requests they send their model (Claude Code 2.1.330, Copilot
  * 1.0.112, Muse Code 1.4.23). Codex keeps `apply_patch` whatever its settings, Grok signed in may run the
@@ -4409,7 +4409,7 @@ export function cliSubModelId(m: CliSubModel): string {
 }
 
 /**
- * Settings → Labs: an experimental way for agents to use Harness Relay's own tools, one at a time
+ * Settings → Advanced → Labs: an experimental way for agents to use Harness Relay's own tools, one at a time
  * (`runCode.ts`). `code`: `run_code`, code that calls the tools; `rlm`: the same with a `state` kept for
  * the turn and `llm_query()` to a sub-model (`rlmModel`: `<backend>/<model>` on a model connection, or
  * `cli:<provider>[:<account>][/<model>]` through a CLI, `parseCliSubModel()`).

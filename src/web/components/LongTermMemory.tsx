@@ -19,7 +19,7 @@ import { PinIcon } from './icons';
 const TIDY_POLL_MS = 3000;
 
 /**
- * Settings → Labs → Long-term memory: its switches, the lead agent's tidying, and every note, by state,
+ * Settings → Advanced → Labs → Long-term memory: its switches, the lead agent's tidying, and every note, by state,
  * to keep, change, pin, set aside, restore or delete. Off (the default) with no notes kept, only its
  * explanation and the switch that turns it on (`memoryManaged()`).
  */

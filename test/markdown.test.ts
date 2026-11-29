@@ -293,7 +293,7 @@ describe('files a reply links to', () => {
       `<a href="${base}?path=out%2Freport.pdf" class="file-link" download="report.pdf" title="Download report.pdf">the report<svg`,
     );
     expect(missing).toContain(
-      '</a><span class="media-missing file-missing" title="out/report.pdf"> ⚠ Cannot download: not a file in the working directory',
+      '</a><span class="media-missing file-missing" title="out/report.pdf"> ⚠ Cannot download: not a file in the folder',
     );
     expect(link('ok')).not.toContain('file-missing');
     expect(link()).not.toContain('file-missing');

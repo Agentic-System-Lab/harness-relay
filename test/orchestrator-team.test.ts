@@ -953,7 +953,7 @@ describe('asking the lead agent to change the team', () => {
     fake.reviseReply = 'Sorry, I cannot.';
     await expect(orchestrator.reviseTeam(conv.id, { request: 'more', ...draft })).rejects.toMatchObject({
       status: 503,
-      message: expect.stringContaining('首席 agent 沒能調整團隊'),
+      message: expect.stringContaining('首席成員沒能調整團隊'),
     });
     fake.reviseReply = JSON.stringify({ agents: [{ name: 'Bad name', provider: 'nobody' }] });
     await expect(orchestrator.reviseTeam(conv.id, { request: 'more', ...draft })).rejects.toMatchObject({ status: 503 });

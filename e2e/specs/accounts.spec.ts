@@ -106,7 +106,7 @@ const KEYED = SIGNED_IN.filter((c) => c.apiKeyEnv && c.provider !== 'codex');
 test.describe('more than one account', () => {
   eachCli(SIGNED_IN, (cli) => {
     test(`${cli.provider}: an added account has a folder of its own, and a member set to use it runs there`, async ({ page, relay }) => {
-      await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+      await page.getByRole('link', { name: 'Settings', exact: true }).click();
       const work = await addAccount(page, relay, cli.provider, 'Work');
       // A folder of its own in Harness Relay's data folder, beside the default account's usual home.
       expect(work.home).toBe(join(relay.dataDir, 'accounts', `${cli.provider}-${work.id}`));
@@ -138,7 +138,7 @@ test.describe('more than one account', () => {
       ]);
       await chooseChatAction(page, 'Team settings');
       const drawer = page.getByRole('dialog', { name: 'Team settings' });
-      const card = drawer.locator('.agent-card').filter({ has: page.locator(`input[aria-label="Agent name"][value="${cli.name}"]`) });
+      const card = drawer.locator('.agent-card').filter({ has: page.locator(`input[aria-label="Member name"][value="${cli.name}"]`) });
       // With a second account, each member picks one; the default one is picked until then.
       const account = card.getByRole('combobox', { name: /^Account/ });
       await expect(account.locator('option:checked')).toHaveText(/^Default account/);
@@ -248,7 +248,7 @@ test.describe('more than one account', () => {
 
         await keyBox(work).getByPlaceholder(cli.apiKeyPlaceholder!).fill(key);
         await keyBox(work).getByRole('button', { name: 'Save', exact: true }).click();
-        await expect(keyBox(work).locator('summary')).toHaveText(`API key (set: ${masked})`);
+        await expect(keyBox(work).locator('summary')).toHaveText(`API key (saved ${masked})`);
         await expect(work.locator('.pill')).toHaveText('Using an API key');
         await expect(main.locator('.pill')).toHaveText('Signed in');
         // Never sent back to the browser, nor written as it is into the database's files.
@@ -477,7 +477,7 @@ test.describe('more than one account', () => {
     const remove = work.locator('.account-head').getByRole('button', { name: 'Remove', exact: true });
     acceptNextDialog(page);
     await remove.click();
-    await expect(work).toContainText('A conversation is running, or the lead agent is sorting one into a group or changing a team.');
+    await expect(work).toContainText('A conversation is running, or the lead member is sorting one into a group or changing a team.');
     // Nothing was done: still there, signed in, with its folder.
     await expect(work.locator('.pill')).toHaveText('Signed in');
     expect(existsSync(home)).toBe(true);

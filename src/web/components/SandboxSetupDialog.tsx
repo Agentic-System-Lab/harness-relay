@@ -9,7 +9,7 @@ import { useDialog } from './useDialog';
 interface Props {
   view: SandboxSetupView;
   onView: (v: SandboxSetupView) => void;
-  /** Not now, or Install: this browser is not asked again (Settings → Sandboxes still offers it). */
+  /** Not now, or Install: this browser is not asked again (Settings → Advanced → Sandboxes still offers it). */
   onAnswered: () => void;
   /** Closed (Escape, ×, outside, or Close once it is done): asked again on the next page load unless answered. */
   onClose: () => void;

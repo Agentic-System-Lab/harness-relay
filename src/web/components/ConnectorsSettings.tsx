@@ -23,7 +23,7 @@ const serviceOrder = ['google', 'apple', 'microsoft', 'other'] as const;
 type Service = (typeof serviceOrder)[number];
 
 /**
- * Settings → Apps and tools → Common apps → Mail or Calendar: the accounts Harness Relay's mail and calendar tools
+ * Settings → Apps → Mail or Calendar: the accounts Harness Relay's mail and calendar tools
  * use. Passwords go to the credential store and only come back masked; Test signs in without sending
  * anything. A mail account or calendar reached through an account you sign in to (`oauth`) has no
  * password nor servers to edit: it is removed, and added again from its account.

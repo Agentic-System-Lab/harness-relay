@@ -6,7 +6,7 @@
     <title>Harness Relay docs: how to use the app</title>
     <meta
       name="description"
-      content="Harness Relay docs for everyday use: install the app, connect your coding agents, ask a team, stay in charge of what it does, and automate the work."
+      content="Harness Relay docs for everyday use: install the app, add members, ask your team, decide what it may do, and automate the work."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Harness Relay docs: how to use the app" />
     <meta
       property="og:description"
-      content="How to use Harness Relay, step by step: install the desktop app, sign in to the coding agents you have, ask your first question, let the lead agent design a team, approve what the agents want to do, and keep the work going with automations."
+      content="How to use Harness Relay, step by step: install the desktop app, sign in to the members you have, ask your first question, let the lead member design a team, decide what the members may do, and keep the work going with automations."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -58,7 +58,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/",
         "name": "Harness Relay docs: how to use the app",
-        "description": "Harness Relay docs for everyday use: install the app, connect your coding agents, ask a team, stay in charge of what it does, and automate the work.",
+        "description": "Harness Relay docs for everyday use: install the app, add members, ask your team, decide what it may do, and automate the work.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="./" aria-current="page">Overview</a></li>
             <li><a href="install/">Install</a></li>
-            <li><a href="agents/">Connect your agents</a></li>
+            <li><a href="agents/">Add members</a></li>
             <li><a href="first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="teams/">Teams and modes</a></li>
             <li><a href="permissions/">Permissions and approvals</a></li>
@@ -221,7 +221,7 @@
 
       <header class="doc-head">
         <div class="doc-title-row">
-          <h1>Using Harness Relay</h1>
+          <h1>Start with one thing</h1>
           <div class="doc-actions">
             <button class="doc-copy" type="button" data-doc-copy data-copied="Copied" data-failed="Could not copy">
               <svg aria-hidden="true"><use href="#i-copy" /></svg>
@@ -229,132 +229,155 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Harness Relay is a task assistant on your own computer. You ask a question or hand it a task; a lead agent
-          picks a team of the coding agents you already have, and they work it out together in one chat. By default
-          they ask you before doing anything you have not allowed. These pages show how to use it, step by step.
-        </p>
+        <p class="lead">By the end of this page, you'll know the three things to do first: install the app, ask one question, and look up what you see when you're stuck.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
-          <li><a href="#how-it-works">How a question gets answered</a></li>
-          <li><a href="#start-here">Where to start</a></li>
-          <li><a href="#words">Words you will see</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#how-it-works">How a question gets answered</a></li>
+                <li><a href="#start-here">All pages</a></li>
+                <li><a href="#words">Words you will see</a></li>
+              </ol>
+            </details>
+          </li>
         </ol>
       </nav>
 
       <div class="doc-body">
-        <section id="how-it-works" aria-labelledby="how-it-works-title">
-          <h2 id="how-it-works-title">How a question gets answered</h2>
-          <p>
-            You don't build a team before you start. Every question goes through the same few steps, and you decide at
-            each one that matters:
-          </p>
-          <ol class="doc-steps">
-            <li>
-              <b>You ask</b>, in a chat that works in a folder you choose (the <b>working directory</b>) and with a
-              permission you choose: read-only, edit, approve for me (edit, with the lead agent approving what it judges
-              safe beyond it) or full access.
-            </li>
-            <li>
-              <b>The lead agent designs a team</b> for the question: it keeps the team you have, picks one of your
-              templates, adapts one, or writes a new one, and says why. You confirm it, or adjust it first.
-            </li>
-            <li>
-              <b>The team works</b>, taking turns the way the team's mode says. When an agent needs something only you
-              know, it asks you; when it wants to do something its permission does not cover, it waits for your
-              approval.
-            </li>
-            <li>
-              <b>The lead agent reviews the replies</b>: a short summary, what to look at closely, and the next
-              steps. You can turn this off for any chat. When Harness Relay reports team check results for the run, the
-              lead agent reads them before reviewing the replies.
-            </li>
-          </ol>
-          <figure class="doc-figure">
-            <img
-              src="../assets/media/poster-en.webp"
-              width="1600"
-              height="1000"
-              alt="A chat in Harness Relay: the lead agent's Team design card names a team adapted from the template Parallel comparison, says why, and lists the roles of @Claude on Claude Code, @Codex on Codex and @Grok on Grok, waiting to be confirmed."
-              loading="lazy"
-            />
-            <figcaption>
-              A team design awaiting confirmation in the <a href="first-chat/#demo">first chat walkthrough</a>.
-            </figcaption>
-          </figure>
-          <p>
-            Everything runs on your computer: Harness Relay starts the agents' own programs, signed in as you are, and
-            keeps your conversations in a folder of its own there. It has no account or cloud service of its own; the
-            agents reach their own services just as when you run them yourself.
-          </p>
+        <ol class="doc-start" aria-label="Three pages to start with">
+          <li>
+            <a href="install/"><span><b>Install the app</b>Download it and open it. The page walks you through your system’s first prompts.</span><svg aria-hidden="true"><use href="#i-chevron" /></svg></a>
+          </li>
+          <li>
+            <a href="first-chat/"><span><b>Your first chat</b>One sentence gets you this week’s meeting summary.</span><svg aria-hidden="true"><use href="#i-chevron" /></svg></a>
+          </li>
+          <li>
+            <a href="troubleshooting/"><span><b>If something goes wrong</b>Find the sentence you see, do what it says, then go back to the same chat.</span><svg aria-hidden="true"><use href="#i-chevron" /></svg></a>
+          </li>
+        </ol>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If you're not sure which to do first, choose <a href="install/"><b>Install the app</b></a>.</p>
         </section>
 
-        <section id="start-here" aria-labelledby="start-here-title">
-          <h2 id="start-here-title">Where to start</h2>
-          <p>New to Harness Relay? Read the first four pages in order; come back to the others when you need them.</p>
-          <ul class="doc-index">
-            <li>
-              <a href="install/"><b>Install</b>Download the app for your system, open it the first time, and keep it up to date.</a>
-            </li>
-            <li>
-              <a href="agents/"><b>Connect your agents</b>Sign in to the coding agents you have, or give the open-source ones an API key, and choose whether they use their own subagents.</a>
-            </li>
-            <li>
-              <a href="first-chat/"><b>Your first chat</b>Start a chat, confirm the team, and talk with it while it works.</a>
-            </li>
-            <li>
-              <a href="teams/"><b>Teams and modes</b>How the lead agent picks a team, your templates, how members take turns, and the checks on their work.</a>
-            </li>
-            <li>
-              <a href="permissions/"><b>Permissions and approvals</b>What agents may do on their own, what they ask about, and how to review their changes.</a>
-            </li>
-            <li>
-              <a href="conversations/"><b>Conversations</b>Find, group, branch and share your chats, try the apps the team builds and publish them, and be told when the team needs you.</a>
-            </li>
-            <li>
-              <a href="automations/"><b>Automations</b>Send the team a message at set times, or when a mail, an event or a file comes in.</a>
-            </li>
-            <li>
-              <a href="tools/"><b>Tools</b>Connect mail, calendars and other services. Choose the assistants that can use them, the browser or a computer for each working directory, add your own MCP servers, skills and hooks, or try Labs, such as the agents’ long-term memory.</a>
-            </li>
-            <li>
-              <a href="phone/"><b>Use it from your phone</b>Reach Harness Relay on your phone, with notifications, through Tailscale.</a>
-            </li>
-            <li>
-              <a href="troubleshooting/"><b>Troubleshooting</b>What to try when something does not work, where your data is, and how to report a problem.</a>
-            </li>
-          </ul>
-        </section>
+        <p class="doc-next"><a href="install/">Next → Open the app on this computer</a></p>
 
-        <section id="words" aria-labelledby="words-title">
-          <h2 id="words-title">Words you will see</h2>
-          <dl class="doc-terms">
-            <dt>Agent</dt>
-            <dd>
-              A coding agent's own program, such as Claude Code, Codex or Grok, running as a member of your team. Each
-              member has a name you can <code>@mention</code> and a role saying what it does.
-            </dd>
-            <dt>Lead agent</dt>
-            <dd>The agent that designs a team for each question, reviews the team's replies and sorts new chats into your groups. You choose which one it is in Settings.</dd>
-            <dt>Template</dt>
-            <dd>A team you keep for later: its members, their roles and how they take turns. Five come built in, and you can save your own.</dd>
-            <dt>Mode</dt>
-            <dd>How the members take turns: <b>Roundtable</b> (one after another), <b>Parallel</b> (all at once, each on its own) or <b>Relay</b> (each hands off to the next).</dd>
-            <dt>Working directory</dt>
-            <dd>The folder the agents work in. In edit mode, Harness Relay records what each reply changed there.</dd>
-            <dt>Permission</dt>
-            <dd>What every agent in the chat may do without asking you: <b>Read-only</b>, <b>Edit</b> or <b>Full access</b>.</dd>
-            <dt>Approval</dt>
-            <dd>A card in the chat when an agent wants to do something its permission does not cover. It waits until you allow or decline it.</dd>
-            <dt>Team checks</dt>
-            <dd>Rules Harness Relay checks in Edit and Full access chats, including protected paths, a commit format, and commands such as <code>npm test</code>.</dd>
-            <dt>Model backend</dt>
-            <dd>An API key, or a model server of your own, that the open-source agents run on, since they have no sign-in of their own.</dd>
-          </dl>
-        </section>
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="how-it-works" aria-labelledby="how-it-works-title">
+            <h2 id="how-it-works-title">How a question gets answered</h2>
+            <p>You don’t build a team before you start. Every question goes through the same few steps, and you decide at each one that matters:</p>
+            <ol class="doc-steps">
+              <li>
+                <b>You ask</b>. The chat works in a folder you choose, with a file permission you choose: <b>Read-only</b>, <b>Allow file changes</b>,
+                <b>Approve for me</b> (file changes, with the lead member approving what it judges safe beyond them) or <b>Full access</b>. Both are under
+                <b>More settings</b>; the first time, the defaults are fine.
+              </li>
+              <li>
+                <b>The lead member designs a team</b> for the question: it keeps the team you have, picks one of your templates, adapts one, or writes a new
+                one, and says why. Your first chat starts right away; later you can choose to confirm the team first.
+              </li>
+              <li>
+                <b>The team works</b>, taking turns the way the team’s mode says. When a member needs something only you know, it asks you. When it wants
+                to do something its permission does not cover, or a mail is ready to send, a card says <b>Needs your decision</b> and waits for you.
+              </li>
+              <li>
+                <b>The lead member reviews the replies</b> when lead review is on: a short summary, what to look at closely, and the next steps. When
+                Harness Relay reports team check results for the run, the lead member reads them before reviewing the replies.
+              </li>
+            </ol>
+            <figure class="doc-figure">
+              <img
+                src="../assets/media/poster-en.webp"
+                width="1600"
+                height="1000"
+                alt="A chat in Harness Relay: the lead member's Team design card names a team adapted from the template Parallel comparison, says why, and lists the roles of @Claude on Claude Code, @Codex on Codex and @Grok on Grok, waiting to be confirmed."
+                loading="lazy"
+              />
+              <figcaption>
+                A team design awaiting confirmation in the <a href="first-chat/#demo">first chat walkthrough</a>.
+              </figcaption>
+            </figure>
+            <p>
+              Everything runs on your computer. Harness Relay starts the members’ own programs, signed in as you are, and keeps your conversations in a
+              folder of its own there. It has no account or cloud service of its own; the members reach their own services just as when you run them
+              yourself.
+            </p>
+          </section>
+
+          <section id="start-here" aria-labelledby="start-here-title">
+            <h2 id="start-here-title">All pages</h2>
+            <p>Come back to the others when you need them.</p>
+            <ul class="doc-index">
+              <li>
+                <a href="install/"><b>Install</b>Download the app for your system, open it the first time, and keep it up to date.</a>
+              </li>
+              <li>
+                <a href="agents/"><b>Add members</b>Sign in to the members you have, or give the open-source ones an API key, and choose whether they use their own subagents.</a>
+              </li>
+              <li>
+                <a href="first-chat/"><b>Your first chat</b>Ask your first question, see who is working, and decide what is sent.</a>
+              </li>
+              <li>
+                <a href="teams/"><b>Teams and modes</b>How the lead member picks a team, your templates, how members take turns, and the checks on their work.</a>
+              </li>
+              <li>
+                <a href="permissions/"><b>Permissions and approvals</b>What members may do on their own, what needs your decision, and how to review their changes.</a>
+              </li>
+              <li>
+                <a href="conversations/"><b>Conversations</b>Find, group, branch and share your chats, try the apps the team builds and publish them, and be told when the team needs you.</a>
+              </li>
+              <li>
+                <a href="automations/"><b>Automations</b>Send the team a message at set times, or when a mail, an event or a file comes in.</a>
+              </li>
+              <li>
+                <a href="tools/"><b>Tools</b>Connect mail, calendars and other services. Choose the members that can use them, the browser or a computer for each folder, add your own MCP servers, skills and hooks, or try Labs, such as the members’ long-term memory.</a>
+              </li>
+              <li>
+                <a href="phone/"><b>Use it from your phone</b>Reach Harness Relay on your phone, with notifications, through Tailscale.</a>
+              </li>
+              <li>
+                <a href="troubleshooting/"><b>Troubleshooting</b>What to try when something does not work, where your data is, and how to report a problem.</a>
+              </li>
+            </ul>
+          </section>
+
+          <section id="words" aria-labelledby="words-title">
+            <h2 id="words-title">Words you will see</h2>
+            <dl class="doc-terms">
+              <dt>Team and members</dt>
+              <dd>
+                The members are the programs on your team, such as Claude Code, Codex or Grok. Each member has a name you can <code>@mention</code> and a
+                role saying what it does.
+              </dd>
+              <dt>Lead member</dt>
+              <dd>The member that designs a team for each question, reviews the team’s replies and sorts new chats into your groups. You choose which one it is in <b>Settings → Members → Lead member</b>.</dd>
+              <dt>Template</dt>
+              <dd>A team you keep for later: its members, their roles and how they take turns. Five come built in, and you can save your own.</dd>
+              <dt>Mode</dt>
+              <dd>How the members take turns: <b>Roundtable</b> (one after another), <b>Parallel</b> (all at once, each on its own) or <b>Relay</b> (each hands off to the next).</dd>
+              <dt>Folder</dt>
+              <dd>The folder the members work in. When file changes are allowed, Harness Relay records what each reply changed there.</dd>
+              <dt>File permission</dt>
+              <dd>What every member in the chat may do without asking you: <b>Read-only</b>, <b>Allow file changes</b>, <b>Approve for me</b> or <b>Full access</b>.</dd>
+              <dt>Needs your decision</dt>
+              <dd>A card in the chat when a member wants to do something its permission does not cover, or when something is ready to send. It waits until you answer.</dd>
+              <dt>Result</dt>
+              <dd>What the team hands you, such as a file to open or download.</dd>
+              <dt>Team checks</dt>
+              <dd>Rules Harness Relay checks in chats that allow file changes or have full access, including protected paths, a commit format, and commands such as <code>npm test</code>.</dd>
+              <dt>Model backend</dt>
+              <dd>An API key, or a model server of your own, that the open-source members run on, since they have no sign-in of their own.</dd>
+            </dl>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

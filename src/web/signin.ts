@@ -31,10 +31,44 @@ export interface LinkDeps {
   dropCode(): void;
 }
 
+/**
+ * Why a sign-in did not work, as the sign-in page says it (design §11.4, never in words like code
+ * expired or session): the link used or out of date (the server refused its code), Harness Relay out of
+ * reach (no answer from it), too many wrong tries, or something else (in the server's own words).
+ */
+export type SignInProblem = 'expired' | 'offline' | 'tooMany' | 'other';
+
+/** A sign-in that did not work: the error's own words, and which problem it is. */
+export interface SignInFailure {
+  message: string;
+  problem: SignInProblem;
+}
+
+/**
+ * The problem a sign-in's error is: by the status the server answered with (400: the code does not
+ * work; 429: too many tries), and none at all (a network error, the time running out) is out of reach.
+ */
+export function signInFailure(e: unknown): SignInFailure {
+  const message = e instanceof Error ? e.message : String(e);
+  const status = (e as { status?: unknown } | null)?.status;
+  if (typeof status !== 'number') return { message, problem: 'offline' };
+  return { message, problem: status === 400 ? 'expired' : status === 429 ? 'tooMany' : 'other' };
+}
+
+/**
+ * The code in what was pasted into the sign-in page: the code itself, or a whole sign-in link (the code
+ * its `#code=…` carries, whatever address it is on).
+ */
+export function codeFromInput(input: string): string {
+  const text = input.trim();
+  const at = text.indexOf('#');
+  return (at >= 0 && codeFromHash(text.slice(at))?.trim()) || text;
+}
+
 /** Signed in or not after a link; `error` says why a link did not sign this browser in. */
 export interface LinkResult {
   signedIn: boolean;
-  error?: string;
+  error?: SignInFailure;
 }
 
 /** Whether the server knows this browser (GET /api/auth); not when it cannot say. */
@@ -62,7 +96,7 @@ export async function signInWithLink(
     return { signedIn: true };
   } catch (e) {
     if (await signedIn()) return { signedIn: true };
-    return { signedIn: false, error: (e as Error).message };
+    return { signedIn: false, error: signInFailure(e) };
   }
 }
 

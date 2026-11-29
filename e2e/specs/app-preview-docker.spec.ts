@@ -74,7 +74,7 @@ test('a built frontend and a SQLite backend run through the signed-in preview pa
   // Another target: its controls are folded again.
   await previewControls(panel);
   const read = page.waitForResponse((r) => r.url().endsWith('/api/entries') && r.request().method() === 'GET' && r.status() === 200);
-  await panel.getByRole('button', { name: 'Reload page' }).click();
+  await panel.getByRole('button', { name: 'Refresh' }).click();
   expect(await (await read).json()).toHaveLength(1);
   await expect(frame.locator('output')).toHaveText('1 entries');
   await panel.getByRole('button', { name: 'Rebuild preview' }).click();

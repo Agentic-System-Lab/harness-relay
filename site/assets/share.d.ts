@@ -7,14 +7,20 @@ export interface Gist {
 export type ViewerLang = 'en' | 'zh-TW';
 export interface ViewerWords {
   title: string;
+  /** The website's top bar: its home page's name, and Download free with where it leads. */
+  brand: string;
+  download: string;
+  downloadHref: string;
   loading: string;
   /** The text before the owner's name, the name, and the text after it. */
   sharedBy(owner: string): [string, string, string];
   viewGist: string;
-  invalid: string;
-  notFound: string;
+  gone: string;
   notShared: string;
-  failed(detail: string): string;
+  failed: string;
+  retry: string;
+  details: string;
+  noConnection: string;
   offline: string;
   home: string;
   homeHref: string;

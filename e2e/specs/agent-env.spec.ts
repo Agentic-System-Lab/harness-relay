@@ -30,7 +30,8 @@ test.describe("other providers' keys in the server's environment", () => {
       await expect(dialog).not.toContainText('e2e-value');
       await dialog.getByRole('link', { name: 'Open Settings' }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(page.locator('#settings-claude details.agent-env summary')).toHaveText('Environment variables (2 keys not given)');
+      // Settings → Advanced → Environment variables, a fold for each CLI with a sign-in.
+      await expect(page.locator('#settings-env details.agent-env summary').first()).toHaveText('Claude Code (2 keys not given)');
       // Seen: not again, after a reload either.
       await openNewChat(page);
       await page.reload();
@@ -48,14 +49,14 @@ test.describe("other providers' keys in the server's environment", () => {
     await expect(await finishedReply(page, 'Ada')).toContainText('My environment: HF_TOKEN is not set, MISTRAL_API_KEY is not set.');
     await expect(await finishedReply(page, 'Gus')).toContainText('My environment: HF_TOKEN is not set, MISTRAL_API_KEY is not set.');
 
-    await page.goto(`${relay.base}/#/settings/claude`);
-    const env = page.locator('#settings-claude details.agent-env');
+    await page.goto(`${relay.base}/#/settings/env`);
+    const env = page.locator('#settings-env details.agent-env').filter({ has: page.locator('summary', { hasText: /^Claude Code/ }) });
     await env.locator('summary').click();
     await expect(env).toContainText('Set, but not given to it:');
     await expect(env).not.toContainText('e2e-value');
     await env.getByRole('button', { name: 'Pass HF_TOKEN on to it' }).click();
     await expect(env.getByRole('button', { name: 'Stop passing HF_TOKEN on' })).toBeVisible();
-    await expect(env.locator('summary')).toHaveText('Environment variables (1 key not given)');
+    await expect(env.locator('summary')).toHaveText('Claude Code (1 key not given)');
     // A name that is not one is refused in the page, before it is sent; one typed is added, and × takes it off.
     const box = env.getByRole('textbox', { name: 'Name of a variable to pass on' });
     await box.fill('NOT-A-NAME');
@@ -65,10 +66,10 @@ test.describe("other providers' keys in the server's environment", () => {
     await box.press('Enter');
     await expect(env.getByRole('button', { name: 'Stop passing MISTRAL_API_KEY on' })).toBeVisible();
     await expect(box).toHaveValue('');
-    await expect(env.locator('summary')).toHaveText('Environment variables');
+    await expect(env.locator('summary')).toHaveText('Claude Code');
     await env.getByRole('button', { name: 'Stop passing MISTRAL_API_KEY on' }).click();
     await expect(env.getByRole('button', { name: 'Pass MISTRAL_API_KEY on to it' })).toBeVisible();
-    await expect(env.locator('summary')).toHaveText('Environment variables (1 key not given)');
+    await expect(env.locator('summary')).toHaveText('Claude Code (1 key not given)');
     const saved = await relay.api<SettingsView>('/api/settings');
     expect(saved.providers.find((p) => p.provider === 'claude')!.environment).toMatchObject({
       pass: ['HF_TOKEN'],

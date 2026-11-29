@@ -1002,7 +1002,7 @@ describe('its approvals', () => {
     expect(withLang('en', () => openhandsDecide('edit', info(ls, publish)))).toMatchObject({
       allow: false,
       ask: true,
-      label: 'Pushing or publishing is not allowed with edit permission',
+      label: 'Pushing or publishing is not allowed with "Allow file changes"',
     });
     expect(withLang('en', () => openhandsDecide('read-only', info(view, ls)))).toMatchObject({
       allow: false,
@@ -1283,7 +1283,7 @@ describe('its updates', () => {
       ],
     };
     const protectedText =
-      "Harness Relay's sandbox refused it: this is a protected path, which Harness Relay keeps agents from reading (its own database and temporary files, browsers' data).";
+      "Harness Relay's sandbox refused it: this is a protected path, which Harness Relay keeps members from reading (its own database and temporary files, browsers' data).";
     expect(withLang('en', () => openhandsFilterUpdate({ update: view }, guarded))).toMatchObject({
       content: [{ content: { text: expect.stringMatching(new RegExp(`^${protectedText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`)) } }],
     });
@@ -1379,7 +1379,7 @@ describe('its errors', () => {
 
   it('says what the user can do for a refused key, a missing model, a rate limit, an unreachable backend, its terminal', () => {
     expect(msg(rpc('litellm.AuthenticationError: AuthenticationError: OpenAIException - Error code: 401'))).toBe(
-      'Anthropic refused the API key OpenHands used (401). Check the key under Settings → Model connections.',
+      'Anthropic refused the API key OpenHands used (401). Check the key under Settings → Members → Model connections.',
     );
     expect(msg(rpc('litellm.NotFoundError: The model `no-such` does not exist.'), { model: 'homelab/no-such', backends: BACKENDS })).toBe(
       'Homelab has no model "no-such", or this key cannot use it. Pick another model for this member.',
@@ -1685,7 +1685,7 @@ describe('its stored sessions', () => {
           type: 'tool_end',
           id: 'toolu_01AgG3JEa6vcRsL7DTkKmFi3',
           ok: false,
-          error: 'Pushing or publishing is not allowed with edit permission',
+          error: 'Pushing or publishing is not allowed with "Allow file changes"',
         },
         {
           type: 'tool_end',
@@ -2212,7 +2212,7 @@ describe('turns replayed from the real CLI', () => {
     async () => {
       const bad = turn('bad-key-vllm', { model: 'homelab/muse-glimmer-30b-nvfp4' });
       await expect(withLang('en', () => play(bad))).rejects.toThrow(
-        'Homelab refused the API key OpenHands used (401). Check the key under Settings → Model connections.',
+        'Homelab refused the API key OpenHands used (401). Check the key under Settings → Members → Model connections.',
       );
       expect(bad.events.filter((e) => e.type === 'text')).toEqual([]);
       const missing = turn('missing-key-anthropic');

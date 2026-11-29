@@ -3,23 +3,29 @@ import { PREVIEW_NO_RECIPE, type AppPreviewRequest, type AppPreviewSession, type
 import { api, ApiError } from '../api';
 import {
   NO_TERMINAL,
+  PREVIEW_STEPS,
   nextTerminalState,
   openPreviewTab,
   previewErrorDraft,
   previewFrameError,
+  previewStep,
   recordPreviewError,
   safePreviewSession,
   startsByItself,
   terminalTail,
   type PreviewSelection,
+  type PreviewStep,
   type TerminalState,
 } from '../appPreview';
+import { STILL_WORKING_MS } from '../dialogs';
 import { useT } from '../i18n';
 import { isAppWindow } from '../update';
 import { Deferred, lazyPart } from './Deferred';
 import { useDialog } from './useDialog';
 import { PreviewDockerDialog } from './PreviewDockerDialog';
 import { PanelDivider } from './PanelDivider';
+import { useAfter } from './useAfter';
+import '../dialogs.css';
 
 // The publish dialog comes only when the user opens it.
 const PublishDialog = lazyPart(() => import('./PublishDialog').then((m) => m.PublishDialog));
@@ -72,7 +78,12 @@ export function AppPreview({
   const [session, setSession] = useState<AppPreviewSession>();
   const [phase, setPhase] = useState<'idle' | 'starting' | 'stopping' | 'stopped'>(target.autoStart === false ? 'idle' : 'starting');
   const [loaded, setLoaded] = useState(false);
+  /** Why the preview did not start, and the step it was at then (design §11.3); `notice`: anything else that failed. */
   const [failure, setFailure] = useState('');
+  const [failedAt, setFailedAt] = useState<PreviewStep>();
+  const [notice, setNotice] = useState('');
+  /** The start is asked for (the folder looked at, Docker ready): an npm project builds then. */
+  const [launching, setLaunching] = useState(false);
   const [noRecipe, setNoRecipe] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const pending = useRef<AbortController | null>(null);
@@ -91,6 +102,8 @@ export function AppPreview({
   const [running, setRunning] = useState(false);
   const terminalOutput = useRef('');
   const [publishing, setPublishing] = useState(false);
+  /** The page just opened: said for a moment (design §8.8, success in place). */
+  const [openedNow, setOpenedNow] = useState(false);
   // A new preview, or none: the dialog was for the one before.
   useEffect(() => setPublishing(false), [session]);
 
@@ -113,7 +126,13 @@ export function AppPreview({
     pending.current = operation;
     setPhase(start ? 'starting' : 'stopping');
     setFailure('');
+    setFailedAt(undefined);
+    setNotice('');
     setNoRecipe(false);
+    setLaunching(false);
+    /** The mode found, and whether the start was asked for: the step a failure happened at. */
+    let found: AppPreviewRequest['mode'] | undefined;
+    let launched = false;
     try {
       let request: AppPreviewRequest | undefined;
       if (start) {
@@ -124,6 +143,7 @@ export function AppPreview({
         pinnedFolder.current = resolved.folder;
         setFolder(resolved.folder);
         setMode(resolved.mode);
+        found = resolved.mode;
         // Opened by Relay itself, it found another way to run than the chat looked up (a Dockerfile
         // since): what may not start by itself waits for the user.
         if (quiet && !startsByItself(resolved.mode, target.permission ?? 'read-only')) {
@@ -161,6 +181,8 @@ export function AppPreview({
         setFramed(false);
         setCommandLine('');
         terminalOutput.current = '';
+        launched = true;
+        setLaunching(true);
         const next = await api.startAppPreview(convId, request, operation.signal);
         if (operation.signal.aborted || !safePreviewSession(next, location.origin)) {
           if (next.id) await api.stopAppPreview(convId, next.id);
@@ -173,12 +195,19 @@ export function AppPreview({
       setPhase(start ? 'idle' : 'stopped');
     } catch (error) {
       if (!operation.signal.aborted) {
-        setFailure((error as Error).message.slice(0, 4000));
+        const message = (error as Error).message.slice(0, 4000);
+        if (start) {
+          setFailure(message);
+          setFailedAt(previewStep({ starting: true, launching: launched, mode: found, session: false, container: false, loaded: false }));
+        } else setNotice(message);
         setNoRecipe(error instanceof ApiError && error.code === PREVIEW_NO_RECIPE);
         setPhase('idle');
       }
     } finally {
-      if (pending.current === operation) pending.current = null;
+      if (pending.current === operation) {
+        pending.current = null;
+        setLaunching(false);
+      }
     }
   };
 
@@ -197,6 +226,7 @@ export function AppPreview({
     } catch (error) {
       if (!operation.signal.aborted) {
         setFailure((error as Error).message.slice(0, 4000));
+        setFailedAt('prepare');
         setNoRecipe(error instanceof ApiError && error.code === PREVIEW_NO_RECIPE);
       }
     } finally {
@@ -272,7 +302,7 @@ export function AppPreview({
       await api.appPreviewRun(convId, session.id, command);
       setView('terminal');
     } catch (error) {
-      setFailure((error as Error).message.slice(0, 4000));
+      setNotice((error as Error).message.slice(0, 4000));
     } finally {
       setRunning(false);
     }
@@ -281,21 +311,49 @@ export function AppPreview({
   const busy = phase === 'starting' || phase === 'stopping';
   const container = Boolean(session?.terminal);
   const broken = container && (term.phase === 'failed' || (term.phase === 'exited' && term.code !== 0));
-  const issues = [failure, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(Boolean);
+  const issues = [failure, notice, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(Boolean);
   const showPage = !container || view === 'page';
+  // Stopping: no step under way (its status says so).
+  const step =
+    phase === 'stopping'
+      ? undefined
+      : previewStep({
+          starting: phase === 'starting',
+          launching,
+          mode,
+          session: Boolean(session),
+          container,
+          terminal: term.phase,
+          loaded,
+        });
+  const stillStepping = useAfter(step !== undefined, STILL_WORKING_MS);
+  // A container's app once it runs (the steps say what comes before): its page to come, or how it ended.
   const status = container
-    ? term.phase === 'building' || term.phase === undefined
-      ? p.building
-      : term.phase === 'starting'
-        ? p.startingServices
-        : term.phase === 'running'
-          ? term.page
-            ? undefined
-            : p.waitingForPage
-          : term.phase === 'exited'
-            ? p.exited(term.code ?? 0)
-            : p.failed
+    ? term.phase === 'running'
+      ? term.page
+        ? undefined
+        : p.waitingForPage
+      : term.phase === 'exited'
+        ? p.exited(term.code ?? 0)
+        : term.phase === 'failed'
+          ? p.failed
+          : undefined
     : undefined;
+  const statusText =
+    phase === 'stopping' ? p.stopping : phase === 'stopped' ? p.stopped : step ? p.stepNow[step] : !busy ? status : undefined;
+  /** The step it is at, or the one it failed at: shown as the steps' rail. */
+  const railAt = step ?? (failure ? failedAt : undefined);
+  // Its page shown and loaded: "The preview is open." for two seconds.
+  const pageOpen = Boolean(session) && (container ? framed && loaded : loaded);
+  useEffect(() => {
+    if (!pageOpen) return;
+    setOpenedNow(true);
+    const timer = setTimeout(() => setOpenedNow(false), 2000);
+    return () => {
+      clearTimeout(timer);
+      setOpenedNow(false);
+    };
+  }, [pageOpen]);
   const canRun = container && !term.closed && (term.phase === 'running' || term.phase === 'exited') && !running;
   // Published only once its page answered: a container's port opened, the others' page loaded.
   const canPublish = Boolean(session) && !busy && (container ? term.page && term.phase === 'running' : loaded);
@@ -320,7 +378,7 @@ export function AppPreview({
         return url;
       },
     });
-    if (failed) setFailure(failed === 'blocked' ? p.tabBlocked : failed.message.slice(0, 4000));
+    if (failed) setNotice(failed === 'blocked' ? p.tabBlocked : failed.message.slice(0, 4000));
   };
   return (
     <>
@@ -341,25 +399,39 @@ export function AppPreview({
       >
         <header className="drawer-head">
           <h2>{p.title}</h2>
-          {pageShown && (
-            <button
-              type="button"
-              className="ghost small-button app-preview-tab"
-              title={appWindow ? p.openTabBrowserTitle : p.openTabTitle}
-              onClick={() => void openTab()}
-            >
-              <ExternalIcon size={14} />
-              {p.openTab}
-            </button>
-          )}
-          {canPublish && (
-            <button type="button" className="ghost small-button app-preview-publish" onClick={() => setPublishing(true)}>
-              {t.publish.button}
-            </button>
-          )}
           <button type="button" className="icon-button" aria-label={t.common.close} onClick={onClose}>
             ×
           </button>
+          {/* Once the page shows (design §10.3): Refresh, Open in new window, Publish, in a row under the title. */}
+          {pageShown && session && (
+            <div className="app-preview-toolbar">
+              <button
+                type="button"
+                className="ghost small-button"
+                disabled={busy || !loaded || (container && !term.page)}
+                onClick={() => frame.current?.contentWindow?.postMessage('relay-preview-reload', session.origin)}
+              >
+                {p.reload}
+              </button>
+              <button
+                type="button"
+                className="ghost small-button app-preview-tab"
+                title={appWindow ? p.openTabBrowserTitle : p.openTabTitle}
+                onClick={() => void openTab()}
+              >
+                <ExternalIcon size={14} />
+                {p.openTab}
+              </button>
+              <button
+                type="button"
+                className="ghost small-button app-preview-publish"
+                disabled={!canPublish}
+                onClick={() => setPublishing(true)}
+              >
+                {p.publish}
+              </button>
+            </div>
+          )}
         </header>
         {(collapsible || container) && (
           <div className="app-preview-bar">
@@ -415,7 +487,8 @@ export function AppPreview({
             {mode === 'container' && <p className="muted small">{p.containerHint}</p>}
             {waiting && <p className="muted small app-preview-waiting">{p.waitsForYou}</p>}
             <div className="app-preview-actions">
-              {(!busy || session) && (
+              {/* After a failed start, Retry beside what failed does it. */}
+              {(!busy || session) && (session || !failure) && (
                 <button
                   type="button"
                   className="primary small-button"
@@ -426,22 +499,7 @@ export function AppPreview({
                     void change(true);
                   }}
                 >
-                  {session ? p.rebuild : failure ? p.retry : p.start}
-                </button>
-              )}
-              {docker && !setupOpen && (
-                <button type="button" className="ghost small-button" onClick={() => setSetupOpen(true)}>
-                  {p.dockerTitle}
-                </button>
-              )}
-              {session && (!container || term.page) && (
-                <button
-                  type="button"
-                  className="ghost small-button"
-                  disabled={busy || !loaded}
-                  onClick={() => frame.current?.contentWindow?.postMessage('relay-preview-reload', session.origin)}
-                >
-                  {p.reload}
+                  {session ? p.rebuild : p.start}
                 </button>
               )}
               {canRun && (
@@ -484,27 +542,67 @@ export function AppPreview({
             )}
           </div>
         )}
-        {(busy || (session && !container && !loaded) || phase === 'stopped' || (container && status && !busy)) && (
+        {railAt && (
+          <ol className="preview-steps" aria-label={p.progress}>
+            {PREVIEW_STEPS.map((name) => (
+              <li
+                key={name}
+                className={name === step ? 'current' : !step && name === railAt ? 'failed' : ''}
+                aria-current={name === step ? 'step' : undefined}
+              >
+                {p.steps[name]}
+              </li>
+            ))}
+          </ol>
+        )}
+        {statusText && (
           <p className="muted small app-preview-status" role="status">
-            {phase === 'starting'
-              ? p.starting
-              : phase === 'stopping'
-                ? p.stopping
-                : phase === 'stopped'
-                  ? p.stopped
-                  : container
-                    ? status
-                    : p.loading}
+            {statusText}
           </p>
+        )}
+        {stillStepping && <p className="muted small app-preview-still">{t.dialogs.stillWorking}</p>}
+        <p className="visually-hidden" aria-live="polite">
+          {openedNow ? p.opened : ''}
+        </p>
+        {openedNow && (
+          <p className="small app-preview-opened" aria-hidden="true">
+            {p.opened}
+          </p>
+        )}
+        {docker && !setupOpen && (
+          <div className="app-preview-docker">
+            <p className="small">{p.needsDocker}</p>
+            <button type="button" className="ghost small-button" onClick={() => setSetupOpen(true)}>
+              {p.dockerTitle}
+            </button>
+          </div>
         )}
         {session?.partial && (
           <p className="muted small app-preview-partial" role="note">
             {p.partial}
           </p>
         )}
-        {failure && (
+        {failure &&
+          (noRecipe ? (
+            // No way to run it: its reason says what to add, and the member can be asked for it (below).
+            <pre className="error-line app-preview-error" role="alert">
+              {failure}
+            </pre>
+          ) : (
+            <div className="dialog-failure app-preview-failure" role="alert">
+              <p>{p.stepFailed[failedAt ?? 'prepare']}</p>
+              <button type="button" className="ghost small-button" disabled={busy} onClick={() => void change(true)}>
+                {t.dialogs.retry}
+              </button>
+              <details className="dialog-details">
+                <summary>{t.dialogs.details}</summary>
+                <pre>{failure}</pre>
+              </details>
+            </div>
+          ))}
+        {notice && (
           <pre className="error-line app-preview-error" role="alert">
-            {failure}
+            {notice}
           </pre>
         )}
         {noRecipe && (

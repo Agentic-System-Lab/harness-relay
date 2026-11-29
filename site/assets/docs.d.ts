@@ -6,6 +6,8 @@ export interface DocSection {
   heading: string;
   subheadings: string[];
   text: string;
+  /** An h3 and what follows it: its id is the h3's, its heading its section's h2. */
+  sub?: boolean;
 }
 
 export interface IndexedPage {
@@ -52,3 +54,19 @@ export interface SettledIndex {
 export function settlePages(results: SettledPage[], here?: SearchPage | null): SettledIndex;
 export function resultsLabel(count: number, templates: { one?: string; many?: string }): string;
 export function pageToMarkdown(html: string, pageUrl: string): string;
+
+/** What a page's states say, in each language. */
+export interface StateWords {
+  retry: string;
+  images: string;
+  reloadImages: string;
+  offline: string;
+  appOnly: string;
+}
+export const STATE_WORDS: Record<'en' | 'zh-TW', StateWords>;
+export function stateWords(tag: unknown): StateWords;
+/** The closed disclosures around the element with that id, outermost last. */
+export function closedAround<E extends { parentElement: E | null; closest(selector: string): E | null }>(
+  doc: { getElementById(id: string): E | null },
+  id: string,
+): E[];

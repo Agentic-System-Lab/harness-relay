@@ -120,10 +120,10 @@ describe('cursor permission policy (no sandbox)', () => {
     // A write Cursor asks about there still goes to the user (its protected files cannot be told from the rest).
     expect(cursorPermissionDecision('edit', { kind: 'edit', title: 'Write /work/docs/a.md' }, CWD, docs).allow).toBe(false);
     expect(withLang('en', () => cursorApprovalRequest({ kind: 'edit', title: 'Write /work/docs/a.md' }, CWD, docs)).reason).toBe(
-      "This file is in another of the chat's working directories: Cursor works in the first one, and asks before writing in the others.",
+      "This file is in another of the chat's folders: Cursor works in the first one, and asks before writing in the others.",
     );
     expect(withLang('en', () => cursorApprovalRequest({ kind: 'edit', title: 'Write /work/other/a.md' }, CWD, docs)).reason).toMatch(
-      /^This file is outside the working directory/,
+      /^This file is outside the conversation's folder/,
     );
     expect(
       withLang('en', () => cursorApprovalRequest({ kind: 'edit', title: 'Edit `/work/app/.vscode/tasks.json`' }, CWD, docs)).reason,
@@ -144,7 +144,7 @@ describe('cursor permission policy (no sandbox)', () => {
     for (const path of ['~notes', 'a/~/b', '/w/~/x', 'src/a.ts']) expect(cursorHomePath(path, '/home/me')).toBe(path);
     // The card says a write there is outside the working directory.
     expect(withLang('en', () => cursorApprovalRequest({ kind: 'edit', title: 'Write ~/.zshrc' }, CWD)).reason).toBe(
-      'This file is outside the working directory: Cursor asks before writing outside it.',
+      "This file is outside the conversation's folder: Cursor asks before writing outside it.",
     );
   });
 
@@ -165,13 +165,13 @@ describe('cursor permission policy (no sandbox)', () => {
       kind: 'edit',
       detail: '/w/.git/config',
       reason:
-        "Cursor asks before changing files like this one: a change here could make code run later, outside any sandbox (a git hook, an editor task), or change an agent's settings.",
+        "Cursor asks before changing files like this one: a change here could make code run later, outside any sandbox (a git hook, an editor task), or change a member's settings.",
     });
     // Outside it, about any write: the card says that instead.
     expect(withLang('en', () => cursorApprovalRequest({ kind: 'edit', title: 'Write /tmp/x.txt' }, '/w'))).toEqual({
       kind: 'edit',
       detail: '/tmp/x.txt',
-      reason: 'This file is outside the working directory: Cursor asks before writing outside it.',
+      reason: "This file is outside the conversation's folder: Cursor asks before writing outside it.",
     });
     expect(withLang('en', () => cursorApprovalRequest({ kind: 'edit', rawInput: { path: '.vscode/tasks.json' } }, '/w')).reason).toMatch(
       /^Cursor asks before changing files like this one/,

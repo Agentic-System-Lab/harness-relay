@@ -1298,7 +1298,7 @@ describe('lead review and notifications', () => {
       conv.messages.flatMap((m) => m.parts).find((p) => p.type === 'approval' && p.status === 'pending') as { id: string } | undefined;
     await vi.waitFor(() => expect(pending()).toBeDefined());
     await alerts.check();
-    expect(alerts.sent).toEqual([{ kind: 'approval', body: 'Alice is waiting for your approval\nnpm install left-pad' }]);
+    expect(alerts.sent).toEqual([{ kind: 'approval', body: 'Alice needs your decision\nnpm install left-pad' }]);
     orchestrator.answerApproval(conv.id, pending()!.id, { allow: true });
     await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(1));
     await alerts.check();
@@ -1325,7 +1325,7 @@ describe('lead review and notifications', () => {
     await orchestrator.send(conv.id, 'a question');
     await finish(conv.id);
     await alerts.check();
-    expect(alerts.sent).toEqual([{ kind: 'confirm', body: "The lead agent's team is ready for you to confirm" }]);
+    expect(alerts.sent).toEqual([{ kind: 'confirm', body: "The lead member's team is ready for you to confirm" }]);
     expect(reviewerCalls()).toHaveLength(0);
 
     const release = holdReview();

@@ -17,15 +17,23 @@ import {
   withCommand,
   type ScheduleDraft,
 } from '../schedule';
+import { LAST_STEP, newAutomationForm, scheduleStepProblems, type FlowStep } from '../flows';
+import { FlowBack, FlowNext } from './Flow';
 import { MemberDots } from './MemberDots';
 import { readUploads } from './MessageFiles';
 import { ScheduleForm } from './ScheduleForm';
 import { ScheduleHookPanel, ScheduleProgress } from './ScheduleTracking';
 import { useDialog } from './useDialog';
 
+/** The form of a saved schedule, or of a new one (every day at nine, the suggested time). */
+const formOf = (saved: Conversation['schedule'], now: number) =>
+  saved ? draftFrom(saved, now) : newAutomationForm(draftFrom(undefined, now));
+
 /**
  * The conversation's schedule: a message the team is sent at set times, and what happens when nobody
- * is watching. The team itself is changed in the team drawer (`onEditTeam`).
+ * is watching. The team itself is changed in the team drawer (`onEditTeam`). A new one is made in the
+ * automation flow's three steps; a saved one (or one a reply proposed) opens at the summary, each step
+ * a click away, and can be saved from any step.
  */
 export function ScheduleDrawer({
   conv,
@@ -44,7 +52,12 @@ export function ScheduleDrawer({
 }) {
   const { t, lang } = useI18n();
   const saved = conv.schedule;
-  const [draft, setDraft] = useState<ScheduleDraft>(() => proposal?.draft ?? draftFrom(saved, Date.now()));
+  const [draft, setDraft] = useState<ScheduleDraft>(() => proposal?.draft ?? formOf(saved, Date.now()));
+  /** Something to confirm already (a saved schedule, a proposed one): it opens at the summary. */
+  const existing = Boolean(saved || proposal);
+  const [step, setStep] = useState<FlowStep>(existing ? LAST_STEP : 0);
+  /** "Fill it in for me" is open. */
+  const [assist, setAssist] = useState(false);
   /** The user changed the form (or it holds a proposed schedule): it no longer follows the saved schedule (which the server may update). */
   const [touched, setTouched] = useState(Boolean(proposal));
   /** The lead agent drafts the form: it cannot be saved meanwhile. */
@@ -61,7 +74,7 @@ export function ScheduleDrawer({
 
   // The schedule changes when it sends (a one-time schedule switches off): follow it until edited.
   useEffect(() => {
-    if (!touched) setDraft(draftFrom(saved, Date.now()));
+    if (!touched) setDraft(formOf(saved, Date.now()));
   }, [saved, touched]);
 
   const edit = (patch: Partial<ScheduleDraft>) => {
@@ -73,6 +86,7 @@ export function ScheduleDrawer({
   };
 
   const problems = draftProblems(draft, Date.now(), t);
+  const stepProblems = scheduleStepProblems(draft, step, Date.now(), t);
   const status = saved && scheduleStatus(saved, t, lang);
   const changed = draftChanged(draft, saved);
   // Scheduled messages go to the current team (the lead agent designs none when one comes due).
@@ -329,55 +343,69 @@ export function ScheduleDrawer({
             convId={conv.id}
             onDrafting={setDrafting}
             commands={commands}
+            step={step}
+            onStep={setStep}
+            assist={assist}
+            onAssist={setAssist}
+            summaryRows={[
+              {
+                label: t.schedule.team,
+                value: (
+                  <span className="schedule-team-summary">
+                    <span className="schedule-team">
+                      <MemberDots agents={conv.agents} className="preset-dots" max={8} />
+                      <span className="badge">
+                        {t.modes[mode].label} · {mode === 'relay' ? t.chat.hops(maxHops) : t.chat.rounds(rounds)}
+                      </span>
+                      <span className={`badge ${permission === 'full' ? 'danger' : ''}`}>
+                        {t.permissions[permissionLevel(conv.settings)].label}
+                      </span>
+                      <span className="muted small schedule-cwd" title={cwd}>
+                        {cwd}
+                      </span>
+                      <button type="button" className="link-button" onClick={onEditTeam}>
+                        {t.schedule.editTeam}
+                      </button>
+                    </span>
+                    {conv.settings.autoTeam && <span className="small muted">{t.schedule.currentTeam}</span>}
+                    {permission === 'full' && draft.enabled && <span className="small danger-text">{t.schedule.fullWarning}</span>}
+                  </span>
+                ),
+              },
+            ]}
           />
-
-          <div className="field">
-            <span>{t.schedule.team}</span>
-            <div className="schedule-team">
-              <MemberDots agents={conv.agents} className="preset-dots" max={8} />
-              <span className="badge">
-                {t.modes[mode].label} · {mode === 'relay' ? t.chat.hops(maxHops) : t.chat.rounds(rounds)}
-              </span>
-              <span className={`badge ${permission === 'full' ? 'danger' : ''}`}>
-                {t.permissions[permissionLevel(conv.settings)].label}
-              </span>
-              <span className="muted small schedule-cwd" title={cwd}>
-                {cwd}
-              </span>
-              <button type="button" className="link-button" onClick={onEditTeam}>
-                {t.schedule.editTeam}
-              </button>
-            </div>
-            {conv.settings.autoTeam && <span className="small muted">{t.schedule.currentTeam}</span>}
-            {permission === 'full' && draft.enabled && <span className="small danger-text">{t.schedule.fullWarning}</span>}
-          </div>
         </div>
 
         <footer className="drawer-foot">
+          {step > 0 && <FlowBack disabled={saving} onClick={() => setStep((step - 1) as FlowStep)} />}
           {error ? (
             <span className="error-line">{error}</span>
           ) : (
-            touched && problems[0] && <span className="error-line">{problems[0]}</span>
+            // A new one says what keeps this step from going on; a saved one, what keeps it from being saved.
+            touched &&
+            (existing ? problems : stepProblems)[0] && <span className="error-line">{(existing ? problems : stepProblems)[0]}</span>
           )}
           {/* No set times: nothing to switch on or off, Run once now and the webhook send it; one its
               reached goal switched off is turned on again by saving it. */}
           {draft.kind === 'manual' && saved && !saved.enabled && <span className="small muted">{t.schedule.manualOff}</span>}
-          {draft.kind !== 'manual' && (
+          {draft.kind !== 'manual' && (existing || step === LAST_STEP) && (
             <label className="check-row schedule-enabled">
               <input type="checkbox" checked={draft.enabled} onChange={(e) => edit({ enabled: e.target.checked })} />
               {t.schedule.enabled}
             </label>
           )}
-          <button className="ghost" onClick={onClose}>
-            {t.common.cancel}
-          </button>
-          <button
-            className="primary"
-            disabled={saving || drafting || problems.length > 0 || !changed || (draft.enabled && !teamReady && !onlyCommand(draft))}
-            onClick={save}
-          >
-            {saving ? t.schedule.saving : t.common.save}
-          </button>
+          {step < LAST_STEP && (
+            <FlowNext secondary={existing} disabled={stepProblems.length > 0} onClick={() => setStep((step + 1) as FlowStep)} />
+          )}
+          {(existing || step === LAST_STEP) && (
+            <button
+              className="primary"
+              disabled={saving || drafting || problems.length > 0 || !changed || (draft.enabled && !teamReady && !onlyCommand(draft))}
+              onClick={save}
+            >
+              {saving ? t.schedule.saving : existing ? t.common.save : t.flow.create}
+            </button>
+          )}
         </footer>
       </aside>
     </div>

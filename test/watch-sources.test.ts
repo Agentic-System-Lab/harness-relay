@@ -271,7 +271,7 @@ describe('an event about to begin', () => {
     );
     values.clear();
     await expect(withLang('en', () => checkCalendar({ ...trigger, account: 'home' }, undefined, store, undefined, NOW))).rejects.toThrow(
-      'The password of the calendar "Home" cannot be read: type it again in Settings → Apps and tools → Common apps → Calendar',
+      'The password of the calendar "Home" cannot be read: type it again in Settings → Apps → Calendar',
     );
     await expect(withLang('zh-TW', () => checkCalendar({ ...trigger, account: 'home' }, undefined, store, undefined, NOW))).rejects.toThrow(
       '讀不到行事曆「Home」的密碼',
@@ -796,10 +796,10 @@ describe('a file appearing or changing in the working directory', () => {
       dir = mkdtempSync(join(tmpdir(), 'relay-watch-'));
       chmodSync(dir, 0o000);
       await expect(withLang('en', () => checkFiles({ source: 'file', pattern: '*' }, undefined, dir!))).rejects.toThrow(
-        `The working directory "${dir}" cannot be read: check the folder's permissions`,
+        `The folder "${dir}" cannot be read: check its permissions`,
       );
       await expect(withLang('zh-TW', () => checkFiles({ source: 'file', pattern: '*' }, undefined, dir!))).rejects.toThrow(
-        `沒有權限讀取工作目錄「${dir}」`,
+        `沒有權限讀取資料夾「${dir}」`,
       );
     },
   );

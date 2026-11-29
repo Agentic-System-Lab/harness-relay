@@ -118,7 +118,7 @@ export function HandoffsCard() {
   };
   return (
     <section className="card" id={sectionId('handoffs')}>
-      <SectionTitle section="handoffs">{t.settings.nav.handoffs}</SectionTitle>
+      <SectionTitle section="handoffs">{t.settings.handoffsTitle}</SectionTitle>
       <p className="muted small">{c.intro}</p>
       {view === null ? (
         !note.text && <p className="muted small">{t.common.loading}</p>

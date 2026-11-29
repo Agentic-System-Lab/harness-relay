@@ -97,7 +97,7 @@ export interface FakeLogEntry {
 
 /**
  * The test's fake model endpoint, a small HTTP server of its own: Harness Relay's endpoint `e2e`
- * (Settings → Model connections) with its models, unless the test asks for none (`openBackend: false`).
+ * (Settings → Members → Model connections) with its models, unless the test asks for none (`openBackend: false`).
  * It lists two models (`GET /v1/models`, the second with a context window of 32,768 tokens as vLLM
  * reports one), serves one more by ID, and takes the log lines of fakes
  * that run in Harness Relay's own sandbox (`POST /e2e-log`), the run's backend being the one host

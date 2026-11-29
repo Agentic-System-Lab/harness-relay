@@ -1,0 +1,54 @@
+import type { FollowUpSource } from '../shared/followUp';
+
+/** Who answers what the message box sends now, shown above it before it is sent. */
+export interface FollowUpRoute {
+  /** One member answers (following up on their reply), or the team (a new team in an auto-team chat). */
+  to: 'member' | 'team';
+  /** The member's name, for a member. */
+  name?: string;
+  /**
+   * What the box sends as the message's `followUp`: the reply a member follows up on, `team`, or nothing
+   * when the server decides the same way by itself (the words pointing back to a reply, or the team).
+   */
+  send?: string;
+  /** The member who answered the last question alone: where "Ask … instead" goes back to from the team. */
+  back?: { id: string; name: string };
+}
+
+/**
+ * The route of a follow-up. The member who answered the last question alone answers the next one by
+ * default; the user may pick another reply (its Follow up) or the whole team. With several members in
+ * the last answer it is the team, unless the words point back to one of them (`infer`). Nothing while
+ * the message @mentions someone (they answer) or there is no finished answer to follow up on.
+ */
+export function followUpRoute({
+  sources,
+  choice,
+  choiceName,
+  explicitMention,
+  infer,
+}: {
+  sources: FollowUpSource[];
+  /** A reply's id the user picked, or `team`. */
+  choice?: string;
+  choiceName?: string;
+  explicitMention: boolean;
+  infer: () => FollowUpSource | undefined;
+}): FollowUpRoute | undefined {
+  if (explicitMention) return undefined;
+  const authors = new Set(sources.map((s) => s.agent.id));
+  const alone = authors.size === 1 ? sources.at(-1) : undefined;
+  const back = alone ? { id: alone.id, name: alone.agent.name } : undefined;
+  if (choice === 'team') return { to: 'team', send: 'team', ...(back ? { back } : {}) };
+  if (choice) return { to: 'member', name: choiceName ?? '?', send: choice };
+  if (alone) return { to: 'member', name: alone.agent.name, send: alone.id };
+  if (!sources.length) return undefined;
+  const inferred = infer();
+  return inferred ? { to: 'member', name: inferred.agent.name } : { to: 'team' };
+}
+
+/** How the reminder of the cards waiting for the user shows: in full while the box is idle, else as a count. */
+export function decisionReminder(count: number, { focused, draft }: { focused: boolean; draft: boolean }): 'full' | 'count' | undefined {
+  if (count <= 0) return undefined;
+  return focused || draft ? 'count' : 'full';
+}

@@ -87,7 +87,7 @@ npm start
 
 ## 3. 用手機打開
 
-在手機上開啟 Tailscale，打開第 1 步的網址，例如 `https://my-computer.tail1234.ts.net`。第一次會顯示登入頁：在電腦上打開「**設定 → 連接手機 → 讓另一個裝置登入**」，把它顯示的代碼輸入手機（或在手機上打開它的連結）。之後聊天、**設定與登入**和語音輸入都跟在電腦上一樣，版面會配合小螢幕調整。
+在手機上開啟 Tailscale，打開第 1 步的網址，例如 `https://my-computer.tail1234.ts.net`。第一次會顯示登入頁：在電腦上打開「**設定 → 通知 → 在其他裝置打開 → 讓另一個裝置登入**」，在手機上把它的連結貼進或把代碼打進「**貼上連結或代碼**」，按「**繼續**」（或在手機上打開它的連結）。之後聊天、**設定與登入**和語音輸入都跟在電腦上一樣，版面會配合小螢幕調整。
 
 - **工作目錄**是那台電腦上的資料夾，不是手機上的。
 - **agent 做的檔案**（PDF、簡報、試算表…）：點回覆裡的連結，或在 **檔案** 裡按 **下載**，檔案就會存到手機上：iPhone 與 iPad 存在「檔案」App 的 **下載項目**（Safari 可能會先詢問），Android 則在 **下載**。
@@ -105,7 +105,7 @@ npm start
 
 把圖示（Harness Relay 的三個圓點）放到主畫面，點一下就能打開聊天室。手機的 Tailscale 必須開著、而且連得到那台電腦，圖示才能用。
 
-在 Harness Relay 開啟 **設定 → 連接手機**，切換 iPhone 或 Android 即可看到該點的位置。[Apple 的 iPhone 使用手冊](https://support.apple.com/zh-tw/guide/iphone/iphea86e5236/ios) · [Google 的 Android 操作說明](https://support.google.com/chrome/answer/9658361?hl=zh-Hant&co=GENIE.Platform%3DAndroid)。
+在 Harness Relay 開啟 **設定 → 通知 → 在其他裝置打開**，切換 iPhone 或 Android 即可看到該點的位置。[Apple 的 iPhone 使用手冊](https://support.apple.com/zh-tw/guide/iphone/iphea86e5236/ios) · [Google 的 Android 操作說明](https://support.google.com/chrome/answer/9658361?hl=zh-Hant&co=GENIE.Platform%3DAndroid)。
 
 <img src="media/mobile-home-screen-zh-TW.png" alt="手機上的 iPhone 主畫面圖解與鎖屏通知說明" width="320">
 
@@ -127,7 +127,7 @@ npm start
 
 ### 手機上的通知
 
-想把手機放在口袋裡也知道 agent 回覆完或需要你，就在手機上打開 **設定與登入 → 通知與提示音**（iPhone 與 iPad 要在主畫面的圖示裡打開：Safari 自己的分頁收不到通知），開啟 **顯示系統通知**。之後只要電腦在執行 Harness Relay、而且連得上網路，手機就會收到推播通知，即使 Harness Relay 沒開著、手機鎖定了也會。收通知不需要手機開著 Tailscale，打開對話才需要。詳見[通知與提示音](user-guide.zh-TW.md#通知與提示音)。
+想把手機放在口袋裡也知道 agent 回覆完或需要你，就在手機上打開 **設定與登入 → 通知**（iPhone 與 iPad 要在主畫面的圖示裡打開：Safari 自己的分頁收不到通知），開啟 **顯示系統通知**。之後只要電腦在執行 Harness Relay、而且連得上網路，手機就會收到推播通知，即使 Harness Relay 沒開著、手機鎖定了也會。收通知不需要手機開著 Tailscale，打開對話才需要。詳見[通知與提示音](user-guide.zh-TW.md#通知與提示音)。
 
 ### 在手機上驗收一次
 
@@ -160,7 +160,7 @@ npm start
    電腦重新開機後，分享會自己恢復，AgentsView 則不會，請再啟動一次。
 4. 用手機打開 `https://my-computer.tail1234.ts.net:9999`。也可以像 Harness Relay 一樣加到主畫面。
 
-在 **設定 → Agent 的 session → AgentsView**，網址請維持 `http://127.0.0.1:9999`：Harness Relay 是在電腦上把對話送過去。把 tailnet 的網址（`https://my-computer.tail1234.ts.net:9999`）填在 **開啟用的網址**，**開啟 AgentsView** 就會打開它，在手機上也能用。
+在 **設定 → 進階 → 成員的工作紀錄 → AgentsView**，網址請維持 `http://127.0.0.1:9999`：Harness Relay 是在電腦上把對話送過去。把 tailnet 的網址（`https://my-computer.tail1234.ts.net:9999`）填在 **開啟用的網址**，**開啟 AgentsView** 就會打開它，在手機上也能用。
 
 ## 讓它一直執行
 
@@ -245,7 +245,7 @@ systemctl --user restart harness-relay
 
 ## 安全性
 
-- **只有你登入過的瀏覽器能使用它**，權限就是 agent 在那台電腦上的權限；tailnet 裡的每台裝置仍然打得開它的登入頁。如果你的 tailnet 有其他人，也請用 Tailscale 的[存取控制](https://tailscale.com/kb/1018/acls)，只讓你自己的裝置連到那台電腦。不再使用的手機，請在「**設定 → 已登入的瀏覽器**」登出。
+- **只有你登入過的瀏覽器能使用它**，權限就是 agent 在那台電腦上的權限；tailnet 裡的每台裝置仍然打得開它的登入頁。如果你的 tailnet 有其他人，也請用 Tailscale 的[存取控制](https://tailscale.com/kb/1018/acls)，只讓你自己的裝置連到那台電腦。不再使用的手機，請在「**設定 → 進階 → 已登入的瀏覽器**」登出。
 - **不要用 `tailscale funnel`。** 它會把頁面公開到整個網際網路。
 - **不要為了用 Wi-Fi 連線而用 `HOST=0.0.0.0` 啟動伺服器。** 這樣同一個網路上的任何人都能透過未加密的 HTTP 操作有寫入權限的 agent，手機瀏覽器也不會允許使用麥克風。
 - **電腦的名稱會被公開。** 開啟 HTTPS 憑證後，Tailscale 會把每台取得憑證的電腦的完整名稱（`my-computer.tail1234.ts.net`）記錄在公開的 Certificate Transparency 紀錄中。不要用帶有私人資訊的電腦名稱。

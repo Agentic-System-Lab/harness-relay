@@ -42,6 +42,8 @@ interface Props {
   resetKey?: unknown;
   /** Told while the lead agent works: the editor holds still meanwhile. */
   onBusy?: (busy: boolean) => void;
+  /** Opened from a flow's "Fill it in for me": its box takes the focus, and Hide folds it away again (not while it works). */
+  onClose?: () => void;
 }
 
 /**
@@ -62,6 +64,7 @@ export function LeadAsk({
   blocked = false,
   resetKey,
   onBusy,
+  onClose,
 }: Props) {
   const t = useT();
   const titleId = useId();
@@ -84,6 +87,10 @@ export function LeadAsk({
   const box = useRef<HTMLTextAreaElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  // Opened by the user from a flow: the box is where they type next.
+  useEffect(() => {
+    if (onClose) box.current?.focus({ preventScroll: true });
+  }, []);
   // The editor was loaded again: what the lead said was about it as it was.
   useEffect(() => {
     setDone(null);
@@ -143,6 +150,11 @@ export function LeadAsk({
       <div className="team-reviser-head">
         <Logo size={16} />
         <h3 id={titleId}>{title}</h3>
+        {onClose && !busy && (
+          <button type="button" className="link-button team-reviser-close" onClick={onClose}>
+            {t.flow.fillClose}
+          </button>
+        )}
       </div>
       <p className="muted small" id={hintId}>
         {hint}

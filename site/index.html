@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Harness Relay: any mix of Claude Code, Codex, Grok and nine more coding agents</title>
+    <title>Harness Relay: hand your work to an AI team of Claude Code, Codex, Grok and more</title>
     <meta
       name="description"
-      content="Harness Relay brings your coding agents into one chat on your computer. Watch five customer interviews become a product spec, then connect your first assistant."
+      content="Harness Relay hands your work to an AI team on your computer: Claude Code, Codex, Grok and more. Say the result you want; nothing is sent until you confirm."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/" />
@@ -16,10 +16,10 @@
     <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Harness Relay" />
-    <meta property="og:title" content="Harness Relay: any mix of Claude Code, Codex, Grok and nine more coding agents" />
+    <meta property="og:title" content="Harness Relay: hand your work to an AI team of Claude Code, Codex, Grok and more" />
     <meta
       property="og:description"
-      content="The coding agents you already have, any mix of Claude Code, Codex, Grok, Cursor, Antigravity, Copilot, Muse Code and five open-source coding agents on your API keys or your own model, work with you and with each other. One kind is enough for a team. Choose how they take turns, approve their work, follow up with one member and see the tokens and cost reported for each question."
+      content="Say the result you want, and an AI team does it on your computer, asking you before anything is sent. The members are the coding-agent programs you already have, in any mix: Claude Code, Codex, Grok, Cursor, Antigravity, Copilot, Muse Code and five open-source members on your API keys or your own model. One kind is enough for a team. Choose how they take turns, decide what they may do, follow up with one member and see the tokens and cost reported for each question."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -61,8 +61,8 @@
             "@type": "WebPage",
             "@id": "https://agentic-system-lab.github.io/harness-relay/#webpage",
             "url": "https://agentic-system-lab.github.io/harness-relay/",
-            "name": "Harness Relay: any mix of Claude Code, Codex, Grok and nine more coding agents",
-            "description": "Harness Relay brings your coding agents into one chat on your computer. Watch five customer interviews become a product spec, then connect your first assistant.",
+            "name": "Harness Relay: hand your work to an AI team of Claude Code, Codex, Grok and more",
+            "description": "Harness Relay hands your work to an AI team on your computer: Claude Code, Codex, Grok and more. Say the result you want; nothing is sent until you confirm.",
             "inLanguage": "en",
             "isPartOf": { "@id": "https://agentic-system-lab.github.io/harness-relay/#website" },
             "about": { "@id": "https://agentic-system-lab.github.io/harness-relay/#app" },
@@ -87,7 +87,7 @@
             "@type": "SoftwareApplication",
             "@id": "https://agentic-system-lab.github.io/harness-relay/#app",
             "name": "Harness Relay",
-            "description": "The coding agents you already have, any mix of Claude Code, Codex, Grok, Cursor, Antigravity, Copilot, Muse Code and five open-source coding agents on your API keys or your own model, work with you and with each other. One kind is enough for a team. Choose how they take turns, approve their work, follow up with one member and see the tokens and cost reported for each question.",
+            "description": "Say the result you want, and an AI team does it on your computer, asking you before anything is sent. The members are the coding-agent programs you already have, in any mix: Claude Code, Codex, Grok, Cursor, Antigravity, Copilot, Muse Code and five open-source members on your API keys or your own model. One kind is enough for a team. Choose how they take turns, decide what they may do, follow up with one member and see the tokens and cost reported for each question.",
             "url": "https://agentic-system-lab.github.io/harness-relay/",
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "macOS, Windows, Linux",
@@ -239,33 +239,71 @@
 
     <main id="main">
       <section class="hero" aria-labelledby="hero-title">
-        <div class="wrap hero-grid">
-          <h1 id="hero-title">
-            The <span class="phrase team-mark">coding agents</span> <span class="phrase">you already have,</span> <span class="phrase">working together</span>
-          </h1>
-          <div class="hero-side">
-            <p class="lead hero-story">Start with one coding agent, or mix up to twelve, including Claude&nbsp;Code, Codex and Grok. A lead agent picks a team for your question and they work together on your computer.</p>
-            <div class="download" data-downloads data-mac="Download for macOS" data-win="Download for Windows" data-win-arm64="Download for Windows on Arm" data-linux="Download for Linux" data-linux-arm64="Download for Linux on Arm" data-release="Release" data-mobile="Harness Relay runs on a computer: open this page there.">
-              <div class="download-row">
-                <a class="btn btn-primary btn-download" href="https://github.com/Agentic-System-Lab/harness-relay/releases" data-download-primary>
-                  <svg aria-hidden="true"><use href="#i-download" /></svg>
-                  <span data-download-label>Download Harness Relay</span>
-                </a>
-                <a class="install-link" href="#start">Installation guide and other systems</a>
+        <div class="wrap hero-stack">
+          <h1 id="hero-title"><span class="phrase">Hand your work</span> <span class="phrase">to an AI team</span></h1>
+          <p class="lead hero-story">Say the result you want, and the team does it on your computer, asking you before anything is sent.</p>
+          <form class="ask" data-ask>
+            <div class="ask-box">
+              <label class="visually-hidden" for="ask-q">What would you like the team to do?</label>
+              <textarea class="ask-input" id="ask-q" rows="2" placeholder="What would you like the team to do?" data-ask-input></textarea>
+              <div class="ask-tools">
+                <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>Send question</button>
               </div>
-              <p class="download-meta" data-release-meta data-hero hidden></p>
             </div>
-            <div class="cta-row">
-              <a class="btn btn-ghost" href="https://codespaces.new/Agentic-System-Lab/harness-relay/tree/latest-release?quickstart=1" data-codespaces>
-                <svg aria-hidden="true"><use href="#i-cloud" /></svg>
-                Try it free in Codespaces
-              </a>
-              <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
-                <svg aria-hidden="true"><use href="#i-github" /></svg>
-                View on GitHub
-                <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> stars</span></span>
-              </a>
+            <ul class="ask-examples" aria-label="Examples">
+                <li><button class="ask-example" type="button" data-ask-fill="Turn this week's meeting notes into a one-page summary and send it to the team">Summarize meeting notes</button></li>
+                <li><button class="ask-example" type="button" data-ask-fill="Compare these three quotes and show on one page where they differ">Compare three quotes</button></li>
+                <li><button class="ask-example" type="button" data-ask-fill="Turn what I finished this week into a one-page weekly report">Write my weekly report</button></li>
+            </ul>
+          </form>
+          <div class="hero-preview" role="region" aria-label="Preview of how the team hands over the meeting notes" tabindex="-1" data-ask-preview>
+            <p class="hero-preview-note">This is a preview. On this site, Send question shows how the team hands over the meeting-notes example; in the app, the team works on your own files.</p>
+            <div class="delivery">
+              <div class="result-card">
+                <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Weekly meeting summary.pdf</p>
+                <ul class="result-preview">
+                    <li>4 meetings this week.</li>
+                    <li>The quote comparison is due next Wednesday.</li>
+                    <li>The to-dos wait until you confirm before they are sent.</li>
+                </ul>
+                <div class="card-actions">
+                  <span class="card-btn">Open</span>
+                  <span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>Download</span>
+                </div>
+              </div>
+              <div class="decision-card" data-decision>
+                <p class="decision-title">Needs your decision</p>
+                <p class="decision-text">The summary is in the file above. Send it to your 3 teammates now?</p>
+                <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Sent</p>
+                <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>Kept on this computer</p>
+                <div class="card-actions">
+                  <button class="card-btn is-primary" type="button" data-decide="sent">Confirm and send</button>
+                  <button class="card-btn" type="button" data-decide="kept">Not now</button>
+                </div>
+                <p class="visually-hidden" role="status" data-decision-status data-sent="Sent. In the app, it goes from your own mail account." data-kept="Not sent. The summary stays on this computer."></p>
+              </div>
             </div>
+          </div>
+          <div class="download" data-downloads data-mac="Download free" data-win="Download free" data-win-arm64="Download free" data-linux="Download free" data-linux-arm64="Download free" data-release="Release" data-mobile="Harness Relay runs on a computer. Open this page on your computer." data-quick-start="docs/install/">
+            <div class="download-row">
+              <a class="btn btn-primary btn-download" href="https://github.com/Agentic-System-Lab/harness-relay/releases" data-download-primary>
+                <svg aria-hidden="true"><use href="#i-download" /></svg>
+                <span data-download-label>Download free</span>
+              </a>
+              <a class="install-link" href="#start">Installation guide and other systems</a>
+            </div>
+            <p class="download-meta" data-release-meta data-hero hidden></p>
+          </div>
+          <div class="cta-row">
+            <a class="btn btn-ghost" href="https://codespaces.new/Agentic-System-Lab/harness-relay/tree/latest-release?quickstart=1" data-codespaces>
+              <svg aria-hidden="true"><use href="#i-cloud" /></svg>
+              Try it free in Codespaces
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+              <svg aria-hidden="true"><use href="#i-github" /></svg>
+              View on GitHub
+              <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> stars</span></span>
+            </a>
           </div>
         </div>
       </section>
@@ -283,8 +321,8 @@
                 <img src="assets/media/use-cases/fix-a-bug-en.webp" alt="" width="1280" height="800" loading="lazy" decoding="async" />
                 <span class="case-title">Fix a bug three ways, keep the best one</span>
               </a>
-              <p class="case-text">Three agents fix a failing test at once, each in a git worktree of its own; you read the diffs and apply one.</p>
-              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Parallel</span></li><li><span class="chip">Edit</span></li></ul>
+              <p class="case-text">Three members fix a failing test at once, each in a git worktree of its own; you read the diffs and apply one.</p>
+              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Parallel</span></li><li><span class="chip">Allow file changes</span></li></ul>
             </li>
             <li class="case">
               <a class="case-link" href="use-cases/#product-spec">
@@ -293,7 +331,7 @@
                 <span class="case-title">Turn customer interviews into a spec</span>
               </a>
               <p class="case-text">Attach five interviews: one pulls out the pain points, one writes the PRD, one challenges it; first they ask you which customers come first.</p>
-              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Edit</span></li></ul>
+              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li></ul>
             </li>
             <li class="case">
               <a class="case-link" href="use-cases/#launch-copy">
@@ -310,7 +348,7 @@
                 <img src="assets/media/use-cases/reconcile-accounts-en.webp" alt="" width="1280" height="800" loading="lazy" decoding="async" />
                 <span class="case-title">Close the month: three reconciliations, compared</span>
               </a>
-              <p class="case-text">Three agents reconcile the same bank statement on their own; the lead agent compares what each one found.</p>
+              <p class="case-text">Three members reconcile the same bank statement on their own; the lead member compares what each one found.</p>
               <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Parallel × 2</span></li><li><span class="chip">Read-only</span></li><li><span class="chip">Lead review</span></li></ul>
             </li>
             <li class="case">
@@ -328,7 +366,7 @@
                 <img src="assets/media/use-cases/call-brief-en.webp" alt="" width="1280" height="800" loading="lazy" decoding="async" />
                 <span class="case-title">Walk into every customer call prepared</span>
               </a>
-              <p class="case-text">Half an hour before each customer call, an automation reads your calendar and mail, and the team writes the brief, one agent playing the CFO.</p>
+              <p class="case-text">Half an hour before each customer call, an automation reads your calendar and mail, and the team writes the brief, one member playing the CFO.</p>
               <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Read-only</span></li><li><span class="chip">30 min before a call</span></li></ul>
             </li>
             <li class="case">
@@ -337,7 +375,7 @@
                 <img src="assets/media/use-cases/literature-review-en.webp" alt="" width="1280" height="800" loading="lazy" decoding="async" />
                 <span class="case-title">What the research says, with every source</span>
               </a>
-              <p class="case-text">They search the web, read the studies and debate the evidence; the lead agent marks where they disagree.</p>
+              <p class="case-text">They search the web, read the studies and debate the evidence; the lead member marks where they disagree.</p>
               <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Parallel × 3</span></li><li><span class="chip">Read-only</span></li><li><span class="chip">Lead review</span></li></ul>
             </li>
             <li class="case">
@@ -347,7 +385,7 @@
                 <span class="case-title">Write a quiz, and try it on a student first</span>
               </a>
               <p class="case-text">One writes the quiz, one takes it as a student, one marks it, ready to send unclear questions back.</p>
-              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Edit</span></li></ul>
+              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li></ul>
             </li>
             <li class="case">
               <a class="case-link" href="use-cases/#contract-review">
@@ -356,7 +394,7 @@
                 <span class="case-title">Redline a contract, on your own model server</span>
               </a>
               <p class="case-text">On Qwen3.8 served by your own vLLM: one edits the vendor’s draft against your playbook, one checks each edit, one writes the memo.</p>
-              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Edit</span></li><li><span class="chip">Qwen3.8 27B on vLLM</span></li></ul>
+              <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li><li><span class="chip">Qwen3.8 27B on vLLM</span></li></ul>
             </li>
             <li class="case">
               <a class="case-link" href="use-cases/#triage-an-alert">
@@ -373,7 +411,7 @@
                 <img src="assets/media/use-cases/design-review-en.webp" alt="" width="1280" height="800" loading="lazy" decoding="async" />
                 <span class="case-title">Review the screens before the usability test</span>
               </a>
-              <p class="case-text">Attach three screenshots: each agent reviews them from its own angle, and you get the issues to fix first.</p>
+              <p class="case-text">Attach three screenshots: each member reviews them from its own angle, and you get the issues to fix first.</p>
               <ul class="usecase-facts"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Parallel × 2</span></li><li><span class="chip">Read-only</span></li></ul>
             </li>
             <li class="case">
@@ -382,8 +420,8 @@
                 <img src="assets/media/use-cases/translate-strings-en.webp" alt="" width="1280" height="800" loading="lazy" decoding="async" />
                 <span class="case-title">Translate the moment the English changes</span>
               </a>
-              <p class="case-text">When the English strings change, one agent translates, another translates back without the English, and a third checks them.</p>
-              <ul class="usecase-facts"><li class="t-antigravity"><span class="pill">Antigravity</span></li><li class="t-copilot"><span class="pill">Copilot</span></li><li class="t-claude"><span class="pill">Claude Code</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Edit</span></li><li><span class="chip">When en.json changes</span></li></ul>
+              <p class="case-text">When the English strings change, one member translates, another translates back without the English, and a third checks them.</p>
+              <ul class="usecase-facts"><li class="t-antigravity"><span class="pill">Antigravity</span></li><li class="t-copilot"><span class="pill">Copilot</span></li><li class="t-claude"><span class="pill">Claude Code</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li><li><span class="chip">When en.json changes</span></li></ul>
             </li>
           </ul>
           <p class="cases-more"><a class="text-link" href="use-cases/">All twelve, with their recordings and what each shows</a></p>
@@ -394,11 +432,11 @@
         <div class="wrap agents-grid">
           <div>
             <div class="section-head">
-              <h2 id="agents-title">The agents you installed, as they are</h2>
+              <h2 id="agents-title">The members you already have, as they are</h2>
               <p class="lead">
-                The agents send prompts directly to their models. Harness Relay starts the <code>claude</code>, <code>codex</code>,
+                The members send prompts directly to their models. Harness Relay starts the <code>claude</code>, <code>codex</code>,
                 <code>grok</code>, <code>cursor-agent</code>, <code>agy</code>, <code>copilot</code> and <code>muse</code> you already have, with their own tools, sessions and logins,
-                passes each agent the messages it hasn’t seen yet, and streams everything into one conversation. OpenCode, Goose,
+                passes each member the messages it hasn’t seen yet, and streams everything into one conversation. OpenCode, Goose,
                 Cline, OpenHands and Pi are started the same way, on the model backends you set up.
               </p>
             </div>
@@ -429,10 +467,10 @@
               </div>
               <div class="t-muse">
                 <dt>Muse Code</dt>
-                <dd>The Agent Client Protocol, over <code>muse acp</code>. Below full access its commands run in Muse Code’s own OS sandbox, which lets them write only in the working directories and the temp folder. In read-only every command asks you first; in edit mode, one that pushes or publishes; in both, one that wants the network.</dd>
+                <dd>The Agent Client Protocol, over <code>muse acp</code>. Below full access its commands run in Muse Code’s own OS sandbox, which lets them write only in the folders and the temp folder. In read-only every command asks you first; with file changes allowed, one that pushes or publishes; in both, one that wants the network.</dd>
               </div>
             </dl>
-            <p class="agents-foot">One is enough, and any mix of the twelve works: the lead agent builds each team only from the agents you have ready, and several members can be the same agent, each with a role of its own. Sign in to Claude Code, Codex, Grok, Cursor, Copilot and Muse Code from Settings, give Antigravity a Gemini API key, and give the others a <a href="#open">model backend</a>.</p>
+            <p class="agents-foot">One is enough, and any mix of the twelve works: the lead member builds each team only from the members you have ready, and several members can run on the same program, each with a role of its own. Sign in to Claude Code, Codex, Grok, Cursor, Copilot and Muse Code from Settings, give Antigravity a Gemini API key, and give the others a <a href="#open">model backend</a>.</p>
           </div>
           <div class="mark" aria-hidden="true">
             <div class="disc t-claude"><strong>Claude Code</strong><code>claude</code></div>
@@ -446,7 +484,7 @@
         <div class="wrap open-grid">
           <div>
             <div class="section-head">
-              <h2 id="open-title">Open-source agents, on your own model</h2>
+              <h2 id="open-title">Open-source members, on your own model</h2>
               <p class="lead">
                 OpenCode, Goose, Cline, OpenHands and Pi join a team like the other seven. They run on the model backends
                 you set up in Settings: an API key for OpenAI, Anthropic or xAI, or your own OpenAI-compatible endpoint,
@@ -478,9 +516,9 @@
             <p class="agents-foot">
               Below full access, each of them, with everything it starts, runs in Harness Relay’s own OS sandbox (on native
               Windows, and for OpenCode on Linux, they run only with full access). It writes
-              only its own temp folder and its own sessions, which no other conversation’s agent can read or change, and in
-              edit mode the working directory and the conversation’s attachments too. It reaches the run’s model backend without
-              asking; other hosts are asked about, except this computer’s own addresses, a few the agent contacts by itself
+              only its own temp folder and its own sessions, which no other conversation’s member can read or change, and with
+              file changes allowed the folder and the conversation’s attachments too. It reaches the run’s model backend without
+              asking; other hosts are asked about, except this computer’s own addresses, a few the member contacts by itself
               and any past the 30th in a run, which are refused. Approvals come as the same cards in the conversation.
             </p>
           </div>
@@ -488,7 +526,7 @@
             <div class="ui ui-backends">
               <div class="ui-title">Model connections</div>
               <details>
-                <summary class="ui-group">API keys for open-source assistants<br /><small class="ui-muted">OpenCode, Goose, Cline, OpenHands and Pi can use the provider keys below.</small></summary>
+                <summary class="ui-group">API keys for open-source members<br /><small class="ui-muted">OpenCode, Goose, Cline, OpenHands and Pi can use the provider keys below.</small></summary>
                 <div class="ui-field">
                   <span><b>OpenAI</b> · <span class="ui-muted">Set: ••••3f9a</span></span>
                   <span class="ui-input-row"><span class="ui-input"></span><span class="ui-btn">Save</span><span class="ui-btn">Remove</span></span>
@@ -504,7 +542,7 @@
               </details>
               <details>
                 <summary class="ui-group">
-                  Custom endpoints<br /><small class="ui-muted">Works with the five open-source assistants above, plus Claude Code, Codex, Grok and GitHub Copilot.</small>
+                  Custom endpoints<br /><small class="ui-muted">Works with the five open-source members above, plus Claude Code, Codex, Grok and GitHub Copilot.</small>
                 </summary>
                 <div class="ui-field">
                   <span><b>Homelab vLLM</b> <code>homelab/…</code></span>
@@ -518,12 +556,12 @@
               <h3>Your keys, or your own endpoint</h3>
               <p>
                 To connect a server, expand <b>Custom endpoints</b>, enter its URL and optional key, and click <b>Load models</b>.
-                Select the models you want and click <b>Save</b>. Relay verifies each selected or manually entered model ID with the server, and reads each model’s context window from vLLM or llama.cpp (or takes the one you type), so that agents on a small model compact in time. Give a member its model as <code>backend/model</code>: <code>openai/gpt-5.4-nano</code>, or your endpoint’s
+                Select the models you want and click <b>Save</b>. Relay verifies each selected or manually entered model ID with the server, and reads each model’s context window from vLLM or llama.cpp (or takes the one you type), so that members on a small model compact in time. Give a member its model as <code>backend/model</code>: <code>openai/gpt-5.4-nano</code>, or your endpoint’s
                 id and a model name, such as <code>homelab/muse-glimmer-30b-nvfp4</code>. Keys go to your OS credential
                 store, and each run gets only its own backend’s key.
               </p>
               <p>
-                Claude Code and Grok keep their own sign-ins for their own models. The open-source agents use the provider keys or endpoints you set up here.
+                Claude Code and Grok keep their own sign-ins for their own models. The open-source members use the provider keys or endpoints you set up here.
               </p>
             </div>
             <p class="excerpt-note">Interface excerpt recreated from the app, with sample content.</p>
@@ -595,7 +633,7 @@
               <div class="mode-copy">
                 <h3>Roundtable</h3>
                 <p>
-                  Agents speak in order, and each sees what earlier speakers said. Set one to five rounds; the run ends
+                  Members speak in order, and each sees what earlier speakers said. Set one to five rounds; the run ends
                   early when everyone in a round replies <code>[PASS]</code>.
                 </p>
                 <p class="good"><b>Good for</b> discussions, reviews and refining an answer.</p>
@@ -603,7 +641,7 @@
             </div>
 
             <div class="mode-panel" id="panel-parallel" role="tabpanel" aria-labelledby="tab-parallel">
-              <svg class="mode-svg" viewBox="0 0 560 300" data-steps="5" role="img" aria-label="Parallel: all three agents answer at once, each in its own git worktree; in round 2 they see each other's answers, and you apply the result you like.">
+              <svg class="mode-svg" viewBox="0 0 560 300" data-steps="5" role="img" aria-label="Parallel: all three members answer at once, each in its own git worktree; in round 2 they see each other's answers, and you apply the result you like.">
                 <g class="round-g" data-step="1" data-until="3">
                   <rect class="round" x="30" y="40" width="84" height="28" rx="14" />
                   <text class="round-label" x="72" y="54">Round 1</text>
@@ -653,8 +691,8 @@
               <div class="mode-copy">
                 <h3>Parallel</h3>
                 <p>
-                  Everyone answers at the same time, on their own. Later rounds see the earlier answers. With edit access
-                  each agent works in its own git worktree, and you apply the result you like.
+                  Everyone answers at the same time, on their own. Later rounds see the earlier answers. With file changes allowed
+                  each member works in its own git worktree, and you apply the result you like.
                 </p>
                 <p class="good"><b>Good for</b> comparing approaches and getting independent opinions.</p>
               </div>
@@ -698,7 +736,7 @@
               <div class="mode-copy">
                 <h3>Relay</h3>
                 <p>
-                  One agent at a time. An agent hands the floor to a teammate by <code>@mentioning</code> them; if it
+                  One member at a time. A member hands the floor to a teammate by <code>@mentioning</code> them; if it
                   mentions nobody, the floor returns to you. You set the maximum number of hand-offs.
                 </p>
                 <p class="good"><b>Good for</b> pipelines: plan, implement, review.</p>
@@ -714,34 +752,34 @@
           <div class="teams-copy">
             <h2 id="teams-title">A team for every question</h2>
             <p>
-              <strong>The lead agent picks it.</strong> For each new question, it reads the question, the conversation so
+              <strong>The lead member picks it.</strong> For each new question, it reads the question, the conversation so
               far, the current team and every template in full. Then it keeps the team, uses a template as it is, adapts
               one, or designs a new team, and says why. You confirm before the team answers, or let it answer right away.
-              <a href="docs/teams/#auto-team">How the lead agent picks a team</a>.
+              <a href="docs/teams/#auto-team">How the lead member picks a team</a>.
             </p>
             <p>
               <strong>It writes each role for its model.</strong> Claude, GPT, Gemini, Grok, Meta's Muse, Cursor's Composer
-              and open-weight models each take instructions their own way, as their makers' own guides say. The lead agent
+              and open-weight models each take instructions their own way, as their makers' own guides say. The lead member
               writes each member's role the way that member's model takes it best, and reads only the guides for the
-              models your agents run. <a href="docs/teams/#writing-roles">Writing good roles</a>.
+              models your members run. <a href="docs/teams/#writing-roles">Writing good roles</a>.
             </p>
             <p>
-              <strong>It reads the answers too.</strong> Tick the lead agent's review in a new chat, or turn it on
+              <strong>It reads the answers too.</strong> Tick the lead member's review in a new chat, or turn it on
               later in the chat. Once the team has answered, it marks what needs a close look right in
               the replies (a risk, a decision for you, members who disagree, a claim to check) and suggests the next
               steps; one click puts a step's message to the team in your message box.
-              <a href="docs/first-chat/#lead-review">The lead agent's review</a>.
+              <a href="docs/first-chat/#lead-review">The lead member's review</a>.
             </p>
             <p>
-              <strong>Set rules for the whole team.</strong> In Edit and Full access chats, Harness Relay checks protected
-              paths, commit format and commands such as <code>npm test</code>. Most agents can also refuse writes to a
+              <strong>Set rules for the whole team.</strong> In chats that allow file changes or have full access, Harness Relay checks protected
+              paths, commit format and commands such as <code>npm test</code>. Most members can also refuse writes to a
               protected path. <a href="docs/teams/#checks">See how team checks work</a>.
             </p>
             <p>
-              <strong>You design the templates.</strong> Give each agent a position (architect, builder, reviewer,
-              skeptic), pick its model and reasoning effort, and set the speaking order. Where its agent has one, a member gets a
+              <strong>You design the templates.</strong> Give each member a position (architect, builder, reviewer,
+              skeptic), pick its model and reasoning effort, and set the speaking order. Where its program has one, a member gets a
               limit of its own: Claude Code’s cost per turn, Copilot’s AI credits, Goose’s model calls or OpenCode’s steps. Up to eight members, several of
-              them the same agent if you like. A team the lead agent designed can be kept as a template in one click.
+              them on the same program if you like. A team the lead member designed can be kept as a template in one click.
             </p>
           </div>
           <div class="picker">
@@ -749,7 +787,7 @@
             <div class="tpl auto">
               <span class="members"><span class="spark" aria-hidden="true"><svg><use href="#i-spark" /></svg></span></span>
               <span class="tpl-title">Auto team <span class="chip">You confirm first</span></span>
-              <p>For a new question, the lead agent picks a template, adapts one, or designs the team.</p>
+              <p>For a new question, the lead member picks a template, adapts one, or designs the team.</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
@@ -770,7 +808,7 @@
                 ><span class="av t-claude">C</span><span class="av t-codex">C</span><span class="av t-grok">G</span></span
               >
               <span class="tpl-title">Parallel comparison <span class="chip">Parallel</span></span>
-              <p>Three agents solve the same problem independently at the same time, for easy comparison.</p>
+              <p>Three members solve the same problem independently at the same time, for easy comparison.</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
@@ -795,7 +833,7 @@
           <div class="section-head">
             <h2 id="control-title">You stay in charge</h2>
             <p class="lead">
-              Agents work with the permission you choose for the conversation. Anything beyond it, they ask you there
+              Members work with the permission you choose for the conversation. Anything beyond it, they ask you there
               and wait.
             </p>
           </div>
@@ -806,7 +844,7 @@
                 <div class="ui-head">@Adversarial_Reviewer <span class="pill">Grok</span> <span class="chip">Round 2</span></div>
                 <div class="ui-body">
                   <div class="ui-approval">
-                    <div class="ui-approval-head"><span>@Adversarial_Reviewer wants to run a command</span><span class="waiting">Waiting for you</span></div>
+                    <div class="ui-approval-head"><span>@Adversarial_Reviewer wants to run a command</span><span class="waiting">Needs your decision</span></div>
                     <pre>npx tsx -e "import { mentionsInMarkdown } from './src/shared/mentions.ts'; …"</pre>
                     <div class="ui-actions">
                       <span class="ui-btn dark">Allow</span><span class="ui-btn">Always allow “npx tsx” in this chat</span
@@ -835,15 +873,15 @@
                       <li><span class="st m">M</span><span class="path">src/server/prompt.ts</span><span class="n"><span class="add">+12</span> <span class="del">−3</span></span></li>
                       <li><span class="st a">A</span><span class="path">test/relay.test.ts</span><span class="n"><span class="add">+88</span></span></li>
                     </ul>
-                    <div class="ui-actions"><span class="ui-btn">View this turn’s diff</span><span class="ui-btn dark">Apply to working directory</span></div>
+                    <div class="ui-actions"><span class="ui-btn">View this turn’s diff</span><span class="ui-btn dark">Apply to folder</span></div>
                   </div>
                 </div>
               </div>
               <div class="excerpt-text">
                 <h3>Every edit is a diff</h3>
                 <p>
-                  The working directory becomes a git repository, and each reply lists the files that agent changed. In
-                  parallel mode every agent has its own worktree until you apply one result.
+                  The folder becomes a git repository, and each reply lists the files that member changed. In
+                  parallel mode every member has its own worktree until you apply one result.
                 </p>
               </div>
             </article>
@@ -858,10 +896,10 @@
                 </div>
               </div>
               <div class="excerpt-text">
-                <h3>Agents ask before guessing</h3>
+                <h3>Members ask before guessing</h3>
                 <p>
-                  When a good answer depends on something only you know, an agent asks and the team waits. Once you reply,
-                  that agent answers first, with your answer in hand.
+                  When a good answer depends on something only you know, a member asks and the team waits. Once you reply,
+                  that member answers first, with your answer in hand.
                 </p>
               </div>
             </article>
@@ -869,7 +907,7 @@
             <article class="excerpt">
               <div class="ui ui-tray">
                 <div class="tray-item">
-                  <span>Also check what happens when an agent mentions nobody.</span>
+                  <span>Also check what happens when a member mentions nobody.</span>
                   <span class="ui-actions"><span class="ui-btn">Edit</span><span class="ui-btn">Withdraw</span></span>
                 </div>
                 <div class="composer"><span>Add to the discussion…</span><span class="stop">Stop</span></div>
@@ -877,9 +915,9 @@
               <div class="excerpt-text">
                 <h3>Keep talking while they reply</h3>
                 <p>
-                  A message sent mid-reply waits above the box and reaches the next agent before its turn. Edit or withdraw
+                  A message sent mid-reply waits above the box and reaches the next member before its turn. Edit or withdraw
                   it until then, or stop the team and send it now. Turn on steering in Team settings, and it goes straight into
-                  the running turn of the member speaking, where its agent can take one.
+                  the running turn of the member speaking, where its program can take one.
                 </p>
               </div>
             </article>
@@ -901,27 +939,27 @@
           <ul class="more">
             <li><b><a href="docs/first-chat/#follow-up">Follow up with one member</a></b>Ask about an error code that only one teammate mentioned in the last exchange, or click the question mark under a reply to ask its author directly.</li>
             <li><b><a href="docs/first-chat/#question-usage">Question usage</a></b>Expand it below your question to compare the tokens and cost reported for planning, model checks, member replies and lead review.</li>
-            <li><b>Attach files</b>Paste screenshots or drop files. Every agent gets their paths, and the agents that take images see them directly.</li>
-            <li><b>Images and video in the conversation</b>Images and videos an agent saves in the working directory show up right in the conversation.</li>
-            <li><b>See what they think and do</b>Reasoning, plans and each tool’s output stream in. Mermaid blocks are drawn as diagrams.</li>
-            <li><b>Their own subagents, your call</b>A subagent’s steps fold under the step that started it. Where the agent has the switch, each account can turn its own subagents off, or Claude Code’s and Grok’s workflows on: <a href="docs/agents/#subagents">Subagents and workflows</a>.</li>
+            <li><b>Attach files</b>Paste screenshots or drop files. Every member gets their paths, and the members that take images see them directly.</li>
+            <li><b>Images and video in the conversation</b>Images and videos a member saves in the folder show up right in the conversation.</li>
+            <li><b>See what they think and do</b>Reasoning, plans and what each tool returns show as they happen. Mermaid blocks are drawn as diagrams.</li>
+            <li><b>Their own subagents, your call</b>A subagent’s steps fold under the step that started it. Where the member’s program has the switch, each account can turn its own subagents off, or Claude Code’s and Grok’s workflows on: <a href="docs/agents/#subagents">Subagents and workflows</a>.</li>
             <li><b>Voice input, on your computer</b>whisper.cpp turns speech into text locally. Nothing is installed until you ask for it.</li>
             <li><b>Copy, edit and retry</b>Copy a message or the whole conversation as Markdown. Edit your message or retry a reply, and the team answers again from there.</li>
             <li><b>Branch a conversation</b>From the sidebar or a reply, reuse chat history in a separate topic or keep a child branch in the same tree.</li>
             <li><b>Share a conversation as a link</b>Share it whole, or up to one reply, as a page that looks like the conversation, without tool calls and thinking: a secret gist made with your GitHub CLI. Settings lists every link, to remove any.</li>
             <li><b>Try the app your team built</b>It opens beside the chat as the team makes it, or choose Preview app in a reply or Files. Relay opens static HTML directly or builds and runs the project in Docker, in any language with a Dockerfile, as a page or in a terminal. Send errors and the steps you took back to the team. When it works, publish it in one click to your own free Render and Neon accounts. <a href="docs/conversations/#app-preview">App previews</a> · <a href="docs/conversations/#app-publish">Publishing</a></li>
-            <li><b>A computer the team and you share</b>Install Cua in Settings, and each working directory gets a Linux desktop its chats share, which the agents can see and use: screenshots, clicks, typing and commands. Watch it beside the chat, take control at any time and hand it back; for a sign-in or a password, an agent asks you to take over. <a href="docs/tools/#computer">Computer (Cua)</a></li>
-            <li><b>Browse the working directory</b>Files lists the working directory, or an agent’s worktree, with previews of code, Markdown, images and video. Edit a text file, make a new one or upload files into it, from a phone too; download any file, or a folder as a ZIP file.</li>
-            <li><b>Status at a glance</b>The sidebar marks conversations that need you, are replying or have a new reply. Conversations keep running when you switch away.</li>
+            <li><b>A computer the team and you share</b>Install Cua in Settings, and each folder gets a Linux desktop its chats share, which the members can see and use: screenshots, clicks, typing and commands. Watch it beside the chat, take control at any time and hand it back; for a sign-in or a password, a member asks you to take over. <a href="docs/tools/#computer">Computer (Cua)</a></li>
+            <li><b>Browse the folder</b>Files lists the folder, or a member’s worktree, with previews of code, Markdown, images and video. Edit a text file, make a new one or upload files into it, from a phone too; download any file, or a folder as a ZIP file.</li>
+            <li><b>Status at a glance</b>The sidebar marks conversations that need your decision, are working or have a new reply. Conversations keep running when you switch away.</li>
             <li><b>Pin what you come back to</b>A pinned conversation stays at the top of the sidebar, above your groups, in every browser and on your phone.</li>
-            <li><b>Notifications and sound</b>A notification and a short sound when a reply is done or an agent needs you, and push notifications even with the phone locked, once Harness Relay is on its home screen. The bell in the sidebar keeps every one.</li>
-            <li><b>Sign in from the app</b>Sign in to Claude Code, Codex, Grok, Cursor, Copilot and Muse Code, give Antigravity a Gemini API key, or give the open-source agents a model backend. Turn off what an agent loads by itself, where it allows.</li>
-            <li><b>What only you can do, on a card</b>An agent asks for a secret on a card that keeps it out of the chat and away from the agents, for a script Harness Relay runs itself in its own sandbox, pinned to its code (from the outbox, or before an automation's message); hands you a sign-in command to run from its card, or the chat's browser to sign in to a site yourself, in a window or right in the chat; or gives you steps to tick off. <a href="docs/permissions/#secrets">Secrets and fixed commands</a> · <a href="docs/permissions/#your-commands">Commands you run yourself</a></li>
-            <li><b>Automations</b>Send the team a message at set times, when something happens (a new mail, an upcoming event, a pull request or a failed CI run, a file in the working directory) or from a webhook. Nobody may be watching, so by default anything beyond the permission is refused. Give it a goal, and it reports progress each run and switches off once it is reached.</li>
+            <li><b>Notifications and sound</b>A notification and a short sound when a reply is done or a member needs you, and push notifications even with the phone locked, once Harness Relay is on its home screen. The bell in the sidebar keeps every one.</li>
+            <li><b>Sign in from the app</b>Sign in to Claude Code, Codex, Grok, Cursor, Copilot and Muse Code, give Antigravity a Gemini API key, or give the open-source members a model backend. Turn off what a member loads by itself, where it allows.</li>
+            <li><b>What only you can do, on a card</b>A member asks for a secret on a card that keeps it out of the chat and away from the members, for a script Harness Relay runs itself in its own sandbox, pinned to its code (from the outbox, or before an automation's message); hands you a sign-in command to run from its card, or the chat's browser to sign in to a site yourself, in a window or right in the chat; or gives you steps to tick off. <a href="docs/permissions/#secrets">Secrets and fixed commands</a> · <a href="docs/permissions/#your-commands">Commands you run yourself</a></li>
+            <li><b>Automations</b>Send the team a message at set times, when something happens (a new mail, an upcoming event, a pull request or a failed CI run, a file in the folder) or from a webhook. Nobody may be watching, so by default anything beyond the permission is refused. Give it a goal, and it reports progress each run and switches off once it is reached.</li>
             <li><b>Use apps in a chat or automation</b>Connect a service in <a href="docs/tools/#common-apps">Common apps settings</a>. When you start a chat or create an automation, choose Common apps (the four squares before the paperclip) and select the apps you want to use.</li>
-            <li><b>One tool library for every member</b>Add MCP servers, skills and memory for every member or just the agents you choose. Sign in to MCP servers that use OAuth. Set the hooks and checks that new chats and automations start with.</li>
-            <li><b>Every session in AgentsView</b>Optionally, see each conversation in <a href="https://www.agentsview.io">AgentsView</a> as one thread, with every agent’s own session under it: its tool calls, tokens and cost.</li>
-            <li><b>Labs, off until you try them</b>Turn on long-term memory, or let agents script Harness Relay’s tools in a sandbox or read a long text in parts with a model you choose, one at a time, each with what it costs: <a href="docs/tools/#labs">Labs</a>.</li>
+            <li><b>One tool library for every member</b>Add MCP servers, skills and memory for every member or just the members you choose. Sign in to MCP servers that use OAuth. Set the hooks and checks that new chats and automations start with.</li>
+            <li><b>Every session in AgentsView</b>Optionally, see each conversation in <a href="https://www.agentsview.io">AgentsView</a> as one thread, with every member’s own session under it: its tool calls, tokens and cost.</li>
+            <li><b>Labs, off until you try them</b>Turn on long-term memory, or let members script Harness Relay’s tools in a sandbox or read a long text in parts with a model you choose, one at a time, each with what it costs: <a href="docs/tools/#labs">Labs</a>.</li>
             <li><b>English and 繁體中文</b>The interface follows your browser’s language, with a guided tour on the first visit.</li>
           </ul>
         </div>
@@ -933,14 +971,14 @@
             <h2 id="safety-title">Runs on your machine</h2>
             <p>
               Harness Relay hosts nothing. The server listens on your computer only (when you try it in GitHub Codespaces, on
-              your own codespace, at an address only your GitHub account can open), and agent replies cannot make your browser
+              your own codespace, at an address only your GitHub account can open), and members’ replies cannot make your browser
               load remote content.
             </p>
             <ul class="facts">
               <li><svg aria-hidden="true"><use href="#i-lock" /></svg><span>Bound to <code>127.0.0.1</code> and takes only browsers you signed in; cross-site requests are rejected.</span></li>
-              <li><svg aria-hidden="true"><use href="#i-shield" /></svg><span>Below full access, Claude Code’s, Codex’s, Grok’s, Copilot and Muse Code’s commands run in their own OS sandbox: they write only in the working directory, and can’t read your browsers’ folders or Harness Relay’s data. Cursor has no sandbox, so it asks you before every command (or refuses it, if the conversation refuses automatically), except those on your Cursor team’s allowlist. Antigravity has none either: it asks you before every command, and a refusal ends its turn. A refusal ends Copilot’s turn too.</span></li>
-              <li><svg aria-hidden="true"><use href="#i-box" /></svg><span>The five open-source agents, and everything they start, run in Harness Relay’s own sandbox (sandbox-runtime: Seatbelt on macOS, bubblewrap on Linux, a filtering proxy for the network): the same folders are out of reach, each member’s sessions are its own, and only the run’s model backend is reachable without asking. If it can’t start, they don’t run; on native Windows they run only with full access, and so does OpenCode on Linux.</span></li>
-              <li><svg aria-hidden="true"><use href="#i-branch" /></svg><span>Git snapshots for every turn that edits; parallel agents in their own worktrees.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-shield" /></svg><span>Below full access, Claude Code’s, Codex’s, Grok’s, Copilot and Muse Code’s commands run in their own OS sandbox: they write only in the folder, and can’t read your browsers’ folders or Harness Relay’s data. Cursor has no sandbox, so it asks you before every command (or refuses it, if the conversation refuses automatically), except those on your Cursor team’s allowlist. Antigravity has none either: it asks you before every command, and a refusal ends its turn. A refusal ends Copilot’s turn too.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-box" /></svg><span>The five open-source members, and everything they start, run in Harness Relay’s own sandbox (sandbox-runtime: Seatbelt on macOS, bubblewrap on Linux, a filtering proxy for the network): the same folders are out of reach, each member’s sessions are its own, and only the run’s model backend is reachable without asking. If it can’t start, they don’t run; on native Windows they run only with full access, and so does OpenCode on Linux.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-branch" /></svg><span>Git snapshots for every turn that edits; parallel members in their own worktrees.</span></li>
               <li><svg aria-hidden="true"><use href="#i-key" /></svg><span>API keys, MCP server tokens, mail and calendar passwords, and the tokens of the MCP servers and the Microsoft 365, Outlook.com and Google calendars and mail you sign in to in the browser, in your OS credential store: macOS Keychain, Windows Credential Manager or Secret Service; where there is none, as in a codespace, encrypted in the database.</span></li>
               <li><svg aria-hidden="true"><use href="#i-db" /></svg><span>Your conversations live in one SQLite file; Harness Relay publishes one only when you share it as a link.</span></li>
             </ul>
@@ -954,22 +992,22 @@
                   <td>Reading, searching and looking things up on the web.</td>
                 </tr>
                 <tr>
-                  <th scope="row">Edit</th>
-                  <td>Also editing files in the working directory and running project commands such as tests and builds. Pushing and publishing are not included.</td>
+                  <th scope="row">Allow file changes</th>
+                  <td>Also editing files in the folder and running project commands such as tests and builds. Pushing and publishing are not included.</td>
                 </tr>
                 <tr>
                   <th scope="row">Approve for me</th>
-                  <td>What Edit does; anything beyond it, the lead agent reviews first and only what it finds potentially unsafe asks you. Pushing and publishing always ask.</td>
+                  <td>What Allow file changes does; anything beyond it, the lead member reviews first and only what it finds potentially unsafe asks you. Pushing and publishing always ask.</td>
                 </tr>
                 <tr>
                   <th scope="row">Full access</th>
-                  <td>Everything, without asking. Use it only in directories you trust.</td>
+                  <td>Everything, without asking. Use it only in folders you trust.</td>
                 </tr>
               </tbody>
             </table>
             <p class="excerpt-note">
-              In edit mode, tests and scripts run code the agents can change. Codex’s sandbox keeps it off the network;
-              Claude Code’s, and Harness Relay’s own around the open-source agents, ask you about each host (an open agent
+              With file changes allowed, tests and scripts run code the members can change. Codex’s sandbox keeps it off the network;
+              Claude Code’s, and Harness Relay’s own around the open-source members, ask you about each host (an open-source member
               reaches its model backend without asking), and Muse Code’s before a command reaches the network; Grok’s and Copilot’s commands
               can still reach the network, and Cursor
               and Antigravity have no sandbox (a command you allow runs with your rights). On native Windows only Codex , Copilot and Muse
@@ -1034,15 +1072,15 @@
               </div>
             </li>
             <li>
-              <h3>Connect one assistant</h3>
+              <h3>Add one member</h3>
               <div class="step-body">
-                <p>In <b>Settings &amp; sign-in</b>, choose an assistant you have an account for, such as Codex. Install it from its card if needed, then sign in with your account. One ready assistant is enough. <a href="docs/agents/">Connecting an assistant</a></p>
+                <p>In <b>Settings &amp; sign-in</b>, choose a member you have an account for, such as Codex. Install it from its card if needed, then sign in with your account. One ready member is enough. <a href="docs/agents/">Adding a member</a></p>
                 <details class="install-details">
-                  <summary>Agent packages, API keys and self-hosted models</summary>
-                  <p>For an open-source agent, choose an API key or your own endpoint in <b>Settings → Model connections</b>. <a href="docs/agents/#open-agents">Set up API keys and endpoints</a></p>
+                  <summary>Packages, API keys and self-hosted models</summary>
+                  <p>For an open-source member, choose an API key or your own endpoint in <b>Settings → Model connections</b>. <a href="docs/agents/#open-agents">Set up API keys and endpoints</a></p>
                   <ul>
                     <li>
-                      Any of these agents: <a href="https://docs.claude.com/en/docs/claude-code">Claude Code</a> (<code>claude</code>),
+                      Any of these: <a href="https://docs.claude.com/en/docs/claude-code">Claude Code</a> (<code>claude</code>),
                       <a href="https://github.com/openai/codex">Codex CLI</a> (<code>codex</code>), <a href="https://github.com/xai-org/grok-build">Grok CLI</a> (<code>grok</code>),
                       <a href="https://cursor.com/cli">Cursor CLI</a> (<code>cursor-agent</code>),
                       <a href="https://antigravity.google/download">Antigravity CLI</a> (<code>agy</code>, with a Gemini API key),
@@ -1059,7 +1097,7 @@
                       Anthropic or xAI, or your own endpoint. Below full access they run in a sandbox that needs Node.js
                       22.12 or newer, and on Linux also <code>bubblewrap</code>, <code>socat</code> and <code>ripgrep</code>.
                     </li>
-                    <li><a href="https://git-scm.com/downloads">Git</a>, for edit and parallel modes. Nothing else: the app brings what it runs on</li>
+                    <li><a href="https://git-scm.com/downloads">Git</a>, for file changes and parallel mode. Nothing else: the app brings what it runs on</li>
                   </ul>
                 </details>
               </div>
@@ -1088,7 +1126,7 @@
           <div class="start-foot">
             <p>
               Nothing to install it on yet? <a href="https://codespaces.new/Agentic-System-Lab/harness-relay/tree/latest-release?quickstart=1" data-codespaces>Try it free in GitHub Codespaces</a>: a Linux machine of your own in
-              GitHub's cloud, with the seven agents that are not open source installed and Harness Relay started, on an address only your GitHub
+              GitHub's cloud, with the seven members that are not open source installed and Harness Relay started, on an address only your GitHub
               account can open (<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">how it works</a>).
               On a server without a desktop, or working on Harness Relay itself?
               <a href="https://github.com/Agentic-System-Lab/harness-relay#quick-start">Run it from source</a> with Node.js 22.13 or
@@ -1097,7 +1135,7 @@
             <nav class="docs" aria-label="Documentation">
               <a href="docs/">Docs</a>
               <a href="docs/install/">Install</a>
-              <a href="docs/agents/">Connect your agents</a>
+              <a href="docs/agents/">Add members</a>
               <a href="docs/first-chat/">Your first chat</a>
               <a href="docs/teams/">Teams and modes</a>
               <a href="docs/permissions/">Permissions and approvals</a>
@@ -1106,7 +1144,7 @@
               <a href="docs/tools/">Tools</a>
               <a href="docs/phone/">Use it from your phone</a>
               <a href="docs/troubleshooting/">Troubleshooting</a>
-              <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/open-agents.md">Open agents</a>
+              <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/open-agents.md">Open-source members</a>
               <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/architecture.md">Architecture</a>
               <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/developer-guide.md">Developer guide</a>
             </nav>
@@ -1137,14 +1175,14 @@
           </button>
         </div>
         <p class="cs-lead">
-          A Linux machine of your own in GitHub's cloud. It installs the seven agents that are not open source (Claude Code,
+          A Linux machine of your own in GitHub's cloud. It installs the seven members that are not open source (Claude Code,
           Codex, Copilot, Grok, Cursor, Antigravity and Muse Code) and starts Harness Relay. Nothing goes on your computer.
         </p>
         <ul class="cs-facts">
           <li><b>It runs on your GitHub account.</b> A free personal account includes 120 core-hours a month, about 60 hours of this 2-core machine. It stops after 30 minutes without use; delete it at github.com/codespaces when you are done.</li>
-          <li><b>You still need an agent signed in.</b> Sign in under Settings &amp; sign-in to the ones you have an account for. Copilot signs in with your GitHub account, if it has Copilot (Copilot Free counts).</li>
-          <li><b>Some things work differently.</b> The open-source agents are not installed: add them from the codespace's terminal (OpenCode then runs with full access only). There is no folder dialog: type the working directory, such as <code>/workspaces/playground</code>. Sharing a conversation as a link needs a GitHub sign-in once, from the share dialog. The desktop app's menu and Tailscale sharing are not there.</li>
-          <li><b>Only you can open it.</b> Its address is private to your GitHub account, and the agents' sandboxes work there. An agent with full access can use anything in the codespace, its GitHub token included.</li>
+          <li><b>You still need a member signed in.</b> Sign in under Settings &amp; sign-in to the ones you have an account for. Copilot signs in with your GitHub account, if it has Copilot (Copilot Free counts).</li>
+          <li><b>Some things work differently.</b> The open-source members are not installed: add them from the codespace's terminal (OpenCode then runs with full access only). There is no folder dialog: type the folder, such as <code>/workspaces/playground</code>. Sharing a conversation as a link needs a GitHub sign-in once, from the share dialog. The desktop app's menu and Tailscale sharing are not there.</li>
+          <li><b>Only you can open it.</b> Its address is private to your GitHub account, and the members’ sandboxes work there. A member with full access can use anything in the codespace, its GitHub token included.</li>
           <li><b>It runs the newest release, and is counted once.</b> Once it is made, it tells us so with one empty request, nothing about you.</li>
         </ul>
         <h3>Where Harness Relay opens</h3>

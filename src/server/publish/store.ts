@@ -46,7 +46,7 @@ interface Saved {
 const EMPTY = (): Saved => ({ render: { owners: [], region: 'oregon' }, neon: { orgs: [] }, apps: [] });
 
 /**
- * Settings → Publish to the cloud: the Render and Neon keys in the credential store (never the
+ * Settings → Advanced → Publish to the cloud: the Render and Neon keys in the credential store (never the
  * database as they are, never the UI), the rest (the workspace, region and organization, and the
  * published apps) in `app_settings` as JSON.
  */

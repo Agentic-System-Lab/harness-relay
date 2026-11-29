@@ -26,6 +26,7 @@ const BLOCK = new Set([
   'blockquote',
   'pre',
   'hr',
+  'details',
 ]);
 
 /** Text made safe to put in HTML. Every occurrence, `&` first so the others are not escaped twice. */
@@ -79,9 +80,11 @@ function extractElement(html, tag, className) {
 }
 
 /**
- * One page's searchable pieces: the lead (no id), then each section, then the closing technical-details
- * block (`.doc-more`), which is copied as Markdown and is not a section of its own. `text` is the piece's
- * words, headings included; `subheadings` are its `h3`s, which rank above the body and below the `h2`.
+ * One page's searchable pieces: the lead (no id), then each section (those in the page's Advanced fold
+ * too), up to its first `h3` and then each `h3` with what follows it (`sub`, its id the h3's), then the
+ * closing technical-details block (`.doc-more`), which is copied as Markdown and is not a section of its
+ * own. `text` is the piece's words, headings included; `heading` is its section's `h2`, `subheadings` its
+ * `h3`, which ranks above the body and below the `h2`.
  */
 export function indexPage(html) {
   const title = plainText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? '');
@@ -92,8 +95,15 @@ export function indexPage(html) {
   for (const match of body.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/gi)) {
     const id = /\bid="([^"]*)"/i.exec(match[1])?.[1] ?? '';
     const heading = plainText(match[2].match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/i)?.[1] ?? '');
-    const subheadings = [...match[2].matchAll(/<h3\b[^>]*>([\s\S]*?)<\/h3>/gi)].map((item) => plainText(item[1]));
-    sections.push({ id, heading, subheadings, text: plainText(match[2]) });
+    // The section up to its first h3, then each h3 with what follows it: a hit in a subsection points at it.
+    const parts = match[2].split(/(?=<h3\b)/i);
+    sections.push({ id, heading, subheadings: [], text: plainText(parts[0]) });
+    for (const part of parts.slice(1)) {
+      const sub = /^<h3\b([^>]*)>([\s\S]*?)<\/h3>/i.exec(part);
+      const subId = sub && /\bid="([^"]*)"/i.exec(sub[1])?.[1];
+      const subheading = plainText(sub?.[2] ?? '');
+      sections.push({ id: subId || id, heading, subheadings: subheading ? [subheading] : [], text: plainText(part), sub: true });
+    }
   }
   const more = extractElement(body, 'aside', 'doc-more');
   if (more) {
@@ -209,7 +219,9 @@ export function searchDocs(pages, query, limit = 8) {
   hits.sort((a, b) => b.score - a.score || a.pageIndex - b.pageIndex);
   return hits.slice(0, limit).map(({ page, section }) => {
     const { snippet, ranges } = makeSnippet(snippetSource(page, section, terms), terms);
-    return { href: page.href, id: section.id, title: page.title, heading: section.heading, snippet, ranges };
+    // A subsection's hit is named by its own heading.
+    const heading = (section.sub && section.subheadings?.[0]) || section.heading;
+    return { href: page.href, id: section.id, title: page.title, heading, snippet, ranges };
   });
 }
 
@@ -239,6 +251,44 @@ export function settlePages(results, here) {
 export function resultsLabel(count, templates) {
   const template = (count === 1 && templates.one) || templates.many || '';
   return template.replaceAll('{n}', String(count));
+}
+
+/**
+ * What the page's states say (design/design-language.md, 9.3), in the page's language: the search's retry,
+ * pictures that did not load, no connection, and a button of the app shown in a picture. The search's own
+ * sentences (no match, searching, failed) are on its form in each page, as `data-…`.
+ */
+export const STATE_WORDS = {
+  en: {
+    retry: 'Retry',
+    images: "Pictures haven't loaded yet. You can follow the steps below meanwhile.",
+    reloadImages: 'Reload pictures',
+    offline: "This page's text is still here. Pictures will show once you're back online.",
+    appOnly: 'You press this in the app. This page only shows which button.',
+  },
+  'zh-TW': {
+    retry: '重試',
+    images: '圖片還沒載入。下面的步驟可以先做。',
+    reloadImages: '重新載入圖片',
+    offline: '這頁的文字還在。圖片等網路恢復再顯示。',
+    appOnly: '這一步要在 App 裡按。這一頁只說明按哪一顆。',
+  },
+};
+
+/** The words for a page whose `<html lang>` is `tag`: Traditional Chinese for any Chinese, else English. */
+export function stateWords(tag) {
+  return STATE_WORDS[typeof tag === 'string' && /^zh(?:-|$)/i.test(tag) ? 'zh-TW' : 'en'];
+}
+
+/**
+ * The closed disclosures around the element with id `id` in `doc`, outermost last: opened, a link to a
+ * section in the page's Advanced fold shows it.
+ */
+export function closedAround(doc, id) {
+  const folds = [];
+  let at = id ? doc.getElementById(id) : null;
+  for (let fold = at?.closest('details:not([open])'); fold; fold = fold.parentElement?.closest('details:not([open])')) folds.push(fold);
+  return folds;
 }
 
 function absoluteUrl(value, base) {
@@ -473,7 +523,7 @@ function renderFigure(node, ctx) {
       } else if (child.tag === 'figcaption') {
         const caption = inline(child, ctx);
         if (caption) parts.push(caption);
-      } else if (child.tag !== '#text' && !SKIP.has(child.tag)) walk(child);
+      } else if (child.tag !== '#text' && !SKIP.has(child.tag) && !hasClass(child, 'doc-state')) walk(child);
     }
   };
   walk(node);
@@ -490,8 +540,9 @@ function quote(markdown) {
 
 function renderBlock(node, ctx) {
   if (node.tag === '#text') return collapse(node.text);
-  if (SKIP.has(node.tag) || hasClass(node, 'doc-actions') || hasClass(node, 'doc-search')) return '';
-  if (node.tag === 'nav' && hasClass(node, 'doc-pager')) return '';
+  if (SKIP.has(node.tag) || hasClass(node, 'doc-actions') || hasClass(node, 'doc-search') || hasClass(node, 'doc-state')) return '';
+  // The previous and next links, and the breadcrumbs above the title, are the page's chrome.
+  if (node.tag === 'nav' && (hasClass(node, 'doc-pager') || hasClass(node, 'doc-crumbs'))) return '';
   if (hasClass(node, 'doc-note')) return quote(renderBlocks(node.children, ctx));
   if (node.tag === 'aside' && hasClass(node, 'doc-more')) {
     const label = node.attrs['aria-label'] || 'Details';
@@ -503,9 +554,22 @@ function renderBlock(node, ctx) {
   if (node.tag === 'ol') return renderList(node, ctx, true);
   if (node.tag === 'table') return renderTable(node, ctx);
   if (node.tag === 'dl') return renderDl(node, ctx);
+  if (node.tag === 'details') {
+    const summary = node.children.find((child) => child.tag === 'summary');
+    const title = summary ? inline(summary, ctx) : '';
+    const rest = node.children.filter((child) => child !== summary);
+    // The page's Advanced fold (.doc-advanced): its title a section of the page, its sections under it.
+    if (hasClass(node, 'doc-advanced')) {
+      const body = renderBlocks(rest, { ...ctx, depth: (ctx.depth ?? 0) + 1 });
+      return [title && `## ${title}`, body].filter(Boolean).join('\n\n');
+    }
+    const body = renderBlocks(rest, ctx);
+    return [title && `**${title}**`, body].filter(Boolean).join('\n\n');
+  }
   if (/^h[1-6]$/.test(node.tag)) {
     const text = inline(node, ctx);
-    return text ? `${'#'.repeat(Number(node.tag[1]))} ${text}` : '';
+    const level = Math.min(6, Number(node.tag[1]) + (ctx.depth ?? 0));
+    return text ? `${'#'.repeat(level)} ${text}` : '';
   }
   if (node.tag === 'p') return inline(node, ctx);
   if (node.tag === 'img') return imageOf(node, ctx);
@@ -581,7 +645,7 @@ function wireCopy() {
   });
 }
 
-function wireSearch() {
+function wireSearch(words) {
   const form = document.querySelector('[data-doc-search]');
   const input = form?.querySelector('[data-doc-search-input]');
   const panel = form?.querySelector('[data-doc-search-panel]');
@@ -644,12 +708,24 @@ function wireSearch() {
     chosen.scrollIntoView({ block: 'nearest' });
   };
 
-  const showMessage = (message) => {
+  const showMessage = (message, retry) => {
     panel.replaceChildren();
     const note = document.createElement('p');
     note.className = 'doc-search-empty';
     note.textContent = message;
     panel.append(note);
+    if (retry) {
+      // The failure's one action: read the pages again, for the same words.
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'doc-search-retry';
+      button.textContent = form.dataset.retry || words.retry;
+      button.addEventListener('click', () => {
+        run();
+        input.focus({ preventScroll: true });
+      });
+      note.append(' ', button);
+    }
     options = [];
     active = -1;
     input.removeAttribute('aria-activedescendant');
@@ -754,13 +830,22 @@ function wireSearch() {
     }
     const local = pageHere();
     const localHits = searchDocs(local, query);
+    // "Searching…" only once the other pages take longer than 300 ms (design 8.8): a quick answer just shows.
+    let pending = 0;
     if (localHits.length) showHits(localHits);
-    else showMessage(form.dataset.pending || '');
+    else
+      pending = window.setTimeout(() => {
+        if (token === seq) showMessage(form.dataset.pending || '');
+      }, 300);
     ensurePages()
-      .then((outcome) => apply(outcome.pages))
+      .then((outcome) => {
+        window.clearTimeout(pending);
+        apply(outcome.pages);
+      })
       .catch(() => {
+        window.clearTimeout(pending);
         if (token !== seq) return;
-        showMessage(form.dataset.failed || '');
+        showMessage(form.dataset.failed || '', true);
       });
   };
 
@@ -830,9 +915,120 @@ function wireSearch() {
   });
 }
 
+/** A state's line at the top of the page's text (`kind`: images, offline), with its action if it has one. */
+function stateLine(body, kind, text, action) {
+  let line = body.querySelector(`:scope > .doc-state.is-${kind}`);
+  if (!line) {
+    line = document.createElement('div');
+    line.className = `doc-state is-${kind}`;
+    line.setAttribute('role', 'status');
+    const words = document.createElement('p');
+    line.append(words);
+    if (action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'doc-state-action';
+      button.textContent = action.label;
+      button.addEventListener('click', action.run);
+      line.append(button);
+    }
+    body.prepend(line);
+  }
+  line.querySelector('p').textContent = text;
+  return line;
+}
+
+/**
+ * The page's states (design/design-language.md, 9.3): pictures that did not load, with a button that
+ * loads them again; no connection, which says the text is all here (and the pictures come back with
+ * it); and a press on a button in a picture of the app, which says it is pressed in the app.
+ */
+function wireStates(words) {
+  const body = document.querySelector('.doc-body');
+  if (!body) return;
+  const failed = new Set();
+  const reload = () => {
+    for (const img of failed) {
+      const src = img.getAttribute('src');
+      if (src) img.setAttribute('src', src);
+    }
+  };
+  const update = () => {
+    for (const img of failed) if (!img.isConnected) failed.delete(img);
+    const offline = navigator.onLine === false;
+    if (offline) stateLine(body, 'offline', words.offline);
+    else body.querySelector(':scope > .doc-state.is-offline')?.remove();
+    // Offline already says why the pictures are missing.
+    if (failed.size && !offline) stateLine(body, 'images', words.images, { label: words.reloadImages, run: reload });
+    else body.querySelector(':scope > .doc-state.is-images')?.remove();
+  };
+  document.addEventListener(
+    'error',
+    (event) => {
+      if (event.target instanceof HTMLImageElement && body.contains(event.target)) {
+        failed.add(event.target);
+        update();
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    'load',
+    (event) => {
+      if (event.target instanceof HTMLImageElement && failed.delete(event.target)) update();
+    },
+    true,
+  );
+  // A picture that failed before this module ran (it runs once the page is parsed): it has an address
+  // it asked for, and nothing to show. A picture not asked for yet (loading="lazy") has no current address.
+  for (const img of body.querySelectorAll('img')) if (img.complete && img.currentSrc && img.naturalWidth === 0) failed.add(img);
+  window.addEventListener('offline', update);
+  window.addEventListener('online', () => {
+    update();
+    reload();
+  });
+  update();
+
+  // A button in a picture of the app (.mock) is only a picture of one.
+  body.addEventListener('click', (event) => {
+    const control = event.target.closest('.mock :is(.card-btn, .btn, .ask-example, .ask-attach)');
+    const figure = control?.closest('figure');
+    if (!figure || figure.querySelector(':scope > .doc-state')) return;
+    const note = document.createElement('p');
+    note.className = 'doc-state is-app-only';
+    note.setAttribute('role', 'status');
+    note.textContent = words.appOnly;
+    const caption = figure.querySelector(':scope > figcaption');
+    if (caption) caption.before(note);
+    else figure.append(note);
+  });
+}
+
+/** A link to a section in the page's Advanced fold opens the fold first, so the browser can scroll to it. */
+function wireFold() {
+  document.addEventListener(
+    'click',
+    (event) => {
+      const link = event.target.closest?.('a[href*="#"]');
+      if (!link || link.origin !== location.origin || link.pathname !== location.pathname) return;
+      let id;
+      try {
+        id = decodeURIComponent(link.hash.slice(1));
+      } catch {
+        return;
+      }
+      for (const fold of closedAround(document, id)) fold.open = true;
+    },
+    true,
+  );
+}
+
 function wire() {
-  wireSearch();
+  const words = stateWords(document.documentElement.lang);
+  wireSearch(words);
   wireCopy();
+  wireStates(words);
+  wireFold();
 }
 
 if (typeof document !== 'undefined') wire();

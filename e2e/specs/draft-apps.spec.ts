@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolLibraryView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
+import { changeStep, flowNext } from '../support/app';
 import { appStates } from '../support/draft-apps';
 import { withClis } from '../support/clis';
 
@@ -85,7 +86,7 @@ test('New chat enables only verified apps and refreshes connections and team acc
   await expect(choices.getByRole('checkbox', { name: 'Slack' })).toBeDisabled();
   const browser = choices.getByRole('checkbox', { name: 'Browser' });
   await expect(browser).toHaveAccessibleDescription('Installation required');
-  await expect(choices.getByRole('checkbox', { name: 'Calendar' })).toHaveAccessibleDescription('Enable for an assistant');
+  await expect(choices.getByRole('checkbox', { name: 'Calendar' })).toHaveAccessibleDescription('Enable for a member');
   await drive.check();
   finishSlack();
   await expect(page.getByText('App availability could not be checked. Try again.')).toBeVisible();
@@ -100,7 +101,7 @@ test('New chat enables only verified apps and refreshes connections and team acc
   await expect(choices.getByRole('checkbox', { name: 'Mail', exact: true })).toBeEnabled();
   await expect(drive).toBeChecked();
   await page.locator('.chat-options > summary').click();
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Allow file changes', exact: true }).click();
   await expect(browser).toBeEnabled();
   await browser.check();
   states.drive = 'needs-connection';
@@ -136,9 +137,9 @@ for (const age of [1_000, 61_000]) {
       const drive = page.getByRole('checkbox', { name: 'Google Drive' });
       await expect(drive).toBeEnabled();
       await page.locator('.chat-options > summary').click();
-      const edit = page.getByRole('button', { name: 'Edit', exact: true });
+      const edit = page.getByRole('button', { name: 'Allow file changes', exact: true });
       await edit.click();
-      await expect(drive).toHaveAccessibleDescription('Enable for an assistant');
+      await expect(drive).toHaveAccessibleDescription('Enable for a member');
       await page.getByRole('button', { name: 'Read-only', exact: true }).click();
       await drive.check();
       recheck = true;
@@ -176,8 +177,12 @@ test('New automation rechecks the selected app at submission and keeps its draft
   await expect(page.locator('.draft-app-selection')).toHaveText('Please use Calendar for this task.');
   await expect(page.getByText('Removed GitHub from this draft because access is unavailable.')).toBeVisible();
   states.calendar = 'needs-connection';
-  await page.getByRole('button', { name: 'Create automation', exact: true }).click();
+  await flowNext(page).click();
+  await flowNext(page).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page.getByText('App availability changed. Review your draft before sending.')).toBeVisible();
+  // The apps are with the message, on the first step.
+  await changeStep(page, 'What');
   await expect(page.locator('.draft-app-selection')).toHaveCount(0);
   await expect(task).toHaveValue('Review calendar changes');
   await expect(page.locator('.attach-tray')).toContainText('plan.txt');
@@ -276,7 +281,9 @@ test('New automation restores a Slack choice after verification expires and send
   await expect(slack).toHaveAccessibleDescription('Check connection');
   await expect(slack).toBeChecked();
   expect(confirms).toBe(1);
-  await page.getByRole('button', { name: 'Create automation', exact: true }).click();
+  await flowNext(page).click();
+  await flowNext(page).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.waitForURL(/#\/c\//);
   expect(confirms).toBe(2);
   expect(await relay.api('/api/conversations/' + page.url().split('/').pop())).toMatchObject({
@@ -297,7 +304,7 @@ test('The draft picker uses the actual vault connection and assistant grant retu
   await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { obsidian: [] } } });
   await picker.click();
   await picker.click();
-  await expect(obsidian).toHaveAccessibleDescription('Enable for an assistant');
+  await expect(obsidian).toHaveAccessibleDescription('Enable for a member');
   await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { obsidian: ['claude'] } } });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await obsidian.check();

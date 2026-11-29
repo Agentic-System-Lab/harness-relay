@@ -30,7 +30,7 @@ import { LongTermMemorySection } from './LongTermMemory';
 import { SectionTitle } from './SectionTitle';
 
 /**
- * Settings → Labs: experimental features, each off until the user turns it on. Its two parts: the ways
+ * Settings → Advanced → Labs: experimental features, each off until the user turns it on. Its two parts: the ways
  * agents use Harness Relay's own tools, one at a time (`src/server/runCode.ts`), each explained in plain
  * words with what it is good for and what it costs; and long-term memory (`LongTermMemorySection`).
  */

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { DRAFT_APPS } from '../../shared/apps';
 import { canConfirmSelectedApp, draftAppName, requestedApps, type DraftAppSelection } from '../draftApps';
 import { useT } from '../i18n';
-import { settingsHref } from '../route';
+import { itemHref, settingsHref } from '../route';
 import { insertTranscript } from '../voice';
 import { AttachmentPicker, AttachmentTray, useMessageFiles, type PendingFile, type SavedFiles } from './MessageFiles';
 import { AppsIcon } from './icons';
@@ -155,6 +155,12 @@ export function TaskInput({ id, text, onText, files, onFiles, saved, disabled, c
                         {reason && <small id={choicesId + '-' + app}>{reason}</small>}
                       </span>
                     </label>
+                    {/* What it needs, one click away on its own row of Apps and tools; the draft waits here. */}
+                    {!checked && state && state in t.apps.draftFix && (
+                      <a className="draft-app-fix" href={itemHref(app)}>
+                        {t.apps.draftFix[state as keyof typeof t.apps.draftFix](name)}
+                      </a>
+                    )}
                     {app === 'slack' && state === 'needs-verification' && (
                       <div className="draft-slack-verify">
                         <small id={choicesId + '-slack-check'}>{t.apps.draftSlackProfile}</small>

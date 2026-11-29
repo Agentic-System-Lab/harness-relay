@@ -14,7 +14,7 @@ import type { LlmAnswer, LlmRequest } from './llmQuery';
 import { relayTmpDir, RUN_TMP_PREFIXES } from './protect';
 
 /*
- * RLM mode's sub-model asked through a CLI (`cli:<provider>[:<account>][/<model>]`, Settings → Labs):
+ * RLM mode's sub-model asked through a CLI (`cli:<provider>[:<account>][/<model>]`, Settings → Advanced → Labs):
  * one turn of Claude Code, Copilot or Muse Code as one of the user's accounts, on its plan rather than a
  * model connection's key, for each `llm_query()` question. The turn has no tool at all
  * (`RunOptions.toolless`: each adapter leaves out every tool, MCP server, skill, hook and the rest,
@@ -96,7 +96,7 @@ export async function askThroughCli(deps: CliSubModelDeps, m: CliSubModel, req: 
   const model = m.model || settings.defaultModel(m.provider, account) || undefined;
   if (connectionModel(model))
     throw new Error(
-      `${model} is a model of your own endpoints or API keys, which ${label} would send to its own service: ask it through a model connection in Settings → Labs, or name one of ${label}'s own models`,
+      `${model} is a model of your own endpoints or API keys, which ${label} would send to its own service: ask it through a model connection in Settings → Advanced → Labs, or name one of ${label}'s own models`,
     );
   const { cwd, remove } = questionDir(deps.dir ?? relayTmpDir());
   const timeout = AbortSignal.timeout(deps.timeoutMs ?? CLI_QUESTION_TIMEOUT_MS);

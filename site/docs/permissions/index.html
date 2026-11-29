@@ -6,7 +6,7 @@
     <title>Permissions and approvals · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: what agents may do without asking, approvals, the sandboxes, giving a secret or running a command yourself, and reviewing changes."
+      content="Harness Relay docs: what members may do without asking, what needs your decision, the sandboxes, secrets, running a command yourself, and reviewing changes."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/permissions/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/permissions/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Permissions and approvals · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Stay in charge of what the agents do in Harness Relay: choose read-only, edit, approve for me or full access, answer approval cards, send what waits in the outbox yourself, give secrets on a card for scripts Harness Relay runs itself, and review each reply's changes before you keep them."
+      content="Stay in charge of what the members do in Harness Relay: choose read-only, allow file changes, approve for me or full access, answer the cards that need your decision, send what waits in the outbox yourself, give secrets on a card for scripts Harness Relay runs itself, and review each reply's changes before you keep them."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/permissions/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -58,7 +58,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/permissions/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/permissions/",
         "name": "Permissions and approvals · Harness Relay docs",
-        "description": "Harness Relay docs: what agents may do without asking, approvals, the sandboxes, giving a secret or running a command yourself, and reviewing changes.",
+        "description": "Harness Relay docs: what members may do without asking, what needs your decision, the sandboxes, secrets, running a command yourself, and reviewing changes.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/" aria-current="page">Permissions and approvals</a></li>
@@ -220,6 +220,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Work with your team</li>
+            <li aria-current="page">Permissions and approvals</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Permissions and approvals</h1>
           <div class="doc-actions">
@@ -229,10 +236,7 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          You decide what the agents may do on their own. Anything beyond that comes to you as a card in the chat, and
-          every change they make to your files is listed, ready to review.
-        </p>
+        <p class="lead">By the end of this page, you can allow file changes on a card, or decide whether something gets sent.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
@@ -241,10 +245,15 @@
           <li><a href="#levels">The permission levels</a></li>
           <li><a href="#beyond-the-permission">Actions beyond the permission</a></li>
           <li><a href="#approvals">Approval cards</a></li>
-          <li><a href="#sandboxes">What the sandboxes do</a></li>
-          <li><a href="#outbox">The outbox</a></li>
-          <li><a href="#secrets">Secrets and fixed commands</a></li>
-          <li><a href="#your-commands">Commands you run yourself</a></li>
+          <li>
+            <details>
+              <summary>The outbox</summary>
+              <ol>
+                <li><a href="#outbox" aria-label="The outbox overview">Overview</a></li>
+                <li><a href="#not-sent">The summary is there, but the mail has not been sent</a></li>
+              </ol>
+            </details>
+          </li>
           <li>
             <details>
               <summary>Review and apply changes</summary>
@@ -252,6 +261,17 @@
                 <li><a href="#changes" aria-label="Review and apply changes overview">Overview</a></li>
                 <li><a href="#parallel-results">Parallel mode: pick a result</a></li>
                 <li><a href="#folder-protection">How your folder stays safe</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#sandboxes">What the sandboxes do</a></li>
+                <li><a href="#secrets">Secrets and fixed commands</a></li>
+                <li><a href="#your-commands">Commands you run yourself</a></li>
               </ol>
             </details>
           </li>
@@ -269,7 +289,7 @@
             <thead>
               <tr>
                 <th scope="col">Level</th>
-                <th scope="col">What agents do without asking</th>
+                <th scope="col">What members do without asking</th>
               </tr>
             </thead>
             <tbody>
@@ -278,16 +298,16 @@
                 <td>Read, search, and look things up on the web. They change no file.</td>
               </tr>
               <tr>
-                <th scope="row">Edit</th>
+                <th scope="row">Allow file changes</th>
                 <td>
-                  Also change files in the working directory and run project commands such as tests and builds. Pushing
+                  Also change files in the folder and run project commands such as tests and builds. Pushing
                   and publishing are not included.
                 </td>
               </tr>
               <tr>
                 <th scope="row">Approve for me</th>
                 <td>
-                  What Edit does. Anything beyond it is first reviewed by the lead agent: what it judges safe goes ahead,
+                  What Allow file changes does. Anything beyond it is first reviewed by the lead member: what it judges safe goes ahead,
                   and only what it finds potentially unsafe asks you. Pushing and publishing always ask.
                 </td>
               </tr>
@@ -298,16 +318,16 @@
             </tbody>
           </table>
           <p>
-            Exactly what runs without asking differs a little from one agent to another: an agent that has no sandbox
+            Exactly what runs without asking differs a little from one member to another: a member that has no sandbox
             asks you before every command below full access, tests and builds too.
           </p>
-          <div class="doc-note">
+          <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
-                In edit mode, tests, builds and project scripts run code the agents can change. Use edit for code you
-                trust; for code or instructions you don't trust, use read-only. Edit mode is not allowed in your home
-                folder itself: choose a project folder.
+                When file changes are allowed, tests, builds and project scripts run code the members can change. Allow
+                file changes for code you trust; for code or instructions you don't trust, use read-only. File changes are
+                not allowed in your home folder itself: choose a project folder.
               </p>
             </div>
           </div>
@@ -316,26 +336,26 @@
         <section id="beyond-the-permission" aria-labelledby="beyond-the-permission-title">
           <h2 id="beyond-the-permission-title">Actions beyond the permission</h2>
           <p>
-            When an agent wants to do something its permission does not cover, such as installing a package, pushing
-            code or writing outside the working directory, the chat setting <b>Actions beyond the permission</b> decides
+            When a member wants to do something its permission does not cover, such as installing a package, pushing
+            code or writing outside the folder, the chat setting <b>Actions beyond the permission</b> decides
             what happens:
           </p>
           <ul>
-            <li><b>Ask me</b> (the default): the chat asks you, and the agent waits for your answer.</li>
+            <li><b>Ask me</b> (the default): the chat asks you, and the member waits for your answer.</li>
             <li>
-              <b>Refuse automatically</b>: the action is refused right away; the agent is told, and tries another way.
+              <b>Refuse automatically</b>: the action is refused right away; the member is told, and tries another way.
             </li>
           </ul>
           <p>
             With full access there is nothing beyond the permission, so the setting is not shown. With
-            <b>Approve for me</b> it is not shown either: the lead agent answers first, and you answer the rest.
+            <b>Approve for me</b> it is not shown either: the lead member answers first, and you answer the rest.
           </p>
         </section>
 
         <section id="approvals" aria-labelledby="approvals-title">
           <h2 id="approvals-title">Approval cards</h2>
           <p>
-            With <b>Ask me</b>, the agent's reply shows a card: what it wants to do (the exact command, file, address
+            With <b>Ask me</b>, the member's reply shows a card that says <b>Needs your decision</b>: what it wants to do (the exact command, file, address
             or host) and why. When allowing it would run a command outside the sandbox, the card says so.
           </p>
           <figure class="doc-figure">
@@ -343,11 +363,11 @@
               src="../../assets/media/docs/permissions-approval-en.webp"
               width="1280"
               height="800"
-              alt="An approval card in @Claude's reply: @Claude wants to run a command, Waiting for you. It shows the command (git ls-files, then cat of the project's files), the reason List files and show source, a box to tell it what to do instead, and the buttons Allow, Always allow &quot;git ls-files, cat, grep&quot; in this chat, and Decline. The sidebar marks the chat Needs you, and a bar above the message box says @Claude is waiting for you."
+              alt="An approval card in @Claude's reply: @Claude wants to run a command, Needs your decision. It shows the command (git ls-files, then cat of the project's files), the reason List files and show source, a box to tell it what to do instead, and the buttons Allow, Always allow &quot;git ls-files, cat, grep&quot; in this chat, and Decline. The sidebar marks the chat Needs your decision, and a bar above the message box says @Claude is waiting for you."
               loading="lazy"
             />
             <figcaption>
-              An agent asks before running a command, from the use case
+              A member asks before running a command, from the use case
               <a href="../../use-cases/#fix-a-bug">Fix a bug three ways, keep the best one</a>.
             </figcaption>
           </figure>
@@ -360,154 +380,84 @@
               this exact command in this chat</b>.
             </li>
             <li>
-              <b>Decline</b>: you can first type what the agent should do instead. Some agents get your note and carry
+              <b>Decline</b>: you can first type what the member should do instead. Some members get your note and carry
               on; others only learn that you declined, or end their turn, so then say what to do in your next message.
             </li>
           </ul>
           <p>
             While a card waits, a bar above the message box points to it, the sidebar marks the conversation
-            <b>Needs you</b>, and the browser tab's title counts the conversations that need you. Pressing <b>Stop</b>
+            <b>Needs your decision</b>, and the browser tab's title counts the conversations that need you. Pressing <b>Stop</b>
             declines everything still waiting.
           </p>
           <p>
-            With <b>Approve for me</b>, the lead agent reviews each card first, reading your messages in the chat as what
+            With <b>Approve for me</b>, the lead member reviews each card first, reading your messages in the chat as what
             you want; meanwhile the card is a plain one with the logo turning, not the coloured card that waits for you,
-            and says <b>Lead agent reviewing…</b>: you can still decide yourself with <b>Allow without waiting</b> or
-            <b>Decline</b>. What it approves goes ahead, the card saying <b>Approved for you by the lead agent</b> and
+            and says <b>Lead member reviewing…</b>: you can still decide yourself with <b>Allow without waiting</b> or
+            <b>Decline</b>. What it approves goes ahead, the card saying <b>Approved for you by the lead member</b> and
             why. What it finds potentially unsafe, or could not review, waits for you with its reason; one it found
             potentially unsafe can then be allowed this once only, never always. Pushing and publishing always wait
-            for you. Each review takes a few seconds of the lead agent's model.
+            for you. Each review takes a few seconds of the lead member's model.
           </p>
           <p>
-            An agent's CLI can stop waiting for an answer while it goes on (its own rule or hook decided, say): the
+            A member's program can stop waiting for an answer while it goes on (its own rule or hook decided, say): the
             card then says <b>Withdrawn</b> at once, and your answer no longer reaches it.
-          </p>
-        </section>
-
-        <section id="sandboxes" aria-labelledby="sandboxes-title">
-          <h2 id="sandboxes-title">What the sandboxes do</h2>
-          <p>
-            Below full access, most agents run their commands inside a sandbox, a fence your operating system puts around
-            a program. It lets them write only in the working directories and temporary folders, and keeps them out of
-            your browsers' data and Harness Relay's own database. Depending on the agent, it also keeps commands off the
-            network or asks you before they reach a new host.
-          </p>
-          <ul>
-            <li>The open-source agents run in Harness Relay's own sandbox.</li>
-            <li>An agent that has no sandbox asks you before every command instead.</li>
-            <li>
-              When a sandbox lacks what it needs, the command fails: it never runs outside the sandbox. Harness Relay
-              can install what is missing for you: see <a href="../install/">Install</a>.
-            </li>
-          </ul>
-          <p>
-            What each sandbox covers differs by agent and by system. On native Windows only Codex and Copilot have one that
-            works, and Claude Code runs its commands without one there. The technical docs list it agent by agent.
-          </p>
-          <p>
-            The files you list as protected paths in <a href="../teams/#checks">team checks</a> are fenced off too: Claude
-            Code, Codex, Cursor, Copilot, Antigravity and the open-source agents refuse to write them before it happens, each
-            as far as it can (fewer of them with full access, and on Linux not always a file made during the turn). Reading
-            them stays allowed. Grok and Muse Code do not refuse them yet; whatever gets through is found once the team has
-            answered.
           </p>
         </section>
 
         <section id="outbox" aria-labelledby="outbox-title">
           <h2 id="outbox-title">The outbox</h2>
-          <p>The built-in Obsidian tools put every proposed Markdown write in the outbox, even with Full access. Review the note’s path and contents, then choose <b>Create note</b>, <b>Save changes</b> or <b>Discard</b>. If the file has changed since the edit was proposed, the card reports the conflict and keeps the newer version. <a href="../tools/#outbox">Review an Obsidian edit</a></p>
+          <p>The built-in Obsidian tools put every proposed Markdown write in the outbox, even with Full access. Review the note’s path and contents, then choose <b>Create note</b>, <b>Save changes</b> or <b>Not now</b>. If the file has changed since the edit was proposed, the card reports the conflict and keeps the newer version. <a href="../tools/#outbox">Review an Obsidian edit</a></p>
           <p>
-            When an agent uses Harness Relay's own tools to send something to other people, including direct Slack or Teams posts, mail and event invitations, nothing goes out in its turn, whatever the permission. Its reply shows a card with what would
+            When a member uses Harness Relay's own tools to send something to other people, including direct Slack or Teams posts, mail and event invitations, nothing goes out in its turn, whatever the permission. Its reply shows a card with what would
             be sent, field by field, as it will go out:
           </p>
           <ul>
-            <li><b>Send</b> sends it as shown, from your account.</li>
-            <li><b>Discard</b> drops it.</li>
+            <li><b>Confirm and send</b> sends it as shown, from your account. The card then says <b>Sent</b>.</li>
+            <li><b>Not now</b> does not send it. The card then says <b>Kept on this computer</b>.</li>
           </ul>
           <p>
-            Until you answer, the conversation is marked <b>Needs you</b> and you are notified, as for an approval; the
-            agent does not wait, so you can send it later. <a href="../tools/">Tools: browser, mail and calendar</a>
+            Until you answer, the conversation is marked <b>Needs your decision</b> and you are notified, as for an approval; the
+            member does not wait, so you can send it later. <a href="../tools/">Tools: browser, mail and calendar</a>
           </p>
-        </section>
-
-        <section id="secrets" aria-labelledby="secrets-title">
-          <h2 id="secrets-title">Secrets and fixed commands</h2>
-          <p>
-            Agents never ask you to paste a secret (an API token, an app secret, a password) in the chat, type it in a terminal or put it in a file. They ask with a card: its masked field keeps the value in this computer's credential store, for that
-            working directory. The team is told which secrets you gave, never their values, and no agent's sandbox can read them. Harness Relay never needs the password of your own accounts.
-          </p>
-          <p>
-            When the value is on a web page (a token generator), the agent can name it: the card shows it as a link, which
-            opens in a new tab of your own browser, where you are signed in already. Copy the value there and paste it on the
-            card. The page never opens in the agents' browser.
-          </p>
-          <p>A script that needs a secret, or should run on a schedule, comes as a <b>fixed command</b> card: the command line, the hosts it may reach and the secrets it gets. Harness Relay, not an agent, runs it:</p>
-          <ul>
-            <li>always in its own sandbox, whatever the permission: it writes only in the working directory and reaches only the hosts listed;</li>
-            <li>its secrets in a file only it can read, and its output with every secret replaced by <b>••••</b>;</li>
-            <li>only with the code as it was when you saved it (<b>Show the code it runs</b> shows it first, a file a row), and only while the code in its folder stays so: once an agent changes the script, the card shows you the diff, and it runs again only after you approve it, which itself runs nothing (the approval is offered on its card, on a run of it in the outbox and on the note of an automation's skipped time);</li>
-            <li>a command that publishes, posts or sends something asks before <b>Try it</b>, since a try really does it;</li>
-            <li>when you click <b>Try it</b> (what you type in <b>Input for this run</b> is what it reads, such as the text of a post), <b>Send</b> on its outbox card, or on an automation's times (<b>Run a fixed command first</b>), where exit code 0 sends nothing and runs no model;</li>
-            <li>while it runs, its card says when it stops by itself (after 10 minutes), offers <b>Stop</b> (the chat's own <b>Stop</b> stops it too), and keeps what it printed so far folded until you open it. When the sandbox refused a host it tried to reach, the card says which, even when it ended with exit code 0: a program that retries or gives up may still end so.</li>
-          </ul>
-          <p>
-            A later proposal of the same name replaces a card you have not saved yet.
-            When a reply tells of a card it left out (an agent wrote a script that reads its secrets, with no command to run it), Harness Relay asks that agent once more, and the card comes in the same reply.
-            <b>Settings → Secrets and commands</b> lists each working directory's secrets, by name only (<b>Replace</b> or <b>Remove</b> one), and its fixed commands with their last run.
-            Fixed commands do not run on native Windows yet. A command you allow outside a sandbox, and every agent with full access, runs with your rights. <a href="../automations/">Automations</a>
-          </p>
-        </section>
-
-        <section id="your-commands" aria-labelledby="your-commands-title">
-          <h2 id="your-commands-title">Commands you run yourself</h2>
-          <p>
-            Some steps only you can take at a command line: a sign-in that shows a link or a code (<code>gcloud auth login --no-launch-browser</code>,
-            <code>npm login</code>) or a password prompt (<code>sudo -A</code>). Agents cannot type into the commands they run, so an agent asks you
-            to run it yourself instead: its reply shows a <b>Run a command yourself</b> card with the command and why, and the team waits for you.
-          </p>
-          <ul>
-            <li>
-              <b>Start</b> runs it with your rights on this computer, outside every agent's sandbox, in an empty folder of its own, or in the
-              working directory if you choose it there (the card then lists the configuration files, git hooks and installed programs it may load, which agents can change, and
-              does not start once one of them changed).
-              Nothing runs until you click it, and a card an automation's run proposed cannot be started.
-            </li>
-            <li>
-              While it runs, the card shows its output with the page to open and the code to enter picked out. Type a line and press Enter to send it;
-              with <b>Hide what I type</b> it stays off the card and is masked should the program print it. <code>sudo -A</code>, ssh and git ask
-              through Harness Relay's password helper, on the card. <b>Cancel</b> stops it, and it stops by itself after 15 minutes.
-            </li>
-            <li><b>Send the output to the team</b> posts how it ended and its masked output as your answer. Until then the agents see nothing of it.</li>
-          </ul>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>
-                What a sign-in saves goes where the program keeps it, usually your home folder, which agents below full access can read. It has no
-                terminal, so a full-screen program cannot be answered, and it does not run on native Windows yet.
-              </p>
+          <h3 id="not-sent">The summary is there, but the mail has not been sent</h3>
+          <p>If the card is still there, nothing has been sent. Only <b>Confirm and send</b> sends it, from your account. With <b>Not now</b>, it is not sent, and the summary file stays.</p>
+          <figure class="doc-figure">
+            <div class="mock">
+              <div class="decision-card">
+                <p class="decision-title">Needs your decision</p>
+                <p class="decision-text">The summary is in the file above. Send it to your 3 teammates now?</p>
+                <div class="card-actions">
+                  <span class="card-btn is-primary">Confirm and send</span>
+                  <span class="card-btn">Not now</span>
+                </div>
+              </div>
             </div>
-          </div>
+            <figcaption>The mail card from <a href="../first-chat/#step-decide">your first chat</a>, recreated with the meeting-notes example.</figcaption>
+          </figure>
+          <p>
+            Go back to the same chat: the sidebar marks it <b>Needs your decision</b>. Select the reminder above the message box,
+            <b>1 thing needs your decision ›</b>, and the chat scrolls back to the mail card. Your draft stays in the box.
+          </p>
         </section>
 
         <section id="changes" aria-labelledby="changes-title">
           <h2 id="changes-title">Review and apply changes</h2>
           <p>
-            When an agent changes files, its reply ends with a card listing them, each marked A (added), M (modified) or
-            D (deleted), with the lines added and removed. <b>View this turn's diff</b> shows exactly what the agent
+            When a member changes files, its reply ends with a card listing them, each marked A (added), M (modified) or
+            D (deleted), with the lines added and removed. <b>View this turn's diff</b> shows exactly what the member
             changed in that turn: each file in a section of its own, folded, so you see at once which files changed and
             open the ones you want to read (or <b>Expand all</b>).
           </p>
           <h3 id="parallel-results">Parallel mode: pick a result</h3>
           <p>
-            In parallel mode each agent works in a copy of its own (a git worktree), so they cannot overwrite each other,
-            and your working directory is not touched. Its card says <b>in worktree</b>, and the agent's latest card
+            In parallel mode each member works in a copy of its own (a git worktree), so they cannot overwrite each other,
+            and your folder is not touched. Its card says <b>in worktree</b>, and the member's latest card
             also has:
           </p>
           <ul>
-            <li><b>View @name's full result</b>: everything that agent changed since the round started.</li>
+            <li><b>View @name's full result</b>: everything that member changed since the round started.</li>
             <li>
-              <b>Apply to working directory</b>: copies that result into your folder. Nothing is committed: check the
+              <b>Apply to folder</b>: copies that result into your folder. Nothing is committed: check the
               changes with your usual tools and commit them yourself.
             </li>
           </ul>
@@ -516,18 +466,18 @@
               src="../../assets/media/docs/permissions-changes-en.webp"
               width="1280"
               height="800"
-              alt="The end of @Claude's reply in parallel mode: a card says Changed 1 file, +3 −2, in worktree, and lists src/split.js as modified, with the buttons View this turn's diff, View @Claude's full result and Apply to working directory."
+              alt="The end of @Claude's reply in parallel mode: a card says Changed 1 file, +3 −2, in worktree, and lists src/split.js as modified, with the buttons View this turn's diff, View @Claude's full result and Apply to folder."
               loading="lazy"
             />
             <figcaption>
-              One agent's result, ready to apply, from the use case
+              One member's result, ready to apply, from the use case
               <a href="../../use-cases/#fix-a-bug">Fix a bug three ways, keep the best one</a>.
             </figcaption>
           </figure>
           <p>
             Once you apply one result, the others are marked out of date, and the next round starts from your updated
             folder. If your folder changed in a way that conflicts with the result, nothing is applied and you are told
-            why: ask an agent to redo the work on top of the current state.
+            why: ask a member to redo the work on top of the current state.
           </p>
           <p>
             When the chat has <a href="../teams/#checks">team checks</a>, Harness Relay checks a copy of your folder with
@@ -538,13 +488,13 @@
           <h3 id="folder-protection">How your folder stays safe</h3>
           <ul>
             <li>
-              In edit mode and full access, a working directory that is not a git repository yet becomes one
+              When file changes are allowed, and with full access, a folder that is not a git repository yet becomes one
               (<code>git init</code>), so every change can be recorded. Harness Relay never commits to your branch.
             </li>
             <li>
-              In roundtable and relay mode the agents change your folder directly, in turn, and each reply records which
+              In roundtable and relay mode the members change your folder directly, in turn, and each reply records which
               files it changed. Another chat can work on the same folder meanwhile: its team works in a copy of the folder
-              of its own (a worktree its agents share), says so in the chat, and goes on there until you apply its result,
+              of its own (a worktree its members share), says so in the chat, and goes on there until you apply its result,
               as you apply a parallel result.
             </li>
           </ul>
@@ -559,16 +509,110 @@
           </div>
         </section>
 
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>While a decision card is still there, nothing has been done yet. You can still type in the ask box.</p>
+        </section>
+
+        <p class="doc-next"><a href="../conversations/">Next → Find this conversation again</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="sandboxes" aria-labelledby="sandboxes-title">
+            <h2 id="sandboxes-title">What the sandboxes do</h2>
+            <p>
+              Below full access, most members run their commands inside a sandbox, a fence your operating system puts around
+              a program. It lets them write only in the chat’s folders and temporary folders, and keeps them out of
+              your browsers' data and Harness Relay's own database. Depending on the member, it also keeps commands off the
+              network or asks you before they reach a new host.
+            </p>
+            <ul>
+              <li>The open-source members run in Harness Relay's own sandbox.</li>
+              <li>A member that has no sandbox asks you before every command instead.</li>
+              <li>
+                When a sandbox lacks what it needs, the command fails: it never runs outside the sandbox. Harness Relay
+                can install what is missing for you: see <a href="../install/">Install</a>.
+              </li>
+            </ul>
+            <p>
+              What each sandbox covers differs by member and by system. On native Windows only Codex and Copilot have one that
+              works, and Claude Code runs its commands without one there. The technical docs list it member by member.
+            </p>
+            <p>
+              The files you list as protected paths in <a href="../teams/#checks">team checks</a> are fenced off too: Claude
+              Code, Codex, Cursor, Copilot, Antigravity and the open-source members refuse to write them before it happens, each
+              as far as it can (fewer of them with full access, and on Linux not always a file made during the turn). Reading
+              them stays allowed. Grok and Muse Code do not refuse them yet; whatever gets through is found once the team has
+              answered.
+            </p>
+          </section>
+
+          <section id="secrets" aria-labelledby="secrets-title">
+            <h2 id="secrets-title">Secrets and fixed commands</h2>
+            <p>
+              Members never ask you to paste a secret (an API token, an app secret, a password) in the chat, type it in a terminal or put it in a file. They ask with a card: its masked field keeps the value in this computer's credential store, for that
+              folder. The team is told which secrets you gave, never their values, and no member's sandbox can read them. Harness Relay never needs the password of your own accounts.
+            </p>
+            <p>
+              When the value is on a web page (a token generator), the member can name it: the card shows it as a link, which
+              opens in a new tab of your own browser, where you are signed in already. Copy the value there and paste it on the
+              card. The page never opens in the members' browser.
+            </p>
+            <p>A script that needs a secret, or should run on a schedule, comes as a <b>fixed command</b> card: the command line, the hosts it may reach and the secrets it gets. Harness Relay, not a member, runs it:</p>
+            <ul>
+              <li>always in its own sandbox, whatever the permission: it writes only in the folder and reaches only the hosts listed;</li>
+              <li>its secrets in a file only it can read, and its output with every secret replaced by <b>••••</b>;</li>
+              <li>only with the code as it was when you saved it (<b>Show the code it runs</b> shows it first, a file a row), and only while the code in its folder stays so: once a member changes the script, the card shows you the diff, and it runs again only after you approve it, which itself runs nothing (the approval is offered on its card, on a run of it in the outbox and on the note of an automation's skipped time);</li>
+              <li>a command that publishes, posts or sends something asks before <b>Try it</b>, since a try really does it;</li>
+              <li>when you click <b>Try it</b> (what you type in <b>Input for this run</b> is what it reads, such as the text of a post), <b>Confirm and send</b> on its outbox card, or on an automation's times (<b>Run a fixed command first</b>), where exit code 0 sends nothing and runs no model;</li>
+              <li>while it runs, its card says when it stops by itself (after 10 minutes), offers <b>Stop</b> (the chat's own <b>Stop</b> stops it too), and keeps what it printed so far folded until you open it. When the sandbox refused a host it tried to reach, the card says which, even when it ended with exit code 0: a program that retries or gives up may still end so.</li>
+            </ul>
+            <p>
+              A later proposal of the same name replaces a card you have not saved yet.
+              When a reply tells of a card it left out (a member wrote a script that reads its secrets, with no command to run it), Harness Relay asks that member once more, and the card comes in the same reply.
+              <b>Settings → Advanced → Secrets and fixed commands</b> lists each folder's secrets, by name only (<b>Replace</b> or <b>Remove</b> one), and its fixed commands with their last run.
+              Fixed commands do not run on native Windows yet. A command you allow outside a sandbox, and every member with full access, runs with your rights. <a href="../automations/">Automations</a>
+            </p>
+          </section>
+
+          <section id="your-commands" aria-labelledby="your-commands-title">
+            <h2 id="your-commands-title">Commands you run yourself</h2>
+            <p>
+              Some steps only you can take at a command line: a sign-in that shows a link or a code (<code>gcloud auth login --no-launch-browser</code>,
+              <code>npm login</code>) or a password prompt (<code>sudo -A</code>). Members cannot type into the commands they run, so a member asks you
+              to run it yourself instead: its reply shows a <b>Run a command yourself</b> card with the command and why, and the team waits for you.
+            </p>
+            <ul>
+              <li>
+                <b>Start</b> runs it with your rights on this computer, outside every member's sandbox, in an empty folder of its own, or in the
+                chat’s folder if you choose it there (the card then lists the configuration files, git hooks and installed programs it may load, which members can change, and
+                does not start once one of them changed).
+                Nothing runs until you click it, and a card an automation's run proposed cannot be started.
+              </li>
+              <li>
+                While it runs, the card shows its output with the page to open and the code to enter picked out. Type a line and press Enter to send it;
+                with <b>Hide what I type</b> it stays off the card and is masked should the program print it. <code>sudo -A</code>, ssh and git ask
+                through Harness Relay's password helper, on the card. <b>Cancel</b> stops it, and it stops by itself after 15 minutes.
+              </li>
+              <li><b>Send the output to the team</b> posts how it ended and its masked output as your answer. Until then the members see nothing of it.</li>
+            </ul>
+            <p>
+              What a sign-in saves goes where the program keeps it, usually your home folder, which members below full access can read. It has no
+              terminal, so a full-screen program cannot be answered, and it does not run on native Windows yet.
+            </p>
+          </section>
+        </details>
+
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
-            <p>What each agent's sandbox allows on each system, and every rule of approvals, are in the docs on GitHub:</p>
+            <p>What each member's sandbox allows on each system, and every rule of approvals, are in the docs on GitHub:</p>
             <ul>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#conversation-rules">Conversation rules</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#approvals">Approvals</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#reviewing-and-applying-changes">Reviewing and applying changes</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.md">OS sandboxes by platform</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.md#the-teams-protected-paths">The team's protected paths, agent by agent</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.md#the-teams-protected-paths">The team's protected paths, member by member</a></li>
             </ul>
           </div>
         </aside>

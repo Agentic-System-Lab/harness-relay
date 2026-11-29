@@ -8,7 +8,7 @@ import { t } from './i18n';
 
 /*
  * The outbox: what agents asked Harness Relay's tools to send to other people (a `send` call: a mail,
- * an invitation). Nothing in it goes out until the user clicks Send on its card; the server then sends
+ * an invitation). Nothing in it goes out until the user confirms it on its card; the server then sends
  * it with the credentials it holds (`GatewayTool.send`). Items are kept in the database (`outbox`), so
  * one put there by a run nobody watched waits for the user, also across a restart, and each is sent
  * at most once: an equal call while one waits returns that one, and only a waiting item can be sent.

@@ -41,7 +41,7 @@ function fakeKeyring(): SecretStore {
   };
 }
 
-describe('Settings → Labs, as the server keeps it', () => {
+describe('Settings → Advanced → Labs, as the server keeps it', () => {
   let settings: InstanceType<typeof SettingsStore>;
   beforeEach(() => {
     settings = new SettingsStore(openDatabase(':memory:'), fakeKeyring());
@@ -66,7 +66,7 @@ describe('Settings → Labs, as the server keeps it', () => {
   });
 });
 
-describe('Settings → Labs, over the HTTP API', () => {
+describe('Settings → Advanced → Labs, over the HTTP API', () => {
   let settings: InstanceType<typeof SettingsStore>;
   let unavailable: string | undefined;
   let app: ReturnType<typeof createApp>;
@@ -150,7 +150,7 @@ describe('Settings → Labs, over the HTTP API', () => {
   });
 });
 
-describe('Settings → Labs, on the page', () => {
+describe('Settings → Advanced → Labs, on the page', () => {
   const backends: ModelBackendsView = {
     apis: [
       { id: 'openai', keyMasked: '', keyStorage: 'keychain' },

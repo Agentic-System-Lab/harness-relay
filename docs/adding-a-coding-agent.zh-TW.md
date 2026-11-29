@@ -11,7 +11,7 @@
 寫程式之前先開一個**功能建議**的 issue：新的 agent CLI 屬於比較大的改動（[CONTRIBUTING → 提出功能建議](../CONTRIBUTING.zh-TW.md#提出功能建議)）。說明它走哪一條路：
 
 - **原生 adapter**，給有自己登入的 CLI（Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code）。它在自己的家目錄與帳號下執行，低於完全存取時在它自己的 OS 沙箱裡執行；沒有可用的沙箱時，每個指令都先詢問（Cursor、Antigravity）。
-- **開源 agent**，給使用「設定 → 模型連線」所提供模型的開源 CLI，用 Harness Relay 自己的家目錄，低於完全存取時在 Harness Relay 自己的沙箱裡執行（[開源 agent](open-agents.zh-TW.md)）。
+- **開源 agent**，給使用「設定 → 成員 → 模型連線」所提供模型的開源 CLI，用 Harness Relay 自己的家目錄，低於完全存取時在 Harness Relay 自己的沙箱裡執行（[開源 agent](open-agents.zh-TW.md)）。
 
 從 `main` 開分支，在 repository 裡你自己的 worktree 工作（[AGENTS.md → Worktrees](../AGENTS.md#worktrees)），在裡面執行 `npm install`，並設定一個短的 `RELAY_DATA_DIR`（relay 沙箱的 socket 需要短路徑）。
 
@@ -69,7 +69,7 @@
 - 只透過 `src/server/process.ts` 啟動 CLI，絕不透過 shell；開源 agent 透過 `startOpenProcess()`。
 - 每次執行的設定寫在它自己的資料夾，只有擁有者能存取，這一輪結束就刪掉，絕不寫進使用者自己的檔案（Cursor 的設定資料夾、Antigravity 的 `--cli_dir_name` 資料夾、Copilot 的整個家目錄、Muse Code 的 `XDG_CONFIG_HOME`），也只從使用者自己的設定拿這次執行需要的部分（Antigravity：模型；Copilot：一份執行要保留的鍵的清單；Muse Code：它設定的一份允許清單，這樣它之後新增的設定就無法決定哪些事不詢問就執行）。這個資料夾要放在這次執行自己的沙箱讓它的指令能看的地方（Muse Code 的放在資料夾的 `muse-runs` 裡，不放在 `data/tmp`，因為它的設定檔拒絕那裡，git 在那裡就會失敗）。
 - 小心循環 import：`agents/index.ts` 會 import 每個 adapter，所以 adapter 不能 import 會反過來 import `agents/index.ts` 的模組（`models.ts`、`native.ts`、`providers.ts`）；循環會在伺服器啟動時出現「Cannot access … before initialization」（`test/parent.test.ts`）。
-- 每則訊息都要有兩種語言（`src/server/i18n.ts`、語系檔），以及 UI 的部分（顏色、「設定」卡片、API key 說明、原生設定附註、問題回報表單、pull request 範本，以及「設定 → Agent 的 session」說明文字中的 CLI 清單：`sessionsHint`、`agentHomeHint`）。
+- 每則訊息都要有兩種語言（`src/server/i18n.ts`、語系檔），以及 UI 的部分（顏色、「設定」卡片、API key 說明、原生設定附註、問題回報表單、pull request 範本，以及「設定 → 進階 → 成員的工作紀錄」說明文字中的 CLI 清單：`sessionsHint`、`agentHomeHint`）。
 
 ## 6. 錄製與測試
 

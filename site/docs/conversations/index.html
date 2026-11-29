@@ -6,7 +6,7 @@
     <title>Your conversations · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: pins, groups the lead agent can organize, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
+      content="Harness Relay docs: pins, groups the lead member can organize, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
     />
     <link rel="canonical" href="https://agentic-system-lab.github.io/harness-relay/docs/conversations/" />
     <link rel="alternate" hreflang="en" href="https://agentic-system-lab.github.io/harness-relay/docs/conversations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Your conversations · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How to find, pin, group and search your Harness Relay conversations (the lead agent names new chats and suggests how to organize your groups), branch one to try another way, browse and download the files the agents made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
+      content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/conversations/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png" />
@@ -58,7 +58,7 @@
         "@id": "https://agentic-system-lab.github.io/harness-relay/docs/conversations/#webpage",
         "url": "https://agentic-system-lab.github.io/harness-relay/docs/conversations/",
         "name": "Your conversations · Harness Relay docs",
-        "description": "Harness Relay docs: pins, groups the lead agent can organize, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
+        "description": "Harness Relay docs: pins, groups the lead member can organize, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://agentic-system-lab.github.io/harness-relay/#website"
@@ -177,7 +177,7 @@
 
     <main id="main" class="wrap doc-layout">
       <nav class="doc-nav" aria-label="Docs" data-doc-nav>
-        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages" data-pending="Searching…" data-failed="Search is unavailable" data-results="{n} matching pages" data-results-one="1 matching page">
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
           <div class="doc-search-field">
             <svg aria-hidden="true"><use href="#i-search" /></svg>
             <label class="visually-hidden" for="doc-q">Search the docs</label>
@@ -196,10 +196,10 @@
           <ul>
             <li><a href="../">Overview</a></li>
             <li><a href="../install/">Install</a></li>
-            <li><a href="../agents/">Connect your agents</a></li>
+            <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
           </ul>
-          <p class="doc-nav-title">Work with the team</p>
+          <p class="doc-nav-title">Work with your team</p>
           <ul>
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
@@ -220,6 +220,13 @@
       </nav>
 
       <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Work with your team</li>
+            <li aria-current="page">Your conversations</li>
+          </ol>
+        </nav>
         <div class="doc-title-row">
           <h1>Your conversations</h1>
           <div class="doc-actions">
@@ -229,11 +236,7 @@
             </button>
           </div>
         </div>
-        <p class="lead">
-          Everything the team says stays in its conversation, listed in the sidebar. This page shows how to keep them
-          in order, go back and try another way, look at the files the agents made, share a conversation, and be told
-          when the team is done or needs you.
-        </p>
+        <p class="lead">By the end of this page, you can find a conversation again in the sidebar, open its result files, and be told when the team is done.</p>
       </header>
 
       <nav class="doc-toc" aria-label="On this page">
@@ -267,8 +270,6 @@
                 <li><a href="#files" aria-label="Browse the files overview">Overview</a></li>
                 <li><a href="#app-preview">Try an app the team made</a></li>
                 <li><a href="#app-publish">Publish an app</a></li>
-                <li><a href="#render-setup">Set up Render, step by step</a></li>
-                <li><a href="#neon-setup">Set up Neon, step by step</a></li>
               </ol>
             </details>
           </li>
@@ -279,6 +280,16 @@
               <ol>
                 <li><a href="#notifications" aria-label="Notifications overview">Overview</a></li>
                 <li><a href="#notification-bell">The bell</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#render-setup">Set up Render, step by step</a></li>
+                <li><a href="#neon-setup">Set up Neon, step by step</a></li>
               </ol>
             </details>
           </li>
@@ -301,16 +312,16 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">Needs you</th>
-                <td>An agent is waiting for your approval.</td>
+                <th scope="row">Needs your decision</th>
+                <td>A member is waiting for your decision.</td>
               </tr>
               <tr>
                 <th scope="row">Confirm the team</th>
-                <td>The lead agent designed a team for your question. Confirm it and the team answers.</td>
+                <td>The lead member designed a team for your question. Confirm it and the team answers.</td>
               </tr>
               <tr>
                 <th scope="row">Answer needed</th>
-                <td>An agent asked you something, or gave you steps to take, and the team waits for your answer.</td>
+                <td>A member asked you something, or gave you steps to take, and the team waits for your answer.</td>
               </tr>
               <tr>
                 <th scope="row">Goal held up</th>
@@ -336,9 +347,9 @@
           </p>
           <ul>
             <li>
-              <b>Titles</b>: a new chat is named after the first line of its first message, then the lead agent gives it a
+              <b>Titles</b>: a new chat is named after the first line of its first message, then the lead member gives it a
               short title in the background. A title you set yourself stays. To keep the first lines, untick <b>Name new
-              chats</b> in Settings, under <b>Lead agent</b>.
+              chats</b> in <b>Settings → Members → Lead member</b>.
             </li>
             <li><b>Rename</b> a conversation: click its title at the top of the chat.</li>
             <li>
@@ -388,14 +399,14 @@
             <li>Click a group's name to collapse it. To rename or delete it, point at its name and click the pencil or ×.</li>
           </ul>
           <p>
-            Once you have groups, the lead agent sorts each new conversation for you: it reads the first message and puts
+            Once you have groups, the lead member sorts each new conversation for you: it reads the first message and puts
             the conversation in the group it fits (it says <b>Sorting…</b> meanwhile), or leaves it in <b>Other</b>. It
             does so once per conversation, and never moves one you moved yourself.
           </p>
           <p>
             To sort the ones you have, click the button with the Harness Relay logo beside <b>New group</b> (<b>Ask the lead
-            agent to organize groups</b>). In <b>Organize groups</b>, say how you want them grouped if you like (for example
-            "by client") and click <b>Get suggestions</b>. The lead agent reads the titles and suggests new groups, new names
+            member to organize groups</b>). In <b>Organize groups</b>, say how you want them grouped if you like (for example
+            "by client") and click <b>Get suggestions</b>. The lead member reads the titles and suggests new groups, new names
             and conversations to move, each with a box, all ticked. Untick the ones you do not want, then click <b>Apply N
             suggestions</b>: nothing changes until then. A conversation moved this way counts as moved by you.
           </p>
@@ -410,7 +421,7 @@
         <section id="messages" aria-labelledby="messages-title">
           <h2 id="messages-title">Copy, edit, retry and branch</h2>
           <p>
-            The small buttons under a message are icons: point at one to see its name. Under an agent's reply they are
+            The small buttons under a message are icons: point at one to see its name. Under a member's reply they are
             always there; under your own message they show when you point at it (always, on a phone or tablet).
           </p>
           <ul>
@@ -423,12 +434,12 @@
               any changed files, you are asked to confirm first.
             </li>
             <li>
-              <b>Retry</b>, under a reply, has that agent answer again. Its reply and everything after it are deleted;
-              outside relay mode, the agents after it in the same round answer again too.
+              <b>Retry</b>, under a reply, has that member answer again. Its reply and everything after it are deleted;
+              outside relay mode, the members after it in the same round answer again too.
             </li>
           </ul>
           <h3 id="branch-a-conversation">Branch a conversation</h3>
-          <p>Choose <b>Start a conversation from here</b> in the sidebar to copy through the latest settled reply, or <b>Branch conversation</b> under a reply to stop there. Check the time and excerpt. <b>Start a new topic</b> opens a separate top-level conversation in the same group, with a link to its source. You can move it independently and give the team a new goal. <b>Create a child branch</b> keeps the conversation in the original tree and carries a pending question forward.</p>
+          <p>Choose <b>Start a new conversation from here</b> in the sidebar to copy through the latest settled reply, or <b>Branch conversation</b> under a reply to stop there. The dialog, <b>Start a new conversation from this reply</b>, shows how far the new chat goes: check the time and excerpt. <b>Take the history, ask another way</b> opens a separate top-level conversation in the same group, with a link to its source. You can move it independently and give the team a new goal. <b>Branch off here</b> keeps the conversation in the original tree and carries a pending question forward. <b>Create conversation</b> makes the copy.</p>
           <figure class="doc-figure">
             <picture>
               <source media="(max-width: 600px)" srcset="../../assets/media/docs/conversations-choice-phone-en.webp" width="390" height="780" />
@@ -445,7 +456,7 @@
             <div>
               <p>
                 <b>Files are not rewound.</b> Both conversations work in the same folder, as the original left it, not as
-                it was at the reply you branched from. The agents in the branch are told so.
+                it was at the reply you branched from. The members in the branch are told so.
               </p>
             </div>
           </div>
@@ -472,7 +483,7 @@
         <section id="files" aria-labelledby="files-title">
           <h2 id="files-title">Browse the files</h2>
           <p>
-            <b>⋯ → Files</b>, at the top of the chat, opens the conversation's working directory. Click a file to preview it:
+            <b>⋯ → Files</b>, at the top of the chat, opens the conversation's folder. Click a file to preview it:
             code with line numbers, formatted Markdown, Jupyter notebook cells and their saved outputs, images and videos.
           </p>
           <ul>
@@ -483,18 +494,18 @@
               beside a folder in the list. A folder too large to zip, usually because of <code>node_modules</code> and the
               like, is offered without the files git ignores when it is in a git repository.
             </li>
-            <li>In parallel mode you can also pick an agent's own copy of the folder, to look at its result before you apply it.</li>
+            <li>In parallel mode you can also pick a member's own copy of the folder, to look at its result before you apply it.</li>
           </ul>
           <p>
-            Files an agent made for you also show as links in its reply, with a download arrow: click one to save the
+            Files a member made for you also show as links in its reply, with a download arrow: click one to save the
             file. On a phone, the list and the preview take turns; <b>Back to the list</b> returns.
           </p>
-          <p>You can also change files yourself, from a phone too, without asking an agent: adding a row to a <code>queue.csv</code>, say.</p>
+          <p>You can also change files yourself, from a phone too, without asking a member: adding a row to a <code>queue.csv</code>, say.</p>
           <ul>
-            <li><b>Edit</b> opens a text file (up to 512 KB) in a text box, and <b>Save</b> writes it. If an agent or another device saved the file after you opened it, the save is refused: copy your text, then <b>Reload</b>.</li>
+            <li><b>Edit</b> opens a text file (up to 512 KB) in a text box, and <b>Save</b> writes it. If a member or another device saved the file after you opened it, the save is refused: copy your text, then <b>Reload</b>.</li>
             <li><b>New file</b> (the <b>+</b> button beside <b>Preview this folder</b>) makes an empty file in the folder you are in. <b>Upload files</b> (the <b>↑</b> button beside it), or dropping files on the list, puts files there, up to 20 MB each; a file of the same name is replaced only once you agree.</li>
             <li><b>Delete</b> (the bin on a row, before its size or arrow) deletes a file, or a folder with everything in it, once you agree. It cannot be undone; in a git repository, what was committed can be brought back with git.</li>
-            <li>While the team writes in that folder, saving, uploading and deleting are refused until it is done (try again then), so each reply still shows only what its agent changed. An agent's own copy of the folder stays read-only: apply its result instead.</li>
+            <li>While the team writes in that folder, saving, uploading and deleting are refused until it is done (try again then), so each reply still shows only what its member changed. A member's own copy of the folder stays read-only: apply its result instead.</li>
           </ul>
           <h3 id="app-preview">Try an app the team made</h3>
           <p>Select an HTML page, a Node project’s <code>package.json</code>, or a <code>Dockerfile</code> or compose file and choose <b>Preview app</b>. The same button appears beside a file link in a reply. For a folder, choose <b>Preview this folder</b>. In parallel mode a reply opens the member’s own files.</p>
@@ -505,14 +516,14 @@
             </a>
             <figcaption>Try the page directly in the preview panel.</figcaption>
           </figure>
-          <p>Relay detects how to start the app. A static HTML page opens directly, including from a folder with <code>index.html</code>; in a folder too large to copy whole, such as the top of a big working directory, it opens with only itself and the files it uses. For an npm project with a lockfile, Relay runs <code>npm start</code> if the project has a start script or a default <code>server.js</code>, or <code>npm run build</code> for a build-only frontend. A <code>Dockerfile</code> or <code>compose.yaml</code> runs in any language: the panel shows its build in a terminal, then the app’s page once it serves one; a program that runs in a terminal stays there, where you type into it, run it again with other arguments or open a shell.</p>
+          <p>Relay detects how to start the app. A static HTML page opens directly, including from a folder with <code>index.html</code>; in a folder too large to copy whole, such as the top of a big folder, it opens with only itself and the files it uses. For an npm project with a lockfile, Relay runs <code>npm start</code> if the project has a start script or a default <code>server.js</code>, or <code>npm run build</code> for a build-only frontend. A <code>Dockerfile</code> or <code>compose.yaml</code> runs in any language: the panel shows its build in a terminal, then the app’s page once it serves one; a program that runs in a terminal stays there, where you type into it, run it again with other arguments or open a shell.</p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/app-preview-terminal-en.webp">
               <img src="../../assets/media/docs/app-preview-terminal-en.webp" width="768" height="450" alt="A terminal app built from its Dockerfile in the preview panel, with Run again, Command and Open a shell above it." loading="lazy" />
             </a>
             <figcaption>A program that runs in a terminal stays there: type into it, run it again with other arguments, or open a shell.</figcaption>
           </figure>
-          <p>Only the build reaches the network. A folder with nothing to run offers <b>Ask the agent for a Dockerfile</b>. These previews need Docker Compose v2, which Docker Desktop and OrbStack include. If Docker is missing from the computer running Relay, the panel offers <b>Install Docker</b> on supported systems. If Docker is installed and stopped, start the local Linux container engine. The preview continues when Docker is ready.</p>
+          <p>Only the build reaches the network. A folder with nothing to run offers <b>Ask the member for a Dockerfile</b>. These previews need Docker Compose v2, which Docker Desktop and OrbStack include. If Docker is missing from the computer running Relay, the panel offers <b>Install Docker</b> on supported systems. If Docker is installed and stopped, start the local Linux container engine. The preview continues when Docker is ready.</p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/app-preview-docker-setup-en.webp">
               <img src="../../assets/media/docs/app-preview-docker-setup-en.webp" width="460" height="191" alt="The Set up Docker dialog with Install Docker, Check again and Cancel." loading="lazy" />
@@ -521,7 +532,7 @@
           </figure>
           <p>Choose <b>Add errors to message</b> and describe what you clicked before sending. Use <b>Reload page</b> to refresh the app within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
           <h3 id="app-publish">Publish an app</h3>
-          <p>Once a preview works, <b>Publish…</b> in the preview panel puts it online in your own free accounts: <a href="https://render.com">Render</a> runs the site or backend, and <a href="https://neon.com">Neon</a> keeps its PostgreSQL database. Set them up once in <b>Settings → Publish to the cloud</b> with their API keys (step by step: <a href="#render-setup">Render</a>, <a href="#neon-setup">Neon</a>), and have the GitHub CLI (<code>gh</code>) signed in, as for sharing. Render builds each app from a private repository in your GitHub account, so let <a href="https://github.com/apps/render/installations/new">Render's GitHub app</a> access your repositories.</p>
+          <p>Once a preview works, <b>Publish…</b> in the preview panel puts it online in your own free accounts: <a href="https://render.com">Render</a> runs the site or backend, and <a href="https://neon.com">Neon</a> keeps its PostgreSQL database. Set them up once in <b>Settings → Advanced → Publish to the cloud</b> with their API keys (step by step: <a href="#render-setup">Render</a>, <a href="#neon-setup">Neon</a>), and have the GitHub CLI (<code>gh</code>) signed in, as for sharing. Render builds each app from a private repository in your GitHub account, so let <a href="https://github.com/apps/render/installations/new">Render's GitHub app</a> access your repositories.</p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/app-publish-settings-en.webp">
               <img src="../../assets/media/docs/app-publish-settings-en.webp" width="952" height="846" alt="Settings → Publish to the cloud, with the Render and Neon keys saved and a published app listed." loading="lazy" />
@@ -535,133 +546,8 @@
             </a>
             <figcaption>A compose app with PostgreSQL: Render runs the app, Neon keeps the database.</figcaption>
           </figure>
-          <p>What goes online is what you tried: if the files changed since the preview started, rebuild it and try it first. <b>Publish update</b> deploys a new commit on the same service. A free web service sleeps after 15 minutes without requests and takes about a minute to wake. <b>Unpublish</b> in Settings deletes the Render service, and its Neon databases when you tick it; the repository stays on GitHub.</p>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>The keys stay in the credential store and never go to an agent. Only your click publishes: no agent can publish, unpublish or read these settings.</p>
-            </div>
-          </div>
-          <h3 id="render-setup">Set up Render, step by step</h3>
-          <p>Once, before your first publish. A free <a href="https://render.com">Render</a> account is enough; signing up with GitHub is simplest, since Render builds each app from your GitHub. These pictures were taken setting up a real account for Harness Relay, and the key they made published a static page and a Node app with PostgreSQL.</p>
-          <ol class="doc-steps">
-            <li>
-              <p>In Render's dashboard, open the account menu at the top right and choose <b>Account settings</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-1-menu.webp">
-                  <img src="../../assets/media/docs/publish-render-1-menu.webp" width="560" height="322" alt="Render's account menu open at the top right, with Account settings outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>In <b>API Keys</b> (also in the list on the right), choose <b>Create API key</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-2-api-keys.webp">
-                  <img src="../../assets/media/docs/publish-render-2-api-keys.webp" width="958" height="446" alt="Render's Account settings at API Keys, with the Create API key button outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Give the key a name you will recognise, such as <code>Harness Relay</code>, and choose <b>Continue</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-3-name.webp">
-                  <img src="../../assets/media/docs/publish-render-3-name.webp" width="592" height="280" alt="Create an API key with the name Harness Relay typed in, and Continue outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Choose the workspace your apps go to. A key reaches that workspace only.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-4-workspace.webp">
-                  <img src="../../assets/media/docs/publish-render-4-workspace.webp" width="608" height="616" alt="Create an API key asking to select a workspace, with the workspace outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Give the key only what publishing needs. Turn on <b>Services</b>: <b>Read &amp; write</b> for the services, and <b>Write</b> for their environment variables (Harness Relay sets an app's variables when it creates its service).</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-5-services.webp">
-                  <img src="../../assets/media/docs/publish-render-5-services.webp" width="592" height="600" alt="The permissions step with Services on: services set to Read and write, environment variables set to Write." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Turn on <b>Deploys</b> and set <b>Run deployments</b> to <b>Run</b>. Leave everything else off, and choose <b>Generate API key</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-6-deploys.webp">
-                  <img src="../../assets/media/docs/publish-render-6-deploys.webp" width="592" height="600" alt="The permissions step with Deploys on, Run deployments set to Run, and Generate API key outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Copy the key now: Render shows it only once. Then choose <b>Done</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-7-key.webp">
-                  <img src="../../assets/media/docs/publish-render-7-key.webp" width="592" height="275" alt="API key created, the key itself blurred, with Done outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Let Render read the private repositories Harness Relay makes. On GitHub, open <a href="https://github.com/settings/installations">Settings → Applications</a>, choose <b>Configure</b> beside Render (or <a href="https://github.com/apps/render/installations/new">install Render's GitHub app</a> if it is not there), set <b>Repository access</b> to <b>All repositories</b> (or, keeping <b>Only select repositories</b>, add each repository Harness Relay makes) and choose <b>Save</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-8-github.webp">
-                  <img src="../../assets/media/docs/publish-render-8-github.webp" width="964" height="300" alt="GitHub's settings for Render's GitHub app, with Repository access set to All repositories, outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>In Harness Relay, open <b>Settings → Publish to the cloud</b>, paste the key in the <b>Render</b> box and choose <b>Save</b>. Relay checks the key and shows its workspace; choose the region your apps run in.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-render-relay-en.webp">
-                  <img src="../../assets/media/docs/publish-render-relay-en.webp" width="934" height="265" alt="Settings, Publish to the cloud, the Render box with the key saved, the workspace shown and the region to choose." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-          </ol>
-          <h3 id="neon-setup">Set up Neon, step by step</h3>
-          <p>Only for apps with a PostgreSQL database. A free <a href="https://neon.com">Neon</a> account is enough. Harness Relay needs a <b>personal</b> API key: an organization's key cannot list the organizations you belong to.</p>
-          <ol class="doc-steps">
-            <li>
-              <p>In <a href="https://console.neon.tech">Neon's console</a>, open the account menu at the top right and choose <b>Settings</b> under <b>Account</b> (not the organization's <b>Manage</b>).</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-neon-1-menu.webp">
-                  <img src="../../assets/media/docs/publish-neon-1-menu.webp" width="520" height="442" alt="Neon's account menu open, with Settings under Account outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>In <b>Personal API keys</b>, choose <b>Create new API key</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-neon-2-api-keys.webp">
-                  <img src="../../assets/media/docs/publish-neon-2-api-keys.webp" width="822" height="136" alt="Neon's account settings at Personal API keys, with Create new API key outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Name the key, such as <code>Harness Relay</code>, and choose <b>Create</b>.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-neon-3-name.webp">
-                  <img src="../../assets/media/docs/publish-neon-3-name.webp" width="424" height="244" alt="Create new API key with the name Harness Relay, and Create outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>Copy the token now: Neon shows it only once.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-neon-4-key.webp">
-                  <img src="../../assets/media/docs/publish-neon-4-key.webp" width="524" height="343" alt="API key successfully created, the token blurred, with Copy and close outlined." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-            <li>
-              <p>In Harness Relay, paste it in the <b>Neon</b> box of <b>Settings → Publish to the cloud</b> and choose <b>Save</b>. If the key reaches several organizations (one that Vercel manages, say), choose the one your databases go to.</p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/publish-neon-relay-en.webp">
-                  <img src="../../assets/media/docs/publish-neon-relay-en.webp" width="934" height="265" alt="Settings, Publish to the cloud, the Neon box with the key saved and the organization to choose." loading="lazy" />
-                </a>
-              </figure>
-            </li>
-          </ol>
+          <p>What goes online is what you tried: if the files changed since the preview started, rebuild it and try it first. <b>Publish update</b> deploys a new commit on the same service. A free web service sleeps after 15 minutes without requests and takes about a minute to wake. <b>Unpublish</b> in <b>Settings → Advanced → Publish to the cloud</b> deletes the Render service, and its Neon databases when you tick it; the repository stays on GitHub.</p>
+          <p>The keys stay in the credential store and never go to a member. Only your click publishes: no member can publish, unpublish or read these settings.</p>
         </section>
 
         <section id="share" aria-labelledby="share-title">
@@ -669,12 +555,12 @@
           <p>
             <b>⋯ → Share</b> at the top of the chat shares the whole conversation; <b>Share</b> under a reply shares
             everything up to that reply. Tool calls, thinking, to-do lists, approvals and changed files are left out.
-            The dialog offers two ways:
+            The dialog, <b>Share this conversation</b>, offers two ways:
           </p>
           <ul>
             <li><b>Copy as Markdown</b> copies the text, each message labelled with who said it.</li>
             <li>
-              <b>Create link</b> makes a page that looks like the chat on screen and puts it on the web as a
+              <b>Create share link</b> makes a page that looks like the chat on screen and puts it on the web as a
               <i>secret gist</i>, with your GitHub CLI (<code>gh</code>). Anyone with the link can open it, but it is not
               listed or searchable.
             </li>
@@ -683,14 +569,14 @@
             The link needs the <a href="https://cli.github.com">GitHub CLI</a>, signed in to your GitHub account. When it is
             missing, the dialog says how to install it; when it is signed out, <b>Sign in to GitHub</b> there shows a
             one-time code to enter on GitHub's page, with no terminal needed. That signs in <code>gh</code> on the computer
-            running Harness Relay, for every program there that uses it, the agents included.
+            running Harness Relay, for every program there that uses it, the members included.
           </p>
           <p>
-            When the replies link to files on your computer, such as a report an agent wrote, the dialog lists them and
+            When the replies link to files on your computer, such as a report a member wrote, the dialog lists them and
             you choose which go along. Files whose names suggest secrets, such as <code>.env</code> or a key, are not
             ticked at first.
           </p>
-          <div class="doc-note">
+          <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
@@ -700,7 +586,13 @@
             </div>
           </div>
           <p>
-            <b>Settings → Shared conversations</b> lists every link you made. Removing one deletes it on GitHub, so the
+            The shared page opens with a bar that names the conversation, says when it was shared (<b>Shared on November
+            29, 2026</b>, say) and that <b>This is a shared copy</b>, with a link, <b>Start your own team with Harness Relay
+            →</b>. A card that was waiting for a decision shows in grey as <b>Was waiting for a decision</b>, and none of
+            the page's buttons can be pressed: nothing on it is the reader's to decide.
+          </p>
+          <p>
+            <b>Settings → Advanced → Shares</b> lists every link you made. Removing one deletes it on GitHub, so the
             link and its files stop working.
           </p>
         </section>
@@ -708,8 +600,8 @@
         <section id="notifications" aria-labelledby="notifications-title">
           <h2 id="notifications-title">Notifications</h2>
           <p>
-            Harness Relay can tell you when the team finishes replying and when it needs you: an approval, a team to
-            confirm or a question. Turn it on under <b>Settings &amp; sign-in → Notifications and sound</b>, in each
+            Harness Relay can tell you when the team finishes replying and when it needs you: a decision, a team to
+            confirm or a question. Turn it on under <b>Settings → Notifications</b>, in each
             browser and on each phone you use:
           </p>
           <ul>
@@ -723,19 +615,14 @@
             desktop app they show while its window is open; to hear about replies with the window closed, open Harness
             Relay in your browser too and turn notifications on there.
           </p>
-          <div class="doc-note">
-            <svg aria-hidden="true"><use href="#i-shield" /></svg>
-            <div>
-              <p>
-                A notification shows the start of a reply, or the command an approval is about, so it can show on a locked
-                phone. To keep that private, hide notification previews on the lock screen in the phone's settings.
-              </p>
-            </div>
-          </div>
+          <p>
+            A notification shows the start of a reply, or the command a member asks about, so it can show on a locked
+            phone. To keep that private, hide notification previews on the lock screen in the phone's settings.
+          </p>
           <h3 id="notification-bell">The bell</h3>
           <p>
             The bell at the top of the sidebar keeps every notification, whatever you chose above: replies done or ended
-            with an error, approvals and items waiting for you, teams to confirm, questions and goals held up. Its red
+            with an error, decisions waiting for you, teams to confirm, questions and goals held up. Its red
             count is how many you have not read, and the list is the same in every signed-in browser. Click one to open
             its chat; opening a chat marks its notifications read. <b>Mark all as read</b> and <b>Clear all</b> are at the
             bottom of the list.
@@ -745,7 +632,7 @@
               src="../../assets/media/docs/conversations-inbox-en.webp"
               width="1280"
               height="800"
-              alt="The Notifications list, opened from the bell at the top of the sidebar: one unread notification says Log_Reader finished replying, with the start of its reply; an older one says the lead agent's team is ready to confirm. Clear all and Mark all as read are at the bottom."
+              alt="The Notifications list, opened from the bell at the top of the sidebar: one unread notification says Log_Reader finished replying, with the start of its reply; an older one says the lead member's team is ready to confirm. Clear all and Mark all as read are at the bottom."
               loading="lazy"
             />
             <figcaption>
@@ -754,6 +641,142 @@
             </figcaption>
           </figure>
         </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If you can't find a conversation in the sidebar, use the search at the top: it looks through titles.</p>
+        </section>
+
+        <p class="doc-next"><a href="../automations/">Next → Have it run at a set time</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="render-setup" aria-labelledby="render-setup-title">
+            <h2 id="render-setup-title">Set up Render, step by step</h2>
+            <p>Once, before your first publish. A free <a href="https://render.com">Render</a> account is enough; signing up with GitHub is simplest, since Render builds each app from your GitHub. These pictures were taken setting up a real account for Harness Relay, and the key they made published a static page and a Node app with PostgreSQL.</p>
+            <ol class="doc-steps">
+              <li>
+                <p>In Render's dashboard, open the account menu at the top right and choose <b>Account settings</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-1-menu.webp">
+                    <img src="../../assets/media/docs/publish-render-1-menu.webp" width="560" height="322" alt="Render's account menu open at the top right, with Account settings outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>In <b>API Keys</b> (also in the list on the right), choose <b>Create API key</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-2-api-keys.webp">
+                    <img src="../../assets/media/docs/publish-render-2-api-keys.webp" width="958" height="446" alt="Render's Account settings at API Keys, with the Create API key button outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Give the key a name you will recognise, such as <code>Harness Relay</code>, and choose <b>Continue</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-3-name.webp">
+                    <img src="../../assets/media/docs/publish-render-3-name.webp" width="592" height="280" alt="Create an API key with the name Harness Relay typed in, and Continue outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Choose the workspace your apps go to. A key reaches that workspace only.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-4-workspace.webp">
+                    <img src="../../assets/media/docs/publish-render-4-workspace.webp" width="608" height="616" alt="Create an API key asking to select a workspace, with the workspace outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Give the key only what publishing needs. Turn on <b>Services</b>: <b>Read &amp; write</b> for the services, and <b>Write</b> for their environment variables (Harness Relay sets an app's variables when it creates its service).</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-5-services.webp">
+                    <img src="../../assets/media/docs/publish-render-5-services.webp" width="592" height="600" alt="The permissions step with Services on: services set to Read and write, environment variables set to Write." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Turn on <b>Deploys</b> and set <b>Run deployments</b> to <b>Run</b>. Leave everything else off, and choose <b>Generate API key</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-6-deploys.webp">
+                    <img src="../../assets/media/docs/publish-render-6-deploys.webp" width="592" height="600" alt="The permissions step with Deploys on, Run deployments set to Run, and Generate API key outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Copy the key now: Render shows it only once. Then choose <b>Done</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-7-key.webp">
+                    <img src="../../assets/media/docs/publish-render-7-key.webp" width="592" height="275" alt="API key created, the key itself blurred, with Done outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Let Render read the private repositories Harness Relay makes. On GitHub, open <a href="https://github.com/settings/installations">Settings → Applications</a>, choose <b>Configure</b> beside Render (or <a href="https://github.com/apps/render/installations/new">install Render's GitHub app</a> if it is not there), set <b>Repository access</b> to <b>All repositories</b> (or, keeping <b>Only select repositories</b>, add each repository Harness Relay makes) and choose <b>Save</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-8-github.webp">
+                    <img src="../../assets/media/docs/publish-render-8-github.webp" width="964" height="300" alt="GitHub's settings for Render's GitHub app, with Repository access set to All repositories, outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>In Harness Relay, open <b>Settings → Advanced → Publish to the cloud</b>, paste the key in the <b>Render</b> box and choose <b>Save</b>. Relay checks the key and shows its workspace; choose the region your apps run in.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-render-relay-en.webp">
+                    <img src="../../assets/media/docs/publish-render-relay-en.webp" width="934" height="265" alt="Settings, Publish to the cloud, the Render box with the key saved, the workspace shown and the region to choose." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+            </ol>
+          </section>
+
+          <section id="neon-setup" aria-labelledby="neon-setup-title">
+            <h2 id="neon-setup-title">Set up Neon, step by step</h2>
+            <p>Only for apps with a PostgreSQL database. A free <a href="https://neon.com">Neon</a> account is enough. Harness Relay needs a <b>personal</b> API key: an organization's key cannot list the organizations you belong to.</p>
+            <ol class="doc-steps">
+              <li>
+                <p>In <a href="https://console.neon.tech">Neon's console</a>, open the account menu at the top right and choose <b>Settings</b> under <b>Account</b> (not the organization's <b>Manage</b>).</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-neon-1-menu.webp">
+                    <img src="../../assets/media/docs/publish-neon-1-menu.webp" width="520" height="442" alt="Neon's account menu open, with Settings under Account outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>In <b>Personal API keys</b>, choose <b>Create new API key</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-neon-2-api-keys.webp">
+                    <img src="../../assets/media/docs/publish-neon-2-api-keys.webp" width="822" height="136" alt="Neon's account settings at Personal API keys, with Create new API key outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Name the key, such as <code>Harness Relay</code>, and choose <b>Create</b>.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-neon-3-name.webp">
+                    <img src="../../assets/media/docs/publish-neon-3-name.webp" width="424" height="244" alt="Create new API key with the name Harness Relay, and Create outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>Copy the token now: Neon shows it only once.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-neon-4-key.webp">
+                    <img src="../../assets/media/docs/publish-neon-4-key.webp" width="524" height="343" alt="API key successfully created, the token blurred, with Copy and close outlined." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+              <li>
+                <p>In Harness Relay, paste it in the <b>Neon</b> box of <b>Settings → Advanced → Publish to the cloud</b> and choose <b>Save</b>. If the key reaches several organizations (one that Vercel manages, say), choose the one your databases go to.</p>
+                <figure class="doc-figure">
+                  <a href="../../assets/media/docs/publish-neon-relay-en.webp">
+                    <img src="../../assets/media/docs/publish-neon-relay-en.webp" width="934" height="265" alt="Settings, Publish to the cloud, the Neon box with the key saved and the organization to choose." loading="lazy" />
+                  </a>
+                </figure>
+              </li>
+            </ol>
+          </section>
+        </details>
 
         <aside class="doc-more" aria-label="Technical details">
           <svg aria-hidden="true"><use href="#i-github" /></svg>

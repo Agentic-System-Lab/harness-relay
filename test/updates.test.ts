@@ -3,7 +3,16 @@ import type { DesktopUpdate, ServerToDesktop, UpdateStatus } from '../src/shared
 import { CHECK_ANSWER_MS, Updates } from '../src/server/updates';
 import { CHECK_TIMEOUT_MS, CheckAnswers } from '../desktop/src/update';
 import { en } from '../src/web/locales/en';
-import { dialogsHeld, dialogsOpen, holdDialogs, onDialogsChange, openDialog } from '../src/web/dialogs';
+import {
+  SHOW_LOADING_MS,
+  STILL_WORKING_MS,
+  closeStep,
+  dialogsHeld,
+  dialogsOpen,
+  holdDialogs,
+  onDialogsChange,
+  openDialog,
+} from '../src/web/dialogs';
 import { isAppWindow, offerShows, pollDelay, shouldOffer, typesText, updateLine, versionChanged, watchVersion } from '../src/web/update';
 
 /** The desktop app, as the server's parent port: what the server sends it, and what it says. */
@@ -227,6 +236,21 @@ describe('the dialogs open on the page', () => {
     expect(dialogsHeld()).toBe(0);
     expect(told).toBe(2);
     stop();
+  });
+});
+
+describe('closing a dialog', () => {
+  it('closes at once with nothing typed, asks first with something typed, and keeps it when asked again', () => {
+    expect(closeStep(false, false)).toBe('close');
+    expect(closeStep(true, false)).toBe('ask');
+    // Escape or a click beside it while the question shows: back to what was typed, never closed.
+    expect(closeStep(true, true)).toBe('keep');
+    expect(closeStep(false, true)).toBe('keep');
+  });
+
+  it('shows loading after a moment, and that it is still working after ten seconds (design §8.8)', () => {
+    expect(SHOW_LOADING_MS).toBe(300);
+    expect(STILL_WORKING_MS).toBe(10_000);
   });
 });
 

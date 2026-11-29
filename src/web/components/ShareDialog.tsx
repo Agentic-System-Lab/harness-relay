@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   SHARE_FILES_MAX,
   SHARE_FILES_MAX_BYTES,
@@ -20,13 +20,16 @@ import { megabytesOver, shareSize } from '../../shared/share';
 import { chosenFileRefs, fileSelection, ghProblem, looksSecret, messagesUpTo, nextFileSelection, stillStreaming } from '../share';
 import { ShareTooLargeError, linkedFiles, sharePage } from '../sharePage';
 import { CopyButton } from './CopyButton';
+import { DialogShell } from './DialogShell';
 import { GhHelp } from './GhHelp';
 import { CopyIcon, ShareIcon } from './icons';
-import { useDialog } from './useDialog';
 
 interface Props {
   conv: Conversation;
-  /** Up to and including this agent reply; the whole conversation without it. */
+  /**
+   * The agent reply it was opened from: up to and including it by default, or the whole conversation
+   * if the user picks that; without it, the whole conversation.
+   */
   upTo?: string;
   /** ChatView's root element: the page is made from the chat on screen. */
   chat: () => HTMLElement | null;
@@ -55,27 +58,30 @@ interface LinkedFiles {
 const NO_FILES: LinkedFiles = { refs: [], list: [], chosen: [] };
 
 /**
- * Share the conversation, or the part of it up to one reply, without tool calls and thinking: copy it
- * as Markdown, or put it on the web as a page that looks like the chat (a secret gist, on Harness Relay's viewer).
- * The text files its replies link to can go along, in a second secret gist, for anyone with the link to download.
+ * Share the conversation, or the part of it up to one reply, without tool calls and thinking: put it on
+ * the web as a page that looks like the chat (a secret gist, on Harness Relay's viewer), or copy it as
+ * Markdown. The files its replies link to can go along, in a second secret gist, for anyone with the
+ * link to download. The link, once made, shows in the dialog itself (design §11.1).
  */
-export function ShareDialog({ conv, upTo, chat, onClose }: Props) {
+export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
   const { t, lang } = useI18n();
-  const dialog = useRef<HTMLDivElement>(null);
-  useDialog(dialog, onClose);
+  const s = t.share;
+  const scopeName = useId();
   const [phase, setPhase] = useState<Phase>('idle');
   const [link, setLink] = useState<SharedPage>();
   const [notes, setNotes] = useState<string[]>([]);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; tooLarge?: boolean }>();
   /** The GitHub CLI is missing or not signed in: what to do about it is shown instead of the error. */
   const [gh, setGh] = useState<typeof GH_MISSING | typeof GH_SIGNED_OUT>();
 
-  // Who wrote the reply it is up to, as when the dialog opened: still named once that reply is gone.
+  // Who wrote the reply it was opened from, as when the dialog opened: still named once that reply is gone.
   const [name] = useState(() => {
-    const reply = upTo ? conv.messages.find((m) => m.id === upTo) : undefined;
+    const reply = replyId ? conv.messages.find((m) => m.id === replyId) : undefined;
     return reply ? speaker(reply, conv.agents).name : undefined;
   });
-  const title = name ? t.share.titleUpTo(name) : t.share.title;
+  /** Opened from a reply: the whole conversation instead, if the user picks it. */
+  const [whole, setWhole] = useState(false);
+  const upTo = whole ? undefined : replyId;
   // Undefined once the reply it is up to is gone (retried or edited away).
   const range = messagesUpTo(conv.messages, upTo);
   const streaming = range !== undefined && stillStreaming(range);
@@ -132,7 +138,7 @@ export function ShareDialog({ conv, upTo, chat, onClose }: Props) {
     const el = chat();
     if (!el || creating.current) return;
     creating.current = true;
-    setError('');
+    setError(undefined);
     setGh(undefined);
     setNotes([]);
     setPhase('preparing');
@@ -153,7 +159,9 @@ export function ShareDialog({ conv, upTo, chat, onClose }: Props) {
       if (problem) setGh(problem);
       else
         setError(
-          e instanceof ShareTooLargeError ? t.share.tooLarge(megabytesOver(e.bytes), shareSize(SHARE_MAX_BYTES)) : (e as Error).message,
+          e instanceof ShareTooLargeError
+            ? { message: t.share.tooLarge(megabytesOver(e.bytes), shareSize(SHARE_MAX_BYTES)), tooLarge: true }
+            : { message: (e as Error).message },
         );
       // A file changed since it was checked: check them all again.
       if (e instanceof ApiError && e.code === SHARE_FILE_REFUSED) setRecheck((n) => n + 1);
@@ -163,148 +171,194 @@ export function ShareDialog({ conv, upTo, chat, onClose }: Props) {
     }
   };
 
-  return (
-    <div className="modal-scrim" onClick={onClose}>
-      <div
-        ref={dialog}
-        className="modal share-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="drawer-head">
-          <h2>{title}</h2>
-          <button className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
-        </header>
-        {range && <p className="muted small share-scope">{name ? t.share.scopeUpTo(name) : t.share.scopeAll}</p>}
+  const busy = phase === 'preparing' || phase === 'uploading';
+  const showFiles = files === null ? range && !streaming : files.error || files.list.length > 0 || files.checking;
+  const scopeChoice = Boolean(replyId && name) && !link;
 
-        <section className="share-option">
-          <div className="share-option-text">
-            <strong>{t.share.copyHeading}</strong>
-            <span className="muted small">{t.share.copyHint}</span>
+  return (
+    <DialogShell
+      title={s.title}
+      className="share-dialog"
+      onClose={onClose}
+      footer={(close) =>
+        link ? (
+          <>
+            <a className="ghost" href={settingsHref('shares')}>
+              {s.manage}
+            </a>
+            <CopyButton
+              className="primary relay-dialog-primary share-action"
+              label={s.copyLink}
+              icon={<CopyIcon size={15} />}
+              text={() => link.url}
+            />
+          </>
+        ) : (
+          <>
+            <button type="button" className="ghost" onClick={close}>
+              {t.common.cancel}
+            </button>
+            <button
+              type="button"
+              className="primary relay-dialog-primary share-action"
+              disabled={!canCreate}
+              onClick={create}
+              data-autofocus={scopeChoice ? undefined : true}
+            >
+              <ShareIcon size={15} />
+              <span>{busy ? s.creating : s.create}</span>
+            </button>
+          </>
+        )
+      }
+    >
+      <p className="relay-dialog-intro">{s.intro}</p>
+
+      {link ? (
+        <div className="dialog-result share-result" role="status">
+          <p className="dialog-result-title">{s.created}</p>
+          <div className="share-link-row">
+            <input readOnly value={link.url} aria-label={s.linkHeading} onFocus={(e) => e.currentTarget.select()} />
+            <a className="ghost small-button share-action" href={link.url} target="_blank" rel="noreferrer">
+              {s.open}
+            </a>
           </div>
+          <p className="muted small">
+            <a href={link.gistUrl} target="_blank" rel="noreferrer">
+              {s.viewGist}
+            </a>
+          </p>
+        </div>
+      ) : scopeChoice ? (
+        <fieldset className="choice-cards share-scope" disabled={busy}>
+          <legend>{s.scope}</legend>
+          <label className="choice-card">
+            <input type="radio" name={scopeName} checked={!whole} onChange={() => setWhole(false)} data-autofocus={!whole || undefined} />
+            <span className="choice-card-text">
+              <strong>{s.scopeUpToTitle(name!)}</strong>
+              <small>{s.scopeUpTo(name!)}</small>
+            </span>
+          </label>
+          <label className="choice-card">
+            <input type="radio" name={scopeName} checked={whole} onChange={() => setWhole(true)} data-autofocus={whole || undefined} />
+            <span className="choice-card-text">
+              <strong>{s.scopeAllTitle}</strong>
+              <small>{s.scopeAllHint}</small>
+            </span>
+          </label>
+        </fieldset>
+      ) : (
+        range && <p className="muted small share-scope">{s.scopeAll}</p>
+      )}
+
+      {showFiles && (
+        <section className="share-files" aria-label={s.files.heading}>
+          <strong>{s.files.heading}</strong>
+          {files === null || (files.checking && !files.list.length) ? (
+            <p className="muted small">{s.files.checking}</p>
+          ) : files.error ? (
+            <p className="error-line">{s.files.checkFailed(files.error)}</p>
+          ) : (
+            <>
+              <p className="small share-files-warning">{s.files.warning}</p>
+              <p className="muted small">
+                {s.files.hint(shareSize(SHARE_FILE_MAX_BYTES), shareSize(SHARE_FILES_MAX_BYTES), SHARE_FILES_MAX)}
+              </p>
+              <ul className="share-file-list">
+                {files.list.map((f, i) => (
+                  <li key={`${f.path}\n${f.refs[0]}`} className={`share-file ${f.problem ? 'blocked' : ''}`}>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={!f.problem && Boolean(files.chosen[i])}
+                        disabled={Boolean(f.problem) || phase !== 'idle' || Boolean(link) || files.checking}
+                        onChange={() => toggle(i)}
+                      />
+                      <span className="share-file-text">
+                        <span className="share-file-name">{f.name}</span>
+                        {f.path !== f.name && <span className="muted small share-file-path">{f.path}</span>}
+                        {!f.problem && looksSecret(f.name) && <span className="small warn-text">{s.files.secret}</span>}
+                      </span>
+                      <span className={`small share-file-size ${f.problem ? 'warn-text' : 'muted'}`}>
+                        {f.problem === 'too-large'
+                          ? s.files.tooLarge(shareSize(SHARE_FILE_MAX_BYTES))
+                          : f.problem
+                            ? s.files.problem[f.problem]
+                            : shareSize(f.size ?? 0)}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <p className={selection.over ? 'error-line' : 'muted small'}>
+                {files.checking
+                  ? s.files.checking
+                  : selection.over === 'count'
+                    ? s.files.overCount(SHARE_FILES_MAX)
+                    : selection.over === 'bytes'
+                      ? s.files.overBytes(shareSize(SHARE_FILES_MAX_BYTES))
+                      : selection.count
+                        ? s.files.chosen(selection.count, shareSize(selection.bytes))
+                        : s.files.none}
+              </p>
+            </>
+          )}
+        </section>
+      )}
+
+      {notes.map((n) => (
+        <p key={n} className="muted small">
+          {n}
+        </p>
+      ))}
+      {!range && (
+        <p className="error-line" role="alert">
+          {s.gone}
+        </p>
+      )}
+      {streaming && phase === 'idle' && !link && <p className="muted small">{s.streaming}</p>}
+      {gh && (
+        <div className="share-gh">
+          <p>{s.signInFirst}</p>
+          <GhHelp problem={gh} retry={s.gh.retryLink} onSignedIn={() => canCreateNow.current && void create()} />
+        </div>
+      )}
+      {error &&
+        (error.tooLarge ? (
+          <p className="error-line" role="alert">
+            {error.message}
+          </p>
+        ) : (
+          <div className="dialog-failure" role="alert">
+            <p>{s.failed}</p>
+            <button type="button" className="ghost small-button" disabled={!canCreate} onClick={create}>
+              {t.dialogs.retry}
+            </button>
+            <details className="dialog-details">
+              <summary>{t.dialogs.details}</summary>
+              <pre>{error.message}</pre>
+            </details>
+          </div>
+        ))}
+
+      {!link && (
+        <p className="share-text-only">
+          <span className="muted small">{s.copyHint}</span>
           <CopyButton
             className="ghost small-button share-action"
-            label={t.share.copy}
+            label={s.copy}
             icon={<CopyIcon size={15} />}
             text={markdown}
             disabled={!range}
           />
-        </section>
-
-        <section className="share-option">
-          <div className="share-option-text">
-            <strong>{t.share.linkHeading}</strong>
-            <span className="muted small">{t.share.linkHint}</span>
-          </div>
-          {phase !== 'done' && (
-            <button type="button" className="primary small-button share-action" disabled={!canCreate} onClick={create}>
-              <ShareIcon size={15} />
-              <span>{phase === 'preparing' ? t.share.preparing : phase === 'uploading' ? t.share.uploading : t.share.create}</span>
-            </button>
-          )}
-        </section>
-
-        {(files === null ? range && !streaming : files.error || files.list.length > 0 || files.checking) && (
-          <section className="share-files" aria-label={t.share.files.heading}>
-            <strong>{t.share.files.heading}</strong>
-            {files === null || (files.checking && !files.list.length) ? (
-              <p className="muted small">{t.share.files.checking}</p>
-            ) : files.error ? (
-              <p className="error-line">{t.share.files.checkFailed(files.error)}</p>
-            ) : (
-              <>
-                <p className="small share-files-warning">{t.share.files.warning}</p>
-                <p className="muted small">
-                  {t.share.files.hint(shareSize(SHARE_FILE_MAX_BYTES), shareSize(SHARE_FILES_MAX_BYTES), SHARE_FILES_MAX)}
-                </p>
-                <ul className="share-file-list">
-                  {files.list.map((f, i) => (
-                    <li key={`${f.path}\n${f.refs[0]}`} className={`share-file ${f.problem ? 'blocked' : ''}`}>
-                      <label className="check-row">
-                        <input
-                          type="checkbox"
-                          checked={!f.problem && Boolean(files.chosen[i])}
-                          disabled={Boolean(f.problem) || phase !== 'idle' || Boolean(link) || files.checking}
-                          onChange={() => toggle(i)}
-                        />
-                        <span className="share-file-text">
-                          <span className="share-file-name">{f.name}</span>
-                          {f.path !== f.name && <span className="muted small share-file-path">{f.path}</span>}
-                          {!f.problem && looksSecret(f.name) && <span className="small warn-text">{t.share.files.secret}</span>}
-                        </span>
-                        <span className={`small share-file-size ${f.problem ? 'warn-text' : 'muted'}`}>
-                          {f.problem === 'too-large'
-                            ? t.share.files.tooLarge(shareSize(SHARE_FILE_MAX_BYTES))
-                            : f.problem
-                              ? t.share.files.problem[f.problem]
-                              : shareSize(f.size ?? 0)}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                <p className={selection.over ? 'error-line' : 'muted small'}>
-                  {files.checking
-                    ? t.share.files.checking
-                    : selection.over === 'count'
-                      ? t.share.files.overCount(SHARE_FILES_MAX)
-                      : selection.over === 'bytes'
-                        ? t.share.files.overBytes(shareSize(SHARE_FILES_MAX_BYTES))
-                        : selection.count
-                          ? t.share.files.chosen(selection.count, shareSize(selection.bytes))
-                          : t.share.files.none}
-                </p>
-              </>
-            )}
-          </section>
-        )}
-
-        {link && (
-          <div className="share-result">
-            <div className="share-link-row">
-              <input readOnly value={link.url} aria-label={t.share.linkHeading} onFocus={(e) => e.currentTarget.select()} />
-              <CopyButton
-                className="ghost small-button share-action"
-                label={t.share.copyLink}
-                icon={<CopyIcon size={15} />}
-                text={() => link.url}
-              />
-              <a className="ghost small-button share-action" href={link.url} target="_blank" rel="noreferrer">
-                {t.share.open}
-              </a>
-            </div>
-            <p className="muted small">
-              <a href={link.gistUrl} target="_blank" rel="noreferrer">
-                {t.share.viewGist}
-              </a>
-              {' · '}
-              <a href={settingsHref('shares')}>{t.share.manage}</a>
-            </p>
-          </div>
-        )}
-        {notes.map((n) => (
-          <p key={n} className="muted small">
-            {n}
-          </p>
-        ))}
-        {!range && (
-          <p className="error-line" role="alert">
-            {t.share.gone}
-          </p>
-        )}
-        {streaming && phase === 'idle' && !link && <p className="muted small">{t.share.streaming}</p>}
-        {gh && <GhHelp problem={gh} retry={t.share.gh.retryLink} onSignedIn={() => canCreateNow.current && void create()} />}
-        {error && (
-          <p className="error-line" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    </div>
+        </p>
+      )}
+      {!link && (
+        <details className="dialog-details">
+          <summary>{t.dialogs.details}</summary>
+          <p>{s.linkHint}</p>
+        </details>
+      )}
+    </DialogShell>
   );
 }

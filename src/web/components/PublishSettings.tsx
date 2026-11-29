@@ -156,7 +156,7 @@ function AppRow({ app, onGone, onNote }: { app: PublishedApp; onGone: (id: strin
 }
 
 /**
- * Settings → Publish to the cloud: the Render and Neon keys (kept in the credential store, only their
+ * Settings → Advanced → Publish to the cloud: the Render and Neon keys (kept in the credential store, only their
  * masked ends shown), Render's workspace and region, Neon's organization, and the apps published from
  * previews, each with its address and **Unpublish**.
  */

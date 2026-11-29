@@ -1862,7 +1862,7 @@ describe('the computer tools', () => {
         detail: 'apt-get install x',
       });
       expect(byName.get('computer_upload')!.describe({ path: 'dist/app' }).title).toBe(
-        'Copy dist/app from the working directory to /home/cua/Desktop/app in the computer',
+        "Copy dist/app from the chat's folder to /home/cua/Desktop/app in the computer",
       );
     }));
 

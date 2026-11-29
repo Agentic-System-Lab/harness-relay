@@ -5,7 +5,17 @@ import { SCHEDULE_KINDS } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
-import { composer, finishedReply, homePage, openTeamChat } from '../support/app';
+import {
+  changeStep,
+  composer,
+  finishedReply,
+  flowNext,
+  homePage,
+  openFlowMore,
+  openTeamChat,
+  openMoreSettings,
+  openSettingsCategory,
+} from '../support/app';
 import { logged, withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -145,12 +155,12 @@ test('the desktop home links to pairing and follows a phone opening, closing, an
 }) => {
   test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
   const home = page.locator('.sidebar-bottom .phone-link');
-  await expect(home).toContainText('Connect your phone');
+  await expect(home).toContainText('Open on another device');
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await page.locator('.home-phone-corner .phone-link').click();
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   const card = page.locator('#settings-home-screen');
-  await expect(card.getByRole('heading', { name: 'Connect your phone', exact: true })).toBeInViewport();
+  await expect(card.getByRole('heading', { name: 'Open on another device', exact: true })).toBeInViewport();
   await expect(card.getByRole('button', { name: 'Sign in another device' })).toBeVisible();
   await expect(card.getByRole('heading', { name: 'Add to Home Screen' })).toBeVisible();
   const phone = await browser.newContext({ ...devices['Pixel 7'] });
@@ -180,14 +190,14 @@ test('the desktop home links to pairing and follows a phone opening, closing, an
     await expect(home).toContainText('Phone paired', { timeout: 20_000 });
     await home.click();
     page.once('dialog', (d) => d.accept());
-    await page.getByRole('navigation', { name: 'Sections of this page' }).getByRole('link', { name: 'Browsers', exact: true }).click();
+    await openSettingsCategory(page, 'Advanced');
     await page
       .locator('#settings-browsers')
       .locator('.share-row')
       .filter({ hasText: /Android/ })
       .getByRole('button', { name: 'Sign out' })
       .click();
-    await expect(home).toContainText('Connect your phone');
+    await expect(home).toContainText('Open on another device');
   } finally {
     await phone.close();
   }
@@ -289,7 +299,7 @@ test.describe('on a phone', () => {
     await expect(page.locator('.sidebar')).not.toBeInViewport();
     // The menu's three lines sit in the middle of its button (an icon, not a text glyph on a baseline; no
     // padding, which WebKit's default puts 1px more of below than above).
-    const menu = page.getByRole('button', { name: 'Open sidebar' });
+    const menu = page.getByRole('button', { name: 'Open menu' });
     const [box, icon] = [(await menu.boundingBox())!, (await menu.locator('svg').boundingBox())!];
     expect(Math.abs(icon.x + icon.width / 2 - (box.x + box.width / 2))).toBeLessThanOrEqual(0.1);
     expect(Math.abs(icon.y + icon.height / 2 - (box.y + box.height / 2))).toBeLessThanOrEqual(0.1);
@@ -299,7 +309,7 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: 'New chat' }).first().tap();
     await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
     await expect(page.locator('.sidebar')).not.toBeInViewport();
-    await page.getByRole('button', { name: 'Open sidebar' }).tap();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
     await page.locator('.conv-link', { hasText: 'On the go' }).tap();
     await expect(page.locator('.sidebar')).not.toBeInViewport();
 
@@ -547,6 +557,8 @@ test.describe('on a phone', () => {
 
     test('a swipe over the guided tour leaves the sidebar shut, and opens it once the tour is closed', async ({ page }) => {
       const tour = page.getByRole('dialog', { name: 'Guided tour' });
+      // A first visit: the home page offers the tour.
+      await page.locator('.home-actions').getByRole('button', { name: 'Take the tour' }).tap();
       await expect(tour).toBeVisible();
       await swipe(tour, 150);
       expect(await drawerOpen(page)).toBe(false);
@@ -567,7 +579,7 @@ test.describe('on a phone', () => {
     await composer(page).fill('Quick question');
     await page.getByRole('button', { name: 'Send' }).tap();
     await finishedReply(page, 'Grok');
-    const menu = page.getByRole('button', { name: 'Open sidebar (1 unread notification)' });
+    const menu = page.getByRole('button', { name: 'Open menu (1 unread notification)' });
     await expect(menu).toBeVisible();
     await expect(menu.locator('.menu-dot')).toBeVisible();
 
@@ -584,17 +596,44 @@ test.describe('on a phone', () => {
     await item.tap();
     await expect(dialog).toBeHidden();
     await expect(page.locator('.sidebar')).not.toBeInViewport();
-    await expect(page.getByRole('button', { name: 'Open sidebar', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open menu', exact: true })).toBeVisible();
+    await expect(page.locator('.menu-dot')).toHaveCount(0);
+  });
+
+  test('the menu button tells of a chat waiting for a decision with an amber dot; the drawer is 85% of the screen', async ({
+    page,
+    relay,
+  }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Needs me');
+    await composer(page).fill('Print a line e2e:approve');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    const card = page.getByRole('region', { name: '@Claude wants to run a command' });
+    await expect(card).toBeVisible();
+    // Seen with the drawer closed: an amber dot, and its name says so.
+    const menu = page.getByRole('button', { name: 'Open menu, 1 thing needs your decision' });
+    await expect(menu.locator('.menu-dot.warn')).toBeVisible();
+    await menu.tap();
+    const drawer = page.locator('.sidebar');
+    await expect(drawer).toBeInViewport({ ratio: 1 });
+    const width = page.viewportSize()!.width;
+    expect(Math.round((await drawer.boundingBox())!.width)).toBe(Math.round(Math.min(width * 0.85, 320)));
+    await expect(page.locator('.conv-item', { hasText: 'Needs me' }).locator('.conv-status')).toHaveText('Needs your decision');
+    await page.locator('.sidebar-scrim').tap({ position: { x: width - 10, y: 200 } });
+    await expect(drawer).not.toBeInViewport();
+    // Answered: the plain menu button again.
+    await card.getByRole('button', { name: 'Allow', exact: true }).tap();
+    await finishedReply(page, 'Claude');
+    await expect(page.getByRole('button', { name: 'Open menu', exact: true })).toBeVisible();
     await expect(page.locator('.menu-dot')).toHaveCount(0);
   });
 
   test("a conversation's pin shows without hovering, and a tap pins it above the groups", async ({ page, relay }) => {
     await openTeamChat(page, relay, [{ name: 'Grok', provider: 'grok' }], {}, 'Pin me');
     // Somewhere else, so that a tap on the conversation opens it.
-    await page.getByRole('button', { name: 'Open sidebar' }).tap();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
     await page.getByRole('button', { name: 'New chat' }).first().tap();
     await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
-    await page.getByRole('button', { name: 'Open sidebar' }).tap();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
     const item = page.locator('.conv-item', { hasText: 'Pin me' });
     await expect(item).toBeInViewport();
     // No hover on a touch screen: shown all along, on every conversation.
@@ -613,7 +652,7 @@ test.describe('on a phone', () => {
     await page.locator('.chat-head').getByRole('button', { name: 'Unpin', exact: true }).tap();
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     await expect(more).toBeFocused();
-    await page.getByRole('button', { name: 'Open sidebar' }).tap();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
     await expect(pinned).toHaveCount(0);
     await expect(item.getByRole('button', { name: 'Pin "Pin me"' })).toBeInViewport();
   });
@@ -687,7 +726,7 @@ test.describe('on a phone', () => {
     writeFileSync(join(notes, 'trip', 'days.md'), '1. Taipei\n');
     // Chrome for Android picks folders from version 132 on: New chat's paperclip offers files or a folder,
     // its menu in view.
-    await page.getByRole('link', { name: en.home.start }).tap();
+    await page.getByRole('main').getByRole('link', { name: en.home.start }).tap();
     await page.getByRole('button', { name: en.composer.attachFilesOrFolder }).tap();
     await expect(page.getByRole('menu', { name: en.composer.attachFilesOrFolder })).toBeInViewport({ ratio: 1 });
     // So does the chat's.
@@ -787,7 +826,7 @@ test.describe('on a phone', () => {
     await expect(composer(page)).toBeFocused();
   });
 
-  test("on a narrow phone, a template's editor and the team settings do not scroll sideways, and the add card lists every CLI", async ({
+  test("on a narrow phone, a template's editor and the team settings do not scroll sideways, and adding a member lists every CLI", async ({
     page,
     relay,
   }) => {
@@ -797,19 +836,24 @@ test.describe('on a phone', () => {
     // and its margins; 280px: a foldable's cover screen, where English's "hand-offs / message" goes on a
     // line of its own.
     const widths = [320, 280];
-    await page.getByRole('button', { name: 'Open sidebar' }).tap();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
     await page.getByRole('button', { name: 'New chat' }).first().tap();
+    await openMoreSettings(page);
     await page.locator('.template-library > summary').tap();
     // A relay template: its rules have the hand-off limit, a number box with its unit.
     await page.locator('.preset-card', { hasText: 'Architect → Builder → Reviewer' }).locator('.preset-main').tap();
     const editor = page.getByRole('dialog');
-    await expect(editor.locator('input[value="Architect"]')).toBeVisible();
+    await expect(editor.locator('.flow-summary')).toContainText('@Architect');
+    // Its members as rows, how they take turns under More settings, and every CLI to add a member on.
+    await changeStep(editor, en.template.flow.who);
+    await openFlowMore(editor);
     await expect(editor.getByText('hand-offs / message')).toBeAttached();
+    await editor.getByRole('button', { name: '＋ Add a member' }).tap();
+    await expect(editor.getByRole('group', { name: 'Add member' }).getByRole('button')).toHaveCount(12);
     for (const width of widths) {
       await page.setViewportSize({ width, height: 640 });
       expect(await sideways('.template-editor-body')).toBeLessThanOrEqual(1);
-      // One column: the add card shares no row, so it lists every CLI without a scroll of its own.
-      expect(await editor.locator('.add-card-list').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+      expect(await sideways('.template-editor-foot')).toBeLessThanOrEqual(1);
     }
     await page.keyboard.press('Escape');
 
@@ -884,7 +928,7 @@ test.describe('on a phone', () => {
         const on = row.querySelector('button.on')!.getBoundingClientRect();
         return on.left >= box.left - 1 && on.right <= box.right + 1;
       });
-    // The creation page uses a select, and the drawer scrolls its kinds horizontally.
+    // The three choices are cards that wrap; the other times, under More settings, scroll sideways in a row.
     // The week's seven days need about 310px in English
     // and 276px in Chinese: below that they go onto two rows.
     const widths = [320, 280];
@@ -901,15 +945,17 @@ test.describe('on a phone', () => {
       // Only the hash changes from one language to the next: load the page again in the new one.
       await page.reload();
       await page.setViewportSize({ width: 250, height: 640 });
-      const library = page.locator('.creation-fields > .template-library');
-      await library.locator('summary').tap();
-      await expect(library.locator('.preset-card').first()).toBeVisible();
-      expect(await sideways(), `${lang}, expanded team templates`).toEqual([]);
-      await library.locator('summary').tap();
+      // The first step, with its examples.
+      expect(await sideways(), `${lang}, the message`).toEqual([]);
+      await page.getByRole('textbox', { name: messages.newSchedule.task }).fill('Check the build');
+      await page.getByRole('button', { name: messages.flow.next, exact: true }).tap();
+      // The second: each kind of time.
       for (const kind of SCHEDULE_KINDS) {
         await page.setViewportSize(viewport);
-        const when = page.getByRole('combobox', { name: s.repeat });
-        await when.selectOption(kind);
+        const choice = kind === 'daily' || kind === 'weekly' || kind === 'event';
+        if (!choice) await openFlowMore(page, messages.flow.more);
+        const when = page.getByRole('radio', { name: choice ? s.flow.choices[kind].label : s.kinds[kind], exact: true });
+        await when.tap();
         if (kind === 'interval') {
           // The interval's unit is only "hours", next to its box; its hint, a line of its own, still describes the box.
           await expect(page.locator('.schedule-form .field-with-unit .unit')).toHaveText(s.hoursUnit);
@@ -918,7 +964,7 @@ test.describe('on a phone', () => {
         for (const width of widthsOf[lang]) {
           await page.setViewportSize({ width, height: 640 });
           expect(await sideways(), `${lang}, ${kind}, ${width}px`).toEqual([]);
-          await expect(when).toHaveValue(kind);
+          await expect(when).toBeChecked();
           if (kind === 'weekly') expect(await rows('.day-picker'), `the days, ${lang}, ${width}px`).toBe(dayRows(lang, width));
         }
         // Waiting for several things: each in a box of its own, with its Remove, still within the page.
@@ -932,6 +978,17 @@ test.describe('on a phone', () => {
           }
         }
       }
+      // The third: the summary, and the templates under More settings.
+      await page.setViewportSize(viewport);
+      await page.getByRole('radio', { name: s.flow.choices.daily.label, exact: true }).tap();
+      await page.getByRole('button', { name: messages.flow.next, exact: true }).tap();
+      await page.setViewportSize({ width: 250, height: 640 });
+      expect(await sideways(), `${lang}, the summary`).toEqual([]);
+      await openFlowMore(page, messages.flow.more);
+      const library = page.locator('.creation-fields .template-library');
+      await library.locator('summary').tap();
+      await expect(library.locator('.preset-card').first()).toBeVisible();
+      expect(await sideways(), `${lang}, expanded team templates`).toEqual([]);
     }
 
     // A chat's Automation drawer, with the week's days.
@@ -944,19 +1001,24 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: 'More' }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Automation' }).tap();
     const drawer = page.getByRole('dialog', { name: 'Automation' });
-    await drawer.getByRole('radiogroup', { name: 'When' }).getByRole('radio', { name: 'Every week', exact: true }).tap();
+    await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Check the build');
+    await flowNext(drawer).tap();
+    await drawer.getByRole('radio', { name: 'On certain days', exact: true }).tap();
     for (const width of widths) {
       await page.setViewportSize({ width, height: 640 });
       expect(await sideways(), `the drawer, ${width}px`).toEqual([]);
     }
-    // Saved as the last kind, the drawer opens again with it in the row's view, though the row scrolls.
-    await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Check the build');
-    await drawer.getByRole('radiogroup', { name: 'When' }).getByRole('radio', { name: 'Every few hours', exact: true }).tap();
-    await drawer.getByRole('button', { name: 'Save', exact: true }).tap();
+    // Created as the last of the other times, the drawer's second step has it in the row's view, though the row scrolls.
+    await openFlowMore(drawer);
+    await drawer.getByRole('radio', { name: 'No set times', exact: true }).tap();
+    await flowNext(drawer).tap();
+    expect(await sideways(), 'the drawer, its summary').toEqual([]);
+    await drawer.getByRole('button', { name: 'Create', exact: true }).tap();
     await expect(drawer).toBeHidden();
     await page.getByRole('button', { name: 'More' }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Automation' }).tap();
-    await expect(drawer.getByRole('radio', { name: 'Every few hours', exact: true })).toHaveAttribute('aria-checked', 'true');
+    await changeStep(drawer, 'When');
+    await expect(drawer.getByRole('radio', { name: 'No set times', exact: true })).toHaveAttribute('aria-checked', 'true');
     expect(await page.locator('.schedule-kinds').evaluate((row) => row.scrollWidth > row.clientWidth)).toBe(true);
     expect(await chosenInView()).toBe(true);
   });
@@ -973,14 +1035,14 @@ test.describe('on a phone', () => {
         };
       });
     await expect(homePage(page)).toBeVisible();
-    // English on two lines ("From now on," and the rest), neither of them wrapped.
-    expect(await tagline()).toEqual({ size: expect.any(Number), lines: 2, overflow: expect.any(Number) });
+    // English on one line, not wrapped.
+    expect(await tagline()).toEqual({ size: expect.any(Number), lines: 1, overflow: expect.any(Number) });
     const en = await tagline();
     expect(en.size).toBeLessThan(22);
     expect(en.overflow).toBeLessThanOrEqual(1);
 
     // Tapping the logo closes the sidebar, also when the home page is open already.
-    await page.getByRole('button', { name: 'Open sidebar' }).tap();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
     await expect(page.locator('.sidebar')).toBeInViewport();
     await page.locator('.sidebar').getByRole('link', { name: 'Harness Relay', exact: true }).tap();
     await expect(page.locator('.sidebar')).not.toBeInViewport();
@@ -988,7 +1050,7 @@ test.describe('on a phone', () => {
     // Chinese on one line.
     await page.evaluate(() => localStorage.setItem('relay:lang', 'zh-TW'));
     await page.reload();
-    await expect(page.getByRole('heading', { name: '讓你的 agent 團隊從此為你幹活' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '把事情交給一支 AI 團隊' })).toBeVisible();
     const zh = await tagline();
     expect(zh.lines).toBe(1);
     expect(zh.size).toBeLessThan(22);

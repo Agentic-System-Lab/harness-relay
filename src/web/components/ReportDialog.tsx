@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
-import { createPortal } from 'react-dom';
 import {
   REPORT_SCREENSHOT_EXTENSIONS,
   REPORT_SCREENSHOT_LIMITS,
@@ -41,9 +40,9 @@ import { ghProblem } from '../share';
 import { isAppWindow } from '../update';
 import { formatBytes, toBase64 } from '../util';
 import { CopyButton } from './CopyButton';
+import { DialogShell } from './DialogShell';
 import { GhHelp } from './GhHelp';
 import { CopyIcon, MailIcon } from './icons';
-import { useDialog } from './useDialog';
 
 /** A screenshot added to the report: the image, and its preview. */
 interface Shot {
@@ -89,7 +88,6 @@ interface Props {
 export function ReportDialog({ providers, onClose }: Props) {
   const { t, lang } = useI18n();
   const r = t.report;
-  const dialog = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(kept);
   const [shots, setShots] = useState(keptShots);
@@ -120,7 +118,6 @@ export function ReportDialog({ providers, onClose }: Props) {
       live.current = false;
     };
   }, []);
-  useDialog(dialog, close);
   useEffect(() => {
     kept = draft;
     keptShots = shots;
@@ -247,162 +244,31 @@ export function ReportDialog({ providers, onClose }: Props) {
       'gmail',
     );
 
-  return createPortal(
-    <div className="modal-scrim" onClick={close}>
-      <div
-        ref={dialog}
-        className="modal report-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={r.title}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        onPaste={onPaste}
-        onDragOver={onDragOver}
-        onDrop={onDrop}
-      >
-        <header className="drawer-head">
-          <h2>{r.title}</h2>
-          <button type="button" className="icon-button" onClick={close} aria-label={t.common.close}>
-            ×
-          </button>
-        </header>
-        <p className="muted small">{r.intro}</p>
-
-        <div className="field">
-          <span>{r.kind}</span>
-          <div className="segmented" role="group" aria-label={r.kind}>
-            {REPORT_KINDS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={draft.kind === k ? 'on' : ''}
-                aria-pressed={draft.kind === k}
-                onClick={() => update({ kind: k })}
-              >
-                {r.kinds[k]}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="field">
-          <span>{r.subject}</span>
-          <input
-            value={draft.subject}
-            maxLength={REPORT_SUBJECT_MAX}
-            placeholder={r.subjectPlaceholder}
-            onChange={(e) => update({ subject: e.target.value })}
-          />
-        </label>
-        <label className="field">
-          <span>{r.description}</span>
-          <textarea
-            value={draft.description}
-            rows={7}
-            maxLength={REPORT_DESCRIPTION_MAX}
-            placeholder={r.placeholder[draft.kind]}
-            onChange={(e) => update({ description: e.target.value })}
-          />
-        </label>
-
-        <div className="field report-shots">
-          <span>{r.shots.label}</span>
-          {shots.length > 0 && (
-            <ul className="attach-tray" aria-label={r.shots.label}>
-              {shots.map((s, i) => (
-                <li key={s.id} className="attach-thumb" title={s.file.name}>
-                  <img src={s.url} alt={r.shots.alt(i + 1)} />
-                  {editable && (
-                    <button type="button" className="attach-remove" onClick={() => removeShot(s.id)} aria-label={r.shots.remove(i + 1)}>
-                      ×
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="muted small">{r.shots.hint(REPORT_SCREENSHOT_LIMITS.maxFiles)}</p>
-          <div className="report-shots-actions">
-            {editable && shots.length < REPORT_SCREENSHOT_LIMITS.maxFiles && (
-              <button type="button" className="ghost small-button" onClick={() => picker.current?.click()}>
-                {r.shots.add}
-              </button>
+  // Closing keeps what was typed (`kept`), so it never asks first: nothing would be lost.
+  return (
+    <DialogShell
+      title={r.title}
+      wide
+      portal
+      className="report-dialog"
+      onClose={close}
+      dialogProps={{ onPaste, onDragOver, onDrop }}
+      footer={(cancel) => (
+        <>
+          {/* Kept at the bottom of the dialog while the rest scrolls above it (a phone's screen is short
+              for all of it): the ways to send, in reach from anywhere, and what sending did, in sight. */}
+          <div className="report-foot">
+            {waiting && reportReady(draft) && <p className="small warn-text">{r.shots.uploadFirst}</p>}
+            {sent && (
+              <p className={sent === 'cutCopyFailed' ? 'small warn-text' : 'small report-sent'} role="status">
+                {sentLinks(sent, upload?.id, uploads.linkedId) ? r.sentLinked[sent] : r.sent[sent]}
+              </p>
             )}
-            {waiting && (
-              <button type="button" className="ghost small-button" disabled={!!busy} onClick={uploadShots}>
-                {busy === 'upload' ? r.shots.uploading : r.shots.upload}
-              </button>
+            {uploadUnlinked(sent, upload?.id, uploads.linkedId) && (
+              <p className="small warn-text" role="status">
+                {r.shots.notLinked}
+              </p>
             )}
-            {upload && (
-              <>
-                <span className="small report-sent">{r.shots.uploaded}</span>
-                <a className="small" href={upload.url} target="_blank" rel="noopener noreferrer">
-                  {r.shots.view}
-                </a>
-                <button type="button" className="ghost small-button" disabled={!!busy} onClick={removeUpload}>
-                  {busy === 'remove' ? r.shots.removing : r.shots.removeUpload}
-                </button>
-              </>
-            )}
-          </div>
-          <input
-            ref={picker}
-            type="file"
-            // Endings only: image/jpeg would have the system list .jfif, .jpe and the like too.
-            accept={REPORT_SCREENSHOT_EXTENSIONS.join(',')}
-            multiple
-            hidden
-            onChange={(e) => {
-              addShots([...(e.target.files ?? [])]);
-              e.target.value = '';
-            }}
-          />
-          {notice && (
-            <p className="small warn-text" role="status">
-              {notice}
-            </p>
-          )}
-          {failure && (
-            <p className="small warn-text" role="alert">
-              {failure} {waiting && r.shots.fallback}
-            </p>
-          )}
-          {gh && (
-            <>
-              {/* Signed in here, it does again what failed: the screenshots go up by themselves. */}
-              <GhHelp
-                problem={gh.problem}
-                retry={gh.action === 'upload' ? r.shots.retryUpload : t.share.gh.retryRemove}
-                onSignedIn={gh.action === 'upload' ? uploadShots : removeUpload}
-              />
-              {waiting && <p className="small muted">{r.shots.fallback}</p>}
-            </>
-          )}
-        </div>
-
-        <details className="report-info">
-          <summary className="muted small">{r.infoSummary}</summary>
-          <p className="muted small">{r.infoHint}</p>
-          <pre className="report-info-lines">{about === undefined ? `${r.infoLoading}\n${info.join('\n')}` : info.join('\n')}</pre>
-        </details>
-
-        <p className="muted small">{r.hint}</p>
-
-        {/* Kept at the bottom of the dialog while the rest scrolls under it (a phone's screen is short
-            for all of it): the ways to send, in reach from anywhere, and what sending did, in sight. */}
-        <footer className="report-foot">
-          {waiting && reportReady(draft) && <p className="small warn-text">{r.shots.uploadFirst}</p>}
-          {sent && (
-            <p className={sent === 'cutCopyFailed' ? 'small warn-text' : 'small report-sent'} role="status">
-              {sentLinks(sent, upload?.id, uploads.linkedId) ? r.sentLinked[sent] : r.sent[sent]}
-            </p>
-          )}
-          {uploadUnlinked(sent, upload?.id, uploads.linkedId) && (
-            <p className="small warn-text" role="status">
-              {r.shots.notLinked}
-            </p>
-          )}
-          <div className="report-actions">
             <div className="report-alt">
               <span className="muted small">{r.noMailApp}</span>
               <button type="button" className="ghost small-button" disabled={!ready} onClick={sendGmail}>
@@ -423,14 +289,138 @@ export function ReportDialog({ providers, onClose }: Props) {
                 disabled={!ready}
               />
             </div>
-            <button type="button" className="primary report-send" disabled={!ready} onClick={sendMail}>
-              <MailIcon size={16} />
-              <span>{r.send}</span>
-            </button>
           </div>
-        </footer>
+          <button type="button" className="ghost" onClick={cancel}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary relay-dialog-primary report-send" disabled={!ready} onClick={sendMail}>
+            <MailIcon size={16} />
+            <span>{r.send}</span>
+          </button>
+        </>
+      )}
+    >
+      <p className="relay-dialog-intro">{r.intro}</p>
+
+      <div className="field">
+        <span>{r.kind}</span>
+        <div className="segmented" role="group" aria-label={r.kind}>
+          {REPORT_KINDS.map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={draft.kind === k ? 'on' : ''}
+              aria-pressed={draft.kind === k}
+              onClick={() => update({ kind: k })}
+              data-autofocus={draft.kind === k || undefined}
+            >
+              {r.kinds[k]}
+            </button>
+          ))}
+        </div>
       </div>
-    </div>,
-    document.body,
+      <label className="field">
+        <span>{r.subject}</span>
+        <input
+          value={draft.subject}
+          maxLength={REPORT_SUBJECT_MAX}
+          placeholder={r.subjectPlaceholder}
+          onChange={(e) => update({ subject: e.target.value })}
+        />
+      </label>
+      <label className="field">
+        <span>{r.description}</span>
+        <textarea
+          value={draft.description}
+          rows={7}
+          maxLength={REPORT_DESCRIPTION_MAX}
+          placeholder={r.placeholder[draft.kind]}
+          onChange={(e) => update({ description: e.target.value })}
+        />
+      </label>
+
+      <div className="field report-shots">
+        <span>{r.shots.label}</span>
+        {shots.length > 0 && (
+          <ul className="attach-tray" aria-label={r.shots.label}>
+            {shots.map((s, i) => (
+              <li key={s.id} className="attach-thumb" title={s.file.name}>
+                <img src={s.url} alt={r.shots.alt(i + 1)} />
+                {editable && (
+                  <button type="button" className="attach-remove" onClick={() => removeShot(s.id)} aria-label={r.shots.remove(i + 1)}>
+                    ×
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="muted small">{r.shots.hint}</p>
+        {/* What uploading them does, once there are some to upload. */}
+        {waiting && <p className="muted small">{r.shots.uploadHint(REPORT_SCREENSHOT_LIMITS.maxFiles)}</p>}
+        <div className="report-shots-actions">
+          {editable && shots.length < REPORT_SCREENSHOT_LIMITS.maxFiles && (
+            <button type="button" className="ghost small-button" onClick={() => picker.current?.click()}>
+              {r.shots.add}
+            </button>
+          )}
+          {waiting && (
+            <button type="button" className="ghost small-button" disabled={!!busy} onClick={uploadShots}>
+              {busy === 'upload' ? r.shots.uploading : r.shots.upload}
+            </button>
+          )}
+          {upload && (
+            <>
+              <span className="small report-sent">{r.shots.uploaded}</span>
+              <a className="small" href={upload.url} target="_blank" rel="noopener noreferrer">
+                {r.shots.view}
+              </a>
+              <button type="button" className="ghost small-button" disabled={!!busy} onClick={removeUpload}>
+                {busy === 'remove' ? r.shots.removing : r.shots.removeUpload}
+              </button>
+            </>
+          )}
+        </div>
+        <input
+          ref={picker}
+          type="file"
+          // Endings only: image/jpeg would have the system list .jfif, .jpe and the like too.
+          accept={REPORT_SCREENSHOT_EXTENSIONS.join(',')}
+          multiple
+          hidden
+          onChange={(e) => {
+            addShots([...(e.target.files ?? [])]);
+            e.target.value = '';
+          }}
+        />
+        {notice && (
+          <p className="small warn-text" role="status">
+            {notice}
+          </p>
+        )}
+        {failure && (
+          <p className="small warn-text" role="alert">
+            {failure} {waiting && r.shots.fallback}
+          </p>
+        )}
+        {gh && (
+          <>
+            {/* Signed in here, it does again what failed: the screenshots go up by themselves. */}
+            <GhHelp
+              problem={gh.problem}
+              retry={gh.action === 'upload' ? r.shots.retryUpload : t.share.gh.retryRemove}
+              onSignedIn={gh.action === 'upload' ? uploadShots : removeUpload}
+            />
+            {waiting && <p className="small muted">{r.shots.fallback}</p>}
+          </>
+        )}
+      </div>
+
+      <details className="report-info">
+        <summary className="muted small">{r.infoSummary}</summary>
+        <p className="muted small">{r.infoHint}</p>
+        <pre className="report-info-lines">{about === undefined ? `${r.infoLoading}\n${info.join('\n')}` : info.join('\n')}</pre>
+      </details>
+    </DialogShell>
   );
 }

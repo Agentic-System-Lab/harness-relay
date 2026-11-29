@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import type { Locator } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import {
   chooseChatAction,
@@ -7,11 +8,15 @@ import {
   acceptNextDialog,
   chatId,
   finishedReply,
+  openSettingsCategory,
   openTeamChat,
   send,
   submitFirstQuestion,
 } from '../support/app';
 import { chatWith, CLIS, eachCli, endsTurnNote, member, needsBelowFull, withClis, writtenBy } from '../support/clis';
+
+/** The folders the box holds, as their chips' titles have them (each chip shows its folder's name only). */
+const chipPaths = (chips: Locator) => chips.evaluateAll((els) => els.map((el) => el.getAttribute('title')));
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
@@ -68,18 +73,20 @@ test.describe('several working directories', () => {
     const third = relay.addProject('third');
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await page.locator('.chat-options > summary').click();
-    const box = page.getByRole('combobox', { name: 'Working directories' });
-    const chips = page.locator('.cwd-chip-path');
-    await expect(chips).toHaveText([relay.workDir]);
+    const box = page.getByRole('combobox', { name: 'Folders' });
+    const chips = page.locator('.cwd-chip');
+    await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir]);
+    // The folder's name, not its whole path.
+    await expect(chips.first().locator('.cwd-chip-path')).toHaveText(basename(relay.workDir));
     for (const dir of [second, third]) {
       await box.fill(dir);
       await box.press('Enter');
     }
-    await expect(chips).toHaveText([relay.workDir, second, third]);
+    await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir, second, third]);
     await page.getByRole('button', { name: `Remove ${third}` }).click();
-    await expect(chips).toHaveText([relay.workDir, second]);
+    await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir, second]);
 
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('button', { name: 'Allow file changes', exact: true }).click();
     await page.getByRole('radio', { name: 'Start answering right away' }).check();
     // No lead review here (off in every new chat anyway): these tests are about the folders.
     await page.getByRole('checkbox', { name: LEAD_REVIEW }).uncheck();
@@ -165,7 +172,7 @@ test.describe('several working directories', () => {
     expect(existsSync(join(second, 'b.txt'))).toBe(false);
 
     acceptNextDialog(page);
-    await codex.getByRole('button', { name: 'Apply to working directory' }).click();
+    await codex.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(second, 'b.txt'))).toBe(true);
     expect(read(join(relay.workDir, 'a.txt'))).toBe('Written by Codex (Codex).\n');
     expect(read(join(second, 'b.txt'))).toBe('Written by Codex (Codex).\n');
@@ -173,18 +180,19 @@ test.describe('several working directories', () => {
 
   test("Settings' default working directories are where new chats start", async ({ page, relay }) => {
     const second = relay.addProject('second');
-    await page.getByRole('link', { name: /Settings & sign-in/ }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await openSettingsCategory(page, 'Advanced');
     const card = page.locator('#settings-cwd');
-    const box = card.getByRole('combobox', { name: 'Default working directories' });
-    await expect(card.locator('.cwd-chip-path')).toHaveText([relay.workDir]);
+    const box = card.getByRole('combobox', { name: 'Default folders' });
+    await expect.poll(() => chipPaths(card.locator('.cwd-chip'))).toEqual([relay.workDir]);
     await box.fill(second);
     await box.press('Enter');
     await card.getByRole('button', { name: 'Save' }).click();
-    await expect(card).toContainText('Default working directories saved');
+    await expect(card.locator('.saved-note')).toHaveText('Saved');
 
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await page.locator('.chat-options > summary').click();
-    await expect(page.locator('.cwd-chip-path')).toHaveText([relay.workDir, second]);
+    await expect.poll(() => chipPaths(page.locator('.cwd-chip'))).toEqual([relay.workDir, second]);
   });
 });
 
@@ -206,21 +214,21 @@ test.describe('the folder dialog', () => {
       const third = relay.addProject('third');
       await page.getByRole('button', { name: 'New chat' }).first().click();
       await page.locator('.chat-options > summary').click();
-      const chips = page.locator('.cwd-chip-path');
-      await expect(chips).toHaveText([relay.workDir]);
+      const chips = page.locator('.cwd-chip');
+      await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir]);
       // The button shows once the box's list has told it the server has a dialog.
-      await page.getByRole('combobox', { name: 'Working directories' }).click();
+      await page.getByRole('combobox', { name: 'Folders' }).click();
       await page.getByRole('button', { name: 'Choose folders…' }).click();
-      await expect(chips).toHaveText([relay.workDir, second, third]);
+      await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir, second, third]);
 
       // Opened inside the last folder, with several folders allowed and the title in English.
       const opened = relay.fakeLog().filter((e) => e.cli === 'zenity');
       expect(opened).toHaveLength(1);
       expect(opened[0]!.args).toEqual(
-        expect.arrayContaining(['--directory', '--multiple', `--filename=${relay.workDir}/`, '--title=Choose a working directory']),
+        expect.arrayContaining(['--directory', '--multiple', `--filename=${relay.workDir}/`, '--title=Choose a folder']),
       );
 
-      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'Allow file changes', exact: true }).click();
       await page.getByRole('radio', { name: 'Start answering right away' }).check();
       await page.getByRole('checkbox', { name: LEAD_REVIEW }).uncheck();
       await submitFirstQuestion(page, 'Check the three folders');
@@ -237,9 +245,9 @@ test.describe('the folder dialog', () => {
       await page.getByRole('button', { name: '新對話' }).first().click();
       await page.locator('.chat-options > summary').click();
       await expect(page.getByRole('heading', { name: '新對話' })).toBeVisible();
-      const chips = page.locator('.cwd-chip-path');
-      await expect(chips).toHaveText([relay.workDir]);
-      const box = page.getByRole('combobox', { name: '工作目錄' });
+      const chips = page.locator('.cwd-chip');
+      await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir]);
+      const box = page.getByRole('combobox', { name: '資料夾' });
       await box.click();
       const pick = page.getByRole('button', { name: '選擇資料夾…' });
       await pick.click();
@@ -247,9 +255,9 @@ test.describe('the folder dialog', () => {
       // The button shows while the box has the focus, which it gave up for the dialog.
       await box.click();
       await expect(pick).toBeEnabled();
-      await expect(chips).toHaveText([relay.workDir]);
+      await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir]);
       const [opened] = relay.fakeLog().filter((e) => e.cli === 'zenity');
-      expect(opened!.args).toContain('--title=選擇工作目錄');
+      expect(opened!.args).toContain('--title=選擇資料夾');
       expect(opened!.env).toEqual({ LANG: 'C', LC_CTYPE: 'C.UTF-8' });
     });
   });

@@ -25,12 +25,12 @@ test('offers Git only when an edit action needs it, and preserves the chat form 
   await page.locator('.chat-options > summary').click();
   const dialog = page.getByRole('dialog', { name: 'Git is required' });
   const title = page.getByPlaceholder(/Conversation title/);
-  const question = page.getByLabel('What would you like to accomplish?');
+  const question = page.getByLabel('What would you like the team to do?');
   await question.fill('Review this project');
   const start = page.getByRole('button', { name: 'Send question' });
   await expect(dialog).toHaveCount(0);
   await title.fill('Keep this title');
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Allow file changes', exact: true }).click();
   await start.click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Not now' }).click();
@@ -61,7 +61,7 @@ test('shows a manual installation command and can check again', async ({ page })
     route.fulfill({ json: ready ? { available: true } : { available: false, command: 'sudo apt-get install -y git' } }),
   );
   await openNewChat(page);
-  await page.getByLabel('What would you like to accomplish?').fill('Review this project');
+  await page.getByLabel('What would you like the team to do?').fill('Review this project');
   await page.getByRole('button', { name: 'Send question' }).click();
   const dialog = page.getByRole('dialog', { name: 'Git is required' });
   await expect(dialog.getByText('sudo apt-get install -y git')).toBeVisible();

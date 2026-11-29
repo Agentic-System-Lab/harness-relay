@@ -77,6 +77,73 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   });
 }
 
+// ---------- The hero's ask box: a preview of how the team hands over the example ----------
+// An example fills the box with its whole sentence; Send question, enabled once the box has words, shows the
+// meeting-notes example's result and its decision card under it (no chat starts: the page says it is a
+// preview). The decision card's buttons show what each one does. Without JavaScript the preview shows as it is.
+
+const ask = document.querySelector('[data-ask]');
+const askPreview = document.querySelector('[data-ask-preview]');
+if (ask && askPreview) {
+  const input = ask.querySelector('[data-ask-input]');
+  const send = ask.querySelector('[data-ask-send]');
+  const decision = askPreview.querySelector('[data-decision]');
+  const status = decision?.querySelector('[data-decision-status]');
+  const decide = [...(decision?.querySelectorAll('[data-decide]') ?? [])];
+  const update = () => {
+    send.disabled = ask.classList.contains('is-sending') || !input.value.trim();
+  };
+  const settle = (outcome) => {
+    if (!decision) return;
+    decision.classList.remove('is-settled', 'is-sent', 'is-kept');
+    for (const button of decide) button.disabled = false;
+    if (status) status.textContent = '';
+    if (!outcome) return;
+    decision.classList.add('is-settled', `is-${outcome}`);
+    for (const button of decide) button.disabled = true;
+    if (status) status.textContent = status.dataset[outcome] ?? '';
+  };
+  input.addEventListener('input', update);
+  for (const example of ask.querySelectorAll('[data-ask-fill]')) {
+    example.addEventListener('click', () => {
+      input.value = example.dataset.askFill;
+      update();
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+  }
+  // Enter sends on a computer (not while an input method is composing); Shift+Enter, and Enter on a phone, start a line.
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    if (window.matchMedia('(hover: none) and (pointer: coarse)').matches && !event.metaKey && !event.ctrlKey) return;
+    event.preventDefault();
+    if (!send.disabled) ask.requestSubmit(send);
+  });
+  ask.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!input.value.trim() || ask.classList.contains('is-sending')) return;
+    ask.classList.add('is-sending');
+    ask.setAttribute('aria-busy', 'true');
+    update();
+    window.setTimeout(
+      () => {
+        ask.classList.remove('is-sending');
+        ask.removeAttribute('aria-busy');
+        update();
+        settle(null);
+        askPreview.classList.remove('is-open');
+        void askPreview.offsetWidth;
+        askPreview.classList.add('is-open');
+        askPreview.focus({ preventScroll: true });
+        askPreview.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      },
+      reduceMotion.matches ? 0 : 600,
+    );
+  });
+  for (const button of decide) button.addEventListener('click', () => settle(button.dataset.decide));
+  update();
+}
+
 // ---------- The repository's star count on the GitHub buttons ----------
 
 // Read from GitHub's API when the page loads. The API allows a visitor 60 unauthenticated requests
@@ -517,6 +584,9 @@ if (toc) {
     const target = document.getElementById(id);
     const section = target?.closest('.doc-body section');
     if (!section) return;
+    // A section in the page's Advanced fold (.doc-advanced) opens with the link to it.
+    for (let fold = target.closest('details:not([open])'); fold; fold = fold.parentElement?.closest('details:not([open])'))
+      fold.open = true;
     // Older links also point to section titles, paragraphs and figures. Use their last preceding heading.
     const entry = entries.findLast(
       ({ target: heading }) =>
@@ -536,8 +606,10 @@ if (toc) {
     const line = readingLine();
     const top = fragment?.target.getBoundingClientRect().top;
     // The last headings cannot all scroll to the top. Keep a visible deep-link target selected there.
+    // Headings in a closed fold (the page's Advanced, .doc-advanced) are not on screen, so none of them is read.
+    const shown = entries.filter(({ target }) => !target.closest('details:not([open])'));
     if (fragment && top >= 0 && (top <= line || (atEnd && top < window.innerHeight))) select(fragment.entry);
-    else select(atEnd ? entries.at(-1) : entries.findLast(({ target }) => target.getBoundingClientRect().top <= line));
+    else select(atEnd ? shown.at(-1) : shown.findLast(({ target }) => target.getBoundingClientRect().top <= line));
   };
   followHash();
   if (!fragment) mark();
@@ -556,6 +628,8 @@ if (toc) {
     { passive: true },
   );
   window.addEventListener('resize', mark, { passive: true });
+  // Opening or closing the Advanced fold shows or hides its headings.
+  article?.addEventListener('toggle', () => mark(), true);
 }
 
 // ---------- Codespaces: what to expect, before GitHub's page ----------

@@ -59,6 +59,8 @@ export const SHARE_DROP = [
   '.more-button',
   '.plan-ask-save',
   '.plan-review',
+  // A folded team design's "·" before its View team (the button goes as every button does).
+  '.plan-fold-sep',
   // A team checks card's Ask a member to fix it (its buttons go as every button does).
   '.checks-fix',
   // A stopped or failed review card's word on the next review: the chat's state, not the page's.
@@ -67,6 +69,52 @@ export const SHARE_DROP = [
   '.branch-divider',
   '.head-branch',
 ];
+
+/**
+ * The cards that waited for the user's decision when the page was shared (an outbox item to confirm, a
+ * permission request), which a shared page keeps, neutral and with nothing to press (shareDecision):
+ * not the secrets, fixed command, interactive command and hand-over cards, which it leaves out whole.
+ */
+export const SHARE_DECISIONS = ['.outbox-card.decision-card', '.approval-card:not(.reviewing):not(.handover-card)'];
+
+/**
+ * A card that waited for a decision, as a shared page shows it (design/design-language.md, 10.5): grey,
+ * titled "Was waiting for a decision" (never "Needs your decision", which would ask its reader), its
+ * buttons there but disabled, beside "This is a shared copy". It names only what kind of card it was
+ * (`label`, the card's own name: "@Claude wants to run a command", "Content @Claude wants to send"):
+ * what it held (a mail's addresses and words, a command, a file's path) stays in the app.
+ */
+export function shareDecision(o: { label: string; icon: string; waited: string; buttons: string[]; copy: string }): string {
+  const buttons = o.buttons
+    .map((text, i) => `<button type="button" class="${i === 0 ? 'primary' : 'ghost'} small-button" disabled>${escapeHtml(text)}</button>`)
+    .join('');
+  return (
+    `<section class="share-decision" aria-label="${escapeHtml(o.waited)}">` +
+    '<header class="approval-head">' +
+    `<span class="approval-icon" aria-hidden="true">${escapeHtml(o.icon)}</span>` +
+    `<strong>${escapeHtml(o.label)}</strong>` +
+    `<span class="approval-waiting">${escapeHtml(o.waited)}</span>` +
+    '</header>' +
+    `<div class="approval-actions">${buttons}<span class="share-copy-note">${escapeHtml(o.copy)}</span></div>` +
+    '</section>'
+  );
+}
+
+/**
+ * The bar at the top of a shared page (10.5): the conversation's title, the day it was shared, that it is
+ * a copy, and a link to Harness Relay's website in the page's language (`lang`) to start a team of one's own.
+ */
+export function shareInfoBar(o: { title: string; shared: string; copy: string; own: string; lang: string }): string {
+  const site = /^zh(?:-|$)/i.test(o.lang) ? `${HARNESS_RELAY_URL}zh-TW/` : HARNESS_RELAY_URL;
+  return (
+    '<div class="share-info">' +
+    `<strong class="share-info-title">${escapeHtml(o.title)}</strong>` +
+    `<span class="share-info-date">${escapeHtml(o.shared)}</span>` +
+    `<span class="share-info-copy">${escapeHtml(o.copy)}</span>` +
+    `<a class="share-info-own" href="${site}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.own)}</a>` +
+    '</div>'
+  );
+}
 
 /** MessageItem's roots. Plans, reviews and checks are system messages rendered as plan cards. */
 const MESSAGE_CLASSES = ['msg-user', 'msg-agent', 'msg-system', 'plan-card'];

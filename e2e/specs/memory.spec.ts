@@ -6,9 +6,9 @@ import { chatOf, chatWith, cli, eachHalf, teamOf } from '../support/clis';
 import type { RelayServer } from '../support/relay';
 
 /*
- * Long-term memory, an experiment in Settings → Labs that is off until the user turns it on (the tests
+ * Long-term memory, an experiment in Settings → Advanced → Labs that is off until the user turns it on (the tests
  * that use it turn it on first, `on()`): a note an agent saves in its reply (a <remember> block,
- * `e2e:remember`) comes out of its text into a card, is listed in Settings → Labs → Long-term memory,
+ * `e2e:remember`) comes out of its text into a card, is listed in Settings → Advanced → Labs → Long-term memory,
  * and is given to the agents of a later chat (`e2e:recall` says which notes a turn was given). The card
  * and Settings set notes aside, restore and pin them, and Tidy up now has the lead agent tidy them (the
  * fake lead agent pins the first note not pinned yet: `tidyReply` in e2e/fake-cli/lib/plan.cjs).
@@ -19,7 +19,7 @@ const NOTE = 'I deploy with the blue-green script';
 /** Turns long-term memory on, as its switch in Labs does. */
 const on = (relay: RelayServer) => relay.api('/api/memory/settings', { method: 'PUT', body: { enabled: true } });
 
-/** Settings → Labs → Long-term memory. */
+/** Settings → Advanced → Labs → Long-term memory. */
 const labsMemory = (page: Page) => page.getByRole('region', { name: 'Labs' }).getByRole('group', { name: 'Long-term memory' });
 
 eachHalf((half) =>
@@ -89,7 +89,7 @@ test.describe('long-term memory', () => {
     // The fake lead agent pins the first note an agent wrote that is not pinned yet.
     await memory.getByRole('button', { name: 'Tidy up now' }).click();
     await expect(memory.getByRole('status')).toContainText('The fake lead agent read 2 notes.');
-    await expect(agents.getByLabel('Pinned by the lead agent')).toBeVisible();
+    await expect(agents.getByLabel('Pinned by the lead member')).toBeVisible();
     const view = await relay.api<MemoryView>('/api/memory');
     expect(view.notes.map((n) => n.pinned).sort()).toEqual(['lead', 'user']);
     expect(view.lastTidy).toMatchObject({ changes: 1 });
@@ -124,7 +124,7 @@ test.describe('long-term memory', () => {
     await expect(page.locator('#settings-tools').getByRole('group', { name: 'Long-term memory', exact: true })).toHaveCount(0);
     await page.goto(`${relay.base}/#/settings/labs`);
     const memory = labsMemory(page);
-    const enabled = memory.getByRole('checkbox', { name: 'Let agents read and save long-term memory' });
+    const enabled = memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' });
     await expect(enabled).not.toBeChecked();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toHaveCount(0);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toHaveCount(0);

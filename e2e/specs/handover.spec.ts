@@ -88,9 +88,9 @@ test.describe('taking over the browser', () => {
       await expect(card).toBeVisible({ timeout: TURN_MS });
       await expect(card).toContainText('Sign in to the test site, then hand it back');
       await expect(card.locator('.handover-url')).toContainText(site.url);
-      await expect(card).toContainText("What you sign in to stays usable by the agents in this chat's browser until the chat is deleted");
+      await expect(card).toContainText("What you sign in to stays usable by the members in this chat's browser until the chat is deleted");
       // The sidebar says the chat needs the user.
-      await expect(page.locator('.conv-item.active .conv-status')).toHaveText('Needs you');
+      await expect(page.locator('.conv-item.active .conv-status')).toHaveText('Needs your decision');
       await card.getByRole('button', { name: 'Show it here' }).click();
 
       const panel = page.getByRole('dialog', { name: 'Take over the browser' });
@@ -110,7 +110,7 @@ test.describe('taking over the browser', () => {
       await panel.getByRole('button', { name: 'Hide for now' }).click();
       await expect(panel).toBeHidden();
       await expect(card).toContainText('In your hands');
-      await card.getByPlaceholder('A note to the agent (optional)').fill('Signed in as someone');
+      await card.getByPlaceholder('A note to the member (optional)').fill('Signed in as someone');
       await card.getByRole('button', { name: 'Done: hand it back' }).click();
 
       const reply = await finishedReply(page, 'Claude', 60_000);
@@ -120,7 +120,7 @@ test.describe('taking over the browser', () => {
       // Never what they typed.
       await expect(reply).not.toContainText('someone注音');
       await expect(reply.locator('.handover-done')).toContainText('Handed back (in the chat): Signed in as someone');
-      await expect(page.locator('.conv-item.active .conv-status', { hasText: 'Needs you' })).toHaveCount(0);
+      await expect(page.locator('.conv-item.active .conv-status', { hasText: 'Needs your decision' })).toHaveCount(0);
     } finally {
       site.server.close();
     }
@@ -133,7 +133,7 @@ test.describe('taking over the browser', () => {
       await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Decline');
       await send(page, askHandOver(site.url));
       const card = page.getByRole('region', { name: '@Claude hands the browser to you' });
-      await card.getByPlaceholder('A note to the agent (optional)').fill('Later');
+      await card.getByPlaceholder('A note to the member (optional)').fill('Later');
       await card.getByRole('button', { name: 'Decline' }).click();
       const reply = await finishedReply(page, 'Claude', 60_000);
       await expect(reply).toContainText('The browser_hand_over tool said: The user declined to take over the browser, saying: "Later".');
@@ -197,7 +197,7 @@ test.describe('taking over the browser', () => {
         const button = await onPage(page, 0.5, 0.75);
         await page.touchscreen.tap(button.x, button.y);
         await expect.poll(() => site.posted).toEqual(['手機']);
-        await panel.getByRole('button', { name: '完成，交回給 agent' }).click();
+        await panel.getByRole('button', { name: '完成，交回給成員' }).click();
         const reply = await finishedReply(page, 'Claude', 60_000);
         await expect(reply).toContainText('The user took over the browser and handed it back.');
         await expect(reply.locator('.handover-done')).toContainText('已交回（在聊天中）');
