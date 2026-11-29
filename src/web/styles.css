@@ -2625,6 +2625,10 @@ details.sub .model-picker {
   .template-library > summary {
     min-height: 44px;
   }
+  /* Its words in the middle of the taller row (10 + 24 + 10), so More settings' words stay evenly apart. */
+  .template-library > summary {
+    padding: 10px 0;
+  }
 }
 .chat-options > summary span {
   display: block;
@@ -12768,8 +12772,22 @@ summary:focus-visible,
   background: var(--surface);
 }
 
+/* New chat's More settings: its parts 14px apart, as the team editor's margins keep them (they collapse). */
 .more-settings > .creation-team-options {
-  margin-top: 14px;
+  margin: 14px 0;
+}
+
+/* New automation's (its last step): only the body's 16px gap between the parts, whose own margins are for
+   New chat's block layout, where they collapse; the first 14px under the line, and open templates' cards
+   24px above what follows them, as in New chat. */
+.chat-options > .flow-more-body > :is(.team-editor, .creation-team-options, .template-library) {
+  margin: 0;
+}
+.chat-options > .flow-more-body > .team-editor:first-child {
+  margin-top: 6px;
+}
+.chat-options > .flow-more-body > .template-library[open] {
+  margin-bottom: 8px;
 }
 
 /* A finger's size for New chat's tools and its main button, with room between them. */

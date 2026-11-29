@@ -384,6 +384,24 @@ test.describe('the home page', () => {
       expect(order, route).toEqual(parts);
       await expect(more.locator('.checks-editor > summary')).toContainText('Advanced settings');
       expect(await more.locator('.creation-team-options').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('none');
+      // The lead review's hint, the templates and the team checks: their words evenly apart, none far off
+      // (New automation's once had 60px between them) nor squeezed (New chat's templates once had 10).
+      const room = await more.evaluate((d) => {
+        const words = (selector: string) => {
+          const range = document.createRange();
+          range.selectNodeContents(d.querySelector(selector)!);
+          return range.getBoundingClientRect();
+        };
+        const [hint, templates, checks] = [
+          words('.creation-team-options .lead-review > :last-child'),
+          words('.template-library > summary'),
+          words('.checks-editor > summary'),
+        ];
+        return [templates.top - hint.bottom, checks.top - templates.bottom];
+      });
+      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeGreaterThanOrEqual(20);
+      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(32);
+      expect(Math.abs(room[0]! - room[1]!), `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(4);
       // Neither page asks for a title: the first question, or the message's first line, names the chat.
       await expect(more.getByRole('textbox', { name: /title/i })).toHaveCount(0);
       // Ticked, the line says the lead member reviews.

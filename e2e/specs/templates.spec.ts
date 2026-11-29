@@ -104,18 +104,19 @@ test.describe('templates', () => {
     // New automation's under its summary's More settings, and New chat's under More settings.
     await openMoreSettings(page);
     const library = page.locator('.creation-fields .template-library');
-    const checkDividerGap = async () => {
+    // The cards keep room above what follows them, the team checks.
+    const checkRoomBelow = async () => {
       await page.locator('.new-chat-body').evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
-      const [cards, actions] = await Promise.all([
+      const [cards, checks] = await Promise.all([
         library.locator('.preset-row').boundingBox(),
-        page.locator('.creation-team-options').boundingBox(),
+        page.locator('.creation-fields .template-library + .team-editor').boundingBox(),
       ]);
-      expect(actions!.y - (cards!.y + cards!.height)).toBeGreaterThanOrEqual(23);
+      expect(checks!.y - (cards!.y + cards!.height)).toBeGreaterThanOrEqual(23);
     };
     await expect(library).toBeVisible();
     await library.locator('summary').click();
     await expect(library.locator('.preset-row')).toBeVisible();
-    await checkDividerGap();
+    await checkRoomBelow();
     await library.getByRole('button', { name: /Three-way debate/ }).click();
     const editor = page.getByRole('dialog');
     await editor.getByRole('textbox', { name: en.template.name, exact: true }).fill('Triage crew');
@@ -126,7 +127,7 @@ test.describe('templates', () => {
     await openMoreSettings(page);
     await library.locator('summary').click();
     await expect(library.getByRole('button', { name: /Triage crew/ })).toBeVisible();
-    await checkDividerGap();
+    await checkRoomBelow();
     // Left for New chat: the automation's draft is offered first, then continues where it was.
     await page.getByRole('button', { name: en.newSchedule.title }).click();
     await expect(page.getByRole('region', { name: en.flow.draftKept })).toContainText('Review incoming work');
