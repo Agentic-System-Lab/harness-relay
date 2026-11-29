@@ -882,7 +882,10 @@ test.describe('on a phone', () => {
           };
         });
         expect(line).toEqual({ lines: 1, names: true, unfold: false, inside: true });
-        await expect(folded.getByRole('button', { name: lang === 'en' ? 'View team' : '查看團隊' })).toBeVisible();
+        const view = folded.getByRole('button', { name: lang === 'en' ? 'View team' : '查看團隊' });
+        await expect(view).toBeVisible();
+        // A finger's height to tap.
+        expect((await view.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await expect(folded.locator('.plan-folded-text')).toContainText(answered);
       });
     });

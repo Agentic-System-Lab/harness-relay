@@ -12522,12 +12522,12 @@ summary:focus-visible,
 
   /* A finger's size (44px) to tap, past the 24px line over the box without taking room in it: up over
      the messages' last lines rather than down into the box. */
-  .route-choice,
+  .composer-context .route-choice,
   .decision-reminder {
     position: relative;
   }
 
-  .route-choice::after,
+  .composer-context .route-choice::after,
   .decision-reminder::after {
     content: '';
     position: absolute;
@@ -12535,6 +12535,11 @@ summary:focus-visible,
     bottom: -6px;
     left: -4px;
     height: 44px;
+  }
+
+  /* Elsewhere (a folded team design's View team) the button is itself a finger's height. */
+  .route-choice:not(.composer-context .route-choice) {
+    min-height: 44px;
   }
 
   .approval-actions button,
