@@ -375,4 +375,23 @@ test.describe("the landing page's preview of the app", () => {
     await expect(mock.locator('.decision-card')).toContainText('Kept on this computer');
     await expect(mock.locator('.app-mock-route')).toContainText('The whole team answers next · Ask the whole team');
   });
+
+  test('the three examples stay on one line on every page that has them, scrolling sideways where they do not fit', async ({ page }) => {
+    for (const path of ['', 'zh-TW/', 'docs/first-chat/', 'zh-TW/docs/first-chat/'])
+      for (const width of [320, 390, 820, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(SITE_URL + path);
+        const r = await page
+          .locator('.ask-examples')
+          .first()
+          .evaluate((el) => ({
+            lines: new Set([...el.querySelectorAll('.ask-example')].map((b) => Math.round(b.getBoundingClientRect().top))).size,
+            fits: el.scrollWidth <= el.clientWidth + 1,
+            page: document.documentElement.scrollWidth <= innerWidth,
+          }));
+        expect(r.lines, `${path} at ${width}px`).toBe(1);
+        expect(r.page, `${path} at ${width}px: no sideways scroll of the page`).toBe(true);
+        if (width >= 820) expect(r.fits, `${path} at ${width}px`).toBe(true);
+      }
+  });
 });

@@ -1698,7 +1698,7 @@ const designReview: UseCase = {
 
 const translateStrings: UseCase = {
   slug: 'translate-strings',
-  providers: ['antigravity', 'copilot', 'claude'],
+  providers: ['cursor', 'copilot', 'claude'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'diff', offset: 4, fallback: 'q1-answered' },
@@ -1711,12 +1711,12 @@ const translateStrings: UseCase = {
   text: {
     en: {
       message:
-        'When locales/en.json changes: translate each string that was added or changed into locales/zh-TW.json and locales/ja.json, following GLOSSARY.md, and keep every {placeholder}, plural and tag as it is. As a relay: Antigravity translates; Copilot reads only the two translations, never en.json, and translates them back into English; Claude Code compares the back-translations with en.json, checks the placeholders and the button lengths, and sends any string whose meaning drifted back to Antigravity to fix.',
+        'When locales/en.json changes: translate each string that was added or changed into locales/zh-TW.json and locales/ja.json, following GLOSSARY.md, and keep every {placeholder}, plural and tag as it is. As a relay: Cursor translates; Copilot reads only the two translations, never en.json, and translates them back into English; Claude Code compares the back-translations with en.json, checks the placeholders and the button lengths, and sends any string whose meaning drifted back to Cursor to fix.',
       note: 'One more thing: Snooze is 稍後提醒 in zh-TW and あとで in Japanese, as in our iOS app.',
     },
     'zh-TW': {
       message:
-        'locales/en.json 一有變動：把新增或改過的字串翻成 locales/zh-TW.json 和 locales/ja.json，遵守 GLOSSARY.md，每個 {placeholder}、複數規則和標籤都原樣保留。用接力的方式：Antigravity 翻譯；Copilot 只讀兩份譯文、不打開 en.json，把它們回譯成英文；Claude Code 比對回譯和 en.json，檢查 placeholder 和按鈕長度，意思跑掉的字串退回給 Antigravity 修正。',
+        'locales/en.json 一有變動：把新增或改過的字串翻成 locales/zh-TW.json 和 locales/ja.json，遵守 GLOSSARY.md，每個 {placeholder}、複數規則和標籤都原樣保留。用接力的方式：Cursor 翻譯；Copilot 只讀兩份譯文、不打開 en.json，把它們回譯成英文；Claude Code 比對回譯和 en.json，檢查 placeholder 和按鈕長度，意思跑掉的字串退回給 Cursor 修正。',
       note: '補充一下：Snooze 在繁中用「稍後提醒」，日文用「あとで」，跟我們的 iOS 版一致。',
     },
   },

@@ -3083,12 +3083,13 @@ details.sub .model-picker {
 }
 
 .messages-inner {
+  --message-gap: 26px;
   max-width: 840px;
   margin: 0 auto;
   padding: 28px 20px 40px;
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: var(--message-gap);
 }
 
 .msg-user {
@@ -3167,6 +3168,8 @@ details.sub .model-picker {
   font-size: 0.81rem;
   align-self: stretch;
   min-width: 0;
+  /* Its question's line, not a message of its own: 8px under the question, 12px over what follows. */
+  margin-block: calc(8px - var(--message-gap)) calc(12px - var(--message-gap));
 }
 .question-usage summary {
   width: fit-content;
@@ -4267,6 +4270,9 @@ video.chat-media {
 
 /* Above the home indicator on phones (index.html sets viewport-fit=cover). */
 .composer-dock {
+  /* The one line over the message box (who answers next, the decision reminder, still working), whichever
+     shows: one height, its content centred (design language, section 3), so the box never moves between them. */
+  --context-line: 32px;
   position: relative;
   padding: 0 20px max(10px, env(safe-area-inset-bottom));
 }
@@ -6087,8 +6093,8 @@ details.sub summary {
   }
 
   .messages-inner {
+    --message-gap: 22px;
     padding: 16px 12px 28px;
-    gap: 22px;
   }
 
   /* A reply uses the full width; the avatar stays beside the name. */
@@ -12222,7 +12228,7 @@ summary:focus-visible,
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
-  min-height: 28px;
+  min-height: var(--context-line);
   font-size: 14px;
 }
 
@@ -12321,6 +12327,10 @@ summary:focus-visible,
     --composer-control: 44px;
   }
 
+  .composer-dock {
+    --context-line: 44px;
+  }
+
   .composer .send {
     min-width: 44px;
   }
@@ -12376,19 +12386,67 @@ summary:focus-visible,
 
 /* New chat's examples under the box: pills that put a whole question in it. */
 .example-pills {
+  /* One line, whatever the width (design language 4: three pills under the box): where they do not all
+     fit (English on a phone), the line scrolls sideways rather than wrapping under itself. */
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
-  margin: 10px 0 4px;
+  /* Room inside it for a pill's focus ring, which a scrolling line would cut. */
+  margin: 6px -4px 0;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.example-pills::-webkit-scrollbar {
+  display: none;
+}
+
+/* While more of the line is off to the right, its right edge fades out, and less as it is scrolled to
+   the end; a line that fits has no scroll timeline, so no fade. (Without scroll-driven animations: no fade.) */
+@property --pills-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@supports (animation-timeline: scroll()) {
+  .example-pills {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--pills-fade)), transparent);
+    animation: pills-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+
+  @keyframes pills-fade {
+    from {
+      --pills-fade: 32px;
+    }
+    to {
+      --pills-fade: 0px;
+    }
+  }
 }
 
 .example-pill {
+  flex: none;
+  white-space: nowrap;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
   color: var(--text);
   padding: 6px 14px;
   font-size: 14px;
+}
+
+/* Phones: slimmer, so that the three fit on one line where they can. */
+@media (max-width: 560px) {
+  .example-pills {
+    gap: 6px;
+  }
+
+  .example-pill {
+    padding: 6px 11px;
+  }
 }
 
 .example-pill:hover {
@@ -12567,7 +12625,11 @@ summary:focus-visible,
 
 /* After 10 seconds of work (9.3): one quiet line above the message box, which stays usable. */
 .still-working {
-  /* Lined up with the message box and the line above it; room above it when it comes first. */
+  /* Lined up with the message box and the line above it; room above it when it comes first. As tall as
+     the decision reminder's line, which takes its place when a card waits. */
+  display: flex;
+  align-items: center;
+  min-height: var(--context-line);
   margin: 12px auto 6px;
   max-width: 840px;
   width: 100%;

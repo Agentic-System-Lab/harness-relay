@@ -454,13 +454,10 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
 
   return (
     <>
-      {/* No chats yet (9.3): one sentence and one action. */}
+      {/* No chats yet (9.3): one sentence; its action is New chat, right above it. */}
       {empty && (
         <div className="sidebar-empty pad">
           <p className="muted small">{t.sidebar.empty}</p>
-          <a href="#/new" className="small">
-            {t.sidebar.startChat}
-          </a>
         </div>
       )}
       {pinned.length > 0 &&

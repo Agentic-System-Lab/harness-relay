@@ -346,6 +346,48 @@ test.describe('a new chat', () => {
     await expect(page.locator('.plan-card.planning').last()).toContainText('Team design was stopped');
   });
 
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`New chat's example pills stay on one line at every width, scrolling sideways where they do not fit (${lang})`, async ({
+        page,
+      }) => {
+        await page.goto(page.url().replace(/#.*$/, '') + '#/new');
+        const pills = page.locator('.example-pills').first();
+        for (const width of [320, 390, 820, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          await expect(pills.locator('.example-pill')).toHaveCount(3);
+          const r = await pills.evaluate((el) => ({
+            lines: new Set([...el.children].map((c) => Math.round(c.getBoundingClientRect().top))).size,
+            fits: el.scrollWidth <= el.clientWidth + 1,
+          }));
+          expect(r.lines, `${width}px`).toBe(1);
+          // The three Chinese ones fit a phone's width; the English ones from a tablet's.
+          if ((lang === 'zh-TW' && width >= 390) || width >= 820) expect(r.fits, `${width}px`).toBe(true);
+        }
+      });
+    });
+
+  for (const phone of [false, true])
+    test(`a question's usage line sits under it: 8px below the question, 12px above the team's card (${phone ? 'phone' : 'desktop'})`, async ({
+      page,
+    }) => {
+      await startChat(page, 'Hello there');
+      await confirmTeam(page);
+      await finishedReply(page, 'Claude', TURN_MS);
+      // A phone's width (its messages 22px apart, not 26px): the same gaps.
+      if (phone) await page.setViewportSize({ width: 390, height: 844 });
+      const usage = page.locator('.question-usage').first();
+      await expect(usage).toBeVisible();
+      const [question, line, card] = await Promise.all([
+        page.locator('.msg-user').first().boundingBox(),
+        usage.boundingBox(),
+        page.locator('.plan-card').first().boundingBox(),
+      ]);
+      expect(Math.round(line!.y - (question!.y + question!.height))).toBe(8);
+      expect(Math.round(card!.y - (line!.y + line!.height))).toBe(12);
+    });
+
   test('a team the user confirms folds into one line at once, and opens again from it', async ({ page }) => {
     await startChat(page, 'Take a moment e2e:slow=5');
     const card = awaitingPlan(page).last();

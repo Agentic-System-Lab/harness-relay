@@ -47,7 +47,7 @@
 - **[用自己的模型伺服器修訂合約](https://agentic-system-lab.github.io/harness-relay/zh-TW/use-cases/#contract-review)**：每位 agent，連首席 agent 在內，都跑在你自己 vLLM 上的 Qwen3.8 27B；在接力模式下，一位改掉廠商草稿中每一條偏離審閱準則的條款，下一位檢查每處修改，最後一位寫說明，回覆的差異就是修訂紀錄。
 - **[告警一響，就開始排查](https://agentic-system-lab.github.io/harness-relay/zh-TW/use-cases/#triage-an-alert)**：有 webhook 的自動任務，每次監控系統呼叫就開一段新對話；agent 唯讀地讀告警、log 和部署紀錄，找出最可能的原因，完成時鈴鐺會通知你。
 - **[易用性測試前，先審一輪畫面](https://agentic-system-lab.github.io/harness-relay/zh-TW/use-cases/#design-review)**：附上三張截圖；在平行模式下，每位 agent 從自己的角度（無障礙、版面、文字）唯讀審查，列出最該先改的問題。
-- **[英文一改，譯文就跟上](https://agentic-system-lab.github.io/harness-relay/zh-TW/use-cases/#translate-strings)**：自動任務等 `locales/en.json` 變動；在接力模式下，Antigravity 把新字串翻成繁體中文和日文，Copilot 不看英文把它們翻回英文，Claude Code 對照檢查，你在回覆中途補充的訊息也會送到他們手上。
+- **[英文一改，譯文就跟上](https://agentic-system-lab.github.io/harness-relay/zh-TW/use-cases/#translate-strings)**：自動任務等 `locales/en.json` 變動；在接力模式下，Cursor 把新字串翻成繁體中文和日文，Copilot 不看英文把它們翻回英文，Claude Code 對照檢查，你在回覆中途補充的訊息也會送到他們手上。
 
 ## 功能
 

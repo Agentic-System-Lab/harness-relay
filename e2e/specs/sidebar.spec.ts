@@ -448,10 +448,11 @@ test.describe('the sidebar', () => {
     await expect(row(page, other, 'Older chat')).toHaveCount(0);
   });
 
-  test('with no chats yet, the sidebar says so and offers to start one', async ({ page }) => {
+  test('with no chats yet, the sidebar says so, its action the New chat button right above', async ({ page }) => {
     const empty = page.locator('.sidebar-empty');
-    await expect(empty).toContainText('No conversations yet.');
-    await empty.getByRole('link', { name: 'Start a new chat' }).click();
+    await expect(empty).toHaveText('No conversations yet.');
+    await expect(empty.getByRole('link')).toHaveCount(0);
+    await page.getByRole('complementary').getByRole('button', { name: 'New chat' }).click();
     await expect(page).toHaveURL(/#\/new$/);
   });
 

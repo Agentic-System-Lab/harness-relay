@@ -125,7 +125,6 @@ export const en: Messages = {
     newScheduleLabel: 'Automation',
     conversations: 'Conversations',
     empty: 'No conversations yet.',
-    startChat: 'Start a new chat',
     replying: 'Replying',
     deleteConversation: 'Delete conversation',
     waiting: 'Needs your decision',

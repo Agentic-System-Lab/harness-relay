@@ -718,8 +718,13 @@ html:not(.js) .theme-toggle {
   text-align: left;
 }
 
-.hero .ask-examples {
-  justify-content: center;
+/* Centred while they fit; from its start once they do not (auto margins, which a scrolled line drops). */
+.hero .ask-examples > li:first-child {
+  margin-left: auto;
+}
+
+.hero .ask-examples > li:last-child {
+  margin-right: auto;
 }
 
 .hero .download {
@@ -3073,16 +3078,53 @@ body:has(.cs-dialog[open]) {
 }
 
 .ask-examples {
+  /* One line, whatever the width, as in the app (design language 4): where the three do not all fit (English
+     on a phone), the line scrolls sideways, its right edge fading out while more is off to the right. It
+     keeps room inside for a pill's focus ring, which a scrolling line would cut. */
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
-  margin: 0;
-  padding: 0;
+  margin: -6px -6px;
+  padding: 6px;
   list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ask-examples::-webkit-scrollbar {
+  display: none;
+}
+
+.ask-examples > li {
+  flex: none;
+}
+
+@property --ask-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@supports (animation-timeline: scroll()) {
+  .ask-examples {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--ask-fade)), transparent);
+    animation: ask-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+
+  @keyframes ask-fade {
+    from {
+      --ask-fade: 32px;
+    }
+    to {
+      --ask-fade: 0px;
+    }
+  }
 }
 
 .doc-body .ask-examples {
-  padding-left: 0;
+  /* The article's list indent off, the line's room for focus rings kept. */
+  padding: 6px;
 }
 
 .doc-body .ask-examples li + li {
@@ -3092,8 +3134,10 @@ body:has(.cs-dialog[open]) {
 .ask-example {
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   min-height: 44px;
-  padding: 0 16px;
+  /* As the app's (14px): the same question box in both. */
+  padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);

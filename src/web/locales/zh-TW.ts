@@ -142,7 +142,6 @@ export const zhTW = {
     newScheduleLabel: '新自動任務',
     conversations: '對話列表',
     empty: '還沒有對話。',
-    startChat: '開始新對話',
     replying: '回覆中',
     deleteConversation: '刪除對話',
     waiting: '需要你決定',

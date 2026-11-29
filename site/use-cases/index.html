@@ -235,7 +235,7 @@
             "@type": "VideoObject",
             "@id": "https://agentic-system-lab.github.io/harness-relay/use-cases/#translate-strings-video",
             "name": "Harness Relay use case: Translate the moment the English changes",
-            "description": "Recording: a change to locales/en.json starts an automation; Antigravity translates into Traditional Chinese and Japanese, Copilot translates back without the English, Claude Code checks, and a note sent mid-reply reaches them",
+            "description": "Recording: a change to locales/en.json starts an automation; Cursor translates into Traditional Chinese and Japanese, Copilot translates back without the English, Claude Code checks, and a note sent mid-reply reaches them",
             "thumbnailUrl": "https://agentic-system-lab.github.io/harness-relay/assets/media/use-cases/translate-strings-en.webp",
             "contentUrl": "https://agentic-system-lab.github.io/harness-relay/assets/media/use-cases/translate-strings-en.mp4",
             "uploadDate": "2026-11-20T04:44:27Z",
@@ -1870,9 +1870,9 @@
           <div class="usecase-head">
             <p class="usecase-role">For localization teams</p>
             <h2 id="translate-strings-title">Translate the moment the English changes</h2>
-            <p class="lead">Let a file start the team. When locales/en.json changes, an automation hands the change to members from three makers, in relay: Antigravity translates into Traditional Chinese and Japanese, Copilot translates them back without seeing the English, and Claude Code compares them, checks every placeholder and fixes or sends back what drifted. What the team writes never starts the automation again.</p>
+            <p class="lead">Let a file start the team. When locales/en.json changes, an automation hands the change to members from three makers, in relay: Cursor translates into Traditional Chinese and Japanese, Copilot translates them back without seeing the English, and Claude Code compares them, checks every placeholder and fixes or sends back what drifted. What the team writes never starts the automation again.</p>
             <p class="usecase-note">Recorded with a made-up app’s strings; the recording changes en.json, as you would in your editor.</p>
-            <ul class="usecase-facts" aria-label="How it ran"><li class="t-antigravity"><span class="pill">Antigravity</span></li><li class="t-copilot"><span class="pill">Copilot</span></li><li class="t-claude"><span class="pill">Claude Code</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li><li><span class="chip">When en.json changes</span></li></ul>
+            <ul class="usecase-facts" aria-label="How it ran"><li class="t-cursor"><span class="pill">Cursor</span></li><li class="t-copilot"><span class="pill">Copilot</span></li><li class="t-claude"><span class="pill">Claude Code</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li><li><span class="chip">When en.json changes</span></li></ul>
           </div>
           <div class="screening-grid usecase-screen">
             <div class="player">
@@ -1884,7 +1884,7 @@
                 playsinline
                 preload="none"
                 poster="../assets/media/use-cases/translate-strings-en.webp"
-                aria-label="Recording: a change to locales/en.json starts an automation; Antigravity translates into Traditional Chinese and Japanese, Copilot translates back without the English, Claude Code checks, and a note sent mid-reply reaches them"
+                aria-label="Recording: a change to locales/en.json starts an automation; Cursor translates into Traditional Chinese and Japanese, Copilot translates back without the English, Claude Code checks, and a note sent mid-reply reaches them"
               >
                 <source src="../assets/media/use-cases/translate-strings-en.mp4" type="video/mp4" />
                 <a href="https://github.com/Agentic-System-Lab/harness-relay/raw/main/site/assets/media/use-cases/translate-strings-en.mp4">Download the recording (MP4)</a>
@@ -1998,7 +1998,7 @@
           <div class="usecase-body">
             <div class="usecase-ask">
               <h3>What you ask</h3>
-              <blockquote>When locales/en.json changes: translate each string that was added or changed into locales/zh-TW.json and locales/ja.json, following GLOSSARY.md, and keep every {placeholder}, plural and tag as it is. As a relay: Antigravity translates; Copilot reads only the two translations, never en.json, and translates them back into English; Claude Code compares the back-translations with en.json, checks the placeholders and the button lengths, and sends any string whose meaning drifted back to Antigravity to fix.</blockquote>
+              <blockquote>When locales/en.json changes: translate each string that was added or changed into locales/zh-TW.json and locales/ja.json, following GLOSSARY.md, and keep every {placeholder}, plural and tag as it is. As a relay: Cursor translates; Copilot reads only the two translations, never en.json, and translates them back into English; Claude Code compares the back-translations with en.json, checks the placeholders and the button lengths, and sends any string whose meaning drifted back to Cursor to fix.</blockquote>
               <ul class="usecase-links">
                 <li><a href="https://agentic-system-lab.github.io/harness-relay/share/#cyyeh/09828331f5ac0db03940a47ae6608d75">Read the whole conversation</a>, as Harness Relay’s Share made it.</li>
               </ul>
@@ -2007,7 +2007,7 @@
               <h3>What it shows</h3>
               <ul>
               <li><b>A file that changes.</b> The automation waits for a pattern in the folder; a file counts once it has been still for 30 seconds, and what the team writes there never counts. <a href="../docs/automations/#when">When it runs</a></li>
-              <li><b>Any of the members you have.</b> Antigravity and Copilot work with Claude Code here, each set up in Settings (Antigravity with a Gemini API key); the lead member builds the team only from the members you have ready. <a href="../docs/agents/#sign-in">Add a member</a></li>
+              <li><b>Any of the members you have.</b> Cursor and Copilot work with Claude Code here, each signed in from Settings; the lead member builds the team only from the members you have ready. <a href="../docs/agents/#sign-in">Add a member</a></li>
               <li><b>Add to the discussion while they reply.</b> A message sent mid-reply waits above the box and reaches the next member before its turn; until then you can edit or withdraw it. <a href="../docs/first-chat/#while-they-work">While the team works</a></li>
               </ul>
             </div>

@@ -260,6 +260,41 @@ test("the message box's text sits in the middle of the buttons beside it: empty,
   expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
 });
 
+for (const touch of [false, true])
+  test.describe(touch ? 'by touch' : 'with a mouse', () => {
+    test.use(touch ? { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } } : {});
+    test(`the line over the message box is as tall with the still-working line as with the decision reminder (${touch ? 'touch' : 'mouse'})`, async ({
+      page,
+      relay,
+    }) => {
+      await page.clock.install();
+      await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+      const go = async (text: string) => {
+        await composer(page).fill(text);
+        await page.locator('.composer .send').click();
+      };
+      // From the status row to the box: the line between them, whichever it is.
+      const gap = () =>
+        page.evaluate(
+          () =>
+            document.querySelector('.composer')!.getBoundingClientRect().top -
+            document.querySelector('.team-status')!.getBoundingClientRect().bottom,
+        );
+      await go('Take your time e2e:slow=40');
+      await expect(page.locator('.team-status')).toBeVisible();
+      await page.clock.fastForward(11_000);
+      await expect(page.locator('.still-working')).toBeVisible();
+      const working = await gap();
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: 20_000 });
+      await go('Print a line e2e:approve e2e:slow=40');
+      await expect(page.locator('.approval-card').first()).toBeVisible({ timeout: 20_000 });
+      await composer(page).blur();
+      await expect(page.locator('.decision-reminder')).toBeVisible();
+      expect(Math.abs((await gap()) - working)).toBeLessThanOrEqual(1);
+    });
+  });
+
 test.describe('the team status row', () => {
   test('a member that failed stays in it after the run, with Retry, which asks it again', async ({ page, relay }) => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
