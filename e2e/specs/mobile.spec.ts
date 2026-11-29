@@ -868,8 +868,9 @@ test.describe('on a phone', () => {
     await expect(page.locator('.composer-context')).toContainText('@Claude answers next');
     const close = async (what: string) => {
       const { above, below } = await linesOverBoxRoom(page);
-      expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(12);
-      // Within 3px: the list's end lands on a whole pixel when scrolled, up to 2px off its last line.
+      expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(13);
+      // As the eye sees it, within 3px: the engines draw a script's glyphs up to 1.5px apart, Chinese and
+      // English sit differently in their line, and the list's end lands on a whole pixel when scrolled.
       expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(3);
     };
     await close('who answers next');

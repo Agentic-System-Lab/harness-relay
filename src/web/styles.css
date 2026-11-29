@@ -3183,6 +3183,13 @@ details.sub .model-picker {
     bottom: -8px;
     left: -1px;
   }
+
+  /* The last message's reach up only: the list scrolls as far as anything in it reaches, and a reach past
+     its last row would leave room under the messages, pushing the line over the box away from them. */
+  .messages-inner > :last-child .msg-action.icon-action::after {
+    top: -16px;
+    bottom: 0;
+  }
 }
 
 .msg-action:hover:not(:disabled) {
@@ -12461,7 +12468,11 @@ summary:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
+  /* Its words 1px over the middle: as the eye sees them (their glyphs sit low, an underline under some),
+     as far from the messages above as from the box below, in Chinese and English, Chromium and Safari. */
+  box-sizing: border-box;
+  padding-bottom: 2px;
   min-height: var(--context-line);
   font-size: 14px;
 }
@@ -12793,7 +12804,7 @@ summary:focus-visible,
   list-style: none;
   max-width: 840px;
   /* Its room above is the messages' (6px, then the line's own): see `.chat:has(…) .messages-inner`. */
-  margin: 0 auto 6px;
+  margin: 0 auto 8px;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
@@ -12875,12 +12886,21 @@ summary:focus-visible,
 }
 
 /* The lines over the message box (who works now, still working, who answers next, a decision waiting): close
-   to the box and in the middle of the room between the messages and it (design language, section 3). Each
-   line has as much room above its words as below them, then 6px to what follows: the messages end 6px above
-   the first, so its words are as far from them (10px) as the last line's are from the box. */
+   to the box and in the middle of the room between the messages and it, as the eye sees it (design language,
+   section 3). Each line has as much room above its words as below them, then 8px to what follows, the
+   messages ending 6px above the first: words sit about 2px low in their line (Chinese and Latin alike),
+   so that its words are as far from what the messages show last (a reply's text, a card's edge) as the
+   last line's are from the box, about 11px as the eye sees it. */
 .chat:has(.composer-dock > :is(.team-status, .still-working, .preparing-line, .error-line), .composer-dock .composer-context)
   .messages-inner {
   padding-bottom: 6px;
+}
+
+/* A finished reply ends with its row of actions, whose icons have 6px of the row under them: that is the
+   room, the messages end at the row. */
+.chat:has(.composer-dock > :is(.team-status, .still-working, .preparing-line, .error-line), .composer-dock .composer-context)
+  .messages-inner:has(> .msg-agent:last-child > * > .msg-actions, > .msg-agent:last-child .msg-actions) {
+  padding-bottom: 0;
 }
 
 /* After 10 seconds of work (9.3): one quiet line above the message box, which stays usable. */
@@ -12890,7 +12910,7 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   min-height: var(--context-line);
-  margin: 0 auto 6px;
+  margin: 0 auto 8px;
   max-width: 840px;
   width: 100%;
   padding: 0;
