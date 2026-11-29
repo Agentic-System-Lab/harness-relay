@@ -312,3 +312,67 @@ test.describe('without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Set up Google OAuth 2.0' })).toBeInViewport();
   });
 });
+
+test.describe("the landing page's preview of the app", () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  test('each example plays its own chat as the app shows it: the team at work, its replies and files, and the card waiting for a decision', async ({
+    page,
+  }) => {
+    await page.goto(SITE_URL + 'zh-TW/');
+    const preview = page.locator('[data-ask-preview]');
+    await expect(preview).toBeHidden();
+    const send = page.getByRole('button', { name: '送出問題' });
+    const mock = preview.locator('.app-mock');
+    const status = mock.getByRole('list', { name: '團隊進度' });
+    for (const [example, title, members, file, card, confirm] of [
+      ['整理會議筆記', '本週會議摘要', ['Claude'], '本週會議摘要.pdf', '寄給 team@example.com：「本週會議摘要」', '確認寄出'],
+      ['比較三家報價', '三家報價比較', ['Claude', 'Codex'], '報價比較.pdf', '寄給 buy@example.com：「三家報價比較」', '確認寄出'],
+      ['幫我寫週報', '本週週報', ['Claude'], '本週週報.md', '發到 Slack #週報：「本週週報」', '確認送出'],
+    ] as const) {
+      await page.getByRole('button', { name: example }).click();
+      await send.click();
+      await expect(preview).toBeVisible();
+      await expect(mock.locator('.app-mock-head')).toContainText(title);
+      await expect(mock.locator('.app-mock-you')).toHaveText(await page.locator('[data-ask-input]').inputValue());
+      // The team at work first, then each member's reply, in the app's words.
+      await expect(status.locator('.app-mock-member b')).toHaveText([...members]);
+      await expect(status.locator('.app-mock-member.is-done')).toHaveCount(members.length);
+      await expect(status).toContainText('已完成');
+      await expect(mock.locator('.app-mock-who b')).toHaveText(members.map((m) => `@${m}`));
+      await expect(mock.locator('.result-file')).toHaveText(file);
+      const decision = mock.locator('.decision-card');
+      await expect(decision.locator('.decision-title')).toHaveText(card);
+      await expect(decision.locator('.decision-tag')).toHaveText('需要你決定');
+      await expect(mock.getByRole('button', { name: '還有 1 件事等你決定 ›' })).toBeVisible();
+      await expect(decision.getByRole('button', { name: confirm })).toBeEnabled();
+    }
+    // The reminder goes back to the card; answered, the card says so and the route line returns.
+    await mock.getByRole('button', { name: '還有 1 件事等你決定 ›' }).click();
+    await expect(mock.locator('.decision-card')).toBeFocused();
+    await mock.getByRole('button', { name: '確認送出' }).click();
+    await expect(mock.locator('.decision-card')).toContainText('已送出');
+    await expect(mock.getByRole('button', { name: '還有 1 件事等你決定 ›' })).toBeHidden();
+    await expect(mock.locator('.app-mock-route')).toContainText('接下來由 @Claude 回答 · 改問全隊');
+    // A question of one's own: a reply saying this is a preview, nothing waiting.
+    await page.locator('[data-ask-input]').fill('幫我查一下明天的天氣');
+    await send.click();
+    await expect(mock.locator('.app-mock-you')).toHaveText('幫我查一下明天的天氣');
+    await expect(mock.locator('.app-mock-text')).toContainText('這是預覽，不會真的送出');
+    await expect(mock.locator('.decision-card')).toHaveCount(0);
+  });
+
+  test('in English too, and at once with reduced motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(SITE_URL);
+    await page.getByRole('button', { name: 'Compare three quotes' }).click();
+    await page.getByRole('button', { name: 'Send question' }).click();
+    const mock = page.locator('[data-ask-preview] .app-mock');
+    await expect(mock.locator('.app-mock-who b')).toHaveText(['@Claude', '@Codex']);
+    await expect(mock.locator('.decision-title')).toHaveText('Mail to buy@example.com: "Three quotes compared"');
+    await expect(mock.getByRole('button', { name: '1 thing needs your decision ›' })).toBeVisible();
+    await mock.getByRole('button', { name: 'Not now' }).click();
+    await expect(mock.locator('.decision-card')).toContainText('Kept on this computer');
+    await expect(mock.locator('.app-mock-route')).toContainText('The whole team answers next · Ask the whole team');
+  });
+});

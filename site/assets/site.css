@@ -3275,33 +3275,92 @@ button.ask-example:hover {
   color: var(--primary-contrast);
 }
 
-/* Needs your decision: the orange edge, until it is answered. */
+/* Needs your decision: the app's card for what waits in the outbox. The action as its title, "Needs your
+   decision" beside it, what it would send, and the orange edge until it is answered. */
 .decision-card {
+  border-color: color-mix(in srgb, var(--decide) 45%, var(--border));
   border-left: 4px solid var(--decide);
+  background: color-mix(in srgb, var(--decide) 4%, var(--bg));
+  padding: 14px 18px;
+}
+
+.decision-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.decision-head .mock-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--decide);
 }
 
 .decision-title {
-  font-size: 22px;
-  line-height: 32px;
+  font-size: 15px;
+  line-height: 22px;
   font-weight: 600;
 }
 
+.decision-tag {
+  margin-left: auto;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.decision-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 16px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.decision-fields dt {
+  color: var(--muted);
+}
+
+.decision-fields dd {
+  margin: 0;
+}
+
+.decision-text {
+  font-size: 14px;
+  line-height: 22px;
+}
+
 .decision-card.is-settled {
+  border-color: var(--border);
   border-left-color: var(--border);
+  background: var(--bg);
+}
+
+.decision-card:focus {
+  outline: none;
+}
+
+.decision-card:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
 }
 
 .decision-outcome {
   display: none;
   align-items: center;
-  gap: 10px;
-  font-size: 22px;
-  line-height: 32px;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 22px;
   font-weight: 600;
 }
 
 .decision-outcome .mock-icon {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   color: var(--ok);
 }
 
@@ -3310,13 +3369,253 @@ button.ask-example:hover {
   display: flex;
 }
 
-.decision-card.is-settled .decision-title,
+.decision-card.is-settled .decision-tag,
 .decision-card.is-settled .decision-text {
   display: none;
 }
 
-.decision-card.is-kept .card-actions {
+.decision-card.is-settled .card-actions {
   display: none;
+}
+
+/* The landing page's preview: a small copy of the app's chat (site.js plays it). */
+.app-mock {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 15px;
+  line-height: 24px;
+  text-align: left;
+}
+
+.app-mock [hidden] {
+  display: none !important;
+}
+
+.app-mock p {
+  margin: 0;
+}
+
+.app-mock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.app-mock-more {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.app-mock-thread {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.app-mock-you {
+  justify-self: end;
+  max-width: 85%;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.app-mock-replies,
+.app-mock-reply {
+  display: grid;
+  gap: 10px;
+}
+
+.app-mock-replies:empty {
+  display: none;
+}
+
+.app-mock-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-mock-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--agent-deep, var(--text));
+  color: #fff;
+  font: 700 13px/1 var(--font);
+}
+
+.app-mock-reply .result-card,
+.app-mock-reply .decision-card {
+  box-shadow: none;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.app-mock-reply .result-card {
+  padding: 12px 16px;
+}
+
+.app-mock-reply .card-btn {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-mock-reply {
+    animation: preview-in 0.35s var(--ease);
+  }
+}
+
+.app-mock-dock {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px 12px;
+}
+
+.app-mock-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0 4px;
+  list-style: none;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.app-mock-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-mock-member .app-mock-face {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+
+.app-mock-member b {
+  color: var(--agent-ink, var(--text));
+  font-weight: 600;
+}
+
+.app-mock-state {
+  color: var(--muted);
+}
+
+.app-mock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.app-mock-member.is-working .app-mock-dot {
+  background: var(--info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 22%, transparent);
+}
+
+.app-mock-member.is-done .app-mock-dot {
+  background: var(--ok);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-mock-member.is-working .app-mock-dot {
+    animation: mock-pulse 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes mock-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.app-mock-context {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.app-mock-reminder {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--warn);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-mock-reminder:hover {
+  text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+  .app-mock-reminder {
+    min-height: 44px;
+  }
+}
+
+.app-mock-route u {
+  color: var(--text);
+}
+
+.app-mock-composer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  color: var(--muted);
+}
+
+.app-mock-composer .mock-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.app-mock-placeholder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.app-mock-send {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* In the docs, the same components as pictures: nothing in them is a control. */

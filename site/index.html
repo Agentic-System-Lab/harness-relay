@@ -251,38 +251,94 @@
               </div>
             </div>
             <ul class="ask-examples" aria-label="Examples">
-                <li><button class="ask-example" type="button" data-ask-fill="Turn this week's meeting notes into a one-page summary and send it to the team">Summarize meeting notes</button></li>
-                <li><button class="ask-example" type="button" data-ask-fill="Compare these three quotes and show on one page where they differ">Compare three quotes</button></li>
-                <li><button class="ask-example" type="button" data-ask-fill="Turn what I finished this week into a one-page weekly report">Write my weekly report</button></li>
+                <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="Turn this week's meeting notes into a one-page summary and send it to the team">Summarize meeting notes</button></li>
+                <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="Compare these three quotes and show on one page where they differ">Compare three quotes</button></li>
+                <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="Turn what I finished this week into a one-page weekly report">Write my weekly report</button></li>
             </ul>
           </form>
-          <div class="hero-preview" role="region" aria-label="Preview of how the team hands over the meeting notes" tabindex="-1" data-ask-preview>
-            <p class="hero-preview-note">This is a preview. On this site, Send question shows how the team hands over the meeting-notes example; in the app, the team works on your own files.</p>
-            <div class="delivery">
-              <div class="result-card">
-                <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Weekly meeting summary.pdf</p>
-                <ul class="result-preview">
-                    <li>4 meetings this week.</li>
-                    <li>The quote comparison is due next Wednesday.</li>
-                    <li>The to-dos wait until you confirm before they are sent.</li>
-                </ul>
-                <div class="card-actions">
-                  <span class="card-btn">Open</span>
-                  <span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>Download</span>
+          <div class="hero-preview" role="region" aria-label="Preview of how the team hands over its work" tabindex="-1" data-ask-preview data-working="Working…" data-done="Done">
+            <p class="hero-preview-note">This is a preview: nothing is sent. Below is what the app looks like; in the app, the team works on your own files and accounts.</p>
+            <div class="app-mock" data-mock-root data-route-default="@Claude answers next">
+              <p class="app-mock-head"><b data-mock-title>This week's meeting summary</b><span class="app-mock-more" aria-hidden="true">⋯</span></p>
+              <div class="app-mock-thread">
+                <p class="app-mock-you" data-mock-question>Turn this week's meeting notes into a one-page summary and send it to the team</p>
+                <div class="app-mock-replies" data-mock-replies>
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">I went through this week's 4 meetings; the summary is in the file. The mail waits below until you confirm.</p>
+<div class="result-card">
+  <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Weekly meeting summary.pdf</p>
+  <ul class="result-preview"><li>4 meetings this week.</li><li>The quote comparison is due next Wednesday.</li><li>The to-dos wait until you confirm before they are sent.</li></ul>
+  <div class="card-actions"><span class="card-btn">Open</span><span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>Download</span></div>
+</div>
+<div class="decision-card" tabindex="-1" data-decision>
+  <p class="decision-head"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" /></svg><b class="decision-title">Mail to team@example.com: "This week's meeting summary"</b><span class="decision-tag">Needs your decision</span></p>
+  <dl class="decision-fields"><dt>To</dt><dd>3 teammates</dd><dt>Subject</dt><dd>This week's meeting summary</dd><dt>Attachment</dt><dd>Weekly meeting summary.pdf</dd></dl>
+  <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Sent</p>
+  <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>Kept on this computer</p>
+  <div class="card-actions"><button class="card-btn is-primary" type="button" data-decide="sent">Confirm and send</button><button class="card-btn" type="button" data-decide="kept">Not now</button></div>
+  <p class="visually-hidden" role="status" data-decision-status data-sent="Sent. In the app, it goes from your own mail account." data-kept="Not sent. The summary stays on this computer."></p>
+</div>
+</article>
                 </div>
               </div>
-              <div class="decision-card" data-decision>
-                <p class="decision-title">Needs your decision</p>
-                <p class="decision-text">The summary is in the file above. Send it to your 3 teammates now?</p>
-                <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Sent</p>
-                <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>Kept on this computer</p>
-                <div class="card-actions">
-                  <button class="card-btn is-primary" type="button" data-decide="sent">Confirm and send</button>
-                  <button class="card-btn" type="button" data-decide="kept">Not now</button>
-                </div>
-                <p class="visually-hidden" role="status" data-decision-status data-sent="Sent. In the app, it goes from your own mail account." data-kept="Not sent. The summary stays on this computer."></p>
+              <div class="app-mock-dock">
+                <ul class="app-mock-status" aria-label="Team progress" data-mock-status><li class="app-mock-member t-claude is-done" data-member="claude"><span class="app-mock-face" aria-hidden="true">C</span><b>Claude</b><span class="app-mock-state">Done</span><i class="app-mock-dot" aria-hidden="true"></i></li></ul>
+                <p class="app-mock-context">
+                  <button class="app-mock-reminder" type="button" data-mock-reminder>1 thing needs your decision ›</button>
+                  <span class="app-mock-route" data-mock-route hidden>@Claude answers next · <u>Ask the whole team</u></span>
+                </p>
+                <p class="app-mock-composer" aria-hidden="true"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7" /></svg><span class="app-mock-placeholder">What would you like to ask next?</span><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3" /></svg><span class="app-mock-send">Let the team continue</span></p>
               </div>
             </div>
+<template data-mock="quotes" data-title="Three quotes compared" data-members="claude,codex" data-route="The whole team answers next">
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">I read all three quotes: they differ most in delivery time and warranty.</p>
+</article>
+<article class="app-mock-reply t-codex" data-by="codex">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Codex</b><span class="pill">Codex</span></p>
+  <p class="app-mock-text">I checked the numbers; the comparison is in the file. The mail to purchasing is ready below, waiting for you.</p>
+<div class="result-card">
+  <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Quote comparison.pdf</p>
+  <ul class="result-preview"><li>A is the cheapest, but takes 6 weeks.</li><li>B includes a two-year warranty.</li><li>C can be paid in three installments.</li></ul>
+  <div class="card-actions"><span class="card-btn">Open</span><span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>Download</span></div>
+</div>
+<div class="decision-card" tabindex="-1" data-decision>
+  <p class="decision-head"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" /></svg><b class="decision-title">Mail to buy@example.com: "Three quotes compared"</b><span class="decision-tag">Needs your decision</span></p>
+  <dl class="decision-fields"><dt>To</dt><dd>Purchasing</dd><dt>Subject</dt><dd>Three quotes compared</dd><dt>Attachment</dt><dd>Quote comparison.pdf</dd></dl>
+  <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Sent</p>
+  <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>Kept on this computer</p>
+  <div class="card-actions"><button class="card-btn is-primary" type="button" data-decide="sent">Confirm and send</button><button class="card-btn" type="button" data-decide="kept">Not now</button></div>
+  <p class="visually-hidden" role="status" data-decision-status data-sent="Sent. In the app, it goes from your own mail account." data-kept="Not sent. The comparison stays on this computer."></p>
+</div>
+</article>
+</template>
+<template data-mock="report" data-title="This week's report" data-members="claude" data-route="@Claude answers next">
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">Here is this week's report. The Slack post waits below until you confirm.</p>
+<div class="result-card">
+  <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Weekly report.md</p>
+  <ul class="result-preview"><li>Finished the sign-in page redesign.</li><li>Fixed 3 reported problems.</li><li>Next week: release the new version.</li></ul>
+  <div class="card-actions"><span class="card-btn">Open</span><span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>Download</span></div>
+</div>
+<div class="decision-card" tabindex="-1" data-decision>
+  <p class="decision-head"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg><b class="decision-title">Post to Slack #weekly: "This week's report"</b><span class="decision-tag">Needs your decision</span></p>
+  <dl class="decision-fields"><dt>Channel</dt><dd>#weekly</dd><dt>Message</dt><dd>The three points of Weekly report.md</dd></dl>
+  <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Sent</p>
+  <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>Kept on this computer</p>
+  <div class="card-actions"><button class="card-btn is-primary" type="button" data-decide="sent">Confirm and send</button><button class="card-btn" type="button" data-decide="kept">Not now</button></div>
+  <p class="visually-hidden" role="status" data-decision-status data-sent="Sent. In the app, it goes from your own Slack account." data-kept="Not sent. The report stays on this computer."></p>
+</div>
+</article>
+</template>
+<template data-mock="own" data-title="Your question" data-members="claude" data-route="@Claude answers next">
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">This is a preview: nothing is sent. In the app, the team answers this on your computer, and stops to ask you before it sends a mail or a message.</p>
+</article>
+</template>
           </div>
           <div class="download" data-downloads data-mac="Download free" data-win="Download free" data-win-arm64="Download free" data-linux="Download free" data-linux-arm64="Download free" data-release="Release" data-mobile="Harness Relay runs on a computer. Open this page on your computer." data-quick-start="docs/install/">
             <div class="download-row">

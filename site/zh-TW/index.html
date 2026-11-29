@@ -248,38 +248,94 @@
               </div>
             </div>
             <ul class="ask-examples" aria-label="範例">
-                <li><button class="ask-example" type="button" data-ask-fill="幫我把這週的會議筆記整理成一頁摘要，寄給團隊">整理會議筆記</button></li>
-                <li><button class="ask-example" type="button" data-ask-fill="幫我比較這三份報價，用一頁說出差在哪裡">比較三家報價</button></li>
-                <li><button class="ask-example" type="button" data-ask-fill="幫我把這週做完的事寫成一頁週報">幫我寫週報</button></li>
+                <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="幫我把這週的會議筆記整理成一頁摘要，寄給團隊">整理會議筆記</button></li>
+                <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="幫我比較這三份報價，用一頁說出差在哪裡">比較三家報價</button></li>
+                <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="幫我把這週做完的事寫成一頁週報">幫我寫週報</button></li>
             </ul>
           </form>
-          <div class="hero-preview" role="region" aria-label="團隊交出會議摘要的預覽" tabindex="-1" data-ask-preview>
-            <p class="hero-preview-note">這是預覽。在官網按「送出問題」，會看到團隊交出「整理會議筆記」範例的樣子；在 App 裡，團隊用的是你自己的檔案。</p>
-            <div class="delivery">
-              <div class="result-card">
-                <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>本週會議摘要.pdf</p>
-                <ul class="result-preview">
-                    <li>本週共 4 場會議。</li>
-                    <li>下週三前要交出報價比較。</li>
-                    <li>待辦留到你確認後再寄。</li>
-                </ul>
-                <div class="card-actions">
-                  <span class="card-btn">開啟</span>
-                  <span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>下載</span>
+          <div class="hero-preview" role="region" aria-label="團隊交出成果的預覽" tabindex="-1" data-ask-preview data-working="正在工作…" data-done="已完成">
+            <p class="hero-preview-note">這是預覽，不會真的送出。下面是 App 的樣子；在 App 裡，團隊用的是你自己的檔案和帳號。</p>
+            <div class="app-mock" data-mock-root data-route-default="接下來由 @Claude 回答">
+              <p class="app-mock-head"><b data-mock-title>本週會議摘要</b><span class="app-mock-more" aria-hidden="true">⋯</span></p>
+              <div class="app-mock-thread">
+                <p class="app-mock-you" data-mock-question>幫我把這週的會議筆記整理成一頁摘要，寄給團隊</p>
+                <div class="app-mock-replies" data-mock-replies>
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">本週 4 場會議的重點整理好了，摘要在檔案裡。信先放在下面，等你確認。</p>
+<div class="result-card">
+  <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>本週會議摘要.pdf</p>
+  <ul class="result-preview"><li>本週共 4 場會議。</li><li>下週三前要交出報價比較。</li><li>待辦留到你確認後再寄。</li></ul>
+  <div class="card-actions"><span class="card-btn">開啟</span><span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>下載</span></div>
+</div>
+<div class="decision-card" tabindex="-1" data-decision>
+  <p class="decision-head"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" /></svg><b class="decision-title">寄給 team@example.com：「本週會議摘要」</b><span class="decision-tag">需要你決定</span></p>
+  <dl class="decision-fields"><dt>收件人</dt><dd>3 位同事</dd><dt>主旨</dt><dd>本週會議摘要</dd><dt>附件</dt><dd>本週會議摘要.pdf</dd></dl>
+  <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已寄出</p>
+  <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>已留在這台電腦</p>
+  <div class="card-actions"><button class="card-btn is-primary" type="button" data-decide="sent">確認寄出</button><button class="card-btn" type="button" data-decide="kept">先不要</button></div>
+  <p class="visually-hidden" role="status" data-decision-status data-sent="已寄出。在 App 裡，會用你自己的郵件帳號寄出。" data-kept="沒有寄出。摘要留在這台電腦。"></p>
+</div>
+</article>
                 </div>
               </div>
-              <div class="decision-card" data-decision>
-                <p class="decision-title">需要你決定</p>
-                <p class="decision-text">摘要已放在上面的檔案。要現在寄給 3 位同事嗎？</p>
-                <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已寄出</p>
-                <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>已留在這台電腦</p>
-                <div class="card-actions">
-                  <button class="card-btn is-primary" type="button" data-decide="sent">確認寄出</button>
-                  <button class="card-btn" type="button" data-decide="kept">先不要</button>
-                </div>
-                <p class="visually-hidden" role="status" data-decision-status data-sent="已寄出。在 App 裡，會用你自己的郵件帳號寄出。" data-kept="沒有寄出。摘要留在這台電腦。"></p>
+              <div class="app-mock-dock">
+                <ul class="app-mock-status" aria-label="團隊進度" data-mock-status><li class="app-mock-member t-claude is-done" data-member="claude"><span class="app-mock-face" aria-hidden="true">C</span><b>Claude</b><span class="app-mock-state">已完成</span><i class="app-mock-dot" aria-hidden="true"></i></li></ul>
+                <p class="app-mock-context">
+                  <button class="app-mock-reminder" type="button" data-mock-reminder>還有 1 件事等你決定 ›</button>
+                  <span class="app-mock-route" data-mock-route hidden>接下來由 @Claude 回答 · <u>改問全隊</u></span>
+                </p>
+                <p class="app-mock-composer" aria-hidden="true"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7" /></svg><span class="app-mock-placeholder">想接著問什麼？</span><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3" /></svg><span class="app-mock-send">讓團隊繼續</span></p>
               </div>
             </div>
+<template data-mock="quotes" data-title="三家報價比較" data-members="claude,codex" data-route="接下來由全隊回答">
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">三份報價都讀完了，主要差在交期和保固。</p>
+</article>
+<article class="app-mock-reply t-codex" data-by="codex">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Codex</b><span class="pill">Codex</span></p>
+  <p class="app-mock-text">數字核對過了，比較表在檔案裡。要寄給採購的信也準備好了，等你確認。</p>
+<div class="result-card">
+  <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>報價比較.pdf</p>
+  <ul class="result-preview"><li>A 公司最便宜，但要等 6 週。</li><li>B 公司含兩年保固。</li><li>C 公司可以分三期付款。</li></ul>
+  <div class="card-actions"><span class="card-btn">開啟</span><span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>下載</span></div>
+</div>
+<div class="decision-card" tabindex="-1" data-decision>
+  <p class="decision-head"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" /></svg><b class="decision-title">寄給 buy@example.com：「三家報價比較」</b><span class="decision-tag">需要你決定</span></p>
+  <dl class="decision-fields"><dt>收件人</dt><dd>採購</dd><dt>主旨</dt><dd>三家報價比較</dd><dt>附件</dt><dd>報價比較.pdf</dd></dl>
+  <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已寄出</p>
+  <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>已留在這台電腦</p>
+  <div class="card-actions"><button class="card-btn is-primary" type="button" data-decide="sent">確認寄出</button><button class="card-btn" type="button" data-decide="kept">先不要</button></div>
+  <p class="visually-hidden" role="status" data-decision-status data-sent="已寄出。在 App 裡，會用你自己的郵件帳號寄出。" data-kept="沒有寄出。比較表留在這台電腦。"></p>
+</div>
+</article>
+</template>
+<template data-mock="report" data-title="本週週報" data-members="claude" data-route="接下來由 @Claude 回答">
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">這週做完的事整理成週報了。要發到 Slack 的訊息在下面，等你確認。</p>
+<div class="result-card">
+  <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>本週週報.md</p>
+  <ul class="result-preview"><li>完成登入頁改版。</li><li>修好 3 個回報的問題。</li><li>下週：上線新版。</li></ul>
+  <div class="card-actions"><span class="card-btn">開啟</span><span class="card-btn"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></svg>下載</span></div>
+</div>
+<div class="decision-card" tabindex="-1" data-decision>
+  <p class="decision-head"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg><b class="decision-title">發到 Slack #週報：「本週週報」</b><span class="decision-tag">需要你決定</span></p>
+  <dl class="decision-fields"><dt>頻道</dt><dd>#週報</dd><dt>內容</dt><dd>本週週報.md 的三段重點</dd></dl>
+  <p class="decision-outcome" data-outcome="sent"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已送出</p>
+  <p class="decision-outcome" data-outcome="kept"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z" /></svg>已留在這台電腦</p>
+  <div class="card-actions"><button class="card-btn is-primary" type="button" data-decide="sent">確認送出</button><button class="card-btn" type="button" data-decide="kept">先不要</button></div>
+  <p class="visually-hidden" role="status" data-decision-status data-sent="已送出。在 App 裡，會用你自己的 Slack 帳號送出。" data-kept="沒有送出。週報留在這台電腦。"></p>
+</div>
+</article>
+</template>
+<template data-mock="own" data-title="你的問題" data-members="claude" data-route="接下來由 @Claude 回答">
+<article class="app-mock-reply t-claude" data-by="claude">
+  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-text">這是預覽，不會真的送出。在 App 裡，團隊會在你的電腦上回答這一題；要寄信或發訊息之前，會先停下來問你。</p>
+</article>
+</template>
           </div>
           <div class="download" data-downloads data-mac="免費下載" data-win="免費下載" data-win-arm64="免費下載" data-linux="免費下載" data-linux-arm64="免費下載" data-release="正式版本" data-mobile="Harness Relay 在電腦上執行，請在電腦上打開這個頁面。" data-quick-start="docs/install/">
             <div class="download-row">

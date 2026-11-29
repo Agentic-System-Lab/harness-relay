@@ -77,34 +77,108 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   });
 }
 
-// ---------- The hero's ask box: a preview of how the team hands over the example ----------
-// An example fills the box with its whole sentence; Send question, enabled once the box has words, shows the
-// meeting-notes example's result and its decision card under it (no chat starts: the page says it is a
-// preview). The decision card's buttons show what each one does. Without JavaScript the preview shows as it is.
+// ---------- The hero's ask box: a preview of the app's chat, the team handing over the example ----------
+// An example fills the box with its whole sentence and picks its scenario (the meeting notes, the three quotes,
+// the weekly report); a question of the visitor's own gets a reply saying it is a preview. Send question,
+// enabled once the box has words, opens a small copy of the app's chat under it: the question, the team's
+// status row (Working… then Done, a member at a time), each reply with its result card, and the card that
+// waits for the visitor's decision, which the reminder above the box goes back to. Nothing is sent: the
+// page says it is a preview. The scenarios are templates in the page, in its language. With reduced motion
+// everything shows at once; without JavaScript the meeting notes' preview shows as it is.
 
 const ask = document.querySelector('[data-ask]');
 const askPreview = document.querySelector('[data-ask-preview]');
 if (ask && askPreview) {
   const input = ask.querySelector('[data-ask-input]');
   const send = ask.querySelector('[data-ask-send]');
-  const decision = askPreview.querySelector('[data-decision]');
-  const status = decision?.querySelector('[data-decision-status]');
-  const decide = [...(decision?.querySelectorAll('[data-decide]') ?? [])];
+  const mock = askPreview.querySelector('[data-mock-root]');
+  const title = mock.querySelector('[data-mock-title]');
+  const question = mock.querySelector('[data-mock-question]');
+  const replies = mock.querySelector('[data-mock-replies]');
+  const statusRow = mock.querySelector('[data-mock-status]');
+  const reminder = mock.querySelector('[data-mock-reminder]');
+  const route = mock.querySelector('[data-mock-route]');
+  const examples = [...ask.querySelectorAll('[data-ask-fill]')];
+  // The meeting notes' scenario is the page's own markup (shown without JavaScript): kept as a template too.
+  const scenarios = {
+    notes: {
+      title: title.textContent,
+      members: ['claude'],
+      route: route.innerHTML,
+      nodes: [...replies.children].map((n) => n.cloneNode(true)),
+    },
+  };
+  for (const template of askPreview.querySelectorAll('template[data-mock]')) {
+    scenarios[template.dataset.mock] = {
+      title: template.dataset.title,
+      members: template.dataset.members.split(','),
+      route: `${template.dataset.route} · ${route.querySelector('u')?.outerHTML ?? ''}`,
+      nodes: [...template.content.children].map((n) => n.cloneNode(true)),
+    };
+  }
+  const memberRow = statusRow.firstElementChild?.cloneNode(true);
+  let timers = [];
+  const later = (ms, fn) => timers.push(window.setTimeout(fn, reduceMotion.matches ? 0 : ms));
+
   const update = () => {
     send.disabled = ask.classList.contains('is-sending') || !input.value.trim();
   };
-  const settle = (outcome) => {
-    if (!decision) return;
-    decision.classList.remove('is-settled', 'is-sent', 'is-kept');
-    for (const button of decide) button.disabled = false;
-    if (status) status.textContent = '';
-    if (!outcome) return;
-    decision.classList.add('is-settled', `is-${outcome}`);
-    for (const button of decide) button.disabled = true;
-    if (status) status.textContent = status.dataset[outcome] ?? '';
+  const settle = (card, outcome) => {
+    card.classList.add('is-settled', `is-${outcome}`);
+    for (const button of card.querySelectorAll('[data-decide]')) button.disabled = true;
+    const said = card.querySelector('[data-decision-status]');
+    if (said) said.textContent = said.dataset[outcome] ?? '';
+    // Nothing waits any more: the reminder goes, the route says who answers next.
+    reminder.hidden = !replies.querySelector('[data-decision]:not(.is-settled)');
+    route.hidden = !reminder.hidden;
   };
+  const scenarioOf = (text) => examples.find((e) => e.dataset.askFill === text.trim())?.dataset.askScenario ?? 'own';
+
+  /** Plays a scenario: each member working, then its reply in turn, then the decision waiting. */
+  const play = (key, text) => {
+    for (const t of timers) window.clearTimeout(t);
+    timers = [];
+    const s = scenarios[key] ?? scenarios.own;
+    title.textContent = s.title;
+    question.textContent = text;
+    replies.replaceChildren();
+    route.innerHTML = s.route;
+    reminder.hidden = true;
+    route.hidden = false;
+    statusRow.replaceChildren(
+      ...s.members.map((agent) => {
+        const row = memberRow.cloneNode(true);
+        const face = row.querySelector('.app-mock-face');
+        const name = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }[agent] ?? agent;
+        row.dataset.member = agent;
+        face.textContent = name[0];
+        row.querySelector('b').textContent = name;
+        row.querySelector('.app-mock-state').textContent = askPreview.dataset.working;
+        row.className = `app-mock-member t-${agent} is-working`;
+        return row;
+      }),
+    );
+    statusRow.hidden = false;
+    s.nodes.forEach((node, i) => {
+      later(900 + i * 900, () => {
+        const reply = node.cloneNode(true);
+        replies.append(reply);
+        const row = statusRow.querySelector(`[data-member="${reply.dataset.by}"]`);
+        if (row) {
+          row.className = `app-mock-member t-${reply.dataset.by} is-done`;
+          row.querySelector('.app-mock-state').textContent = askPreview.dataset.done;
+        }
+        if (i === s.nodes.length - 1) {
+          const card = reply.querySelector('[data-decision]');
+          reminder.hidden = !card;
+          route.hidden = Boolean(card);
+        }
+      });
+    });
+  };
+
   input.addEventListener('input', update);
-  for (const example of ask.querySelectorAll('[data-ask-fill]')) {
+  for (const example of examples) {
     example.addEventListener('click', () => {
       input.value = example.dataset.askFill;
       update();
@@ -121,7 +195,8 @@ if (ask && askPreview) {
   });
   ask.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!input.value.trim() || ask.classList.contains('is-sending')) return;
+    const text = input.value.trim();
+    if (!text || ask.classList.contains('is-sending')) return;
     ask.classList.add('is-sending');
     ask.setAttribute('aria-busy', 'true');
     update();
@@ -130,7 +205,7 @@ if (ask && askPreview) {
         ask.classList.remove('is-sending');
         ask.removeAttribute('aria-busy');
         update();
-        settle(null);
+        play(scenarioOf(text), text);
         askPreview.classList.remove('is-open');
         void askPreview.offsetWidth;
         askPreview.classList.add('is-open');
@@ -140,7 +215,20 @@ if (ask && askPreview) {
       reduceMotion.matches ? 0 : 600,
     );
   });
-  for (const button of decide) button.addEventListener('click', () => settle(button.dataset.decide));
+  // The decision card's buttons, in whichever reply holds it; the reminder goes back to the card.
+  replies.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-decide]');
+    const card = button?.closest('[data-decision]');
+    if (button && card && !card.classList.contains('is-settled')) settle(card, button.dataset.decide);
+  });
+  reminder.addEventListener('click', () => {
+    const card = replies.querySelector('[data-decision]:not(.is-settled)');
+    if (!card) return;
+    card.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+    card.focus({ preventScroll: true });
+  });
+  // Without a send yet (the page's own markup): the meeting notes' decision waits, as the reminder says.
+  route.hidden = true;
   update();
 }
 

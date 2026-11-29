@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 688 tests in 56 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 690 tests in 56 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -38,7 +38,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 
 | Area | Spec | Tests | Related docs |
 | --- | --- | --- | --- |
-| [Documentation contents](#documentation-contents) | [`docs-navigation.spec.ts`](specs/docs-navigation.spec.ts) | 7 | [Tools guide](../site/docs/tools/index.html) |
+| [Documentation contents](#documentation-contents) | [`docs-navigation.spec.ts`](specs/docs-navigation.spec.ts) | 9 | [Tools guide](../site/docs/tools/index.html) |
 | [Signing in](#signing-in) | [`signin.spec.ts`](specs/signin.spec.ts) | 14 | [Architecture → Signing in](../docs/architecture.md#signing-in) |
 | [The home page](#the-home-page) | [`home.spec.ts`](specs/home.spec.ts) | 10 | [User guide → Start a chat](../docs/user-guide.md#conversation-rules) |
 | [A new chat and the lead agent's team](#a-new-chat-and-the-lead-agents-team) | [`chat.spec.ts`](specs/chat.spec.ts) | 13 | [User guide → Auto team](../docs/user-guide.md#auto-team), [Architecture → Auto team](../docs/architecture.md#auto-team) |
@@ -97,6 +97,8 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 ## Documentation contents
 
 The website’s own files exercise deep links and keyboard disclosure in the Chinese tools guide (a deep link to a sign-in guide inside the page's Advanced fold opens the fold and the contents' 進階 branch), active subsections while scrolling the English phone guide, and opening a Google setup guide with JavaScript disabled (through the contents' Advanced branch; Chromium opens the closed fold itself). Scrolling collapses the previous automatic branch without moving the article text on a phone, and never marks a heading in a closed fold: scrolled to its end, the page marks If something goes wrong. Manual choices and branches containing keyboard focus stay open. Phone and tablet checks cover the sticky contents row, keyboard focus at the destination, long lists with their own scrolling, switching between contents, search and the page list, and resizing to desktop. A delayed breakpoint notification checks that resizing preserves focus in search or the article and moves it only when a focused contents control disappears. The page menu is tested at 390, 1024 and 1366 CSS pixels with pointer hit tests across the whole covered row and keyboard focus checks.
+
+The landing page's preview of the app: on the Chinese page each example (整理會議筆記, 比較三家報價, 幫我寫週報), sent, opens a copy of the app's chat with its title and the question, the team status row (each member **已完成**: Claude, or Claude and Codex), each member's reply, its file (本週會議摘要.pdf, 報價比較.pdf, 本週週報.md) and the card waiting for a decision (a mail to team@ or buy@example.com with 確認寄出, a Slack post with 確認送出) under **需要你決定**, with the reminder 還有 1 件事等你決定 › above the box; the reminder focuses the card, and once answered the card says **已送出**, the reminder goes and the route line comes back; a question of one's own gets a reply saying it is a preview, with no card. In English, with reduced motion, the three quotes' chat shows at once and **Not now** leaves *Kept on this computer* and *The whole team answers next*.
 
 [Collapsed contents](../docs/media/docs-contents-phone-en.webp) · [Expanded contents](../docs/media/docs-contents-open-phone-en.webp) · [Page menu covering the contents row](../docs/media/docs-pages-over-contents-phone-en.webp)
 
