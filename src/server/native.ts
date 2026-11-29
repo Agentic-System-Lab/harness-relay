@@ -621,7 +621,7 @@ async function probeClaude(
 ): Promise<NativeProbe> {
   // What the folder's own setup would run or open by itself (its hooks, apiKeyHelper, `.mcp.json` servers…):
   // asked without it, since nobody allowed it here, and said so.
-  const setup = claudeProjectSetup(cwd, addDirs, { configDir: env.CLAUDE_CONFIG_DIR });
+  const setup = await claudeProjectSetup(cwd, addDirs, { configDir: env.CLAUDE_CONFIG_DIR });
   const leftOut = setup.found.length ? ['--setting-sources', 'user'] : [];
   // The other working directories, as runs give them: Claude Code loads their skills too.
   const dirArgs = [...(addDirs.length ? ['--add-dir', ...addDirs] : []), ...leftOut];

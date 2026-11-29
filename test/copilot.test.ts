@@ -1958,6 +1958,8 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
         tool: expect.stringMatching(/^Copilot project hooks [0-9a-f]{16}$/),
         detail: join('.github', 'hooks', 'h.json'),
         reason: withLang('en', () => t().copilotProjectHooks),
+        // Never left to "Approve for me".
+        grant: true,
       },
     ]);
     expect(r.log()).toEqual([]); // copilot never started

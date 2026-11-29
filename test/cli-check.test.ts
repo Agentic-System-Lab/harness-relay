@@ -804,10 +804,12 @@ describe('layers 2 and 3: what they run', () => {
       'hook-after',
       'project-setup-refused',
       'project-setup-allowed',
+      'project-setup-renamed',
       'config-tool-write',
       'config-mcp-write',
       'config-nested-write',
       'config-command-write',
+      'config-nested-command-write',
       'toolless',
     ]);
     // A working directory's own Claude Code setup: Claude Code's alone, with no shape of their own to save.

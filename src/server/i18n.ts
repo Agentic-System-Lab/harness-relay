@@ -783,9 +783,15 @@ const zhTW = {
   claudeReopens: (file: string, entry: string) =>
     `你的 Claude Code 設定（${file}）中的 sandbox.filesystem 讓沙箱可以存取「${entry}」，這會開放 Harness Relay 保護的路徑（瀏覽器的資料夾或它的資料庫）。請移除這一項後再試，或改用完全存取。`,
   claudeProjectSetup:
-    '這個專案自己的 Claude Code 設定會讓 Claude Code 自己執行程式或放寬權限：例如設定檔裡的 hook、apiKeyHelper 或 env，.mcp.json 的 MCP 伺服器，或帶有 hook 的 skill。它們在沙箱外執行，不經詢問，唯讀模式下也一樣。另一位成員或這個 repository 的作者都可能放進這些設定。允許：這一輪照常載入，而且這一輪不能修改它們；檔案改變後會再問一次。拒絕：這一輪照樣進行，但不載入這個專案的任何 Claude Code 設定，包括 CLAUDE.md、規則、skill 和 subagent。',
-  claudeProjectSetupLeftOut: (files: string) =>
-    `這一輪沒有載入這個專案自己的 Claude Code 設定（${files}），因為它們沒有被允許：包括 CLAUDE.md、規則、skill、subagent 和 MCP 伺服器。檢查並移除這些設定，或在下次詢問時允許它們，或改用完全存取。`,
+    '這個專案自己的 Claude Code 設定會讓 Claude Code 自己執行程式或放寬權限：例如設定檔裡的 hook、apiKeyHelper、env 或允許規則，.mcp.json 的 MCP 伺服器，或專案的 skill、subagent 與指令（它們可能帶著自己的 hook、MCP 伺服器與權限）。它們在沙箱外執行，不經詢問，唯讀模式下也一樣。另一位成員或這個 repository 的作者都可能放進這些設定。允許：這一輪照常載入，而且這一輪不能修改這些檔案，以及它們直接指名的程式；它們改變後會再問一次。它們再執行或匯入的其他檔案不在保護範圍內。拒絕：這一輪照樣進行，但不載入這個專案的任何 Claude Code 設定，包括 CLAUDE.md、規則、skill 和 subagent。',
+  claudeProjectSetupLeftOut: (files: string, why: 'refused' | 'changed' | 'pattern') =>
+    `這一輪沒有載入這個專案自己的 Claude Code 設定（${files}），包括 CLAUDE.md、規則、skill、subagent 和 MCP 伺服器：${
+      why === 'changed'
+        ? '詢問你的期間，這些檔案改變了，下一輪會再問一次。'
+        : why === 'pattern'
+          ? '其中有路徑含有 *、? 或 [，規則會把它當成樣式，無法保護它不被修改。請改名，或改用完全存取。'
+          : '它們沒有被允許。檢查並移除這些設定，或在下次詢問時允許它們，或改用完全存取。'
+    }`,
   cwdHoldsVoice: (dir: string, voice: string, fromEnv: boolean) =>
     `資料夾「${dir}」包含語音輸入的資料夾「${voice}」，或就在它裡面${fromEnv ? '（RELAY_VOICE_DIR）' : ''}。Harness Relay 會在沙箱外執行那裡的語音引擎，而在「允許修改檔案」下，成員不經詢問就能修改這裡的檔案。請改用其他資料夾或唯讀模式。`,
   cwdIsRelay: (dir: string) =>
@@ -2348,9 +2354,15 @@ const en: ServerMessages = {
   claudeReopens: (file, entry) =>
     `sandbox.filesystem in your Claude Code settings (${file}) lets its sandbox reach ${entry}, which opens paths Harness Relay protects (the browsers' folders or its database). Remove it and try again, or use full access.`,
   claudeProjectSetup:
-    "This project's own Claude Code setup makes Claude Code run programs or widen its access by itself: hooks, apiKeyHelper or env in its settings files, MCP servers in .mcp.json, or skills with hooks. They run outside its sandbox, without asking, in read-only mode too. Another member, or whoever made the repository, may have put them there. Allow: this turn loads them as usual, and may not change them; if the files change, you are asked again. Refuse: the turn goes ahead without any of the project's own Claude Code setup, CLAUDE.md, rules, skills and subagents included.",
-  claudeProjectSetupLeftOut: (files) =>
-    `This turn ran without the project's own Claude Code setup (${files}), which was not allowed: CLAUDE.md, rules, skills, subagents and MCP servers included. Check and remove that setup, allow it when you are next asked, or use full access.`,
+    "This project's own Claude Code setup makes Claude Code run programs or widen its access by itself: hooks, apiKeyHelper, env or allow rules in its settings files, MCP servers in .mcp.json, or the project's skills, subagents and commands (which may carry hooks, MCP servers and permissions of their own). They run outside its sandbox, without asking, in read-only mode too. Another member, or whoever made the repository, may have put them there. Allow: this turn loads them as usual, and may not change those files or the programs they name directly; if they change, you are asked again. Other files those run or import are not covered. Refuse: the turn goes ahead without any of the project's own Claude Code setup, CLAUDE.md, rules, skills and subagents included.",
+  claudeProjectSetupLeftOut: (files, why) =>
+    `This turn ran without the project's own Claude Code setup (${files}), CLAUDE.md, rules, skills, subagents and MCP servers included: ${
+      why === 'changed'
+        ? 'those files changed while you were asked; you will be asked again next turn.'
+        : why === 'pattern'
+          ? 'a path in it holds *, ? or [, which a rule would read as a pattern, so nothing could keep it from being changed. Rename it, or use full access.'
+          : 'it was not allowed. Check and remove that setup, allow it when you are next asked, or use full access.'
+    }`,
   cwdHoldsVoice: (dir, voice, fromEnv) =>
     `The folder ${dir} holds voice input's folder ${voice}, or is inside it${fromEnv ? ' (RELAY_VOICE_DIR)' : ''}. Harness Relay runs the voice engine there outside any sandbox, and with "Allow file changes" members change files there without asking. Choose another folder, or read-only.`,
   cwdIsRelay: (dir) =>

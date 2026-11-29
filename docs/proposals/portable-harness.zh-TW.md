@@ -216,7 +216,7 @@ relay-pack/
 3. 第 1 步要不要特別支援 agentic-stack 的 `triggers`，例如把它併進 description，還是只照 Agent Skills 規格？
 4. 長期記憶的 `cwd` 用 remote URL 辨識儲存庫，可是沒有 remote 的儲存庫怎麼辦？
 5. 第 5 步的專案設定包要不要做？做的話，跟 `AGENTS.md`、`.claude/` 這些 CLI 自己的檔案怎麼分工？
-6. ~~Claude Code 會在每一種權限下執行專案 `.claude/settings.json` 的 hook，而且不先問。~~ 已在本分支修正（`claudeProjectGate()`，見第四節），範圍也擴大到 `apiKeyHelper`、`.mcp.json` 伺服器和帶有 hook 的 skill。還沒決定的是：hook 程式再匯入的檔案要不要也算進指紋，例如指紋涵蓋 hook 指名的檔案所在的整個資料夾？
+6. ~~Claude Code 會在每一種權限下執行專案 `.claude/settings.json` 的 hook，而且不先問。~~ 已在本分支修正（`claudeProjectGate()`，見第四節），範圍也擴大到 `apiKeyHelper`、`.mcp.json` 伺服器，以及專案的 skill、subagent 與指令。還沒決定的是：hook 程式再匯入的檔案要不要也算進指紋，例如指紋涵蓋 hook 指名的檔案所在的整個資料夾？
 
 ## 九、今天就想一起用的話
 

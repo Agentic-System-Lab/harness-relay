@@ -1036,6 +1036,8 @@ async function copilotProjectGate(o: RunOptions): Promise<string[]> {
         )}`,
         detail: shown.join(', '),
         reason: t().copilotProjectHooks,
+        // Code that runs outside the sandbox: "Approve for me" leaves it to the user.
+        grant: true,
       })
     : { allow: false };
   if (o.signal.aborted) throw new AgentRunError(t().stopped, true);

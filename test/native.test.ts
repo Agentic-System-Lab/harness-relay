@@ -856,6 +856,10 @@ describe('marking what Harness Relay leaves out', () => {
 // The stand-ins are scripts run by their `#!` line, which Windows cannot start.
 describe.skipIf(process.platform === 'win32')('asking again the way Harness Relay starts each CLI (stand-in CLIs)', () => {
   const env = (extra: Record<string, string> = {}) => ({ ...process.env, ...extra });
+  // A folder with no project setup of its own: the shared one holds other tests' `.claude` folders,
+  // which Claude Code is asked without (`claudeProjectSetup`).
+  const plain = join(root, 'claude-plain-cwd');
+  mkdirSync(plain, { recursive: true });
 
   it.each(['2.1.286', '2.1.287'])('Claude Code %s: queries loaded mods only from a supported CLI', async (version) => {
     const bin = writeFakeClaude(join(root, 'claude-mods-' + version));
@@ -865,7 +869,7 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
       env: () => env({ FAKE_CLAUDE_VERSION: version, FAKE_CLAUDE_LOG: log, CLAUDE_CODE_DEBUG_LOG_LEVEL: 'warn' }),
       nativeItems: () => ({ plugins: ['deck@market'] }),
     });
-    const probe = await service.get('claude', root);
+    const probe = await service.get('claude', plain);
     expect(probe.problems).toEqual([]);
     const asks = readFileSync(log, 'utf8')
       .trim()
@@ -894,7 +898,7 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
         env: () => env({ FAKE_CLAUDE_VERSION: '2.1.331', FAKE_CLAUDE_MOD_FORMAT: format }),
         nativeItems: () => ({ plugins: ['deck@market'] }),
       });
-      const probe = await service.get('claude', root);
+      const probe = await service.get('claude', plain);
       const builtin = { name: 'cc-plugin-agents-md@builtin', id: 'cc-plugin-agents-md@builtin' };
       const deck = { name: 'deck@market', id: 'deck@market' };
       if (format === 'ambiguous') expect(probe.mods).toBeUndefined();
@@ -919,7 +923,7 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
       env: () => env({ FAKE_CLAUDE_VERSION: '2.1.331', FAKE_CLAUDE_MOD_FORMAT: 'policy' }),
       nativeItems: () => ({ plugins: [id] }),
     });
-    const probe = await service.get('claude', root);
+    const probe = await service.get('claude', plain);
     expect(probe.problems).toEqual([]);
     expect(probe.mods).toContainEqual({ name: 'cc-plugin-sec-default@builtin' });
     expect(probe.mods).toContainEqual({ name: id, id, stillLoaded: true });
@@ -932,7 +936,7 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
       bin: () => bin,
       env: () => env({ FAKE_CLAUDE_VERSION: '2.1.331', FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_LOG: log }),
     });
-    const probe = await service.get('claude', root);
+    const probe = await service.get('claude', plain);
     expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([JSON.stringify({ earlyExit: true })]);
     expect(probe.problems).toEqual([{ kind: 'no-answer', part: 'all' }]);
     expect(probe.mods).toBeUndefined();
@@ -944,7 +948,7 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
       bin: () => bin,
       env: () => env({ FAKE_CLAUDE_VERSION: '2.1.331', FAKE_CLAUDE_REJECT: '--debug-to-stderr' }),
     });
-    const probe = await service.get('claude', root);
+    const probe = await service.get('claude', plain);
     expect(probe.mods).toBeUndefined();
     expect(probe.problems).toEqual([]);
     expect(probe.skills.some((s) => s.name === 'commit')).toBe(true);

@@ -66,6 +66,8 @@ export interface FakeLogEntry {
   resumed?: boolean;
   /** Copilot: the project's hook files it would run by itself when its session opened (`.github/hooks/*.json`). */
   projectHooks?: string[];
+  /** Claude Code's `--setting-sources`: `user` leaves out the project's own setup (`claudeProjectGate`). */
+  settingSources?: string | null;
   /** The images and the tool library's MCP servers a turn got. */
   images?: number;
   mcp?: string[];

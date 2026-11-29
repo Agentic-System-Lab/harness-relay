@@ -216,7 +216,7 @@ A repository carries a pack of its own (in `.relay/`, say), shared by the projec
 3. Should step 1 take agentic-stack's `triggers` (folded into the description, say), or keep to the Agent Skills specification?
 4. Long-term memory's `cwd` names a repository by its remote URL: what of a repository with no remote?
 5. Is step 5's project pack worth doing? If so, how does it divide the work with the CLIs' own files, `AGENTS.md` and `.claude/`?
-6. ~~Claude Code runs a project's `.claude/settings.json` hooks in every permission, without asking.~~ Fixed on this branch (`claudeProjectGate()`, see section 4), and widened to `apiKeyHelper`, `.mcp.json` servers and skills with hooks. Still open: should the fingerprint cover what a hook program imports, for example the whole folder of each file a hook names?
+6. ~~Claude Code runs a project's `.claude/settings.json` hooks in every permission, without asking.~~ Fixed on this branch (`claudeProjectGate()`, see section 4), and widened to `apiKeyHelper`, `.mcp.json` servers, and the project's skills, subagents and commands. Still open: should the fingerprint cover what a hook program imports, for example the whole folder of each file a hook names?
 
 ## 9. Using them together today
 
