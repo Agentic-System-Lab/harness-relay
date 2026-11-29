@@ -211,8 +211,13 @@ export function NativeSetupPanel({
             const tabOff = k !== 'mods' && off.includes(k);
             return (
               <button key={k} role="tab" aria-selected={shown === k} className={shown === k ? 'on' : ''} onClick={() => setTab(k)}>
-                {t.native.tabs[k]}
-                {count !== undefined && ` (${count})`}
+                <span className="native-tab-name">{t.native.tabs[k]}</span>
+                {count !== undefined && (
+                  <>
+                    {' '}
+                    <span className="native-tab-name">({count})</span>
+                  </>
+                )}
                 {(tabOff || n > 0) && <span className="native-tab-off">{tabOff ? t.native.tabOff : t.native.tabPicked(n)}</span>}
               </button>
             );

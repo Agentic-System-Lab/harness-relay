@@ -268,12 +268,15 @@
   display: none;
 }
 
-/* Service choices, hosted sign-in links and local account actions share the settings button size. */
+/* Service choices, hosted sign-in links and local account actions share the settings button size. A label
+   wraps only where it is longer than the whole row (max-width): never squeezed by the text beside it (a
+   folder's path, an account's address), which gives way instead, so a short one ("Delete") stays on one line. */
 .common-apps {
   --app-button-height: 36px;
 }
 .common-apps :is(.ghost, .primary, button.link-button, .provider-picks button) {
   min-height: var(--app-button-height);
+  flex-shrink: 0;
   max-width: 100%;
   border-radius: 999px;
   padding: 5px 12px;
