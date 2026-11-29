@@ -526,6 +526,10 @@ test.describe('the sidebar', () => {
     await expect(page).toHaveURL(/#\/settings\/overview$/);
     await expect(page.getByRole('region', { name: 'Available members' })).toBeVisible();
     await expect(page.getByRole('button', { name: '＋ Add a member' })).toHaveAttribute('aria-expanded', 'true');
+    // Settings asks again for every CLI (`?refresh=1`) as it opens, through the route above: where that is
+    // slow (Windows), it is still on its way when the test ends and its server stops, and route.fetch()'s
+    // reset connection would fail a test that passed.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
   test('the star left of Report a problem asks for a star on GitHub, shows how, and opens the repository in a new tab', async ({

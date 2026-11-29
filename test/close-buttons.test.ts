@@ -19,8 +19,8 @@ describe('closing a panel or a dialog', () => {
         if (/[×✕✖]/.test(body!) || closes === NO_CLOSE.has(file)) wrong.push(`${file} ${cls}`);
       }
     }
-    // The check reads what it should: the panels and dialogs are many.
-    expect(heads.length).toBeGreaterThan(20);
+    // The check reads what it should: the panels and dialogs are many (those on the frame share its head).
+    expect(heads.length).toBeGreaterThan(15);
     expect(wrong).toEqual([]);
   });
 });

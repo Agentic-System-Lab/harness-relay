@@ -291,9 +291,23 @@
   }
 }
 
-/* A finger's size for every button of a dialog. */
+/* A finger's size for every button of a dialog. Close keeps the small button's look by touch too, the
+   same in every dialog and panel (design language 4), with a finger's reach (44) that takes no room:
+   up into the head's padding over it rather than down into what scrolls under the head. */
 @media (pointer: coarse) {
-  .relay-dialog-head button,
+  .relay-dialog-close {
+    position: relative;
+  }
+
+  .relay-dialog-close::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: -4px;
+    left: 0;
+    height: 44px;
+  }
+
   .relay-dialog-foot button,
   .relay-dialog-foot a,
   .dialog-result button,

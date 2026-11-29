@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、716 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、718 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -87,7 +87,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [各 CLI 自己載入的內容，以及 Grok 的信任](#各-cli-自己載入的內容以及-grok-的信任) | [`native.spec.ts`](specs/native.spec.ts) | 6 | [使用者說明 → 各 CLI 自己載入的內容](../docs/user-guide.zh-TW.md#各-cli-自己載入的內容)、[Subagent 與 workflow](../docs/user-guide.zh-TW.md#subagent-與-workflow)、[架構 → 各 CLI 自己載入的內容](../docs/architecture.zh-TW.md#各-cli-自己載入的內容) |
 | [成員的工作紀錄與 AgentsView](#成員的工作紀錄與-agentsview) | [`sessions.spec.ts`](specs/sessions.spec.ts) | 10 | [使用者說明 → 成員的工作紀錄](../docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)、[架構 → Agent 的家目錄與 AgentsView](../docs/architecture.zh-TW.md#agent-的家目錄與-agentsview) |
 | [語音輸入的安裝](#語音輸入的安裝) | [`voice.spec.ts`](specs/voice.spec.ts) | 5 | [使用者說明 → 語音輸入](../docs/user-guide.zh-TW.md#語音輸入)、[架構 → 語音輸入](../docs/architecture.zh-TW.md#語音輸入) |
-| [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 7 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
+| [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
@@ -263,7 +263,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 團隊回答途中送出的訊息先等待，再交給下一位成員 | Claude Code、Grok | 第一位成員慢慢回答時，訊息在等待送出的區塊裡，下一位成員會回答它。 |
 | 用滑鼠時，輸入框的文字在旁邊按鈕的垂直中線上 | Claude Code | 那一行字（先是 placeholder，再是輸入的字）和同一列每個按鈕的中線相差不超過 1px（`composerRowOffset()`）：空白時在**讓團隊繼續**（Let the team continue）旁，輸入後在**送出**（Send）旁，團隊工作時在有邊框的**停止**（Stop）旁，它和其他按鈕一樣高（38px）。 |
 | 輸入框上方那一行，顯示「還在處理」和顯示待決定提醒時一樣高（2 個情境：滑鼠、觸控） | Claude Code | 從團隊進度列到輸入框的距離（差 1px 以內）在顯示 *Still working on it…*（十秒後，頁面的時鐘往前撥）和有核准等待、離開輸入框時（*1 thing needs your decision ›*）相同：那一行只有一個高度，滑鼠與觸控都是 32px。 |
-| 用滑鼠時，輸入框上方的每一行一直延伸到輸入框，從一行的上緣到輸入框，字在正中間 | Claude Code | 長回覆（`e2e:long`）排滿列表：先是 *@Claude answers next*，再是團隊進度列與「還在處理」（頁面的時鐘往前撥十秒）：最後一行的下緣就是輸入框的上緣，每一行上下都沒有外距，字在行的正中間，以畫面看到的為準（從截圖的像素量），相差不超過 2px（WebKit 畫字較低，4px），離輸入框不超過 12px（`linesOverBoxRoom()`）。 |
+| 用滑鼠時，輸入框上方的每一行一直延伸到輸入框，從一行的上緣到輸入框，字在正中間 | Claude Code | 長回覆（`e2e:long`）排滿列表：先是 *@Claude answers next*，再是團隊進度列與「還在處理」（頁面的時鐘往前撥十秒）：最後一行的下緣就是輸入框的上緣，每一行上下都沒有外距，字在行的正中間，以畫面看到的為準（從截圖的像素量），相差不超過 2px（WebKit 畫字較低，4px；Windows 的 Segoe UI 在行裡較低，3px），離輸入框不超過 12px（`linesOverBoxRoom()`）。 |
 | 選的回覆或「改問全隊」不會留到以其他方式開始的執行 | Claude Code | 按**改問全隊**（Ask the whole team），再按回覆的**重試**（Retry）：那次執行進行中，輸入框上方沒有回答對象那一行；結束後又寫著 *@Claude answers next*。 |
 | 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。頭像的字母在圓的正中間（以前列本身的行高讓它偏下）。 |
 | 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |
@@ -830,6 +830,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 郵件的連結帶著描述、版本與系統資訊 | 沒有描述前不能按**寄出回報**，焦點一開始在回報類型；資訊與 `/api/about`、瀏覽器、各 CLI 的版本與語言一致，沒有暫存路徑；`mailto:` 連結有收件地址、取自第一行的主旨與內文；Gmail 連結也一樣；**複製內容**會複製整封郵件；送出後再打開時是空的。 |
 | 送出前關掉的回報會保留，選的類型與主旨會放進郵件 | 類型、主旨與描述在按 Escape 後仍在，郵件寫著 `[Harness Relay] Idea: <主旨>` 與 `Type: Idea`。 |
 | 在手機上，寄出的方式固定在對話框底部，其餘內容從它下面捲過，寄出後的結果也顯示在那裡 | 在 390×640 下對話框是從畫面底部滑出的面板，和畫面一樣寬，高度不超過畫面的 90%；內容會捲動，底部（**用 Gmail 寄**、**複製內容**、**取消**、**寄出回報**）固定在對話框底部，**寄出回報**在畫面中，蓋住從下面捲過的內容，捲到頂端、一半與最後都一樣；從頂端寄出時內容不會移動，底部會說郵件程式已打開；標題列的**關閉**也一直在畫面中。 |
+| 觸控時，關閉是每個面板都一樣的小按鈕，有手指大小的觸控範圍；回報與星星對話框的按鈕都排成一行（英文與中文各一個測試） | 在 320、360 與 412px 寬、以觸控操作：**沒有郵件程式？**、**用 Gmail 寄**與**複製內容**排成一行，沒有被截斷（底部窄時**複製內容**只留圖示，名稱仍在）；**給 Harness Relay 一顆星星**是從底部滑出的面板，**稍後再說**與**到 GitHub 按星星**排成一行；兩個對話框的**關閉**都不到 30px 高，和每個面板的一樣，有 44px 的觸控範圍（它的 `::after`），點它上方 10px 也點得到，對話框隨即關閉。 |
 | 太長而放不進郵件連結的回報放到剪貼簿，郵件請你貼上 | `mailto:` 連結維持在上限內並請你貼上回報，回報已在剪貼簿裡；Gmail 連結仍帶著全部內容。 |
 | 加入的截圖要先上傳或移除，郵件才能送出 | 文字檔會被拒絕並說明原因；PNG 顯示縮圖，兩個送出按鈕都暫停，直到移除它。 |
 | 無法上傳的截圖會說明原因，回報不帶截圖送出 | 假的 `gh` 未登入時，**上傳截圖**顯示和分享對話框一樣的說明（**登入 GitHub**、終端機的指令、再上傳一次），以及改用郵件附上截圖的方法，移除截圖後就能送出。 |
@@ -1061,7 +1062,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - [修改對話的團隊](#修改對話的團隊)的新增成員卡測試，只在支援捲動驅動動畫的瀏覽器（Chromium、WebKit）檢查清單的陰影，因為其他瀏覽器沒有陰影：在 Firefox 中只檢查其餘部分。
 - [複製與分享](#複製與分享)中透過 API 讀取剪貼簿的兩個測試只在 Chromium 執行，「沒有 gh」在 Windows 上跳過，分享頁的下載測試則在 WebKit 中跳過：Playwright 下的 WebKit 不會下載連結打開的任何東西（在沒有框架的頁面、以附件送出也一樣）。
 - [檔案與修改](#檔案與修改)中附加資料夾的測試，在 WebKit 只檢查送出標籤的下載檔名而不下載，因為 WebKit 在 Playwright 下不會下載連結開啟的任何東西；WebKit 的資料夾選擇器會自己略過名稱以點開頭的資料夾，所以它的標籤可能只列出略過了 `node_modules`；空資料夾那一步在 WebKit 也會跳過。
-- [回報問題](#回報問題)中讀取郵件連結的四個測試，在沒有 Navigation API 的瀏覽器中跳過。
+- [回報問題](#回報問題)中讀取郵件連結的四個測試，在沒有 Navigation API 的瀏覽器中跳過；它的兩個觸控測試在 Firefox 中跳過，因為 Firefox 沒有手機模擬。
 - [接手瀏覽器](#接手瀏覽器)在 Windows 上用 Playwright 的 Chromium 啟動對話的瀏覽器，而不是系統的 Chrome 或 Edge：它們在那裡的測試伺服器自己的家目錄下啟動不了（那裡沒有 AppData 資料夾）。
 
 本機預覽情境使用 loopback 主機名稱，並把瀏覽器縮成手機寬度。WebKit 的本機驗證採用已兌換的票券、專屬隨機主機名稱及同 origin 的 Fetch Metadata。Linux CI 另啟用需 Docker 的面板測試：npm 的建置與後端、`Dockerfile` 應用程式、WebSocket 應用程式、終端機程式，以及 compose 應用程式。

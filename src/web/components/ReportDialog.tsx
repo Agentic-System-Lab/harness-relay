@@ -271,13 +271,17 @@ export function ReportDialog({ providers, onClose }: Props) {
               </p>
             )}
             <div className="report-alt">
-              <span className="muted small">{r.noMailApp}</span>
+              <span className="muted small report-alt-label" title={r.noMailApp}>
+                {r.noMailApp}
+              </span>
               <button type="button" className="ghost small-button" disabled={!ready} onClick={sendGmail}>
                 {r.gmail}
               </button>
               <CopyButton
                 className="ghost small-button report-copy"
                 label={r.copy}
+                // Its name where a narrow footer shows the icon alone (styles.css, .report-copy).
+                title={r.copy}
                 icon={<CopyIcon size={14} />}
                 text={whole}
                 // Copied to send by hand, it counts as sent: the mail links to the upload done now, which then

@@ -1,10 +1,8 @@
-import { useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
 import { useT } from '../i18n';
 import { REPO, REPO_URL } from '../star';
 import { StarIcon } from './icons';
-import { useDialog } from './useDialog';
-import { DialogClose } from './DialogShell';
+import { DialogShell } from './DialogShell';
 
 interface Props {
   onClose: () => void;
@@ -14,56 +12,52 @@ interface Props {
  * Asks the user, if Harness Relay serves them well, to star its repository on GitHub: a picture of
  * the repository's page with its Star button being pressed, and a link to it (a new tab; in the
  * desktop app, the system's browser). Opened by the star beside Report a problem in the sidebar.
- * Rendered on the page's body, as the sidebar is moved on a phone (a transform), which would carry
- * a fixed dialog with it.
+ * On the dialogs' frame (design 10.1): on a phone a panel from the bottom, the width of the screen, so
+ * that Later and Star it on GitHub keep to one line at 320px. Rendered on the page's body, as the
+ * sidebar is moved on a phone (a transform), which would carry a fixed dialog with it.
  */
 export function StarDialog({ onClose }: Props) {
   const t = useT();
   const s = t.star;
-  const dialog = useRef<HTMLDivElement>(null);
   /** The link was followed: the dialog thanks the user. */
   const [went, setWent] = useState(false);
-  useDialog(dialog, onClose);
 
-  return createPortal(
-    <div className="modal-scrim" onClick={onClose}>
-      <div
-        ref={dialog}
-        className="modal star-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="star-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="drawer-head">
-          <h2 id="star-title">{s.title}</h2>
-          <DialogClose onClick={onClose} />
-        </header>
-        <p>{s.body}</p>
-
-        <figure className="star-demo">
-          <StarPicture />
-          <figcaption className="muted small">{s.how}</figcaption>
-        </figure>
-
-        {went && (
-          <p className="small star-thanks" role="status">
-            {s.thanks}
-          </p>
-        )}
-        <footer className="star-foot">
-          <button type="button" className="ghost" onClick={onClose}>
+  return (
+    <DialogShell
+      title={s.title}
+      portal
+      className="star-dialog"
+      onClose={onClose}
+      footer={(close) => (
+        <>
+          {/* Over the buttons, in sight however far the body scrolled. */}
+          {went && (
+            <p className="small star-thanks" role="status">
+              {s.thanks}
+            </p>
+          )}
+          <button type="button" className="ghost" onClick={close}>
             {s.later}
           </button>
-          <a className="primary star-go" href={REPO_URL} target="_blank" rel="noopener noreferrer" onClick={() => setWent(true)}>
+          <a
+            className="primary relay-dialog-primary star-go"
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setWent(true)}
+          >
             <StarIcon size={16} />
             <span>{s.open}</span>
           </a>
-        </footer>
-      </div>
-    </div>,
-    document.body,
+        </>
+      )}
+    >
+      <p className="relay-dialog-intro">{s.body}</p>
+      <figure className="star-demo">
+        <StarPicture />
+        <figcaption className="muted small">{s.how}</figcaption>
+      </figure>
+    </DialogShell>
   );
 }
 

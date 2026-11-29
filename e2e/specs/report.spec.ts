@@ -1,7 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { PROVIDER_LABEL, PROVIDERS, type AboutInfo, type ProviderStatus } from '../../src/shared/types';
+import { en } from '../../src/web/locales/en';
+import { zhTW } from '../../src/web/locales/zh-TW';
 import { MAILTO_MAX, REPORT_EMAIL } from '../../src/web/report';
 import { expect, test } from '../fixtures';
 import { CLIS, faked, withEveryCli } from '../support/clis';
@@ -209,6 +211,70 @@ test.describe('reporting a problem', () => {
     // Its title bar too, with Close.
     await expect(dialog.getByRole('button', { name: 'Close' })).toBeInViewport({ ratio: 1 });
   });
+
+  // By touch, from the narrowest phone to a large one, in both languages (design language 4 and 10.1).
+  for (const lang of ['en', 'zh-TW'] as const) {
+    test.describe(`by touch, in ${lang}`, () => {
+      test.use({ lang, hasTouch: true, isMobile: true });
+      test.skip(({ browserName }) => browserName === 'firefox', 'no mobile emulation in Firefox');
+
+      test("Close is every panel's small button with a finger's reach, and the report's and the star's buttons keep to one line", async ({
+        page,
+      }) => {
+        const m = lang === 'en' ? en : zhTW;
+        const fromSidebar = async (name: string) => {
+          if (!(await page.locator('.app.sidebar-open').count())) await page.getByRole('button', { name: m.app.openSidebar }).tap();
+          await page.locator('.sidebar').getByRole('button', { name }).tap();
+        };
+        /** Close as small as a panel's (28px), its 44px reach up over it and a little under it, and a tap above it closes. */
+        const closesAsEveryPanel = async (dialog: Locator) => {
+          await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+          const close = dialog.getByRole('button', { name: m.common.close });
+          const reach = await close.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const x = r.left + r.width / 2;
+            const hits = (y: number) => el.contains(document.elementFromPoint(x, y));
+            return { height: r.height, after: getComputedStyle(el, '::after').height, above: hits(r.top - 12), under: hits(r.bottom + 2) };
+          });
+          expect(reach.height).toBeLessThan(30);
+          expect(reach).toMatchObject({ after: '44px', above: true, under: true });
+          const box = (await close.boundingBox())!;
+          await page.touchscreen.tap(box.x + box.width / 2, box.y - 10);
+          await expect(dialog).toBeHidden();
+        };
+        /** Its items on one line: each one's middle at the first one's, none cut. */
+        const oneLine = (row: Locator) =>
+          row.evaluate((el) => {
+            const mids = [...el.children].map((c) => c.getBoundingClientRect()).map((r) => r.top + r.height / 2);
+            const cut = [...el.querySelectorAll('*')].some((c) => c.scrollWidth > c.clientWidth + 1 && c.clientWidth > 1);
+            return mids.every((y) => Math.abs(y - mids[0]!) <= 1) && !cut && el.scrollWidth <= el.clientWidth;
+          });
+
+        for (const width of [320, 360, 412]) {
+          await page.setViewportSize({ width, height: 800 });
+          await fromSidebar(m.sidebar.report);
+          const report = page.getByRole('dialog', { name: m.report.title });
+          await expect(report).toBeVisible();
+          // No mail app? Send with Gmail, Copy report: one line, Copy report by its icon alone where narrow.
+          const alt = report.locator('.report-alt');
+          await expect(alt.getByRole('button', { name: m.report.gmail })).toBeVisible();
+          await expect(alt.getByRole('button', { name: m.report.copy })).toBeVisible();
+          expect(await oneLine(alt), `report at ${width}`).toBe(true);
+          await closesAsEveryPanel(report);
+
+          await fromSidebar(m.sidebar.star);
+          const star = page.getByRole('dialog', { name: m.star.title });
+          await expect(star).toBeVisible();
+          // A panel from the bottom, the screen's width: Later and Star it on GitHub on one line.
+          const foot = star.locator('.relay-dialog-foot');
+          await expect(foot.getByRole('button', { name: m.star.later })).toBeVisible();
+          await expect(foot.getByRole('link', { name: m.star.open })).toBeVisible();
+          expect(await oneLine(foot), `star at ${width}`).toBe(true);
+          await closesAsEveryPanel(star);
+        }
+      });
+    });
+  }
 
   test('a report too long for the mail link goes on the clipboard, and the mail says to paste it', async ({ page }) => {
     const caught = await catchMail(page);

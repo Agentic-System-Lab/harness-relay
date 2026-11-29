@@ -10717,11 +10717,31 @@ a.share-action {
   gap: 8px;
 }
 
+/* No mail app? Send with Gmail, Copy report: one line at every width (design language 10.1). Where the
+   footer is narrow (a phone's), Copy report shows its icon alone, its name kept for screen readers and
+   in its title, as a file's actions do on a phone; and should a font still be wider than this one, the
+   words before the buttons give way, cut with an ellipsis, never the buttons. */
+.report-foot {
+  container: report-foot / inline-size;
+}
+
 .report-alt {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+
+.report-alt > * {
+  flex: none;
+}
+
+.report-alt > .report-alt-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .report-alt .small-button,
@@ -10729,6 +10749,22 @@ a.share-action {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+@container report-foot (width < 350px) {
+  .report-copy {
+    justify-content: center;
+    min-width: 44px;
+  }
+
+  .report-copy .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* What the agents' sandboxes lack here (Settings → Advanced → Sandboxes, and New chat's dialog: SandboxSetup.tsx) */
@@ -10980,12 +11016,7 @@ a.share-action {
 
 /* Star on GitHub (the sidebar's star beside Report a problem): the repository's page, its Star
    button pressed. The picture's resting state, all reduced motion shows, is the pointer on Star; the
-   press plays a few times, then rests there. */
-.modal.star-dialog {
-  width: min(480px, 100%);
-  overflow-y: auto;
-}
-
+   press plays a few times, then rests there. On the dialogs' frame (StarDialog.tsx). */
 .star-dialog p {
   margin: 0;
 }
@@ -11213,16 +11244,10 @@ a.share-action {
   }
 }
 
+/* In the footer, a line of its own over the buttons. */
 .star-thanks {
+  flex-basis: 100%;
   color: var(--ok);
-}
-
-.star-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .star-go {
@@ -12905,6 +12930,14 @@ summary:focus-visible,
 .still-working > *,
 .team-status > * {
   translate: 0 -1px;
+}
+
+/* An underline ("Ask the whole team", "Ask @Claude instead") is ink under the words too, 3px under their
+   baseline (closer, it would touch the Chinese glyphs, which reach lower): its line is lifted 1px more.
+   Its words are then in the middle on macOS, Linux and Windows alike (Windows' Segoe UI sits 1px lower
+   in a line than the others, which an underline at the line's bottom took past 1px off). */
+.composer-context:has(.route-choice) > * {
+  translate: 0 -2px;
 }
 
 /* After 10 seconds of work (9.3): one quiet line above the message box, which stays usable. */

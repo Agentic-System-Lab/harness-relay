@@ -3,7 +3,7 @@
  * find a member's reply. Locators prefer roles and visible text (English, the tests' default
  * language); CSS classes only where the UI gives nothing else.
  */
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AgentConfig, Conversation, ConversationSettings, Mode, Permission } from '../../src/shared/types';
 import type { RelayServer } from './relay';
 
@@ -356,6 +356,17 @@ export async function composerRowOffset(page: Page): Promise<number> {
       });
     return mids.length ? Math.max(...mids.map((m) => Math.abs(m - textMid))) : Infinity;
   });
+}
+
+/**
+ * How far the room over a line's words may be from the room under them (`linesOverBoxRoom()`'s `inLine`),
+ * in pixels: 2, the words within 1px of the line's middle. WebKit draws glyphs and underlines about 1.5px
+ * lower than Chromium (4), and Windows' Segoe UI sits about 1px lower in its line than macOS's and Linux's
+ * fonts (3), for the same styles.
+ */
+export function inLineTolerance(): number {
+  if (test.info().project.name === 'webkit') return 4;
+  return process.platform === 'win32' ? 3 : 2;
 }
 
 /**

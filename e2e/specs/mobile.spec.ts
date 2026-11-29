@@ -9,6 +9,7 @@ import {
   changeStep,
   composer,
   composerRowOffset,
+  inLineTolerance,
   linesOverBoxRoom,
   finishedReply,
   flowNext,
@@ -869,7 +870,7 @@ test.describe('on a phone', () => {
     const close = async (what: string) => {
       // From the last line's top edge to the box its words are in the middle, as the eye sees them: the line
       // runs down to the box, none of the lines has a margin (a browser's inspector outlines the same box), and
-      // its words are in its middle. WebKit draws glyphs and underlines about 1.5px lower than Chromium.
+      // its words are in its middle (within inLineTolerance(): WebKit and Windows draw words lower).
       const { gap, inLine } = await linesOverBoxRoom(page);
       expect(gap, what).toBeLessThanOrEqual(0.5);
       const margins = await page.evaluate(() =>
@@ -882,7 +883,7 @@ test.describe('on a phone', () => {
         `${what}: ${margins.join(', ')}`,
       ).toBe(true);
       expect(Math.abs(inLine.above - inLine.below), `${what}: ${inLine.above} over, ${inLine.below} under its words`).toBeLessThanOrEqual(
-        test.info().project.name === 'webkit' ? 4 : 2,
+        inLineTolerance(),
       );
       expect(inLine.below, `${what}: close to the box`).toBeLessThanOrEqual(12);
     };
