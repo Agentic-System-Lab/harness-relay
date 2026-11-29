@@ -357,3 +357,37 @@ export async function composerRowOffset(page: Page): Promise<number> {
     return mids.length ? Math.max(...mids.map((m) => Math.abs(m - textMid))) : Infinity;
   });
 }
+
+/**
+ * The room around the lines over the message box (who works now, still working, who answers next, a decision
+ * waiting): from the messages' last line to the first line's words, and from the last line's words to the box.
+ */
+export async function linesOverBoxRoom(page: Page): Promise<{ above: number; below: number }> {
+  // Messages enough to fill the list, scrolled to their end: else the room above is the screen's.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const list = document.querySelector('.messages')!;
+        return list.scrollHeight > list.clientHeight && list.scrollHeight - list.scrollTop - list.clientHeight < 1;
+      }),
+    )
+    .toBe(true);
+  return page.evaluate(() => {
+    const box = document.querySelector('.composer')!.getBoundingClientRect().top;
+    const words = [...document.querySelectorAll('.composer-dock > :is(.team-status, .still-working), .composer-context')]
+      .filter((line) => (line as HTMLElement).offsetParent)
+      .flatMap((line) => {
+        const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        const rects: DOMRect[] = [];
+        for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+          if (!text.textContent!.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          rects.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0));
+        }
+        return rects;
+      });
+    const last = Math.max(...[...document.querySelectorAll('.messages-inner > *')].map((m) => m.getBoundingClientRect().bottom));
+    return { above: Math.min(...words.map((r) => r.top)) - last, below: box - Math.max(...words.map((r) => r.bottom)) };
+  });
+}

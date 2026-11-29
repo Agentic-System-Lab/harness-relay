@@ -40,6 +40,7 @@ import { useDialog } from './useDialog';
 import '../dialogs.css';
 import { Loading } from './Loading';
 import { lastPlace } from '../filePlaces';
+import { DialogClose } from './DialogShell';
 import { PdfPreview } from './PdfPreview';
 
 /** A dialog to browse the conversation's working directory (or an agent's worktree) and preview files. */
@@ -251,9 +252,7 @@ export function FileBrowser({
               ))}
             </select>
           )}
-          <button className="icon-button" onClick={() => leaving(onClose)} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={() => leaving(onClose)} />
         </header>
 
         <div className="file-browser-body">

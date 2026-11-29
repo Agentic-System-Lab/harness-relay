@@ -34,6 +34,7 @@ import { formatBytes, relativeTime } from '../util';
 import { TextContent } from './FileBrowser';
 import { GrokTrustNote } from './GrokTrust';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 import { Loading } from './Loading';
 
 type ItemState = { enabled?: boolean; leftOut?: boolean; stillLoaded?: boolean };
@@ -546,9 +547,7 @@ function ReportedFile({ provider, account, path, onClose }: { provider: Provider
               </button>
             </div>
           )}
-          <button className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         {error ? (
           <p className="error-line">{error}</p>

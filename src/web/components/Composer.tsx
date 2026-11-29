@@ -111,10 +111,11 @@ export function Composer({
   );
   // Who answers what is sent now: a member picked or the one who just answered alone, else the
   // team (a new team in an auto-team chat), or the member the words point back to. Only while the chat
-  // is idle (or a reply's Follow up was picked): while the team works or the lead member designs it, what
-  // is sent waits for the next turn or goes with the question, and the box's placeholder says which.
+  // is idle (or a reply's Follow up was picked while the team works): while the team works or the lead
+  // member designs it, what is sent waits for the next turn or goes with the question, and the box's
+  // placeholder says which. Never while a design is made or waits to be confirmed, a choice or not.
   const route =
-    (!running && !commandRunning && !locked) || followUpChoice
+    !locked && ((!running && !commandRunning) || followUpChoice)
       ? followUpRoute({
           sources,
           choice: followUpChoice?.id,

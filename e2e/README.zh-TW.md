@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、710 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、716 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -47,7 +47,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 13 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
-| [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 61 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
+| [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
@@ -92,7 +92,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 26 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 30 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -253,7 +253,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 略過問題，團隊其他人繼續 | Claude Code、Grok | 按**略過，讓團隊繼續**（Skip, let the team go on），下一位成員回答。 |
 | 接力模式：成員把發言權交給它 @ 的隊友 | Claude Code、Codex | 第一位成員先回答並 @ 第二位，第二位接著回答；之後發言權交還給使用者（共兩則回答）。 |
 | @ 某位成員的訊息只由那位成員回答 | Claude Code、Codex、Grok | 只有 @Grok 回答。 |
-| 直接追問線索的作者，之後由單獨回答的成員接手，也能從回覆追問或改問全隊 | Claude Code、Codex | 兩位都回答後，輸入框上方寫著*The whole team answers next*；最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問（*@QA answers next*）。QA 單獨回答後，預設由 QA 接手。在 Dev 回覆下方的 **Follow up**（標示「Ask @Dev a follow-up question」）按 Enter，游標會移到輸入框，「為什麼？」交給 Dev（*@Dev answers next*）；Dev 單獨回答後，下一題預設仍交給 Dev；除非字句要問全隊（打 *Everyone, what do you think?* 就自己寫著 *The whole team answers next*），或按 **Ask the whole team**：草稿保留，寫著*The whole team answers next*，並提供 **Ask @Dev instead**；送出後兩位都回答。 |
+| 直接追問線索的作者，之後由單獨回答的成員接手，也能從回覆追問或改問全隊 | Claude Code、Codex | 兩位都回答後，輸入框上方寫著*The whole team answers next*；最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問（*@QA answers next*）。QA 單獨回答後，預設由 QA 接手。在 Dev 回覆下方的 追問圖示（名稱「Ask @Dev a follow-up question」，不顯示文字）按 Enter，游標會移到輸入框，「為什麼？」交給 Dev（*@Dev answers next*）；Dev 單獨回答後，下一題預設仍交給 Dev；除非字句要問全隊（打 *Everyone, what do you think?* 就自己寫著 *The whole team answers next*），或按 **Ask the whole team**：草稿保留，寫著*The whole team answers next*，並提供 **Ask @Dev instead**；送出後兩位都回答。 |
 | 之後的回合沒有補充的成員 PASS，提前結束 | Claude Code、Codex | 設定三輪：兩人都回答、兩人都 PASS，沒有第三輪。 |
 | 回答可以停止 | 各一 | 回答串流時按**停止**（Stop），回答以「(stopped)」結束，即時標籤與停止按鈕都消失。 |
 | CLI 協定之內的錯誤顯示在回答上 | 各一 | 各 CLI 以自己的方式回報的錯誤都顯示在回答上：Claude 的錯誤結果、失敗的 Codex 回合、ACP agent 的 JSON-RPC 錯誤（Cursor 則像它實際那樣，把錯誤文字放在回答裡）、Pi 失敗的訊息。 |
@@ -263,6 +263,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 團隊回答途中送出的訊息先等待，再交給下一位成員 | Claude Code、Grok | 第一位成員慢慢回答時，訊息在等待送出的區塊裡，下一位成員會回答它。 |
 | 用滑鼠時，輸入框的文字在旁邊按鈕的垂直中線上 | Claude Code | 那一行字（先是 placeholder，再是輸入的字）和同一列每個按鈕的中線相差不超過 1px（`composerRowOffset()`）：空白時在**讓團隊繼續**（Let the team continue）旁，輸入後在**送出**（Send）旁，團隊工作時在有邊框的**停止**（Stop）旁，它和其他按鈕一樣高（38px）。 |
 | 輸入框上方那一行，顯示「還在處理」和顯示待決定提醒時一樣高（2 個情境：滑鼠、觸控） | Claude Code | 從團隊進度列到輸入框的距離（差 1px 以內）在顯示 *Still working on it…*（十秒後，頁面的時鐘往前撥）和有核准等待、離開輸入框時（*1 thing needs your decision ›*）相同：那一行只有一個高度，滑鼠 32px、觸控 44px。 |
+| 用滑鼠時，輸入框上方的每一行字都貼近輸入框，在最後一則訊息與輸入框之間置中 | Claude Code | 長回覆（`e2e:long`）排滿列表：先是 *@Claude answers next*，再是團隊進度列與「還在處理」（頁面的時鐘往前撥十秒），字離輸入框都不超過 12px，離訊息最後一行一樣遠，相差不超過 2px（`linesOverBoxRoom()`）。 |
+| 選的回覆或「改問全隊」不會留到以其他方式開始的執行 | Claude Code | 按**改問全隊**（Ask the whole team），再按回覆的**重試**（Retry）：那次執行進行中，輸入框上方沒有回答對象那一行；結束後又寫著 *@Claude answers next*。 |
 | 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。頭像的字母在圓的正中間（以前列本身的行高讓它偏下）。 |
 | 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |
 
@@ -535,7 +537,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 用滑鼠與按鍵透過畫面串流登入，附上給助理的話交回 | 卡片（agent 的原因、網頁、使用者登入的帳號會留在對話的瀏覽器中）、側邊欄的**需要你**；**在這裡顯示** 開啟面板，網址就是那個網頁；在畫面上點一下讓欄位取得焦點，在打字框打的按鍵和輸入法的文字會送到欄位，點按鈕送出（網頁的伺服器收到 `someone注音`），網址也跟著變；**先隱藏**、在卡片上寫給助理的話、**完成，交回給成員**；回覆只說使用者交回了，附上那句話，絕不包含打的字；卡片顯示**已交回（在聊天中）**。 |
+| 用滑鼠與按鍵透過畫面串流登入，附上給助理的話交回 | 卡片（agent 的原因、網頁、使用者登入的帳號會留在對話的瀏覽器中）、側邊欄的**需要你**；**在這裡顯示** 開啟面板，網址就是那個網頁；在畫面上點一下讓欄位取得焦點，在打字框打的按鍵和輸入法的文字會送到欄位，點按鈕送出（網頁的伺服器收到 `someone注音`），網址也跟著變；**關閉**（瀏覽器仍在使用者手上）、在卡片上寫給助理的話、**完成，交回給成員**；回覆只說使用者交回了，附上那句話，絕不包含打的字；卡片顯示**已交回（在聊天中）**。 |
 | 婉拒 | 附上一句話按**不用了**：agent 會聽到，卡片顯示**已婉拒**，沒有送出任何東西。 |
 | 從視窗交回 | 設定 `RELAY_HEADLESS_WINDOWS=on`（代替能顯示視窗的電腦，視窗以無頭模式開啟）時，卡片說明視窗會開在哪裡，按 **Open in a window** 不會開面板：卡片說明瀏覽器開在那裡的視窗中；按 **Done: hand it back** 後，agent 拿回在沒有視窗的瀏覽器中重新開啟的網頁，卡片顯示 **Handed back (in a window)**。 |
 | 在手機上，中文介面 | 390 像素寬、繁體中文的觸控螢幕：面板佔滿螢幕，在畫面上點一下就是點擊，在打字框打的字會送到網頁，**完成，交回給成員** 交回。 |
@@ -910,6 +912,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 用觸控時，輸入框的文字在按鈕的垂直中線上（2 個情境，英文與中文） | Claude Code | 按鈕是手指大小的 44px，那一行字和同一列每個按鈕的中線相差不超過 1px：空白時（placeholder 在**讓團隊繼續**旁）、輸入後，以及團隊工作時（在**停止**與**送出**旁，用點的：觸控時 Enter 是換行）。 |
 | 「檔案」裡檔案的動作排成一行，⋯ 的「複製路徑」在畫面內打開（2 個情境，英文與中文） | — | 在 412 與 360px 打開 Markdown 檔：編輯、預覽／原始內容、下載、重新整理與 ⋯ 在同一行（編輯與下載只顯示圖示，螢幕閱讀器仍讀得到名稱），預覽與原始內容完整顯示；⋯ 的選單（有**複製路徑**）在畫面內打開。 |
+| 設定的分類在頁面捲動時固定在頂端，在選單按鈕旁 | — | 頁面頂端時在標題下；捲動後在最上方，與選單按鈕的垂直中線相差不超過 1px，排在它旁邊，從那裡仍能打開**進階**（Advanced）；連結打開的卡片（`#/settings/voice`）出現在它下方。 |
+| 用觸控時，輸入框上方的每一行字都貼近輸入框，在最後一則訊息與輸入框之間置中 | Claude Code | 和用滑鼠時一樣（見「成員如何輪流發言」），這一行高 24px：**改問全隊**（Ask the whole team）仍有 44px 的觸控範圍。 |
+| 團隊回答後收合的團隊設計只占一行，只截斷名字（2 個情境，英文與中文） | Claude Code | 直接採用首席成員組的團隊；五個名字、320px 寬時仍是一行，在卡片內：名字以「…」結尾，*Answered:*／已回答與**查看團隊**完整。 |
 | 從電腦首頁連接手機 | — | 側欄和收合後的首頁入口可直達「連接手機」內的配對操作。登出仍在「已登入的瀏覽器」中。手機能切換 Android／iPhone 圖解並開啟通知設定，關閉網頁、登出後電腦端狀態會更新。 |
 | 安裝 Tailscale 後配對 | — | 下載碼與登入碼分開；用帶有 8443 port 的模擬分享位址產生連結，獨立瀏覽器用真實代碼登入一次。 |
 | 遺失送出回應、核准與下載 | Claude Code | 任務送達後切斷回應，重新送出只執行一次。手機斷線時另一個用戶端核准，模擬通知開啟後取得最新結果並下載報告。 |

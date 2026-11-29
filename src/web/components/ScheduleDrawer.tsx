@@ -23,6 +23,7 @@ import { MemberDots } from './MemberDots';
 import { readUploads } from './MessageFiles';
 import { ScheduleForm } from './ScheduleForm';
 import { ScheduleHookPanel, ScheduleProgress } from './ScheduleTracking';
+import { DialogClose } from './DialogShell';
 import { useDialog } from './useDialog';
 
 /** The form of a saved schedule, or of a new one (every day at nine, the suggested time). */
@@ -235,9 +236,7 @@ export function ScheduleDrawer({
       >
         <header className="drawer-head">
           <h2>{t.schedule.title}</h2>
-          <button className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <p className="muted small">{t.schedule.intro}</p>
 

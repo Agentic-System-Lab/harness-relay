@@ -30,6 +30,7 @@ import '../dialogs.css';
 // The publish dialog comes only when the user opens it.
 const PublishDialog = lazyPart(() => import('./PublishDialog').then((m) => m.PublishDialog));
 import { ChevronIcon, ExternalIcon } from './icons';
+import { DialogClose } from './DialogShell';
 import { Loading } from './Loading';
 
 // xterm.js comes only with a container preview's terminal.
@@ -400,9 +401,7 @@ export function AppPreview({
       >
         <header className="drawer-head">
           <h2>{p.title}</h2>
-          <button type="button" className="icon-button" aria-label={t.common.close} onClick={onClose}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
           {/* Once the page shows (design §10.3): Refresh, Open in new window, Publish, in a row under the title. */}
           {pageShown && session && (
             <div className="app-preview-toolbar">

@@ -26,6 +26,7 @@ import { cardEntry } from '../memory';
 import { api } from '../api';
 import { settingsHref } from '../route';
 import {
+  aroundNames,
   activityCounts,
   enterSends,
   foldedDetail,
@@ -1176,16 +1177,21 @@ function PlanCard({
       </div>
     </PlanCardLayout>
   );
-  if (foldable && !open)
+  if (foldable && !open) {
+    // One line (design 3): only the names give way, cut with an ellipsis, never the words around them
+    // ("answered", before them in English and after them in Chinese) nor View team.
+    const names = answeredBy ?? (plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator);
+    const sentence = answeredBy ? (answering ? t.plan.answering : t.plan.answered) : t.plan.confirmedTeam;
+    const [before, after] = aroundNames(sentence);
     return (
       <section className="plan-card plan-folded" aria-label={t.plan.title}>
         <Logo size={16} />
-        <span>
-          {answeredBy
-            ? answering
-              ? t.plan.answering(answeredBy)
-              : t.plan.answered(answeredBy)
-            : t.plan.confirmedTeam((plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator))}
+        <span className="plan-folded-text">
+          {before && <span>{before}</span>}
+          <span className="plan-folded-names" title={names}>
+            {names}
+          </span>
+          {after && <span>{after}</span>}
         </span>
         <span className="plan-fold-sep" aria-hidden>
           ·
@@ -1200,6 +1206,7 @@ function PlanCard({
         </div>
       </section>
     );
+  }
   return card(false);
 }
 
@@ -2023,13 +2030,12 @@ function AgentMessage({
             {onFollowUp && copyable && !msg.passed && msg.status === 'done' && (
               <button
                 type="button"
-                className="msg-action text-action"
+                className="msg-action icon-action"
                 title={followUpLabel}
                 aria-label={followUpLabel}
                 onClick={() => onFollowUp(msg.id)}
               >
                 <FollowUpIcon size={16} />
-                <span aria-hidden>{t.message.followUpText}</span>
               </button>
             )}
             {copyable && onShare && (

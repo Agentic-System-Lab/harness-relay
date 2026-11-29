@@ -32,6 +32,7 @@ import {
 } from '../handover';
 import { useT } from '../i18n';
 import { isAppWindow } from '../update';
+import { DialogClose } from './DialogShell';
 import { useDialog } from './useDialog';
 
 type ApprovalPart = Extract<MessagePart, { type: 'approval' }>;
@@ -563,9 +564,7 @@ export function HandoverPanel({
           <button type="button" className="primary small-button" disabled={busy} onClick={onDone}>
             {t.browserHandover.done}
           </button>
-          <button type="button" className="ghost small-button" onClick={onHide}>
-            {p.hide}
-          </button>
+          <DialogClose onClick={onHide} />
         </header>
         <p className="handover-why muted small" title={reason}>
           {reason}

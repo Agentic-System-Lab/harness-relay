@@ -1,7 +1,17 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures';
-import { composer, composerRowOffset, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
+import {
+  TURN_MS,
+  composer,
+  linesOverBoxRoom,
+  composerRowOffset,
+  finishedReply,
+  openTeamChat,
+  replies,
+  send,
+  settled,
+} from '../support/app';
 import { chatWith, CLIS, eachCli, withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -97,7 +107,9 @@ test.describe('how members take turns', () => {
     await expect(followUp).toHaveAttribute('title', 'Ask @Dev a follow-up question');
     // QA answered alone: QA answers next, until another reply is picked.
     await expect(page.getByRole('status').filter({ hasText: '@QA answers next' })).toBeVisible();
-    await expect(followUp).toHaveText('Follow up');
+    // An icon like the reply's other actions, its words in its title and for a screen reader only.
+    await expect(followUp).toHaveClass(/icon-action/);
+    await expect(followUp).toHaveText('');
     await expect(followUp.locator('svg[aria-hidden="true"]')).toBeVisible();
     await followUp.focus();
     await followUp.press('Enter');
@@ -294,6 +306,49 @@ for (const touch of [false, true])
       expect(Math.abs((await gap()) - working)).toBeLessThanOrEqual(1);
     });
   });
+
+test('a reply picked, or the whole team, does not outlive a run started another way (Retry): no line about it while the run goes', async ({
+  page,
+  relay,
+}) => {
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  await send(page, 'Hi');
+  const reply = await finishedReply(page, 'Claude');
+  const route = page.locator('.composer-context .follow-up-route');
+  await expect(route).toContainText('@Claude answers next');
+  await route.getByRole('button', { name: 'Ask the whole team' }).click();
+  await expect(route).toContainText('The whole team answers next');
+  // Retried from the reply, not sent from the box: the choice was for before this run.
+  await reply.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await expect(route).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: TURN_MS });
+  await expect(route).toContainText('@Claude answers next');
+});
+
+test('the lines over the message box sit close to it, in the middle between the last message and the box, with a mouse', async ({
+  page,
+  relay,
+}) => {
+  await page.clock.install();
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  // A reply long enough that the messages reach the lines.
+  await send(page, 'Tell me everything e2e:long');
+  await finishedReply(page, 'Claude');
+  await expect(page.locator('.composer-context')).toContainText('@Claude answers next');
+  const close = async (what: string) => {
+    const { above, below } = await linesOverBoxRoom(page);
+    expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(12);
+    expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(2);
+  };
+  await close('who answers next');
+  // The team at work, then still working after ten seconds: its two lines as close.
+  await send(page, 'Take your time e2e:slow=40');
+  await expect(page.locator('.team-status')).toBeVisible();
+  await page.clock.fastForward(11_000);
+  await expect(page.locator('.still-working')).toBeVisible();
+  await close('still working');
+});
 
 test.describe('the team status row', () => {
   test('a member that failed stays in it after the run, with Retry, which asks it again', async ({ page, relay }) => {

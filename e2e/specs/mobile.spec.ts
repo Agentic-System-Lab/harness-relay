@@ -9,6 +9,7 @@ import {
   changeStep,
   composer,
   composerRowOffset,
+  linesOverBoxRoom,
   finishedReply,
   flowNext,
   homePage,
@@ -16,6 +17,7 @@ import {
   openTeamChat,
   openMoreSettings,
   openSettingsCategory,
+  TURN_MS,
 } from '../support/app';
 import { logged, withClis } from '../support/clis';
 
@@ -767,6 +769,121 @@ test.describe('on a phone', () => {
           expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
           await actions.locator('.more-menu-button').tap();
         }
+      });
+    });
+
+  test("Settings' categories stay at the top as the page scrolls, beside the menu button, and a card a link opens comes out below them", async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings`);
+    const nav = page.getByRole('navigation', { name: 'Settings categories' });
+    await expect(nav).toBeVisible();
+    const place = () =>
+      page.evaluate(() => {
+        const band = document.querySelector('.settings-categories')!.getBoundingClientRect();
+        const link = document.querySelector('.settings-categories a')!.getBoundingClientRect();
+        const menu = document.querySelector('.menu-button')!.getBoundingClientRect();
+        return {
+          top: band.top,
+          bottom: band.bottom,
+          link: link.top + link.height / 2,
+          linkLeft: link.left,
+          menu: menu.top + menu.height / 2,
+          menuRight: menu.right,
+        };
+      });
+    // At the page's top they are under its title.
+    expect((await place()).top).toBeGreaterThan(100);
+    await expect(nav).not.toHaveClass(/stuck/);
+    await page.locator('.settings-page').evaluate((el) => el.scrollBy(0, 600));
+    await expect(nav).toHaveClass(/stuck/);
+    // Scrolled: at the very top, in the middle of the menu button's height and beside it.
+    await expect.poll(async () => (await place()).linkLeft - (await place()).menuRight).toBeGreaterThanOrEqual(4);
+    const stuck = await place();
+    expect(stuck.top).toBe(0);
+    expect(Math.abs(stuck.link - stuck.menu)).toBeLessThanOrEqual(1);
+    await nav.getByRole('link', { name: 'Advanced', exact: true }).tap();
+    await expect(nav.getByRole('link', { name: 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
+    // A card a link opens, lower on its page: below them, not under them.
+    await page.goto(`${relay.base}/#/settings/voice`);
+    await expect(nav).toHaveClass(/stuck/);
+    await expect
+      .poll(async () => Math.round((await page.locator('#settings-voice').boundingBox())!.y - (await place()).bottom))
+      .toBeGreaterThanOrEqual(8);
+  });
+
+  test('the lines over the message box sit close to it, in the middle between the last message and the box, by touch', async ({
+    page,
+    relay,
+  }) => {
+    await page.clock.install();
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    const ask = async (text: string) => {
+      await composer(page).fill(text);
+      await page.locator('.composer .send').tap();
+    };
+    // A reply long enough that the messages reach the lines.
+    await ask('Tell me everything e2e:long');
+    await finishedReply(page, 'Claude');
+    await expect(page.locator('.composer-context')).toContainText('@Claude answers next');
+    const close = async (what: string) => {
+      const { above, below } = await linesOverBoxRoom(page);
+      expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(12);
+      expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(2);
+    };
+    await close('who answers next');
+    // A finger's size to tap "Ask the whole team" though the line is 24px: its reach is 44px.
+    const reach = await page
+      .locator('.route-choice')
+      .evaluate((b) => Number.parseFloat(getComputedStyle(b, '::after').height || '0') || b.getBoundingClientRect().height);
+    expect(reach).toBeGreaterThanOrEqual(44);
+    await ask('Take your time e2e:slow=40');
+    await expect(page.locator('.team-status')).toBeVisible();
+    await page.clock.fastForward(11_000);
+    await expect(page.locator('.still-working')).toBeVisible();
+    await close('still working');
+  });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`a team design folded once it answered keeps to one line, only its names cut (${lang})`, async ({ page, relay }) => {
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { autoTeam: true, autoConfirm: true });
+        await composer(page).fill('Hello there');
+        await page.locator('.composer .send').tap();
+        await finishedReply(page, 'Claude', TURN_MS * 2);
+        const folded = page.locator('.plan-card.plan-folded');
+        const answered = lang === 'en' ? 'Answered:' : '已回答';
+        await expect(folded).toContainText(answered);
+        // A team of five on a narrow phone: the names give way, never "answered" nor View team.
+        await folded.locator('.plan-folded-names').evaluate((el) => {
+          el.textContent = ['@Comedian', '@Claude', '@Codex', '@Researcher', '@Critic'].join('、');
+        });
+        await page.setViewportSize({ width: 320, height: 700 });
+        const line = await folded.evaluate((el) => {
+          const kids = [...el.querySelectorAll(':scope > *, .plan-folded-text > *')].filter((c) => (c as HTMLElement).offsetParent);
+          const middles = new Set(
+            kids.map((c) => {
+              const b = c.getBoundingClientRect();
+              return Math.round((b.top + b.height / 2) / 4);
+            }),
+          );
+          const cut = (s: string) => {
+            const e = el.querySelector(s) as HTMLElement;
+            return e.scrollWidth > e.clientWidth;
+          };
+          return {
+            lines: middles.size,
+            names: cut('.plan-folded-names'),
+            unfold: cut('.plan-unfold'),
+            inside:
+              Math.round(Math.max(...kids.map((c) => c.getBoundingClientRect().right))) <= Math.round(el.getBoundingClientRect().right),
+          };
+        });
+        expect(line).toEqual({ lines: 1, names: true, unfold: false, inside: true });
+        await expect(folded.getByRole('button', { name: lang === 'en' ? 'View team' : '查看團隊' })).toBeVisible();
+        await expect(folded.locator('.plan-folded-text')).toContainText(answered);
       });
     });
 

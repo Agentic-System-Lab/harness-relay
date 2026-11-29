@@ -106,8 +106,8 @@ test.describe('taking over the browser', () => {
       await expect.poll(() => site.posted).toEqual(['someone注音']);
       await expect(panel.getByLabel('Address')).toHaveValue(`${site.url}home`);
 
-      // Hidden for a moment, the note written on the card, handed back there.
-      await panel.getByRole('button', { name: 'Hide for now' }).click();
+      // Closed for a moment (the browser stays in the user's hands), the note written on the card, handed back there.
+      await panel.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(panel).toBeHidden();
       await expect(card).toContainText('In your hands');
       await card.getByPlaceholder('A note to the member (optional)').fill('Signed in as someone');

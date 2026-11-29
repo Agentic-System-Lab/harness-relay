@@ -11,6 +11,7 @@ import { MicIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { useDialog } from './useDialog';
 import { settingsHref } from '../route';
+import { DialogClose } from './DialogShell';
 import { Loading } from './Loading';
 
 type RecState = 'idle' | 'starting' | 'recording' | 'transcribing';
@@ -263,9 +264,7 @@ function VoiceSetupDialog({
       >
         <header className="drawer-head">
           <h2>{t.voice.dialogTitle}</h2>
-          <button className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
 
         {!status || !engine ? (

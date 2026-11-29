@@ -269,6 +269,24 @@ export function SettingsPage({
   };
   const tools = useToolLibrary();
 
+  // On a phone the categories stay at the top of the page as it scrolls (design 8.5), beside the menu
+  // button: `stuck` once they reach it, so that they make room for the button.
+  const categories = useRef<HTMLElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const nav = categories.current;
+    const page = nav?.closest('.settings-page');
+    if (!nav || !page) return;
+    const check = () => setStuck(page.scrollTop > 0 && nav.getBoundingClientRect().top - page.getBoundingClientRect().top < 1);
+    check();
+    page.addEventListener('scroll', check, { passive: true });
+    window.addEventListener('resize', check);
+    return () => {
+      page.removeEventListener('scroll', check);
+      window.removeEventListener('resize', check);
+    };
+  }, []);
+
   return (
     <div className="page scroll settings-page">
       <div className="page-inner settings-layout">
@@ -283,7 +301,7 @@ export function SettingsPage({
         </header>
 
         <div className="settings-body">
-          <nav className="settings-categories" aria-label={t.settings.categoriesLabel}>
+          <nav ref={categories} className={`settings-categories ${stuck ? 'stuck' : ''}`} aria-label={t.settings.categoriesLabel}>
             {draftLink}
             <ul>
               {SETTINGS_CATEGORIES.map((c) => (
