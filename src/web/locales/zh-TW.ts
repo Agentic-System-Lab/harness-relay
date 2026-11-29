@@ -3266,6 +3266,8 @@ export const zhTW = {
     openRaw: '在新分頁開啟',
     download: '下載',
     downloadHint: (name: string) => `把 ${name} 下載到這台裝置`,
+    pdfPages: (n: number) => `${n} 頁`,
+    pdfPage: (n: number, total: number) => `第 ${n} 頁，共 ${total} 頁`,
     lines: (n: number) => `${n} 行`,
     back: '返回列表',
     linkHint: '符號連結',

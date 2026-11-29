@@ -40,6 +40,7 @@ import { useDialog } from './useDialog';
 import '../dialogs.css';
 import { Loading } from './Loading';
 import { lastPlace } from '../filePlaces';
+import { PdfPreview } from './PdfPreview';
 
 /** A dialog to browse the conversation's working directory (or an agent's worktree) and preview files. */
 export function FileBrowser({
@@ -592,9 +593,13 @@ function Preview({
     });
   }, [conv.id, root, path]);
   useEffect(load, [load]);
-  const editable = canEdit({ writable }, preview);
+  // A PDF is drawn (PdfPreview), whatever the server took it for: a small one reads as text, and is not edited.
+  const isPdf = /\.pdf$/i.test(name);
+  const [pdfPages, setPdfPages] = useState<number>();
+  useEffect(() => setPdfPages(undefined), [conv.id, root, path]);
+  const editable = !isPdf && canEdit({ writable }, preview);
   // A text file it could edit in a folder where it may write: here it may not (design §11.3, no permission).
-  const lockedHere = !writable && canEdit({ writable: true }, preview);
+  const lockedHere = !isPdf && !writable && canEdit({ writable: true }, preview);
   const showLoading = useAfter(!preview && !error, SHOW_LOADING_MS);
   const stillLoading = useAfter(!preview && !error, STILL_WORKING_MS);
   /** Editing, while the file can still be edited (not once a reload found it too large or gone). */
@@ -635,11 +640,15 @@ function Preview({
           {preview && (
             <span className="muted small">
               {formatBytes(preview.size)}
-              {showNotebook
-                ? ` · ${t.files.cells(notebook.cells.length)}`
-                : preview.kind === 'text' && preview.text
-                  ? ` · ${t.files.lines(lineCount(preview.text))}`
-                  : ''}{' '}
+              {isPdf
+                ? pdfPages
+                  ? ` · ${t.files.pdfPages(pdfPages)}`
+                  : ''
+                : showNotebook
+                  ? ` · ${t.files.cells(notebook.cells.length)}`
+                  : preview.kind === 'text' && preview.text
+                    ? ` · ${t.files.lines(lineCount(preview.text))}`
+                    : ''}{' '}
               · {relativeTime(preview.mtime, t)}
             </span>
           )}
@@ -717,6 +726,18 @@ function Preview({
         ) : (
           <Loading />
         ))
+      ) : isPdf ? (
+        <PdfPreview
+          key={`${root}:${path}:${preview.size}:${preview.mtime}`}
+          url={api.downloadFileUrl(conv.id, root, path)}
+          onPages={setPdfPages}
+          fallback={
+            <div className="preview-empty preview-unshown">
+              <p className="muted">{t.files.binary}</p>
+              {download}
+            </div>
+          }
+        />
       ) : preview.kind === 'image' ? (
         <div className="preview-media">
           <img src={raw} alt={name} />

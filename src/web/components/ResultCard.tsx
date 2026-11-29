@@ -13,6 +13,9 @@ export interface FilePlace {
   path: string;
 }
 
+/** The largest PDF whose first lines a card reads (its bytes come to the page whole). */
+const PDF_LINES_MAX_BYTES = 10 * 1024 * 1024;
+
 /** Each conversation's roots, asked once a while (a turn may add a worktree). */
 const rootsAsked = new Map<string, { at: number; roots: Promise<FileRoot[]> }>();
 const ROOTS_FOR_MS = 10_000;
@@ -76,13 +79,16 @@ function ResultCard({ convId, file, onOpen }: { convId: string; file: ResultFile
         }
         const p = await api.previewFile(convId, place.root, place.path);
         if (stop) return;
-        setPreview({
-          state: 'ready',
-          place,
-          size: p.size,
-          lines: file.lines && p.kind === 'text' ? previewLines(p.text ?? '', file.ext) : [],
-          image: p.kind === 'image',
-        });
+        const ready = { state: 'ready' as const, place, size: p.size, image: p.kind === 'image' };
+        setPreview({ ...ready, lines: file.lines && p.kind === 'text' ? previewLines(p.text ?? '', file.ext) : [] });
+        // A PDF's first lines, read from its first page by pdf.js (loaded now), when it is not too large.
+        if (file.ext === 'pdf' && p.size <= PDF_LINES_MAX_BYTES) {
+          const pdf = await import('../pdf');
+          const lines = await pdf
+            .pdfFirstLines(await pdf.fileBytes(api.downloadFileUrl(convId, place.root, place.path), PDF_LINES_MAX_BYTES))
+            .catch(() => []);
+          if (!stop && lines.length) setPreview({ ...ready, lines });
+        }
       } catch (e) {
         if (!stop)
           setPreview(e instanceof ApiError && e.status === 404 ? { state: 'missing' } : { state: 'ready', lines: [], image: false });

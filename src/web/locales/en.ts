@@ -3277,6 +3277,8 @@ export const en: Messages = {
     openRaw: 'Open in a new tab',
     download: 'Download',
     downloadHint: (name) => `Save ${name} to this device`,
+    pdfPages: (n) => (n === 1 ? '1 page' : `${n} pages`),
+    pdfPage: (n, total) => `Page ${n} of ${total}`,
     lines: (n) => (n === 1 ? '1 line' : `${n} lines`),
     back: 'Back to the list',
     linkHint: 'Symbolic link',

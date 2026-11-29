@@ -9086,6 +9086,29 @@ summary + .checks-editor-body {
   margin: 0;
 }
 
+/* A PDF in the Files panel (PdfPreview): its pages one under another, each a white sheet the panel's width,
+   kept at its shape until drawn. */
+.pdf-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface);
+  border-radius: 10px;
+}
+
+.pdf-page {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
 .preview-media {
   flex: 1;
   min-height: 0;

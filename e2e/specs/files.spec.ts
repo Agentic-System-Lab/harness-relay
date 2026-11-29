@@ -183,6 +183,46 @@ test.describe('files and changes', () => {
     expect(readFileSync(join(relay.workDir, 'notes', 'summary.md'), 'utf8')).toBe('Written by Claude (Claude Code).\n');
   });
 
+  test("a PDF is drawn page by page in Files, and a reply's PDF shows its first lines on its result card", async ({ page, relay }) => {
+    writeFileSync(join(relay.workDir, 'broken.pdf'), 'not a PDF at all\n');
+    await startChat(page, 'Write the report e2e:pdf=notes/report.pdf', { permission: 'edit' });
+    await confirmTeam(page);
+    const reply = await finishedReply(page, 'Claude');
+    // Its first page's lines, read by pdf.js (the fake's SAMPLE_PAGES).
+    const card = reply.getByRole('region', { name: 'report.pdf' });
+    await expect(card.locator('.result-card-preview p')).toHaveText([
+      'Quarterly summary',
+      'Revenue up 12% on last quarter',
+      'Next: hire two engineers',
+    ]);
+    await expect(card.locator('.result-card-head')).toContainText('PDF ·');
+
+    // Open: its pages drawn in the Files panel, the count in its title line, and nothing to edit.
+    await card.getByRole('button', { name: 'Open' }).click();
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    await expect(browser.locator('.preview-title')).toContainText('2 pages');
+    const pages = browser.locator('canvas.pdf-page');
+    await expect(pages).toHaveCount(2);
+    await expect(browser.getByRole('img', { name: 'Page 1 of 2' })).toHaveClass(/drawn/);
+    const inked = await pages.first().evaluate((canvas: HTMLCanvasElement) => {
+      const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i]! < 128) dark++;
+      return dark;
+    });
+    expect(inked, 'the first page has its text drawn').toBeGreaterThan(200);
+    await expect(browser.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+
+    // A file named .pdf that is not one: shown as what cannot be shown, with Download.
+    await browser
+      .locator('.file-crumbs')
+      .getByRole('button', { name: relay.workDir.split(/[\\/]/).pop()!, exact: true })
+      .click();
+    await browser.locator('.file-list').getByText('broken.pdf', { exact: true }).click();
+    await expect(browser.locator('.preview-unshown')).toContainText("This file can't be shown here.");
+    await expect(browser.locator('.preview-unshown').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'broken.pdf');
+  });
+
   test('grok: a read-only chat that refuses automatically says why', async ({ page, relay }) => {
     await openTeamChat(page, relay, [{ name: 'Grok', provider: 'grok' }], { approvals: 'deny' });
     await send(page, 'Write it e2e:write=out.txt');
