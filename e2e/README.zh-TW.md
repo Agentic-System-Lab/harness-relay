@@ -263,7 +263,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 團隊回答途中送出的訊息先等待，再交給下一位成員 | Claude Code、Grok | 第一位成員慢慢回答時，訊息在等待送出的區塊裡，下一位成員會回答它。 |
 | 用滑鼠時，輸入框的文字在旁邊按鈕的垂直中線上 | Claude Code | 那一行字（先是 placeholder，再是輸入的字）和同一列每個按鈕的中線相差不超過 1px（`composerRowOffset()`）：空白時在**讓團隊繼續**（Let the team continue）旁，輸入後在**送出**（Send）旁，團隊工作時在有邊框的**停止**（Stop）旁，它和其他按鈕一樣高（38px）。 |
 | 輸入框上方那一行，顯示「還在處理」和顯示待決定提醒時一樣高（2 個情境：滑鼠、觸控） | Claude Code | 從團隊進度列到輸入框的距離（差 1px 以內）在顯示 *Still working on it…*（十秒後，頁面的時鐘往前撥）和有核准等待、離開輸入框時（*1 thing needs your decision ›*）相同：那一行只有一個高度，滑鼠與觸控都是 24px。 |
-| 用滑鼠時，輸入框上方的每一行字都貼近輸入框，在最後一則訊息與輸入框之間置中 | Claude Code | 長回覆（`e2e:long`）排滿列表：先是 *@Claude answers next*，再是團隊進度列與「還在處理」（頁面的時鐘往前撥十秒），字離輸入框都不超過 12px，離訊息最後一行一樣遠，相差不超過 2px（`linesOverBoxRoom()`）。 |
+| 用滑鼠時，輸入框上方的每一行字都貼近輸入框，在最後一則訊息與輸入框之間置中 | Claude Code | 長回覆（`e2e:long`）排滿列表：先是 *@Claude answers next*，再是團隊進度列與「還在處理」（頁面的時鐘往前撥十秒），字離輸入框都不超過 12px，離訊息最後一行一樣遠，相差不超過 3px（列表捲動停在整數像素上；`linesOverBoxRoom()`）。 |
 | 選的回覆或「改問全隊」不會留到以其他方式開始的執行 | Claude Code | 按**改問全隊**（Ask the whole team），再按回覆的**重試**（Retry）：那次執行進行中，輸入框上方沒有回答對象那一行；結束後又寫著 *@Claude answers next*。 |
 | 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。頭像的字母在圓的正中間（以前列本身的行高讓它偏下）。 |
 | 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |

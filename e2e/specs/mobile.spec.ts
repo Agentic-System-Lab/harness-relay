@@ -869,7 +869,8 @@ test.describe('on a phone', () => {
     const close = async (what: string) => {
       const { above, below } = await linesOverBoxRoom(page);
       expect(below, `${what}: ${below} below`).toBeLessThanOrEqual(12);
-      expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(2);
+      // Within 3px: the list's end lands on a whole pixel when scrolled, up to 2px off its last line.
+      expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(3);
     };
     await close('who answers next');
     // A finger's size (44px) to tap "Ask the whole team" though the line is 24px: where a tap lands on it.
