@@ -66,6 +66,8 @@ const PROSE = [
   'e2e/README*.md',
   'desktop/README*.md',
   'site/DESIGN-GUIDELINES.md',
+  // The design language and its mock-ups: read by people, built and run by nothing.
+  'design/**',
 ];
 
 // The UI build includes both local OAuth setup guides and the images referenced by their steps.

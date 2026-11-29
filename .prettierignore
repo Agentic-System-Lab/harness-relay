@@ -15,3 +15,6 @@ test/fixtures/
 # The landing page's HTML: its whitespace and JSON-LD as written (site/DESIGN-GUIDELINES.md), and
 # the search engines' verification files, which must stay byte for byte.
 site/**/*.html
+
+# The design language's mock-ups (design/preview/): hand-written slides, kept as their author wrote them.
+design/
