@@ -256,7 +256,15 @@ describe('npm run dev: ports on this computer', () => {
   });
 
   it('takes the next port when the first one is taken', async () => {
-    const taken = await listen('127.0.0.1');
+    // A port taken whose next one this computer lets a program listen on: Windows reserves ranges of ports
+    // (Hyper-V's, WinNAT's), which refuse with EACCES, and the system's own ports can lie right below one.
+    let taken = 0;
+    for (let i = 0; i < 20 && !taken; i++) {
+      const port = await listen('127.0.0.1');
+      const next = await Promise.all(LOCAL_BINDS.map((host) => tryListen(port + 1, host).catch(() => 'refused')));
+      if (!next.includes('refused') && !next.includes('taken')) taken = port;
+    }
+    expect(taken, 'a port whose next one is free').toBeGreaterThan(0);
     const port = await pickPort({ label: 'Vite', name: 'RELAY_DEV_WEB_PORT', from: taken, hosts: LOCAL_BINDS, avoid: new Map() });
     expect(port).toBeGreaterThan(taken);
     expect(port).toBeLessThan(taken + DEV_PORT_TRIES);
