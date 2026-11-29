@@ -88,11 +88,11 @@
 
 ## 8. 寫文件，兩種語言
 
-先把你確認過的事實（含版本與系統）整理成一份清單，文件才會一致；然後更新以下每一份及它的 `.zh-TW.md`：[README](../README.zh-TW.md)、[使用者說明](user-guide.zh-TW.md)（包括「Agent 的 session」中專用 AgentsView 的 `config.toml`：它從哪裡讀這個 CLI 的 session，要用真正的 AgentsView 試過；由 Harness Relay 記下 session 的則不用設）、[架構](architecture.zh-TW.md)（每個逐 CLI 表格的一欄、adapter 段落、權限對應、providers 與帳號、安全性與已知限制）、[各平台的作業系統沙箱](sandboxing.zh-TW.md)、[開發者說明](developer-guide.zh-TW.md)（專案結構、測試清單）、[端對端測試情境](../e2e/README.zh-TW.md)（各區的表格與「各 CLI 一覽」）、開源 agent 的話還有[開源 agent](open-agents.zh-TW.md)（每個 agent 一節，附上確認過的版本）、[遠端存取](remote-access.zh-TW.md)、CONTRIBUTING、AGENTS.md 與 [SECURITY.md](../SECURITY.zh-TW.md)（什麼算是漏洞，以及 CLI 本身的問題要回報給誰），以及官網（`site/`，照 `site/DESIGN-GUIDELINES.md`）。確認不了的要寫出來。
+先把你確認過的事實（含版本與系統）整理成一份清單，文件才會一致；然後更新以下每一份及它的 `.zh-TW.md`：[README](../README.zh-TW.md)、[使用者說明](user-guide.zh-TW.md)（包括「成員的工作紀錄」中專用 AgentsView 的 `config.toml`：它從哪裡讀這個 CLI 的 session，要用真正的 AgentsView 試過；由 Harness Relay 記下 session 的則不用設）、[架構](architecture.zh-TW.md)（每個逐 CLI 表格的一欄、adapter 段落、權限對應、providers 與帳號、安全性與已知限制）、[各平台的作業系統沙箱](sandboxing.zh-TW.md)、[開發者說明](developer-guide.zh-TW.md)（專案結構、測試清單）、[端對端測試情境](../e2e/README.zh-TW.md)（各區的表格與「各 CLI 一覽」）、開源 agent 的話還有[開源 agent](open-agents.zh-TW.md)（每個 agent 一節，附上確認過的版本）、[遠端存取](remote-access.zh-TW.md)、CONTRIBUTING、AGENTS.md 與 [SECURITY.md](../SECURITY.zh-TW.md)（什麼算是漏洞，以及 CLI 本身的問題要回報給誰），以及官網（`site/`，照 `site/DESIGN-GUIDELINES.md`）。確認不了的要寫出來。
 
 ## 9. Commit 與 review
 
-- 一個（或少數幾個）commit，標題說明使用者得到什麼（`Add Cursor as a fourth coding agent, run over ACP with every command asked below full access`），內文依區域分組：adapter、設定與登入、UI 與 prompt、測試、文件；schema 有沒有變。
+- 一個（或少數幾個）commit，標題說明使用者得到什麼（`Add Cursor as a fourth coding agent, run over ACP with every command asked below full access`），內文依區域分組：adapter、設定、UI 與 prompt、測試、文件；schema 有沒有變。
 - Pull request 寫明試過哪些真正的 CLI、版本與系統。預期會有好幾輪 review：Cursor 與開源 agent 的工作就經過好幾輪（`close the gaps the review found`），每一輪都在同一個 commit 裡補上測試與文件。
 - 側邊欄或「設定」有明顯變化時，demo 可能要重新錄（`npm run demo`）。
 

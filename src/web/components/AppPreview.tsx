@@ -607,6 +607,10 @@ export function AppPreview({
         )}
         {noRecipe && (
           <div className="app-preview-actions app-preview-recipe">
+            {/* Once what it lacks is added (a Dockerfile, a start script), it can be started again from here. */}
+            <button type="button" className="ghost small-button" disabled={busy} onClick={() => void change(true)}>
+              {t.dialogs.retry}
+            </button>
             <button
               type="button"
               className="ghost small-button"

@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { followUpRoute } from '../followUpRoute';
+import { decisionReminder, followUpRoute } from '../followUpRoute';
 import { LogoSpinner } from './Logo';
-import { addressedFollowUp, inferFollowUp, type FollowUpSource } from '../../shared/followUp';
+import { addressedFollowUp, asksTeam, inferFollowUp, type FollowUpSource } from '../../shared/followUp';
 import { PROVIDER_LABEL, type AgentConfig } from '../../shared/types';
 import type { AttachmentUpload } from '../api';
 import { enterSends, isTouchScreen, restoredText } from '../chat';
-import { decisionReminder } from '../followUpRoute';
 import { useT } from '../i18n';
 import { PROVIDER_COLOR, initials } from '../util';
 import { insertTranscript } from '../voice';
@@ -117,6 +116,7 @@ export function Composer({
     choice: followUpChoice?.id,
     choiceName: selectedName,
     explicitMention,
+    asksTeam: asksTeam(text),
     infer: () => (files.length ? undefined : inferFollowUp(text, sources)),
   });
   useEffect(() => {

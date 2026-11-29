@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FollowUpSource } from '../src/shared/followUp';
+import { asksTeam, type FollowUpSource } from '../src/shared/followUp';
 import type { AgentConfig, ChatMessage, MessagePart } from '../src/shared/types';
 import { answeredAfter, failedRound, memberStates, waitingDecisions } from '../src/web/chat';
 import { decisionReminder, followUpRoute } from '../src/web/followUpRoute';
@@ -11,13 +11,14 @@ const reply = (id: string, agent: AgentConfig): FollowUpSource => ({ id, agent, 
 describe('who answers a follow-up, before it is sent', () => {
   const route = (
     sources: FollowUpSource[],
-    o: { choice?: string; choiceName?: string; mention?: boolean; inferred?: FollowUpSource } = {},
+    o: { choice?: string; choiceName?: string; mention?: boolean; inferred?: FollowUpSource; team?: boolean } = {},
   ) =>
     followUpRoute({
       sources,
       choice: o.choice,
       choiceName: o.choiceName,
       explicitMention: Boolean(o.mention),
+      asksTeam: o.team,
       infer: () => o.inferred,
     });
 
@@ -46,6 +47,27 @@ describe('who answers a follow-up, before it is sent', () => {
     expect(route(both)).toEqual({ to: 'team' });
     // Inferred: shown, and left to the server, which infers the same from the same replies.
     expect(route(both, { inferred: both[1] })).toEqual({ to: 'member', name: 'Codex' });
+  });
+
+  it('goes to the team when the words ask the whole team or start a new task, though one member answered alone', () => {
+    for (const text of [
+      '大家怎麼看？',
+      'Everyone, what do you think?',
+      'Can you both check it?',
+      '另外幫我新增一頁',
+      'Now implement the fix',
+    ]) {
+      expect(asksTeam(text), text).toBe(true);
+    }
+    for (const text of ['What about the second point?', '剛才說的那個錯誤是什麼？', 'Why?']) expect(asksTeam(text), text).toBe(false);
+    // Left to the server, which decides the same from the same words; the member stays one click away.
+    expect(route([reply('r1', claude)], { team: true })).toEqual({ to: 'team', back: { id: 'r1', name: 'Claude' } });
+    // A reply the user picked still wins.
+    expect(route([reply('r1', claude)], { team: true, choice: 'r1', choiceName: 'Claude' })).toEqual({
+      to: 'member',
+      name: 'Claude',
+      send: 'r1',
+    });
   });
 
   it('says nothing while the message @mentions someone, or with nothing to follow up on', () => {
@@ -125,5 +147,12 @@ describe("the team status row's members", () => {
     const working = memberStates([...messages.slice(0, 3), msg('r2', 'agent', 'claude', 'streaming')], [claude, codex], ['codex']);
     expect(working.map((s) => s.state)).toEqual(['work', 'work']);
     expect(failedRound(memberStates([msg('q', 'user'), msg('r', 'agent', 'claude')], [claude], []))).toBe(false);
+    // One stopped (the user's Stop) beside one that failed: stopped, not done.
+    const stopped = memberStates(
+      [msg('q', 'user'), msg('r1', 'agent', 'claude', 'error'), msg('r2', 'agent', 'codex', 'aborted')],
+      [claude, codex],
+      [],
+    );
+    expect(stopped.map((s) => s.state)).toEqual(['error', 'stopped']);
   });
 });

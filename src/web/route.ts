@@ -30,7 +30,7 @@ export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
  * model connections come after the members: the open agents run on them, the others on their endpoints too.
  */
 export const CATEGORY_SECTIONS = {
-  members: ['members', 'lead', 'overview', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'backends'],
+  members: ['members', 'overview', 'lead', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'backends'],
   apps: ['apps'],
   notifications: ['notifications', 'home-screen'],
   appearance: ['appearance', 'language', 'theme', 'voice', 'tour'],

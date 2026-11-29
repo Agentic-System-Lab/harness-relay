@@ -64,10 +64,10 @@ test.describe("the page's words", () => {
 
     await openSettings(page);
     await languages(page, 'Language').getByRole('radio', { name: '繁體中文' }).click();
-    await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     expect(fetched).toEqual(['en', 'zh-TW']);
     await page.reload();
-    await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     await expect(page.locator('head link[rel="modulepreload"][href*="/assets/zh-TW-"]')).toHaveCount(1);
     expect(fetched).toEqual(['en', 'zh-TW', 'zh-TW']);
   });
@@ -124,7 +124,7 @@ test.describe("the desktop app's menus", () => {
 
       await page.evaluate(() => (location.hash = '#/settings/language'));
       await languages(page, 'Language').getByRole('radio', { name: '繁體中文' }).click();
-      await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
       await expect
         .poll(() => told)
         .toEqual([
@@ -146,7 +146,7 @@ test.describe("the desktop app's menus", () => {
     await expect(homePage(page)).toBeVisible();
     await page.evaluate(() => (location.hash = '#/settings/language'));
     await languages(page, 'Language').getByRole('radio', { name: '繁體中文' }).click();
-    await expect(page.getByRole('heading', { name: '設定與登入' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     // The page's next poll for the conversations (every 3 s) is sent after the pick's effect ran: a
     // request telling the app would have been sent before it.
     await page.waitForRequest((r) => new URL(r.url()).pathname === '/api/conversations');

@@ -174,6 +174,12 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
   const busy = phase === 'preparing' || phase === 'uploading';
   const showFiles = files === null ? range && !streaming : files.error || files.list.length > 0 || files.checking;
   const scopeChoice = Boolean(replyId && name) && !link;
+  // The dialog opens before its files are checked, its main button off: once it can be pressed, it takes the
+  // focus the dialog was given meanwhile (a disabled button cannot have it).
+  const primary = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (canCreate && !scopeChoice && document.activeElement?.getAttribute('role') === 'dialog') primary.current?.focus();
+  }, [canCreate, scopeChoice]);
 
   return (
     <DialogShell
@@ -203,6 +209,7 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
               className="primary relay-dialog-primary share-action"
               disabled={!canCreate}
               onClick={create}
+              ref={primary}
               data-autofocus={scopeChoice ? undefined : true}
             >
               <ShareIcon size={15} />

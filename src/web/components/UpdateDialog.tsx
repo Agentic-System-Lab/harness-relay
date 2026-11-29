@@ -43,7 +43,7 @@ export function UpdateDialog({ version, current, changes, busy, onUpdate, onLate
     <DialogShell
       title={u.title}
       portal
-      className="version-update"
+      className="update-offer"
       onClose={onClose}
       footer={() => (
         <>

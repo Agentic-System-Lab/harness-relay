@@ -364,9 +364,9 @@ export const en: Messages = {
     tools: 'Tools',
     toolsOwnSetup: {
       own: (cli) =>
-        `${cli} also loads its own setup, such as its skills and MCP servers: Settings → ${cli} lists what it loads in the default folder.`,
+        `${cli} also loads its own setup, such as its skills and MCP servers: Settings → Members → ${cli} lists what it loads in the default folder.`,
       open: (cli) =>
-        `In Harness Relay, ${cli} runs with a config folder of Harness Relay's own instead of its own one in your home folder, so what you set up there (MCP servers, say) is not read; what it still loads by itself (the project's AGENTS.md, say) is listed in Settings → ${cli}, for the default folder.`,
+        `In Harness Relay, ${cli} runs with a config folder of Harness Relay's own instead of its own one in your home folder, so what you set up there (MCP servers, say) is not read; what it still loads by itself (the project's AGENTS.md, say) is listed in Settings → Members → ${cli}, for the default folder.`,
     },
     toolsHint: (setup) =>
       `Choose what this member gets from the tool library (managed in Settings → Advanced → Tool library), in addition to the CLI's own setup. ${setup}`,
@@ -514,7 +514,7 @@ export const en: Messages = {
     toEnd: 'Scroll to the latest message',
     teamStatus: 'Team progress',
     stillWorking: 'Still working on it. You can do something else meanwhile.',
-    memberState: { wait: 'Waiting', work: 'Working…', done: 'Done', error: "Couldn't finish." },
+    memberState: { wait: 'Waiting', work: 'Working…', done: 'Done', error: "Couldn't finish.", stopped: 'Stopped' },
     placeholder: 'Message the team…',
     placeholderRelay: (name) => `Message the team (@${name} answers first by default)`,
     placeholderAuto: 'Ask your question; the lead member builds a team for it first…',
@@ -1669,7 +1669,7 @@ export const en: Messages = {
 
   plan: {
     leadUnavailable: (lead) => `The lead member (${lead}) was unavailable for this design.`,
-    leadUnavailableHint: 'You can choose another lead in Settings & sign-in → Members → Lead member.',
+    leadUnavailableHint: 'You can choose another lead in Settings → Members → Lead member.',
     preparingFallback: 'Preparing a fallback team…',
     checkOnConfirm: 'Confirm this team to test the models before they answer.',
     activity: 'Team design progress',
@@ -2001,7 +2001,7 @@ export const en: Messages = {
         cliDefault: "Empty: this account's default model",
         cliHint: (cli) =>
           `Each question starts ${cli} with all its tools, MCP servers, skills and hooks taken away and no session kept, so it takes a few seconds more than a model connection, on this account's plan. A cheap, fast model is usually enough.`,
-        cliNotReady: (cli) => `This account is not signed in to ${cli}: sign in under Settings → ${cli} first.`,
+        cliNotReady: (cli) => `This account is not signed in to ${cli}: sign in under Settings → Members → ${cli} first.`,
         model: 'Model for reading in parts',
         modelHint:
           'Pick one from Model connections, as "backend/model", such as anthropic/claude-haiku-5-5, or your endpoint\'s id and a model name. A cheap, fast model is usually enough.',
@@ -3326,7 +3326,7 @@ export const en: Messages = {
     },
   },
   settings: {
-    title: 'Settings & sign-in',
+    title: 'Settings',
     checking: 'Checking…',
     recheck: 'Check again',
     assistants: {
@@ -3772,7 +3772,7 @@ export const en: Messages = {
       title: 'Each CLI gets only its own keys',
       body: "A model provider's key in the environment Harness Relay was started with goes only to that provider's own CLI (versions before this one gave every CLI all of them). These are not passed on now:",
       item: (cli, names) => `${cli}: ${names}`,
-      hint: "If a member needs one of them (say the project's tests call OpenAI), add it back on that member's card in Settings, under Environment variables. This notice shows only once.",
+      hint: "If a member needs one of them (say the project's tests call OpenAI), add it back for that member's CLI in Settings → Advanced → Environment variables. This notice shows only once.",
       open: 'Open Settings',
       ok: 'OK',
     },
@@ -3826,8 +3826,8 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add any member under Settings & sign-in (install it or sign in), and you can start. Open-source members need no sign-in: add an API key or endpoint under Model connections.',
-        action: 'Open Settings & sign-in',
+        body: 'Add any member under Settings (install it or sign in), and you can start. Open-source members need no sign-in: add an API key or endpoint under Model connections.',
+        action: 'Open Settings',
       },
       {
         title: 'Start a chat',
@@ -3853,7 +3853,7 @@ export const en: Messages = {
         action: 'New automation',
       },
       {
-        title: 'Common apps and tools',
+        title: 'Common apps',
         body: 'Connect Gmail, your calendar, Slack and more for members to look things up; nothing is sent before you confirm. Add MCP servers, skills and memory in the tool library under Advanced.',
         action: 'Open Apps',
       },

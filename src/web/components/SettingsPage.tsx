@@ -160,14 +160,15 @@ export function SettingsPage({
   const installs = useCliInstalls(() => void cliChanged());
   const ready = new Set(PROVIDERS.filter((p) => memberReady(providers, installs.views, p)));
   /** Whether the members not ready yet (and the model connections) show: "＋ Add a member" opened them. */
-  const [adding, setAdding] = useState(section === 'overview');
-  // The list of members linked to (the sidebar's ＋ after its dots, the home page's Add your first member): with those to add.
+  // Open by default where nobody can start yet and where a link to the list arrives (the sidebar's ＋, the home
+  // page's Add your first member); the user's own choice afterwards.
+  const [adding, setAdding] = useState<boolean>();
   useEffect(() => {
     if (section === 'overview') setAdding(true);
   }, [section]);
   // None ready (a fresh installation): the choices show at once, once the statuses came.
   const noneReady = providers.length > 0 && ready.size === 0;
-  const addOpen = adding || noneReady;
+  const addOpen = adding ?? noneReady;
 
   // Account and CLI cards above a deep link fill in asynchronously. Keep the target in place
   // as its offset changes, until the reader takes over scrolling or follows a different link.
@@ -257,13 +258,14 @@ export function SettingsPage({
 
   /**
    * A member's card: always while ready; the others once "＋ Add a member" opened them, or a link leads there.
-   * A card shown once stays while Settings is open, so that it never goes from under the reader (a wrong
-   * executable path, a sign-out: the member is not ready any more, its card says why).
+   * A card that was ready, or that a link led to, stays while Settings is open, so that it never goes from
+   * under the reader (a wrong executable path, a sign-out: its card says why); those ＋ Add a member listed go
+   * again when it closes.
    */
   const shownBefore = useRef(new Set<Provider>());
   const shown = (p: Provider) => {
-    if (ready.has(p) || addOpen || section === p) shownBefore.current.add(p);
-    return shownBefore.current.has(p);
+    if (ready.has(p) || section === p) shownBefore.current.add(p);
+    return addOpen || shownBefore.current.has(p);
   };
   const tools = useToolLibrary();
 

@@ -1037,7 +1037,7 @@ const zhTW = {
   planModelChecksFailed: (models: string) =>
     models ? `以下模型未通過驗證：${models}。請檢查帳號與模型來源，再重新設計團隊。` : '模型驗證逾時，請重新設計團隊。',
   planNoAvailableModel: (schedule: boolean) =>
-    `目前沒有可用的模型可以組隊。請到設定與登入查看帳號與用量，或稍後${schedule ? '在自動任務面板重新設計團隊' : '按「讓團隊繼續」重試'}。`,
+    `目前沒有可用的模型可以組隊。請到「設定 → 成員」查看帳號與用量，或稍後${schedule ? '在自動任務面板重新設計團隊' : '按「讓團隊繼續」重試'}。`,
   planEndpointUnavailable: (model: string) => `私人端點的模型「${model}」目前無法使用。請檢查帳號與模型來源。`,
   planAssignmentsAdjusted: '已調整部分成員的帳號或模型，讓他們使用可用的配置。',
   planCurrentUnavailable: '目前的團隊有成員使用暫時無法執行的帳號或模型',
@@ -2605,7 +2605,7 @@ const en: ServerMessages = {
       ? `Could not verify these models: ${models}. Check the accounts and model backends, then retry the design.`
       : 'The model checks timed out. Try designing the team again.',
   planNoAvailableModel: (schedule) =>
-    `No models are available for this team. Check your accounts and usage in Settings, or ${schedule ? 'try designing the team again from the automation panel' : 'choose "Let the team continue" to try again later'}.`,
+    `No models are available for this team. Check your accounts and usage in Settings → Members, or ${schedule ? 'try designing the team again from the automation panel' : 'choose "Let the team continue" to try again later'}.`,
   planEndpointUnavailable: (model) => `The private endpoint model "${model}" is unavailable. Check the account and model backend.`,
   planAssignmentsAdjusted: 'Some member assignments were adjusted to use available accounts or models.',
   planCurrentUnavailable: 'a member of the current team uses an unavailable account or model',

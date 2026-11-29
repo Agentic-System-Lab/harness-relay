@@ -228,7 +228,15 @@ test.describe('a CLI that is not installed', () => {
     const cursor = overview.getByRole('link', { name: 'Connect Cursor' });
     await expect(cursor).toBeHidden();
     await expect(page.locator('#settings-cursor')).toBeHidden();
-    await overview.getByRole('button', { name: '＋ Add a member' }).click();
+    const add = overview.getByRole('button', { name: '＋ Add a member' });
+    await add.click();
+    await expect(page.locator('#settings-cursor')).toBeVisible();
+    // Closed again: the list and the cards it showed go.
+    await add.click();
+    await expect(add).toHaveAttribute('aria-expanded', 'false');
+    await expect(cursor).toBeHidden();
+    await expect(page.locator('#settings-cursor')).toBeHidden();
+    await add.click();
     await expect(overview.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText(
       /Needs installation|View install requirements/,
     );
@@ -324,7 +332,7 @@ test.describe('settings', () => {
 
     test('each CLI is found, with its version, and signed in', async ({ page }) => {
       await page.getByRole('link', { name: 'Settings', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Settings & sign-in', level: 1 })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
       // Each CLI whose fake is written, with its version: signed in, or for an open agent ready on the
       // test's fake endpoint. Those whose fake is not written yet are not installed here.
       for (const cli of CLIS) {
@@ -412,7 +420,7 @@ test.describe('settings', () => {
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const category = (name: string) => nav.getByRole('link', { name, exact: true });
     await expect(nav.getByRole('link')).toHaveText(['Members', 'Apps', 'Notifications', 'Appearance', 'Advanced']);
-    // Members first: the lead member, then the members who can start.
+    // Members first: the members who can start, then the lead member.
     await expect(category('Members')).toHaveAttribute('aria-current', 'page');
     const members = page.getByRole('region', { name: 'Members', exact: true });
     await expect(members.locator('.settings-category-head')).toContainText('The members who can start working are listed here.');
@@ -482,9 +490,9 @@ test.describe('settings', () => {
     await openSettingsCategory(page, 'Appearance');
     const languages = page.locator('#settings-language');
     await languages.getByRole('radio', { name: '繁體中文' }).click();
-    await expect(page.getByRole('heading', { name: '設定與登入', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('heading', { name: '設定與登入', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     const nav = page.getByRole('navigation', { name: '設定分類' });
     await expect(nav.getByRole('link')).toHaveText(['成員', 'App 連線', '通知', '外觀', '進階']);
     await page.goto(relay.base + '/#/settings/backends');
@@ -495,7 +503,7 @@ test.describe('settings', () => {
     await expect(backends.locator('summary', { hasText: '自訂端點' })).toBeVisible();
     await nav.getByRole('link', { name: '外觀', exact: true }).click();
     await languages.getByRole('radio', { name: 'English' }).click();
-    await expect(page.getByRole('heading', { name: 'Settings & sign-in', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link')).toHaveText([
       'Members',
       'Apps',

@@ -7,6 +7,7 @@ import { inboxLine, inboxTone, markedRead } from '../inbox';
 import { hashFor } from '../route';
 import { relativeTime } from '../util';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 interface Props {
   /** The latest summary the page has: the list loads again when it changes. */
@@ -109,9 +110,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
             {m.title}
             {unread > 0 && <span className="inbox-count">{m.unread(unread)}</span>}
           </h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <p id="inbox-hint" className="muted small">
           {m.hint}

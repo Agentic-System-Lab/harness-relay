@@ -251,7 +251,7 @@ Harness Relay 本身在這三種平台上都能執行。在原生 Windows 上只
 
 ## 由 Harness Relay 安裝它們需要的東西
 
-Harness Relay 會檢查上面這些沙箱在這台電腦上需要的東西，能裝的就替你裝（`src/server/sandboxSetup.ts`；**設定與登入 → 進階 → 沙箱**，以及有東西缺少時，**新對話**跳出的對話框，每個瀏覽器只問一次：見[使用者說明 → 安裝沙箱需要的元件](user-guide.zh-TW.md#安裝沙箱需要的元件)）：
+Harness Relay 會檢查上面這些沙箱在這台電腦上需要的東西，能裝的就替你裝（`src/server/sandboxSetup.ts`；**設定 → 進階 → 沙箱**，以及有東西缺少時，**新對話**跳出的對話框，每個瀏覽器只問一次：見[使用者說明 → 安裝沙箱需要的元件](user-guide.zh-TW.md#安裝沙箱需要的元件)）：
 
 | | 檢查什麼 | 怎麼安裝 |
 | --- | --- | --- |
@@ -280,7 +280,7 @@ Harness Relay 會檢查上面這些沙箱在這台電腦上需要的東西，能
 
 | | Harness Relay 的執行會讀的設定 | Harness Relay 自己設定的部分 |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json`，或[各 CLI 自己的資料夾](user-guide.zh-TW.md#agent-的-session各-cli-自己的資料夾與-agentsview)中的 `claude/settings.json`；專案的 `.claude/settings.json` 與 `.claude/settings.local.json`；managed settings | 完全存取以外的權限（原生 Windows 除外）設定 `sandbox.enabled`、`failIfUnavailable`、`autoAllowBashIfSandboxed: false`、上述的詢問規則與受保護的路徑（`denyRead`、`denyWrite`、`Read` 拒絕規則，見下文）；你其他的 `sandbox` 鍵，例如 `network.allowedDomains`，會照原樣保留（沒有試過） |
+| Claude Code | `~/.claude/settings.json`，或[各 CLI 自己的資料夾](user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)中的 `claude/settings.json`；專案的 `.claude/settings.json` 與 `.claude/settings.local.json`；managed settings | 完全存取以外的權限（原生 Windows 除外）設定 `sandbox.enabled`、`failIfUnavailable`、`autoAllowBashIfSandboxed: false`、上述的詢問規則與受保護的路徑（`denyRead`、`denyWrite`、`Read` 拒絕規則，見下文）；你其他的 `sandbox` 鍵，例如 `network.allowedDomains`，會照原樣保留（沒有試過） |
 | Codex | `~/.codex/config.toml`，或各 CLI 自己的資料夾中的 `codex/config.toml` | 完全存取以外的權限，thread 使用 `harness-relay-…` 權限設定檔（所以你的 `sandbox_mode` 與 `[sandbox_workspace_write]` 不會被採用）；在 Windows 上依權限設定沙箱模式，可編輯模式再加上 `network_access = false`；其他鍵不會設定，例如 `[windows] sandbox` |
 | Grok | 啟動 Harness Relay 時環境中的 `GROK_SANDBOX`；沒有的話，是 `~/.grok/config.toml`，或各 CLI 自己的資料夾中 `grok/config.toml` 的 `[sandbox] profile` | 唯讀與可編輯模式設定 `GROK_SANDBOX=harness-relay`（Windows 上為 `workspace`），以及 Grok 自己資料夾中 `sandbox.toml` 的 `[profiles.harness-relay]` 區塊（見下文）；完全存取時，你設定的會生效 |
 | Cursor | 它設定資料夾中的 `cli-config.json`（`~/.cursor`、各 CLI 自己的資料夾中的 `cursor`，或其他帳號的家目錄），複製到每一輪自己的設定資料夾；絕不讀專案的 `.cursor/cli.json`（`--disable-project-configs`） | 在每一輪的設定資料夾中：沒有允許規則，你的拒絕規則再加上（完全存取以外的權限）受保護的路徑（唯讀模式還有 `Write(**)`），`approvalMode: "allowlist"`（完全存取：`"unrestricted"`，並加 `--force`）；`sandbox.mode` 透過 ACP 沒有作用 |

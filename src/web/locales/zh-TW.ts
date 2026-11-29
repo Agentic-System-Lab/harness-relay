@@ -383,9 +383,10 @@ export const zhTW = {
      * the user's ~/.agents and ~/Documents/Cline (docs/open-agents.md).
      */
     toolsOwnSetup: {
-      own: (cli: string) => `${cli} 也會載入它自己的設定，例如它的 skill 和 MCP 伺服器：「設定 → ${cli}」列出它在預設資料夾中會載入哪些。`,
+      own: (cli: string) =>
+        `${cli} 也會載入它自己的設定，例如它的 skill 和 MCP 伺服器：「設定 → 成員 → ${cli}」列出它在預設資料夾中會載入哪些。`,
       open: (cli: string) =>
-        `${cli} 在 Harness Relay 裡用的是 Harness Relay 自己的設定資料夾，而不是你家目錄裡它自己的那個，所以你在那裡的設定（例如 MCP 伺服器）不會被讀取；它還會自己載入的（例如專案的 AGENTS.md）列在「設定 → ${cli}」，以預設資料夾為準。`,
+        `${cli} 在 Harness Relay 裡用的是 Harness Relay 自己的設定資料夾，而不是你家目錄裡它自己的那個，所以你在那裡的設定（例如 MCP 伺服器）不會被讀取；它還會自己載入的（例如專案的 AGENTS.md）列在「設定 → 成員 → ${cli}」，以預設資料夾為準。`,
     },
     /** `setup`: `toolsOwnSetup`'s sentence for the member's CLI. */
     toolsHint: (setup: string) => `勾選這位成員可以用的工具庫項目（在「設定 → 進階 → 工具庫」管理），它們加在 CLI 自己的設定之外。${setup}`,
@@ -537,8 +538,8 @@ export const zhTW = {
     toEnd: '捲到最新的訊息',
     teamStatus: '團隊進度',
     stillWorking: '還在處理，可以先去做別的。',
-    memberState: { wait: '等待中', work: '正在工作…', done: '已完成', error: '沒能完成。' } as Record<
-      'wait' | 'work' | 'done' | 'error',
+    memberState: { wait: '等待中', work: '正在工作…', done: '已完成', error: '沒能完成。', stopped: '已停止' } as Record<
+      'wait' | 'work' | 'done' | 'error' | 'stopped',
       string
     >,
     placeholder: '傳訊息給團隊…',
@@ -1690,7 +1691,7 @@ export const zhTW = {
 
   plan: {
     leadUnavailable: (lead: string) => `首席成員（${lead}）本次無法使用。`,
-    leadUnavailableHint: '你可以到「設定與登入 → 成員 → 首席成員」切換。',
+    leadUnavailableHint: '你可以到「設定 → 成員 → 首席成員」切換。',
     preparingFallback: '正在準備備援團隊…',
     checkOnConfirm: '確認這個團隊後，會先測試模型再開始回答。',
     activity: '團隊設計進度',
@@ -2024,7 +2025,7 @@ export const zhTW = {
         cliDefault: '留空：這個帳號的預設模型',
         cliHint: (cli: string) =>
           `每個問題都會啟動一次 ${cli}，拿掉它所有的工具、MCP 伺服器、技能和 hooks，也不留下工作階段，所以每題比模型連線多花幾秒，用的是這個帳號的方案額度。便宜、快速的模型通常就夠了。`,
-        cliNotReady: (cli: string) => `這個帳號還沒登入 ${cli}：請先到「設定 → ${cli}」登入。`,
+        cliNotReady: (cli: string) => `這個帳號還沒登入 ${cli}：請先到「設定 → 成員 → ${cli}」登入。`,
         model: '分段閱讀用的模型',
         modelHint:
           '從「模型連線」挑一個，寫成「來源/模型」，例如 anthropic/claude-haiku-5-5，或你的端點 id 加上模型名稱。便宜、快速的模型通常就夠了。',
@@ -3316,7 +3317,7 @@ export const zhTW = {
     } as Record<FileNameProblem, string>,
   },
   settings: {
-    title: '設定與登入',
+    title: '設定',
     checking: '檢查中…',
     recheck: '重新檢查狀態',
     assistants: {
@@ -3759,7 +3760,7 @@ export const zhTW = {
       title: '每個 CLI 只拿到自己的金鑰',
       body: '啟動 Harness Relay 的環境裡模型供應商的金鑰，只會傳給那家自己的 CLI（之前的版本會傳給每個 CLI）。下面這些現在沒有傳出去：',
       item: (cli: string, names: string) => `${cli}：${names}`,
-      hint: '如果某位成員需要其中一個（例如專案的測試要呼叫 OpenAI），可以到「設定與登入」那位成員的卡片，在「環境變數」把它加回去。這個提示只會出現一次。',
+      hint: '如果某位成員需要其中一個（例如專案的測試要呼叫 OpenAI），可以到「設定 → 進階 → 環境變數」替它的 CLI 加回去。這個提示只會出現一次。',
       open: '開啟設定',
       ok: '知道了',
     },
@@ -3815,8 +3816,8 @@ export const zhTW = {
       },
       {
         title: '準備一位成員',
-        body: '在「設定與登入」加入任一位成員（安裝或登入）就能開始。開源成員不用登入，在「模型連線」填 API key 或端點即可。',
-        action: '開啟設定與登入',
+        body: '在「設定」加入任一位成員（安裝或登入）就能開始。開源成員不用登入，在「模型連線」填 API key 或端點即可。',
+        action: '開啟設定',
       },
       {
         title: '開始新對話',
@@ -3842,7 +3843,7 @@ export const zhTW = {
         action: '新自動任務',
       },
       {
-        title: '常用 App 與工具',
+        title: '常用 App',
         body: '連接 Gmail、行事曆、Slack 等服務，成員就能幫你查閱，寄信或發訊息前一定先等你確認。也可以在「進階」的工具庫加入 MCP 伺服器、skill 和記憶。',
         action: '開啟 App 連線',
       },

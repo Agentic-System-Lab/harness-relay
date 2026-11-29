@@ -26,6 +26,7 @@ export function followUpRoute({
   choice,
   choiceName,
   explicitMention,
+  asksTeam = false,
   infer,
 }: {
   sources: FollowUpSource[];
@@ -33,6 +34,8 @@ export function followUpRoute({
   choice?: string;
   choiceName?: string;
   explicitMention: boolean;
+  /** The words ask the whole team or start a new task (`asksTeam()` in shared/followUp.ts): no member by default. */
+  asksTeam?: boolean;
   infer: () => FollowUpSource | undefined;
 }): FollowUpRoute | undefined {
   if (explicitMention) return undefined;
@@ -41,6 +44,8 @@ export function followUpRoute({
   const back = alone ? { id: alone.id, name: alone.agent.name } : undefined;
   if (choice === 'team') return { to: 'team', send: 'team', ...(back ? { back } : {}) };
   if (choice) return { to: 'member', name: choiceName ?? '?', send: choice };
+  // The words ask the team (or start something new): the team, as the server decides by itself.
+  if (alone && asksTeam) return { to: 'team', back };
   if (alone) return { to: 'member', name: alone.agent.name, send: alone.id };
   if (!sources.length) return undefined;
   const inferred = infer();

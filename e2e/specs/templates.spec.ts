@@ -164,8 +164,13 @@ test.describe('templates', () => {
     await expect(editor.getByRole('textbox', { name: 'Template name' })).toHaveValue('Draft pair');
     await page.keyboard.press('Escape');
     // Opening another one asks to discard it first; kept when the user says no.
-    page.once('dialog', (d) => void d.dismiss());
+    let asked = '';
+    page.once('dialog', (d) => {
+      asked = d.message();
+      void d.dismiss();
+    });
     await page.locator('.preset-card', { hasText: 'Three-way debate' }).locator('.preset-main').click();
+    await expect.poll(() => asked).toBe(en.flow.confirmDiscard);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(draft).toBeVisible();
     // Continued and created, it is a template and the draft is gone.
@@ -224,9 +229,19 @@ test.describe('templates', () => {
     await list.getByRole('button', { name: '＋ Codex' }).click();
     expect(await names()).toHaveLength(4);
     await expect(editor.getByRole('textbox', { name: 'Member name' })).toHaveCount(2);
-    // The summary says the new order and the new member.
+    // The summary says the new order and the new member: Architect moved after Builder, the new one last.
+    await editor.getByRole('button', { name: 'Move down @Architect' }).click();
+    const order = await names();
+    expect(order.slice(0, 3)).toEqual(['@Builder', '@Architect', '@Reviewer']);
+    expect(order).toHaveLength(4);
     await editor.getByRole('button', { name: 'Next', exact: true }).click();
-    await expect(editor.locator('.flow-summary')).toContainText('@Architect');
+    const summary = (await editor.locator('.flow-summary').textContent())!;
+    const at = order.map((name) => summary.indexOf(name));
+    expect(
+      at.every((i) => i >= 0),
+      summary,
+    ).toBe(true);
+    expect(at, summary).toEqual([...at].sort((a, b) => a - b));
     await expect(editor.getByRole('button', { name: en.template.saveCopy })).toBeEnabled();
   });
 

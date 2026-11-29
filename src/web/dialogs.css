@@ -213,13 +213,13 @@
 
 /* The update dialog --------------------------------------------------------------------------- */
 
-.version-update .update-wait {
+.update-offer .update-wait {
   padding: 10px 14px;
   border-radius: 12px;
   background: var(--surface);
 }
 
-.version-update .relay-dialog-foot .update-changes {
+.update-offer .relay-dialog-foot .update-changes {
   font-size: 13px;
 }
 
@@ -372,7 +372,8 @@
   height: 24px;
   border-radius: 50%;
   background: var(--info);
-  color: #fff;
+  /* The page's own background: white on the light theme's blue, dark on the dark theme's lighter one. */
+  color: var(--bg);
   font-size: 13px;
   font-weight: 600;
   display: grid;

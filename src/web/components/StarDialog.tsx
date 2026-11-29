@@ -4,6 +4,7 @@ import { useT } from '../i18n';
 import { REPO, REPO_URL } from '../star';
 import { StarIcon } from './icons';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 interface Props {
   onClose: () => void;
@@ -37,9 +38,7 @@ export function StarDialog({ onClose }: Props) {
       >
         <header className="drawer-head">
           <h2 id="star-title">{s.title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         <p>{s.body}</p>
 

@@ -98,8 +98,8 @@ describe('client routes', () => {
       // The model connections after the members: the open agents run on them, and the others on their endpoints too.
       members: [
         'members',
-        'lead',
         'overview',
+        'lead',
         'claude',
         'codex',
         'grok',

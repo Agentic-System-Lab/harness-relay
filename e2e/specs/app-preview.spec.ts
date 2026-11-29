@@ -720,5 +720,9 @@ test.describe('container previews', () => {
     await expect(panel.getByRole('alert')).toContainText('Dockerfile');
     await panel.getByRole('button', { name: 'Ask the member for a Dockerfile' }).click();
     await expect(composer(page)).toHaveValue(/^Please add a Dockerfile to .*tool \(and a compose\.yaml/);
+    // Once it has a way to run (here a page of its own), Retry in the same panel starts it.
+    writeFileSync(join(relay.workDir, 'tool', 'index.html'), '<!doctype html><title>Tool</title><h1>Tool page</h1>');
+    await panel.getByRole('button', { name: 'Retry' }).click();
+    await expect(panel.frameLocator('iframe').getByRole('heading', { name: 'Tool page' })).toBeVisible();
   });
 });

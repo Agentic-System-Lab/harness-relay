@@ -14,12 +14,12 @@ Open an issue with the **Bug report** form. It asks for:
 
 - what you did, what you expected and what happened instead;
 - how you run Harness Relay (the desktop app, `npm start` or `npm run dev`);
-- your operating system, Node.js version (`node --version`) and Harness Relay version (the desktop app's under **Settings & sign-in → Advanced → Version**, or the commit, `git rev-parse --short HEAD`);
+- your operating system, Node.js version (`node --version`) and Harness Relay version (the desktop app's under **Settings → Advanced → Version**, or the commit, `git rev-parse --short HEAD`);
 - the agent CLIs involved and their versions (`claude --version`, `codex --version`, `grok --version`, `cursor-agent --version`, `agy --version`, `copilot --version`, `muse --version`, `opencode --version`…), and for an open-source agent the kind of model backend (an API or your own endpoint, and which server);
 - the conversation's mode (roundtable, parallel or relay), permission (read-only, edit or full access), and whether the lead agent's team is used without asking;
 - the error shown on the message (it includes the end of the CLI's stderr) and the server's output around that time (the `[server]` lines with `npm run dev`; in the desktop app, **Show log** in its menu).
 
-In the app, **Report a problem** (the speech-bubble icon at the right end of the Settings & sign-in row) sends a report by email instead, with the version and system details filled in.
+In the app, **Report a problem** (the speech-bubble icon at the right end of the Settings row) sends a report by email instead, with the version and system details filled in.
 
 Before you paste logs or screenshots, remove API keys, tokens and anything from your projects you don't want public. Don't attach `data/relay.db` or `data/secrets.key`: the database holds your conversations, the key your push notifications are signed with and, on a system without an OS credential store, your API keys, encrypted with the key in `secrets.key`.
 
@@ -97,6 +97,8 @@ If you can only write one of the two languages, send the pull request anyway and
 Docs come in pairs: `README.md` / `README.zh-TW.md`, `CONTRIBUTING.md` / `CONTRIBUTING.zh-TW.md`, `CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.zh-TW.md`, `SECURITY.md` / `SECURITY.zh-TW.md`, `docs/<name>.md` / `docs/<name>.zh-TW.md`, and the READMEs of `e2e/` and `desktop/` (`README.md` / `README.zh-TW.md` in each). When a change affects behaviour, the HTTP API, the schema, settings, environment variables or the list of tests, update both languages in the same pull request. The developer guide lists every HTTP route and what each test file covers; keep those lists current. The README is a short overview: each section sums up its topic and links to the doc with the details, so put the details in the docs (the user guide, architecture, sandboxing, the developer guide), and give a new feature at most a line in the README, with a link.
 
 [`e2e/README.md`](e2e/README.md) lists every end-to-end scenario: when you add, change or remove an end-to-end test, update it and its Chinese copy in the same pull request. [`desktop/README.md`](desktop/README.md) is the desktop app's page for developers: update it (both languages) when the app's files, commands or checks change.
+
+What users see, in the app, on the website and in the docs, follows one design language: [`design/design-language.md`](design/design-language.md) (in Chinese: its words, components and pages; open `design/preview/index.html` for its slides and mock-ups).
 
 The website in `site/` has an English and a Chinese page. Read [`site/DESIGN-GUIDELINES.md`](site/DESIGN-GUIDELINES.md) before you change it, change both pages together, and preview them with `npm run site:preview`. Each page's structured data (JSON-LD) and `site/llms.txt` say what the page says, for search and answer engines: change them with its text (`test/site-structured-data.test.ts` checks them). The installers' file name endings in `site/assets/downloads.js` must stay in step with the names the Release workflow gives them: the download buttons and the desktop app's updates both find the installers by them. The same goes for `UPDATE_INSTALLERS`, the names of the copies the workflow publishes for the app's updates, in a repository of their own (`UPDATES_REPO`). The download mirror (`mirror/worker.ts`, a Cloudflare Worker the website's buttons use when `MIRROR` names it) finds the installers by those endings too: when they change, deploy it again (developer guide, "Releasing").
 

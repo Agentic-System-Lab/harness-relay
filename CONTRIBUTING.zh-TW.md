@@ -14,12 +14,12 @@
 
 - 你做了什麼、預期會發生什麼，以及實際發生了什麼；
 - 你怎麼執行 Harness Relay（桌面 app、`npm start` 或 `npm run dev`）；
-- 作業系統、Node.js 版本（`node --version`）與 Harness Relay 的版本（桌面 app 在**設定與登入 → 進階 → 版本**，或是 commit：`git rev-parse --short HEAD`）；
+- 作業系統、Node.js 版本（`node --version`）與 Harness Relay 的版本（桌面 app 在**設定 → 進階 → 版本**，或是 commit：`git rev-parse --short HEAD`）；
 - 用到的 agent CLI 與版本（`claude --version`、`codex --version`、`grok --version`、`cursor-agent --version`、`agy --version`、`copilot --version`、`muse --version`、`opencode --version`…），開源 agent 再加上模型來源的種類（API 或你自己的端點，以及哪一種伺服器）；
 - 對話的模式（圓桌、平行或接力）、權限（唯讀、可編輯或完全存取），以及是否直接採用首席 agent 組的團隊；
 - 訊息上顯示的錯誤（裡面附有 CLI stderr 的最後一段），以及同一時間伺服器的輸出（用 `npm run dev` 時是其中的 `[server]` 行；桌面 app 則是選單裡的**查看記錄檔**）。
 
-在 app 裡，也可以用**回報問題**（「設定與登入」那一行最右邊的對話框圖示）改用 email 寄出回報，版本與系統資訊會自動附上。
+在 app 裡，也可以用**回報問題**（「設定」那一行最右邊的對話框圖示）改用 email 寄出回報，版本與系統資訊會自動附上。
 
 貼上 log 或截圖之前，請先移除 API key、token，以及專案中任何你不想公開的內容。請不要附上 `data/relay.db` 或 `data/secrets.key`：資料庫裡有你的對話紀錄、簽署推播通知的金鑰；在沒有作業系統金鑰儲存區的系統上，也存著你的 API key（以 `secrets.key` 裡的金鑰加密）。
 
@@ -97,6 +97,8 @@ Harness Relay 是雙語的：每一段給使用者看的文字都有繁體中文
 文件成對存在：`README.md` / `README.zh-TW.md`、`CONTRIBUTING.md` / `CONTRIBUTING.zh-TW.md`、`CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.zh-TW.md`、`SECURITY.md` / `SECURITY.zh-TW.md`、`docs/<name>.md` / `docs/<name>.zh-TW.md`，以及 `e2e/` 與 `desktop/` 的 README（各自的 `README.md` / `README.zh-TW.md`）。當修改影響到行為、HTTP API、schema、設定、環境變數或測試清單時，請在同一個 pull request 中更新兩種語言。開發者說明列出了每一條 HTTP 路由與每個測試檔涵蓋的內容，請保持這些清單是最新的。README 只是簡短的概覽：每一節用幾句話摘要，再連到有細節的文件，所以細節請寫在文件裡（使用者說明、架構、沙箱、開發者說明），新功能在 README 最多加一行並附上連結。
 
 [`e2e/README.zh-TW.md`](e2e/README.zh-TW.md) 列出每個端對端測試的情境：新增、修改或刪除端對端測試時，請在同一個 pull request 中一起更新它與英文版。[`desktop/README.zh-TW.md`](desktop/README.zh-TW.md) 是寫給開發者的桌面 app 說明：app 的檔案、指令或檢查改變時，請更新它（兩種語言）。
+
+使用者在 App、網站與使用說明看到的，都依照同一份設計語言：[`design/design-language.md`](design/design-language.md)（用語、元件與頁型；用瀏覽器打開 `design/preview/index.html` 可看投影片與互動樣稿）。
 
 `site/` 裡的網站有英文與中文兩個頁面。修改前請先讀 [`site/DESIGN-GUIDELINES.md`](site/DESIGN-GUIDELINES.md)，兩個頁面一起改，並用 `npm run site:preview` 預覽。每個頁面的結構化資料（JSON-LD）與 `site/llms.txt` 寫的是頁面上說的事，給搜尋引擎與 AI 回答引擎讀：要和頁面文字一起修改（`test/site-structured-data.test.ts` 會檢查）。`site/assets/downloads.js` 裡安裝檔的檔名結尾，必須跟發佈 workflow 給安裝檔的名稱一致：下載按鈕與桌面 app 的更新都靠它們找到安裝檔。`UPDATE_INSTALLERS`（workflow 另外發佈到專用 repository（`UPDATES_REPO`）、給 app 更新用的副本的名稱）也一樣。下載鏡像（`mirror/worker.ts`，`MIRROR` 有設定時網站按鈕使用的 Cloudflare Worker）也靠這些結尾找到安裝檔：它們改了的話，要重新部署它（開發者指南，「發佈」）。
 

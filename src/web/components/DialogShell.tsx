@@ -68,9 +68,7 @@ export function DialogShell({
         >
           <header className="relay-dialog-head">
             <h2 id={heading}>{title}</h2>
-            <button type="button" className="ghost small-button relay-dialog-close" disabled={closeDisabled} onClick={close}>
-              {t.common.close}
-            </button>
+            <DialogClose disabled={closeDisabled} onClick={close} />
           </header>
           <div className="relay-dialog-body">{children}</div>
           {footer && <footer className="relay-dialog-foot">{footer(close)}</footer>}
@@ -80,4 +78,18 @@ export function DialogShell({
     </>
   );
   return portal ? createPortal(shown, document.body) : shown;
+}
+
+/**
+ * Close, in words at the top right of every dialog (design 10.1): the frame's own, and the one the dialogs
+ * not on the frame yet show in their heading. `label` names it for a screen reader where the dialog's
+ * heading does not say what closes (the tour).
+ */
+export function DialogClose({ onClick, disabled, label }: { onClick: () => void; disabled?: boolean; label?: string }) {
+  const t = useT();
+  return (
+    <button type="button" className="ghost small-button relay-dialog-close" disabled={disabled} onClick={onClick} aria-label={label}>
+      {t.common.close}
+    </button>
+  );
 }

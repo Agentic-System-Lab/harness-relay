@@ -707,7 +707,7 @@ export function answeredAfter(messages: ChatMessage[], index: number): { names: 
 }
 
 /** Where a member stands in the question the team answers now (the status row above the message box). */
-export type MemberState = 'wait' | 'work' | 'done' | 'error';
+export type MemberState = 'wait' | 'work' | 'done' | 'error' | 'stopped';
 
 /**
  * Each member's state in the current question while the team works: working when it speaks now, done or
@@ -726,7 +726,9 @@ export function memberStates(
     const last = latest.get(agent.id);
     if (!last) return { agent, state: 'wait' };
     if (last.status === 'streaming') return { agent, state: 'work' };
-    return { agent, state: last.status === 'error' ? 'error' : 'done', messageId: last.id };
+    // Stopped (the user's Stop): neither done nor failed.
+    const state: MemberState = last.status === 'error' ? 'error' : last.status === 'aborted' ? 'stopped' : 'done';
+    return { agent, state, messageId: last.id };
   });
 }
 

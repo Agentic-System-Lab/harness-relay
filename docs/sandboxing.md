@@ -251,7 +251,7 @@ Containers often keep bubblewrap from working: they may block the user namespace
 
 ## Installing what they need from Harness Relay
 
-Harness Relay checks what the sandboxes above need on this computer and installs what it can (`src/server/sandboxSetup.ts`; **Settings & sign-in → Advanced → Sandboxes**, and a dialog that **New chat** opens, once per browser, while something is missing: see [User guide → Setting up the sandboxes](user-guide.md#setting-up-the-sandboxes)):
+Harness Relay checks what the sandboxes above need on this computer and installs what it can (`src/server/sandboxSetup.ts`; **Settings → Advanced → Sandboxes**, and a dialog that **New chat** opens, once per browser, while something is missing: see [User guide → Setting up the sandboxes](user-guide.md#setting-up-the-sandboxes)):
 
 | | What it checks | How it installs it |
 | --- | --- | --- |
@@ -280,7 +280,7 @@ The commands and settings below turn each CLI's sandbox on, platform by platform
 
 | | Settings that Harness Relay's runs read | What Harness Relay sets itself |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json`, or `claude/settings.json` in [the CLIs' own folder](user-guide.md#agent-sessions-the-clis-own-folder-and-agentsview); a project's `.claude/settings.json` and `.claude/settings.local.json`; managed settings | below full access (not on native Windows), `sandbox.enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed: false`, the ask rule above and the protected paths (`denyRead`, `denyWrite`, `Read` deny rules, see below); your other `sandbox` keys, such as `network.allowedDomains`, are left as they are (not tried) |
+| Claude Code | `~/.claude/settings.json`, or `claude/settings.json` in [the CLIs' own folder](user-guide.md#members-work-history-the-clis-own-folder-and-agentsview); a project's `.claude/settings.json` and `.claude/settings.local.json`; managed settings | below full access (not on native Windows), `sandbox.enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed: false`, the ask rule above and the protected paths (`denyRead`, `denyWrite`, `Read` deny rules, see below); your other `sandbox` keys, such as `network.allowedDomains`, are left as they are (not tried) |
 | Codex | `~/.codex/config.toml`, or `codex/config.toml` in the CLIs' own folder | below full access, a `harness-relay-…` permission profile for the thread (so your `sandbox_mode` and `[sandbox_workspace_write]` are not used); on Windows the sandbox mode for the permission, and in edit mode `network_access = false`; not other keys, such as `[windows] sandbox` |
 | Grok | `GROK_SANDBOX` in the environment Harness Relay was started with; otherwise `[sandbox] profile` in `~/.grok/config.toml`, or `grok/config.toml` in the CLIs' own folder | `GROK_SANDBOX=harness-relay` in read-only and edit mode (`workspace` on Windows), and the `[profiles.harness-relay]` block in `sandbox.toml` in Grok's home (see below); with full access, what you set applies |
 | Cursor | `cli-config.json` in its config folder (`~/.cursor`, `cursor` in the CLIs' own folder, or another account's home), copied into each turn's own config folder; never a project's `.cursor/cli.json` (`--disable-project-configs`) | in each turn's config folder: no allow rules, your deny rules plus, below full access, the protected paths (and `Write(**)` in read-only mode), `approvalMode: "allowlist"` (full access: `"unrestricted"`, with `--force`); `sandbox.mode` has no effect over ACP |

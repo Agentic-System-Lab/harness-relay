@@ -291,7 +291,7 @@
             點側邊欄底部的<b>設定</b>，再選<b>成員</b>。這裡列出可以開始工作的成員，每位一列，清單下方是<b>首席成員</b>那一行。還不能用的成員不在這份清單裡：按底部的<b>＋ 加入成員</b>，就能看到哪些需要安裝或登入，點一位就能設定它。
           </p>
           <p>
-            每位成員都有一張卡片。卡片會顯示成員的版本；Harness Relay 在你電腦上找不到它時，則顯示<a href="../install/#what-else">安裝它</a>的按鈕。它的每個帳號都有自己的框，裡面是那個帳號的登入、API key 與預設模型；模型連線在成員的<b>更多設定</b>裡。
+            每位成員都有一張卡片。卡片會顯示成員的版本；Harness Relay 在你電腦上找不到它時，則顯示<a href="../install/#what-else">安裝它</a>的按鈕。它的每個帳號都有自己的框，裡面是那個帳號的登入、API key 與預設模型；<b>模型連線</b>在成員卡片下方，從<b>＋ 加入成員</b>打開。
           </p>
           <p>側邊欄底部列出的成員，圓點讓你一眼看出哪些可以使用：</p>
           <table class="doc-table">
@@ -438,7 +438,7 @@
 
           <section id="open-agents" aria-labelledby="open-agents-title">
             <h2 id="open-agents-title">模型連線</h2>
-            <p>OpenCode、Goose、Cline、OpenHands 與 Pi 沒有登入流程。它們會使用你在<b>設定 → 成員 → 更多設定 → 模型連線</b>設定的模型來源。</p>
+            <p>OpenCode、Goose、Cline、OpenHands 與 Pi 沒有登入流程。它們會使用你在<b>設定 → 成員 → 模型連線</b>設定的模型來源。</p>
             <ul>
               <li>
                 展開<b>開源成員的 API Key</b>，即可為上述五位成員設定金鑰。<b>OpenAI</b>、<b>Anthropic</b>、<b>xAI</b> 各一把。貼上後按<b>儲存</b>。這裡不能用你的 Claude 訂閱或 Grok 登入：Anthropic 不允許在其他應用程式中使用它的訂閱。
@@ -458,7 +458,7 @@
                 alt="「模型連線」中的「開源成員的 API Key」和「自訂端點」均已收合。兩列都列出適用的成員。"
                 loading="lazy"
               />
-              <figcaption>在「設定 → 成員 → 更多設定 → 模型連線」連接自己的模型伺服器。<a href="../../use-cases/#contract-review">在自己的模型伺服器上修訂合約</a>示範如何在對話中使用這類端點。</figcaption>
+              <figcaption>在「設定 → 成員 → 模型連線」連接自己的模型伺服器。<a href="../../use-cases/#contract-review">在自己的模型伺服器上修訂合約</a>示範如何在對話中使用這類端點。</figcaption>
             </figure>
             <figure class="doc-figure">
               <img
@@ -526,7 +526,7 @@
           <div>
             <p>使用者說明有更多細節：每位成員的登入與它特別的地方、每位成員需要你的伺服器提供哪種 API、各帳號分開保存了什麼，以及每位成員自己會載入哪些東西。</p>
             <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#2-分別登入各個-agent設定與登入">分別登入各位成員</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#2-分別登入各個-agent設定">分別登入各位成員</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#模型連線">模型連線</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#多個帳號">多個帳號</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#subagent-與-workflow">Subagent 與 workflow</a></li>

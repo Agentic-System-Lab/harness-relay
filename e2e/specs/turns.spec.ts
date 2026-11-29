@@ -107,9 +107,13 @@ test.describe('how members take turns', () => {
     await expect(replies(page, 'Dev')).toHaveCount(2);
     await settled(relay, id);
     await expect(replies(page, 'QA')).toHaveCount(2);
-    // Dev answered alone: the next one goes to Dev without asking, the whole team only when asked.
+    // Dev answered alone: the next one goes to Dev without asking, the whole team only when asked: in the
+    // words themselves too ("everyone", a new task), the team then.
     await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
+    await composer(page).fill('Everyone, what do you think?');
+    await expect(page.getByRole('status').filter({ hasText: 'The whole team answers next' })).toBeVisible();
     await composer(page).fill('What do you think?');
+    await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
     await page.getByRole('button', { name: 'Ask the whole team' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'The whole team answers next' })).toBeVisible();
     // The draft stays, and Dev is one click away again.

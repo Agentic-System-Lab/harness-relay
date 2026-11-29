@@ -5,6 +5,7 @@ import { api, GIT_AVAILABLE_EVENT } from '../api';
 import { logTail } from '../clis';
 import { useT } from '../i18n';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 export function GitInstallDialog({ requirement, open, onClose }: { requirement: GitRequirement; open: boolean; onClose: () => void }) {
   const t = useT();
@@ -76,9 +77,7 @@ export function GitInstallDialog({ requirement, open, onClose }: { requirement: 
       >
         <header className="drawer-head">
           <h2 id="git-install-title">{d.title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={onClose} />
         </header>
         {view?.available ? (
           <p role="status">{d.ready}</p>

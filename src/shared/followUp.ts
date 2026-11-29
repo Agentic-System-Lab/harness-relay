@@ -95,6 +95,15 @@ function containsKey(text: string, key: string): boolean {
   return false;
 }
 
+/**
+ * Whether the words ask the whole team, or start a new task ("everyone…", 「大家」, "另外幫我新增…"): then a
+ * follow-up is not pinned to the member who answered last, and the team answers (a new team in an auto-team chat).
+ */
+export function asksTeam(text: string): boolean {
+  const query = text.normalize('NFKC').toLowerCase();
+  return teamRequest.test(query) || newTask.test(query);
+}
+
 export function addressedFollowUp(text: string, names: string[]): boolean {
   return text.includes('@') && (mentionsInMarkdown(text, names).length > 0 || unknownMentions(text, names).length > 0);
 }

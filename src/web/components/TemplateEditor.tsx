@@ -11,6 +11,7 @@ import { FlowBack, FlowFill, FlowHead, FlowMore, FlowNext, FlowPills, FlowSummar
 import { LeadAsk } from './LeadAsk';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { useDialog } from './useDialog';
+import { DialogClose } from './DialogShell';
 
 /** A template's team as the editor holds it (a template has no working directory). */
 function teamOf(p: TeamPreset): Team {
@@ -284,9 +285,7 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
       >
         <header className="drawer-head">
           <h2>{title}</h2>
-          <button type="button" className="icon-button" onClick={close} aria-label={t.common.close}>
-            ×
-          </button>
+          <DialogClose onClick={close} />
         </header>
         <div className="template-editor-body">
           {builtin && <p className="muted small">{t.template.builtinNote}</p>}

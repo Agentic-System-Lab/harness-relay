@@ -958,7 +958,14 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     setError('');
     try {
       stick.current = true;
-      await api.send(conv.id, text, attachments, interrupt, followUp);
+      try {
+        await api.send(conv.id, text, attachments, interrupt, followUp);
+      } catch (e) {
+        // The member who answered last, by default (not a reply the user picked), and the team started
+        // something meanwhile (an automation, an automatic fix): sent as an ordinary message, it queues.
+        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice)) throw e;
+        await api.send(conv.id, text, attachments, interrupt);
+      }
       setFollowUpChoice(undefined);
       return true;
     } catch (e) {
@@ -1325,7 +1332,8 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
             return <TeamStatus states={states.filter((s) => s.state !== 'wait')} running={false} onRetry={(id) => void onRetry(id)} />;
           return null;
         })()}
-        {slow && running && (
+        {/* Not while a card waits for the user: then it is the user the team waits for. */}
+        {slow && running && !decisions.length && (
           <p className="still-working" role="status">
             {t.chat.stillWorking}
           </p>

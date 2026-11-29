@@ -428,3 +428,37 @@ test.describe('the home page', () => {
     expect(await pages()).toBe(0);
   });
 });
+
+test.describe("a new version, in the desktop app's own window", () => {
+  test.use({
+    viewport: { width: 1280, height: 800 },
+    userAgent:
+      'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) HarnessRelay/2026.11.28 Chrome/142.0.0.0 Electron/39.0.0 Safari/537.36',
+  });
+
+  test("is offered on the dialogs' frame: its title at the top left, Later on the left, the update on the right and focused", async ({
+    page,
+  }) => {
+    await page.route('**/api/update', (route) =>
+      route.fulfill({
+        json: { updates: true, current: '2026.11.28', available: { version: '2026.11.29', changes: 'https://example.com/compare' } },
+      }),
+    );
+    await page.reload();
+    const dialog = page.getByRole('dialog', { name: 'A new version is out' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('2026.11.29');
+    const update = dialog.getByRole('button', { name: 'Update once the team is done' });
+    await expect(update).toBeFocused();
+    const [box, title, later, primary] = await Promise.all([
+      dialog.boundingBox(),
+      dialog.getByRole('heading', { name: 'A new version is out' }).boundingBox(),
+      dialog.getByRole('button', { name: 'Later' }).boundingBox(),
+      update.boundingBox(),
+    ]);
+    // Not centred: the title starts at the dialog's left padding, the primary ends at its right one.
+    expect(title!.x - box!.x).toBeLessThan(40);
+    expect(later!.x).toBeLessThan(primary!.x);
+    expect(box!.x + box!.width - (primary!.x + primary!.width)).toBeLessThan(40);
+  });
+});

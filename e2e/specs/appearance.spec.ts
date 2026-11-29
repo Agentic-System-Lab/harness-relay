@@ -89,11 +89,14 @@ test.describe('the guided tour', () => {
   test('a first visit offers a first question and the tour, which opens at its first topic, checks each topic shown, and does not open again by itself', async ({
     page,
   }) => {
-    // Not opened by itself: the home page offers it beside a first question.
+    // Not opened by itself: the home page offers it beside a first question (shown once this browser's guide
+    // was read, when the tour would have opened), and no tour opens meanwhile.
     await appShown(page);
-    await expect(tour(page)).toHaveCount(0);
     const actions = page.locator('.home-actions');
+    await expect(actions.getByRole('button', { name: 'Take the tour' })).toBeVisible();
     await expect(actions.getByRole('link', { name: 'Try a question' })).toHaveAttribute('href', '#/new');
+    await page.waitForTimeout(300);
+    await expect(tour(page)).toHaveCount(0);
     await takeTour(page);
     await expect(shown(page)).toHaveText(titles[0]!);
     await expect(tour(page).getByText(`1 of ${titles.length} read`)).toBeVisible();
@@ -209,14 +212,14 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Labs')).not.toContainText('Updated');
     // The chat's computer is new since then: unread, not updated; the apps topic, now with the tool library, updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
-    await expect(listed(page, 'Common apps and tools')).toContainText('Updated');
+    await expect(listed(page, 'Common apps')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(tour(page)).toContainText('edit text files or delete files');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
     await expect(tour(page)).toContainText('Share under a reply');
     await expect(tour(page)).toContainText('Question usage below your question');
-    await listed(page, 'Common apps and tools').click();
+    await listed(page, 'Common apps').click();
     await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
     await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await listed(page, 'Computer').click();
