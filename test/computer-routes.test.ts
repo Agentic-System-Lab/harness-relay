@@ -285,6 +285,52 @@ describe('the computer over the HTTP API', () => {
     await second.computer.shutdown();
   });
 
+  it('updates Harness Relay’s own outdated Cua from Settings: its computers turned off first, the image downloaded after', async () => {
+    let version = 'old';
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const off = { available: () => false, plan: () => ({}) };
+    const deps = new AppDependencies({
+      github: off,
+      browser: off,
+      cua: {
+        available: () => true,
+        outdated: () => version === 'old',
+        plan: () => ({
+          install: async () => {
+            await held;
+            version = 'new';
+          },
+        }),
+      },
+    });
+    const { app, headers, post, view, computer, runs } = await setup(true, deps);
+    expect((await post('/api/conversations/c1/computer', { action: 'start' })).status).toBe(200);
+    await expect.poll(async () => (await view()).status).toBe('ready');
+    expect(await (await app.request('/api/apps/cua/install', { headers })).json()).toMatchObject({ available: true, outdated: true });
+    expect((await post('/api/apps/cua/install', {})).status).toBe(200);
+    // Turned off before the update, and nothing starts until it is done, in the request's language.
+    await expect.poll(async () => (await view()).status).toBe('off');
+    expect(runs.some((r) => r[1] === 'suspend')).toBe(true);
+    const refused = await post('/api/conversations/c1/computer', { action: 'start' }, { ...headers, 'x-relay-lang': 'en' });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: expect.stringMatching(/Cua is being updated/) });
+    expect(await (await app.request('/api/computer', { headers })).json()).toMatchObject({ updating: true });
+    expect((await post('/api/computer/remove', {})).status).toBe(409);
+    release();
+    await expect
+      .poll(
+        async () => ((await (await app.request('/api/apps/cua/install', { headers })).json()) as { job?: { state: string } }).job?.state,
+      )
+      .toBe('success');
+    // Then the desktop image, for the new cua.
+    await expect.poll(() => runs.filter((r) => r[1] === 'image').length).toBe(1);
+    expect((await post('/api/conversations/c1/computer', { action: 'start' })).status).toBe(200);
+    await computer.shutdown();
+  });
+
   it('refuses to download the desktop image without Cua, in the request’s language', async () => {
     const { app, computer, headers, post } = await setup(false);
     expect(await (await app.request('/api/computer/image', { headers })).json()).toEqual({ image: null });

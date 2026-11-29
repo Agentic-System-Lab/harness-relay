@@ -4,7 +4,10 @@ name: CLI versions
 # (src/shared/cliVersions.ts) is out, and the new version checked on Linux (docs/developer-guide.md,
 # "Checking a CLI's new version"):
 # - versions: layer 1 of scripts/cli-check.ts, from the makers' own public sources. It updates or closes
-#   the open cli-check issues, and lists each new version not checked yet. A check that already settled
+#   the open cli-check issues, and lists each new version not checked yet. Cua, which the computer tools
+#   start (the version Settings installs: src/server/computer/release.ts), has no check of its own: its
+#   issue is opened here as soon as Cua releases a newer version, and closed once that version is the one
+#   installed (scripts/cli-check/cua.ts). A check that already settled
 #   is remembered from the previous successful run that was not a pull request (its cli-check-seen
 #   artifact), so a clean one is not run again. A pull request uploads no artifact, so its success
 #   is not that run;
@@ -64,7 +67,7 @@ jobs:
       - name: Install
         run: npm ci
 
-      # The token reads GitHub's releases (a higher rate limit) and keeps the issues, through gh.
+      # The token reads GitHub's releases (a higher rate limit) and keeps the issues (Cua's too), through gh.
       - name: Compare and keep the issues
         run: npx tsx scripts/cli-check.ts versions --issues
         env:

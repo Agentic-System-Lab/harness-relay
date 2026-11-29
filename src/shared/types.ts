@@ -67,6 +67,8 @@ export type AppDependency = 'github' | 'browser' | 'cua';
 
 export interface AppDependencyView {
   available: boolean;
+  /** Harness Relay's own copy is older than the version it installs now: installing updates it (Cua's Update). */
+  outdated?: boolean;
   canInstall: boolean;
   command?: string;
   job?: CliInstallJobView;
@@ -2521,12 +2523,17 @@ export const COMPUTER_LIMITS = {
 
 /** Settings → Common apps → Computer: Cua as found here, whether its computers can run, and the chats' computers. */
 export interface ComputerSettingsView {
-  /** The `cua` the computer tools start: its version, and whether Harness Relay installed it. */
-  cua?: { version: string; own: boolean; path: string };
-  /** The user's own `cua`, too old for the computer tools. */
-  tooOld?: { version?: string; path: string };
+  /**
+   * The `cua` the computer tools start: its version, and whether Harness Relay installed it; `outdated`: its
+   * own, older than the version Settings installs now (`installs`), which Settings offers to update.
+   */
+  cua?: { version: string; own: boolean; path: string; outdated?: boolean };
+  /** A `cua` too old for the computer tools: the user's own, or Harness Relay's (`own`: Settings updates it). */
+  tooOld?: { version?: string; path: string; own?: boolean };
   /** The version Settings installs. */
   installs: string;
+  /** Settings' update of Harness Relay's own `cua` runs: no computer starts until it is done. */
+  updating?: boolean;
   /**
    * Cua's Linux desktop image, which computers are made from (with `cua`): when it was downloaded here
    * (Settings, or a computer's first start), so that the first start takes seconds (Cua may still clear it

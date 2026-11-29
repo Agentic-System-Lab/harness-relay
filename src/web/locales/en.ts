@@ -2609,6 +2609,13 @@ export const en: Messages = {
       theirs: (path) => `Using the one you installed: ${path}`,
       tooOld: (version, path, need) =>
         `Cua ${version || '(version unknown)'} at ${path} is too old; ${need} or later is needed: install Harness Relay's own.`,
+      ownTooOld: (version, installs) =>
+        `The Cua ${version || '(version unknown)'} Harness Relay installed is too old for the computer tools: update it to ${installs}.`,
+      outdated: (version, installs) =>
+        `Harness Relay installed Cua ${version}; this Harness Relay was checked with ${installs}. Cua never updates itself: Update installs ${installs}.`,
+      update: (version) => `Update Cua to ${version}`,
+      confirmUpdate: (n) =>
+        `Update Cua? The ${n === 1 ? 'computer that is on is' : `${n} computers that are on are`} turned off first (${n === 1 ? 'its' : 'their'} files and software stay, and ${n === 1 ? 'it wakes' : 'they wake'} when next used). Until the update is done, neither the members nor you can use a computer.`,
       installs: (version) =>
         `Installs Cua ${version} (the official release, its checksum checked) into Harness Relay's own folder, apart from your other programs.`,
       where:

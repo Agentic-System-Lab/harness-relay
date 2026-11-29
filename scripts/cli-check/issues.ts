@@ -22,7 +22,7 @@ export async function keepIssues(rows: readonly VersionRow[], dryRun: boolean, g
       '--color',
       '5319E7',
       '--description',
-      'A new agent CLI version whose check found something to fix',
+      'A new agent CLI version whose check found something to fix, or a Cua release to move to',
       '--force',
     ]);
   }

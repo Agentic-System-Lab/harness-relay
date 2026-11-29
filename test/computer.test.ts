@@ -26,6 +26,7 @@ import {
   CUA_MIN_VERSION,
   CUA_VERSION,
   cuaBuild,
+  cuaOutdated,
   findCua,
   installCua,
   parseCuaVersion,
@@ -112,6 +113,8 @@ function setup(
     cp?: (args: string[]) => void;
     /** Where the desktop image is recorded as downloaded (a file of this setup's own by default). */
     imageRecord?: string;
+    /** The `cua` found (Harness Relay's own, at the version Settings installs, by default). */
+    found?: ReturnType<typeof findCua>;
   } = {},
 ) {
   const runs: string[][] = [];
@@ -157,7 +160,7 @@ function setup(
       mcp.alive = true;
       return mcp;
     },
-    found: () => ({ bin: '/x/cua', version: CUA_VERSION, own: true }),
+    found: () => ('found' in o ? o.found : { bin: '/x/cua', version: CUA_VERSION, own: true }),
     dataDir: o.dataDir ?? root,
     imageRecord: o.imageRecord ?? join(shots, 'cua-image.json'),
     protectedPaths: () => o.protectedPaths ?? [],
@@ -264,6 +267,49 @@ describe('installing Cua', () => {
     programs.add(own);
     expect(find()).toEqual({ bin: own, version: '0.31.2', own: true });
   });
+
+  it('is the version the docs and the end-to-end fake name, so that moving it forward moves them too', () => {
+    const read = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+    expect(read('docs/user-guide.md')).toContain(`Cua's own release (${CUA_VERSION})`);
+    expect(read('docs/user-guide.md')).toContain(`version ${CUA_MIN_VERSION} or later`);
+    expect(read('docs/user-guide.zh-TW.md')).toContain(`Cua 的官方發行版（${CUA_VERSION}）`);
+    expect(read('docs/user-guide.zh-TW.md')).toContain(`${CUA_MIN_VERSION} 以上的`);
+    for (const doc of ['docs/architecture.md', 'docs/architecture.zh-TW.md']) {
+      expect(read(doc)).toContain(`${CUA_VERSION}`);
+      expect(read(doc)).toContain(`${CUA_MIN_VERSION}`);
+    }
+    // The end-to-end tests' fake is Harness Relay's own copy at this version: never outdated there.
+    expect(read('e2e/fake-cli/fake-cua.cjs')).toContain(`'cua ${CUA_VERSION}\\n'`);
+    expect(read('e2e/specs/computer.spec.ts')).toContain(`Cua ${CUA_VERSION} (installed by Harness Relay)`);
+  });
+
+  it('calls its own copy outdated when an older Harness Relay installed it, too old below the minimum; never the user’s own', () => {
+    // Another data folder than the test before's: each program's version is asked once (by path and time).
+    const folder = '/srv/older/data/clis/cua';
+    const own = '/srv/older/data/clis/cua/cua';
+    const theirs = '/home/u/.local/bin/cua';
+    // Below the minimum, its own copy is too old: not started, and Settings updates it (no fallback to the user's).
+    expect(
+      findCua({
+        env: { PATH: '/usr/bin' },
+        platform: 'linux',
+        home: '/home/u',
+        folder,
+        hasProgram: (p) => p === own || p === theirs,
+        probe: (bin) => (bin === own ? '0.20.0' : CUA_VERSION),
+      }),
+    ).toEqual({ tooOld: true, bin: own, version: '0.20.0', own: true });
+    expect(cuaOutdated({ tooOld: true, bin: own, version: '0.20.0', own: true })).toBe(true);
+    // Older than the version Settings installs, but new enough to start: used, and outdated.
+    expect(cuaOutdated({ bin: own, version: '0.0.1', own: true })).toBe(true);
+    expect(cuaOutdated({ bin: own, version: CUA_VERSION, own: true })).toBe(false);
+    // Newer (a Harness Relay put back to an older version): kept as it is.
+    expect(cuaOutdated({ bin: own, version: '99.0.0', own: true })).toBe(false);
+    // The user's own is theirs to update, however old.
+    expect(cuaOutdated({ bin: theirs, version: '0.0.1', own: false })).toBe(false);
+    expect(cuaOutdated({ tooOld: true, bin: theirs, version: '0.20.0' })).toBe(false);
+    expect(cuaOutdated(undefined)).toBe(false);
+  });
 });
 
 describe('installing Cua from Settings', () => {
@@ -271,7 +317,7 @@ describe('installing Cua from Settings', () => {
     const folder = join(root, 'install', 'cua');
     const payload = join(root, 'install-payload');
     mkdirSync(payload, { recursive: true });
-    writeFileSync(join(payload, 'cua'), '#!/bin/sh\necho cua 0.31.2\n');
+    writeFileSync(join(payload, 'cua'), `#!/bin/sh\necho cua ${CUA_VERSION}\n`);
     writeFileSync(join(payload, 'cua-spacesd-linux-aarch64'), 'helper');
     const tarball = execFileSync('tar', ['-czf', '-', '-C', payload, 'cua', 'cua-spacesd-linux-aarch64']);
     const build = { ...cuaBuild('linux', 'arm64')!, sha256: createHash('sha256').update(tarball).digest('hex'), size: tarball.length };
@@ -295,7 +341,7 @@ describe('installing Cua from Settings', () => {
     expect(readFileSync(join(folder, 'cua-spacesd-linux-aarch64'), 'utf8')).toBe('helper');
     expect(job.view().progress).toEqual({ done: tarball.length, total: tarball.length });
     expect(seen).toContain(10);
-    expect(job.view().log).toMatch(/Cua 0\.31\.2/);
+    expect(job.view().log).toContain('Cua ' + CUA_VERSION);
   });
 });
 
@@ -1060,6 +1106,147 @@ describe('the chat’s computer', () => {
     finish();
     await vi.waitFor(async () => expect((await service.settingsView(false, () => [])).removal?.state).toBe('success'));
     await service.shutdown();
+  });
+
+  it('turns its computers off before Cua is updated, asks Cua nothing and starts none until the update ended', async () => {
+    const { service, runs, mcp } = setup();
+    const chats = () => [{ id: 'c1', title: 'Fix the app', cwd: root }];
+    const listed = await service.settingsView(false, chats);
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    service.takeControl('c1');
+    expect(service.view('c1')).toMatchObject({ status: 'ready', control: 'user' });
+    const guard = service.installGuard();
+    expect(guard.refuse()).toBeUndefined();
+    const job = new InstallJob();
+    await withLang('en', () => guard.begin(job));
+    // Then Cua is asked once which of this folder's computers still run (here none: the fake lists it suspended).
+    expect(runs.slice(-2)).toEqual([
+      ['sb', 'suspend', 'local:' + NAME],
+      ['--json', 'sb', 'ls', '--local', '--no-size'],
+    ]);
+    expect(mcp.alive).toBe(false);
+    // Control goes back to the agents, and the panel says why the computer went off.
+    expect(service.view('c1')).toMatchObject({ status: 'off', control: 'agents' });
+    expect(job.view().log).toContain(`Turning off the computer of ${root}`);
+    await withLang('en', async () => {
+      expect(service.unavailable()).toMatch(/Cua is being updated/);
+      expect(service.view('c1').recent.at(-1)?.what).toBe('Turned off for the update of Cua');
+      await expect(service.call(ctx(), 'computer_screenshot', {}, 'screenshot')).rejects.toThrow(/Cua is being updated/);
+      expect(() => service.turnOn('c1')).toThrow(/Cua is being updated/);
+      expect(() => service.startImage()).toThrow(/Cua is being updated/);
+      expect(() => service.startRemoval()).toThrow(/Cua is being updated/);
+      await expect(service.removeByName(NAME)).rejects.toThrow(/Cua is being updated/);
+      await expect(service.viewerLink('c1')).rejects.toThrow(/Cua is being updated/);
+    });
+    // Settings shows the computers it last listed, without asking Cua (its program is being swapped).
+    const asked = runs.length;
+    const during = await service.settingsView(true, chats);
+    expect(runs.length).toBe(asked);
+    expect(during).toMatchObject({ updating: true, computers: listed.computers });
+    expect(during.runtime).toBeUndefined();
+    guard.end(true);
+    expect(service.unavailable()).toBeUndefined();
+    expect((await service.settingsView(false, chats)).updating).toBeUndefined();
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    expect(service.view('c1').status).toBe('ready');
+    await service.shutdown();
+  });
+
+  it('stops a desktop image’s download and a start under way before Cua is updated; no update while Cua is being removed', async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { service, runs, mcp } = setup({ before: (args) => (args.includes('create') ? held : undefined) });
+    // A computer being made: its start ends before the update, and the computer is off (suspended) for it.
+    void service.call(ctx(), 'computer_screenshot', {}, 'screenshot').catch(() => undefined);
+    await vi.waitFor(() => expect(service.view('c1').status).toBe('starting'));
+    const guard = service.installGuard();
+    const begun = guard.begin(new InstallJob());
+    finish();
+    await begun;
+    expect(service.view('c1').status).toBe('off');
+    expect(mcp.alive).toBe(false);
+    expect(runs).toContainEqual(['sb', 'suspend', 'local:' + NAME]);
+    guard.end(true);
+    // Settings' download of the desktop image: cancelled (it runs again once the update succeeded).
+    let pulled!: () => void;
+    const pulling = new Promise<void>((resolve) => {
+      pulled = resolve;
+    });
+    const image = setup({
+      info: ok(JSON.stringify({ ref: 'ghcr.io/trycua/linux:24.04' })),
+      before: (args) => (args.includes('pull') ? pulling : undefined),
+    });
+    image.service.startImage();
+    await vi.waitFor(() => expect(image.runs.some((r) => r.includes('pull'))).toBe(true));
+    const update = image.service.installGuard();
+    const stopping = update.begin(new InstallJob());
+    pulled();
+    await stopping;
+    expect(image.service.imageState()?.job?.state).toBe('cancelled');
+    // The update failed: the download it stopped starts again (after a success, `onInstalled()` starts it).
+    update.end(false);
+    expect(image.service.imageState()?.job?.state).toBe('running');
+    await vi.waitFor(() => expect(image.service.imageState()?.job?.state).toBe('success'));
+    const pulls = image.runs.filter((r) => r.includes('pull')).length;
+    await update.begin(new InstallJob());
+    update.end(false);
+    expect(image.runs.filter((r) => r.includes('pull')).length).toBe(pulls);
+    await image.service.shutdown();
+    // Remove Cua under way: the update is refused.
+    const removing = setup({ before: (args) => (args.includes('prune') ? new Promise(() => undefined) : undefined) });
+    removing.service.startRemoval();
+    expect(withLang('en', () => removing.service.installGuard().refuse())).toMatch(/being removed/);
+    await removing.service.shutdown();
+    await service.shutdown();
+  });
+
+  it('suspends before an update a computer of this data folder that Cua lists running and no chat here has on', async () => {
+    const left = computerName(root, join(root, 'left-on'));
+    const runs: string[][] = [];
+    const service = new ComputerService({
+      run: async (args) => {
+        runs.push(args);
+        if (args.includes('ls'))
+          return ok(
+            JSON.stringify([
+              { name: left, state: 'running', status: 'ready' },
+              { name: 'relay-other-x', state: 'running', status: 'ready' },
+            ]),
+          );
+        return ok('{}');
+      },
+      available: () => true,
+      startMcp: async () => new FakeMcp(),
+      found: () => ({ bin: '/x/cua', version: CUA_VERSION, own: true }),
+      dataDir: root,
+      handovers: new Handovers(),
+      imageRecord: join(root, 'image-left-on.json'),
+    });
+    const job = new InstallJob();
+    const guard = service.installGuard();
+    await guard.begin(job);
+    // Only this data folder's: another server's computer is not this one's to turn off.
+    expect(runs.filter((r) => r[1] === 'suspend')).toEqual([['sb', 'suspend', 'local:' + left]]);
+    expect(job.view().log).toContain(left);
+    expect((await service.settingsView(false, () => [])).computers).toEqual([{ name: left, chats: [], status: 'off' }]);
+    guard.end(true);
+    await service.shutdown();
+  });
+
+  it('tells Settings that its own cua is outdated, or too old, and that the user’s own is neither', async () => {
+    const old = setup({ found: { bin: '/x/cua', version: '0.0.1', own: true } });
+    expect((await old.service.settingsView(false, () => [])).cua).toEqual({ version: '0.0.1', own: true, path: '/x/cua', outdated: true });
+    const tooOld = setup({ found: { tooOld: true, bin: '/x/cua', version: '0.20.0', own: true } });
+    expect(await tooOld.service.settingsView(false, () => [])).toMatchObject({ tooOld: { path: '/x/cua', version: '0.20.0', own: true } });
+    const theirs = setup({ found: { bin: '/home/u/.local/bin/cua', version: '0.0.1', own: false } });
+    expect((await theirs.service.settingsView(false, () => [])).cua).toEqual({
+      version: '0.0.1',
+      own: false,
+      path: '/home/u/.local/bin/cua',
+    });
+    for (const x of [old, tooOld, theirs]) await x.service.shutdown();
   });
 
   it('gives a link to Cua’s viewer through its proxy, whose powers follow control, closed when the computer stops', async () => {

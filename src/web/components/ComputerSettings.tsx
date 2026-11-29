@@ -2,13 +2,15 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import type { ComputerSettingsView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
+import { cuaUpdate } from '../computer';
 import { useT } from '../i18n';
 import { AppDependencyInstall, DownloadProgress } from './AppDependencyInstall';
 import { AppRow } from './AppRow';
 
 /**
  * Settings → Common apps → Computer (Cua): installing Cua on its own (Harness Relay's copy, or the user's
- * own when new enough), then its desktop image (downloaded by itself once Cua is installed here, with its
+ * own when new enough), updating Harness Relay's copy when an older Harness Relay installed it (its
+ * computers on turned off first, asked), then its desktop image (downloaded by itself once Cua is installed here, with its
  * progress; a button for a Cua installed before, or a download that failed), whether this computer can run
  * its Linux desktops (`cua runtime doctor`, on the user's click: it takes seconds), the chats' computers to
  * delete, and which CLIs' agents get the tools.
@@ -40,8 +42,15 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
     await load(true);
     setChecking(false);
   };
-  // While Cua is being removed, its steps as they go.
+  // While Cua is being removed, its steps as they go; while it is updated, the row as it changes (its computers
+  // turned off), until the update ended.
   const uninstalling = view?.removal?.state === 'running';
+  const updating = Boolean(view?.updating);
+  useEffect(() => {
+    if (!updating) return;
+    const timer = setInterval(() => void load(), 2000);
+    return () => clearInterval(timer);
+  }, [updating, load]);
   useEffect(() => {
     if (!uninstalling) return;
     const timer = setInterval(() => void load(), 1500);
@@ -112,6 +121,17 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
     }
   };
 
+  // Harness Relay's own cua, older than the version it installs now (or too old): Update installs that one over
+  // it, once the user said yes to turning off the computers that are on.
+  const { offered: updatable } = cuaUpdate(view);
+  // Asked with the computers on as they are now, not as when the row was loaded.
+  const confirmUpdate = async () => {
+    const now = await api.computerSettings(false);
+    setView(now);
+    const { on } = cuaUpdate(now);
+    return !on || confirm(r.confirmUpdate(on));
+  };
+
   return (
     <AppRow
       item="computer"
@@ -121,15 +141,30 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
       status={view?.cua ? r.version(view.cua.version, view.cua.own) : undefined}
     >
       {view?.cua && !view.cua.own && <p className="small muted">{r.theirs(view.cua.path)}</p>}
-      {view?.tooOld && <p className="small">{r.tooOld(view.tooOld.version ?? '', view.tooOld.path, view.installs)}</p>}
+      {view?.tooOld && (
+        <p className="small">
+          {view.tooOld.own
+            ? r.ownTooOld(view.tooOld.version ?? '', view.installs)
+            : r.tooOld(view.tooOld.version ?? '', view.tooOld.path, view.installs)}
+        </p>
+      )}
+      {view?.cua?.outdated && <p className="small">{r.outdated(view.cua.version, view.installs)}</p>}
       <p className="small muted">
-        {[view && !view.cua ? r.installs(view.installs) : '', r.where].filter(Boolean).join(t.filesEdit.sentenceGap)}
+        {[view && (!view.cua || updatable) ? r.installs(view.installs) : '', r.where].filter(Boolean).join(t.filesEdit.sentenceGap)}
       </p>
-      {view && !view.cua && <AppDependencyInstall name="cua" onReady={() => load()} checkAgain={false} />}
-      {view?.cua && view.image && !uninstalling && (
+      {view && (!view.cua || updatable) && (
+        <AppDependencyInstall
+          name="cua"
+          onReady={() => load()}
+          checkAgain={false}
+          onStarted={() => void load()}
+          {...(updatable ? { label: r.update(view.installs), confirm: confirmUpdate } : {})}
+        />
+      )}
+      {view?.cua && view.image && !uninstalling && !updating && (
         <ComputerImage image={view.image} onDownload={() => void downloadImage()} onCancel={() => void cancelImage()} />
       )}
-      {view?.cua && (
+      {view?.cua && !updating && (
         <div className="computer-runtime">
           <button type="button" className="ghost small-button" disabled={checking} onClick={() => void check()}>
             {checking ? r.checking : r.check}
@@ -152,7 +187,7 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
           </p>
         </div>
       )}
-      {(view?.cua || view?.computers.length) && !uninstalling ? (
+      {(view?.cua || view?.tooOld?.own || view?.computers.length) && !uninstalling && !updating ? (
         <button type="button" className="ghost small-button approval-deny" onClick={() => void removeCua()}>
           {r.removeCua}
         </button>
@@ -178,7 +213,7 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
                   <button
                     type="button"
                     className="ghost small-button"
-                    disabled={removing === x.name}
+                    disabled={removing === x.name || updating}
                     aria-label={r.removeLabel(x.folder ?? x.name)}
                     onClick={() => void remove(x.name, x.folder ?? x.name)}
                   >

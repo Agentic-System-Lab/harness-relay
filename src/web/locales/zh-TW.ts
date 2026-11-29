@@ -2627,6 +2627,13 @@ export const zhTW = {
       theirs: (path: string) => `使用你自己安裝的：${path}`,
       tooOld: (version: string, path: string, need: string) =>
         `${path} 的 Cua ${version || '（版本不明）'} 太舊，需要 ${need} 以上：請安裝 Harness Relay 自己的版本。`,
+      ownTooOld: (version: string, installs: string) =>
+        `Harness Relay 安裝的 Cua ${version || '（版本不明）'} 太舊，電腦工具不能用它：請更新到 ${installs}。`,
+      outdated: (version: string, installs: string) =>
+        `Harness Relay 安裝的是 Cua ${version}，這個版本的 Harness Relay 用 ${installs} 檢查過。Cua 不會自動更新，按「更新」就會安裝 ${installs}。`,
+      update: (version: string) => `更新 Cua 到 ${version}`,
+      confirmUpdate: (n: number) =>
+        `要更新 Cua 嗎？會先關閉開機中的 ${n} 台電腦（裡面的檔案和軟體都會保留，之後要用時會自己喚醒）。更新完成前，成員和你都不能使用電腦。`,
       installs: (version: string) =>
         `會把 Cua ${version}（官方發行版，檢查過校驗碼）安裝到 Harness Relay 自己的資料夾，不影響你的其他程式。`,
       where:

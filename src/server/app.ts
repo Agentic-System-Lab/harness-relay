@@ -420,7 +420,9 @@ export function createApp({
   },
 }: AppDeps): Hono {
   const app = new Hono();
-  // Cua installed from Settings: the desktop image its computers are made from is downloaded next.
+  // Cua installed from Settings (or updated over Harness Relay's own copy, its computers turned off first and
+  // none started meanwhile): the desktop image its computers are made from is downloaded next.
+  appDependencies.guard('cua', computer.installGuard());
   appDependencies.onInstalled('cua', () => computer.startImage());
   const hostedApps = new HostedAppChecks(settings);
   const availableDraftApps = draftAvailability(settings, oauth, providers, teams, hostedApps);

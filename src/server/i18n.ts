@@ -1178,6 +1178,14 @@ const zhTW = {
       computerFirst: '有一台電腦正在建立，它會自己下載映像檔：等它好了再繼續（那時很快）。',
       waiting: '等設定頁下載完桌面映像檔，再建立電腦',
       removing: '正在移除 Cua，現在不能下載桌面映像檔。',
+      updating: '正在更新 Cua，現在不能下載桌面映像檔：更新完成後會自動下載。',
+    },
+    update: {
+      busy: '正在更新 Cua，現在不能開機：更新完成後再試一次（通常一兩分鐘）。',
+      off: (folder: string) => `關閉 ${folder} 的電腦（之後要用時會自己喚醒）`,
+      note: '為了更新 Cua 而關機',
+      removing: '正在移除 Cua，現在不能更新。',
+      removal: '正在更新 Cua，現在不能移除。',
     },
     removal: {
       busy: '正在移除 Cua，現在不能開機。',
@@ -2762,6 +2770,14 @@ const en: ServerMessages = {
       computerFirst: 'A computer is being made, which downloads the image itself: this goes on once it is done (then quickly).',
       waiting: 'Waiting for the desktop image Settings is downloading, then making the computer',
       removing: 'Cua is being removed: the desktop image is not downloaded now.',
+      updating: 'Cua is being updated: the desktop image is downloaded once it is done.',
+    },
+    update: {
+      busy: 'Cua is being updated: no computer starts now. Try again once it is done (usually a minute or two).',
+      off: (folder) => `Turning off the computer of ${folder} (it wakes when next used)`,
+      note: 'Turned off for the update of Cua',
+      removing: 'Cua is being removed: it cannot be updated now.',
+      removal: 'Cua is being updated: it cannot be removed now.',
     },
     removal: {
       busy: 'Cua is being removed: no computer starts now.',

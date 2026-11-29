@@ -65,6 +65,79 @@ describe('common app prerequisites', () => {
     vi.restoreAllMocks();
   });
 
+  it('updates an outdated copy of its own: its guard refuses, then holds the program from before the install until after it', async () => {
+    let installed = 'old';
+    let fails = false;
+    const order: string[] = [];
+    let refuse: string | undefined = 'Cua is being removed';
+    const cua = {
+      available: () => true,
+      outdated: () => installed === 'old',
+      plan: () => ({
+        install: async () => {
+          order.push('install');
+          if (fails) throw new Error('download failed');
+          installed = 'new';
+        },
+      }),
+    };
+    const off = { available: () => false, plan: () => ({}) };
+    const deps = new AppDependencies({ github: off, browser: off, cua });
+    deps.guard('cua', {
+      refuse: () => refuse,
+      begin: async () => {
+        order.push('begin');
+      },
+      end: (succeeded) => order.push(succeeded ? 'end' : 'end-failed'),
+    });
+    deps.onInstalled('cua', () => order.push('next'));
+    // Usable, but older than the version installed now: offered as an update.
+    expect(deps.view('cua')).toMatchObject({ available: true, outdated: true, canInstall: true });
+    expect(() => deps.install('cua')).toThrow('Cua is being removed');
+    expect(order).toEqual([]);
+    refuse = undefined;
+    deps.install('cua');
+    // Held from the start: nothing may start the program before the guard's `begin` waited.
+    expect(order).toEqual(['begin']);
+    expect(deps.view('cua').job?.state).toBe('running');
+    await vi.waitFor(() => expect(deps.view('cua').job?.state).toBe('success'));
+    // Let go before what follows (the desktop image's download, which the guard would refuse).
+    expect(order).toEqual(['begin', 'install', 'end', 'next']);
+    expect(deps.view('cua')).toMatchObject({ available: true, canInstall: false });
+    expect(deps.view('cua').outdated).toBeUndefined();
+    deps.install('cua');
+    expect(order).toHaveLength(4);
+    // A failed update lets the program go too, still outdated (the copy there stays): offered again.
+    installed = 'old';
+    fails = true;
+    order.length = 0;
+    deps.install('cua');
+    await vi.waitFor(() => expect(deps.view('cua').job?.state).toBe('failed'));
+    expect(order).toEqual(['begin', 'install', 'end-failed']);
+    expect(deps.view('cua')).toMatchObject({ available: true, outdated: true, canInstall: true });
+    // An install that leaves it outdated did not update it.
+    fails = false;
+    order.length = 0;
+    cua.plan = () => ({ install: async () => undefined });
+    deps.install('cua');
+    await vi.waitFor(() => expect(deps.view('cua').job?.state).toBe('failed'));
+    expect(order).toEqual(['begin', 'end-failed']);
+    // A first install (no copy of its own there) is not an update: no guard, nothing refused.
+    installed = 'none';
+    refuse = 'Cua is being removed';
+    order.length = 0;
+    let present = false;
+    cua.available = () => present;
+    cua.plan = () => ({
+      install: async () => {
+        present = true;
+      },
+    });
+    deps.install('cua');
+    await vi.waitFor(() => expect(deps.view('cua').job?.state).toBe('success'));
+    expect(order).toEqual(['next']);
+  });
+
   it('retries failed installations and cancels in-flight work at shutdown', async () => {
     let attempt = 0;
     const dep = {

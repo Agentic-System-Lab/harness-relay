@@ -27,7 +27,23 @@ import {
 } from '../scripts/cli-check/ci';
 import { MUSE_BUILDS, artifactFor, manifestDownload, obtain, thisSystem } from '../scripts/cli-check/obtain';
 import { jobsIn } from './workflow-steps';
+import {
+  CUA_MANIFEST,
+  cuaIssueBody,
+  cuaIssueTitle,
+  cuaLine,
+  cuaMarker,
+  cuaRow,
+  cuaStatus,
+  cuaTables,
+  keepCuaIssue,
+  parseCuaMarker,
+  planCuaIssue,
+  readCuaManifest,
+  type CuaRow,
+} from '../scripts/cli-check/cua';
 import { keepIssues } from '../scripts/cli-check/issues';
+import { CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION } from '../src/server/computer/release';
 import { LIVE_CLOUD_CLIS, LIVE_ENDPOINT_CLIS, NO_SHAPES, SHAPES_DIR, liveCommands, verdict } from '../scripts/cli-check/layers';
 import {
   MUSE_MODEL,
@@ -357,7 +373,7 @@ describe("layer 1: the CLI versions workflow's issues", () => {
       'issue close',
     ]);
     expect(calls[0]!.args).toContain('--force');
-    expect(calls[0]!.args).toContain('A new agent CLI version whose check found something to fix');
+    expect(calls[0]!.args).toContain('A new agent CLI version whose check found something to fix, or a Cua release to move to');
     expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining('2.1.330'), '--body-file', '-']);
     expect(parseMarker(calls[2]!.stdin!)?.latest).toBe('2.1.330');
     expect(calls[3]!.stdin).toContain('2.1.330 is out now');
@@ -395,6 +411,199 @@ describe("layer 1: the CLI versions workflow's issues", () => {
     expect(wf).toMatch(/uses: actions\/checkout@v\d+\s*\n\s*with:\s*\n\s*persist-credentials: false/);
     // Exactly this: a --dry-run left in would keep no issue.
     expect(wf).toMatch(/run: npx tsx scripts\/cli-check\.ts versions --issues\s*$/m);
+  });
+});
+
+describe('layer 1: Cua, the computer tools’ program (scripts/cli-check/cua.ts)', () => {
+  /** A manifest as Cua's rolling release writes it: the app's archives beside the command-line tool's. */
+  const manifest = (cli: string, o: { drop?: string; sha?: string; extra?: Record<string, unknown> } = {}) =>
+    JSON.stringify({
+      schema: 1,
+      repo: 'trycua/cua',
+      versions: { cli, app: '0.41.30' },
+      artifacts: [
+        {
+          component: 'app',
+          platform: 'darwin-arm64',
+          kind: 'dmg',
+          version: '0.41.30',
+          name: 'cua-spaces.dmg',
+          sha256: 'a'.repeat(64),
+          size: 1,
+        },
+        ...CUA_TARGETS.filter((t) => t !== o.drop).map((t, i) => ({
+          component: 'cli',
+          platform: t,
+          kind: t.startsWith('windows') ? 'zip' : 'tar.gz',
+          version: cli,
+          name: `cua-cli-${cli}-${t}.${t.startsWith('windows') ? 'zip' : 'tar.gz'}`,
+          url: `https://github.com/trycua/cua/releases/download/cua-sdk-v${cli}/x`,
+          sha256: t === 'linux-x64' && o.sha ? o.sha : String(i).repeat(64),
+          size: 90_000_000 + i,
+        })),
+        ...(o.extra ? [o.extra] : []),
+      ],
+    });
+  const row = (latest: string, checked = '0.31.2'): CuaRow => ({
+    checked,
+    latest,
+    ...(readCuaManifest(manifest(latest))?.archives ? { archives: readCuaManifest(manifest(latest))!.archives! } : {}),
+    status: cuaStatus(checked, latest),
+  });
+  const issue = (number: number, latest: string, checked = '0.31.2') => ({
+    number,
+    title: cuaIssueTitle({ checked, latest }),
+    body: cuaIssueBody(row(latest, checked)),
+  });
+
+  it('reads the newest version and its six archives where Cua’s own installer does', () => {
+    expect(CUA_MANIFEST).toBe('https://github.com/trycua/cua/releases/download/cua-install-latest/release-artifacts.json');
+    const read = readCuaManifest(manifest('0.31.5'))!;
+    expect(read.latest).toBe('0.31.5');
+    expect(read.archives?.map((a) => a.target)).toEqual([...CUA_TARGETS]);
+    expect(read.archives?.[3]).toEqual({ target: 'linux-x64', size: 90_000_003, sha256: '3'.repeat(64) });
+    // Only a version of numbers, from a manifest of the schema Cua's installer reads.
+    expect(readCuaManifest(manifest('0.32.0-rc.1'))).toBeUndefined();
+    expect(readCuaManifest(manifest('0.32.0\n- [x] @someone'))).toBeUndefined();
+    expect(readCuaManifest(JSON.stringify({ schema: 2, versions: { cli: '0.31.5' } }))).toBeUndefined();
+    expect(readCuaManifest('not json')).toBeUndefined();
+    // An archive missing, one listed twice, or a checksum that is not one: the version, without archives.
+    expect(readCuaManifest(manifest('0.31.5', { drop: 'windows-arm64' }))).toEqual({ latest: '0.31.5' });
+    expect(readCuaManifest(manifest('0.31.5', { sha: 'zz' }))).toEqual({ latest: '0.31.5' });
+    const twice = {
+      component: 'cli',
+      platform: 'linux-x64',
+      kind: 'tar.gz',
+      version: '0.31.5',
+      name: 'cua-cli-0.31.5-linux-x64.tar.gz',
+      sha256: 'f'.repeat(64),
+      size: 5,
+    };
+    expect(readCuaManifest(manifest('0.31.5', { extra: twice }))).toEqual({ latest: '0.31.5' });
+    // An archive of another version, or named otherwise, is not one of them.
+    const other = { ...twice, version: '0.31.4' };
+    expect(readCuaManifest(manifest('0.31.5', { extra: other }))?.archives).toHaveLength(6);
+  });
+
+  it('compares the version Settings installs with the newest, and says why it could not read one', async () => {
+    expect(cuaStatus('0.31.2', '0.31.5')).toBe('behind');
+    expect(cuaStatus('0.31.2', '0.31.2')).toBe('current');
+    expect(cuaStatus('0.31.10', '0.31.9')).toBe('ahead');
+    expect(cuaStatus('0.31.2', undefined)).toBe('unknown');
+    const answer =
+      (body: string, status = 200) =>
+      async () =>
+        new Response(body, { status });
+    expect(await cuaRow(answer(manifest('0.31.5')))).toMatchObject({ checked: CUA_VERSION, latest: '0.31.5', archives: expect.any(Array) });
+    expect(await cuaRow(answer('', 503))).toEqual({ checked: CUA_VERSION, error: `${CUA_MANIFEST}: HTTP 503`, status: 'unknown' });
+    expect((await cuaRow(answer('{}'))).error).toContain('no version in the answer');
+    expect(
+      (
+        await cuaRow(async () => {
+          throw new Error('offline');
+        })
+      ).error,
+    ).toContain('offline');
+    expect(cuaLine(row('0.31.5'))).toBe('Cua (computer tools): installs 0.31.2, newest 0.31.5, behind');
+  });
+
+  it('writes the new release’s sizes and checksums as release.ts has them, to paste', () => {
+    const now = CUA_TARGETS.map((target) => ({ target, size: CUA_SIZES[target], sha256: CUA_SUMS[target] }));
+    expect(read('src/server/computer/release.ts')).toContain(cuaTables(now));
+  });
+
+  it('opens an issue as soon as a newer release is out, with its own marker and what to change', () => {
+    const [a] = planCuaIssue(row('0.31.5'), []);
+    expect(a).toMatchObject({ kind: 'create', title: 'Move Cua to 0.31.5 (Settings installs 0.31.2)' });
+    const body = a!.kind === 'create' ? a!.body : '';
+    expect(parseCuaMarker(body)).toBe('0.31.5');
+    expect(parseMarker(body)).toBeUndefined();
+    expect(body).toContain('src/server/computer/release.ts');
+    expect(body).toContain('cua-sdk-v0.31.5/checksums.txt');
+    expect(body).toContain(`'linux-x64': '${'3'.repeat(64)}',`);
+    expect(body).toContain("'linux-x64': 90_000_003,");
+    expect(parseCuaMarker(cuaMarker('0.31.5'))).toBe('0.31.5');
+    // Without the six archives, it says where they are instead.
+    const bare: CuaRow = { checked: '0.31.2', latest: '0.31.5', status: 'behind' };
+    expect(cuaIssueBody(bare)).toContain('did not list all six archives');
+    expect(cuaIssueBody(bare)).not.toContain('```ts');
+  });
+
+  it('updates the issue when a newer release came out or the version installed moved, and leaves it for an older one', () => {
+    expect(planCuaIssue(row('0.31.5'), [issue(4, '0.31.5')])).toEqual([]);
+    const [a] = planCuaIssue(row('0.32.0'), [issue(4, '0.31.5')]);
+    expect(a).toMatchObject({ kind: 'update', number: 4, comment: 'Cua 0.32.0 is out now (this issue told of 0.31.5).' });
+    expect(a!.kind === 'update' && parseCuaMarker(a!.body)).toBe('0.32.0');
+    expect(planCuaIssue(row('0.32.0', '0.31.5'), [issue(4, '0.32.0')])).toEqual([
+      { kind: 'update', number: 4, title: 'Move Cua to 0.32.0 (Settings installs 0.31.5)', body: expect.any(String) },
+    ]);
+    expect(planCuaIssue(row('0.31.4'), [issue(4, '0.31.5')])).toEqual([]);
+  });
+
+  it('closes it once the version installed caught up, a second one at once, and touches nothing else', () => {
+    expect(planCuaIssue(row('0.31.5', '0.31.5'), [issue(4, '0.31.5')])).toEqual([
+      { kind: 'close', number: 4, comment: 'Settings installs Cua 0.31.5 now, the newest.' },
+    ]);
+    expect(planCuaIssue(row('0.31.5', '0.31.6'), [issue(4, '0.31.5')])).toEqual([
+      { kind: 'close', number: 4, comment: 'Settings installs Cua 0.31.6 now, the newest or newer.' },
+    ]);
+    // A manifest naming the version installed again, older than the issue's: not caught up.
+    expect(planCuaIssue(row('0.31.2'), [issue(4, '0.31.5')])).toEqual([]);
+    expect(planCuaIssue(row('0.31.5'), [issue(4, '0.31.5'), issue(6, '0.31.5')])).toEqual([
+      { kind: 'close', number: 6, comment: 'Kept in #4.' },
+    ]);
+    // Not read: nothing; a CLI's issue or another is never Cua's.
+    const cli = { number: 9, title: 'Check Codex', body: issueMarker('codex', '0.170.0') };
+    expect(planCuaIssue({ checked: '0.31.2', error: 'HTTP 500', status: 'unknown' }, [issue(4, '0.31.5')])).toEqual([]);
+    expect(planCuaIssue(row('0.31.2', '0.31.2'), [cli, { number: 3, title: 'x', body: 'no marker' }])).toEqual([]);
+    expect(planIssues([{ provider: 'codex', checked: '0.169.0', latest: '0.170.0', status: 'behind' }], [issue(4, '0.31.5')])).toEqual([]);
+  });
+
+  it('never opens one again for the version a closed issue told of (closed by hand: the maintainers wait), only for a newer one', () => {
+    const closed = (number: number, latest: string) => ({ ...issue(number, latest), state: 'CLOSED' });
+    expect(planCuaIssue(row('0.31.5'), [closed(4, '0.31.5')])).toEqual([]);
+    expect(planCuaIssue(row('0.31.4'), [closed(4, '0.31.5')])).toEqual([]);
+    expect(planCuaIssue(row('0.32.0'), [closed(4, '0.31.5')])).toEqual([expect.objectContaining({ kind: 'create' })]);
+    // A closed one is never updated nor closed again, and an open one beside it is kept as before.
+    expect(planCuaIssue(row('0.32.0'), [closed(4, '0.31.5'), { ...issue(6, '0.31.5'), state: 'OPEN' }])).toEqual([
+      expect.objectContaining({ kind: 'update', number: 6 }),
+    ]);
+    expect(planCuaIssue(row('0.31.5', '0.31.5'), [closed(4, '0.31.5')])).toEqual([]);
+  });
+
+  it('keeps it through gh, bodies on stdin; with --dry-run only reads the issues', async () => {
+    const calls: { args: string[]; stdin?: string }[] = [];
+    let open: unknown[] = [];
+    const gh = async (args: string[], stdin?: string) => {
+      calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
+      return args[1] === 'list' ? JSON.stringify(open) : '';
+    };
+    expect(await keepCuaIssue(row('0.31.5'), false, gh)).toEqual(['Opened an issue: Move Cua to 0.31.5 (Settings installs 0.31.2)']);
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'issue create']);
+    // Closed ones too: one closed by hand stays closed.
+    expect(calls[0]!.args).toEqual([
+      'issue',
+      'list',
+      '--label',
+      ISSUE_LABEL,
+      '--state',
+      'all',
+      '--json',
+      'number,title,body,state',
+      '--limit',
+      '200',
+    ]);
+    expect(calls[1]!.args).toEqual(['issue', 'create', '--title', expect.any(String), '--label', ISSUE_LABEL, '--body-file', '-']);
+    expect(parseCuaMarker(calls[1]!.stdin!)).toBe('0.31.5');
+    calls.length = 0;
+    open = [issue(4, '0.31.5')];
+    expect(await keepCuaIssue(row('0.32.0'), false, gh)).toEqual(['Updated #4: Move Cua to 0.32.0 (Settings installs 0.31.2)']);
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'issue edit', 'issue comment']);
+    calls.length = 0;
+    expect(await keepCuaIssue(row('0.32.0'), true, gh)).toEqual(['Would have: Updated #4: Move Cua to 0.32.0 (Settings installs 0.31.2)']);
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list']);
+    open = [];
+    expect(await keepCuaIssue(row('0.31.2', '0.31.2'), true, gh)).toEqual(["Cua's issue: nothing to change."]);
   });
 });
 
