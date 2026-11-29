@@ -3131,6 +3131,13 @@ details.sub .model-picker {
   flex-wrap: wrap;
 }
 
+/* Over the reach the line under them has by touch (who answers next, the decision reminder): where they
+   overlap, a reply's buttons take the tap, and the line the rest (its time and tokens are only words). */
+.msg-actions .msg-action {
+  position: relative;
+  z-index: 1;
+}
+
 /* Under an agent's reply: copy and retry on the left, the time, cost and tokens at the right edge. */
 .msg-actions .msg-meta {
   margin-left: auto;
@@ -3163,6 +3170,19 @@ details.sub .model-picker {
   height: 28px;
   padding: 0;
   border-radius: 8px;
+}
+
+/* By touch, a finger's height (44px) to tap a reply's icons, without making their row taller: down and up
+   over the row's own room, and sideways to half the gap between them. */
+@media (pointer: coarse) {
+  .msg-action.icon-action::after {
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: -1px;
+    bottom: -8px;
+    left: -1px;
+  }
 }
 
 .msg-action:hover:not(:disabled) {
@@ -8847,14 +8867,20 @@ summary + .checks-editor-body {
 
 .file-browser-head h2 {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   margin: 0;
   margin-right: auto;
+  white-space: nowrap;
 }
 
 .file-root {
+  /* Gives way to the title and Close on a phone, its name cut, rather than pushing Close off the head. */
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 260px;
+  text-overflow: ellipsis;
 }
 
 .file-browser-body {
@@ -9520,9 +9546,14 @@ summary + .checks-editor-body {
   font-weight: 600;
 }
 
-.settings-categories .settings-return-draft {
+.settings-categories .settings-return-draft,
+.settings-return-phone .settings-return-draft {
   align-self: flex-start;
   padding: 0 4px;
+}
+
+.settings-return-phone {
+  display: none;
 }
 
 .settings-panels,
@@ -9682,6 +9713,15 @@ a.settings-member-row:hover {
   .settings-categories.stuck {
     padding-left: 52px;
     box-shadow: 0 1px 0 var(--border);
+  }
+
+  /* The band holds the categories alone: the link back to the draft is under the title. */
+  .settings-categories .settings-return-draft {
+    display: none;
+  }
+
+  .settings-return-phone {
+    display: block;
   }
 
   /* A card or row a link opens comes out below that band, not under it. */
@@ -10446,6 +10486,11 @@ a.share-action {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* Close at the box's top right, as every panel's (design language 4). */
+.team-reviser-head .relay-dialog-close {
+  margin-left: auto;
 }
 
 .team-reviser textarea {

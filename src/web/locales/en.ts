@@ -57,7 +57,7 @@ export const en: Messages = {
     next: 'Next',
     create: 'Create',
     fill: 'Fill it in for me',
-    fillClose: 'Hide',
+    fillClose: "Close the lead member's box",
     change: 'Change',
     more: 'More settings',
     details: 'Detailed settings',
@@ -3854,7 +3854,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Whoever answered alone answers next; Ask the whole team or Follow up changes it. Share under a reply shares the chat. Question usage below your question shows tokens and cost by stage.',
+        body: 'Whoever answered alone answers next; Ask the whole team or a reply’s follow-up icon changes it. Share under a reply shares the chat. Question usage shows tokens and cost by stage.',
       },
       {
         title: 'Open on another device',

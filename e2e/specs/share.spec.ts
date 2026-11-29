@@ -38,16 +38,25 @@ async function shareChat(page: Page) {
   return dialog;
 }
 
-/** What the fake gh keeps of a gist it made (`e2e/fake-cli/fake-gh.cjs`): its gist.json, and its files' folder. */
 /**
- * The gists the fake gh has made, each counted once its gist.json is written (it makes the folder first:
- * read at once, a slow disk's gist had no gist.json yet, as on Windows' runners).
+ * The gists the fake gh has made, each counted once its gist.json is written whole (it makes the folder
+ * first, then writes the file: read at once, a slow disk's gist had no gist.json yet, or not all of it,
+ * as on Windows' runners).
  */
 function madeGists(relay: RelayServer): string[] {
   const root = join(fakeGithub(relay), 'gists');
-  return existsSync(root) ? readdirSync(root).filter((id) => existsSync(join(root, id, 'gist.json'))) : [];
+  if (!existsSync(root)) return [];
+  return readdirSync(root).filter((id) => {
+    try {
+      JSON.parse(readFileSync(join(root, id, 'gist.json'), 'utf8'));
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
+/** What the fake gh keeps of a gist it made (`e2e/fake-cli/fake-gh.cjs`): its gist.json, and its files' folder. */
 function fakeGist(relay: RelayServer, id: string) {
   const dir = join(relay.root, 'fake-github', 'gists', id);
   const meta = JSON.parse(readFileSync(join(dir, 'gist.json'), 'utf8')) as { description: string; public: boolean; files: string[] };

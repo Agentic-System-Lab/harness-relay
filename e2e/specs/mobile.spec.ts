@@ -722,7 +722,10 @@ test.describe('on a phone', () => {
       test.use({ lang });
       test(`a file's actions in Files stay on one line, and ⋯'s Copy path opens on the screen (${lang})`, async ({ page, relay }) => {
         writeFileSync(join(relay.workDir, 'critic-final.md'), '# E1b review\n\nPassed.\n');
-        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+        // Two working folders: the head has the folder picker too, beside its title and Close.
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {
+          extraCwds: [relay.addProject('website-redesign-assets')],
+        });
         const files = lang === 'en' ? 'Files' : '檔案';
         await page
           .locator('.chat-head')
@@ -736,6 +739,18 @@ test.describe('on a phone', () => {
         await expect(actions.locator('.segmented')).toBeVisible();
         for (const width of [412, 360]) {
           await page.setViewportSize({ width, height: 844 });
+          // The head: title, folder picker and Close on one line, Close inside the screen.
+          const head = await panel.locator('.file-browser-head').evaluate((h) => {
+            const kids = [...h.children].map((c) => c.getBoundingClientRect());
+            return {
+              lines: new Set(kids.map((b) => Math.round((b.top + b.height / 2) / 4))).size,
+              right: Math.max(...kids.map((b) => b.right)),
+              picker: h.querySelector('select') !== null,
+            };
+          });
+          expect(head, `${width}px`).toMatchObject({ lines: 1, picker: true });
+          expect(head.right, `${width}px`).toBeLessThanOrEqual(width);
+          await expect(panel.getByRole('button', { name: lang === 'en' ? 'Close' : '關閉', exact: true })).toBeInViewport({ ratio: 1 });
           const r = await actions.evaluate((row) => {
             const kids = [...row.children].filter((c) => (c as HTMLElement).offsetParent);
             // Their middles (they differ in height, centred on one line), to within 2px.
@@ -776,7 +791,10 @@ test.describe('on a phone', () => {
     page,
     relay,
   }) => {
+    // Its settings loaded first: a category's page goes back to its top when they come.
+    const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/settings');
     await page.goto(`${relay.base}/#/settings`);
+    await loaded;
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     await expect(nav).toBeVisible();
     const place = () =>
@@ -796,8 +814,12 @@ test.describe('on a phone', () => {
     // At the page's top they are under its title.
     expect((await place()).top).toBeGreaterThan(100);
     await expect(nav).not.toHaveClass(/stuck/);
-    await page.locator('.settings-page').evaluate((el) => el.scrollBy(0, 600));
-    await expect(nav).toHaveClass(/stuck/);
+    await expect
+      .poll(async () => {
+        await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, 600));
+        return nav.getAttribute('class');
+      })
+      .toMatch(/stuck/);
     // Scrolled: at the very top, in the middle of the menu button's height and beside it.
     await expect.poll(async () => (await place()).linkLeft - (await place()).menuRight).toBeGreaterThanOrEqual(4);
     const stuck = await place();
@@ -811,6 +833,23 @@ test.describe('on a phone', () => {
     await expect
       .poll(async () => Math.round((await page.locator('#settings-voice').boundingBox())!.y - (await place()).bottom))
       .toBeGreaterThanOrEqual(8);
+    // Come from New chat's draft: the link back to it is under the title, not in the band, which stays
+    // as it was, the linked card below it.
+    await page.goto(`${relay.base}/#/new`);
+    await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
+    await page.evaluate(() => (location.hash = '#/settings/voice'));
+    const back = page.getByRole('link', { name: en.newChat.returnToDraft });
+    await expect(back).toHaveCount(1);
+    await expect(nav.getByRole('link', { name: en.newChat.returnToDraft })).toHaveCount(0);
+    await expect(nav).toHaveClass(/stuck/);
+    expect(Math.round((await nav.boundingBox())!.height)).toBe(56);
+    await expect
+      .poll(async () => Math.round((await page.locator('#settings-voice').boundingBox())!.y - (await place()).bottom))
+      .toBeGreaterThanOrEqual(8);
+    await page.locator('.settings-page').evaluate((el) => (el.scrollTop = 0));
+    await expect(back).toBeInViewport();
+    await back.tap();
+    await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
   });
 
   test('the lines over the message box sit close to it, in the middle between the last message and the box, by touch', async ({
@@ -833,11 +872,34 @@ test.describe('on a phone', () => {
       expect(Math.abs(above - below), `${what}: ${above} above, ${below} below`).toBeLessThanOrEqual(2);
     };
     await close('who answers next');
-    // A finger's size to tap "Ask the whole team" though the line is 24px: its reach is 44px.
-    const reach = await page
-      .locator('.route-choice')
-      .evaluate((b) => Number.parseFloat(getComputedStyle(b, '::after').height || '0') || b.getBoundingClientRect().height);
-    expect(reach).toBeGreaterThanOrEqual(44);
+    // A finger's size (44px) to tap "Ask the whole team" though the line is 24px: where a tap lands on it.
+    const tapHeight = (button: Locator) =>
+      button.evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const on = (y: number) => b.contains(document.elementFromPoint(x, y));
+        let top = r.top + 1;
+        while (on(top - 1)) top--;
+        let bottom = r.bottom - 1;
+        while (on(bottom + 1)) bottom++;
+        return bottom - top + 1;
+      });
+    expect(await tapHeight(page.locator('.composer-context .route-choice'))).toBeGreaterThanOrEqual(43);
+    // A reply's icons too, without their row being taller.
+    const icons = page.locator('.msg-agent').last().locator('.msg-actions .icon-action');
+    for (const icon of await icons.all()) expect(await tapHeight(icon)).toBeGreaterThanOrEqual(43);
+    // On a tablet's width the line's reach lies under the last reply's icons: a tap on them is theirs.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const theirs = await icons.evaluateAll((buttons) =>
+      buttons.map((b) => {
+        const r = b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2));
+      }),
+    );
+    expect(theirs.length).toBeGreaterThan(2);
+    expect(theirs).not.toContain(false);
+    await page.setViewportSize({ width: 390, height: 844 });
     await ask('Take your time e2e:slow=40');
     await expect(page.locator('.team-status')).toBeVisible();
     await page.clock.fastForward(11_000);

@@ -184,17 +184,22 @@ export function SettingsPage({
       if (!item) return;
     }
     if (!loaded) return;
-    const card = document.getElementById(sectionId(section!));
-    const layout = card?.closest('.page-inner');
-    if (!card || !layout || !scroller) return;
-    let previous: number | undefined;
+    const layout = scroller?.querySelector<HTMLElement>('.page-inner');
+    if (!layout || !scroller) return;
+    let previous: string | undefined;
     let row: HTMLElement | null = null;
+    // Found again each time: a card can come after the settings (its own status first), and the page
+    // grows when it does. Aligned again when it moves, or when the page grows under it: a page not yet
+    // tall enough stopped it short of the top.
     const align = () => {
+      const card = document.getElementById(sectionId(section!));
+      if (!card) return;
       if (item && !row) row = openItem(item);
       const target = row ?? card;
       const offset = Math.round(target.getBoundingClientRect().top - layout.getBoundingClientRect().top);
-      if (offset === previous) return;
-      previous = offset;
+      const where = `${offset}:${layout.offsetHeight}`;
+      if (where === previous) return;
+      previous = where;
       target.scrollIntoView({ block: 'start', behavior: 'instant' });
     };
     align();
@@ -300,6 +305,9 @@ export function SettingsPage({
           </div>
         </header>
 
+        {/* On a phone the link back to the draft is under the title, where it scrolls away: the
+            categories alone stay at the top (one of the two copies shows, by the screen's width). */}
+        {draftLink && <div className="settings-return-phone">{draftLink}</div>}
         <div className="settings-body">
           <nav ref={categories} className={`settings-categories ${stuck ? 'stuck' : ''}`} aria-label={t.settings.categoriesLabel}>
             {draftLink}

@@ -660,7 +660,7 @@ function Preview({
             </button>
           )}
           {app && preview && (
-            <button className="ghost small-button" onClick={() => onPreview(app)}>
+            <button className="ghost small-button" onClick={() => onPreview(app)} title={t.appPreview.open}>
               <PreviewIcon size={14} />
               <span className="action-label">{t.appPreview.open}</span>
             </button>
@@ -676,7 +676,7 @@ function Preview({
             </div>
           )}
           {(preview?.kind === 'image' || preview?.kind === 'video') && (
-            <a className="ghost small-button button-link" href={raw} target="_blank" rel="noreferrer">
+            <a className="ghost small-button button-link" href={raw} target="_blank" rel="noreferrer" title={t.files.openRaw}>
               <ExternalIcon size={14} />
               <span className="action-label">{t.files.openRaw}</span>
             </a>

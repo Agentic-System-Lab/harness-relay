@@ -3,6 +3,7 @@ import { REVISE_REQUEST_MAX, type MessageMeta } from '../../shared/types';
 import { BUTTON_HOLD_MS, buttonHeld, focusBoxAfterAnswer } from '../chat';
 import { useT } from '../i18n';
 import { Logo, LogoSpinner } from './Logo';
+import { DialogClose } from './DialogShell';
 import { MetaText, hasMeta } from './MessageItem';
 
 /** What the lead agent answered, once the editor shows it. */
@@ -150,11 +151,7 @@ export function LeadAsk({
       <div className="team-reviser-head">
         <Logo size={16} />
         <h3 id={titleId}>{title}</h3>
-        {onClose && !busy && (
-          <button type="button" className="link-button team-reviser-close" onClick={onClose}>
-            {t.flow.fillClose}
-          </button>
-        )}
+        {onClose && !busy && <DialogClose onClick={onClose} label={t.flow.fillClose} />}
       </div>
       <p className="muted small" id={hintId}>
         {hint}
