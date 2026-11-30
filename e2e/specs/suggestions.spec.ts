@@ -72,7 +72,9 @@ test.describe('suggestions to explore', () => {
     await enabled.click();
     await expect(enabled).toBeChecked();
     await expect(part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" })).not.toBeChecked();
-    await expect(part.getByRole('checkbox', { name: /Also read my own sessions with Claude Code and Codex/ })).not.toBeChecked();
+    await expect(
+      part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ }),
+    ).not.toBeChecked();
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 chat, 1 suggestion', { timeout: TURN_MS });
@@ -163,7 +165,7 @@ test.describe('suggestions to explore', () => {
     const part = labsSuggestions(page);
     await part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' }).click();
     await part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" }).click();
-    const outside = part.getByRole('checkbox', { name: /Also read my own sessions with Claude Code and Codex/ });
+    const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
     await outside.click();
     await expect(outside).toBeChecked();
     await expect(part).toContainText(`Claude Code: ${join(relay.home, '.claude', 'projects')}`);

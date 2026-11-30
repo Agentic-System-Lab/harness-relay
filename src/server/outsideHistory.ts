@@ -11,7 +11,7 @@ import type { OutsideCli, OutsideFolder } from '../shared/types';
  * last pass, the latest first, within `SUGGESTION_LIMITS`; secrets that look like keys or tokens are blanked
  * (`redactSecrets()`).
  *
- * Each CLI has a reader (`READERS`): where it keeps its sessions, how to list those changed since a time, and
+ * Each CLI has a reader (`READERS` in `outsideReaders.ts`): where it keeps its sessions, how to list those changed since a time, and
  * how to read one. A session Harness Relay ran is left out three ways:
  * - by the CLI's own mark, where it records that a program started it (Claude Code's `sdk-*` entrypoints,
  *   Codex's `originator: "harness_relay"`);
@@ -56,6 +56,11 @@ export interface RelayRuns {
 /** One session a reader read: none of it (`own: false`) for one a program ran or a subagent's. */
 export interface SessionRead {
   own: boolean;
+  /**
+   * Its record says who started it (a mark of the CLI's own): `own` decides then. Absent, the reader's
+   * `marked` does; unmarked, an old session of a `shared` CLI cannot be told apart from Harness Relay's.
+   */
+  marked?: boolean;
   /** Its id, as the CLI reports it to Harness Relay. */
   id?: string;
   project?: string;
@@ -189,7 +194,7 @@ export function typed(content: unknown, blockType: string): string[] {
 }
 
 /** Folders below `root` `depth` levels down (only real folders), as paths. */
-async function dirsBelow(root: string, depth: number): Promise<string[]> {
+export async function dirsBelow(root: string, depth: number): Promise<string[]> {
   let level = [root];
   for (let i = 0; i < depth; i++) {
     const next: string[] = [];
@@ -200,7 +205,7 @@ async function dirsBelow(root: string, depth: number): Promise<string[]> {
 }
 
 /** The files in `dirs` whose name `pick` takes, changed since `since`. */
-async function filesSince(
+export async function filesSince(
   dirs: readonly string[],
   since: number,
   pick: (name: string) => boolean,
@@ -216,129 +221,6 @@ async function filesSince(
   return out.sort((a, b) => b.at - a.at);
 }
 
-// --- Claude Code ---------------------------------------------------------------------------------------
-
-/**
- * The prompts the user typed in a Claude Code session, with its folder: none (`own: false`) for a session
- * a program ran (an `sdk-*` entrypoint, such as Harness Relay's runs) or a subagent's.
- */
-export function claudePrompts(lines: readonly string[], since = 0): SessionRead {
-  let project: string | undefined;
-  let id: string | undefined;
-  const prompts: string[] = [];
-  for (const line of lines) {
-    const e = parse(line);
-    if (!e || e.type !== 'user') continue;
-    if (programRun(e)) return { own: false, prompts: [] };
-    if (typeof e.cwd === 'string') project = e.cwd;
-    if (typeof e.sessionId === 'string') id = e.sessionId;
-    if (e.isMeta === true || e.isCompactSummary === true) continue;
-    if (since && timeOf(e.timestamp) <= since) continue;
-    prompts.push(...typed(e.message?.content, 'text'));
-  }
-  return { own: true, ...(id ? { id } : {}), ...(project ? { project } : {}), prompts };
-}
-
-/** A Claude Code record that says a program ran its session (`claude -p`, the SDK) or that it is a subagent's. */
-const programRun = (e: Record<string, any>) =>
-  (typeof e.entrypoint === 'string' && e.entrypoint.startsWith('sdk')) || e.isSidechain === true;
-
-const claude: OutsideReader = {
-  cli: 'claude',
-  folders: (env, home) => [join(env.CLAUDE_CONFIG_DIR?.trim() || join(home, '.claude'), 'projects')],
-  shared: true,
-  marked: true,
-  async list(root, since) {
-    const files = await filesSince(await dirsBelow(root, 1), since, (n) => n.endsWith('.jsonl'));
-    return files.map((f) => ({
-      cli: 'claude' as const,
-      at: f.at,
-      async read(after) {
-        // A program's session (Harness Relay's runs among them) says so from its first lines: not read further.
-        const head = await readParts(f.path, true);
-        if (!head) return { own: false, prompts: [] };
-        if (
-          headLines(head.head, head.whole).some(
-            (l) => (l.includes('"sdk') || l.includes('"isSidechain":true')) && programRun(parse(l) ?? {}),
-          )
-        )
-          return { own: false, prompts: [] };
-        const parts = await readParts(f.path);
-        if (!parts) return { own: false, prompts: [] };
-        const read = claudePrompts(tailLines(parts.tail, parts.whole), after);
-        // The file's name is the session's id.
-        return { ...read, id: read.id ?? f.path.replace(/^.*[\\/]/, '').replace(/\.jsonl$/, '') };
-      },
-    }));
-  },
-};
-
-// --- Codex -----------------------------------------------------------------------------------------------
-
-/** The sources of the sessions the user typed in themselves: Codex's own UI and an editor's (the desktop app's too). */
-const CODEX_TYPED_SOURCES = new Set(['cli', 'vscode']);
-
-/**
- * The prompts the user typed in a Codex session, with its folder: none (`own: false`) for one Harness
- * Relay ran, one another program ran (`codex exec`, `codex mcp-server`, Codex's own internal runs), a
- * subagent's (a `source` that is not a string), or one whose first line (`head`'s) is not its `session_meta`.
- */
-export function codexPrompts(head: string, lines: readonly string[], since = 0): SessionRead {
-  const end = head.indexOf('\n');
-  const meta = end < 0 ? undefined : parse(head.slice(0, end));
-  const p = meta?.type === 'session_meta' ? meta.payload : undefined;
-  if (!p || typeof p !== 'object') return { own: false, prompts: [] };
-  if (p.originator === 'harness_relay') return { own: false, prompts: [] };
-  if (p.source !== undefined && !(typeof p.source === 'string' && CODEX_TYPED_SOURCES.has(p.source))) return { own: false, prompts: [] };
-  const project = typeof p.cwd === 'string' ? p.cwd : undefined;
-  const id = typeof p.id === 'string' ? p.id : undefined;
-  const events: string[] = [];
-  const messages: string[] = [];
-  for (const line of lines) {
-    const e = parse(line);
-    if (!e || (since && timeOf(e.timestamp) <= since)) continue;
-    const q = e.payload;
-    if (!q || typeof q !== 'object') continue;
-    if (e.type === 'event_msg' && q.type === 'user_message' && typeof q.message === 'string') {
-      const text = q.message.trim();
-      if (text && !ADDED.test(text)) events.push(text);
-    } else if (e.type === 'response_item' && q.type === 'message' && q.role === 'user') {
-      messages.push(...typed(q.content, 'input_text'));
-    }
-  }
-  return { own: true, ...(id ? { id } : {}), ...(project ? { project } : {}), prompts: events.length ? events : messages };
-}
-
-const codex: OutsideReader = {
-  cli: 'codex',
-  folders: (env, home) => [join(env.CODEX_HOME?.trim() || join(home, '.codex'), 'sessions')],
-  shared: true,
-  marked: true,
-  async list(root, since) {
-    // Only the day folders from the day before `since` on (Codex names them by local date).
-    const from = new Date(since - 86_400_000);
-    const day = (y: number, m: number, d: number) => y * 10_000 + m * 100 + d;
-    const first = since > 0 ? day(from.getFullYear(), from.getMonth() + 1, from.getDate()) : 0;
-    const days = (await dirsBelow(root, 3)).filter((dir) => {
-      const m = /(\d{4})[\\/](\d{2})[\\/](\d{2})$/.exec(dir);
-      return m && day(Number(m[1]), Number(m[2]), Number(m[3])) >= first;
-    });
-    const files = await filesSince(days, since, (n) => n.startsWith('rollout-') && n.endsWith('.jsonl'));
-    return files.map((f) => ({
-      cli: 'codex' as const,
-      at: f.at,
-      async read(after) {
-        const parts = await readParts(f.path);
-        if (!parts) return { own: false, prompts: [] };
-        return codexPrompts(parts.head, tailLines(parts.tail, parts.whole), after);
-      },
-    }));
-  },
-};
-
-/** Every CLI whose sessions outside Harness Relay can be read. */
-export const READERS: readonly OutsideReader[] = [claude, codex];
-
 // --- Reading ---------------------------------------------------------------------------------------------
 
 /**
@@ -346,10 +228,10 @@ export const READERS: readonly OutsideReader[] = [claude, codex];
  * folder, or a file such as a database; never through a link). Settings shows it with every view.
  */
 export function outsideFolders(
+  readers: readonly OutsideReader[],
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
   platform: NodeJS.Platform = process.platform,
-  readers: readonly OutsideReader[] = READERS,
 ): OutsideFolder[] {
   const there = (path: string) => {
     try {
@@ -402,7 +284,7 @@ function relayRan(r: OutsideReader, c: Candidate, read: SessionRead, relay: Rela
   if (!relay) return false;
   if (read.id && relay.ran(r.cli, read.id)) return true;
   // Older than the list, of a CLI that marks nothing whose runs share the user's folder: cannot be told apart.
-  return r.shared && !r.marked && (read.started ?? c.at) < relay.since;
+  return r.shared && !(read.marked ?? r.marked) && (read.started ?? c.at) < relay.since;
 }
 
 /**
@@ -411,12 +293,12 @@ function relayRan(r: OutsideReader, c: Candidate, read: SessionRead, relay: Rela
  * sessions Harness Relay ran (`relay`).
  */
 export async function readOutside(
+  readers: readonly OutsideReader[],
   folders: readonly OutsideFolder[],
   since: number,
   limits: OutsideLimits,
   relay?: RelayRuns,
   signal?: AbortSignal,
-  readers: readonly OutsideReader[] = READERS,
 ): Promise<OutsideSession[]> {
   const found: { reader: OutsideReader; c: Candidate }[] = [];
   for (const f of folders) {

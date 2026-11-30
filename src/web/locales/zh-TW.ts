@@ -1326,11 +1326,11 @@ export const zhTW = {
     enabled: '從我的對話整理出可能感興趣的主題，主動提議探索',
     autoExplore: '不先問我，直接探索，完成後通知我',
     autoExploreHint: '每則新提議會立刻開一個唯讀的對話，由首席成員組隊回答；需要你核准的事都會被拒絕。',
-    outside: '也讀取我在 Harness Relay 以外直接用 Claude Code、Codex 的對話',
+    outside: '也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話',
     outsideHint:
-      '只讀你打的字，不讀它們的回覆、執行的指令或檔案；看起來像金鑰、權杖或密碼的字會先遮掉。Harness Relay 自己執行的對話不會重複讀。讀這些資料夾：',
+      '只讀你在 Claude Code、Codex 等成員的程式裡自己打的字，不讀它們的回覆、執行的指令或檔案；看起來像金鑰、權杖或密碼的字會先遮掉。Harness Relay 自己執行的對話不讀，分不出是不是它執行的舊對話也不讀。讀這些地方：',
     outsideFolder: (cli: string) => `${cli}：`,
-    notFound: '（這台電腦上沒有）',
+    notFound: (clis: string) => `這台電腦上沒有：${clis}。`,
     schedule: (hours: number, n: number, max: number) =>
       `每 ${hours} 小時最多自己找一次，而且要有至少 ${n} 則新的訊息；同時最多 ${max} 則等你回覆。`,
     lookNow: '立即找',

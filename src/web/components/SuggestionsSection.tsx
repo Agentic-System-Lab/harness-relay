@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import {
-  OUTSIDE_CLI_NAME,
+  outsidePlaces,
   SUGGESTIONS_CHANGED,
   firstSuggestionFilter,
   passStatus,
@@ -73,6 +73,7 @@ export function SuggestionsSection() {
   const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
   const setting = (patch: Partial<SuggestionSettings>) => void run(() => api.suggestionSettings(patch));
   const waiting = counts.waiting >= SUGGESTION_LIMITS.maxWaiting;
+  const places = outsidePlaces(view.outsideFolders);
 
   return (
     <div className="suggestions-section">
@@ -95,15 +96,17 @@ export function SuggestionsSection() {
             </label>
             <div className="muted small suggestions-outside">
               <p>{m.outsideHint}</p>
-              <ul>
-                {view.outsideFolders.map((f) => (
-                  <li key={f.cli}>
-                    {m.outsideFolder(OUTSIDE_CLI_NAME[f.cli])}
-                    <code>{f.path}</code>
-                    {!f.found && m.notFound}
-                  </li>
-                ))}
-              </ul>
+              {places.found.length > 0 && (
+                <ul>
+                  {places.found.map((f) => (
+                    <li key={f.path}>
+                      {m.outsideFolder(f.cli)}
+                      <code>{f.path}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {places.missing.length > 0 && <p>{m.notFound(places.missing.join(t.common.listSeparator))}</p>}
             </div>
             <p className="muted small">
               {m.schedule(SUGGESTION_LIMITS.everyHours, SUGGESTION_LIMITS.minNewMessages, SUGGESTION_LIMITS.maxWaiting)}

@@ -1562,11 +1562,10 @@ export type InboxReadRequest = { ids: string[] } | { conversationId: string } | 
 // ---------- Suggestions to explore (Settings → Advanced → Labs) ----------
 
 /**
- * The CLIs whose own sessions, run outside Harness Relay, a pass may read when the user allows it
- * (`SuggestionSettings.outside`, `src/server/outsideHistory.ts`): the user's own prompts only.
+ * A CLI whose own sessions, run outside Harness Relay, a pass may read when the user allows it
+ * (`SuggestionSettings.outside`, `src/server/outsideHistory.ts`: a reader for each): the user's own prompts only.
  */
-export const OUTSIDE_CLIS = ['claude', 'codex'] as const;
-export type OutsideCli = (typeof OUTSIDE_CLIS)[number];
+export type OutsideCli = Provider;
 
 /** Where a suggestion came from: a chat in Harness Relay, or a session the user had with a CLI outside it. */
 export type SuggestionSource =
@@ -1614,7 +1613,7 @@ export interface SuggestionSettings {
   enabled: boolean;
   /** Explore each new suggestion at once, read-only, and tell the user when its reply is done. */
   autoExplore: boolean;
-  /** Also read the user's own sessions with the CLIs outside Harness Relay (`OUTSIDE_CLIS`). */
+  /** Also read the user's own sessions with the coding-agent CLIs outside Harness Relay (`src/server/outsideHistory.ts`). */
   outside: boolean;
 }
 

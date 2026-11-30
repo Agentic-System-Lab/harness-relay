@@ -1305,11 +1305,11 @@ export const en: Messages = {
     autoExplore: "Explore without asking, and tell me when it's done",
     autoExploreHint:
       'Each new suggestion opens a read-only chat at once, with a team the lead member designs; anything that would need your approval is refused.',
-    outside: 'Also read my own sessions with Claude Code and Codex outside Harness Relay',
+    outside: 'Also read my own sessions with these programs outside Harness Relay',
     outsideHint:
-      "Only what you typed: not their replies, the commands they ran or your files; anything that looks like a key, token or password is blanked first. Harness Relay's own runs are not read twice. Read from these folders:",
+      "Only what you typed in Claude Code, Codex and the other members' programs yourself: not their replies, the commands they ran or your files; anything that looks like a key, token or password is blanked first. Sessions Harness Relay ran are left out, and so are older ones it cannot tell apart from them. Read from:",
     outsideFolder: (cli: string) => `${cli}: `,
-    notFound: ' (not on this computer)',
+    notFound: (clis: string) => `Not on this computer: ${clis}.`,
     schedule: (hours: number, n: number, max: number) =>
       `It looks by itself at most once every ${hours} hours, once you have sent at least ${n} new messages; at most ${max} wait for your answer at a time.`,
     lookNow: 'Look now',

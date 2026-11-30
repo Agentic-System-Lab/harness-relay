@@ -2,15 +2,31 @@
 // components/SuggestionCard.tsx): pure, so it can be tested without a DOM. The server finds and keeps them
 // (src/server/suggestions.ts).
 
-import type { InboxSummary, OutsideCli, Suggestion, SuggestionSource, SuggestionState, SuggestionsView } from '../shared/types';
+import {
+  PROVIDER_LABEL,
+  type InboxSummary,
+  type OutsideFolder,
+  type Suggestion,
+  type SuggestionSource,
+  type SuggestionState,
+  type SuggestionsView,
+} from '../shared/types';
 import type { Messages } from './locales/zh-TW';
 import { folderName } from './memory';
 
 /** The event the inbox sends when the user answered a suggestion there: Labs, open behind it, reads its list again. */
 export const SUGGESTIONS_CHANGED = 'relay:suggestions-changed';
 
-/** How the CLIs whose outside sessions may be read are named. */
-export const OUTSIDE_CLI_NAME: Record<OutsideCli, string> = { claude: 'Claude Code', codex: 'Codex' };
+/**
+ * The places outside sessions are read from, as Labs shows them: those on this computer, each with its CLI's
+ * name, and the names of the CLIs with none here (once each, in the order given).
+ */
+export function outsidePlaces(folders: readonly OutsideFolder[]): { found: { cli: string; path: string }[]; missing: string[] } {
+  const found = folders.filter((f) => f.found).map((f) => ({ cli: PROVIDER_LABEL[f.cli] ?? f.cli, path: f.path }));
+  const here = new Set(folders.filter((f) => f.found).map((f) => f.cli));
+  const missing = [...new Set(folders.filter((f) => !here.has(f.cli)).map((f) => PROVIDER_LABEL[f.cli] ?? f.cli))];
+  return { found, missing };
+}
 
 /** How many suggestions are in each state. */
 export function suggestionCounts(list: readonly Suggestion[]): Record<SuggestionState, number> {
@@ -44,7 +60,7 @@ export function sourceLabels(t: Messages, sources: readonly SuggestionSource[], 
   return sources.map((s) =>
     s.kind === 'chat'
       ? m.sourceChat(chats[s.conversationId] ?? s.title)
-      : m.sourceOutside(OUTSIDE_CLI_NAME[s.cli] ?? s.cli, s.project ? folderName(s.project) : ''),
+      : m.sourceOutside(PROVIDER_LABEL[s.cli] ?? s.cli, s.project ? folderName(s.project) : ''),
   );
 }
 

@@ -8,16 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
-import {
-  READERS,
-  claudePrompts,
-  codexPrompts,
-  outsideFolders,
-  promptLine,
-  readOutside,
-  redactSecrets,
-  type RelayRuns,
-} from '../src/server/outsideHistory';
+import { outsideFolders, promptLine, readOutside, redactSecrets, type RelayRuns } from '../src/server/outsideHistory';
+import { READERS, claudePrompts, codexPrompts, copilotClient } from '../src/server/outsideReaders';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-outside-')));
 afterAll(() => removeTree(root));
@@ -201,16 +193,16 @@ describe('reading the folders', () => {
 
   /** Claude Code's and Codex's places alone (the other readers have their own tests). */
   const twoReaders = READERS.filter((r) => r.cli === 'claude' || r.cli === 'codex');
-  const folders = outsideFolders({}, home, process.platform, twoReaders);
+  const folders = outsideFolders(twoReaders, {}, home, process.platform);
   const limits = { sessions: 10, perSession: 800, total: 10_000 };
-  const read = (since: number, l = limits, relay?: RelayRuns) => readOutside(folders, since, l, relay, undefined, twoReaders);
+  const read = (since: number, l = limits, relay?: RelayRuns) => readOutside(twoReaders, folders, since, l, relay);
 
   it("finds each CLI's folder, its own variables first", () => {
     expect(folders).toEqual([
       { cli: 'claude', path: claude, found: true },
       { cli: 'codex', path: codex, found: true },
     ]);
-    expect(outsideFolders({ CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x' }, home, process.platform, twoReaders).map((f) => f.path)).toEqual([
+    expect(outsideFolders(twoReaders, { CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x' }, home, process.platform).map((f) => f.path)).toEqual([
       join('/c', 'projects'),
       join('/x', 'sessions'),
     ]);
@@ -238,6 +230,171 @@ describe('reading the folders', () => {
   });
 
   it('reads nothing from folders that are not there', async () => {
-    expect(await readOutside(outsideFolders({}, join(root, 'nobody')), 0, limits)).toEqual([]);
+    expect(await readOutside(READERS, outsideFolders(READERS, {}, join(root, 'nobody')), 0, limits)).toEqual([]);
+  });
+});
+
+describe('the other CLIs', () => {
+  const base = join(root, 'others');
+  const write = (file: string, text: string, day = 28) => {
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, text);
+    utimesSync(file, new Date(Date.UTC(2026, 10, day)), new Date(Date.UTC(2026, 10, day)));
+  };
+  const limits = { sessions: 20, perSession: 800, total: 10_000 };
+  const readersOf = (...clis: string[]) => READERS.filter((r) => clis.includes(r.cli));
+  const readAll = (clis: string[], env: NodeJS.ProcessEnv, home: string, relay?: RelayRuns) => {
+    const readers = readersOf(...clis);
+    return readOutside(readers, outsideFolders(readers, env, home, process.platform), Date.UTC(2026, 10, 20), limits, relay);
+  };
+
+  describe('Copilot', () => {
+    const home = join(base, 'copilot-home');
+    const state = join(home, '.copilot', 'session-state');
+    const start = (id: string) =>
+      JSON.stringify({
+        type: 'session.start',
+        data: { sessionId: id, startTime: T(27), context: { cwd: '/home/me/app' } },
+        timestamp: T(27),
+      });
+    const message = (content: string, data: Record<string, unknown> = {}, top: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        type: 'user.message',
+        data: { content, transformedContent: `<current_datetime>x</current_datetime>\n\n${content}`, ...data },
+        timestamp: T(28),
+        ...top,
+      });
+    const yaml = (client: string) =>
+      `id: x\ncwd: /home/me/app\nclient_name: ${client}\nlast_client_name: ${client}\nname: |-\n  client_name: github/cli\n`;
+    write(join(state, 'mine', 'workspace.yaml'), yaml('github/cli'));
+    write(
+      join(state, 'mine', 'events.jsonl'),
+      [
+        start('mine'),
+        message('add a dark mode'),
+        JSON.stringify({ type: 'system.message', data: { content: 'the system prompt' }, timestamp: T(28) }),
+        message('from a subagent', {}, { agentId: 'a1' }),
+        message('a tool call of a subagent', { parentToolCallId: 't1' }),
+        message('<skill-context name="x">…</skill-context>'),
+        message('a steered message', { source: 'steering' }),
+        message('and the tests'),
+      ].join('\n') + '\n',
+    );
+    write(join(state, 'relay', 'workspace.yaml'), yaml('github/acp'));
+    write(join(state, 'relay', 'events.jsonl'), [start('relay'), message('a turn Harness Relay ran')].join('\n') + '\n');
+    // A session from before Copilot wrote who started it: only the list of Harness Relay's runs, and its age, tell.
+    write(join(state, 'old', 'events.jsonl'), [start('old'), message('no workspace file')].join('\n') + '\n');
+
+    it("reads what the user typed, not an ACP client's sessions, subagents', skills' or steered messages", async () => {
+      const relay: RelayRuns = { ran: () => false, since: Date.UTC(2026, 10, 1) };
+      expect(await readAll(['copilot'], {}, home, relay)).toEqual([
+        { cli: 'copilot', project: '/home/me/app', at: Date.UTC(2026, 10, 28), prompts: ['add a dark mode', 'and the tests'] },
+        { cli: 'copilot', project: '/home/me/app', at: Date.UTC(2026, 10, 28), prompts: ['no workspace file'] },
+      ]);
+      expect(copilotClient(yaml('github/cli'))).toBe('github/cli');
+      expect(copilotClient('name: |-\n  client_name: github/cli\n')).toBeUndefined();
+    });
+
+    it("leaves out an unmarked session older than the list of Harness Relay's runs, or on it", async () => {
+      const later: RelayRuns = { ran: () => false, since: Date.UTC(2026, 10, 30) };
+      expect((await readAll(['copilot'], {}, home, later)).map((s) => s.prompts[0])).toEqual(['add a dark mode']);
+      const listed: RelayRuns = { ran: (_cli, id) => id === 'old', since: 0 };
+      expect((await readAll(['copilot'], {}, home, listed)).map((s) => s.prompts[0])).toEqual(['add a dark mode']);
+      expect(outsideFolders(readersOf('copilot'), { COPILOT_HOME: '/c' }, home)[0]!.path).toBe(join('/c', 'session-state'));
+    });
+  });
+
+  describe('Muse Code', () => {
+    const home = join(base, 'muse-home');
+    const sessions = join(home, '.local', 'share', 'muse', 'sessions');
+    const record = (id: string, payload_type: string, payload: Record<string, unknown>, recorded_at = Date.UTC(2026, 10, 28) * 1000) =>
+      JSON.stringify({ schema_version: 1, id: 'r', stream: { kind: 'session', id }, sequence: 1, recorded_at, payload_type, payload });
+    const opened = (id: string, client?: string) =>
+      record(id, 'session.opened.observed', {
+        kind: 'session_opened',
+        record: { session_id: id, ...(client ? { client_info_name: client } : {}) },
+      });
+    const intent = (id: string, text: string, kind = 'chat', surface = 'main') =>
+      record(id, 'runtime.user_intent.accepted', {
+        surface,
+        semantic_kind: { kind },
+        refill_blocks: [
+          { kind: 'text', text },
+          { kind: 'asset', text: 'an image' },
+        ],
+      });
+    const metadata = (id: string) =>
+      record(id, 'runtime.session.metadata', { kind: 'metadata', record: { workspace_root: '/home/me/site' } });
+    const day = join(sessions, '2026', '11', '27');
+    write(
+      join(day, 'mine', 'session.jsonl'),
+      [
+        opened('mine'),
+        metadata('mine'),
+        intent('mine', 'make the header sticky'),
+        intent('mine', '/commit', 'plugin_command'),
+        intent('mine', 'a skill', 'skill_invocation'),
+        intent('mine', 'on another surface', 'chat', 'side'),
+        intent('child', 'a child session mirrored here'),
+        intent('mine', 'an old one', 'chat', 'main').replace(String(Date.UTC(2026, 10, 28) * 1000), String(Date.UTC(2026, 10, 2) * 1000)),
+      ].join('\n') + '\n',
+    );
+    write(join(day, 'relay', 'session.jsonl'), [opened('relay', 'tbh_acp'), intent('relay', 'a turn Harness Relay ran')].join('\n') + '\n');
+    write(join(day, 'mine', 'subagent', 'kid', 'session.jsonl'), intent('kid', 'a subagent') + '\n');
+
+    it("reads the chat the user typed, not an ACP client's sessions, commands, skills, other streams or subagents", async () => {
+      const relay: RelayRuns = { ran: () => false, since: Date.UTC(2026, 10, 30) };
+      expect(await readAll(['muse'], {}, home, relay)).toEqual([
+        { cli: 'muse', project: '/home/me/site', at: Date.UTC(2026, 10, 28), prompts: ['make the header sticky'] },
+      ]);
+      expect(outsideFolders(readersOf('muse'), { XDG_DATA_HOME: '/d' }, home)[0]!.path).toBe(join('/d', 'muse', 'sessions'));
+    });
+  });
+
+  describe('Pi', () => {
+    const home = join(base, 'pi-home');
+    const sessions = join(home, '.pi', 'agent', 'sessions');
+    const header = (id: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ type: 'session', version: 3, id, timestamp: T(25), cwd: '/home/me/notes', ...extra });
+    const message = (role: string, content: unknown, at = T(28)) =>
+      JSON.stringify({ type: 'message', timestamp: at, message: { role, content } });
+    write(
+      join(sessions, '--home-me-notes--', '2026-11-25T12-00-00-000Z_mine.jsonl'),
+      [
+        header('mine'),
+        message('system', 'the system prompt'),
+        message('user', [{ type: 'text', text: 'summarise my notes' }]),
+        message('assistant', [{ type: 'text', text: 'ok' }]),
+        JSON.stringify({ type: 'message', timestamp: T(28), message: { role: 'bashExecution', command: 'ls', output: '' } }),
+        message('user', '<skill name="todo" location="/s/todo">\nthe skill\n</skill>\n\nand list the todos'),
+        message('user', '<skill name="todo" location="/s/todo">\nthe skill only\n</skill>'),
+      ].join('\n') + '\n',
+    );
+    // A fork: its parent's entries, copied with their times, are not its own.
+    write(
+      join(sessions, '--home-me-notes--', '2026-11-27T12-00-00-000Z_fork.jsonl'),
+      [
+        header('fork', { timestamp: T(27), parentSession: '/x.jsonl' }),
+        message('user', 'copied', T(26)),
+        message('user', 'new in the fork'),
+      ].join('\n') + '\n',
+    );
+
+    it("reads the user's messages, without the skill's text or another role's, and a fork's own only", async () => {
+      expect(await readAll(['pi'], {}, home)).toEqual([
+        { cli: 'pi', project: '/home/me/notes', at: Date.UTC(2026, 10, 28), prompts: ['summarise my notes', 'and list the todos'] },
+        { cli: 'pi', project: '/home/me/notes', at: Date.UTC(2026, 10, 28), prompts: ['new in the fork'] },
+      ]);
+    });
+
+    it('finds its folder where the user moved it', () => {
+      const r = readersOf('pi');
+      expect(outsideFolders(r, { PI_CODING_AGENT_SESSION_DIR: '/s' }, home)[0]!.path).toBe('/s');
+      expect(outsideFolders(r, { PI_CODING_AGENT_DIR: '/a' }, home)[0]!.path).toBe(join('/a', 'sessions'));
+      const agent = join(base, 'pi-moved', 'agent');
+      mkdirSync(agent, { recursive: true });
+      writeFileSync(join(agent, 'settings.json'), JSON.stringify({ sessionDir: '~/pi-sessions' }));
+      expect(outsideFolders(r, { PI_CODING_AGENT_DIR: agent }, home)[0]!.path).toBe(join(home, 'pi-sessions'));
+    });
   });
 });

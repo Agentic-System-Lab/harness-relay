@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   NATIVE_OFF_SUPPORT,
+  PROVIDER_LABEL,
   SUGGESTION_LIMITS,
   isSubModelCli,
   type ChatMessage,
@@ -23,6 +24,7 @@ import { dataAttr, dataBody } from './gateway';
 import { currentLang, t, withLang } from './i18n';
 import { draftsDir } from './leadDrafts';
 import { outsideFolders, promptLine, readOutside, redactSecrets, type OutsideSession, type RelayRuns } from './outsideHistory';
+import { READERS } from './outsideReaders';
 import { leadReply, strictObject } from './planner';
 import type { SettingsStore } from './settings';
 import type { Store } from './store';
@@ -189,7 +191,7 @@ export class Suggestions {
   }
 
   private folders(): OutsideFolder[] {
-    return this.hooks.outsideFolders?.() ?? outsideFolders();
+    return this.hooks.outsideFolders?.() ?? outsideFolders(READERS);
   }
 
   // --- The inbox --------------------------------------------------------------------------------
@@ -323,6 +325,7 @@ export class Suggestions {
     const chats = this.chatExcerpts(since, all);
     const outside = meta.settings.outside
       ? await readOutside(
+          READERS,
           this.folders(),
           since,
           {
@@ -583,7 +586,6 @@ export const SUGGEST_SCHEMA: OutputSchema = strictObject({
 });
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const CLI_NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
 
 /** What the lead agent is asked: what the user said lately, what they answered before, and the rules. */
 export function buildSuggestPrompt(input: {
@@ -607,7 +609,7 @@ export function buildSuggestPrompt(input: {
     ? `\n\nAnd in their own sessions with coding-agent CLIs outside Harness Relay (only what they typed):\n<outside>\n${outside
         .map(
           (o, i) =>
-            `<session id="o${i + 1}" cli="${CLI_NAME[o.cli]}"${o.project ? ` project="${dataAttr(o.project)}"` : ''} updated="${day(o.at)}">\n${o.prompts
+            `<session id="o${i + 1}" cli="${PROVIDER_LABEL[o.cli]}"${o.project ? ` project="${dataAttr(o.project)}"` : ''} updated="${day(o.at)}">\n${o.prompts
               .map((p) => `<prompt>${body(p)}</prompt>`)
               .join('\n')}\n</session>`,
         )
