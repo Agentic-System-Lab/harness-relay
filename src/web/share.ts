@@ -101,17 +101,15 @@ export function shareDecision(o: { label: string; icon: string; waited: string; 
 }
 
 /**
- * The bar at the top of a shared page (10.5): the conversation's title, the day it was shared, that it is
- * a copy, and a link to Harness Relay's website in the page's language (`lang`) to start a team of one's own.
+ * The bar at the top of a shared page (10.5): the conversation's title, the day it was shared, and that it
+ * is a copy. Nothing else: the website's own top bar is around it on the viewer, and the foot links there too.
  */
-export function shareInfoBar(o: { title: string; shared: string; copy: string; own: string; lang: string }): string {
-  const site = /^zh(?:-|$)/i.test(o.lang) ? `${HARNESS_RELAY_URL}zh-TW/` : HARNESS_RELAY_URL;
+export function shareInfoBar(o: { title: string; shared: string; copy: string }): string {
   return (
     '<div class="share-info">' +
     `<strong class="share-info-title">${escapeHtml(o.title)}</strong>` +
     `<span class="share-info-date">${escapeHtml(o.shared)}</span>` +
     `<span class="share-info-copy">${escapeHtml(o.copy)}</span>` +
-    `<a class="share-info-own" href="${site}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.own)}</a>` +
     '</div>'
   );
 }

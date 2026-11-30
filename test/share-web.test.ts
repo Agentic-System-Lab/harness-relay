@@ -191,30 +191,34 @@ describe('what a shared page holds', () => {
     expect(odd).not.toMatch(/<(img|b|i)\b/);
   });
 
-  it("opens with the conversation's title, the day it was shared, that it is a copy, and a link to the website in its language", () => {
+  it("opens with the conversation's title, the day it was shared and that it is a copy, and nothing else", () => {
     const bar = shareInfoBar({
       title: 'Weekly <summary>',
       shared: en.share.page.sharedOn('November 29, 2026'),
       copy: en.share.page.copy,
-      own: en.share.page.own,
-      lang: 'en',
     });
-    expect(bar).toContain('<strong class="share-info-title">Weekly &lt;summary&gt;</strong>');
-    expect(bar).toContain('<span class="share-info-date">Shared on November 29, 2026</span>');
-    expect(bar).toContain('<span class="share-info-copy">This is a shared copy</span>');
-    expect(bar).toContain(
-      `<a class="share-info-own" href="${HARNESS_RELAY_URL}" target="_blank" rel="noopener noreferrer">Start your own team with Harness Relay →</a>`,
+    expect(bar).toBe(
+      '<div class="share-info">' +
+        '<strong class="share-info-title">Weekly &lt;summary&gt;</strong>' +
+        '<span class="share-info-date">Shared on November 29, 2026</span>' +
+        '<span class="share-info-copy">This is a shared copy</span>' +
+        '</div>',
     );
     const zh = shareInfoBar({
       title: '本週會議摘要',
       shared: zhTW.share.page.sharedOn('2026年11月29日'),
       copy: zhTW.share.page.copy,
-      own: zhTW.share.page.own,
-      lang: 'zh-TW',
     });
-    expect(zh).toContain('分享於 2026年11月29日');
-    expect(zh).toContain(`href="${HARNESS_RELAY_URL}zh-TW/"`);
-    expect(zh).toContain('>用 Harness Relay 打開自己的團隊 →</a>');
+    expect(zh).toContain('<span class="share-info-date">分享於 2026年11月29日</span>');
+    expect(zh).toContain('<span class="share-info-copy">這是分享的副本</span>');
+    // No link to start a team of one's own (the viewer takes it out of pages shared before: RETIRED in
+    // site/assets/share.js), in either language, nor words left for one.
+    for (const b of [bar, zh]) {
+      expect(b).not.toContain('<a');
+      expect(b).not.toContain('share-info-own');
+    }
+    expect(Object.keys(en.share.page)).not.toContain('own');
+    expect(Object.keys(zhTW.share.page)).not.toContain('own');
     // The day as each language writes it.
     const day = new Date(2026, 10, 29, 9);
     expect(new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(day)).toBe('2026年11月29日');

@@ -157,7 +157,7 @@ function wireSharePage(deck){
     clearTimeout(timer);select.value=i;
     const site='<div class="fc-bar">'+wordmark+'<a class="fc-btn" href="#2">免費下載</a></div>';
     if(i===0||i===4){
-      surface.innerHTML=site+'<div class="share-inner"><div><small>分享於 2026年11月29日</small><h2>本週會議摘要</h2><a class="fc-textlink" href="#2">用 Harness Relay 打開自己的團隊 →</a></div>'+
+      surface.innerHTML=site+'<div class="share-inner"><div><small>分享於 2026年11月29日</small><h2>本週會議摘要</h2></div>'+
         (i===4?'<p class="callout info-line">'+shareStates[4][1]+'</p>':'')+
         '<div class="shared-thread"><span class="speaker-chip"><i class="member-initial Codex">C</i>Codex</span><div class="shared-cards">'+result()+decision()+'</div><small>這是分享的副本</small></div></div>';
       surface.querySelector('.shared-cards .decision h3').textContent = '當時等待決定';

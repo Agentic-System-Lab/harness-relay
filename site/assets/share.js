@@ -146,6 +146,17 @@ export function linkPlan(href) {
   return { href, target: '_blank', rel: 'noopener noreferrer' };
 }
 
+/**
+ * What pages shared by an earlier version hold that the viewer no longer shows: the info bar's link to
+ * start a team of one's own (`.share-info-own`), which shareInfoBar() in src/web/share.ts no longer writes.
+ */
+export const RETIRED = ['.share-info > a.share-info-own'];
+
+/** Takes out of a shared page what an earlier version put there and the viewer no longer shows (RETIRED). */
+export function dropRetired(page) {
+  for (const el of page.querySelectorAll(RETIRED.join(', '))) el.remove();
+}
+
 /** What went wrong reading the gist, from its answer: none (`ok`), not there, or another failure (its answer, for Details). */
 export function failureOf(status) {
   if (status >= 200 && status < 300) return undefined;
@@ -312,6 +323,7 @@ async function show() {
   sayOffline(el, words);
   if (!isSharedPage(page.querySelector('meta[name="generator"]')?.getAttribute('content')))
     return say(el, words, words.notShared, gist, { home: true });
+  dropRetired(page);
   for (const a of page.querySelectorAll('a[href], area[href]')) {
     const plan = linkPlan(a.getAttribute('href'));
     a.setAttribute('href', plan.href);

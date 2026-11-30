@@ -2429,10 +2429,9 @@ export const zhTW = {
     page: {
       tagline: '讓真正的 Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
       note: (date: string) => `分享於 ${date}`,
-      /** The bar at the top of a shared page: the day it was shared, that it is a copy, and the website. */
+      /** The bar at the top of a shared page: the day it was shared, and that it is a copy. */
       sharedOn: (date: string) => `分享於 ${date}`,
       copy: '這是分享的副本',
-      own: '用 Harness Relay 打開自己的團隊 →',
       /** A card that waited for a decision when the page was shared (its buttons disabled). */
       waited: '當時等待決定',
       /** The link icon beside the time: it links to Harness Relay's website. */

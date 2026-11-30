@@ -2412,7 +2412,6 @@ export const en: Messages = {
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
-      own: 'Start your own team with Harness Relay →',
       waited: 'Was waiting for a decision',
       site: "Harness Relay's website",
       image: (name) => `(Image not included${name ? `: ${name}` : ''})`,

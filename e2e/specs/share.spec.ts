@@ -280,12 +280,12 @@ test.describe('sharing as a secret gist', () => {
     await expect.poll(gists).toHaveLength(1);
     const gistId = gists()[0]!;
     const html = readFileSync(join(fakeGist(relay, gistId).dir, 'index.html'), 'utf8');
-    // At the top, the title, the day, that it is a copy, and the website.
+    // At the top, the title, the day and that it is a copy: no link to start a team of one's own.
     const info = html.slice(html.indexOf('<div class="share-info">'), html.indexOf('</div>', html.indexOf('<div class="share-info">')));
     expect(info).toContain('<strong class="share-info-title">Project notes</strong>');
     expect(info).toMatch(/<span class="share-info-date">Shared on \w+ \d{1,2}, \d{4}<\/span>/);
     expect(info).toContain('<span class="share-info-copy">This is a shared copy</span>');
-    expect(info).toContain('>Start your own team with Harness Relay →</a>');
+    expect(info).not.toContain('<a');
     // The card: grey, its kind and "Was waiting for a decision", its buttons disabled; not what it held.
     const at = html.indexOf('<section class="share-decision"');
     expect(at).toBeGreaterThan(0);
@@ -306,6 +306,7 @@ test.describe('sharing as a secret gist', () => {
     const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gistId));
     await expect(shared.page.getByRole('link', { name: 'Download free', exact: true })).toBeVisible();
     await expect(shared.frame.locator('.share-info')).toContainText('This is a shared copy');
+    await expect(shared.frame.locator('.share-info a')).toHaveCount(0);
     const copy = shared.frame.locator('.share-decision');
     await expect(copy).toContainText('Was waiting for a decision');
     await expect(copy.getByRole('button', { name: 'Create note' })).toBeDisabled();
@@ -682,6 +683,37 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
     await expect.poll(() => downloads.length).toBe(1);
     expect(downloads[0]!.suggestedFilename()).toBe('report.pdf');
     expect(readFileSync(await downloads[0]!.path())).toEqual(pdf);
+    await context.close();
+  });
+
+  test("a page shared before shows its info bar without the link to start a team of one's own, and keeps the rest", async ({
+    browser,
+  }, testInfo) => {
+    const root = testInfo.outputPath('github');
+    const ID = gist(6);
+    // The bar as shareInfoBar() wrote it before: the title, the day, that it is a copy, and the link.
+    writeGist(root, ID, {
+      'index.html': sharedPage(
+        '週報',
+        [
+          '<div class="share-info"><strong class="share-info-title">週報</strong>',
+          '<span class="share-info-date">分享於 2026年11月30日</span><span class="share-info-copy">這是分享的副本</span>',
+          '<a class="share-info-own" href="https://agentic-system-lab.github.io/harness-relay/zh-TW/" target="_blank" rel="noopener noreferrer">用 Harness Relay 打開自己的團隊 →</a></div>',
+          // A reply's link with the same words stays: only the bar's own link goes.
+          '<p id="reply"><a class="share-info-own" href="https://example.com/">用 Harness Relay 打開自己的團隊 →</a></p>',
+        ].join(''),
+        { lang: 'zh-TW' },
+      ),
+    });
+    const context = await browser.newContext();
+    const shared = await openShared(context, root, shareViewerUrl(FAKE_OWNER, ID));
+    const bar = shared.frame.locator('.share-info');
+    await expect(bar).toContainText('週報');
+    await expect(bar).toContainText('分享於 2026年11月30日');
+    await expect(bar).toContainText('這是分享的副本');
+    await expect(bar.locator('a')).toHaveCount(0);
+    await expect(bar).not.toContainText('打開自己的團隊');
+    await expect(shared.frame.locator('#reply a')).toHaveText('用 Harness Relay 打開自己的團隊 →');
     await context.close();
   });
 
