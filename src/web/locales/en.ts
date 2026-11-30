@@ -2648,6 +2648,14 @@ export const en: Messages = {
       imagePreparing: "Preparing… (on macOS and Windows this may first set up Cua's own virtual machine: a few minutes)",
       imageFailed: 'The desktop image could not be downloaded.',
       imageRetry: 'Download again',
+      previousKept: (version) =>
+        `Cua ${version}, the version before the update, is kept beside it: if this version gives trouble, you can go back to it.`,
+      rollback: (version) => `Roll back to Cua ${version}`,
+      confirmRollback: (version, current, on) =>
+        `Roll back to Cua ${version}? ${on ? `The ${on === 1 ? 'computer that is on is' : `${on} computers that are on are`} turned off first (${on === 1 ? 'its' : 'their'} files and software stay, and ${on === 1 ? 'it wakes' : 'they wake'} when next used). ` : ''}Cua ${current} is deleted; Update installs it again when you want it. Until the rollback is done, neither the members nor you can use a computer.`,
+      rollingBack: 'Rolling Cua back to its earlier version…',
+      rolledBack: (version) => `Rolled back to Cua ${version}.`,
+      rollbackFailed: 'Could not roll back:',
     },
     checkAgain: 'Check again',
     vault: 'Choose vault',

@@ -4,8 +4,18 @@ import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path';
 import { isProgram, sha256Of } from './executable';
 import { runProcess } from './process';
 
-/** Swap in the tested directory. Even when cancellation arrives during a rename, restore the original before releasing the installation slot. */
-export async function publishPortableDirectory(staged: string, target: string, signal: AbortSignal, move = rename): Promise<void> {
+/**
+ * Swap in the tested directory. Even when cancellation arrives during a rename, restore the original before releasing
+ * the installation slot. The copy it replaced is deleted, or with `keep` moved there instead, over what was kept
+ * before (Cua's copy to roll back to); one that cannot be moved there is deleted, the swap standing.
+ */
+export async function publishPortableDirectory(
+  staged: string,
+  target: string,
+  signal: AbortSignal,
+  move: (from: string, to: string) => Promise<void> = rename,
+  keep?: string,
+): Promise<void> {
   signal.throwIfAborted();
   const hadPrevious = existsSync(target);
   // A failed rollback must leave the backup outside the staging folder the caller cleans up.
@@ -22,7 +32,16 @@ export async function publishPortableDirectory(staged: string, target: string, s
     if (hadPrevious) await move(previous, target);
     throw err;
   }
-  if (hadPrevious) await rm(previous, { recursive: true, force: true, maxRetries: 3 });
+  if (!hadPrevious) return;
+  if (keep)
+    try {
+      await rm(keep, { recursive: true, force: true, maxRetries: 3 });
+      await move(previous, keep);
+      return;
+    } catch {
+      // Not kept: deleted as a copy replaced is.
+    }
+  await rm(previous, { recursive: true, force: true, maxRetries: 3 });
 }
 
 export function systemArchiveTool(name: string): string | undefined {
@@ -70,6 +89,8 @@ export interface ArchiveHost {
   run?: (bin: string, args: string[], signal: AbortSignal) => Promise<boolean>;
   /** Told how much of the archive is downloaded (bytes), every half second while it downloads, and once done. */
   progress?: (done: number, total?: number) => void;
+  /** Where the copy it replaces is kept instead of deleted (`publishPortableDirectory()`). */
+  keep?: string;
 }
 
 /** Verify the maker's fixed digest, unpack in a sibling directory, and publish only after the program starts there. */
@@ -87,6 +108,7 @@ export async function installPortableArchive(
       return result.code === 0 && !result.timedOut;
     },
     progress,
+    keep,
   }: ArchiveHost = {},
 ): Promise<void> {
   const curl = tool('curl');
@@ -141,7 +163,7 @@ export async function installPortableArchive(
     if (!build.exe.endsWith('.exe')) await chmod(exe, 0o755);
     signal.throwIfAborted();
     if (!(await probe(exe))) throw failure('run');
-    await publishPortableDirectory(staged, folder, signal);
+    await publishPortableDirectory(staged, folder, signal, rename, keep);
   } finally {
     await rm(temp, { recursive: true, force: true, maxRetries: 3 });
   }

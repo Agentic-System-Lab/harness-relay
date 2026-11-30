@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AUTH_KEY_HEADER } from '../src/shared/auth';
-import type { ComputerView, Conversation } from '../src/shared/types';
+import type { ComputerSettingsView, ComputerView, Conversation } from '../src/shared/types';
 import type { SpawnResult } from '../src/server/process';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-computer-routes-')));
@@ -50,7 +50,11 @@ describe('the computer over the HTTP API', () => {
     agentState: {},
     worktrees: {},
   };
-  const setup = async (available = true, appDependencies?: InstanceType<typeof AppDependencies>) => {
+  const setup = async (
+    available = true,
+    appDependencies?: InstanceType<typeof AppDependencies>,
+    kept?: { previous: () => { version: string } | undefined; rollback: () => Promise<string> },
+  ) => {
     const db = openDatabase(':memory:');
     const settings = new SettingsStore(db);
     const store = new Store(db);
@@ -107,7 +111,8 @@ describe('the computer over the HTTP API', () => {
         },
         close: () => undefined,
       }),
-      found: () => (available ? { bin: '/x/cua', version: '0.31.2', own: true } : undefined),
+      found: () => (available ? { bin: '/x/cua', version: '0.31.7', own: true } : undefined),
+      ...kept,
       dataDir: join(root, 'data'),
       imageRecord: join(root, 'image-' + Math.random().toString(36).slice(2) + '.json'),
       handovers,
@@ -197,7 +202,7 @@ describe('the computer over the HTTP API', () => {
     const settings = (await (await app.request('/api/computer', { headers })).json()) as { computers: unknown[]; installs: string };
     const name = computerName(join(root, 'data'), folderKey(root));
     expect(settings).toMatchObject({
-      cua: { version: '0.31.2' },
+      cua: { version: '0.31.7' },
       computers: [{ name, folder: folderKey(root), chats: ['Try the app'], status: 'ready' }],
     });
     const del = (path: string) => app.request(path, { method: 'DELETE', headers: { ...headers, 'content-type': 'application/json' } });
@@ -328,6 +333,35 @@ describe('the computer over the HTTP API', () => {
     // Then the desktop image, for the new cua.
     await expect.poll(() => runs.filter((r) => r[1] === 'image').length).toBe(1);
     expect((await post('/api/conversations/c1/computer', { action: 'start' })).status).toBe(200);
+    await computer.shutdown();
+  });
+
+  it('rolls Cua back to the copy its last update replaced, in the background, Settings told how it goes', async () => {
+    let kept: { version: string } | undefined = { version: '0.31.2' };
+    const { app, computer, headers, post, runs } = await setup(true, undefined, {
+      previous: () => kept,
+      rollback: async () => {
+        kept = undefined;
+        return '0.31.2';
+      },
+    });
+    const settings = async () => (await (await app.request('/api/computer', { headers })).json()) as ComputerSettingsView;
+    expect((await settings()).previous).toBe('0.31.2');
+    // A plain form post (no JSON) is refused, as every write.
+    expect((await app.request('/api/computer/rollback', { method: 'POST', headers, body: 'x' })).status).toBe(415);
+    const started = await post('/api/computer/rollback', {}, { ...headers, 'x-relay-lang': 'en' });
+    expect(started.status).toBe(200);
+    expect(await started.json()).toMatchObject({ rollback: { state: expect.stringMatching(/running|success/) } });
+    await expect.poll(async () => (await settings()).rollback?.state).toBe('success');
+    const after = await settings();
+    expect(after.previous).toBeUndefined();
+    expect(after.rollback?.log).toContain('Rolled back to Cua 0.31.2');
+    // Its computer on was turned off first.
+    expect(runs).toContainEqual(['sb', 'suspend', 'local:' + computerName(join(root, 'data'), folderKey(root))]);
+    // Nothing kept any more: refused, in the request's language.
+    const again = await post('/api/computer/rollback', {}, { ...headers, 'x-relay-lang': 'zh-TW' });
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as { error: string }).error).toBe('沒有保留可以退回的 Cua 版本。');
     await computer.shutdown();
   });
 
