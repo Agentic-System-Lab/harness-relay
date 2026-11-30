@@ -5777,6 +5777,25 @@ video.chat-media {
   overflow-wrap: anywhere;
 }
 
+/* The folder beside the buttons while it keeps about 12rem, else the buttons below it, together (4, buttons). */
+.cli-install.ours > .cli-install-where {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.cli-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+/* What an update says (why it is offered, how it ended) takes a line of its own, above or below the row. */
+.cli-install.ours > p,
+.cli-install.ours > .login-panel {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .cli-install .button-row {
   margin: 0;
 }

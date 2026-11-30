@@ -49,7 +49,7 @@ import {
 import { hasNativePanel, hasSubagents } from '../native';
 import { CliFeatures } from './CliFeatures';
 import { AgentEnvSettings } from './AgentEnvSettings';
-import { assistantReadiness, statusBeforeInstall } from '../clis';
+import { assistantReadiness, cliUpdate, statusBeforeInstall } from '../clis';
 import { useCliInstalls } from '../useCliInstalls';
 import { PROVIDER_COLOR, accountName, accountOf, accountState, inheritModelLabel, switchProvider, type ModelChoice } from '../util';
 import { AccountPicker } from './AccountPicker';
@@ -230,6 +230,10 @@ export function SettingsPage({
   const cliChanged = useCallback(async () => {
     await Promise.all([refreshProviders(true), api.getSettings().then(setSettings, () => {})]);
   }, [refreshProviders]);
+  /** A card's install, update, switch or removal changed (or was refused): its status, settings and install asked again. */
+  const cardChanged = useCallback(async () => {
+    await Promise.all([cliChanged(), installs.refresh()]);
+  }, [cliChanged, installs.refresh]);
 
   // The CLIs' status, and whether there is a new version (the desktop app asks GitHub now).
   const refresh = async () => {
@@ -356,7 +360,7 @@ export function SettingsPage({
                     settings={settings?.providers.find((x) => x.provider === p)}
                     install={installs.views.find((x) => x.provider === p)}
                     onInstallView={installs.update}
-                    onCliChanged={cliChanged}
+                    onCliChanged={cardChanged}
                     onSettings={setSettings}
                     onRefresh={() => refreshProviders(true)}
                     onDefaults={() => refreshProviders()}
@@ -372,7 +376,7 @@ export function SettingsPage({
                     settings={settings?.providers.find((x) => x.provider === p)}
                     install={installs.views.find((x) => x.provider === p)}
                     onInstallView={installs.update}
-                    onCliChanged={cliChanged}
+                    onCliChanged={cardChanged}
                     onSettings={setSettings}
                     onRefresh={() => refreshProviders(true)}
                   />
@@ -564,13 +568,13 @@ function MembersOverview({
   const a = t.settings.assistants;
   const states = PROVIDERS.map((provider) => {
     const status = providers.find((s) => s.provider === provider);
+    const install = installs.find((i) => i.provider === provider);
     return {
       provider,
-      state: assistantReadiness(
-        status,
-        installs.find((i) => i.provider === provider),
-      ),
+      state: assistantReadiness(status, install),
       installed: status?.installed,
+      // A newer version checked for the copy Harness Relay installed: said on its row, offered on its card.
+      update: cliUpdate(status, install),
     };
   });
   const readyStates = states.filter(({ provider }) => ready.has(provider));
@@ -600,11 +604,14 @@ function MembersOverview({
       )}
       {readyStates.length > 0 && (
         <ul className="settings-member-list">
-          {readyStates.map(({ provider, state }) => (
+          {readyStates.map(({ provider, state, update }) => (
             <li key={provider}>
               <a href={settingsHref(provider)} onClick={go(provider)} className="settings-member-row">
                 <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
-                <span className="settings-member-name">{PROVIDER_LABEL[provider]}</span>
+                <span className="settings-member-name">
+                  {PROVIDER_LABEL[provider]}
+                  {update?.to && <small>{a.updateAvailable(update.to)}</small>}
+                </span>
                 <span className="settings-member-state">
                   <CheckIcon size={13} />
                   {state.kind === 'ready' && state.account ? a.readyAccount(accountName(state.account, t)) : a.ready}
