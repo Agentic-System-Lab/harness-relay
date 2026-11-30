@@ -37,7 +37,7 @@ import {
   type ClaudePlugin,
 } from './agents/claude';
 import { codexMcpConfig, codexMcpOff, codexMcpToolId, codexNativeConfig, codexOverrideArgs, codexUserMcpConfig } from './agents/codex';
-import { ANTIGRAVITY_PROBE_SETTINGS, antigravityGeminiDir, antigravityHasKey, antigravityProbeEnv } from './agents/antigravity';
+import { antigravityGeminiDir, antigravityProbeEnv, antigravityProbeSettings } from './agents/antigravity';
 import { copilotHome, copilotProbeEnv, copilotProjectHooks, readCopilotJson } from './agents/copilot';
 import { museConfigBase, museEnv, prepareMuseRun } from './agents/muse';
 import { grokNativeEnv } from './agents/grok';
@@ -96,8 +96,6 @@ export type NativeProblem =
   | { kind: 'as-run'; cause: NativeProblem }
   /** Asking it again ran out of time after some answers: those are marked, the rest is not. */
   | { kind: 'as-run-partial' }
-  /** It was not asked: it runs on an API key only, and the account has none (Antigravity). */
-  | { kind: 'no-key' }
   /**
    * The folder's own setup would have it run or open something by itself (`claudeProjectSetup`), so it
    * was asked without it (`--setting-sources user`): the project's own items are not in the lists.
@@ -1576,10 +1574,10 @@ async function askAntigravity(
   command: string,
   timeoutMs: number,
 ): Promise<{ data?: Json; problem?: NativeProblem }> {
-  // On its Gemini API key (`modelProvider: "gemini"` for this one command), never on a Google sign-in.
+  // With a Gemini API key it needs `modelProvider: "gemini"` for this one command, or it answers as if signed out.
   const res = await runProcess({
     bin,
-    args: ['-p', command, '--output-format', 'json', ...ANTIGRAVITY_PROBE_SETTINGS],
+    args: ['-p', command, '--output-format', 'json', ...antigravityProbeSettings(env)],
     cwd,
     env: antigravityProbeEnv(env),
     timeoutMs,
@@ -1603,8 +1601,8 @@ async function antigravityPlugins(
 ): Promise<{ data?: unknown; problem?: NativeProblem }> {
   const res = await runProcess({
     bin,
-    // On its Gemini API key too, never on a Google sign-in (the settings come before the subcommand).
-    args: [...ANTIGRAVITY_PROBE_SETTINGS, 'plugin', 'list', '--json'],
+    // On its Gemini API key when it has one, as its other questions (the settings come before the subcommand).
+    args: [...antigravityProbeSettings(env), 'plugin', 'list', '--json'],
     cwd,
     env: antigravityProbeEnv(env),
     timeoutMs,
@@ -1622,8 +1620,7 @@ async function antigravityPlugins(
  * What Antigravity loads by itself for `cwd`: its skills, hooks and custom agents as it reports them
  * (`/skills`, `/hooks`, `/agents` in print mode, which start no agent turn and spend nothing), its
  * plugins (`agy plugin list --json`), and its MCP servers and instruction files from the files it reads.
- * Nothing can be left out of its runs (`NATIVE_OFF_SUPPORT`). Without a Gemini API key agy is not asked
- * at all (it would answer on a Google sign-in): only what its files say is listed.
+ * Nothing can be left out of its runs (`NATIVE_OFF_SUPPORT`).
  */
 async function probeAntigravity(
   bin: string,
@@ -1634,17 +1631,13 @@ async function probeAntigravity(
   timeoutMs = PROBE_TIMEOUT_MS,
 ): Promise<NativeProbe> {
   const geminiDir = antigravityGeminiDir(env);
-  const keyed = antigravityHasKey(env);
-  const none = async (): Promise<{ data?: Json; problem?: NativeProblem }> => ({});
   const [skills, hooks, agents, plugins] = await Promise.all([
-    keyed ? askAntigravity(bin, env, cwd, '/skills', timeoutMs) : none(),
-    keyed ? askAntigravity(bin, env, cwd, '/hooks', timeoutMs) : none(),
-    keyed ? askAntigravity(bin, env, cwd, '/agents', timeoutMs) : none(),
-    keyed ? antigravityPlugins(bin, env, cwd, timeoutMs) : none(),
+    askAntigravity(bin, env, cwd, '/skills', timeoutMs),
+    askAntigravity(bin, env, cwd, '/hooks', timeoutMs),
+    askAntigravity(bin, env, cwd, '/agents', timeoutMs),
+    antigravityPlugins(bin, env, cwd, timeoutMs),
   ]);
-  const problems: NativeProblem[] = keyed
-    ? [skills, hooks, agents, plugins].flatMap((r) => (r.problem ? [r.problem] : []))
-    : [{ kind: 'no-key' }];
+  const problems = [skills, hooks, agents, plugins].flatMap((r) => (r.problem ? [r.problem] : []));
   const lists = parseAntigravityProbe(
     { skills: skills.data, hooks: hooks.data, agents: agents.data, plugins: plugins.data },
     cwd,
@@ -2150,12 +2143,9 @@ export function probeCompleteness(probe: {
   const lists = [probe.skills, probe.mcpServers, probe.builtinTools, probe.agents, probe.plugins];
   if (lists.every((l) => !l?.length)) {
     if (problems.some((x) => x.kind === 'timeout')) return 'late';
-    if (problems.some((x) => (x.kind === 'failed' && !x.refused) || x.kind === 'no-key' || (x.kind === 'no-answer' && x.part === 'all')))
-      return 'failed';
+    if (problems.some((x) => (x.kind === 'failed' && !x.refused) || (x.kind === 'no-answer' && x.part === 'all'))) return 'failed';
   }
-  return problems.some((x) => x.kind === 'timeout' || x.kind === 'failed' || x.kind === 'no-answer' || x.kind === 'no-key')
-    ? 'incomplete'
-    : 'complete';
+  return problems.some((x) => x.kind === 'timeout' || x.kind === 'failed' || x.kind === 'no-answer') ? 'incomplete' : 'complete';
 }
 
 /** A probe that got none of the CLI's lists (`probeCompleteness`): not worth giving the lead again. */
@@ -2184,7 +2174,6 @@ export function nativeProblemText(provider: Provider, p: NativeProblem): string 
   if (p.kind === 'as-run') return m.nativeAsRunFailed(cli, nativeProblemText(provider, p.cause));
   if (p.kind === 'as-run-partial') return m.nativeAsRunPartial(cli);
   if (p.kind === 'timeout') return m.nativeTimeout(cli);
-  if (p.kind === 'no-key') return m.nativeNoKey(cli);
   if (p.kind === 'project-setup') return m.nativeProjectSetup(cli, p.files);
   if (p.kind === 'failed') return m.nativeFailed(cli, p.detail);
   return m.nativeNoAnswer(cli, p.part);

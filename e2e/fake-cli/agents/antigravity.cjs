@@ -52,6 +52,11 @@ const MODELS = [
   { id: 'gemini-fake-flash', name: 'Gemini Fake Flash', levels: ['low', 'medium', 'high'] },
 ];
 const DEFAULT_MODEL = 'gemini-fake-pro';
+/**
+ * Another maker's model, which `agy models` lists besides those on the Google sign-in (a Google AI plan
+ * offers Claude and GPT-OSS too, not the Gemini API): Harness Relay offers none of them.
+ */
+const OTHER_MAKERS = [{ id: 'claude-fake-sonnet', name: 'Claude Fake Sonnet', levels: ['high'] }];
 const MODES = [
   { id: 'default', name: 'Default', description: 'Ask before edits and commands, per your permission settings.' },
   { id: 'accept-edits', name: 'Accept edits', description: 'Approve file edits in the workspace without asking.' },
@@ -261,7 +266,8 @@ function agyStatic(argv) {
       process.exitCode = 1;
       return;
     }
-    const lines = MODELS.flatMap((m) => [...m.levels].reverse().map((l) => `${m.id}-${l}\t${m.name} (${capital(l)})\n`));
+    const listed = settings.modelProvider === 'gemini' ? MODELS : [...MODELS, ...OTHER_MAKERS];
+    const lines = listed.flatMap((m) => [...m.levels].reverse().map((l) => `${m.id}-${l}\t${m.name} (${capital(l)})\n`));
     return void process.stdout.write(lines.join(''));
   }
   if (rest[0] === '-p' && rest.includes('--output-format') && rest[rest.indexOf('--output-format') + 1] === 'json') {

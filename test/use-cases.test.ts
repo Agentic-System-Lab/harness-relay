@@ -167,7 +167,7 @@ describe('the use cases', () => {
     expect(useCase('collect-payments').providers).toEqual(['claude', 'codex']);
     // The call brief's Grok gets no tools there: it argues from what the others found.
     expect(useCase('call-brief').providers).toEqual(['claude', 'codex', 'grok']);
-    // Cursor translates (Antigravity runs on a Gemini API key only, which a recording need not have).
+    // Cursor translates (the recording was made with Cursor, Copilot and Claude Code).
     expect(useCase('translate-strings').providers).toEqual(['cursor', 'copilot', 'claude']);
     // What each one quotes on the page: the question, or an automation's message.
     for (const uc of USE_CASES) for (const lang of LANGS) expect(uc.text[lang].question ?? uc.text[lang].message, uc.slug).toBeTruthy();

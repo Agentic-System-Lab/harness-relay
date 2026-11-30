@@ -247,7 +247,7 @@ describe("Antigravity's sign-in", () => {
   const posixIt = process.platform === 'win32' ? it.skip : it;
 
   posixIt(
-    'runs every account on its Gemini API key only: no Google sign-in, nothing to sign out of, and agy is never asked without a key',
+    'signs the default account in with Google in its home, prints the link rather than open a browser, gives another account its key only, and never another sign-in',
     async () => {
       const { KeyOnlyAccountError } = await import('../src/server/providers');
       const { writeFakeAntigravity } = await import('./fake-antigravity');
@@ -258,11 +258,10 @@ describe("Antigravity's sign-in", () => {
       const logFile = join(dir, 'log.jsonl');
       vi.stubEnv('FAKE_AGY_LOG', logFile);
       vi.stubEnv('FAKE_AGY_CLI', join(__dirname, 'fixtures', 'antigravity', 'cli'));
-      // The stand-in answers `agy models` as a Google sign-in agy keeps would: that is never asked.
-      vi.stubEnv('FAKE_AGY_MODELS', 'models.txt');
+      vi.stubEnv('FAKE_AGY_MODELS', 'models-signed-out.txt');
       vi.stubEnv('GEMINI_API_KEY', '');
-      // Google Cloud's Application Default Credentials and an LLM gateway of agy's own, which agy would
-      // take too: never passed on, in any letter case.
+      // Google Cloud's Application Default Credentials and an LLM gateway of agy's own (which could serve
+      // any maker's models), which agy would take too: never passed on, in any letter case.
       vi.stubEnv('AGY_ADC_AUTH', '1');
       vi.stubEnv('agy_adc_auth', '1');
       vi.stubEnv('AGY_LLM_GATEWAY_URL', 'https://gateway.example.invalid');
@@ -275,6 +274,11 @@ describe("Antigravity's sign-in", () => {
         settings.update('antigravity', { bin });
         settings.setAgentHome(join(dir, 'homes'));
         const team = settings.addAccount('antigravity', 'Team');
+        for (const account of ['', team]) {
+          const env = settings.env('antigravity', account);
+          expect(Object.keys(env).filter((k) => /^agy_(adc_auth|llm_gateway_|acp_enable_gateway_auth)/i.test(k))).toEqual([]);
+          expect(env.AGY_CLI_THEME).toBe('dark');
+        }
         const service = new ProviderService(settings);
         const log = () =>
           existsSync(logFile)
@@ -283,50 +287,65 @@ describe("Antigravity's sign-in", () => {
                 .split('\n')
                 .map((l) => JSON.parse(l) as Record<string, any>)
             : [];
-        // What agy was started for, but its version.
-        const asked = () => log().filter((l) => l.start && l.argv[0] !== '--version');
+        const starts = () => log().filter((l) => l.start);
 
-        // Without a key every account is signed out, whatever sign-in agy keeps, and agy is not asked.
+        // `agy models` answers only signed in, asked in the account's home (as HOME: only `agy acp` takes
+        // --gemini-dir). The other account runs on its own key only: without one it is signed out, and agy
+        // is not asked (the Google sign-in it keeps is the default account's), even when agy is signed in.
+        vi.stubEnv('FAKE_AGY_MODELS', 'models.txt');
         const out = await service.status('antigravity', true);
+        expect(out.accounts.map((a) => [a.id, a.auth.loggedIn])).toEqual([
+          ['', true],
+          [team, false],
+        ]);
+        expect(
+          starts()
+            .filter((l) => l.argv.includes('models'))
+            .map((l) => l.env.HOME),
+        ).toEqual([join(dir, 'homes', 'antigravity')]);
+        vi.stubEnv('FAKE_AGY_MODELS', 'models-signed-out.txt');
+        expect((await service.status('antigravity', true)).accounts[0]!.auth.loggedIn).toBe(false);
+        expect(
+          starts()
+            .filter((l) => l.argv[0] === 'models')
+            .every((l) => l.env.SSH_CONNECTION && l.env.HARNESS_RELAY_ANTIGRAVITY_HOME === null),
+        ).toBe(true);
         expect(out).toMatchObject({ installed: true, version: '1.5.6' });
-        expect(out.accounts.map((a) => [a.id, a.auth])).toEqual([
-          ['', { loggedIn: false }],
-          [team, { loggedIn: false }],
-        ]);
-        expect(await service.usage('antigravity', '', true)).toMatchObject({ limits: [], none: 'signedOut' });
-        expect(asked()).toEqual([]);
+        vi.stubEnv('FAKE_AGY_MODELS', 'models.txt');
+        expect((await service.status('antigravity', true)).accounts[0]!.auth).toEqual({ loggedIn: true });
 
-        // No Google sign-in is offered, for any account, and signing out runs nothing.
-        expect(service.loginMethods('antigravity')).toEqual([]);
-        for (const account of ['', team]) {
-          expect(() => service.startLogin('antigravity', undefined, account)).toThrow(KeyOnlyAccountError);
-          expect(() => service.startLogin('antigravity', undefined, account)).toThrow(t().antigravityAccountLogin);
-          expect(await service.logout('antigravity', account)).toBe('');
-        }
-        expect(asked()).toEqual([]);
-
-        // A key in the server's environment is the default account's only; another account has its own.
-        vi.stubEnv('GEMINI_API_KEY', 'AIza-server');
-        expect((await service.status('antigravity', true)).accounts.map((a) => [a.id, a.auth, a.usingStoredApiKey])).toEqual([
-          ['', { loggedIn: true, method: 'API key' }, false],
-          [team, { loggedIn: false }, false],
+        // Its sign-in prints the link and waits for the code the page shows.
+        const view = service.startLogin('antigravity');
+        expect(view.method).toBe('google');
+        await vi.waitFor(() => expect(service.login('antigravity')?.wantsInput).toBe(true));
+        expect(service.login('antigravity')?.urls).toEqual([
+          'https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test',
         ]);
+        service.sendLoginInput('antigravity', '4/0Abc-code');
+        await vi.waitFor(() => expect(service.login('antigravity')?.state).toBe('success'));
+        const login = starts().find((l) => l.argv.includes('--login'))!;
+        expect(login.argv).toEqual(['acp', '--login']);
+        expect(login.env).toMatchObject({ HOME: join(dir, 'homes', 'antigravity'), SSH_CONNECTION: expect.any(String) });
+        expect(log().find((l) => l.code)?.code).toBe('4/0Abc-code');
+        // Another account's sign-in could replace the default one's in the keyring: it runs on its key only.
+        expect(() => service.startLogin('antigravity', undefined, team)).toThrow(KeyOnlyAccountError);
+        expect(() => service.startLogin('antigravity', undefined, team)).toThrow(t().antigravityAccountLogin);
         settings.updateAccount('antigravity', team, { apiKey: 'AIza-team' });
+        service.invalidate('antigravity');
         expect((await service.status('antigravity', true)).accounts[1]).toMatchObject({
           auth: { loggedIn: true, method: 'API key' },
           usingStoredApiKey: true,
         });
-        expect(settings.env('antigravity').GEMINI_API_KEY).toBe('AIza-server');
-        expect(settings.env('antigravity', team).GEMINI_API_KEY).toBe('AIza-team');
-        for (const account of ['', team]) {
-          const env = settings.env('antigravity', account);
-          expect(Object.keys(env).filter((k) => /^agy_(adc_auth|llm_gateway_|acp_enable_gateway_auth)/i.test(k))).toEqual([]);
-          expect(env.AGY_CLI_THEME).toBe('dark');
-        }
-        // A key is billed by use: no plan, and agy is not asked for one.
-        expect(await service.usage('antigravity', team, true)).toMatchObject({ limits: [], none: 'apiKey' });
-        expect(await service.usage('antigravity', '', true)).toMatchObject({ limits: [], none: 'apiKey' });
-        expect(asked()).toEqual([]);
+
+        // Signing that account out drops nothing (the Google sign-in agy keeps is the default account's);
+        // the default account signs out with agy's ACP logout, in its home.
+        const before = starts().length;
+        await service.logout('antigravity', team);
+        expect(starts().length).toBe(before);
+        await service.logout('antigravity');
+        const logout = starts().at(-1)!;
+        expect(logout.argv).toEqual(['acp', '--gemini-dir', join(dir, 'homes', 'antigravity', '.gemini')]);
+        expect(log().at(-1)).toMatchObject({ method: 'logout' });
       } finally {
         vi.unstubAllEnvs();
       }

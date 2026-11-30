@@ -29,18 +29,18 @@ export const antigravity: CliFacts = {
   images: true,
   // Medium is a thinking level of this model only: set once the model is.
   pickModel: { model: 'gemini-fake-flash', effort: 'medium' },
+  // On its Google sign-in it also lists another maker's model, which Harness Relay never offers: Gemini models only.
+  notOffered: ['claude-fake-sonnet'],
   // Its `.gemini` folder; an added account's is `<the account's folder>/.gemini` too.
   defaultHome: { in: 'home', path: ['.gemini'] },
-  // Every account, the default one too, runs on a Gemini API key only: no Google sign-in in Harness Relay.
   accounts: 'key-only',
-  defaultKeyOnly: true,
   apiKeyEnv: 'GEMINI_API_KEY',
   apiKeyPlaceholder: 'AIza…',
   homeIn: ['.gemini'],
-  // Without a key agy is not started: the reply says to set one.
-  signedOutError: 'Antigravity has no Gemini API key, so it was not started',
+  // Its ACP `logout`, in an `agy acp` of its own (the default account's: no --gemini-dir).
+  logout: 'acp',
+  signedOutError: 'Authentication required',
   // It asks before reading outside the workspace, and its adapter allows any read but of the protected paths.
   skillReadAsks: false,
-  // A key has no plan: agy is never asked for one.
-  usage: { note: 'This account runs on an API key' },
+  usage: { plan: 'Google AI Pro', limit: '5-hour limit · Gemini 3.1 Pro' },
 };

@@ -5,9 +5,10 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Permission } from '../../shared/types';
 import { t } from '../i18n';
-import { runProcess, runSync, tail } from '../process';
+import { converse, runProcess, runSync, tail } from '../process';
 import { agentProtectedReads, realPath } from '../protect';
-import { ANTIGRAVITY_HOME_ENV } from '../settings';
+import { modelFamily } from '../roleGuides';
+import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
 import {
   JsonRpcConnection,
   RpcError,
@@ -61,12 +62,20 @@ import { isGuarded, type WriteGuard } from '../writeGuard';
  * - Its home has no variable: `--gemini-dir` moves the whole `.gemini` folder for `agy acp`.
  * - Model and thinking level are the session's config options `model` and `thought_level`; a resumed
  *   session starts again on the account's default model, so both are set on every turn they are given.
- * - It runs on a Gemini API key only: `GEMINI_API_KEY` in its environment, and `modelProvider:
- *   "gemini"` in the run's settings, without which agy does not use the key and takes the Google
- *   sign-in it keeps instead. Google's terms for Antigravity do not allow a third-party app to run it on
- *   a Google sign-in (its FAQ: wrapping agy in third-party coding agents or applications is not
- *   supported under consumer plans; use a Gemini API key), so Harness Relay never signs agy in with
- *   Google, and does not start it without a key (`antigravityHasKey`).
+ * - Once a quota is used up, it runs on the account's AI credits only when they are turned on: its own
+ *   CLI turns them on when its settings say so (`useG1Credits`) or the Antigravity app's do
+ *   (`antigravityAiCredits`), but its ACP server reads the run's settings alone (agy 1.5.14, seen in
+ *   its `applySettings`), so a run's settings carry that choice (`antigravityRunSettings`).
+ * - It signs in two ways: with a Gemini API key (`GEMINI_API_KEY`, and `modelProvider: "gemini"` in the
+ *   run's settings, without which agy does not use the key), or with the Google sign-in agy keeps (its
+ *   own `oauth-personal` flow, `agy acp --login`), a Google AI plan's. Google's FAQ for Antigravity says
+ *   third-party software may not reach it on a consumer sign-in; a Google staff reply on its developer
+ *   forum (2026-11-02, as https://altsol.tw/antigravity-acp-third-party-policy reports it) allows the
+ *   unmodified agy binary in an ACP client, signed in with its own Google sign-in, one person driving it,
+ *   on the plan's Gemini models only. So Harness Relay starts the user's own agy as it is, over ACP, never
+ *   reads or moves its sign-in, and runs it on Google's own models only, whichever way it signs in
+ *   (`antigravityGoogleModel`): the account's default model and a member's are refused, and a session on
+ *   another model is moved to one of Google's (`setAntigravityOptions`).
  */
 
 /** The `.gemini` folder of an account (`ANTIGRAVITY_HOME_ENV`), else the user's own. */
@@ -91,41 +100,110 @@ function readSettings(file: string): Record<string, any> | undefined {
 }
 
 /**
- * agy opens a browser on this computer to sign in when it finds no sign-in it can use, unless it finds
- * itself in an SSH session: then it prints the link (and waits for the code on its standard input). It
- * has no other switch for it. Harness Relay never signs it in, and a question it asks opens no browser.
+ * Whether an Antigravity model is one of Google's own (Gemini), by its id and the name agy gives it:
+ * one of them names Gemini and neither names another family (Claude, GPT, GPT-OSS and the other open
+ * weights: `modelFamily`). Antigravity also offers other makers' models on a Google AI plan (Claude
+ * Sonnet and Opus, GPT-OSS), which Harness Relay never runs; a model whose names say no maker (an
+ * Orchestrator not named after Gemini) is not taken for Google's either.
+ */
+export function antigravityGoogleModel(id: string, name?: string): boolean {
+  const families = [modelFamily(id), name ? modelFamily(name) : undefined];
+  return families.includes('gemini') && families.every((f) => f === undefined || f === 'gemini');
+}
+
+/**
+ * Whether the Antigravity app's settings, which agy shares (`config/config.json` beside the CLI
+ * folder, its `userSettings`), turn AI credits on. agy's own CLI then turns them on too, whatever its
+ * own settings say ("inherited useG1Credits=true" in its log).
+ */
+export function antigravitySharedAiCredits(appDir: string): boolean {
+  const c = readSettings(join(dirname(appDir), 'config', 'config.json'));
+  const s = (c?.userSettings ?? c?.user_settings) as Record<string, unknown> | undefined;
+  return s?.useAiCredits === true || s?.use_ai_credits === true;
+}
+
+/**
+ * Whether the account runs on its AI credits once a quota is used up, as agy's own CLI decides: its
+ * Use AI Credits setting (`useG1Credits`), or the Antigravity app's (`antigravitySharedAiCredits`).
+ */
+export function antigravityAiCredits(appDir: string): boolean {
+  return readSettings(join(appDir, 'settings.json'))?.useG1Credits === true || antigravitySharedAiCredits(appDir);
+}
+
+/**
+ * agy opens a browser on this computer to sign in, unless it finds itself in an SSH session: then it
+ * prints the link (and waits for the code on its standard input). It has no other switch for it.
  */
 export const ANTIGRAVITY_NO_BROWSER = { SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' } as const;
 
 /**
- * The environment of a command that asks Antigravity something (`agy models`, `agy -p /skills`): an
- * account's home as `HOME` (`USERPROFILE` on Windows), since only `agy acp` takes `--gemini-dir`, and
- * no browser opened (`ANTIGRAVITY_NO_BROWSER`) should it find no sign-in it can use; Harness Relay's own
- * variable is not passed on.
+ * The environment of a command that asks Antigravity something (`agy models`, `agy -p /skills`, its
+ * sign-in and sign-out): an account's home as `HOME` (`USERPROFILE` on Windows), since only `agy acp`
+ * takes `--gemini-dir`, and no browser opened (`ANTIGRAVITY_NO_BROWSER`) when it finds itself signed
+ * out; Harness Relay's own variable is not passed on.
  */
 export function antigravityProbeEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const root = env[ANTIGRAVITY_HOME_ENV];
   const out: NodeJS.ProcessEnv = { ...env, ...ANTIGRAVITY_NO_BROWSER };
   delete out[ANTIGRAVITY_HOME_ENV];
+  delete out[ANTIGRAVITY_KEY_ONLY_ENV];
   if (root) out[platform === 'win32' ? 'USERPROFILE' : 'HOME'] = root;
   return out;
 }
 
 /**
- * The settings every question to Antigravity gets for that one command (`agy --settings`, never saved):
- * `modelProvider: "gemini"`, so that it answers on the account's Gemini API key, never on the Google
- * sign-in agy keeps (without it agy does not use the key). Placed before the subcommand (`agy --settings
- * … models`); `-p` takes it after.
+ * The settings a question to Antigravity needs for this one command (`agy --settings`, never saved):
+ * with a Gemini API key, `modelProvider: "gemini"`, without which agy does not use the key and answers
+ * as if signed out. Placed before the subcommand (`agy --settings … models`); `-p` takes it after.
  */
-export const ANTIGRAVITY_PROBE_SETTINGS: readonly string[] = ['--settings', JSON.stringify({ modelProvider: 'gemini' })];
+export function antigravityProbeSettings(env: NodeJS.ProcessEnv): string[] {
+  return env.GEMINI_API_KEY || antigravityKeyOnly(env) ? ['--settings', JSON.stringify({ modelProvider: 'gemini' })] : [];
+}
+
+/** Whether this is an account that runs on its own Gemini API key only (`ANTIGRAVITY_KEY_ONLY_ENV`). */
+export function antigravityKeyOnly(env: NodeJS.ProcessEnv): boolean {
+  return env[ANTIGRAVITY_KEY_ONLY_ENV] === '1';
+}
 
 /**
- * Whether an Antigravity account has the Gemini API key it runs on (`GEMINI_API_KEY`, its own or, for
- * the default account, the server's). Without one it is signed out: Harness Relay does not start agy for
- * it, neither for a turn nor to ask it something.
+ * Whether a run is on a Gemini API key (its own, or an account's that runs on one only), not on the
+ * Google sign-in agy keeps: the Gemini API serves Google's models alone.
  */
-export function antigravityHasKey(env: NodeJS.ProcessEnv): boolean {
-  return Boolean(env.GEMINI_API_KEY?.trim());
+export function antigravityOnKey(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.GEMINI_API_KEY) || antigravityKeyOnly(env);
+}
+
+/**
+ * Signs Antigravity out (its ACP `logout`, which drops the Google sign-in it keeps), in the account's
+ * home. Resolves once agy answered; fails with what went wrong otherwise.
+ */
+export async function antigravityLogout(bin: string, env: NodeJS.ProcessEnv, timeoutMs = 30_000): Promise<void> {
+  let error: string | undefined;
+  let done = false;
+  const failed = (msg: Record<string, any>) => String(msg.error?.data?.message ?? msg.error?.message ?? 'error');
+  const own: NodeJS.ProcessEnv = { ...env, ...ANTIGRAVITY_NO_BROWSER };
+  delete own[ANTIGRAVITY_HOME_ENV];
+  delete own[ANTIGRAVITY_KEY_ONLY_ENV];
+  const res = await converse({
+    bin,
+    args: ['acp', ...(env[ANTIGRAVITY_HOME_ENV] ? ['--gemini-dir', antigravityGeminiDir(env)] : [])],
+    cwd: homedir(),
+    env: own,
+    timeoutMs,
+    open: (write) => write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } }),
+    onMessage: (msg, write, finish) => {
+      if (msg.method !== undefined) return;
+      if (msg.error) {
+        error = failed(msg);
+        finish();
+      } else if (msg.id === 1) write({ jsonrpc: '2.0', id: 2, method: 'logout', params: {} });
+      else if (msg.id === 2) {
+        done = true;
+        finish();
+      }
+    },
+  });
+  if (!done) throw new Error(error ?? (res.timedOut ? t().timedOut : tail(res.stderr, 300) || t().logoutFailed(null)));
 }
 
 /** How the folders of runs' own settings begin, in the account's CLI folder. */
@@ -147,32 +225,50 @@ export function antigravityArgs(env: NodeJS.ProcessEnv, permission: Permission, 
 }
 
 /**
- * The keys of the account's own `settings.json` a run keeps: which model it uses. Nothing else is kept
- * as it is, since other keys decide what runs without asking (`toolPermission`,
+ * The keys of the account's own `settings.json` a run keeps: which model it uses, and on a Gemini API
+ * key its custom models too. Nothing else is kept as it is (what pays once a quota is used up aside:
+ * `antigravityRunSettings`), since other keys decide what runs without asking (`toolPermission`,
  * `allowNonWorkspaceAccess`, `permissions`, `trustedWorkspaces`, `agentMode`), run commands of their
- * own (`statusLine`), or what it signs in with and pays with (`modelProvider`, `gcp`, `useG1Credits`):
- * a run is always on the Gemini API key (`antigravityRunSettings`). With `--cli_dir_name`, agy reads the
+ * own (`statusLine`), or sign it in another way than its key or its Google sign-in (`modelProvider`,
+ * `gcp`: Google Cloud, where other makers' models are offered too). With `--cli_dir_name`, agy reads the
  * run's settings only, not the account's.
  */
 export const ANTIGRAVITY_KEPT_SETTINGS = ['model', 'customModelsConfig'] as const;
 
 /**
- * The settings of one run: the account's model (`ANTIGRAVITY_KEPT_SETTINGS`), with `toolPermission:
- * "request-review"` and `allowNonWorkspaceAccess: false` (so that nothing runs without asking that
- * Harness Relay has not decided on: a read outside the workspace asks too; full access passes
- * `--dangerously-skip-permissions` instead), the default mode (also set on each session), and
- * `modelProvider: "gemini"`: it runs on the account's Gemini API key, never on the Google sign-in agy
- * keeps (without it agy does not use the key), so never on a Google AI plan's quota or its AI credits.
+ * The settings of one run: the account's model (`ANTIGRAVITY_KEPT_SETTINGS`), only when it is one of
+ * Google's own (`antigravityGoogleModel`; else agy's default, which `setAntigravityOptions` checks), and
+ * its custom models only on a Gemini API key (on a Google sign-in they could name another maker's), with
+ * `toolPermission: "request-review"` and `allowNonWorkspaceAccess: false` (so that nothing runs
+ * without asking that Harness Relay has not decided on: a read outside the workspace asks too; full
+ * access passes `--dangerously-skip-permissions` instead), the default mode (also set on each
+ * session), and `modelProvider: "gemini"` with a Gemini API key, or for an account that runs on its key
+ * only (`keyOnly`): without it agy does not use the key, and would take the Google sign-in it keeps.
+ * The account's own choice of running on its AI credits once a quota is used up stays as agy's own CLI
+ * takes it, from its settings (`useG1Credits`) or the Antigravity app's (`sharedAiCredits`,
+ * `antigravitySharedAiCredits`): its ACP server reads the run's alone. A key never uses AI credits.
  */
-export function antigravityRunSettings(own: unknown, permission: Permission): Record<string, unknown> {
+export function antigravityRunSettings(
+  own: unknown,
+  permission: Permission,
+  apiKey: boolean,
+  keyOnly = false,
+  sharedAiCredits = false,
+): Record<string, unknown> {
   const base = own && typeof own === 'object' && !Array.isArray(own) ? (own as Record<string, unknown>) : {};
-  const kept = Object.fromEntries(ANTIGRAVITY_KEPT_SETTINGS.filter((k) => base[k] !== undefined).map((k) => [k, base[k]]));
+  const onKey = apiKey || keyOnly;
+  const kept = Object.fromEntries(
+    ANTIGRAVITY_KEPT_SETTINGS.filter((k) => base[k] !== undefined && (k !== 'customModelsConfig' || onKey)).map((k) => [k, base[k]]),
+  );
+  if (kept.model !== undefined && !(typeof kept.model === 'string' && antigravityGoogleModel(kept.model))) delete kept.model;
+  const aiCredits = !onKey && (base.useG1Credits === true || sharedAiCredits);
   return {
     ...kept,
     toolPermission: permission === 'full' ? 'always-proceed' : 'request-review',
     agentMode: '',
     ...(permission === 'full' ? {} : { allowNonWorkspaceAccess: false }),
-    modelProvider: 'gemini',
+    ...(onKey ? { modelProvider: 'gemini' } : {}),
+    ...(aiCredits ? { useG1Credits: true } : {}),
   };
 }
 
@@ -212,10 +308,12 @@ function sweep(appDir: string, now = Date.now()): void {
 
 /**
  * Makes a run's settings folder in the account's CLI folder (owner only), with its `settings.json`
- * (`antigravityRunSettings`, from the account's own); the account's own settings stay as they are.
+ * (`antigravityRunSettings`, from the account's own and the Antigravity app's); the account's own
+ * settings stay as they are.
  */
-export function prepareAntigravityRun(appDir: string, permission: Permission): AntigravityRun {
+export function prepareAntigravityRun(appDir: string, permission: Permission, apiKey: boolean, keyOnly = false): AntigravityRun {
   const own = readSettings(join(appDir, 'settings.json')); // none yet, or not JSON: agy's defaults
+  const shared = antigravitySharedAiCredits(appDir);
   mkdirSync(appDir, { recursive: true, mode: 0o700 });
   sweep(appDir);
   const name = `${ANTIGRAVITY_RUN_PREFIX}${randomBytes(6).toString('hex')}`;
@@ -228,7 +326,13 @@ export function prepareAntigravityRun(appDir: string, permission: Permission): A
     rmSync(dir, { recursive: true, force: true });
   };
   try {
-    writeFileSync(join(dir, 'settings.json'), `${JSON.stringify(antigravityRunSettings(own, permission), null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(
+      join(dir, 'settings.json'),
+      `${JSON.stringify(antigravityRunSettings(own, permission, apiKey, keyOnly, shared), null, 2)}\n`,
+      {
+        mode: 0o600,
+      },
+    );
   } catch (err) {
     done();
     throw err;
@@ -855,12 +959,12 @@ export const antigravityRunner: AgentRunner = {
   provider: 'antigravity',
   async run(o): Promise<RunResult> {
     if (o.signal.aborted) throw new AgentRunError(t().stopped, true);
-    // Never on the Google sign-in agy may keep: without a key, agy is not started at all.
-    if (!antigravityHasKey(o.env)) throw new AgentRunError(t().antigravityNoKey);
+    // Google's own models only: another maker's is refused before agy starts.
+    if (o.model && !antigravityGoogleModel(o.model)) throw new AgentRunError(t().antigravityOtherMaker(o.model));
     await antigravityProjectGate(o);
     let run: AntigravityRun;
     try {
-      run = prepareAntigravityRun(antigravityAppDir(o.env), o.permission);
+      run = prepareAntigravityRun(antigravityAppDir(o.env), o.permission, Boolean(o.env.GEMINI_API_KEY), antigravityKeyOnly(o.env));
     } catch (err) {
       throw new AgentRunError(t().antigravityConfigFailed((err as Error).message));
     }
@@ -1050,6 +1154,7 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
 
   const env: NodeJS.ProcessEnv = { ...o.env };
   delete env[ANTIGRAVITY_HOME_ENV];
+  delete env[ANTIGRAVITY_KEY_ONLY_ENV];
   const exited = runProcess({
     bin: o.bin,
     args: antigravityArgs(o.env, o.permission, runDir),
@@ -1086,7 +1191,7 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
     const dirs = caps.sessionCapabilities?.additionalDirectories && o.addDirs?.length ? { additionalDirectories: o.addDirs } : {};
     const signIn = (err: unknown): never => {
       const message = err instanceof Error ? err.message : String(err);
-      if (/authenticat|sign in|log in|login/i.test(message)) throw new AgentRunError(t().antigravityKeyRefused(message));
+      if (/authenticat|sign in|log in|login/i.test(message)) throw new AgentRunError(t().antigravitySignIn(message));
       throw err instanceof AgentRunError ? err : new AgentRunError(message);
     };
     let opened: any;
@@ -1154,9 +1259,31 @@ export function antigravityEffortOption(options: unknown): any {
 }
 
 /**
+ * The model a session should be moved to for it to run on one of Google's own (`antigravityGoogleModel`),
+ * from its `model` option: none when it is on one already; else the first of Google's it offers, or
+ * `null` when it offers none. A session without a `model` option says nothing (undefined).
+ */
+export function antigravityGoogleFallback(modelOption: any): string | null | undefined {
+  if (!modelOption) return undefined;
+  const options: { value: string; name?: string }[] = Array.isArray(modelOption.options)
+    ? modelOption.options.filter((x: any) => typeof x?.value === 'string' && x.value)
+    : [];
+  const nameOf = (v: string) => {
+    const n = options.find((x) => x.value === v)?.name;
+    return typeof n === 'string' ? n : undefined;
+  };
+  const current = typeof modelOption.currentValue === 'string' ? modelOption.currentValue : '';
+  if (current && antigravityGoogleModel(current, nameOf(current))) return undefined;
+  return options.find((x) => antigravityGoogleModel(x.value, nameOf(x.value)))?.value ?? null;
+}
+
+/**
  * Puts the session in agy's default mode (a resumed one may be in another: its mode decides what runs
  * without asking), and sets its model, then its thinking level (only one the model offers, of its option
- * of category `thought_level`), each only when it differs.
+ * of category `thought_level`), each only when it differs. It runs on Google's own models only: with no
+ * model given, a session on another maker's (the account's default, or agy's) is moved to the first of
+ * Google's it offers (`antigravityGoogleFallback`), and refused when it offers none, or, on a Google
+ * sign-in, when it says nothing of its model.
  */
 async function setAntigravityOptions(conn: JsonRpcConnection, sessionId: string, opened: any, o: RunOptions): Promise<void> {
   let opts: any[] | undefined = opened?.configOptions;
@@ -1164,11 +1291,19 @@ async function setAntigravityOptions(conn: JsonRpcConnection, sessionId: string,
     const r = await conn.request('session/set_config_option', { sessionId, configId, value }).catch((err: Error) => {
       throw new AgentRunError(rejected(value, err.message));
     });
-    if (Array.isArray(r?.configOptions)) opts = r.configOptions;
+    // Its options as they now are; an answer without them changed only the one set.
+    if (Array.isArray(r?.configOptions) && r.configOptions.length) opts = r.configOptions;
+    else if (Array.isArray(opts)) opts = opts.map((c) => (c?.id === configId ? { ...c, currentValue: value } : c));
   };
   const mode = option(opts, 'mode')?.currentValue ?? opened?.modes?.currentModeId;
   if (mode !== undefined && mode !== 'default') await set('mode', 'default', (_v, err) => t().antigravityRejectedMode(err));
   if (o.model && option(opts, 'model')?.currentValue !== o.model) await set('model', o.model, t().antigravityRejectedModel);
+  const fallback = antigravityGoogleFallback(option(opts, 'model'));
+  if (fallback) await set('model', fallback, t().antigravityRejectedModel);
+  const after = option(opts, 'model');
+  if (after ? antigravityGoogleFallback(after) !== undefined : !antigravityOnKey(o.env)) {
+    throw new AgentRunError(t().antigravityNoGoogleModel(typeof after?.currentValue === 'string' ? after.currentValue : ''));
+  }
   const effort = o.effort ? antigravityEffortOption(opts) : undefined;
   if (o.effort && effort && antigravityOptionValues(effort).includes(o.effort) && effort.currentValue !== o.effort) {
     await set(String(effort.id), o.effort, t().antigravityRejectedEffort);

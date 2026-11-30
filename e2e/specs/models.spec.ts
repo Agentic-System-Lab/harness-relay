@@ -13,14 +13,15 @@ function memberCard(page: Page, name: string) {
     .filter({ has: page.getByRole('textbox', { name: 'Member name' }).and(page.locator(`[value="${name}"]`)) });
 }
 
-/** Picks a member's model and effort in Team settings, and saves the team. */
-async function pickModel(page: Page, name: string, model: string, effort: string): Promise<void> {
+/** Picks a member's model and effort in Team settings, and saves the team; the models in `absent` are not offered. */
+async function pickModel(page: Page, name: string, model: string, effort: string, absent: readonly string[] = []): Promise<void> {
   await chooseChatAction(page, 'Team settings');
   const drawer = page.getByRole('dialog', { name: 'Team settings' });
   const card = memberCard(page, name);
   // The models come from the CLI: wait until its list is there.
   const models = card.getByRole('combobox', { name: /^Model/ });
   await expect(models.locator(`option[value="${model}"]`)).toHaveCount(1);
+  for (const other of absent) await expect(models.locator(`option[value="${other}"]`)).toHaveCount(0);
   await models.selectOption(model);
   await card.getByRole('combobox', { name: /^Reasoning effort/ }).selectOption(effort);
   await drawer.getByRole('button', { name: 'Save', exact: true }).click();
@@ -66,7 +67,8 @@ test.describe("a member's model and reasoning effort", () => {
       }) => {
         const { model, effort } = cli.pickModel;
         const id = await chatWith(page, relay, cli);
-        await pickModel(page, cli.name, model, effort);
+        // Antigravity on its Google sign-in lists another maker's model too, which is not offered.
+        await pickModel(page, cli.name, model, effort, cli.notOffered ?? []);
         await send(page, 'Which model are you?');
         await expect(await finishedReply(page, cli.name)).toContainText('You said: “Which model are you?”.');
         const conv = await settled(relay, id);

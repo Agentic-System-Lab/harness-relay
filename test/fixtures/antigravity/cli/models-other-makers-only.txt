@@ -1,0 +1,3 @@
+Fetching available models...
+claude-sonnet-5-5-thinking	Claude Sonnet 5.5 (Thinking)
+gpt-oss-120b-medium	GPT-OSS 120B (Medium)

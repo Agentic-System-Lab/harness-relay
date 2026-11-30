@@ -1,7 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import { MIN_VERSIONS, tooOldFor } from '../shared/cliVersions';
 import { PROVIDER_LABEL, type Provider } from '../shared/types';
-import { antigravityHasKey } from './agents/antigravity';
 import { findOnPath } from './executable';
 import { t } from './i18n';
 import { capture, stripAnsi } from './process';
@@ -87,9 +86,8 @@ export interface TooOld {
  * Throws `CliKilledError` for a program killed as it starts: nothing it is started for would run either.
  */
 export async function tooOld(p: Provider, bin: string, env: NodeJS.ProcessEnv): Promise<TooOld | undefined> {
-  // A CLI without a minimum is not asked its version at all; nor is Antigravity without its Gemini API
-  // key, which is never started then (it would answer on a Google sign-in it keeps): its own refusal says why.
-  if (!MIN_VERSIONS[p] || (p === 'antigravity' && !antigravityHasKey(env))) return undefined;
+  // A CLI without a minimum is not asked its version at all.
+  if (!MIN_VERSIONS[p]) return undefined;
   let version: string | undefined;
   try {
     version = await cliVersion(bin, env);
