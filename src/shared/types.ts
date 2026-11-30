@@ -2663,8 +2663,15 @@ export interface ComputerSettingsView {
   tooOld?: { version?: string; path: string; own?: boolean };
   /** The version Settings installs. */
   installs: string;
-  /** Settings' update of Harness Relay's own `cua` runs: no computer starts until it is done. */
+  /**
+   * The version of the copy Settings' last update replaced, kept beside Harness Relay's own (`clis/cua.previous`)
+   * for Settings to roll back to (`POST /api/computer/rollback`), when it can.
+   */
+  previous?: string;
+  /** Settings' update of Harness Relay's own `cua` runs, or its rollback: no computer starts until it is done. */
   updating?: boolean;
+  /** Settings' Roll back to the copy kept: while it runs and once it ended. */
+  rollback?: CliInstallJobView;
   /**
    * Cua's Linux desktop image, which computers are made from (with `cua`): when it was downloaded here
    * (Settings, or a computer's first start), so that the first start takes seconds (Cua may still clear it
@@ -3918,6 +3925,8 @@ export interface CliInstallJobView {
   /** The installer's output, its last lines (colours and progress bars taken out). */
   log: string;
   error?: string;
+  /** An update of the copy Harness Relay installed (`POST /api/clis/:provider/update`): when it fails or is cancelled, that copy stays. */
+  update?: boolean;
 }
 
 /** How Harness Relay can install one CLI on this computer, and what it installed of it. */
@@ -3933,10 +3942,26 @@ export interface CliInstallView {
   /** The folder of its own it is installed in (removing it deletes this folder). */
   dir: string;
   /**
+   * The version an install puts in: the one Harness Relay was checked with (`CHECKED_VERSIONS`), for the
+   * CLIs whose makers publish their versions apart; absent where the maker's installer gives its newest
+   * (Grok, Cursor, Antigravity, Muse Code). Settings offers to update Harness Relay's own copy to it.
+   */
+  installs?: string;
+  /**
    * Installed by Harness Relay: its program, its version, when, and whether the CLI's executable path
    * is that program (an install sets it so; the user may set another one since).
    */
-  installed?: { bin: string; version?: string; at: number; inUse: boolean };
+  installed?: {
+    bin: string;
+    version?: string;
+    at: number;
+    inUse: boolean;
+    /**
+     * The copy an update replaced, kept beside it to go back to (`<dir>.previous`): its version as its
+     * install recorded it, and when it was installed. `POST /api/clis/:provider/rollback` switches to it.
+     */
+    previous?: { version?: string; at: number };
+  };
   /** The latest install since the server started, while it runs and after it ended. */
   job?: CliInstallJobView;
 }

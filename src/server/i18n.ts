@@ -1205,6 +1205,20 @@ const zhTW = {
       removing: '正在移除 Cua，現在不能更新。',
       removal: '正在更新 Cua，現在不能移除。',
     },
+    rollback: {
+      busy: '正在退回 Cua 的前一個版本，現在不能開機：完成後再試一次（通常不到一分鐘）。',
+      off: (folder: string) => `關閉 ${folder} 的電腦（之後要用時會自己喚醒）`,
+      note: '為了退回 Cua 的前一個版本而關機',
+      removal: '正在退回 Cua 的前一個版本，現在不能移除。',
+      update: '正在退回 Cua 的前一個版本，現在不能更新。',
+      image: '正在退回 Cua 的前一個版本，現在不能下載桌面映像檔：完成後會自動下載。',
+      removing: '正在移除 Cua，現在不能退回前一個版本。',
+      updating: '正在更新 Cua，現在不能退回前一個版本。',
+      none: '沒有保留可以退回的 Cua 版本。',
+      kept: (version: string, folder: string) => `Cua ${version} 保留在 ${folder}，新版本有問題時可以在設定頁退回。`,
+      start: (version: string) => `把 Cua ${version} 放回原處`,
+      done: (version: string) => `已退回 Cua ${version}。`,
+    },
     removal: {
       busy: '正在移除 Cua，現在不能開機。',
       computer: (name: string) => `刪除電腦 ${name}`,
@@ -1648,6 +1662,17 @@ const zhTW = {
   cliTooOld: (cli: string, version: string, min: string) =>
     `${cli} ${version} 太舊了：Harness Relay 需要 ${min} 以上的版本。請更新它，或到「設定 → ${cli}」安裝新版。`,
   cliRemoveBusy: (cli: string) => `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再移除 ${cli}。`,
+  cliUpdateBusy: (cli: string) => `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再更新 ${cli}。`,
+  cliUpdateNotAside: (dir: string, detail: string) =>
+    `無法把 ${dir} 先移到旁邊再更新（${detail}），可能還有程式從那裡執行中。什麼都沒有改變，請稍後再試。`,
+  cliSwitching: (cli: string) => `正在把 ${cli} 改回先前的版本，請等它完成。`,
+  cliBeingReplaced: (cli: string) => `${cli} 正在「設定」裡更新（或改回先前的版本），請等它完成再試一次。`,
+  cliRollbackNone: (cli: string) => `Harness Relay 沒有留著 ${cli} 先前的版本，沒有可以改回去的。`,
+  cliRollbackBusy: (cli: string) =>
+    `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再改回 ${cli} 先前的版本。`,
+  cliRollbackFailed: (dir: string, detail: string) => `無法改回先前的版本（${detail}），${dir} 維持原樣。`,
+  cliUpdateNotBack: (aside: string, dir: string, detail: string) =>
+    `原本的版本留在 ${aside}，沒能移回 ${dir}（${detail}）。Harness Relay 下次啟動時，或下次安裝、更新它之前會再移回去。`,
   cliInstallBlocked: (cli: string, block: CliInstallBlock) =>
     block === 'system'
       ? `Harness Relay 無法在這個系統上安裝 ${cli}，請照它官方頁面的說明安裝。`
@@ -2818,6 +2843,20 @@ const en: ServerMessages = {
       removing: 'Cua is being removed: it cannot be updated now.',
       removal: 'Cua is being updated: it cannot be removed now.',
     },
+    rollback: {
+      busy: 'Cua is being rolled back to its earlier version: no computer starts now. Try again once it is done (usually under a minute).',
+      off: (folder) => `Turning off the computer of ${folder} (it wakes when next used)`,
+      note: 'Turned off to roll Cua back',
+      removal: 'Cua is being rolled back: it cannot be removed now.',
+      update: 'Cua is being rolled back: it cannot be updated now.',
+      image: 'Cua is being rolled back: the desktop image is downloaded once it is done.',
+      removing: 'Cua is being removed: it cannot be rolled back now.',
+      updating: 'Cua is being updated: it cannot be rolled back now.',
+      none: 'No earlier copy of Cua is kept to roll back to.',
+      kept: (version, folder) => `Kept Cua ${version} in ${folder}: Settings can roll back to it if the new version gives trouble.`,
+      start: (version) => `Putting Cua ${version} back in place`,
+      done: (version) => `Rolled back to Cua ${version}.`,
+    },
     removal: {
       busy: 'Cua is being removed: no computer starts now.',
       computer: (name) => `Deleting the computer ${name}`,
@@ -3273,6 +3312,18 @@ const en: ServerMessages = {
     `${cli} ${version} is too old: Harness Relay needs ${min} or later. Update it, or install a current one in Settings → ${cli}.`,
   cliRemoveBusy: (cli) =>
     `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before removing ${cli}.`,
+  cliUpdateBusy: (cli) =>
+    `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before updating ${cli}.`,
+  cliUpdateNotAside: (dir, detail) =>
+    `Could not move ${dir} aside to update it (${detail}): a program may still be running from it. Nothing changed; try again in a moment.`,
+  cliSwitching: (cli) => `${cli} is being switched back to the version before. Wait until it is done.`,
+  cliBeingReplaced: (cli) => `${cli} is being updated (or switched back) in Settings. Try again once that is done.`,
+  cliRollbackNone: (cli) => `Harness Relay keeps no earlier version of ${cli} to go back to.`,
+  cliRollbackBusy: (cli) =>
+    `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before switching ${cli} back.`,
+  cliRollbackFailed: (dir, detail) => `Could not switch back to the version before (${detail}): ${dir} is as it was.`,
+  cliUpdateNotBack: (aside, dir, detail) =>
+    `The version you had stays in ${aside}, which could not be moved back to ${dir} (${detail}). Harness Relay moves it back when it starts next, or before it installs or updates it again.`,
   cliInstallBlocked: (cli, block) =>
     block === 'system'
       ? `Harness Relay cannot install ${cli} on this system. Install it as its own page says.`

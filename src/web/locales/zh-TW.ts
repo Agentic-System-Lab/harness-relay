@@ -2484,10 +2484,9 @@ export const zhTW = {
     page: {
       tagline: '讓真正的 Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
       note: (date: string) => `分享於 ${date}`,
-      /** The bar at the top of a shared page: the day it was shared, that it is a copy, and the website. */
+      /** The bar at the top of a shared page: the day it was shared, and that it is a copy. */
       sharedOn: (date: string) => `分享於 ${date}`,
       copy: '這是分享的副本',
-      own: '用 Harness Relay 打開自己的團隊 →',
       /** A card that waited for a decision when the page was shared (its buttons disabled). */
       waited: '當時等待決定',
       /** The link icon beside the time: it links to Harness Relay's website. */
@@ -2722,6 +2721,13 @@ export const zhTW = {
       imagePreparing: '準備中…（在 macOS 和 Windows 上可能要先準備 Cua 自己的虛擬機，需要幾分鐘）',
       imageFailed: '無法下載桌面映像檔。',
       imageRetry: '重新下載',
+      previousKept: (version: string) => `更新前的 Cua ${version} 保留在旁邊：現在這個版本有問題時，可以退回去。`,
+      rollback: (version: string) => `退回 Cua ${version}`,
+      confirmRollback: (version: string, current: string, on: number) =>
+        `要退回 Cua ${version} 嗎？${on ? `會先關閉開機中的 ${on} 台電腦（裡面的檔案和軟體都會保留，之後要用時會自己喚醒）。` : ''}現在的 Cua ${current} 會被刪除，之後想再用時按「更新」就會裝回來。退回完成前，成員和你都不能使用電腦。`,
+      rollingBack: '正在退回 Cua 的前一個版本…',
+      rolledBack: (version: string) => `已退回 Cua ${version}。`,
+      rollbackFailed: '無法退回：',
     },
     checkAgain: '重新檢查',
     vault: '選擇筆記庫',
@@ -3409,10 +3415,12 @@ export const zhTW = {
       signIn: '需要登入',
       install: '需要安裝',
       update: '需要更新',
+      updateAvailable: (version: string) => `可更新到 v${version}`,
       backend: '設定模型連線',
       requirements: '查看安裝需求',
       executable: '檢查執行檔',
       installing: '安裝中…',
+      updating: '更新中…',
       unknown: '確認連線狀態',
     },
     version: {
@@ -3651,7 +3659,20 @@ export const zhTW = {
       installedHere: (dir: string) => `由 Harness Relay 安裝在 ${dir}`,
       notInUse: '（「執行檔」目前設成別的路徑，這份沒有在使用）',
       update: (p: string) => `更新 ${p}`,
-      updateHint: '這份是 Harness Relay 安裝的：「更新」會刪掉這份，再在同一個資料夾裝上新版。登入和設定都照舊。',
+      updateTo: (version: string) => `更新到 v${version}`,
+      updateHint:
+        '這份是 Harness Relay 安裝的：「更新」會在同一個資料夾換上新版，新版能執行之前這份都留著，裝不起來就照舊用這份。登入和設定都照舊。',
+      behind: (p: string, from: string, to: string) =>
+        `有測試過的新版 ${p} ${to}，這份是 ${from}。「更新」會在同一個資料夾換上 ${to}，新版能執行之前這份都留著，裝不起來就照舊用這份。登入和設定都照舊。`,
+      updating: (p: string) => `正在更新 ${p}…`,
+      cancelUpdate: '取消更新',
+      back: (version?: string) => (version ? `改回 v${version}` : '改回先前的版本'),
+      backHint: (p: string, version?: string) =>
+        `先前的 ${p}${version ? ` v${version}` : ''} 還留在旁邊：「改回」會立刻換回它，不用下載，這一份則留在它的位置，之後還能再換回來。`,
+      wentBack: (p: string, version?: string) => `已把 ${p} 改回${version ? ` v${version}` : '先前的版本'}`,
+      updateFailed: '更新失敗',
+      updateKept: '原本那份還在，和更新前一樣。',
+      updateCancelled: '已取消更新，原本那份還在，和更新前一樣。',
       remove: '移除',
       confirmRemove: (p: string, dir: string) => `移除 Harness Relay 安裝的 ${p}？會刪除 ${dir}。${p} 的登入、設定和對話紀錄都不會刪除。`,
       removed: (p: string) => `已移除 ${p}`,

@@ -7,7 +7,7 @@
  */
 
 /** The version Settings installs, the one the computer tools were checked with. */
-export const CUA_VERSION = '0.31.2';
+export const CUA_VERSION = '0.31.7';
 /** The oldest `cua` the computer tools start: its `mcp` server's computer tools and `sb` commands as they use them. */
 export const CUA_MIN_VERSION = '0.31.0';
 
@@ -15,21 +15,21 @@ export const CUA_MIN_VERSION = '0.31.0';
 export const CUA_TARGETS = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'windows-arm64', 'windows-x64'] as const;
 export type CuaTarget = (typeof CUA_TARGETS)[number];
 
-// https://github.com/trycua/cua/releases/download/cua-sdk-v0.31.2/checksums.txt, and each archive's size (the
+// https://github.com/trycua/cua/releases/download/cua-sdk-v0.31.7/checksums.txt, and each archive's size (the
 // release's own release-artifacts.json lists both).
 export const CUA_SIZES: Record<CuaTarget, number> = {
-  'darwin-arm64': 84_536_919,
-  'darwin-x64': 91_509_187,
-  'linux-arm64': 87_722_768,
-  'linux-x64': 95_432_014,
-  'windows-arm64': 88_650_666,
-  'windows-x64': 95_948_086,
+  'darwin-arm64': 84_550_047,
+  'darwin-x64': 91_622_334,
+  'linux-arm64': 87_715_592,
+  'linux-x64': 95_419_318,
+  'windows-arm64': 88_604_488,
+  'windows-x64': 95_936_259,
 };
 export const CUA_SUMS: Record<CuaTarget, string> = {
-  'darwin-arm64': '6f27a92d7e8734391520bc5ff48962b9954c6aa9b8877136a5c6b92846656c46',
-  'darwin-x64': '9262dbf8f0b91549c2333dfebf130ef48a89e1cc0b57c6e87a4ec8b2c2ad776b',
-  'linux-arm64': 'cb3e6d19febbb3cc1c2ac6a9560db489bece0b9f33a06651fb3704c1de0a8710',
-  'linux-x64': '64c3a3299028afe2232420060c08d849f1480f506db1dcf5fa944efc8d4e60ae',
-  'windows-arm64': 'b80cb74d290a4902b51e97a1aa96375bf2d38eb20894d52a3cf75f5c0f78f6a7',
-  'windows-x64': '4ecf32607d6fa96c3ba00434615aa9d0a547d7a53b00bfe977b172bb9aa4cc10',
+  'darwin-arm64': 'e6c0c369a770941b83463b9f7588491f5ec326e659592eca538d7d24233789f8',
+  'darwin-x64': 'b52ec2f5df7908c501a6cffd4efa6d0de516d498837cedb115b2419c00d265d1',
+  'linux-arm64': 'a31cbed8f203c7abb142d7914878327895ad85be45719f32945e3922c50de1da',
+  'linux-x64': 'cf4c626cd4cbfe5cafee23d37dc368aa932aecbab85618fd75e202b83dc4d8cc',
+  'windows-arm64': '6a2ba3d97e2e299fc44d2c3f5eef37af3d2e7eda51bb974c19dde806f7f660c5',
+  'windows-x64': '83cf6d4debc34d556284b0f608072c6994fc8dee9b6055f923ff33c522fd60dd',
 };

@@ -2469,7 +2469,6 @@ export const en: Messages = {
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
-      own: 'Start your own team with Harness Relay →',
       waited: 'Was waiting for a decision',
       site: "Harness Relay's website",
       image: (name) => `(Image not included${name ? `: ${name}` : ''})`,
@@ -2706,6 +2705,14 @@ export const en: Messages = {
       imagePreparing: "Preparing… (on macOS and Windows this may first set up Cua's own virtual machine: a few minutes)",
       imageFailed: 'The desktop image could not be downloaded.',
       imageRetry: 'Download again',
+      previousKept: (version) =>
+        `Cua ${version}, the version before the update, is kept beside it: if this version gives trouble, you can go back to it.`,
+      rollback: (version) => `Roll back to Cua ${version}`,
+      confirmRollback: (version, current, on) =>
+        `Roll back to Cua ${version}? ${on ? `The ${on === 1 ? 'computer that is on is' : `${on} computers that are on are`} turned off first (${on === 1 ? 'its' : 'their'} files and software stay, and ${on === 1 ? 'it wakes' : 'they wake'} when next used). ` : ''}Cua ${current} is deleted; Update installs it again when you want it. Until the rollback is done, neither the members nor you can use a computer.`,
+      rollingBack: 'Rolling Cua back to its earlier version…',
+      rolledBack: (version) => `Rolled back to Cua ${version}.`,
+      rollbackFailed: 'Could not roll back:',
     },
     checkAgain: 'Check again',
     vault: 'Choose vault',
@@ -3419,10 +3426,12 @@ export const en: Messages = {
       signIn: 'Sign in',
       install: 'Needs installation',
       update: 'Needs an update',
+      updateAvailable: (version) => `Update to v${version} available`,
       backend: 'Set up model connections',
       requirements: 'View install requirements',
       executable: 'Check executable',
       installing: 'Installing…',
+      updating: 'Updating…',
       unknown: 'Check connection status',
     },
     version: {
@@ -3664,8 +3673,20 @@ export const en: Messages = {
       installedHere: (dir) => `Installed by Harness Relay in ${dir}`,
       notInUse: ' (the executable path is set to another program now, so this one is not in use)',
       update: (p) => `Update ${p}`,
+      updateTo: (version) => `Update to v${version}`,
       updateHint:
-        'Harness Relay installed this copy: Update deletes it and installs a current one in the same folder. Its sign-in and settings stay as they are.',
+        'Harness Relay installed this copy: Update puts a current one in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.',
+      behind: (p, from, to) =>
+        `${p} ${to}, the version Harness Relay was checked with, is newer than this copy (${from}). Update puts ${to} in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.`,
+      updating: (p) => `Updating ${p}…`,
+      cancelUpdate: 'Cancel update',
+      back: (version) => (version ? `Go back to v${version}` : 'Go back to the version before'),
+      backHint: (p, version) =>
+        `The ${p} you had before${version ? `, v${version},` : ''} is kept beside this copy: Go back switches to it at once, without downloading anything, and keeps this copy in its place, so you can switch again.`,
+      wentBack: (p, version) => `Switched ${p} back${version ? ` to v${version}` : ''}`,
+      updateFailed: 'Update failed',
+      updateKept: 'The copy you had is still there, as it was.',
+      updateCancelled: 'Update cancelled: the copy you had is still there, as it was.',
       remove: 'Remove',
       confirmRemove: (p, dir) =>
         `Remove the ${p} Harness Relay installed? This deletes ${dir}. ${p}'s sign-in, settings and sessions are not deleted.`,

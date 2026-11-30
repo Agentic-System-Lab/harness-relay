@@ -2,8 +2,21 @@ import type { Page } from '@playwright/test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures';
-import { chooseChatAction, openChatActions, composer, finishedReply, openTeamChat, previewControls, replies, send } from '../support/app';
+import {
+  chooseChatAction,
+  openChatActions,
+  composer,
+  finishedReply,
+  inLineTolerance,
+  openTeamChat,
+  previewControls,
+  replies,
+  send,
+  wordsRoom,
+} from '../support/app';
 import { DEV_WEB_DIR } from '../support/paths';
+import { en } from '../../src/web/locales/en';
+import { zhTW } from '../../src/web/locales/zh-TW';
 import { withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -62,6 +75,39 @@ test('Files previews a static site, rebuilds edits, stops it and copies errors t
   await expect(page.locator('.msg-user')).toHaveCount(0);
   expect(dockerRequests).toEqual([]);
 });
+
+for (const lang of ['en', 'zh-TW'] as const)
+  test.describe(lang, () => {
+    test.use({ lang });
+    test(`"The preview is open." sits in the middle of its line, between the summary row's line and the page (${lang})`, async ({
+      page,
+      relay,
+    }) => {
+      const t = lang === 'en' ? en : zhTW;
+      mkdirSync(join(relay.workDir, 'site'));
+      writeFileSync(join(relay.workDir, 'site', 'index.html'), '<!doctype html><h1>Opened</h1>');
+      // The line shows for two seconds: the page's clock held, it stays.
+      await page.clock.install();
+      await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+      await chooseChatAction(page, t.chat.files);
+      const files = page.getByRole('dialog', { name: t.chat.files });
+      await files.getByRole('button', { name: 'site', exact: true }).click();
+      await files.getByRole('button', { name: t.appPreview.openFolder }).click();
+      const line = page.locator('.app-preview-opened');
+      await expect(line).toHaveText(t.appPreview.opened);
+      // From the summary row's line to the page's, nothing else: the line is that whole room.
+      const edges = await line.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const row = el.closest('.app-preview')!.querySelector('iframe')!.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, page: row.top, margins: getComputedStyle(el).margin };
+      });
+      expect(Math.abs(edges.bottom - edges.page)).toBeLessThanOrEqual(0.5);
+      expect(edges.margins).toBe('0px');
+      const { above, below } = await wordsRoom(line);
+      expect(above, 'room over the words').toBeGreaterThan(8);
+      expect(Math.abs(above - below), `${above} over, ${below} under its words`).toBeLessThanOrEqual(inLineTolerance());
+    });
+  });
 
 test.describe("in the desktop app's window", () => {
   // Electron names itself in the user agent, as in the app's window (src/web/update.ts, isAppWindow).

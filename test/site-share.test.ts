@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   API_HOST,
   apiUrl,
+  dropRetired,
   failureOf,
   GENERATOR,
   gistOf,
@@ -14,12 +15,13 @@ import {
   rawUrl,
   RAW_HOST,
   readPage,
+  RETIRED,
   SHARE_FILE,
   WORDS,
 } from '../site/assets/share.js';
 import { parseGistUrl, SHARE_FILE as SERVER_SHARE_FILE } from '../src/server/share';
 import { SHARE_VIEWER_URL, shareViewerUrl } from '../src/shared/share';
-import { HARNESS_RELAY_URL, shareDocument } from '../src/web/share';
+import { HARNESS_RELAY_URL, shareDocument, shareInfoBar } from '../src/web/share';
 import { SITE, VIEWER_FILE } from './site-pages';
 
 // The viewer of a shared conversation on the website (site/share/, site/assets/share.js): the address the
@@ -205,6 +207,29 @@ describe('what the viewer reads', () => {
     expect(linkPlan('https://example.com/#top')).toEqual({ href: 'https://example.com/#top', ...out });
     expect(linkPlan('')).toEqual({ href: '', ...out });
     expect(linkPlan(null)).toBeUndefined();
+  });
+
+  it("takes out of a page shared before the info bar's link to start a team of one's own, which the app no longer writes", () => {
+    // What shareInfoBar() wrote then: the link, an <a class="share-info-own"> in the bar (.share-info).
+    expect(RETIRED).toEqual(['.share-info > a.share-info-own']);
+    const asked: string[] = [];
+    const removed: string[] = [];
+    const el = (name: string) => ({ remove: () => removed.push(name) });
+    dropRetired({
+      querySelectorAll: (selector: string) => {
+        asked.push(selector);
+        return [el('en'), el('zh-TW')];
+      },
+    });
+    expect(asked).toEqual(['.share-info > a.share-info-own']);
+    expect(removed).toEqual(['en', 'zh-TW']);
+    // A page with none: nothing taken out.
+    dropRetired({ querySelectorAll: () => [] });
+    expect(removed).toHaveLength(2);
+    // The bar the app writes now has nothing it takes out (the browser half: e2e/specs/share.spec.ts).
+    expect(shareInfoBar({ title: 'Plan', shared: 'Shared on November 29, 2026', copy: 'This is a shared copy' })).not.toContain(
+      'share-info-own',
+    );
   });
 });
 

@@ -38,6 +38,8 @@ export function langOf(tag: unknown): ViewerLang;
 export function isSharedPage(generator: unknown): boolean;
 export const WORDS: Record<ViewerLang, ViewerWords>;
 export function linkPlan(href: unknown): { href: string; target?: '_blank'; rel?: string } | undefined;
+export const RETIRED: readonly string[];
+export function dropRetired(page: { querySelectorAll(selector: string): Iterable<{ remove(): void }> }): void;
 export type Fetch = (url: string, init?: object) => Promise<{ status: number; text(): Promise<string>; json(): Promise<unknown> }>;
 export function readPage(
   gist: Gist,

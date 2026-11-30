@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { asksTeam, type FollowUpSource } from '../src/shared/followUp';
 import type { AgentConfig, ChatMessage, MessagePart } from '../src/shared/types';
-import { answeredAfter, failedRound, memberStates, waitingDecisions } from '../src/web/chat';
+import {
+  answeredAfter,
+  failedRound,
+  memberStates,
+  statusEdges,
+  statusLead,
+  statusMove,
+  statusScroll,
+  statusTail,
+  waitingDecisions,
+} from '../src/web/chat';
 import { decisionReminder, followUpRoute } from '../src/web/followUpRoute';
 
 const claude: AgentConfig = { id: 'claude', name: 'Claude', role: '', provider: 'claude' };
@@ -154,5 +164,76 @@ describe("the team status row's members", () => {
       [],
     );
     expect(stopped.map((s) => s.state)).toEqual(['error', 'stopped']);
+  });
+
+  it('brings the first member at work to the start of the row, else once the run is over the first that failed', () => {
+    const of = (...states: ('wait' | 'work' | 'done' | 'error' | 'stopped')[]) => states.map((state) => ({ state }));
+    expect(statusLead(of('done', 'work', 'wait'), true)).toBe(1);
+    // Several at once (parallel): the first of them.
+    expect(statusLead(of('done', 'work', 'work'), true)).toBe(1);
+    // A member at work before one that failed in this round.
+    expect(statusLead(of('error', 'done', 'work'), true)).toBe(2);
+    // Between two turns: none, also after a member failed, and the row stays where it is.
+    expect(statusLead(of('done', 'wait', 'wait'), true)).toBe(-1);
+    expect(statusLead(of('error', 'done', 'wait'), true)).toBe(-1);
+    // The run over: the first that failed, whose Retry is what is left to do.
+    expect(statusLead(of('done', 'error', 'stopped', 'error'), false)).toBe(1);
+    expect(statusLead(of('done', 'done'), false)).toBe(-1);
+    expect(statusLead([], true)).toBe(-1);
+  });
+
+  it('scrolls the row to show its lead member first, after the faded edge, with room after the last when it needs it', () => {
+    // Members that fit: nothing scrolls, whoever works.
+    expect(statusScroll({ left: 200, end: 300, width: 300, inset: 24 })).toEqual({ scroll: 0, tail: 0 });
+    // Too many: the first member at work, at the start; the row needs no room after its last.
+    expect(statusScroll({ left: 0, end: 500, width: 300, inset: 24 })).toEqual({ scroll: 0, tail: 0 });
+    // One in the middle: at the faded edge, the members after it filling the rest.
+    expect(statusScroll({ left: 150, end: 500, width: 300, inset: 24 })).toEqual({ scroll: 126, tail: 0 });
+    // The last one: it comes first too, with room after it (326 + 300 − 400).
+    expect(statusScroll({ left: 350, end: 400, width: 300, inset: 24 })).toEqual({ scroll: 326, tail: 226 });
+    // So close to the start that the faded edge would be before it: from the start.
+    expect(statusScroll({ left: 10, end: 400, width: 300, inset: 24 })).toEqual({ scroll: 0, tail: 0 });
+  });
+
+  it('keeps room after the last member for where the row is, until it has glided away from there', () => {
+    // What the lead needs, when the row is at its start or within reach.
+    expect(statusTail(0, 0, 300, 500)).toBe(0);
+    expect(statusTail(40, 100, 300, 500)).toBe(40);
+    // Members narrower now (one done, a 300px row scrolled to 326 with its members ending at 400 before):
+    // ending at 380, the row needs 246 to stay at 326 rather than be moved back by the browser.
+    expect(statusTail(0, 326, 300, 380)).toBe(246);
+    // A row at its start needs none, however short its members are now.
+    expect(statusTail(0, 0, 300, 200)).toBe(0);
+  });
+
+  it('glides to a new member at work, keeps the same one first, and leaves a row the user scrolled', () => {
+    const move = (o: Partial<Parameters<typeof statusMove>[0]>) =>
+      statusMove({ lead: 'b', placed: 'a', scrolled: false, gliding: false, reducedMotion: false, ...o });
+    expect(move({})).toBe('smooth');
+    // The first member the row shows, or reduced motion: there at once.
+    expect(move({ placed: undefined })).toBe('instant');
+    expect(move({ reducedMotion: true })).toBe('instant');
+    // A new member at work even when the user had scrolled the row.
+    expect(move({ scrolled: true })).toBe('smooth');
+    // The same member as widths change: kept first, unless the user scrolled the row since.
+    expect(move({ placed: 'b' })).toBe('instant');
+    expect(move({ placed: 'b', scrolled: true })).toBe('keep');
+    // Still on its way there: it glides on (at once for reduced motion) rather than jumping to the end.
+    expect(move({ placed: 'b', gliding: true })).toBe('smooth');
+    expect(move({ placed: 'b', gliding: true, reducedMotion: true })).toBe('instant');
+    expect(move({ placed: 'b', gliding: true, scrolled: true })).toBe('keep');
+    // Nobody at work (between two turns): the row stays.
+    expect(move({ lead: undefined })).toBe('keep');
+  });
+
+  it('fades the edges that hide members, not the room after the last one', () => {
+    expect(statusEdges({ scroll: 0, width: 300, end: 300 })).toEqual([]);
+    expect(statusEdges({ scroll: 0, width: 300, end: 500 })).toEqual(['end']);
+    expect(statusEdges({ scroll: 126, width: 300, end: 500 })).toEqual(['start', 'end']);
+    // At the end of the members, or scrolled into the room after them.
+    expect(statusEdges({ scroll: 200, width: 300, end: 500 })).toEqual(['start']);
+    expect(statusEdges({ scroll: 326, width: 300, end: 400 })).toEqual(['start']);
+    // Within a pixel of either end (fractional scroll positions): not faded.
+    expect(statusEdges({ scroll: 0.5, width: 300, end: 300.5 })).toEqual([]);
   });
 });

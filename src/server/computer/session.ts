@@ -33,7 +33,7 @@ import {
 import { attachmentsDir } from '../attachments';
 import { Handovers, type HandoverTicket, type HandoverWake } from '../browser/handover';
 import { dataLine, type GatewayContext, type GatewayResult } from '../gateway';
-import { InstallJob } from '../cliInstall';
+import { InstallError, InstallJob } from '../cliInstall';
 import { fileKey, withheldFileKeys } from '../db';
 import { HttpError } from '../errors';
 import { hiddenNatively, isGit, within } from '../files';
@@ -92,6 +92,10 @@ export interface ComputerDeps {
    * user's own is left where it is (`kept`, with its path), or there is none.
    */
   uninstall?: () => Promise<{ removed: true } | { kept: string } | undefined>;
+  /** The copy of Cua Settings' last update replaced, kept to roll back to (`previousCua()`): its version. */
+  previous?: () => { version: string } | undefined;
+  /** Settings' Roll back (`rollbackCua()`): that copy back in place of Harness Relay's own; its version. */
+  rollback?: (job: InstallJob) => Promise<string>;
   /** Removing Cua's own Linux runtime (`removeCuaRuntime()`), once no sandbox is left in Cua's home. */
   removeRuntime?: () => Promise<'removed' | 'none' | 'kept-wsl' | 'kept-docker'>;
   /** How long Remove Cua waits for each poll of `sb ls` while its deletions finish (tests: shorter). */
@@ -313,7 +317,7 @@ export class ComputerService {
 
   /** Why the computer cannot be used here, or undefined when it can. */
   unavailable(): string | undefined {
-    if (this.updating) return t().computer.update.busy;
+    if (this.updating) return this.swapBusy();
     return this.deps.available() ? undefined : t().computer.notInstalled;
   }
 
@@ -359,7 +363,7 @@ export class ComputerService {
   private ensure(c: Computer): Promise<void> {
     if (this.stopping) return Promise.reject(new Error(t().shuttingDown));
     if (this.removal?.state === 'running') return Promise.reject(new Error(t().computer.removal.busy));
-    if (this.updating) return Promise.reject(new Error(t().computer.update.busy));
+    if (this.updating) return Promise.reject(new Error(this.swapBusy()));
     // Being deleted (Settings): it starts again once that is done.
     if (c.gone) return Promise.reject(new Error(t().computer.notOn));
     if (c.status === 'ready' && c.mcp?.alive) return Promise.resolve();
@@ -510,7 +514,7 @@ export class ComputerService {
   /** Starts the computer for the user (its panel's Start), without waiting for it. */
   turnOn(convId: string): ComputerView {
     const c = this.get(convId);
-    if (this.updating) throw new Error(t().computer.update.busy);
+    if (this.updating) throw new Error(this.swapBusy());
     if (!this.deps.available()) throw new Error(t().computer.notInstalled);
     void this.ensure(c).catch(() => undefined);
     return this.view(convId);
@@ -880,7 +884,7 @@ export class ComputerService {
   async viewerLink(convId: string): Promise<{ url: string; viewOnly: boolean }> {
     if (this.stopping) throw new HttpError(503, t().shuttingDown);
     if (this.removal?.state === 'running') throw new HttpError(409, t().computer.removal.busy);
-    if (this.updating) throw new HttpError(409, t().computer.update.busy);
+    if (this.updating) throw new HttpError(409, this.swapBusy());
     const c = this.find(convId);
     if (!c || c.status !== 'ready') throw new HttpError(409, t().computer.notOn);
     const made = !c.viewer;
@@ -967,6 +971,7 @@ export class ComputerService {
       });
     }
     const outdated = cuaOutdated(found);
+    const previous = this.updating || this.removal?.state === 'running' ? undefined : this.rollbackTo(found);
     return {
       ...(found && !found.tooOld
         ? { cua: { version: found.version, own: found.own, path: found.bin, ...(outdated ? { outdated } : {}) } }
@@ -975,10 +980,12 @@ export class ComputerService {
         ? { tooOld: { path: found.bin, ...(found.version ? { version: found.version } : {}), ...(found.own ? { own: true } : {}) } }
         : {}),
       installs: CUA_VERSION,
+      ...(previous ? { previous: previous.version } : {}),
       ...(this.updating ? { updating: true } : {}),
       ...(found && !found.tooOld ? { image: this.imageView() } : {}),
       ...(this.runtime ? { runtime: this.runtime } : {}),
       ...(this.removal ? { removal: this.removal.view() } : {}),
+      ...(this.rollbackJob ? { rollback: this.rollbackJob.view() } : {}),
       computers,
     };
   }
@@ -989,6 +996,27 @@ export class ComputerService {
 
   /** Removing Cua: its job, while it runs and after (Settings shows its steps). */
   private removal?: InstallJob;
+
+  /** Settings' Roll back of Cua: its job, while it runs and after (Settings shows how it ended). */
+  private rollbackJob?: InstallJob;
+
+  private rollingBack(): boolean {
+    return this.rollbackJob?.state === 'running';
+  }
+
+  /**
+   * The copy kept to roll back to, offered only over Harness Relay's own copy in use: never over the user's own
+   * (Harness Relay's put back would be started in its place), nor where there is none that starts (Settings offers
+   * the install then, which a rollback must not run beside: `installCua()` publishes only a copy that ran).
+   */
+  private rollbackTo(found: ReturnType<typeof findCua> | undefined): { version: string } | undefined {
+    return found && !found.tooOld && found.own ? this.deps.previous?.() : undefined;
+  }
+
+  /** Why no computer starts now: Cua is being updated, or rolled back. */
+  private swapBusy(): string {
+    return this.rollingBack() ? t().computer.rollback.busy : t().computer.update.busy;
+  }
 
   /**
    * Settings' install of Cua runs (`installGuard()`): an update over Harness Relay's own copy, whose program is
@@ -1009,7 +1037,14 @@ export class ComputerService {
    */
   installGuard(): InstallGuard {
     return {
-      refuse: () => (this.stopping ? t().shuttingDown : this.removal?.state === 'running' ? t().computer.update.removing : undefined),
+      refuse: () =>
+        this.stopping
+          ? t().shuttingDown
+          : this.removal?.state === 'running'
+            ? t().computer.update.removing
+            : this.rollingBack()
+              ? t().computer.rollback.update
+              : undefined,
       begin: (job) => this.beforeUpdate(job),
       end: (succeeded) => {
         this.updating = false;
@@ -1028,6 +1063,8 @@ export class ComputerService {
 
   private async beforeUpdate(job: InstallJob): Promise<void> {
     this.updating = true;
+    const rollback = this.rollingBack();
+    const words = () => (rollback ? t().computer.rollback : t().computer.update);
     this.imageStopped = this.imageJob?.state === 'running';
     this.imageJob?.abort.abort();
     const starting = [...this.computers.values()].filter((c) => c.starting);
@@ -1039,21 +1076,21 @@ export class ComputerService {
       if (c.status === 'failed') {
         c.status = 'off';
         c.error = undefined;
-        this.note(c, () => t().computer.update.note, 'relay');
+        this.note(c, () => words().note, 'relay');
       }
     }
     for (const c of this.computers.values()) {
       c.viewer?.close();
       c.viewer = undefined;
       if (c.status !== 'ready') continue;
-      job.append(t().computer.update.off(c.folder ?? c.name) + '\n');
+      job.append(words().off(c.folder ?? c.name) + '\n');
       // A hand-over ends with it (there is no computer to take over), and control goes back to the agents.
       if (c.handover) c.handover.ticket.wake(c.handover.ticket.status === 'pending' ? { action: 'gone' } : { action: 'done' });
       if (c.control === 'user') {
         c.control = 'agents';
         c.userAt = ++c.seq;
       }
-      this.note(c, () => t().computer.update.note, 'relay');
+      this.note(c, () => words().note, 'relay');
       await this.suspend(c);
     }
     // This data folder's computers Cua still lists running (one a server stopped without suspending it, which
@@ -1061,7 +1098,7 @@ export class ComputerService {
     const listed = await this.list().catch(() => []);
     for (const x of listed) {
       if (x.state !== 'running') continue;
-      job.append(t().computer.update.off(x.name) + '\n');
+      job.append(words().off(x.name) + '\n');
       await this.deps.run(['sb', 'suspend', 'local:' + x.name], { timeoutMs: 60_000 }).catch(() => undefined);
     }
     this.listed = listed.length ? listed.map((x) => ({ ...x, state: x.state === 'running' ? 'suspended' : x.state })) : this.listed;
@@ -1076,10 +1113,53 @@ export class ComputerService {
   startRemoval(): void {
     if (this.removal?.state === 'running') return;
     if (this.stopping) throw new HttpError(503, t().shuttingDown);
-    if (this.updating) throw new HttpError(409, t().computer.update.removal);
+    if (this.updating) throw new HttpError(409, this.rollingBack() ? t().computer.rollback.removal : t().computer.update.removal);
     const job = new InstallJob();
     this.removal = job;
     job.ended = this.runRemoval(job);
+  }
+
+  /**
+   * Settings' Roll back, in the background: the copy of Cua its last update replaced goes back in place of Harness
+   * Relay's own (`rollbackCua()`), held as an update is (`installGuard()`: the desktop image's download and the
+   * starts under way stopped, the computers on turned off, none started until it ended); then the desktop image is
+   * downloaded for the `cua` back in place, as after an update. Never while Cua is being updated or removed.
+   */
+  startRollback(): void {
+    if (this.rollingBack()) return;
+    if (this.stopping) throw new HttpError(503, t().shuttingDown);
+    if (this.removal?.state === 'running') throw new HttpError(409, t().computer.rollback.removing);
+    if (this.updating) throw new HttpError(409, t().computer.rollback.updating);
+    const rollback = this.deps.rollback;
+    if (!rollback || !this.rollbackTo(this.deps.found?.())) throw new HttpError(409, t().computer.rollback.none);
+    const job = new InstallJob();
+    this.rollbackJob = job;
+    job.ended = this.runRollback(job, rollback);
+  }
+
+  private async runRollback(job: InstallJob, rollback: (job: InstallJob) => Promise<string>): Promise<void> {
+    const guard = this.installGuard();
+    let version: string | undefined;
+    try {
+      try {
+        await guard.begin(job);
+        job.abort.signal.throwIfAborted();
+        version = await rollback(job);
+      } finally {
+        guard.end(version !== undefined);
+      }
+      job.append(t().computer.rollback.done(version) + '\n');
+      job.finish('success');
+      if (!this.stopping)
+        try {
+          this.startImage();
+        } catch {
+          // Settings offers its download.
+        }
+    } catch (err) {
+      if (job.abort.signal.aborted) job.finish('cancelled', () => t().cliInstallCancelled);
+      else job.finish('failed', err instanceof InstallError ? err.render : () => (err as Error).message);
+    }
   }
 
   // --- The desktop image ---------------------------------------------------------------------
@@ -1228,7 +1308,7 @@ export class ComputerService {
     if (this.imageJob?.state === 'running') return;
     if (this.stopping) throw new HttpError(503, t().shuttingDown);
     if (this.removal?.state === 'running') throw new HttpError(409, t().computer.image.removing);
-    if (this.updating) throw new HttpError(409, t().computer.image.updating);
+    if (this.updating) throw new HttpError(409, this.rollingBack() ? t().computer.rollback.image : t().computer.image.updating);
     if (!this.deps.available()) throw new HttpError(409, t().computer.notInstalled);
     const job = new InstallJob();
     this.imageJob = job;
@@ -1288,7 +1368,7 @@ export class ComputerService {
 
   /** Whether something of Cua's is being set up in the background (the desktop app's update waits for it). */
   busy(): number {
-    return this.imageJob?.state === 'running' ? 1 : 0;
+    return (this.imageJob?.state === 'running' ? 1 : 0) + (this.rollingBack() ? 1 : 0);
   }
 
   private async runRemoval(job: InstallJob): Promise<void> {
@@ -1436,7 +1516,7 @@ export class ComputerService {
    */
   async removeByName(name: string): Promise<boolean> {
     if (!/^relay-[0-9a-f]{6}-[0-9a-f]{12}$/.test(name) || !name.startsWith(this.prefix())) return false;
-    if (this.updating) throw new HttpError(409, t().computer.update.busy);
+    if (this.updating) throw new HttpError(409, this.swapBusy());
     const c = [...this.computers.values()].find((x) => x.name === name) ?? new Computer('name:' + name, name);
     if (!this.computers.has(c.key)) this.computers.set(c.key, c);
     await this.removeComputer(c);
@@ -1494,6 +1574,7 @@ export class ComputerService {
     this.stopping = true;
     this.stopAll.abort();
     this.removal?.abort.abort();
+    this.rollbackJob?.abort.abort();
     this.imageJob?.abort.abort();
     if (this.idleTimer) clearInterval(this.idleTimer);
     const on = [...this.computers.values()].filter((c) => c.status === 'ready' || c.starting);
@@ -1505,7 +1586,11 @@ export class ComputerService {
       c.viewer?.close();
       c.viewer = undefined;
     }
-    await Promise.allSettled([...on.map((c) => this.deps.run(['sb', 'suspend', c.ref], { timeoutMs: 30_000 })), this.imageJob?.ended]);
+    await Promise.allSettled([
+      ...on.map((c) => this.deps.run(['sb', 'suspend', c.ref], { timeoutMs: 30_000 })),
+      this.imageJob?.ended,
+      this.rollbackJob?.ended,
+    ]);
   }
 }
 

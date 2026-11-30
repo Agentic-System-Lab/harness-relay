@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import type { ComputerSettingsView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
-import { cuaUpdate } from '../computer';
+import { cuaRollback, cuaUpdate } from '../computer';
 import { useT } from '../i18n';
 import { AppDependencyInstall, DownloadProgress } from './AppDependencyInstall';
 import { AppRow } from './AppRow';
@@ -10,7 +10,7 @@ import { AppRow } from './AppRow';
 /**
  * Settings → Common apps → Computer (Cua): installing Cua on its own (Harness Relay's copy, or the user's
  * own when new enough), updating Harness Relay's copy when an older Harness Relay installed it (its
- * computers on turned off first, asked), then its desktop image (downloaded by itself once Cua is installed here, with its
+ * computers on turned off first, asked), rolling back to the copy an update replaced, then its desktop image (downloaded by itself once Cua is installed here, with its
  * progress; a button for a Cua installed before, or a download that failed), whether this computer can run
  * its Linux desktops (`cua runtime doctor`, on the user's click: it takes seconds), the chats' computers to
  * delete, and which CLIs' agents get the tools.
@@ -24,6 +24,8 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
   const [removing, setRemoving] = useState<string>();
   // Removed (or not completely) is said only in the page that asked: a later visit shows the row as it is.
   const [removedHere, setRemovedHere] = useState(false);
+  // So is how a rollback ended.
+  const [rolledBackHere, setRolledBackHere] = useState(false);
 
   const load = useCallback(async (check = false) => {
     try {
@@ -121,6 +123,25 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
     }
   };
 
+  // The copy an update replaced, kept: Roll back puts it back in place of Harness Relay's own, once the user said
+  // yes (the computers on asked about as they are now).
+  const rollback = cuaRollback(view);
+  const rollingBack = view?.rollback?.state === 'running';
+  const rollBack = async () => {
+    try {
+      const now = await api.computerSettings(false);
+      setView(now);
+      const { offered, version, on } = cuaRollback(now);
+      if (!offered || !version || !now.cua || !confirm(r.confirmRollback(version, now.cua.version, on))) return;
+      const started = await api.rollbackCua();
+      setRolledBackHere(true);
+      setView(started);
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
   // Harness Relay's own cua, older than the version it installs now (or too old): Update installs that one over
   // it, once the user said yes to turning off the computers that are on.
   const { offered: updatable } = cuaUpdate(view);
@@ -152,7 +173,7 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
       <p className="small muted">
         {[view && (!view.cua || updatable) ? r.installs(view.installs) : '', r.where].filter(Boolean).join(t.filesEdit.sentenceGap)}
       </p>
-      {view && (!view.cua || updatable) && (
+      {view && (!view.cua || updatable) && !rollingBack && (
         <AppDependencyInstall
           name="cua"
           onReady={() => load()}
@@ -160,6 +181,35 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
           onStarted={() => void load()}
           {...(updatable ? { label: r.update(view.installs), confirm: confirmUpdate } : {})}
         />
+      )}
+      {(rollback.offered || (view?.rollback && (rollingBack || rolledBackHere))) && (
+        <div className="computer-rollback">
+          {rollback.offered && (
+            <>
+              <p className="small muted">{r.previousKept(rollback.version!)}</p>
+              <button type="button" className="ghost small-button" onClick={() => void rollBack()}>
+                {r.rollback(rollback.version!)}
+              </button>
+            </>
+          )}
+          {view?.rollback && (rollingBack || rolledBackHere) && (
+            <>
+              <p className={view.rollback.state === 'failed' ? 'error-line' : 'small'} role="status">
+                {view.rollback.state === 'running'
+                  ? r.rollingBack
+                  : view.rollback.state === 'success'
+                    ? r.rolledBack(view.cua?.version ?? '')
+                    : `${r.rollbackFailed} ${view.rollback.error ?? ''}`}
+              </p>
+              {view.rollback.state === 'failed' && view.rollback.log && (
+                <details className="sub">
+                  <summary>{t.apps.installLog}</summary>
+                  <pre className="cli-install-log">{logTail(view.rollback.log)}</pre>
+                </details>
+              )}
+            </>
+          )}
+        </div>
       )}
       {view?.cua && view.image && !uninstalling && !updating && (
         <ComputerImage image={view.image} onDownload={() => void downloadImage()} onCancel={() => void cancelImage()} />

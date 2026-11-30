@@ -435,8 +435,6 @@ export async function sharePage(o: {
       title: o.title,
       shared: t.share.page.sharedOn(new Intl.DateTimeFormat(o.lang, { dateStyle: 'long' }).format(now)),
       copy: t.share.page.copy,
-      own: t.share.page.own,
-      lang: o.lang,
     }),
   );
   const date = new Intl.DateTimeFormat(o.lang, { dateStyle: 'medium', timeStyle: 'short' }).format(now);

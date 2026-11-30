@@ -359,6 +359,41 @@ export async function composerRowOffset(page: Page): Promise<number> {
 }
 
 /**
+ * The room over and under the words of a box (a line of text and its padding), as the eye sees them: read
+ * from a screenshot of the box's pixels, decoded by the page itself, as `linesOverBoxRoom()` reads them.
+ */
+export async function wordsRoom(box: Locator): Promise<{ above: number; below: number }> {
+  const clip = (await box.boundingBox())!;
+  const shot = await box.page().screenshot({ clip });
+  const ink = await box.page().evaluate(
+    async ({ data, width }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const px = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const scale = image.width / width;
+      const rows: number[] = [];
+      for (let y = 0; y < canvas.height; y++)
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4;
+          if (Math.abs(px[i]! - px[0]!) + Math.abs(px[i + 1]! - px[1]!) + Math.abs(px[i + 2]! - px[2]!) > 150) {
+            rows.push(y / scale);
+            break;
+          }
+        }
+      return { rows, pixel: 1 / scale };
+    },
+    { data: shot.toString('base64'), width: clip.width },
+  );
+  return { above: Math.min(...ink.rows), below: clip.height - (Math.max(...ink.rows) + ink.pixel) };
+}
+
+/**
  * How far the room over a line's words may be from the room under them (`linesOverBoxRoom()`'s `inLine`),
  * in pixels: 2, the words within 1px of the line's middle. WebKit draws glyphs and underlines about 1.5px
  * lower than Chromium (4), and Windows' Segoe UI sits about 1px lower in its line than macOS's and Linux's

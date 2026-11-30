@@ -7,7 +7,8 @@
  * would put it. It never starts a container.
  *
  * It answers what Harness Relay asks of cua:
- * - `--version`: `cua 0.31.2`;
+ * - `--version`: `cua 0.31.7`, or the version a `fake-version` file beside it says (a copy kept to roll back to,
+ *   `<data>/clis/cua.previous/`);
  * - `--json runtime doctor`: a container engine, ready;
  * - `--json sb info <ref>`, `--json sb ls --local --no-size`: its sandboxes, kept as files in
  *   `$CUA_HOME/fake-cua/<name>.json`; `info` of one it does not have fails, as cua does;
@@ -33,6 +34,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+
+/** The version a `fake-version` file in the folder it runs from says (a test's older copy), else undefined. */
+function keptVersion() {
+  let sea = false;
+  try {
+    sea = require('node:sea').isSea();
+  } catch {
+    // Not a single executable: a script.
+  }
+  try {
+    return fs.readFileSync(path.join(path.dirname(sea ? process.execPath : process.argv[1] || ''), 'fake-version'), 'utf8').trim();
+  } catch {
+    return undefined;
+  }
+}
 
 /*
  * Harness Relay gives cua only a few of its variables (`cuaEnv()`), never E2E_FAKE_LOG: what it gives is
@@ -318,7 +334,7 @@ function mcp(ref) {
         reply(m.id, {
           protocolVersion: m.params?.protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: 'cua', version: '0.31.2' },
+          serverInfo: { name: 'cua', version: '0.31.7' },
         });
       else if (m.method === 'tools/list') reply(m.id, { tools: tools.map((t) => ({ name: t, inputSchema: { type: 'object' } })) });
       else if (m.method === 'tools/call') {
@@ -351,7 +367,10 @@ function main() {
     process.stderr.write(`cua: ${message}\n`);
     process.exit(code);
   };
-  if (args[0] === '--version') return process.stdout.write('cua 0.31.2\n');
+  if (args[0] === '--version') {
+    const kept = keptVersion();
+    return process.stdout.write(kept ? `cua ${kept}\n` : 'cua 0.31.7\n');
+  }
   if (!STATE) return fail('CUA_HOME is not set');
   if (cmd === 'runtime' && sub === 'doctor')
     return out({ backends: [{ backend: 'container', ready: true, detail: 'Fake container engine', missing: [], provisionable: false }] });

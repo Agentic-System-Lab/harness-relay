@@ -203,6 +203,18 @@ describe('the fake CLIs', () => {
     expect(lines[0]!.sandboxed).toBeUndefined();
   });
 
+  it('say the version a test set for them to --version, in their own words, and nothing else changes', () => {
+    const root = join(dir, 'versions');
+    const log = join(root, 'fake.jsonl');
+    mkdirSync(join(root, 'fake-version'), { recursive: true });
+    writeFileSync(join(root, 'fake-version', 'copilot'), '1.0.1\n');
+    expect(run('copilot', ['--version'], { E2E_FAKE_LOG: log }).stdout).toBe('GitHub Copilot CLI 1.0.1.\n');
+    // Another CLI, or one whose file is gone, says its own.
+    expect(run('cline', ['--version'], { E2E_FAKE_LOG: log }).stdout.trim()).toBe(fakeModule('cline').version);
+    rmSync(join(root, 'fake-version', 'copilot'));
+    expect(run('copilot', ['--version'], { E2E_FAKE_LOG: log }).stdout.split('\n')[0]).toBe(fakeModule('copilot').version);
+  });
+
   it("names the lead agent's members of every CLI as the tests do", async () => {
     const question = 'Who answers? e2e:team=claude,cursor,opencode,openhands,nobody';
     const prompt = `Reply with only one of these JSON objects.\n<question>\n${question}\n</question>`;

@@ -548,6 +548,7 @@ export const api = {
     request<ComputerView>('POST', `/api/conversations/${encodeURIComponent(id)}/computer`, { action, ...(note ? { note } : {}) }),
   /** Remove Cua: this server's computers, Cua's downloads (unless another sandbox uses them), and Harness Relay's own copy. */
   removeCua: () => request<ComputerSettingsView>('POST', '/api/computer/remove', {}),
+  rollbackCua: () => request<ComputerSettingsView>('POST', '/api/computer/rollback', {}),
   downloadComputerImage: () => request<ComputerSettingsView>('POST', '/api/computer/image', {}),
   computerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('GET', '/api/computer/image'),
   cancelComputerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('DELETE', '/api/computer/image'),
@@ -1010,6 +1011,8 @@ export const api = {
   // installing the CLIs from Settings
   clis: () => request<CliInstallView[]>('GET', '/api/clis'),
   installCli: (p: Provider) => request<CliInstallView>('POST', `/api/clis/${p}/install`),
+  updateCli: (p: Provider) => request<CliInstallView>('POST', `/api/clis/${p}/update`),
+  rollbackCli: (p: Provider) => request<CliInstallView>('POST', `/api/clis/${p}/rollback`),
   cancelCliInstall: (p: Provider) => request<CliInstallView>('DELETE', `/api/clis/${p}/install`),
   removeCli: (p: Provider) => request<CliInstallView>('DELETE', `/api/clis/${p}`),
   gitInstall: (requirement: GitRequirement, signal?: AbortSignal) =>
