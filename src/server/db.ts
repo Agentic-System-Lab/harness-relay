@@ -584,6 +584,28 @@ const MIGRATIONS: string[] = [
   `,
   // 45: the question a plan, member turn or lead review belongs to.
   `ALTER TABLE messages ADD COLUMN usage_question_id TEXT;`,
+  // 46: suggestions to explore (Labs, src/server/suggestions.ts): topics the lead agent found in the user's
+  // chats (sources, JSON: SuggestionSource[]), waiting for the user's answer, explored in a chat of their own
+  // (conversation_id: no reference, the chat may be deleted while the suggestion stays as what the user
+  // chose), or declined with the user's reason; read_at: seen in the inbox. Their settings and last pass are
+  // in app_settings, key `suggestions`.
+  `
+  CREATE TABLE suggestions (
+    id              TEXT PRIMARY KEY,
+    topic           TEXT NOT NULL,
+    why             TEXT NOT NULL,
+    prompt          TEXT NOT NULL,
+    sources         TEXT NOT NULL,
+    state           TEXT NOT NULL,
+    auto            INTEGER NOT NULL DEFAULT 0,
+    conversation_id TEXT,
+    cwd             TEXT,
+    reason          TEXT,
+    created_at      INTEGER NOT NULL,
+    answered_at     INTEGER,
+    read_at         INTEGER
+  );
+  `,
 ];
 
 /**

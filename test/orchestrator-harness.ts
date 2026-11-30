@@ -52,6 +52,7 @@ const { setRepoStore } = await import('../src/server/workspace');
 setRepoStore(join(root, 'data', 'repos'));
 export const { REVIEWER_BRIEFING } = await import('../src/server/reviewer');
 export const { TIDY_BRIEFING } = await import('../src/server/memory');
+export const { SUGGEST_BRIEFING } = await import('../src/server/suggestions');
 export const { APPROVAL_REVIEWER_BRIEFING } = await import('../src/server/approvalReview');
 export const { withLang } = await import('../src/server/i18n');
 export const { attachmentPath, attachmentsDir, safeFileName } = await import('../src/server/attachments');
@@ -145,6 +146,10 @@ export interface Fake {
   tidyReply: string;
   /** When set, the fake lead agent waits for it before tidying (or until it is stopped). */
   tidyGate: Promise<void> | undefined;
+  /** What the fake lead agent replies when asked for suggestions to explore. */
+  suggestReply: string;
+  /** When set, the fake lead agent waits for it before suggesting (or until it is stopped). */
+  suggestGate: Promise<void> | undefined;
   /** What the fake lead agent replies when asked to review an approval request ("Approve for me"). */
   approverReply: string;
   /** When set, the fake lead agent waits for it before reviewing an approval request (or until it is stopped). */
@@ -174,7 +179,7 @@ export interface Fake {
   /** The structured answer each of the lead agent's runs gives (`RunResult.structured`), besides its text. */
   structured: Partial<Record<'lead' | 'reviewer' | 'reviser' | 'sorter' | 'drafter', unknown>>;
   /** The answer's shape each of the lead agent's runs was last asked for (`RunOptions.outputSchema`). */
-  schemas: Partial<Record<'lead' | 'reviewer' | 'reviser' | 'sorter' | 'drafter', unknown>>;
+  schemas: Partial<Record<'lead' | 'reviewer' | 'reviser' | 'sorter' | 'drafter' | 'suggester', unknown>>;
   /**
    * Steering: the agents whose fake CLI takes a message into its running turn (`RunOptions.onSteer`)
    * while it waits for its gate; `refuseSteer` names those that refuse one. A turn that took messages
@@ -202,6 +207,8 @@ const fresh = (): Fake => ({
   reviewFail: undefined,
   tidyReply: '{"changes": []}',
   tidyGate: undefined,
+  suggestReply: '{"suggestions": []}',
+  suggestGate: undefined,
   approverReply: '{"decision": "approve", "reason": "Installing a dependency the task needs."}',
   approverGate: undefined,
   approverFail: undefined,
@@ -343,6 +350,24 @@ beforeAll(() => {
         o.onEvent({ type: 'text', text: fake.tidyReply });
         o.onEvent({ type: 'text_end' });
         return { sessionId: 'tidier-session' };
+      }
+      if (o.systemPrompt === SUGGEST_BRIEFING) {
+        calls.push({
+          name: 'suggester',
+          prompt: o.prompt,
+          cwd: o.cwd,
+          stateKey: o.stateKey,
+          freshState: o.freshState,
+          permission: o.permission,
+        });
+        fake.schemas.suggester = o.outputSchema;
+        if (fake.suggestGate && !o.signal?.aborted) {
+          await Promise.race([fake.suggestGate, new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }))]);
+        }
+        if (o.signal?.aborted) throw new AgentRunError('stopped', true);
+        o.onEvent({ type: 'text', text: fake.suggestReply });
+        o.onEvent({ type: 'text_end' });
+        return { sessionId: 'suggester-session' };
       }
       if (o.systemPrompt === REVISER_BRIEFING) {
         calls.push({

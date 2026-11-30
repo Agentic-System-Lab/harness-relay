@@ -50,6 +50,9 @@ import type {
   InteractiveSession,
   SearchResult,
   SharedPage,
+  Suggestion,
+  SuggestionSource,
+  SuggestionState,
 } from '../shared/types';
 import {
   ALERT_KINDS,
@@ -58,6 +61,7 @@ import {
   MEMORY_BASES,
   MEMORY_STATES,
   PERMISSION_ORDER,
+  SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
   PROVIDERS,
   TOOL_CALL_KINDS,
@@ -2444,4 +2448,116 @@ export class Store {
       .prepare("INSERT INTO app_settings (key, value) VALUES ('memory', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(json);
   }
+
+  // Suggestions to explore (Labs; src/server/suggestions.ts) ----------------------------------
+
+  /** Every suggestion kept, the newest first. */
+  suggestions(): Suggestion[] {
+    return (this.db.prepare('SELECT * FROM suggestions ORDER BY created_at DESC, rowid DESC').all() as unknown as SuggestionRow[]).map(
+      toSuggestion,
+    );
+  }
+
+  suggestion(id: string): Suggestion | undefined {
+    const row = this.db.prepare('SELECT * FROM suggestions WHERE id = ?').get(id) as SuggestionRow | undefined;
+    return row ? toSuggestion(row) : undefined;
+  }
+
+  /** Saves a suggestion, new or changed; past `SUGGESTION_LIMITS.kept`, the oldest answered ones go. */
+  saveSuggestion(s: Suggestion, kept: number = SUGGESTION_LIMITS.kept): void {
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO suggestions (id, topic, why, prompt, sources, state, auto, conversation_id, cwd, reason, created_at, answered_at, read_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             topic = excluded.topic, why = excluded.why, prompt = excluded.prompt, sources = excluded.sources, state = excluded.state,
+             auto = excluded.auto, conversation_id = excluded.conversation_id, cwd = excluded.cwd, reason = excluded.reason,
+             answered_at = excluded.answered_at, read_at = excluded.read_at`,
+        )
+        .run(
+          s.id,
+          s.topic,
+          s.why,
+          s.prompt,
+          JSON.stringify(s.sources),
+          s.state,
+          s.auto ? 1 : 0,
+          nul(s.conversationId),
+          nul(s.cwd),
+          nul(s.reason),
+          s.createdAt,
+          nul(s.answeredAt),
+          s.read ? (s.answeredAt ?? s.createdAt) : null,
+        );
+      this.db
+        .prepare(
+          `DELETE FROM suggestions WHERE state != 'waiting' AND id NOT IN
+             (SELECT id FROM suggestions ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+        )
+        .run(kept);
+    });
+  }
+
+  deleteSuggestion(id: string): boolean {
+    return Number(this.db.prepare('DELETE FROM suggestions WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /** Marks suggestions seen (these, or all); returns how many were not. */
+  readSuggestions(ids: readonly string[] | 'all', now = Date.now()): number {
+    if (ids === 'all') return Number(this.db.prepare('UPDATE suggestions SET read_at = ? WHERE read_at IS NULL').run(now).changes);
+    return transaction(this.db, () => {
+      const mark = this.db.prepare('UPDATE suggestions SET read_at = ? WHERE read_at IS NULL AND id = ?');
+      return ids.reduce((n, id) => n + Number(mark.run(now, id).changes), 0);
+    });
+  }
+
+  /** The suggestions' settings and last pass, as kept (JSON under `suggestions` in app_settings). */
+  suggestionsMeta(): string | undefined {
+    return (this.db.prepare("SELECT value FROM app_settings WHERE key = 'suggestions'").get() as { value: string } | undefined)?.value;
+  }
+
+  saveSuggestionsMeta(json: string): void {
+    this.db
+      .prepare("INSERT INTO app_settings (key, value) VALUES ('suggestions', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(json);
+  }
+}
+
+interface SuggestionRow {
+  id: string;
+  topic: string;
+  why: string;
+  prompt: string;
+  sources: string;
+  state: string;
+  auto: number;
+  conversation_id: string | null;
+  cwd: string | null;
+  reason: string | null;
+  created_at: number;
+  answered_at: number | null;
+  read_at: number | null;
+}
+
+const SUGGESTION_STATES: readonly SuggestionState[] = ['waiting', 'explored', 'declined'];
+
+/** A suggestion as kept: an unknown state counts as declined (a newer build's), sources that are not a list as none. */
+function toSuggestion(r: SuggestionRow): Suggestion {
+  const sources = parseJson<unknown>(r.sources, []);
+  return {
+    id: r.id,
+    topic: r.topic,
+    why: r.why,
+    prompt: r.prompt,
+    sources: Array.isArray(sources) ? (sources as SuggestionSource[]) : [],
+    state: (SUGGESTION_STATES as readonly string[]).includes(r.state) ? (r.state as SuggestionState) : 'declined',
+    ...(r.auto ? { auto: true } : {}),
+    ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
+    ...(r.cwd ? { cwd: r.cwd } : {}),
+    ...(r.reason ? { reason: r.reason } : {}),
+    createdAt: r.created_at,
+    ...(r.answered_at !== null ? { answeredAt: r.answered_at } : {}),
+    read: r.read_at !== null,
+  };
 }

@@ -20,6 +20,7 @@ import {
   MAX_NATIVE_ITEM_ID,
   MAX_NATIVE_ITEMS,
   MEMORY_LIMITS,
+  SUGGESTION_LIMITS,
   MEMORY_SCOPES,
   RELAY_TOOL_GROUPS,
   NATIVE_ITEM_KINDS,
@@ -55,6 +56,7 @@ import {
   type MemoryNoteUpdate,
   type MemoryScope,
   type MemorySettings,
+  type SuggestionSettings,
   type ModelEndpointUpdate,
   type Mode,
   type Permission,
@@ -583,6 +585,38 @@ export function validateMemorySettings(input: unknown): Partial<MemorySettings> 
     out[key] = b[key];
   }
   return out;
+}
+
+/** A change to the suggestions' settings (Labs): only the switches given, each a boolean. */
+export function validateSuggestionSettings(input: unknown): Partial<SuggestionSettings> {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('settings'));
+  const out: Partial<SuggestionSettings> = {};
+  for (const key of ['enabled', 'autoExplore', 'outside'] as const) {
+    if (b[key] === undefined) continue;
+    if (typeof b[key] !== 'boolean') bad(t().invalidField(key));
+    out[key] = b[key];
+  }
+  return out;
+}
+
+/** Not interested, with the user's reason: none, or a string of at most `SUGGESTION_LIMITS.reasonChars`. */
+export function validateSuggestionDecline(input: unknown): { reason?: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('reason'));
+  if (b.reason === undefined || b.reason === null) return {};
+  if (typeof b.reason !== 'string' || b.reason.length > SUGGESTION_LIMITS.reasonChars) bad(t().invalidField('reason'));
+  return b.reason.trim() ? { reason: b.reason } : {};
+}
+
+/** Which suggestions the inbox showed: `{ ids }` (strings) or `{ all: true }`. */
+export function validateSuggestionRead(input: unknown): readonly string[] | 'all' {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (b && b.all === true) return 'all';
+  if (!b || !Array.isArray(b.ids) || b.ids.length > 500 || !b.ids.every((id): id is string => typeof id === 'string')) {
+    bad(t().invalidField('ids'));
+  }
+  return b.ids as string[];
 }
 
 /** A note's text: a string of at most `MEMORY_LIMITS.noteChars` that is not blank. */

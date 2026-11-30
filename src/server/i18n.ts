@@ -617,6 +617,20 @@ const zhTW = {
   memoryOff: '長期記憶已關閉。',
   memoryNothingToTidy: '還沒有記憶可以整理。',
 
+  // Suggestions to explore (Labs)
+  suggestions: {
+    notFound: '找不到這則提議',
+    off: '主動提議探索已關閉。',
+    looking: '首席成員正在看你的對話，請等它看完。',
+    starting: '這則提議的對話正在開啟。',
+    full: (max: number) => `已有 ${max} 則提議等你回覆：請先回覆一些，再找新的。`,
+    unparsable: '首席成員的回覆裡沒有 JSON 格式的提議。',
+    chatNote: (why: string) => `首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：${why}`,
+    autoNote: '你在「實驗室」開了「不先問我，直接探索」：這個對話不經詢問就開始了，以唯讀執行，需要你核准的事都會被拒絕。',
+    pushTitle: (n: number) => (n === 1 ? '有一個主題可以探索' : `有 ${n} 個主題可以探索`),
+    pushExplored: (n: number) => (n === 1 ? '已替你開始探索一個主題' : `已替你開始探索 ${n} 個主題`),
+  },
+
   // Conversations and runs
   defaultTitle: '新對話',
   conversationNotFound: '找不到對話',
@@ -2192,6 +2206,21 @@ const en: ServerMessages = {
   memoryReplyRemoved: 'The reply that saved it was retried or edited away',
   memoryOff: 'Long-term memory is off.',
   memoryNothingToTidy: 'There are no notes to tidy yet.',
+
+  suggestions: {
+    notFound: 'Suggestion not found',
+    off: 'Suggestions to explore are off.',
+    looking: 'The lead member is looking through your chats: wait until it is done.',
+    starting: "This suggestion's chat is opening.",
+    full: (max: number) => `${max} suggestions are waiting for your answer: answer some before looking for more.`,
+    unparsable: "The lead member's reply held no suggestions as JSON.",
+    chatNote: (why: string) =>
+      `The lead member saw in your chats that you may want to know more about this, so it suggested exploring it: ${why}`,
+    autoNote:
+      'You turned on "Explore without asking" in Labs: this chat started without asking you, read-only, and anything that would need your approval is refused.',
+    pushTitle: (n: number) => (n === 1 ? 'Something to explore' : `${n} things to explore`),
+    pushExplored: (n: number) => (n === 1 ? 'Started exploring something for you' : `Started exploring ${n} things for you`),
+  },
 
   defaultTitle: 'New chat',
   conversationNotFound: 'Conversation not found',

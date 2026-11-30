@@ -25,6 +25,8 @@ export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
   return (
     a.unread === b.unread &&
     a.newest === b.newest &&
+    a.suggestions?.unread === b.suggestions?.unread &&
+    a.suggestions?.newest === b.suggestions?.newest &&
     a.unreadIn.length === b.unreadIn.length &&
     a.unreadIn.every((id, i) => b.unreadIn[i] === id)
   );

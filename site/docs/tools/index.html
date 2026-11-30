@@ -19,7 +19,7 @@
     <meta property="og:title" content="Tools for the team · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Connect mail, calendars, Google Drive and Docs, Slack, Teams, Obsidian, GitHub and the browser in Common apps, and give each folder a computer its chats share, with Cua. Configure OAuth, choose members and review outgoing messages and document changes. The Tool library holds MCP servers, skills, memory and hooks; Labs holds long-term memory."
+      content="Connect mail, calendars, Google Drive and Docs, Slack, Teams, Obsidian, GitHub and the browser in Common apps, and give each folder a computer its chats share, with Cua. Configure OAuth, choose members and review outgoing messages and document changes. The Tool library holds MCP servers, skills, memory and hooks; Labs holds long-term memory and suggestions to explore."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/tools/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png?v=3ee29217fc" />
@@ -368,6 +368,7 @@
                       <li><a href="#labs" aria-label="Labs: experimental features overview">Overview</a></li>
                       <li><a href="#labs-tools">How members use Harness Relay's tools</a></li>
                       <li><a href="#long-term-memory">Long-term memory</a></li>
+                      <li><a href="#suggestions-to-explore">Suggestions to explore</a></li>
                     </ol>
                   </details>
                 </li>
@@ -770,12 +771,14 @@
             <h2 id="labs-title">Labs: experimental features</h2>
             <p>
               <b>Settings → Advanced → Labs</b> holds features that are still experimental, each off until you
-              turn it on. It has two parts, each described below:
+              turn it on. It has three parts, each described below:
             </p>
             <ul>
               <li><a href="#labs-tools">How members use Harness Relay's tools</a>: let members script the tools, or read a long
                 text in parts, one at a time.</li>
               <li><a href="#long-term-memory">Long-term memory</a>: notes members keep for later chats.</li>
+              <li><a href="#suggestions-to-explore">Suggestions to explore</a>: topics from your chats the lead member offers to
+                explore.</li>
             </ul>
             <p><a href="../../assets/media/docs/tools-labs-desktop-en.webp">Labs on desktop</a> · <a href="../../assets/media/docs/tools-labs-phone-en.webp">Labs on a phone</a></p>
           </section>
@@ -832,6 +835,29 @@
               <figcaption>Every note, by state, with who wrote it and the chat it came from.</figcaption>
             </figure>
           </section>
+
+          <section id="suggestions-to-explore" aria-labelledby="suggestions-to-explore-title">
+            <h2 id="suggestions-to-explore-title">Suggestions to explore</h2>
+            <p>An experiment, off until you turn it on: in <b>Settings → Advanced → Labs → Suggestions to explore</b>, tick
+                <b>Suggest topics to explore from my chats</b>. Now and then the lead member reads what you asked lately in your
+                chats and suggests up to three topics you may want to explore further, each with why it was suggested and the
+                chat it came from. They wait in the notification inbox, under <b>Worth exploring</b>, and the bell counts the
+                ones you have not seen.</p>
+            <ul>
+              <li><b>Explore</b> opens a new chat on the topic, read-only, where the lead member builds a team that answers at
+                once.</li>
+              <li><b>Not interested</b> takes a reason if you like. Later suggestions are told what you explored and what you
+                declined, so they fit you better, and a topic is never suggested twice.</li>
+              <li><b>Explore without asking, and tell me when it's done</b> starts each new suggestion's chat at once,
+                read-only, refusing anything that would need your approval, and tells you when its reply is done.</li>
+              <li><b>Also read my own sessions with Claude Code and Codex outside Harness Relay</b> adds what you typed in those
+                programs yourself: never their replies, the commands they ran or your files, and never a session Harness Relay
+                ran. Anything that looks like a key, token or password is blanked first.</li>
+            </ul>
+            <p>It looks by itself at most once a day, once you have sent a few new messages, or at once with <b>Look now</b>.
+                Labs lists every suggestion by state, where you can explore, decline or forget one. What it reads goes to the
+                lead member's model, on the lead member's account.</p>
+          </section>
         </details>
 
         <aside class="doc-more" aria-label="Technical details">
@@ -844,6 +870,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#what-each-cli-loads-by-itself">What each member loads by itself</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#labs">Labs</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#long-term-memory">Long-term memory</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#suggestions-to-explore">Suggestions to explore</a></li>
             </ul>
           </div>
         </aside>

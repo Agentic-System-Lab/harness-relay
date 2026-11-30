@@ -1,5 +1,5 @@
 import { AlertTracker, NEEDS_KINDS, alertDetail, alertTag, alertUrl, needsOf, wanted } from '../shared/notify';
-import type { AlertKind, AlertPayload, Conversation, ConversationSummary } from '../shared/types';
+import type { AlertKind, AlertPayload, Conversation, ConversationSummary, Suggestion } from '../shared/types';
 import { CONFIG } from './config';
 import { t, withLang } from './i18n';
 import { pushTopic, type PushService, type PushSubscriptionRecord } from './push';
@@ -191,6 +191,22 @@ export class AlertWatcher {
     await Promise.all([...sends, this.flush()]);
   }
 
+  /**
+   * New suggestions to explore (`src/server/suggestions.ts`): each subscribed browser that wants to hear of
+   * replies is told, held as any alert while one of its pages is in front (the page tells it then).
+   */
+  async announce(made: readonly Suggestion[]): Promise<void> {
+    if (!made.length || !this.deps.push.hasSubscriptions()) return;
+    const sends: Promise<unknown>[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted('done', sub.prefs)) continue;
+      const held: Held = { sub, payload: suggestionPayload(made, sub), kind: 'done', convId: SUGGESTIONS_TOPIC, at: this.now() };
+      if (this.inFront(sub.sessionId)) this.held.push(held);
+      else sends.push(this.send(held));
+    }
+    await Promise.all(sends);
+  }
+
   /** Sends what was held for browsers whose pages are no longer in front. */
   private async flush(): Promise<void> {
     const due = this.held.filter((h) => !this.inFront(h.sub.sessionId));
@@ -214,6 +230,30 @@ export class AlertWatcher {
 }
 
 const isNeeds = (kind: AlertKind) => NEEDS_KINDS.includes(kind);
+
+/** The push topic and notification tag of suggestions to explore: a newer notification replaces an older one. */
+export const SUGGESTIONS_TOPIC = 'suggestions';
+
+/** Where a notification of suggestions opens: the inbox, where each one waits for the user's answer. */
+export const SUGGESTIONS_URL = '/#/inbox';
+
+/** The text of a notification of new suggestions, in the subscriber's language: what they are about. */
+export function suggestionPayload(made: readonly Suggestion[], sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>): AlertPayload {
+  return withLang(sub.lang, () => {
+    const explored = made.filter((s) => s.state === 'explored').length;
+    return {
+      title: explored === made.length ? t().suggestions.pushExplored(made.length) : t().suggestions.pushTitle(made.length),
+      body: made
+        .map((s) => s.topic)
+        .join('\n')
+        .slice(0, 400),
+      tag: `relay-${SUGGESTIONS_TOPIC}`,
+      url: SUGGESTIONS_URL,
+      silent: !sub.prefs.sound,
+      kind: 'done',
+    };
+  });
+}
 
 /** A test notification for one browser (Settings → Notifications → Send a test notification). */
 export function testPayload(sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>): AlertPayload {

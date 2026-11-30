@@ -16,6 +16,7 @@ import { useT, type Messages } from '../i18n';
 import { branchCount, readHealthNames, readyCount, writeHealthNames, type PendingPins } from '../sidebar';
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
+import { inboxCount } from '../suggestions';
 import { ChevronIcon, FolderPlusIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, StarIcon, ZapIcon } from './icons';
 import { Logo } from './Logo';
 import { NewGroupBox, SidebarGroups } from './SidebarGroups';
@@ -124,7 +125,7 @@ export function Sidebar({
             Harness Relay
           </a>
           {/* The notification inbox, left of the collapse button (alone at the row's end on a phone). */}
-          <InboxButton unread={inbox.unread} onOpen={onOpenInbox} />
+          <InboxButton unread={inboxCount(inbox)} onOpen={onOpenInbox} />
           <button
             className="icon-button collapse-sidebar"
             onClick={onCollapse}

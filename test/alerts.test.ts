@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { AlertWatcher, PRESENT_MS, alertPayload, pushTtlS, testPayload } from '../src/server/alerts';
+import { AlertWatcher, PRESENT_MS, alertPayload, pushTtlS, suggestionPayload, testPayload } from '../src/server/alerts';
 import { CONFIG } from '../src/server/config';
 import { openDatabase } from '../src/server/db';
 import { PushService, type PushRequest, type PushSubscriptionRecord } from '../src/server/push';
-import type { AlertPayload, AlertPrefs, Conversation, ConversationSummary } from '../src/shared/types';
+import type { AlertPayload, AlertPrefs, Conversation, ConversationSummary, Suggestion } from '../src/shared/types';
 
 const summary = (id: string, s: Partial<ConversationSummary> = {}): ConversationSummary => ({
   id,
@@ -86,6 +86,53 @@ describe('AlertWatcher', () => {
       get: conversation,
       push,
       now: () => clock,
+    });
+  });
+
+  it('tells each browser that wants replies of new suggestions, holding them while one of its pages is in front', async () => {
+    const made = (state: Suggestion['state']): Suggestion => ({
+      id: `s-${state}`,
+      topic: `Topic ${state}`,
+      why: 'w',
+      prompt: 'p',
+      sources: [],
+      state,
+      createdAt: 1,
+      read: false,
+    });
+    await watcher.announce([made('waiting')]);
+    expect(sent()).toEqual([]);
+    push.subscribe('phone', { endpoint: PHONE, keys: key(1) }, prefs, 'en');
+    push.subscribe(
+      'laptop',
+      { endpoint: 'https://fcm.googleapis.com/laptop', keys: key(2) },
+      { done: false, needs: true, sound: true },
+      'en',
+    );
+    await watcher.announce([made('waiting'), made('explored')]);
+    expect(push.payloads.map((p) => [p.endpoint.slice(-5), p.payload])).toEqual([
+      [
+        'phone',
+        {
+          title: '2 things to explore',
+          body: 'Topic waiting\nTopic explored',
+          tag: 'relay-suggestions',
+          url: '/#/inbox',
+          silent: false,
+          kind: 'done',
+        },
+      ],
+    ]);
+    // A page of the phone in front: held, and dropped once the page polls (it tells the user itself).
+    watcher.seen('phone', 'p1', true);
+    await watcher.announce([made('explored')]);
+    expect(push.payloads).toHaveLength(1);
+    watcher.seen('phone', 'p1', false);
+    await Promise.resolve();
+    expect(push.payloads.at(-1)!.payload.title).toBe('Started exploring something for you');
+    expect(suggestionPayload([made('waiting')], { lang: 'zh-TW', prefs: { done: true, needs: true, sound: false } })).toMatchObject({
+      title: '有一個主題可以探索',
+      silent: true,
     });
   });
 

@@ -317,6 +317,9 @@ const inbox = new Inbox({
   store,
   busy: () => orchestrator.busy() > 0,
 });
+// New suggestions to explore are pushed like the team's alerts; the lead agent looks for them now and then.
+orchestrator.onSuggestions = (made) => void alerts.announce(made).catch((err) => console.warn('[alerts] could not push suggestions:', err));
+orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 hub.subscribeAll(() => {
   alerts.touch();

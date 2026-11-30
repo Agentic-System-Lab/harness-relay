@@ -12188,6 +12188,137 @@ a.share-action {
   white-space: nowrap;
 }
 
+/* Suggestions to explore (Labs; SuggestionCard.tsx): a card each, in Labs and at the top of the inbox. A
+   waiting one is edged in the info colour; its buttons are a finger's height on touch, as a decision's. */
+.suggestions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.suggestions-outside p,
+.suggestions-outside ul {
+  margin: 0;
+}
+
+.suggestions-outside ul {
+  padding-left: 18px;
+}
+
+.suggestions-outside code {
+  overflow-wrap: anywhere;
+}
+
+.suggestion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.suggestion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+
+.suggestion-card.suggestion-waiting {
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+}
+
+.suggestion-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.suggestion-topic {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.suggestion-state {
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.suggestion-why,
+.suggestion-from,
+.suggestion-reason {
+  margin: 0;
+}
+
+.suggestion-why {
+  font-size: 14px;
+}
+
+.suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.suggestion-decline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.suggestion-decline textarea {
+  width: 100%;
+  min-height: 3.5rem;
+  resize: vertical;
+}
+
+.suggestion-decline .button-row {
+  justify-content: flex-end;
+}
+
+/* The inbox's part: above the notifications, apart from them by a line. */
+.inbox-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 8px 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.inbox-suggestions h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+@media (pointer: coarse) {
+  .suggestion-actions,
+  .suggestion-decline .button-row {
+    gap: 8px;
+  }
+
+  .suggestion-card button,
+  .suggestion-card .button-link {
+    min-height: 44px;
+  }
+}
+
 /* Publishing a previewed app (the preview panel's dialog, and Settings → Advanced → Publish to the cloud) */
 .modal.publish-dialog {
   width: min(620px, 100%);

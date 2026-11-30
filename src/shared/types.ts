@@ -1540,13 +1540,144 @@ export interface InboxSummary {
   unreadIn: string[];
   /** The newest notification's id: an open list loads again when it changes. */
   newest?: string;
+  /** Suggestions to explore the user has not seen yet (Labs, `src/server/suggestions.ts`); absent: none. */
+  suggestions?: InboxSuggestions;
+}
+
+/** The suggestions the inbox has for the user that they have not seen yet. */
+export interface InboxSuggestions {
+  /** How many: waiting for an answer, or explored without asking. */
+  unread: number;
+  /** The newest one's id and topic: the page tells the user of it once, and an open list loads again. */
+  newest: string;
+  topic: string;
 }
 
 /**
  * Which notifications `POST /api/notifications/read` marks read: these, those of one conversation,
- * or all of them.
+ * or all of them (the suggestions the inbox shows too).
  */
 export type InboxReadRequest = { ids: string[] } | { conversationId: string } | { all: true };
+
+// ---------- Suggestions to explore (Settings → Advanced → Labs) ----------
+
+/**
+ * The CLIs whose own sessions, run outside Harness Relay, a pass may read when the user allows it
+ * (`SuggestionSettings.outside`, `src/server/outsideHistory.ts`): the user's own prompts only.
+ */
+export const OUTSIDE_CLIS = ['claude', 'codex'] as const;
+export type OutsideCli = (typeof OUTSIDE_CLIS)[number];
+
+/** Where a suggestion came from: a chat in Harness Relay, or a session the user had with a CLI outside it. */
+export type SuggestionSource =
+  | { kind: 'chat'; conversationId: string; title: string }
+  | { kind: 'outside'; cli: OutsideCli; /** The session's folder (its project). */ project?: string; at: number };
+
+/**
+ * Where a suggestion stands: waiting for the user's answer, explored (a chat of its own, which the user
+ * asked for or, with `autoExplore`, Harness Relay started at once), or declined ("Not interested").
+ */
+export type SuggestionState = 'waiting' | 'explored' | 'declined';
+
+/**
+ * A topic the lead agent found the user may want to look into further, from their chats (and, when
+ * allowed, their sessions outside Harness Relay). What the user answers is given to later passes, so
+ * that they suggest more of what was explored and less of what was declined.
+ */
+export interface Suggestion {
+  id: string;
+  /** A few words: what to explore. */
+  topic: string;
+  /** Why the user may care, from what they said: one or two sentences. */
+  why: string;
+  /** The message that starts the exploration, as the user would ask it. */
+  prompt: string;
+  sources: SuggestionSource[];
+  state: SuggestionState;
+  /** Explored without asking (`autoExplore`). */
+  auto?: boolean;
+  /** The chat that explores it (absent before; the chat may have been deleted since). */
+  conversationId?: string;
+  /** The folder its exploration works in: the chats' it came from, when they share one. */
+  cwd?: string;
+  /** Why the user declined it, in their words (optional). */
+  reason?: string;
+  createdAt: number;
+  /** When the user explored or declined it (an automatic exploration: when it started). */
+  answeredAt?: number;
+  /** Seen in the inbox, or answered. */
+  read: boolean;
+}
+
+export interface SuggestionSettings {
+  /** Off by default: no pass runs, and nothing is read. */
+  enabled: boolean;
+  /** Explore each new suggestion at once, read-only, and tell the user when its reply is done. */
+  autoExplore: boolean;
+  /** Also read the user's own sessions with the CLIs outside Harness Relay (`OUTSIDE_CLIS`). */
+  outside: boolean;
+}
+
+/** The last pass: when, how much it read, how many it suggested, or why it failed. */
+export interface SuggestionPass {
+  at: number;
+  /** Chats and outside sessions it read. */
+  chats: number;
+  outside: number;
+  made: number;
+  /** Too little new since the pass before: the lead agent was not asked. */
+  quiet?: boolean;
+  error?: string;
+}
+
+/** A folder outside sessions are read from, as Settings shows it. */
+export interface OutsideFolder {
+  cli: OutsideCli;
+  path: string;
+  /** It is there now. */
+  found: boolean;
+}
+
+export interface SuggestionsView {
+  settings: SuggestionSettings;
+  /** Every suggestion kept: the waiting ones first, then the newest. */
+  suggestions: Suggestion[];
+  /** The exploration chats still there, by id, with their titles now. */
+  chats: Record<string, string>;
+  lastPass?: SuggestionPass;
+  /** The lead agent is looking through the chats now. */
+  looking: boolean;
+  outsideFolders: OutsideFolder[];
+}
+
+export const SUGGESTION_LIMITS = {
+  /** Suggestions one pass makes, at most. */
+  perPass: 3,
+  /** Waiting suggestions at once: no pass runs while this many wait for the user. */
+  maxWaiting: 5,
+  /** A pass by itself at most once in this many hours, once enough is new. */
+  everyHours: 24,
+  /** The user's messages (in chats or, when allowed, outside) new since the last pass, before one runs by itself. */
+  minNewMessages: 3,
+  topicChars: 120,
+  whyChars: 600,
+  promptChars: 2000,
+  reasonChars: 500,
+  /** Chats one pass reads (the latest changed), how much of each, and in all. */
+  chats: 20,
+  chatChars: 2000,
+  chatsChars: 24_000,
+  /** The first pass reads chats changed in the last this many days. */
+  firstDays: 14,
+  /** Outside sessions one pass reads (the latest changed), how much of each, and in all. */
+  outsideSessions: 20,
+  outsideChars: 800,
+  outsideTotalChars: 10_000,
+  /** Answered suggestions a pass is told about (the newest). */
+  feedback: 40,
+  /** Suggestions kept: past it, the oldest answered ones go. */
+  kept: 300,
+} as const;
 
 /**
  * Which alerts a browser wants (Settings → Notifications): replies that ended (`done` and `error`),
