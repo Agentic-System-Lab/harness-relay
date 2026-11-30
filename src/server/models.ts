@@ -14,7 +14,7 @@ import {
   type Provider,
   type ProviderModels,
 } from '../shared/types';
-import { ANTIGRAVITY_PROBE_SETTINGS, antigravityAppDir, antigravityHasKey, antigravityProbeEnv } from './agents/antigravity';
+import { antigravityAppDir, antigravityGoogleModel, antigravityProbeEnv, antigravityProbeSettings } from './agents/antigravity';
 import { askCopilotModels, parseCopilotModels } from './agents/copilot';
 import { museConfigBase, museDataBase, MUSE_EFFORTS } from './agents/muse';
 import { openAgents } from './agents/index';
@@ -302,14 +302,15 @@ export function antigravityDefaultModel(model: unknown, models: readonly ModelOp
 }
 
 /**
- * Asks Antigravity for its models (`agy models`), in the account's home, on its Gemini API key
- * (`ANTIGRAVITY_PROBE_SETTINGS`); without a key it is not asked (it would answer on a Google sign-in).
+ * Asks Antigravity for its models (`agy models`, signed in: it lists those of the account's plan), in
+ * the account's home; with a Gemini API key, told to use it (`antigravityProbeSettings`). Only Google's
+ * own are offered (`antigravityGoogleModel`): a Google AI plan's other makers' (Claude, GPT-OSS) are left
+ * out, and Harness Relay never runs them.
  */
 async function discoverAntigravity(bin: string, env: NodeJS.ProcessEnv): Promise<DiscoveredModels> {
-  if (!antigravityHasKey(env))
-    return { provider: 'antigravity', models: [], efforts: ANTIGRAVITY_EFFORTS, source: 'builtin', error: t().antigravityModelsNoKey };
-  const r = await capture(bin, [...ANTIGRAVITY_PROBE_SETTINGS, 'models'], antigravityProbeEnv(env), { timeoutMs: 30_000 });
-  const models = parseAntigravityModels(r.stdout);
+  const r = await capture(bin, [...antigravityProbeSettings(env), 'models'], antigravityProbeEnv(env), { timeoutMs: 30_000 });
+  const listed = parseAntigravityModels(r.stdout);
+  const models = listed.filter((m) => antigravityGoogleModel(m.id, m.label));
   let own: unknown;
   try {
     own = (JSON.parse(readFileSync(join(antigravityAppDir(env), 'settings.json'), 'utf8')) as Record<string, unknown>).model;
@@ -327,7 +328,10 @@ async function discoverAntigravity(bin: string, env: NodeJS.ProcessEnv): Promise
     source: models.length ? 'cli' : 'builtin',
     error: models.length
       ? undefined
-      : tail(stripAnsi(`${r.stdout}\n${r.stderr}`).replace(/^Fetching available models\.\.\.\s*/m, ''), 200) || t().antigravityModelsFailed,
+      : listed.length
+        ? t().antigravityModelsNoGoogle
+        : tail(stripAnsi(`${r.stdout}\n${r.stderr}`).replace(/^Fetching available models\.\.\.\s*/m, ''), 200) ||
+          t().antigravityModelsFailed,
   };
 }
 

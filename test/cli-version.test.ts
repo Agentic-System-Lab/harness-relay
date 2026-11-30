@@ -224,8 +224,7 @@ posix("a CLI's version, read from its program", () => {
           const min = MIN_VERSIONS[p];
           if (!min) continue;
           const bin = logging(`runner-${p}`, '0.0.1');
-          // Antigravity's own key: without one it is never started (below).
-          const env: NodeJS.ProcessEnv = { ...process.env, [OPEN_AGENT_HOME_ENV]: join(root, 'open-homes', p), GEMINI_API_KEY: 'test-key' };
+          const env: NodeJS.ProcessEnv = { ...process.env, [OPEN_AGENT_HOME_ENV]: join(root, 'open-homes', p) };
           const err = await run(p, bin, env);
           expect(err, p).toBeInstanceOf(AgentRunError);
           expect((err as Error).message, p).toBe(t().cliTooOld(PROVIDER_LABEL[p], '0.0.1', min));
@@ -244,12 +243,13 @@ posix("a CLI's version, read from its program", () => {
       slow(30_000),
     );
 
-    it('never starts Antigravity without its Gemini API key, not even for its version', async () => {
-      const bin = logging('runner-agy-keyless', '0.0.1');
-      const err = await run('antigravity', bin, { ...process.env, GEMINI_API_KEY: '' });
-      // Whatever its runner says of a run without a key (this one has no more than a program), not that it is too old.
-      expect((err as Error).message).not.toBe(t().cliTooOld('Antigravity', '0.0.1', MIN_VERSIONS.antigravity!));
-      expect(logged(bin)).toEqual([]);
+    it("reads Antigravity's version on a Google sign-in too, and on a Gemini API key", async () => {
+      for (const key of ['', 'test-key']) {
+        const bin = logging(`runner-agy-key-${key ? 'set' : 'none'}`, '0.0.1');
+        const err = await run('antigravity', bin, { ...process.env, GEMINI_API_KEY: key });
+        expect((err as Error).message).toBe(t().cliTooOld('Antigravity', '0.0.1', MIN_VERSIONS.antigravity!));
+        expect(logged(bin).map((s) => s.args)).toEqual([['--version']]);
+      }
     });
 
     it('refuses a run on a program killed as it starts, saying so', async () => {

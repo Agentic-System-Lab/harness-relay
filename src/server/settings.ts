@@ -43,6 +43,7 @@ import { t } from './i18n';
 import { devRunVars } from './ports';
 import { maskSecret, type SecretStore } from './secrets';
 import { PublishStore } from './publish/store';
+import { googleOwnModel } from './roleGuides';
 import { HandoffStore } from './handoffs';
 import { ToolLibrary } from './tools';
 import { SlackPosting } from './connectors/slack';
@@ -106,7 +107,7 @@ export const API_KEY_ENV: Partial<Record<Provider, string>> = {
  * `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`)
  * before its own sign-in, Codex an API key from `CODEX_API_KEY` or `OPENAI_API_KEY`, Grok from
  * `XAI_API_KEY`, Cursor from `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`, Antigravity from `GEMINI_API_KEY`
- * (the only sign-in it runs on in Harness Relay, which its adapter makes it use: `antigravityRunSettings`),
+ * (ahead of the Google sign-in agy keeps, which its adapter makes it use: `antigravityRunSettings`),
  * Copilot from `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` (a GitHub token, in that order), Muse
  * Code from `META_API_KEY`. An account besides the default one gets none of them from the server's
  * environment (only its own key), or every such account would run as whoever they sign in. The open
@@ -166,18 +167,29 @@ export const OPEN_AGENT_ROOTS_ENV = 'HARNESS_RELAY_AGENT_HOMES_BEFORE';
 export const ANTIGRAVITY_HOME_ENV = 'HARNESS_RELAY_ANTIGRAVITY_HOME';
 
 /**
- * Whether a variable gives agy a sign-in or a model route besides its Gemini API key: Google Cloud's
- * Application Default Credentials (`AGY_ADC_AUTH`), or an LLM gateway of its own (`AGY_LLM_GATEWAY_*`:
- * its address, key, headers and certificates; `AGY_ACP_ENABLE_GATEWAY_AUTH`). Tried with agy 1.5.14 on
- * a stand-in Gemini API, with `modelProvider: "gemini"`: `AGY_ADC_AUTH` made it sign in with those
- * credentials instead, and a gateway made it send the gateway's key there and list its models; neither
- * `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI` nor the `AGY_CDE_*` sign-ins changed the key or the API
- * it used. Every Antigravity account runs on its Gemini API key alone (`keyOnlyAccount`), so none of
- * these reaches agy, the server's own included. Named in any letter case (Windows ignores it).
+ * Set ('1') for an Antigravity account besides the default one, which runs on its own Gemini API key
+ * only (`keyOnlyAccount`): its runs and questions tell agy to use the key (`modelProvider: "gemini"`),
+ * so that it never falls back to the Google sign-in agy keeps in the system keyring, the default
+ * account's; without a key it counts as signed out. Not passed on to agy.
+ */
+export const ANTIGRAVITY_KEY_ONLY_ENV = 'HARNESS_RELAY_ANTIGRAVITY_KEY_ONLY';
+
+/**
+ * Whether a variable gives agy a sign-in or a model route besides its Gemini API key and the Google
+ * sign-in it keeps: Google Cloud's Application Default Credentials (`AGY_ADC_AUTH`), or an LLM gateway of
+ * its own (`AGY_LLM_GATEWAY_*`: its address, key, headers and certificates; `AGY_ACP_ENABLE_GATEWAY_AUTH`).
+ * Tried with agy 1.5.14 on a stand-in Gemini API, with `modelProvider: "gemini"`: `AGY_ADC_AUTH` made it
+ * sign in with those credentials instead, and a gateway made it send the gateway's key there and list its
+ * models, which could be any; neither `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI` nor the `AGY_CDE_*`
+ * sign-ins changed the key or the API it used. `GOOGLE_GEMINI_BASE_URL` points a key at another server
+ * than Google's Gemini API (agy 1.1.13's release notes; `scripts/cli-check` puts agy on its scripted
+ * model with it), which could serve any model. Antigravity runs on a Gemini API key or a Google sign-in
+ * only, and on Google's own models only (`antigravityGoogleModel`), so none of these reaches agy, the
+ * server's own included. Named in any letter case (Windows ignores it).
  */
 export function antigravityOtherSignIn(name: string): boolean {
   const n = name.toUpperCase();
-  return n === 'AGY_ADC_AUTH' || n === 'AGY_ACP_ENABLE_GATEWAY_AUTH' || n.startsWith('AGY_LLM_GATEWAY_');
+  return n === 'AGY_ADC_AUTH' || n === 'AGY_ACP_ENABLE_GATEWAY_AUTH' || n.startsWith('AGY_LLM_GATEWAY_') || n === 'GOOGLE_GEMINI_BASE_URL';
 }
 
 /**
@@ -199,8 +211,8 @@ export const MUSE_KEY_ONLY_ENV = 'HARNESS_RELAY_MUSE_KEY_ONLY';
  * The variable that moves each CLI's home: its sign-in, settings and session transcripts. Cursor's
  * moves its settings and sessions only: its sign-in stays where Cursor keeps it for the computer user
  * (on macOS, the keychain), see `CURSOR_SHARED_SIGN_IN`; Antigravity's is Harness Relay's own
- * (`ANTIGRAVITY_HOME_ENV`), and a Google sign-in agy keeps stays in the system keyring, never used by
- * Harness Relay; so is Muse Code's (`MUSE_HOME_ENV`).
+ * (`ANTIGRAVITY_HOME_ENV`), and its Google sign-in stays in the system keyring, the default account's;
+ * so is Muse Code's (`MUSE_HOME_ENV`).
  */
 export const AGENT_HOME_ENV: Record<Provider, string> = {
   claude: 'CLAUDE_CONFIG_DIR',
@@ -911,9 +923,14 @@ export class SettingsStore {
     return (id && this.accountList[p].find((a) => a.id === id)) || this.providers[p];
   }
 
-  /** The model an agent of this account runs when it names none; empty = the CLI's own default. */
+  /**
+   * The model an agent of this account runs when it names none; empty = the CLI's own default. For
+   * Antigravity, which runs on Google's own models only (`googleOwnModel`), a default saved for another
+   * maker's model (one a Google AI plan listed before that rule) is left for agy's own default.
+   */
   defaultModel(p: Provider, account?: string): string {
-    return this.run(p, account).defaultModel.trim();
+    const model = this.run(p, account).defaultModel.trim();
+    return p === 'antigravity' && model && !googleOwnModel(model) ? '' : model;
   }
 
   /** The effort an agent of this account runs with when it names none; empty = the CLI's own default. */
@@ -1086,6 +1103,7 @@ export class SettingsStore {
     if (keyVar && key) env[keyVar] = key;
     if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => env[k]))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
     if (p === 'antigravity') for (const k of Object.keys(env)) if (antigravityOtherSignIn(k)) delete env[k];
+    if (p === 'antigravity' && id) env[ANTIGRAVITY_KEY_ONLY_ENV] = '1';
     if (p === 'muse' && id) env[MUSE_KEY_ONLY_ENV] = '1';
     const home = this.accountHome(p, id);
     if (home) {

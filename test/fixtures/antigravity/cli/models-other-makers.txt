@@ -1,0 +1,7 @@
+Fetching available models...
+gemini-4-neon-high	Gemini 4 Neon (High)
+gemini-4-neon-low	Gemini 4 Neon (Low)
+claude-sonnet-5-5-thinking	Claude Sonnet 5.5 (Thinking)
+claude-opus-5-5-thinking	Claude Opus 5.5 (Thinking)
+gpt-oss-120b-medium	GPT-OSS 120B (Medium)
+gemini-4-hydrogen	Gemini 4 Hydrogen

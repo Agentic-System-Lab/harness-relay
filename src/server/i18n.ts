@@ -556,12 +556,16 @@ const zhTW = {
   antigravityRejectedModel: (value: string, err: string) => `Antigravity 不接受模型「${value}」：${err}`,
   antigravityRejectedEffort: (value: string, err: string) => `Antigravity 不接受思考強度「${value}」：${err}`,
   antigravityRejectedMode: (err: string) => `Antigravity 無法切換回預設模式：${err}`,
-  antigravityNoKey:
-    'Antigravity 沒有 Gemini API key，所以沒有啟動。Harness Relay 只用 Gemini API key 執行 Antigravity：Google 的條款不允許第三方應用程式用 Google 登入（Google AI 方案）執行它。請到「設定」的 Antigravity 設定 API key。',
-  antigravityKeyRefused: (err: string) => `Antigravity 無法用它的 Gemini API key 登入（${err}）。請到「設定」的 Antigravity 檢查 API key。`,
+  antigravitySignIn: (err: string) => `Antigravity 尚未登入（${err}）。請到「設定」的 Antigravity 登入，或設定 Gemini API key。`,
+  antigravityOtherMaker: (model: string) =>
+    `Harness Relay 只用 Google 自己的 Gemini 模型執行 Antigravity，「${model}」不是，所以沒有啟動它。請替它選一個 Gemini 模型：成員的在團隊設定，首席成員的在「設定」的首席成員。`,
+  antigravityNoGoogleModel: (current: string) =>
+    current
+      ? `Antigravity 這個 session 用的是「${current}」，又沒有提供 Google 自己的 Gemini 模型可以換，所以這一輪沒有執行：Harness Relay 只用 Gemini 模型執行 Antigravity。`
+      : 'Antigravity 沒有說它用哪個模型，Harness Relay 無法確認是 Google 自己的 Gemini 模型，所以這一輪沒有執行。',
   antigravityConfigFailed: (err: string) => `無法替這一輪準備 Antigravity 的設定：${err}`,
   antigravityAccountLogin:
-    'Harness Relay 只用 Gemini API key 執行 Antigravity，每個帳號都一樣：Google 的條款不允許第三方應用程式用 Google 登入（Google AI 方案）執行它。請改為這個帳號設定 API key。',
+    'Antigravity 把 Google 登入存在系統的 keyring 裡，Harness Relay 無法確定另一個帳號的登入不會取代預設帳號的，所以額外的 Antigravity 帳號只能用 Gemini API key。預設帳號才用 Google 登入。',
   copilotRefused: '超出這個對話的權限，已拒絕',
   copilotProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
   copilotEndsTurn: '（Copilot 在拒絕後會結束這一輪）',
@@ -1523,7 +1527,6 @@ const zhTW = {
 
   // What each CLI loads by itself
   nativeTimeout: (cli: string) => `${cli} 沒有在時間內回應。`,
-  nativeNoKey: (cli: string) => `沒有詢問 ${cli}：它只用 API key 執行，而這個帳號還沒有設定（請到「設定」的 ${cli} 設定）。`,
   nativeProjectSetup: (cli: string, files: string) =>
     `預設資料夾自己的 ${cli} 設定（${files}）會讓它自己執行程式，所以這次詢問沒有載入這個專案的任何設定：下面沒有列出專案自己的 skill、MCP 伺服器、hook 和 subagent。在對話裡，低於完全存取時會先問你。`,
   nativeFileNotListed: '這個檔案不在這個 CLI 回報的清單裡，或已經不存在。',
@@ -1618,7 +1621,7 @@ const zhTW = {
   grokModelsEmpty: 'grok models 沒有回傳模型',
   cursorModelsFailed: 'cursor-agent 沒有回傳模型清單',
   antigravityModelsFailed: 'agy models 沒有回傳模型',
-  antigravityModelsNoKey: '沒有 Gemini API key：設定後才能列出 Antigravity 的模型',
+  antigravityModelsNoGoogle: 'agy models 沒有列出 Google 自己的 Gemini 模型（Harness Relay 只用這些模型執行 Antigravity）',
   copilotModelsFailed: 'Copilot 沒有回傳模型',
   museSkillsFailed: 'muse skills list 沒有回傳技能清單',
   // Installing a CLI from Settings
@@ -1697,6 +1700,10 @@ const zhTW = {
     grokDevice: ['xAI 裝置碼', '開啟連結並確認下方代碼。'],
     grokBrowser: ['xAI 瀏覽器登入', '在這台電腦開啟瀏覽器完成 OAuth 登入。'],
     cursorBrowser: ['Cursor 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Cursor 並允許 CLI。'],
+    antigravityGoogle: [
+      'Google 帳號',
+      '開啟下方連結，在任何一台裝置的瀏覽器登入 Google，再把頁面顯示的授權碼（或整個網址）貼回來。之後 Harness Relay 只用你方案內的 Gemini 模型執行它，不用 Claude、GPT 等其他廠商的模型。Google 只允許由一個人親自操作，不允許其他 agent 或自動任務驅動它：團隊、自動任務與排程請改用 Gemini API key（見使用者說明）。',
+    ],
     copilotDevice: ['GitHub 帳號（裝置代碼）', '開啟下方的 GitHub 連結，在任何一台裝置的瀏覽器輸入顯示的代碼並授權。'],
     museMeta: ['Meta 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Meta 帳號，確認頁面上的代碼和下方的一樣。'],
   } as Record<string, [string, string]>,
@@ -2120,13 +2127,16 @@ const en: ServerMessages = {
   antigravityRejectedModel: (value, err) => `Antigravity does not accept the model "${value}": ${err}`,
   antigravityRejectedEffort: (value, err) => `Antigravity does not accept the thinking level "${value}": ${err}`,
   antigravityRejectedMode: (err) => `Antigravity could not switch back to its default mode: ${err}`,
-  antigravityNoKey:
-    "Antigravity has no Gemini API key, so it was not started. Harness Relay runs Antigravity on a Gemini API key only: Google's terms do not allow a third-party app to run it on a Google sign-in (a Google AI plan). Set an API key under Antigravity in Settings.",
-  antigravityKeyRefused: (err) =>
-    `Antigravity could not sign in with its Gemini API key (${err}). Check the API key under Antigravity in Settings.`,
+  antigravitySignIn: (err) => `Antigravity is not signed in (${err}). Sign in under Antigravity in Settings, or set a Gemini API key.`,
+  antigravityOtherMaker: (model) =>
+    `Harness Relay runs Antigravity on Google's own Gemini models only, and "${model}" is not one, so it was not started. Choose a Gemini model for it: a member's in Team settings, the lead member's under Lead member in Settings.`,
+  antigravityNoGoogleModel: (current) =>
+    current
+      ? `This Antigravity session is on "${current}" and offers none of Google's own Gemini models to switch to, so the turn did not run: Harness Relay runs Antigravity on Gemini models only.`
+      : "Antigravity did not say which model it runs, so Harness Relay could not make sure it is one of Google's own Gemini models, and the turn did not run.",
   antigravityConfigFailed: (err) => `Could not prepare Antigravity's settings for this turn: ${err}`,
   antigravityAccountLogin:
-    "Harness Relay runs Antigravity on a Gemini API key only, for every account: Google's terms do not allow a third-party app to run it on a Google sign-in (a Google AI plan). Set an API key for this account instead.",
+    "Antigravity keeps its Google sign-in in the system keyring, and Harness Relay cannot be sure that another account's sign-in would not replace the default one's, so an extra Antigravity account runs on a Gemini API key only. Only the default account signs in with Google.",
   copilotRefused: "Refused: not covered by this conversation's permission",
   copilotProtected:
     "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
@@ -3125,8 +3135,6 @@ const en: ServerMessages = {
   skillDuplicate: (name) => `Another skill is already named "${name}"; members do not get this one`,
 
   nativeTimeout: (cli) => `${cli} did not answer in time.`,
-  nativeNoKey: (cli) =>
-    `${cli} was not asked: it runs on an API key only, and this account has none yet (set one under ${cli} in Settings).`,
   nativeProjectSetup: (cli, files) =>
     `The default folder's own ${cli} setup (${files}) would make it run programs by itself, so it was asked without any of the project's setup: the project's own skills, MCP servers, hooks and subagents are not listed below. In a chat below full access, you are asked first.`,
   nativeFileNotListed: 'This file is not one the CLI reported, or it no longer exists.',
@@ -3223,7 +3231,7 @@ const en: ServerMessages = {
   grokModelsEmpty: 'grok models returned no models',
   cursorModelsFailed: 'cursor-agent returned no model list',
   antigravityModelsFailed: 'agy models returned no models',
-  antigravityModelsNoKey: "No Gemini API key: set one to list Antigravity's models",
+  antigravityModelsNoGoogle: "agy models listed none of Google's own Gemini models (Harness Relay runs Antigravity on those only)",
   copilotModelsFailed: 'Copilot returned no models',
   museSkillsFailed: 'muse skills list returned no skills',
   cliInstallRunning: (cli) => `${cli} is being installed. Wait for it to finish, or cancel it first.`,
@@ -3306,6 +3314,10 @@ const en: ServerMessages = {
     grokDevice: ['xAI device code', 'Open the link and confirm the code below.'],
     grokBrowser: ['xAI browser sign-in', 'Opens a browser on this computer to finish the OAuth sign-in.'],
     cursorBrowser: ['Cursor account', 'Open the link below in a browser on any device, sign in to Cursor and allow the CLI.'],
+    antigravityGoogle: [
+      'Google account',
+      "Open the link below in a browser on any device, sign in to Google, then paste back the code the page shows (or its whole address). Harness Relay then runs it on your plan's Gemini models only, never another maker's such as Claude or GPT. Google allows this only with one person driving it, not another agent or an automation: for teams, automations and schedules, use a Gemini API key (see the user guide).",
+    ],
     copilotDevice: [
       'GitHub account (device code)',
       'Open the GitHub link below in a browser on any device, enter the code shown, and authorize it.',

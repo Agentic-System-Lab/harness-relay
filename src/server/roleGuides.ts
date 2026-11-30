@@ -162,6 +162,18 @@ export function modelFamily(id: string, onEndpoint = false): ModelFamily | undef
   return undefined;
 }
 
+/**
+ * Whether a model is one of Google's own Gemini models: its id names Gemini (`modelFamily`), and the
+ * name its CLI gives it, when it has one, names no other family (a Claude, GPT or open-weight model).
+ * A model whose id says no maker (an Orchestrator's, say) is not taken for Google's. Antigravity runs
+ * on these only (`antigravityGoogleModel`); its ids are what a run sets, so they decide.
+ */
+export function googleOwnModel(id: string, name?: string): boolean {
+  if (modelFamily(id) !== 'gemini') return false;
+  const named = name ? modelFamily(name) : undefined;
+  return named === undefined || named === 'gemini';
+}
+
 /** The family of the models an open agent reaches through each model API. */
 const API_FAMILY: Record<ApiBackend, ModelFamily> = { openai: 'gpt', anthropic: 'claude', xai: 'grok' };
 

@@ -107,8 +107,8 @@ export type SignInProvider = Exclude<Provider, OpenProvider>;
 /**
  * The keys of `MODEL_KEY_VARS` each CLI signs in or reaches its models with, which its runs keep:
  * its own sign-in by key (`CREDENTIAL_ENV`); Claude Code's Amazon Bedrock key too; Copilot's key for a
- * model provider of the user's (BYOK). Antigravity runs on its Gemini API key alone (`GOOGLE_API_KEY`
- * does not change the key agy uses, `antigravityOtherSignIn()`). Codex also keeps the keys its
+ * model provider of the user's (BYOK). Antigravity keeps its Gemini API key only (`GOOGLE_API_KEY` does
+ * not change the key agy uses; its other sign-ins and routes are dropped, `antigravityOtherSignIn()`). Codex also keeps the keys its
  * `config.toml` names (`codexConfigKeys()`).
  */
 export const OWN_KEY_VARS: Record<SignInProvider, readonly string[]> = {

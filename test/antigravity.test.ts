@@ -23,8 +23,8 @@ import {
   elapsedSeconds,
   parseProcs,
   strayProcs,
-  ANTIGRAVITY_PROBE_SETTINGS,
   ANTIGRAVITY_RUN_PREFIX,
+  antigravityAiCredits,
   antigravityAppDir,
   antigravityApprovalRequest,
   antigravityArgs,
@@ -32,7 +32,12 @@ import {
   antigravityCommandOutput,
   antigravityEffortOption,
   antigravityGeminiDir,
+  antigravityGoogleFallback,
+  antigravityGoogleModel,
   antigravityHasKey,
+  antigravityLogout,
+  antigravityOnKey,
+  antigravityProbeSettings,
   antigravityPermissionDecision,
   antigravityProbeEnv,
   antigravityPromptText,
@@ -46,7 +51,7 @@ import {
 import { AgentRunError, TURN_TIMEOUT_MS, type AgentEvent, type ApprovalRequest, type RunOptions } from '../src/server/agents/types';
 import { t, withLang } from '../src/server/i18n';
 import { antigravityDefaultModel, parseAntigravityModels } from '../src/server/models';
-import { antigravityMcpServers, antigravityMemoryFiles, nativeProblemText, parseAntigravityProbe } from '../src/server/native';
+import { antigravityMcpServers, antigravityMemoryFiles, parseAntigravityProbe } from '../src/server/native';
 import { ANTIGRAVITY_HOME_ENV } from '../src/server/settings';
 import type { ApprovalAnswer } from '../src/shared/types';
 import { endedAfterAsk } from './fake-acp';
@@ -350,13 +355,12 @@ describe("Antigravity's settings and home for one run", () => {
   beforeAll(() => (root = mkdtempSync(join(tmpdir(), 'relay-agy-run-'))));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-  it("keeps only the account's model, asks about everything below full access, and always runs on the Gemini API key", () => {
+  it("keeps only the account's model, asks about everything below full access, and uses a Gemini API key when it has one", () => {
     const own = {
       model: 'gemini-4-argon-high',
-      customModelsConfig: { x: 1 },
+      modelProvider: 'gcp',
       gcp: { project: 'p1' },
-      modelProvider: 'vertex',
-      useG1Credits: true,
+      customModelsConfig: { x: 1 },
       toolPermission: 'always-proceed',
       agentMode: 'accept-edits',
       allowNonWorkspaceAccess: true,
@@ -366,9 +370,15 @@ describe("Antigravity's settings and home for one run", () => {
       enableTerminalSandbox: true,
       colorScheme: 'dark',
     };
-    // What decides what runs without asking, runs a command, or signs in and pays (another service, a
-    // Google Cloud project, a Google AI plan's AI credits) is never kept: agy reads the run's settings only.
-    expect(antigravityRunSettings(own, 'edit')).toEqual({
+    // What decides what runs without asking, runs a command, or signs it in another way (Google Cloud) is
+    // never kept (agy reads the run's settings only); on a Google sign-in, nor are its custom models.
+    expect(antigravityRunSettings(own, 'edit', false)).toEqual({
+      model: 'gemini-4-argon-high',
+      toolPermission: 'request-review',
+      agentMode: '',
+      allowNonWorkspaceAccess: false,
+    });
+    expect(antigravityRunSettings(own, 'read-only', true)).toEqual({
       model: 'gemini-4-argon-high',
       customModelsConfig: { x: 1 },
       toolPermission: 'request-review',
@@ -376,42 +386,137 @@ describe("Antigravity's settings and home for one run", () => {
       allowNonWorkspaceAccess: false,
       modelProvider: 'gemini',
     });
-    expect(antigravityRunSettings(own, 'read-only')).toMatchObject({
-      toolPermission: 'request-review',
-      allowNonWorkspaceAccess: false,
-      modelProvider: 'gemini',
-    });
-    expect(antigravityRunSettings(undefined, 'full')).toEqual({ toolPermission: 'always-proceed', agentMode: '', modelProvider: 'gemini' });
-    expect(antigravityRunSettings([1, 2], 'edit')).toEqual({
+    expect(antigravityRunSettings(undefined, 'full', false)).toEqual({ toolPermission: 'always-proceed', agentMode: '' });
+    expect(antigravityRunSettings([1, 2], 'edit', false)).toEqual({
       toolPermission: 'request-review',
       agentMode: '',
       allowNonWorkspaceAccess: false,
-      modelProvider: 'gemini',
     });
-    expect(ANTIGRAVITY_PROBE_SETTINGS).toEqual(['--settings', JSON.stringify({ modelProvider: 'gemini' })]);
+    // An account that runs on its key only is told to use it, also without one (agy then fails, never takes the default account's sign-in).
+    expect(antigravityRunSettings(undefined, 'edit', false, true)).toMatchObject({ modelProvider: 'gemini' });
+    expect(Object.keys(antigravityRunSettings(own, 'edit', false))).toEqual(
+      expect.not.arrayContaining(['permissions', 'trustedWorkspaces', 'statusLine', 'enableTerminalSandbox', 'gcp', 'modelProvider']),
+    );
   });
 
-  it("never carries a Google sign-in's AI credits into a run, whatever the account's or the Antigravity app's settings say", () => {
+  it("drops an account's default model that is not one of Google's own, on a Google sign-in and on a key alike", () => {
+    for (const model of ['claude-sonnet-5-5-thinking', 'claude-opus-5-5', 'gpt-oss-120b-medium', 'Orchestrator (Neon)', '', 42]) {
+      expect(antigravityRunSettings({ model }, 'edit', false), String(model)).not.toHaveProperty('model');
+      expect(antigravityRunSettings({ model }, 'edit', true), String(model)).not.toHaveProperty('model');
+    }
+    expect(antigravityRunSettings({ model: 'gemini-3.8-flash' }, 'edit', false)).toMatchObject({ model: 'gemini-3.8-flash' });
+  });
+
+  it("tells Google's own models from other makers' by their ids, which a run sets, and the names agy gives them", () => {
+    for (const [id, name] of [
+      ['gemini-4-argon', 'Gemini 4 Argon'],
+      ['gemini-3.8-flash-high', undefined],
+      ['gemini-3.1-pro', 'Gemini 3.1 Pro (High)'],
+      ['gemini-pro-orchestrator', 'Orchestrator (Neon)'],
+    ] as const)
+      expect(antigravityGoogleModel(id, name), id).toBe(true);
+    for (const [id, name] of [
+      ['claude-sonnet-5-5-thinking', 'Claude Sonnet 5.5 (Thinking)'],
+      ['claude-opus-5-5', undefined],
+      ['gpt-oss-120b-medium', 'GPT-OSS 120B (Medium)'],
+      ['gemini-4-x', 'Claude Opus 5.5'],
+      ['orchestrator-opus', 'Orchestrator (Opus)'],
+      ['orchestrator-neon', 'Orchestrator (Neon)'],
+      // Its id says no maker: offered, it would be refused at the run, which goes by the id.
+      ['neon', 'Gemini 4 Neon'],
+      ['gemma-3-27b', 'Gemma 3 27B'],
+      ['', undefined],
+    ] as const)
+      expect(antigravityGoogleModel(id, name), id).toBe(false);
+  });
+
+  it('takes a Gemini API key of blanks for none, as its status, questions, runs and usage do', async () => {
+    const { askUsage } = await import('../src/server/usage');
+    for (const key of ['', '   ']) {
+      expect(antigravityHasKey({ GEMINI_API_KEY: key })).toBe(false);
+      expect(antigravityOnKey({ GEMINI_API_KEY: key })).toBe(false);
+      expect(antigravityProbeSettings({ GEMINI_API_KEY: key })).toEqual([]);
+      // Not on a key: agy is asked for its plan (here a program that is not there), rather than "on an API key".
+      await expect(askUsage('antigravity', join(root, 'no-agy-here'), { GEMINI_API_KEY: key })).rejects.toThrow(/no-agy-here/);
+    }
+    expect(antigravityOnKey({ GEMINI_API_KEY: 'AIza-1' })).toBe(true);
+    expect(antigravityProbeSettings({ HARNESS_RELAY_ANTIGRAVITY_KEY_ONLY: '1' })).toEqual(['--settings', '{"modelProvider":"gemini"}']);
+  });
+
+  it("chooses Google's model for a session, or says it offers none", () => {
+    const opt = (currentValue: string | undefined, ...values: [string, string?][]) => ({
+      id: 'model',
+      currentValue,
+      options: values.map(([value, name]) => ({ value, ...(name ? { name } : {}) })),
+    });
+    expect(antigravityGoogleFallback(undefined)).toBeUndefined();
+    expect(antigravityGoogleFallback(opt('gemini-3.1-pro', ['gemini-3.1-pro'], ['claude-opus-5-5']))).toBeUndefined();
+    expect(antigravityGoogleFallback(opt('claude-opus-5-5', ['claude-opus-5-5'], ['gemini-3.1-pro']))).toBe('gemini-3.1-pro');
+    expect(antigravityGoogleFallback(opt(undefined, ['orchestrator-x', 'Orchestrator (Opus)'], ['gemini-3.1-pro']))).toBe('gemini-3.1-pro');
+    // A Gemini-looking id that agy names after another maker is not Google's.
+    expect(antigravityGoogleFallback(opt('gemini-x', ['gemini-x', 'Claude Opus 5.5'], ['gemini-y', 'Gemini Y']))).toBe('gemini-y');
+    expect(antigravityGoogleFallback(opt('claude-opus-5-5', ['claude-opus-5-5']))).toBeNull();
+  });
+
+  it("refuses another maker's model for a member before agy starts, on a key and on a Google sign-in", async () => {
+    for (const env of [{ GEMINI_API_KEY: 'AIza-test-0000' }, {}]) {
+      const o = {
+        bin: join(root, 'no-agy-here'),
+        env,
+        prompt: 'hi',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'edit',
+        model: 'claude-sonnet-5-5-thinking',
+        signal: new AbortController().signal,
+        onEvent: () => undefined,
+      } as RunOptions;
+      await expect(withLang('en', () => antigravityRunner.run(o))).rejects.toThrow(
+        withLang('en', () => t().antigravityOtherMaker('claude-sonnet-5-5-thinking')),
+      );
+    }
+  });
+
+  it("keeps the account's choice of running on its AI credits once a quota is used up, as agy's own CLI takes it, never with a key", () => {
+    // agy's ACP server reads the run's settings alone, so the choice is carried there: from the account's or the Antigravity app's.
+    expect(antigravityRunSettings({ useG1Credits: true }, 'edit', false)).toMatchObject({ useG1Credits: true });
+    expect(antigravityRunSettings({ useG1Credits: false }, 'edit', false, false, true)).toMatchObject({ useG1Credits: true });
+    expect(antigravityRunSettings({ useG1Credits: false }, 'full', false)).not.toHaveProperty('useG1Credits');
+    expect(antigravityRunSettings({ useG1Credits: 'yes' }, 'edit', false)).not.toHaveProperty('useG1Credits');
+    expect(antigravityRunSettings({ useG1Credits: true }, 'edit', true, false, true)).not.toHaveProperty('useG1Credits');
+    expect(antigravityRunSettings({ useG1Credits: true }, 'edit', false, true, true)).not.toHaveProperty('useG1Credits');
+  });
+
+  it("reads whether AI credits are on from the account's settings or the Antigravity app's, and gives a run that choice", () => {
     const gemini = join(root, 'credits', '.gemini');
     const app = join(gemini, 'antigravity-cli');
     mkdirSync(join(gemini, 'config'), { recursive: true });
     mkdirSync(app, { recursive: true });
-    writeFileSync(join(app, 'settings.json'), JSON.stringify({ useG1Credits: true, modelProvider: 'google' }));
-    writeFileSync(join(gemini, 'config', 'config.json'), JSON.stringify({ userSettings: { useAiCredits: true } }));
-    const run = prepareAntigravityRun(app, 'edit');
-    try {
-      const written = JSON.parse(readFileSync(join(run.dir, 'settings.json'), 'utf8')) as Record<string, unknown>;
-      expect(written).not.toHaveProperty('useG1Credits');
-      expect(written.modelProvider).toBe('gemini');
-    } finally {
-      run.done();
+    const runCredits = () => {
+      const run = prepareAntigravityRun(app, 'edit', false);
+      try {
+        return (JSON.parse(readFileSync(join(run.dir, 'settings.json'), 'utf8')) as Record<string, unknown>).useG1Credits;
+      } finally {
+        run.done();
+      }
+    };
+    expect(antigravityAiCredits(app)).toBe(false); // neither file yet
+    expect(runCredits()).toBeUndefined();
+    writeFileSync(join(app, 'settings.json'), JSON.stringify({ useG1Credits: true }));
+    expect(antigravityAiCredits(app)).toBe(true);
+    expect(runCredits()).toBe(true);
+    // agy's own CLI takes the app's setting over its own turned off ("inherited useG1Credits=true"), in either spelling.
+    writeFileSync(join(app, 'settings.json'), JSON.stringify({ useG1Credits: false }));
+    for (const shared of [{ userSettings: { useAiCredits: true } }, { user_settings: { use_ai_credits: true } }]) {
+      writeFileSync(join(gemini, 'config', 'config.json'), JSON.stringify({ plugins: {}, ...shared }));
+      expect(antigravityAiCredits(app)).toBe(true);
+      expect(runCredits()).toBe(true);
     }
-  });
-
-  it('has a key only with a Gemini API key that is not empty', () => {
-    expect(antigravityHasKey({ GEMINI_API_KEY: 'AIza-x' })).toBe(true);
-    for (const env of [{}, { GEMINI_API_KEY: '' }, { GEMINI_API_KEY: '  ' }, { AGY_ADC_AUTH: '1' }])
-      expect(antigravityHasKey(env)).toBe(false);
+    writeFileSync(join(gemini, 'config', 'config.json'), JSON.stringify({ userSettings: { useAiCredits: false } }));
+    expect(antigravityAiCredits(app)).toBe(false);
+    expect(runCredits()).toBeUndefined();
+    writeFileSync(join(gemini, 'config', 'config.json'), 'not json');
+    expect(antigravityAiCredits(app)).toBe(false);
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -420,7 +525,7 @@ describe("Antigravity's settings and home for one run", () => {
       const app = join(root, 'acct', '.gemini', 'antigravity-cli');
       mkdirSync(app, { recursive: true });
       writeFileSync(join(app, 'settings.json'), JSON.stringify({ toolPermission: 'proceed-in-sandbox' }));
-      const run = prepareAntigravityRun(app, 'edit');
+      const run = prepareAntigravityRun(app, 'edit', true);
       expect(run.name.startsWith(ANTIGRAVITY_RUN_PREFIX)).toBe(true);
       expect(statSync(run.dir).mode & 0o777).toBe(0o700);
       expect(statSync(join(run.dir, 'settings.json')).mode & 0o777).toBe(0o600);
@@ -446,12 +551,12 @@ describe("Antigravity's settings and home for one run", () => {
       mkdirSync(recent, { recursive: true });
       const long = new Date(Date.now() - TURN_TIMEOUT_MS - 2 * 60_000); // older than a turn may last, and the minute after it
       utimesSync(old, long, long);
-      const run = prepareAntigravityRun(app, 'edit');
+      const run = prepareAntigravityRun(app, 'edit', false);
       expect(existsSync(old)).toBe(false);
       expect(existsSync(recent)).toBe(true); // another Harness Relay on the same home may be running it
       // A run of this server still under way is never swept, however old its folder looks.
       utimesSync(run.dir, long, long);
-      const next = prepareAntigravityRun(app, 'edit');
+      const next = prepareAntigravityRun(app, 'edit', false);
       expect(existsSync(run.dir)).toBe(true);
       next.done();
       run.done();
@@ -882,23 +987,79 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     expect(r.approvals).toEqual([]);
   });
 
-  it('says to check the key when agy does not sign in with it', async () => {
-    const r = run('signedout', { prompt: 'hi' });
-    await expect(withLang('en', () => antigravityRunner.run(r.o))).rejects.toThrow(
-      withLang('en', () => t().antigravityKeyRefused('Authentication required')),
-    );
+  it("moves a session on another maker's model (the account's default, or agy's) to the first of Google's it offers", async () => {
+    const r = run(undefined);
+    delete r.o.env.GEMINI_API_KEY; // on the Google sign-in agy keeps: its plan offers other makers' models too
+    r.o.env.FAKE_AGY_MODEL_OPTION = JSON.stringify({
+      id: 'model',
+      category: 'model',
+      type: 'select',
+      currentValue: 'claude-sonnet-5-5-thinking',
+      options: [
+        { value: 'claude-sonnet-5-5-thinking', name: 'Claude Sonnet 5.5 (Thinking)' },
+        { value: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+      ],
+    });
+    await antigravityRunner.run(r.o);
+    const options = r
+      .log()
+      .filter((l) => l.method === 'session/set_config_option')
+      .map((l) => [l.params.configId, l.params.value]);
+    expect(options).toEqual([['model', 'gemini-4-neon']]);
+    // On the Google sign-in: no key, no `modelProvider`.
+    expect(r.log()[0]!.settings).not.toHaveProperty('modelProvider');
+    expect(methods(r)).toContain('session/prompt');
   });
 
-  it('does not start agy without a Gemini API key, so never on a Google sign-in it keeps', async () => {
-    for (const key of [undefined, '', '  ']) {
-      const r = run(undefined, { prompt: 'hi', permission: 'full' });
-      if (key === undefined) delete r.o.env.GEMINI_API_KEY;
-      else r.o.env.GEMINI_API_KEY = key;
-      await expect(withLang('en', () => antigravityRunner.run(r.o))).rejects.toThrow(withLang('en', () => t().antigravityNoKey));
-      expect(r.log()).toEqual([]); // agy never started
-      // Before the project's own setup is asked about: nothing would run anyway.
-      expect(r.approvals).toEqual([]);
-    }
+  it("does not run a turn it cannot keep on Google's own models", async () => {
+    const other = JSON.stringify({
+      id: 'model',
+      category: 'model',
+      type: 'select',
+      currentValue: 'claude-opus-5-5',
+      options: [{ value: 'claude-opus-5-5', name: 'Claude Opus 5.5' }],
+    });
+    // It offers none of Google's.
+    const none = run(undefined);
+    delete none.o.env.GEMINI_API_KEY;
+    none.o.env.FAKE_AGY_MODEL_OPTION = other;
+    await expect(withLang('en', () => antigravityRunner.run(none.o))).rejects.toThrow(
+      withLang('en', () => t().antigravityNoGoogleModel('claude-opus-5-5')),
+    );
+    expect(methods(none)).not.toContain('session/prompt');
+    // It does not take the switch.
+    const stuck = run(undefined);
+    delete stuck.o.env.GEMINI_API_KEY;
+    stuck.o.env.FAKE_AGY_MODEL_OPTION = JSON.stringify({
+      ...JSON.parse(other),
+      options: [...JSON.parse(other).options, { value: 'gemini-4-neon' }],
+    });
+    stuck.o.env.FAKE_AGY_STUCK = '1';
+    await expect(withLang('en', () => antigravityRunner.run(stuck.o))).rejects.toThrow(
+      withLang('en', () => t().antigravityNoGoogleModel('claude-opus-5-5')),
+    );
+    expect(methods(stuck)).not.toContain('session/prompt');
+    // It says nothing of its model: on a Google sign-in that is not run, on a key (Gemini API: Google's models alone) it is.
+    const silent = run(undefined);
+    delete silent.o.env.GEMINI_API_KEY;
+    silent.o.env.FAKE_AGY_NO_MODEL = '1';
+    await expect(withLang('en', () => antigravityRunner.run(silent.o))).rejects.toThrow(
+      withLang('en', () => t().antigravityNoGoogleModel('')),
+    );
+    expect(methods(silent)).not.toContain('session/prompt');
+    const keyed = run(undefined);
+    keyed.o.env.FAKE_AGY_NO_MODEL = '1';
+    await antigravityRunner.run(keyed.o);
+    expect(methods(keyed)).toContain('session/prompt');
+  });
+
+  it('says to sign in when agy is not signed in', async () => {
+    const r = run('signedout', { prompt: 'hi' });
+    delete r.o.env.GEMINI_API_KEY;
+    await expect(withLang('en', () => antigravityRunner.run(r.o))).rejects.toThrow(
+      withLang('en', () => t().antigravitySignIn('Authentication required')),
+    );
   });
 
   it('stops a turn: it cancels the session, and the run ends as stopped', async () => {
@@ -922,25 +1083,22 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     expect(r.log()).toEqual([]);
   });
 
-  it("asks agy for its models and what it loads in the account's home, on its Gemini API key, and never without one", async () => {
+  it("asks agy for its models and what it loads in the account's home, telling it to use a Gemini API key when there is one", async () => {
     const { discoverModels } = await import('../src/server/models');
     const { NativeSetupService } = await import('../src/server/native');
     const r = run(undefined);
     const env = { ...r.o.env, FAKE_AGY_CLI: CLI };
     const keyed = await discoverModels('antigravity', bin, env);
     expect(keyed.models.map((m) => m.id)).toContain('gemini-4-argon');
-    const refused = await discoverModels('antigravity', bin, { ...env, FAKE_AGY_MODELS: 'models-signed-out.txt' });
-    expect(refused.models).toEqual([]);
-    expect(refused.error).toContain('Please sign in');
+    const signedOut = await discoverModels('antigravity', bin, { ...env, GEMINI_API_KEY: '', FAKE_AGY_MODELS: 'models-signed-out.txt' });
+    expect(signedOut.models).toEqual([]);
+    expect(signedOut.error).toContain('Please sign in');
     const probe = await new NativeSetupService({ env: () => env, bin: () => bin } as never).get('antigravity', r.o.cwd);
     expect(probe.skills.some((x) => x.name === 'demo-skill')).toBe(true);
     expect(probe.problems).toEqual([]);
     const starts = r.log().filter((l) => l.start);
     const settings = JSON.stringify({ modelProvider: 'gemini' });
-    expect(starts.filter((l) => l.argv.includes('models')).map((l) => l.argv)).toEqual([
-      ['--settings', settings, 'models'],
-      ['--settings', settings, 'models'],
-    ]);
+    expect(starts.filter((l) => l.argv.includes('models')).map((l) => l.argv)).toEqual([['--settings', settings, 'models'], ['models']]);
     expect(starts.filter((l) => l.argv[0] === '-p').map((l) => l.argv.slice(1))).toEqual(
       expect.arrayContaining([['/skills', '--output-format', 'json', '--settings', settings]]),
     );
@@ -950,27 +1108,25 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     ]);
     // Its version apart, asked as its status asks it (`tooOld()`): it opens no sign-in.
     expect(starts.filter((l) => l.argv[0] !== '--version').every((l) => l.env.HOME === r.home && l.env.SSH_CONNECTION)).toBe(true);
+  });
 
-    // Without a key, agy is not asked at all (it would answer on a Google sign-in it keeps): what its
-    // files say still shows, and the setup says why the rest is missing.
-    // Not even its version, read again (`tooOld()` skips Antigravity without its key).
-    (await import('../src/server/cliVersion')).forgetVersions();
-    const before = r.log().length;
-    const keyless = { ...env, GEMINI_API_KEY: '' };
-    const none = await withLang('en', () => discoverModels('antigravity', bin, keyless));
-    expect(none).toMatchObject({ models: [], source: 'builtin', error: withLang('en', () => t().antigravityModelsNoKey) });
-    mkdirSync(join(r.o.cwd, '.agents'), { recursive: true });
-    writeFileSync(join(r.o.cwd, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: { files: { command: 'x' } } }));
-    const unasked = await withLang('en', () =>
-      new NativeSetupService({ env: () => keyless, bin: () => bin } as never).get('antigravity', r.o.cwd),
+  it("offers only Google's own of the models agy lists, and never another maker's as the account's default", async () => {
+    const { discoverModels } = await import('../src/server/models');
+    const r = run(undefined);
+    // On the Google sign-in agy keeps (a Google AI plan's list, written by hand from Antigravity's models page).
+    const env = { ...r.o.env, FAKE_AGY_CLI: CLI, FAKE_AGY_MODELS: 'models-other-makers.txt', GEMINI_API_KEY: '' };
+    writeFileSync(join(r.home, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify({ model: 'claude-sonnet-5-5-thinking' }));
+    const found = await discoverModels('antigravity', bin, env);
+    expect(found.models.map((m) => m.id)).toEqual(['gemini-4-neon', 'gemini-4-hydrogen']);
+    expect(found.cliDefaultModel).toBeUndefined();
+    expect(found.error).toBeUndefined();
+    writeFileSync(join(r.home, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify({ model: 'gemini-4-neon-low' }));
+    expect(await discoverModels('antigravity', bin, env)).toMatchObject({ cliDefaultModel: 'gemini-4-neon', cliDefaultEffort: 'low' });
+    // None of Google's: none offered, and it says why.
+    const none = await withLang('en', () =>
+      discoverModels('antigravity', bin, { ...env, FAKE_AGY_MODELS: 'models-other-makers-only.txt' }),
     );
-    expect(unasked.skills).toEqual([]);
-    expect(unasked.mcpServers.map((m) => m.name)).toContain('files');
-    expect(unasked.problems).toEqual([{ kind: 'no-key' }]);
-    expect(withLang('en', () => nativeProblemText('antigravity', unasked.problems[0]!))).toBe(
-      withLang('en', () => t().nativeNoKey('Antigravity')),
-    );
-    expect(r.log().length).toBe(before);
+    expect(none).toMatchObject({ models: [], source: 'builtin', error: withLang('en', () => t().antigravityModelsNoGoogle) });
   });
 
   it("asks before agy runs a project's own MCP servers, hooks or plugins, and does not start when that is refused", async () => {
@@ -1008,12 +1164,14 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     expect(full.approvals).toEqual([]);
   });
 
-  it('runs on its Gemini API key, which agy is told to use, never on a Google sign-in it keeps', async () => {
+  it('keeps an account besides the default one on its own key: told to use it, never on the default sign-in', async () => {
     const r = run(undefined);
+    r.o.env.HARNESS_RELAY_ANTIGRAVITY_KEY_ONLY = '1';
+    delete r.o.env.GEMINI_API_KEY;
     await antigravityRunner.run(r.o);
     const start = r.log()[0]!;
     expect(start.settings).toMatchObject({ modelProvider: 'gemini' });
-    expect(start.env.GEMINI_API_KEY).toBe('AIza-test-0000');
+    expect(start.env.HARNESS_RELAY_ANTIGRAVITY_KEY_ONLY).toBeUndefined(); // not passed on (not in the stand-in's list either)
   });
 
   it('fails plainly when agy rejects a model, a thinking level or the default mode, or ends the turn by itself', async () => {
@@ -1084,6 +1242,20 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     await antigravityRunner.run(r.o);
     expect(sent(r, 'session/new')!.params._meta).toBeUndefined();
     expect(sent(r, 'session/prompt')!.params.prompt[0].text).toBe(antigravityPromptText('Write hello.txt', 'Be @Ada.'));
+  });
+
+  it("says what went wrong when agy's logout fails", async () => {
+    const r = run(undefined);
+    r.o.env.FAKE_AGY_LOGOUT_FAIL = '1';
+    await expect(antigravityLogout(bin, r.o.env, 10_000)).rejects.toThrow('keyring locked');
+  });
+
+  it("signs out with agy's ACP logout, in the account's home", async () => {
+    const r = run(undefined);
+    await antigravityLogout(bin, r.o.env, 10_000);
+    expect(methods(r)).toEqual(['initialize', 'logout']);
+    expect(r.log()[0]!.argv).toEqual(['acp', '--gemini-dir', join(r.home, '.gemini')]);
+    expect(r.log()[0]!.env.SSH_CONNECTION).toBeTruthy();
   });
 });
 

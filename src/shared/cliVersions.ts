@@ -48,7 +48,8 @@ export const CHECKED_VERSIONS: Record<Provider, string> = {
  * - Cursor 2026.05.15: `--disable-project-configs` before `acp` (`status`/`about --format json` are
  *   2026.04.13's); an older one refuses the flag.
  * - Antigravity 1.5.0: `acp` (`plugin list --json` is 1.3.4's; `-p /skills` answered without the
- *   model 1.1.11's).
+ *   model 1.1.11's). Its Google sign-in, `agy acp --login`, is 1.5.0's too, and `-p /usage` and
+ *   `/credits` in print mode came with `-p /skills` in 1.1.11 (agy 1.5.20's own release notes).
  * - Copilot 1.0.103: its ACP sessions apply `--sandbox` (before, `/sandbox policy` says sandboxing is
  *   off, and every run below full access is refused); `instruction|plugin list --json` are 1.0.84's,
  *   ACP `logout` 1.0.98's.

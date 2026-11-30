@@ -837,7 +837,9 @@ export async function runScenarios(
   const settings = new SettingsStore(openDatabase(':memory:'));
   // OpenHands runs below full access on macOS only with a terminal in the sandbox (Settings, its card).
   settings.update(p, { bin, ...(p === 'openhands' ? { sandboxTerminal: true } : {}) });
-  const env = settings.env(p);
+  // The placement's own variables again: Harness Relay keeps a server's `GOOGLE_GEMINI_BASE_URL` from agy
+  // (`antigravityOtherSignIn`), which puts it on the scripted model here.
+  const env = { ...settings.env(p), ...(place.env ?? {}) };
   const runner = runners[p];
 
   // The flags the CLI's help lists now, against those it listed for the version checked.

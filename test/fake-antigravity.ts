@@ -11,11 +11,13 @@ import { writeFileSync } from 'node:fs';
  *   request) the segment recorded after that answer. A request with no recorded segment left gets `{}`
  *   (`set_config_option`: `{ configOptions: [] }`). Without a fixture it plays a short turn of its own:
  *   `initialize` (agy's capabilities, or `FAKE_AGY_CAPS`), `session/new` (`s-1`, with a model and a
- *   thinking-level option; none with `FAKE_AGY_NO_SESSION`), `session/resume`, `session/set_config_option`
- *   (an error for the value `FAKE_AGY_REJECT`), `session/prompt` (a reply, after an update of another
- *   session with `FAKE_AGY_FOREIGN`; `stopReason: "cancelled"` with `FAKE_AGY_CANCELLED`). `/work/app`,
- *   the recordings' working directory, is played as `FAKE_AGY_CWD` when that is set. Harness Relay never
- *   signs agy in or out (it runs on a Gemini API key only), so neither `acp --login` nor `logout` is here.
+ *   thinking-level option; none with `FAKE_AGY_NO_SESSION`; its model option `FAKE_AGY_MODEL_OPTION`, or
+ *   none with `FAKE_AGY_NO_MODEL`), `session/resume`, `session/set_config_option` (the option's new value,
+ *   kept unless `FAKE_AGY_STUCK`; an error for the value `FAKE_AGY_REJECT`), `session/prompt` (a reply, after an update of another
+ *   session with `FAKE_AGY_FOREIGN`; `stopReason: "cancelled"` with `FAKE_AGY_CANCELLED`) and `logout`
+ *   (an error with `FAKE_AGY_LOGOUT_FAIL`). `/work/app`, the recordings' working directory, is played as
+ *   `FAKE_AGY_CWD` when that is set.
+ * - `acp --login`: prints agy's sign-in link and prompt, and exits 0 once it reads a line.
  * - `--version`: prints 1.5.6. `--settings <json>` before a subcommand is skipped (its first line records it).
  * - `models`: prints `FAKE_AGY_CLI/<FAKE_AGY_MODELS or models.txt>` (a file named `*signed-out*` exits 1).
  * - `-p /<command> --output-format json`: prints `FAKE_AGY_CLI/<command>.json`; `plugin list --json`
@@ -53,6 +55,11 @@ if (argv[0] === 'models') {
 if (argv[0] === '-p') { process.stdout.write(cli(argv[1].replace(/^\\//, '') + '.json')); process.exit(0); }
 if (argv[0] === 'plugin') { process.stdout.write(cli('plugins.json')); process.exit(0); }
 if (argv[0] !== 'acp') { process.stderr.write('unexpected: ' + argv.join(' ') + '\\n'); process.exit(2); }
+if (argv.includes('--login')) {
+  process.stdout.write('Open this link in a browser to log in with Google:\\n\\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test\\n\\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\\n');
+  readline.createInterface({ input: process.stdin }).on('line', (line) => { record({ code: line }); process.exit(0); });
+  return;
+}
 
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const queues = new Map();
@@ -79,10 +86,10 @@ function play(s) {
   }
 }
 const OPTIONS = [
-  { id: 'model', category: 'model', type: 'select', currentValue: 'gemini-3.1-pro', options: [{ value: 'gemini-3.1-pro' }, { value: 'gemini-3.8-flash' }] },
+  env.FAKE_AGY_MODEL_OPTION ? JSON.parse(env.FAKE_AGY_MODEL_OPTION) : { id: 'model', category: 'model', type: 'select', currentValue: 'gemini-3.1-pro', options: [{ value: 'gemini-3.1-pro' }, { value: 'gemini-3.8-flash' }] },
   { id: 'thought_level', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
   { id: 'mode', category: 'mode', type: 'select', currentValue: env.FAKE_AGY_MODE || 'default', options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'plan' }] },
-];
+].filter((o) => !(env.FAKE_AGY_NO_MODEL && o.id === 'model'));
 const CAPS = { loadSession: true, promptCapabilities: { image: true, audio: false, embeddedContext: true }, sessionCapabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {} }, auth: { logout: {} }, _meta: { antigravity: { tier: true, systemPrompt: { append: true } } } };
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
@@ -92,10 +99,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const s = (queues.get('req:' + m.method) || []).shift();
     if (s) { ids.set(s.recordedId, m.id); return play(s); }
     if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: env.FAKE_AGY_CAPS ? JSON.parse(env.FAKE_AGY_CAPS) : CAPS, agentInfo: { name: 'Antigravity ACP Server', version: '1.5.6' }, authMethods: [] } });
+    if (m.method === 'logout') return env.FAKE_AGY_LOGOUT_FAIL ? send({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'keyring locked' } }) : send({ jsonrpc: '2.0', id: m.id, result: {} });
     if (m.method === 'session/new') return send({ jsonrpc: '2.0', id: m.id, result: env.FAKE_AGY_NO_SESSION ? {} : { sessionId: 's-1', configOptions: OPTIONS } });
     if (m.method === 'session/resume') return send({ jsonrpc: '2.0', id: m.id, result: { configOptions: OPTIONS } });
     if (m.method === 'session/set_config_option') {
       if (env.FAKE_AGY_REJECT && m.params && m.params.value === env.FAKE_AGY_REJECT) return send({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'unknown value ' + m.params.value } });
+      const o = OPTIONS.find((x) => m.params && x.id === m.params.configId);
+      if (o && !env.FAKE_AGY_STUCK) o.currentValue = m.params.value;
       return send({ jsonrpc: '2.0', id: m.id, result: { configOptions: OPTIONS } });
     }
     if (m.method === 'session/prompt') {
