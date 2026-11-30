@@ -2667,6 +2667,13 @@ export const zhTW = {
       imagePreparing: '準備中…（在 macOS 和 Windows 上可能要先準備 Cua 自己的虛擬機，需要幾分鐘）',
       imageFailed: '無法下載桌面映像檔。',
       imageRetry: '重新下載',
+      previousKept: (version: string) => `更新前的 Cua ${version} 保留在旁邊：現在這個版本有問題時，可以退回去。`,
+      rollback: (version: string) => `退回 Cua ${version}`,
+      confirmRollback: (version: string, current: string, on: number) =>
+        `要退回 Cua ${version} 嗎？${on ? `會先關閉開機中的 ${on} 台電腦（裡面的檔案和軟體都會保留，之後要用時會自己喚醒）。` : ''}現在的 Cua ${current} 會被刪除，之後想再用時按「更新」就會裝回來。退回完成前，成員和你都不能使用電腦。`,
+      rollingBack: '正在退回 Cua 的前一個版本…',
+      rolledBack: (version: string) => `已退回 Cua ${version}。`,
+      rollbackFailed: '無法退回：',
     },
     checkAgain: '重新檢查',
     vault: '選擇筆記庫',

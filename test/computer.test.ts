@@ -1,6 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { rename } from 'node:fs/promises';
 import { fileKey } from '../src/server/db';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -27,13 +39,18 @@ import {
   CUA_VERSION,
   cuaBuild,
   cuaOutdated,
+  cuaPreviousFolder,
   findCua,
   installCua,
   parseCuaVersion,
+  previousCua,
+  rollbackCua,
   uninstallCua,
 } from '../src/server/computer/install';
-import { InstallJob } from '../src/server/cliInstall';
+import { InstallError, InstallJob } from '../src/server/cliInstall';
+import { publishPortableDirectory } from '../src/server/portableInstall';
 import { StdioMcp, toolResult, type McpToolResult } from '../src/server/computer/mcp';
+import { CUA_SIZES } from '../src/server/computer/release';
 import {
   COMPUTER_HANDOVER_UNASKED,
   COMPUTER_LOOK_FIRST,
@@ -115,6 +132,9 @@ function setup(
     imageRecord?: string;
     /** The `cua` found (Harness Relay's own, at the version Settings installs, by default). */
     found?: ReturnType<typeof findCua>;
+    /** The copy kept to roll back to, and Settings' Roll back to it (none by default). */
+    previous?: () => { version: string } | undefined;
+    rollback?: (job: InstallJob) => Promise<string>;
   } = {},
 ) {
   const runs: string[][] = [];
@@ -161,6 +181,8 @@ function setup(
       return mcp;
     },
     found: () => ('found' in o ? o.found : { bin: '/x/cua', version: CUA_VERSION, own: true }),
+    previous: o.previous,
+    rollback: o.rollback,
     dataDir: o.dataDir ?? root,
     imageRecord: o.imageRecord ?? join(shots, 'cua-image.json'),
     protectedPaths: () => o.protectedPaths ?? [],
@@ -218,7 +240,7 @@ describe('installing Cua', () => {
       url: `https://github.com/trycua/cua/releases/download/cua-sdk-v${CUA_VERSION}/cua-cli-${CUA_VERSION}-darwin-arm64.tar.gz`,
       sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       exe: 'cua',
-      size: 84_536_919,
+      size: CUA_SIZES['darwin-arm64'],
     });
     expect(cuaBuild('linux', 'x64')?.url).toMatch(/linux-x64\.tar\.gz$/);
     expect(cuaBuild('win32', 'arm64')).toMatchObject({ exe: 'cua.exe', url: expect.stringMatching(/windows-arm64\.zip$/) });
@@ -345,7 +367,164 @@ describe('installing Cua from Settings', () => {
   });
 });
 
+/** A `cua` that says its version, as a script (macOS and Linux). */
+function putCua(folder: string, version: string): void {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'cua'), `#!/bin/sh\necho cua ${version}\n`, { mode: 0o755 });
+}
+
+/** Cua's release as a stand-in archive of `cua` at `version`, and the commands that download and unpack it. */
+function standInRelease(version = CUA_VERSION) {
+  const payload = mkdtempSync(join(root, 'payload-'));
+  putCua(payload, version);
+  const tarball = execFileSync('tar', ['-czf', '-', '-C', payload, 'cua']);
+  const build = { ...cuaBuild('linux', 'arm64')!, sha256: createHash('sha256').update(tarball).digest('hex'), size: tarball.length };
+  const run = async (bin: string, args: string[]) => {
+    if (bin === 'curl') writeFileSync(args[args.indexOf('--output') + 1]!, tarball);
+    else execFileSync(bin, args);
+    return true;
+  };
+  return { build, run, tool: (n: string) => n, probe: async () => true };
+}
+
+const versionOf = (folder: string) => readFileSync(join(folder, 'cua'), 'utf8').trim().split(' ').at(-1);
+
+describe.skipIf(process.platform === 'win32')('keeping the copy an update replaced, and rolling back to it', () => {
+  it('keeps the copy an update replaced beside the new one, over the one kept before, and says so', async () => {
+    const folder = join(root, 'keep', 'cua');
+    putCua(folder, '0.31.0');
+    putCua(cuaPreviousFolder(folder), '0.31.1');
+    const job = new InstallJob();
+    await withLang('en', () => installCua(job, { folder, ...standInRelease() }));
+    expect(versionOf(folder)).toBe(CUA_VERSION);
+    expect(versionOf(cuaPreviousFolder(folder))).toBe('0.31.0');
+    expect(job.view().log).toContain(`Kept Cua 0.31.0 in ${cuaPreviousFolder(folder)}`);
+    expect(previousCua(folder)).toEqual({ version: '0.31.0' });
+    // Nothing else left beside them: no download, no copy on its way.
+    expect(readdirSync(dirname(folder)).sort()).toEqual(['cua', 'cua.previous']);
+  });
+
+  it('keeps none over a copy the computer tools cannot start, and a first install deletes one kept before', async () => {
+    const old = join(root, 'too-old', 'cua');
+    putCua(old, '0.20.0');
+    putCua(cuaPreviousFolder(old), '0.31.0');
+    await installCua(new InstallJob(), { folder: old, ...standInRelease() });
+    expect(versionOf(old)).toBe(CUA_VERSION);
+    expect(existsSync(cuaPreviousFolder(old))).toBe(false);
+    const fresh = join(root, 'fresh', 'cua');
+    putCua(cuaPreviousFolder(fresh), '0.31.0');
+    await installCua(new InstallJob(), { folder: fresh, ...standInRelease() });
+    expect(existsSync(cuaPreviousFolder(fresh))).toBe(false);
+    expect(previousCua(fresh)).toBeUndefined();
+  });
+
+  it('offers to roll back only to a copy kept that starts, is new enough and is another version than the one in place', () => {
+    const folder = join(root, 'offered', 'cua');
+    putCua(folder, CUA_VERSION);
+    expect(previousCua(folder)).toBeUndefined();
+    putCua(cuaPreviousFolder(folder), CUA_VERSION);
+    expect(previousCua(folder)).toBeUndefined();
+    const older = join(root, 'offered-older', 'cua');
+    putCua(older, CUA_VERSION);
+    putCua(cuaPreviousFolder(older), '0.20.0');
+    expect(previousCua(older)).toBeUndefined();
+    // One that does not say its version does not start.
+    const broken = join(root, 'offered-broken', 'cua');
+    putCua(broken, CUA_VERSION);
+    mkdirSync(cuaPreviousFolder(broken), { recursive: true });
+    writeFileSync(join(cuaPreviousFolder(broken), 'cua'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(previousCua(broken)).toBeUndefined();
+    // The copy in place not starting at all is no reason to keep from rolling back.
+    const gone = join(root, 'offered-gone', 'cua');
+    mkdirSync(gone, { recursive: true });
+    putCua(cuaPreviousFolder(gone), '0.31.0');
+    expect(previousCua(gone)).toEqual({ version: '0.31.0' });
+  });
+
+  it('rolls back: the copy kept goes back in place, the newer one is deleted, and nothing is kept after', async () => {
+    const folder = join(root, 'rollback', 'cua');
+    putCua(folder, CUA_VERSION);
+    writeFileSync(join(folder, 'cua-spacesd-linux-aarch64'), 'new helper');
+    putCua(cuaPreviousFolder(folder), '0.31.0');
+    writeFileSync(join(cuaPreviousFolder(folder), 'cua-spacesd-linux-aarch64'), 'old helper');
+    const job = new InstallJob();
+    expect(await withLang('en', () => rollbackCua(job, folder))).toBe('0.31.0');
+    expect(versionOf(folder)).toBe('0.31.0');
+    expect(readFileSync(join(folder, 'cua-spacesd-linux-aarch64'), 'utf8')).toBe('old helper');
+    expect(readdirSync(dirname(folder))).toEqual(['cua']);
+    expect(previousCua(folder)).toBeUndefined();
+    expect(job.view().log).toContain('Putting Cua 0.31.0 back in place');
+    // Nothing kept: nothing to roll back to.
+    await expect(withLang('en', () => rollbackCua(new InstallJob(), folder))).rejects.toThrow(
+      'No earlier copy of Cua is kept to roll back to.',
+    );
+  });
+
+  it('leaves both copies where they were when the swap fails, or the rollback was stopped before it', async () => {
+    const folder = join(root, 'rollback-fails', 'cua');
+    putCua(folder, CUA_VERSION);
+    putCua(cuaPreviousFolder(folder), '0.31.0');
+    let moves = 0;
+    // The kept copy taken aside, the one in place moved off: the kept copy refuses to go in its place.
+    const move = async (from: string, to: string) => {
+      if (++moves === 3) throw new Error('EBUSY: the folder is in use');
+      await rename(from, to);
+    };
+    await expect(rollbackCua(new InstallJob(), folder, move)).rejects.toThrow('EBUSY');
+    expect(versionOf(folder)).toBe(CUA_VERSION);
+    expect(versionOf(cuaPreviousFolder(folder))).toBe('0.31.0');
+    expect(readdirSync(dirname(folder)).sort()).toEqual(['cua', 'cua.previous']);
+    const stopped = new InstallJob();
+    stopped.abort.abort();
+    await expect(rollbackCua(stopped, folder)).rejects.toThrow();
+    expect(readdirSync(dirname(folder)).sort()).toEqual(['cua', 'cua.previous']);
+  });
+});
+
+describe('putting a new copy in place', () => {
+  const dir = (name: string, file: string) => {
+    const at = join(root, 'publish', name);
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, 'file'), file);
+    return at;
+  };
+  it('deletes the copy it replaced, or keeps it where it is told, over the one kept there before', async () => {
+    const target = dir('target', 'old');
+    await publishPortableDirectory(dir('staged-1/runtime', 'new'), target, new AbortController().signal);
+    expect(readFileSync(join(target, 'file'), 'utf8')).toBe('new');
+    expect(existsSync(join(root, 'publish', 'staged-1-previous'))).toBe(false);
+    const keep = dir('kept', 'kept before');
+    await publishPortableDirectory(dir('staged-2/runtime', 'newer'), target, new AbortController().signal, rename, keep);
+    expect(readFileSync(join(target, 'file'), 'utf8')).toBe('newer');
+    expect(readFileSync(join(keep, 'file'), 'utf8')).toBe('new');
+  });
+
+  it('deletes the copy it replaced when it cannot keep it: the new one stands', async () => {
+    const target = dir('target-2', 'old');
+    const keep = join(root, 'publish', 'kept-2');
+    const move = async (from: string, to: string) => {
+      if (to === keep) throw new Error('EPERM');
+      await rename(from, to);
+    };
+    await publishPortableDirectory(dir('staged-3/runtime', 'new'), target, new AbortController().signal, move, keep);
+    expect(readFileSync(join(target, 'file'), 'utf8')).toBe('new');
+    expect(existsSync(keep)).toBe(false);
+    expect(existsSync(join(root, 'publish', 'staged-3-previous'))).toBe(false);
+  });
+});
+
 describe('removing Cua’s program', () => {
+  it('deletes the copy kept to roll back to with its own', async () => {
+    const folder = join(root, 'uninstall-kept', 'cua');
+    for (const at of [folder, cuaPreviousFolder(folder)]) {
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, process.platform === 'win32' ? 'cua.exe' : 'cua'), 'x');
+    }
+    expect(await uninstallCua(folder, () => undefined)).toEqual({ removed: true });
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(cuaPreviousFolder(folder))).toBe(false);
+  });
+
   it('deletes its own copy, never the user’s own', async () => {
     const folder = join(root, 'uninstall', 'cua');
     mkdirSync(folder, { recursive: true });
@@ -1232,6 +1411,85 @@ describe('the chat’s computer', () => {
     expect(job.view().log).toContain(left);
     expect((await service.settingsView(false, () => [])).computers).toEqual([{ name: left, chats: [], status: 'off' }]);
     guard.end(true);
+    await service.shutdown();
+  });
+
+  it('rolls Cua back as it updates it: its computers turned off, none started meanwhile, then the desktop image', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let kept: { version: string } | undefined = { version: '0.31.0' };
+    const rollback = vi.fn(async (job: InstallJob) => {
+      job.append('swapping\n');
+      await held;
+      kept = undefined;
+      return '0.31.0';
+    });
+    const { service, runs } = setup({ previous: () => kept, rollback });
+    const chats = () => [{ id: 'c1', title: 'Fix the app', cwd: root }];
+    const before = await service.settingsView(false, chats);
+    expect(before.previous).toBe('0.31.0');
+    expect(before.image?.job).toBeUndefined();
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    await withLang('en', async () => {
+      service.startRollback();
+      await vi.waitFor(() => expect(rollback).toHaveBeenCalled());
+      expect(runs).toContainEqual(['sb', 'suspend', 'local:' + NAME]);
+      expect(service.view('c1')).toMatchObject({ status: 'off', control: 'agents' });
+      expect(service.view('c1').recent.at(-1)?.what).toBe('Turned off to roll Cua back');
+      expect(service.unavailable()).toMatch(/Cua is being rolled back/);
+      await expect(service.call(ctx(), 'computer_screenshot', {}, 'screenshot')).rejects.toThrow(/Cua is being rolled back/);
+      expect(() => service.turnOn('c1')).toThrow(/Cua is being rolled back/);
+      expect(() => service.startImage()).toThrow('Cua is being rolled back: the desktop image is downloaded once it is done.');
+      expect(() => service.startRemoval()).toThrow('Cua is being rolled back: it cannot be removed now.');
+      expect(service.installGuard().refuse()).toBe('Cua is being rolled back: it cannot be updated now.');
+      // Asked again while it runs: the same rollback.
+      service.startRollback();
+      expect(rollback).toHaveBeenCalledTimes(1);
+      const during = await service.settingsView(false, chats);
+      expect(during).toMatchObject({ updating: true, rollback: { state: 'running' } });
+      expect(during.previous).toBeUndefined();
+      expect(service.busy()).toBe(1);
+    });
+    release();
+    await vi.waitFor(async () => expect((await service.settingsView(false, chats)).rollback?.state).toBe('success'));
+    const after = await withLang('en', () => service.settingsView(false, chats));
+    expect(after.updating).toBeUndefined();
+    expect(after.previous).toBeUndefined();
+    expect(after.rollback?.log).toContain(`Turning off the computer of ${root}`);
+    expect(after.rollback?.log).toContain('swapping');
+    expect(after.rollback?.log).toContain('Rolled back to Cua 0.31.0');
+    // The desktop image is downloaded for the cua back in place, as after an update.
+    expect(after.image?.job).toBeDefined();
+    expect(service.unavailable()).toBeUndefined();
+    await service.shutdown();
+  });
+
+  it('rolls back only to a copy kept, never while Cua is updated or removed; a rollback that fails says why', async () => {
+    const none = setup();
+    await withLang('en', async () => expect(() => none.service.startRollback()).toThrow('No earlier copy of Cua is kept to roll back to.'));
+    await none.service.shutdown();
+    const { service } = setup({
+      previous: () => ({ version: '0.31.0' }),
+      rollback: async () => {
+        throw new InstallError(() => 'EBUSY: the folder is in use');
+      },
+    });
+    const chats = () => [{ id: 'c1', title: 'Fix the app', cwd: root }];
+    const guard = service.installGuard();
+    await guard.begin(new InstallJob());
+    await withLang('en', async () => expect(() => service.startRollback()).toThrow('Cua is being updated: it cannot be rolled back now.'));
+    guard.end(true);
+    service.startRemoval();
+    await withLang('en', async () => expect(() => service.startRollback()).toThrow('Cua is being removed: it cannot be rolled back now.'));
+    await vi.waitFor(async () => expect((await service.settingsView(false, chats)).removal?.state).not.toBe('running'));
+    service.startRollback();
+    await vi.waitFor(async () => expect((await service.settingsView(false, chats)).rollback?.state).toBe('failed'));
+    const failed = await service.settingsView(false, chats);
+    expect(failed.rollback?.error).toBe('EBUSY: the folder is in use');
+    expect(failed.updating).toBeUndefined();
+    expect(service.unavailable()).toBeUndefined();
     await service.shutdown();
   });
 

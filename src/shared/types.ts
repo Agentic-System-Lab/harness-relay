@@ -2532,8 +2532,15 @@ export interface ComputerSettingsView {
   tooOld?: { version?: string; path: string; own?: boolean };
   /** The version Settings installs. */
   installs: string;
-  /** Settings' update of Harness Relay's own `cua` runs: no computer starts until it is done. */
+  /**
+   * The version of the copy Settings' last update replaced, kept beside Harness Relay's own (`clis/cua.previous`)
+   * for Settings to roll back to (`POST /api/computer/rollback`), when it can.
+   */
+  previous?: string;
+  /** Settings' update of Harness Relay's own `cua` runs, or its rollback: no computer starts until it is done. */
   updating?: boolean;
+  /** Settings' Roll back to the copy kept: while it runs and once it ended. */
+  rollback?: CliInstallJobView;
   /**
    * Cua's Linux desktop image, which computers are made from (with `cua`): when it was downloaded here
    * (Settings, or a computer's first start), so that the first start takes seconds (Cua may still clear it

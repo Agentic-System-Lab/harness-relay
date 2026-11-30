@@ -11830,6 +11830,17 @@ a.share-action {
   white-space: pre-line;
 }
 
+/* Rolling Cua back: the copy kept and its button, or how the rollback goes. */
+.computer-rollback {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.computer-rollback p {
+  margin: 0;
+}
+
 .computer-bar,
 .computer-handover,
 .computer-note,
