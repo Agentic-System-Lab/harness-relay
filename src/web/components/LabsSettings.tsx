@@ -28,11 +28,13 @@ import { sectionId } from '../route';
 import { accountName } from '../util';
 import { LongTermMemorySection } from './LongTermMemory';
 import { SectionTitle } from './SectionTitle';
+import { SuggestionsSection } from './SuggestionsSection';
 
 /**
- * Settings → Advanced → Labs: experimental features, each off until the user turns it on. Its two parts: the ways
+ * Settings → Advanced → Labs: experimental features, each off until the user turns it on. Its three parts: the ways
  * agents use Harness Relay's own tools, one at a time (`src/server/runCode.ts`), each explained in plain
- * words with what it is good for and what it costs; and long-term memory (`LongTermMemorySection`).
+ * words with what it is good for and what it costs; long-term memory (`LongTermMemorySection`); and suggestions
+ * to explore (`SuggestionsSection`).
  */
 export function LabsCard({ providers = [], catalog = [] }: { providers?: ProviderStatus[]; catalog?: ProviderModels[] }) {
   const t = useT();
@@ -205,6 +207,11 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
       <div className="settings-part" role="group" aria-labelledby="labs-memory-title">
         <h4 id="labs-memory-title">{t.longTerm.title}</h4>
         <LongTermMemorySection />
+      </div>
+
+      <div className="settings-part" role="group" aria-labelledby="labs-suggestions-title">
+        <h4 id="labs-suggestions-title">{t.suggestions.title}</h4>
+        <SuggestionsSection />
       </div>
     </section>
   );

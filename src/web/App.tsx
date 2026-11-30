@@ -42,17 +42,20 @@ import { providerState, Sidebar } from './components/Sidebar';
 import { MenuIcon, PanelIcon } from './components/icons';
 import { useI18n, useT } from './i18n';
 import {
+  OPEN_INBOX,
   PUSH_RESYNC_MS,
   PageAlerts,
   SOUND_UNLOCK_EVENTS,
   alertPrefsNow,
   isIos,
   listenForClicks,
+  opensInbox,
   syncPush,
   unlockSound,
   useAlertPrefs,
 } from './alerts';
 import { EMPTY_INBOX, readOnView, sameSummary } from './inbox';
+import { inboxCount } from './suggestions';
 import { refreshLimits } from './limits';
 import { latestLoader, newerStatuses } from './refresh';
 import { pendingPinTime, type PendingPins } from './sidebar';
@@ -293,12 +296,17 @@ function RelayApp() {
         viewing: () => (routeNow.current.page === 'chat' ? routeNow.current.id : undefined),
         conversation: (id) => api.getConversation(id),
         messages: () => messagesNow.current.notifications,
+        suggestionMessages: () => messagesNow.current.suggestions,
       }),
   );
 
   const [loaded, setLoaded] = useState(false);
   /** The notification inbox (the bell): how many are unread and where, with each poll. */
   const [inbox, setInbox] = useState<InboxSummary>(EMPTY_INBOX);
+  const inboxNow = useRef(inbox);
+  inboxNow.current = inbox;
+  /** What the bell counts: unread notifications and the suggestions to explore not seen yet (the menu button's dot too). */
+  const unreadInbox = inboxCount(inbox);
   const [inboxOpen, setInboxOpen] = useState(false);
   // The conversations and the groups they are in (the lead agent sorts new ones in the background).
   /** The last refresh failed: the server may be restarting (the desktop app's Restart server…). */
@@ -422,9 +430,31 @@ function RelayApp() {
 
   // Notifications and sound when agents finish or need you (Settings → Notifications), from the same
   // lists as the sidebar; and this browser's push subscription, kept in step with its choices.
+  // A new suggestion to explore is told as a reply is (before the list, which may end a return's pause).
+  const newestSuggestion = inbox.suggestions?.newest;
+  useEffect(() => {
+    if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
+  }, [loaded, newestSuggestion, alerts]);
   useEffect(() => {
     if (loaded) alerts.heard(conversations, listAskedAt.current);
   }, [loaded, conversations, alerts]);
+  // A notification of suggestions opens the inbox over the page shown when it is clicked (`OPEN_INBOX`);
+  // the link itself (#/inbox: a new window opened with it, or one followed) opens it over the start page.
+  useEffect(() => {
+    const open = () => setInboxOpen(true);
+    const onHash = () => {
+      if (!opensInbox(window.location.hash)) return;
+      open();
+      history.replaceState(null, '', hashFor({ page: 'home' }));
+    };
+    onHash();
+    window.addEventListener(OPEN_INBOX, open);
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      window.removeEventListener(OPEN_INBOX, open);
+      window.removeEventListener('hashchange', onHash);
+    };
+  }, []);
   const alertPrefs = useAlertPrefs();
   const { lang } = useI18n();
   useEffect(() => {
@@ -688,13 +718,13 @@ function RelayApp() {
         <button
           className="menu-button"
           aria-label={
-            deciding ? t.app.openSidebarDecisions(deciding) : inbox.unread ? t.app.openSidebarUnread(inbox.unread) : t.app.openSidebar
+            deciding ? t.app.openSidebarDecisions(deciding) : unreadInbox ? t.app.openSidebarUnread(unreadInbox) : t.app.openSidebar
           }
           onClick={() => setSidebarOpen(true)}
         >
           <MenuIcon />
           {/* A chat waiting for the user's decision (amber, as its row), else notifications unread (the bell is in the sidebar). */}
-          {(deciding > 0 || inbox.unread > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
+          {(deciding > 0 || unreadInbox > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
         </button>
         {collapsed && (
           <div className="sidebar-tools">
@@ -707,7 +737,7 @@ function RelayApp() {
             >
               <PanelIcon />
             </button>
-            <InboxButton unread={inbox.unread} onOpen={() => setInboxOpen(true)} />
+            <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
           </div>
         )}
         {route.page === 'home' && (

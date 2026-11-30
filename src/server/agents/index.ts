@@ -48,9 +48,32 @@ export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): Ag
         throw err instanceof CliKilledError ? new AgentRunError(err.message) : err;
       });
       if (old) throw new AgentRunError(new CliTooOldError(provider, old).message);
-      return runner().run(o);
+      // Every session the CLI reports, as soon as it does (a run that fails later made one all the same).
+      const onEvent: typeof o.onEvent = (e) => {
+        if (e.type === 'session') logSession(provider, e.sessionId);
+        o.onEvent(e);
+      };
+      const result = await runner().run({ ...o, onEvent });
+      if (result.sessionId) logSession(provider, result.sessionId);
+      return result;
     },
   };
+}
+
+/**
+ * Where every session a CLI reports for one of Harness Relay's runs is kept (the server sets `record`:
+ * `Store.recordCliSession`), whatever the run: a member's turn, the lead agent's, a draft, a question to
+ * RLM's sub-model. Reading the user's own sessions outside Harness Relay leaves these out
+ * (`src/server/outsideHistory.ts`). Unset (tests), nothing is kept.
+ */
+export const sessionLog: { record?: (provider: Provider, sessionId: string) => void } = {};
+
+function logSession(provider: Provider, sessionId: string): void {
+  try {
+    sessionLog.record?.(provider, sessionId);
+  } catch (err) {
+    console.warn(`[agents] could not keep ${provider}'s session id:`, (err as Error).message);
+  }
 }
 
 export const runners: Record<Provider, AgentRunner> = {

@@ -19,7 +19,7 @@
     <meta property="og:title" content="給團隊的工具 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="在常用 App 連結郵件、行事曆、Google Drive 與文件、Slack、Teams、Obsidian、GitHub 和瀏覽器，也能用 Cua 讓每個資料夾有一台對話共用的電腦。設定 OAuth、選擇成員，並審核要送出的訊息與文件變更。工具庫收錄 MCP 伺服器、skill、記憶和 hook；實驗室有長期記憶。"
+      content="在常用 App 連結郵件、行事曆、Google Drive 與文件、Slack、Teams、Obsidian、GitHub 和瀏覽器，也能用 Cua 讓每個資料夾有一台對話共用的電腦。設定 OAuth、選擇成員，並審核要送出的訊息與文件變更。工具庫收錄 MCP 伺服器、skill、記憶和 hook；實驗室有長期記憶與主動提議探索。"
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/tools/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-zh-TW.png?v=718f767a53" />
@@ -365,6 +365,7 @@
                       <li><a href="#labs" aria-label="實驗室：還在試驗中的功能概覽">概覽</a></li>
                       <li><a href="#labs-tools">成員怎麼使用 Harness Relay 的工具</a></li>
                       <li><a href="#long-term-memory">長期記憶</a></li>
+                      <li><a href="#suggestions-to-explore">主動提議探索</a></li>
                     </ol>
                   </details>
                 </li>
@@ -699,11 +700,12 @@
           <section id="labs" aria-labelledby="labs-title">
             <h2 id="labs-title">實驗室：還在試驗中的功能</h2>
             <p>
-              <b>設定 → 進階 → 實驗室</b>放的是還在試驗中的功能，每一項都要你開啟才會使用。它分成兩個部分，下面各有說明：
+              <b>設定 → 進階 → 實驗室</b>放的是還在試驗中的功能，每一項都要你開啟才會使用。它分成三個部分，下面各有說明：
             </p>
             <ul>
               <li><a href="#labs-tools">成員怎麼使用 Harness Relay 的工具</a>：讓成員寫程式來用工具，或分段閱讀長文字，一次只能開一種。</li>
               <li><a href="#long-term-memory">長期記憶</a>：成員為之後的對話保留的記憶。</li>
+              <li><a href="#suggestions-to-explore">主動提議探索</a>：首席成員從你的對話提議值得探索的主題。</li>
             </ul>
             <p><a href="../../../assets/media/docs/tools-labs-desktop-zh-TW.webp">實驗室桌面版畫面</a> · <a href="../../../assets/media/docs/tools-labs-phone-zh-TW.webp">實驗室手機版畫面</a></p>
           </section>
@@ -741,6 +743,18 @@
               <figcaption>依狀態列出每則記憶，以及作者和來自哪個對話。</figcaption>
             </figure>
           </section>
+
+          <section id="suggestions-to-explore" aria-labelledby="suggestions-to-explore-title">
+            <h2 id="suggestions-to-explore-title">主動提議探索</h2>
+            <p>這是一項實驗功能，要你開啟才會使用：在<b>設定 → 進階 → 實驗室 → 主動提議探索</b>勾選<b>從我的對話整理出可能感興趣的主題，主動提議探索</b>。之後首席成員會不時看看你最近在對話裡問了什麼，提議最多三個你可能想進一步了解的主題，每則都寫著為什麼提議、來自哪個對話。它們放在通知收件匣的<b>可以探索的主題</b>裡等你，鈴鐺也會算進你還沒看過的提議。</p>
+            <ul>
+              <li><b>探索</b>會以這個主題開一個唯讀的新對話，由首席成員組隊，團隊立刻回答。</li>
+              <li><b>沒興趣</b>可以寫原因（選填）。之後的提議會知道你探索了什麼、對什麼沒興趣，越來越符合你的需要。提議過的主題只要還保留著就不會再提，但換個說法可能再出現。</li>
+              <li><b>不先問我，直接探索，完成後通知我</b>會讓每則新提議立刻開一個唯讀的對話，需要你核准的事都會被拒絕，回覆完成時通知你。</li>
+              <li><b>也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話</b>會加上你自己直接使用 Claude Code、Codex 等成員的程式時打的字：不讀它們的回覆、執行的指令或你的檔案。Harness Relay 執行的對話不讀，靠的是它的執行回報的 id 與各程式自己的標記。看起來像金鑰、權杖或密碼的字會先遮掉。</li>
+            </ul>
+            <p>它每天最多自己找一次，而且要你送出幾則新的訊息之後；也可以按<b>立即找</b>馬上找。實驗室依狀態列出每則提議，可以在那裡探索、標為沒興趣或忘掉。它讀的內容會交給首席成員的模型，使用首席成員的帳號。</p>
+          </section>
         </details>
 
         <aside class="doc-more" aria-label="技術細節">
@@ -753,6 +767,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#各-cli-自己載入的內容">各成員自己載入的內容</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#實驗室">實驗室</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#長期記憶">長期記憶</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#主動提議探索">主動提議探索</a></li>
             </ul>
           </div>
         </aside>

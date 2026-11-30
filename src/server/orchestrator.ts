@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type {
+  Suggestion,
   CheckCommand,
   CheckOutcome,
   Permission,
@@ -109,6 +110,7 @@ import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
+import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
 import {
   defaultFixedCommandDeps,
@@ -267,7 +269,7 @@ import {
   worktreeHead,
 } from './workspace';
 import { currentLang, isBranchTitle, isDefaultTitle, runForAgent, t, withLang } from './i18n';
-import { sameFolder, validateAgents } from './validate';
+import { sameFolder, validateAgents, validateSettings } from './validate';
 import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { realPath, writeGuard, type WriteGuard } from './writeGuard';
@@ -1040,6 +1042,8 @@ export class Orchestrator {
   readonly drafts: LeadDrafts;
   /** Long-term memory: the notes agents keep across conversations, and the lead agent's tidying of them. */
   readonly memory: LongTermMemory;
+  /** Suggestions to explore: topics the lead agent finds in the user's chats, and the chats that explore them. */
+  readonly suggestions: Suggestions;
   /**
    * The lead agent changing a team at the user's request (team drawer), by conversation: the latest
    * request, and any it replaced whose lead process has not ended yet. Only the latest one answers.
@@ -1114,6 +1118,8 @@ export class Orchestrator {
   outbox?: Outbox;
   /** Told when a conversation is deleted (its browser closes, and its profile goes). */
   onDelete?: (convId: string) => void;
+  /** New suggestions to explore (waiting, or explored without asking): the push notifications. */
+  onSuggestions?: (made: Suggestion[]) => void;
 
   constructor(
     private store: Store,
@@ -1137,6 +1143,11 @@ export class Orchestrator {
     this.drafts = new LeadDrafts(store, settings, planner, (p, chosen, account) => this.modelFor(p, chosen, account));
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
+      modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
+    });
+    this.suggestions = new Suggestions(store, settings, {
+      explore: (s, auto) => this.startExploration(s, auto),
+      announce: (made) => this.onSuggestions?.(made),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
     });
   }
@@ -1191,6 +1202,8 @@ export class Orchestrator {
       ...this.drafts.keys(),
       // The lead agent tidying the long-term memory, which no conversation owns.
       ...(this.memory.tidying ? ['memory'] : []),
+      // The lead agent looking through the chats for topics to suggest, which no conversation owns either.
+      ...(this.suggestions.looking ? ['suggestions'] : []),
       // A fixed command's run (Try it, the outbox, a schedule): an update would stop it halfway, a post half sent.
       ...[...this.commandRuns.entries()].map(([id, r]) => r.convId ?? `command:${id}`),
     ]).size;
@@ -1217,7 +1230,8 @@ export class Orchestrator {
       this.grouper.busy ||
       this.drafts.busy ||
       this.revisions.size > 0 ||
-      this.memory.tidying
+      this.memory.tidying ||
+      this.suggestions.looking
     );
   }
 
@@ -1327,6 +1341,7 @@ export class Orchestrator {
       this.grouper.settled(),
       this.drafts.settled(),
       this.memory.settled(),
+      this.suggestions.settled(),
     ]);
     await Promise.race([all, new Promise((r) => setTimeout(r, ms).unref())]);
   }
@@ -3278,6 +3293,44 @@ export class Orchestrator {
   }
 
   /**
+   * A chat that explores a suggestion (`Suggestions.explore`): new, named after its topic, with auto team
+   * (the lead agent designs the team at once, no confirmation), read-only, in the folder of the chats it came
+   * from when it is still there, else the default ones; a note says why it was suggested, then the
+   * suggestion's prompt goes as the user's message. Explored without asking (`auto`), whatever would need the
+   * user's approval is refused. A chat whose run could not start is removed again. Returns its id.
+   */
+  async startExploration(s: Suggestion, auto: boolean): Promise<string> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const own = s.cwd && isDirectory(s.cwd) ? { cwd: s.cwd, extraCwds: [] } : {};
+    const settings = validateSettings(
+      { autoTeam: true, autoConfirm: true, permission: 'read-only', ...(auto ? { approvals: 'deny' } : {}), ...own },
+      { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds },
+    );
+    const now = Date.now();
+    const chat: Conversation = {
+      id: randomUUID(),
+      title: s.topic.slice(0, 200),
+      createdAt: now,
+      updatedAt: now,
+      agents: [],
+      settings,
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    this.store.create(chat);
+    try {
+      this.systemNote(chat, t().suggestions.chatNote(s.why));
+      if (auto) this.systemNote(chat, t().suggestions.autoNote);
+      await this.send(chat.id, s.prompt);
+    } catch (err) {
+      if (!this.runs.has(chat.id)) this.store.delete(chat.id);
+      throw err;
+    }
+    return chat.id;
+  }
+
+  /**
    * Send the schedule's message in a new conversation: a copy of this one's team, settings (lead review
    * included, as the schedule has it), "always allow" answers and sidebar group (the lead agent does
    * not sort it), named after it and the time it came due, which says where it comes from. Whatever this conversation is doing — replying, waiting
@@ -4059,6 +4112,8 @@ export class Orchestrator {
           if (run.tracking) this.trackedRunEnded(conv, run);
           // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
           if (!this.closing) this.memory.maybeTidy();
+          // And looks through the chats for topics to suggest, once a day at most, when enough is new.
+          if (!this.closing) this.suggestions.maybeLook();
           // The team the lead agent just designed answers at once, when it needs no confirmation.
           // Otherwise, messages sent while the team replied that no turn took: the team answers them
           // now. After Stop they keep waiting, for the user to send or withdraw.
@@ -4205,6 +4260,7 @@ export class Orchestrator {
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
+    this.suggestions.stopAll();
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
   }
@@ -7640,5 +7696,14 @@ export class Orchestrator {
       folderHeld: this.folderHeld(id),
       preparing: this.isPreparing(id),
     });
+  }
+}
+
+/** Whether a path is a folder now (a suggestion's folder may have been moved or deleted since). */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
   }
 }

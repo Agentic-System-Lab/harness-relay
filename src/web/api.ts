@@ -119,6 +119,8 @@ import type {
   MemoryNoteUpdate,
   MemorySettings,
   MemoryView,
+  SuggestionSettings,
+  SuggestionsView,
   UpdateStatus,
   VoiceModelId,
   VoiceSettingsUpdate,
@@ -767,6 +769,17 @@ export const api = {
     request<MemoryView>('PATCH', `/api/memory/notes/${encodeURIComponent(id)}`, patch),
   deleteMemoryNote: (id: string) => request<MemoryView>('DELETE', `/api/memory/notes/${encodeURIComponent(id)}`),
   tidyMemory: () => request<MemoryView>('POST', '/api/memory/tidy'),
+  // Suggestions to explore (Labs): each change answers with the whole view.
+  suggestions: () => request<SuggestionsView>('GET', '/api/suggestions'),
+  inboxSuggestions: () => request<SuggestionsView>('GET', '/api/suggestions/inbox'),
+  suggestionSettings: (s: Partial<SuggestionSettings>) => request<SuggestionsView>('PUT', '/api/suggestions/settings', s),
+  lookForSuggestions: () => request<SuggestionsView>('POST', '/api/suggestions/look'),
+  exploreSuggestion: (id: string) =>
+    request<{ conversationId: string; view: SuggestionsView }>('POST', `/api/suggestions/${encodeURIComponent(id)}/explore`),
+  declineSuggestion: (id: string, reason?: string) =>
+    request<SuggestionsView>('POST', `/api/suggestions/${encodeURIComponent(id)}/decline`, reason ? { reason } : {}),
+  forgetSuggestion: (id: string) => request<SuggestionsView>('DELETE', `/api/suggestions/${encodeURIComponent(id)}`),
+  readSuggestions: (ids: string[]) => request<{ read: number }>('POST', '/api/suggestions/read', { ids }),
   startAppSignIn: (app: keyof typeof import('../shared/apps').APP_SERVERS) =>
     request<OAuthSignInView>('POST', `/api/apps/${app}/signin`, { origin: location.origin }),
   addObsidianVaults: (paths: string[]) => request<ToolLibraryView>('POST', '/api/apps/obsidian', { paths }),

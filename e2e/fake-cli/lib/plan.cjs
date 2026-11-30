@@ -392,6 +392,7 @@ function plan(prompt, turn) {
   if (/Reply with only this JSON object, in a ```json code block:\n\{"create"/.test(prompt))
     return [{ type: 'text', text: organizeReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
+  if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
     return [{ type: 'text', ...approvalReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block, with the whole team/.test(prompt)) {
@@ -546,6 +547,30 @@ function tidyReply(prompt) {
     changes: id ? [{ op: 'pin', id }] : [],
     summary: `The fake lead agent read ${lines.length} ${lines.length === 1 ? 'note' : 'notes'}.`,
   });
+}
+
+/**
+ * The lead agent suggesting topics to explore: one for each chat it was given (from the first message of the
+ * user's in it) and each session outside Harness Relay (from its first prompt), up to the room it was asked
+ * for, none it was told the user answered or that still waits.
+ */
+function suggestReply(prompt) {
+  const room = Number((/Find up to (\d+) topic/.exec(prompt) || [])[1] || 3);
+  const taken = new Set([...prompt.matchAll(/<answer topic="([^"]*)"/g)].map((m) => m[1]));
+  for (const line of tag(prompt, 'waiting').split('\n')) if (line) taken.add(line);
+  const out = [];
+  const add = (topic, why, ask, source) => {
+    if (!taken.has(topic)) out.push({ topic, why, prompt: ask, sources: [source] });
+  };
+  for (const m of prompt.matchAll(/<chat id="(c\d+)" title="([^"]*)"[^>]*>\n<message from="user">([^<]*)<\/message>/g)) {
+    const said = withoutDirectives(m[3]).slice(0, 60);
+    add(`More on “${said}”`, `You asked “${said}” in “${m[2]}”.`, `Look further into: ${said}`, m[1]);
+  }
+  for (const m of prompt.matchAll(/<session id="(o\d+)" cli="([^"]*)"[^>]*>\n<prompt>([^<]*)<\/prompt>/g)) {
+    const said = m[3].slice(0, 60);
+    add(`Outside: “${said}”`, `You asked ${m[2]} “${said}”.`, `Look further into: ${said}`, m[1]);
+  }
+  return json({ suggestions: out.slice(0, room) });
 }
 
 /** The tool library's memory a briefing holds (its `<memory>` block), on one line; '' when none. */

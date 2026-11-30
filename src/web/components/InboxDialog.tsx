@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { InboxItem, InboxSummary } from '../../shared/types';
+import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { inboxLine, inboxTone, markedRead } from '../inbox';
 import { hashFor } from '../route';
 import { relativeTime } from '../util';
 import { useDialog } from './useDialog';
+import { SUGGESTIONS_CHANGED, unseenIds } from '../suggestions';
 import { DialogClose } from './DialogShell';
 import { Loading } from './Loading';
+import { SuggestionCard } from './SuggestionCard';
 
 interface Props {
   /** The latest summary the page has: the list loads again when it changes. */
@@ -24,21 +26,23 @@ interface Props {
  * The notification inbox (the bell beside the sidebar's collapse button): what the team told the user,
  * the newest first, kept by the server for every signed-in browser (src/server/inbox.ts). Each one
  * opens its chat, which marks that chat's notifications read; the footer marks them all read, or
- * clears them. Rendered on the page's body, as the sidebar is moved on a phone (a transform), which
- * would carry a fixed dialog with it.
+ * clears them. Above them, the suggestions to explore that wait for the user's answer (Labs), each with
+ * Explore and Not interested, marked seen once shown. Rendered on the page's body, as the sidebar is moved on
+ * a phone (a transform), which would carry a fixed dialog with it.
  */
 export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const t = useT();
   const m = t.inbox;
   const dialog = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<InboxItem[]>();
+  const [suggestions, setSuggestions] = useState<{ list: Suggestion[]; chats: Record<string, string> }>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   useDialog(dialog, onClose);
 
-  // Loaded as it opens, and again when the summary changes (a notification came, or some were read
-  // or cleared in another browser).
-  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}`;
+  // Loaded as it opens, and again when the summary changes (a notification or a suggestion came, or some
+  // were read or cleared in another browser).
+  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.suggestions?.newest ?? ''}`;
   useEffect(() => {
     let live = true;
     api
@@ -49,10 +53,55 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
         setError(undefined);
       })
       .catch((e: unknown) => live && setError(m.failed((e as Error).message)));
+    loadSuggestions(() => live);
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changes, m]);
+
+  /** The suggestions waiting for the user: those not seen yet are marked seen, as they are shown now. */
+  function loadSuggestions(live: () => boolean = () => true) {
+    api
+      .inboxSuggestions()
+      .then((v) => {
+        if (!live()) return;
+        setSuggestions({ list: v.suggestions, chats: v.chats });
+        const unseen = unseenIds(v.suggestions);
+        if (unseen.length) void api.readSuggestions(unseen).then(onChanged, () => undefined);
+      })
+      .catch(() => live() && setSuggestions({ list: [], chats: {} }));
+  }
+
+  const explore = async (id: string) => {
+    setBusy(true);
+    try {
+      const { conversationId } = await api.exploreSuggestion(id);
+      window.dispatchEvent(new Event(SUGGESTIONS_CHANGED));
+      onClose();
+      onOpened();
+      location.hash = hashFor({ page: 'chat', id: conversationId });
+    } catch (e) {
+      setError(t.suggestions.failed((e as Error).message));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+
+  const decline = async (id: string, reason: string) => {
+    setBusy(true);
+    try {
+      await api.declineSuggestion(id, reason || undefined);
+      window.dispatchEvent(new Event(SUGGESTIONS_CHANGED));
+      loadSuggestions();
+    } catch (e) {
+      setError(t.suggestions.failed((e as Error).message));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
 
   const unread = items?.filter((i) => !i.read).length ?? 0;
 
@@ -122,10 +171,30 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
           </p>
         )}
         <div className="inbox-body">
+          {suggestions && suggestions.list.length > 0 && (
+            <section className="inbox-suggestions" aria-labelledby="inbox-suggestions-title">
+              <h3 id="inbox-suggestions-title">{t.suggestions.inboxTitle}</h3>
+              {suggestions.list.map((s) => (
+                <SuggestionCard
+                  key={s.id}
+                  s={s}
+                  chats={suggestions.chats}
+                  place="inbox"
+                  busy={busy}
+                  onExplore={(id) => void explore(id)}
+                  onDecline={(id, reason) => void decline(id, reason)}
+                  onOpened={() => {
+                    onClose();
+                    onOpened();
+                  }}
+                />
+              ))}
+            </section>
+          )}
           {items === undefined ? (
             !error && <Loading label={m.loading} />
           ) : items.length === 0 ? (
-            <p className="inbox-empty muted">{m.empty}</p>
+            !suggestions?.list.length && <p className="inbox-empty muted">{m.empty}</p>
           ) : (
             <ul className="inbox-list">
               {items.map((i) => (

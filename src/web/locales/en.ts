@@ -1298,6 +1298,63 @@ export const en: Messages = {
       manage: 'Manage in Settings',
     },
   },
+  suggestions: {
+    title: 'Suggestions to explore',
+    hint: "Now and then the lead member looks at what you asked lately in your chats and finds topics you may want to explore further, then asks you in the notification inbox. A chat explores one only when you choose Explore; Not interested (with a reason, if you like) is remembered, so later suggestions fit you better. What it reads goes to the lead member's model, on the lead member's account.",
+    enabled: 'Suggest topics to explore from my chats',
+    autoExplore: "Explore without asking, and tell me when it's done",
+    autoExploreHint:
+      'Each new suggestion opens a read-only chat at once, with a team the lead member designs; anything that would need your approval is refused.',
+    outside: 'Also read my own sessions with these programs outside Harness Relay',
+    outsideHint:
+      "Only what you typed in Claude Code, Codex and the other members' programs yourself: not their replies, the commands they ran or your files; anything that looks like a key, token or password is blanked first. Sessions Harness Relay ran are left out, and so are older ones it cannot tell apart from them. Read from:",
+    outsideFolder: (cli: string) => `${cli}: `,
+    notFound: (clis: string) => `Not on this computer: ${clis}.`,
+    schedule: (hours: number, n: number, max: number) =>
+      `It looks by itself at most once every ${hours} hours, once you have sent at least ${n} new messages; at most ${max} wait for your answer at a time.`,
+    lookNow: 'Look now',
+    looking: 'The lead member is looking through your chats…',
+    never: 'Not looked yet.',
+    lastPass: (when: string, made: number, chats: number, outside: number) =>
+      `Last looked ${when}: ${chats} ${chats === 1 ? 'chat' : 'chats'}${outside ? ` and ${outside} outside ${outside === 1 ? 'session' : 'sessions'}` : ''}, ${made} ${made === 1 ? 'suggestion' : 'suggestions'}`,
+    lastPassQuiet: (when: string) => `Last looked ${when}: nothing new`,
+    lastPassFailed: (when: string, error: string) => `The last look failed (${when}): ${error}`,
+    filters: {
+      waiting: (n: number) => `Waiting ${n}`,
+      explored: (n: number) => `Explored ${n}`,
+      declined: (n: number) => `Not interested ${n}`,
+    },
+    empty: {
+      waiting: 'No suggestions are waiting for your answer.',
+      explored: 'No suggestion has been explored yet.',
+      declined: 'Nothing marked not interested.',
+    },
+    answersHint:
+      'Your answers go to every later look: what you explored shows what you care about, and what you declined is not suggested again. Forget deletes an answer.',
+    explore: 'Explore',
+    notInterested: 'Not interested',
+    reasonLabel: 'Why not? (optional)',
+    reasonPlaceholder: 'For example: I already know this well',
+    confirmDecline: 'Mark not interested',
+    cancel: 'Cancel',
+    openChat: 'Open chat',
+    chatGone: 'Chat deleted',
+    forget: 'Forget',
+    forgetConfirm: 'Forget this suggestion and your answer? Later looks will no longer take it into account.',
+    from: (sources: string) => `From: ${sources}`,
+    sourceChat: (title: string) => `"${title}"`,
+    sourceOutside: (cli: string, project: string) => (project ? `${cli} (${project})` : cli),
+    state: {
+      waiting: 'Waiting for you',
+      explored: 'Explored',
+      auto: 'Explored for you',
+      declined: 'Not interested',
+    },
+    reason: (reason: string) => `Why: ${reason}`,
+    inboxTitle: 'Worth exploring',
+    notifyTitle: (n: number) => (n === 1 ? 'Something to explore' : `${n} things to explore`),
+    failed: (msg: string) => `That did not work: ${msg}`,
+  },
   handoffs: {
     secrets: {
       label: (agent) => `Secrets @${agent} asks for`,
@@ -3687,7 +3744,7 @@ export const en: Messages = {
   inbox: {
     open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
     title: 'Notifications',
-    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question), the same in every signed-in browser. Opening its chat marks it read.',
+    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question), the same in every signed-in browser. Opening its chat marks it read. With suggestions to explore on in Labs, the topics the lead member suggests wait here too.',
     empty: 'When the team is done, or needs you to decide, it shows up here.',
     unread: (n) => `${n} unread`,
     unreadMark: 'Unread',
@@ -3904,7 +3961,7 @@ export const en: Messages = {
       },
       {
         title: 'Labs',
-        body: 'On supported computers, try CodeAct to script tools or RLM to read long texts in parts. Enable long-term memory to let members save notes across chats. These experiments are off by default.',
+        body: 'Where supported, try CodeAct or RLM for tools. Turn on long-term memory across chats, or let the lead member suggest topics from your chats and learn what you decline. All off by default.',
         action: 'Open Labs',
       },
     ],

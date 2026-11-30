@@ -236,6 +236,8 @@ export const stateKeys = {
   memory: (): string => 'memory',
   /** The lead agent drafting for an editor (`LeadDrafts`): a template, team checks, a schedule, the sidebar's groups. */
   draft: (key: string): string => `draft.${key}`,
+  /** The lead agent looking through the user's chats for topics to suggest (`Suggestions`), which no conversation owns. */
+  suggestions: (): string => 'suggestions',
 };
 
 /** The model backends one open-agent run may use, with their secrets (never sent to the client). */

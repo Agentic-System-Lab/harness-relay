@@ -584,6 +584,42 @@ const MIGRATIONS: string[] = [
   `,
   // 45: the question a plan, member turn or lead review belongs to.
   `ALTER TABLE messages ADD COLUMN usage_question_id TEXT;`,
+  // 46: suggestions to explore (Labs, src/server/suggestions.ts): topics the lead agent found in the user's
+  // chats (sources, JSON: SuggestionSource[]), waiting for the user's answer, explored in a chat of their own
+  // (conversation_id: no reference, the chat may be deleted while the suggestion stays as what the user
+  // chose), or declined with the user's reason; read_at: seen in the inbox. Their settings and last pass are
+  // in app_settings, key `suggestions`.
+  `
+  CREATE TABLE suggestions (
+    id              TEXT PRIMARY KEY,
+    topic           TEXT NOT NULL,
+    why             TEXT NOT NULL,
+    prompt          TEXT NOT NULL,
+    sources         TEXT NOT NULL,
+    state           TEXT NOT NULL,
+    auto            INTEGER NOT NULL DEFAULT 0,
+    conversation_id TEXT,
+    cwd             TEXT,
+    reason          TEXT,
+    created_at      INTEGER NOT NULL,
+    answered_at     INTEGER,
+    read_at         INTEGER
+  );
+  `,
+  // 47: every session a CLI reported for a run of Harness Relay's (cli_sessions; agents/index.ts `sessionLog`),
+  // so that reading the user's own sessions outside Harness Relay leaves them out (src/server/outsideHistory.ts),
+  // with when the list began (app_settings `cli_sessions_since`): a session older than that, of a CLI that
+  // marks nothing itself, cannot be told apart.
+  `
+  CREATE TABLE cli_sessions (
+    provider   TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, session_id)
+  );
+  INSERT INTO app_settings (key, value) VALUES ('cli_sessions_since', CAST(strftime('%s', 'now') AS INTEGER) * 1000)
+    ON CONFLICT(key) DO NOTHING;
+  `,
 ];
 
 /**

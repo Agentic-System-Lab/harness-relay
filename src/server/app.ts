@@ -172,6 +172,9 @@ import {
   validateMemoryNoteCreate,
   validateMemoryNoteUpdate,
   validateMemorySettings,
+  validateSuggestionDecline,
+  validateSuggestionRead,
+  validateSuggestionSettings,
   validConnectorId,
   validOAuthProvider,
   validOAuthUses,
@@ -988,6 +991,36 @@ export function createApp({
     return c.json(memory.view());
   });
 
+  // Suggestions to explore (src/server/suggestions.ts): each change answers with the whole view, as Labs shows it.
+  const suggestions = orchestrator.suggestions;
+  app.get('/api/suggestions', (c) => c.json(suggestions.view()));
+  /** The ones the inbox shows: waiting, or explored without asking lately. */
+  app.get('/api/suggestions/inbox', (c) => c.json({ ...suggestions.view(), suggestions: suggestions.inbox() }));
+  app.put('/api/suggestions/settings', async (c) => c.json(suggestions.updateSettings(validateSuggestionSettings(await body<unknown>(c)))));
+  app.post('/api/suggestions/look', (c) => {
+    suggestions.lookNow();
+    return c.json(suggestions.view());
+  });
+  /** Explore: its chat starts (read-only, the lead agent designing the team); answers with the chat's id. */
+  app.post('/api/suggestions/:id/explore', async (c) => {
+    const { conversationId } = await suggestions.explore(c.req.param('id'));
+    return c.json({ conversationId, view: suggestions.view() });
+  });
+  app.post('/api/suggestions/:id/decline', async (c) => {
+    const { reason } = validateSuggestionDecline(await body<unknown>(c));
+    suggestions.decline(c.req.param('id'), reason);
+    return c.json(suggestions.view());
+  });
+  app.delete('/api/suggestions/:id', (c) => {
+    suggestions.forget(c.req.param('id'));
+    return c.json(suggestions.view());
+  });
+  /** The inbox showed these (`{ ids }`), or all: the bell no longer counts them. */
+  app.post('/api/suggestions/read', async (c) => {
+    const read = suggestions.markRead(validateSuggestionRead(await body<unknown>(c)));
+    return c.json({ read });
+  });
+
   // Read the selected provider account's status. Hosted service credentials are managed by the provider.
   app.post('/api/apps/:app/hosted/:provider', async (c) => {
     const app = c.req.param('app');
@@ -1549,11 +1582,19 @@ export function createApp({
   app.get('/api/notifications', (c) => c.json(store.notifications()));
 
   /** How many are unread and where, and the newest one's id: asked with each poll of the conversations. */
-  app.get('/api/notifications/summary', (c) => c.json(store.notificationSummary()));
+  app.get('/api/notifications/summary', (c) => {
+    const waiting = orchestrator.suggestions.inboxSummary();
+    return c.json({ ...store.notificationSummary(), ...(waiting ? { suggestions: waiting } : {}) });
+  });
 
-  /** Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened) or `{ all: true }`. */
+  /**
+   * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened) or `{ all: true }`, which
+   * marks the suggestions the inbox shows seen too.
+   */
   app.post('/api/notifications/read', async (c) => {
-    const read = store.readNotifications(validateInboxRead(await body<unknown>(c)));
+    const which = validateInboxRead(await body<unknown>(c));
+    const read = store.readNotifications(which);
+    if ('all' in which) orchestrator.suggestions.markRead('all');
     return c.json({ read });
   });
 

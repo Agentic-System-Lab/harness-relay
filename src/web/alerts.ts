@@ -23,6 +23,7 @@ import {
   type AlertPrefs,
   type Conversation,
   type ConversationSummary,
+  type InboxSuggestions,
   type PushSubscriptionJson,
 } from '../shared/types';
 import type { Messages } from './i18n';
@@ -422,12 +423,25 @@ export async function showNotification(title: string, body: string, tag: string,
   };
 }
 
-/** Goes to a link of this site in this page (a notification's: the chat's route). */
+/** Where a notification of suggestions to explore opens: the inbox, over whatever the page shows. */
+export const INBOX_HASH = '#/inbox';
+
+/** The event that opens the inbox where the page is (a notification of suggestions was clicked). */
+export const OPEN_INBOX = 'relay:open-inbox';
+
+/** Whether a link's fragment is the inbox's (`INBOX_HASH`). */
+export const opensInbox = (hash: string): boolean => hash.replace(/^#\/?/, '') === 'inbox';
+
+/**
+ * Goes to a link of this site in this page (a notification's: the chat's route), or opens the inbox over
+ * the page shown for a notification of suggestions.
+ */
 export function openUrl(url: string): void {
   try {
     const u = new URL(url, location.href);
     if (u.origin === location.origin) {
-      if (u.hash === location.hash) window.dispatchEvent(new Event('relay:refresh-chat'));
+      if (opensInbox(u.hash)) window.dispatchEvent(new Event(OPEN_INBOX));
+      else if (u.hash === location.hash) window.dispatchEvent(new Event('relay:refresh-chat'));
       else location.hash = u.hash;
     }
   } catch {
@@ -544,6 +558,8 @@ export interface PageAlertDeps {
   /** A conversation in full, for who replied and what they said. */
   conversation(id: string): Promise<Conversation>;
   messages(): Messages['notifications'];
+  /** The words of a notification of suggestions to explore. */
+  suggestionMessages?(): Messages['suggestions'];
   env?: PageEnv;
 }
 
@@ -568,6 +584,8 @@ export class PageAlerts {
   private returnedAt = 0;
   /** It has heard its first list. */
   private started = false;
+  /** The newest suggestion the inbox had when it last heard (undefined: none); `heardSuggestions` starts from its first. */
+  private suggestion?: { newest?: string };
   private readonly env: PageEnv;
   /** This page's id (its tab's claims; `?page=` for the server). */
   readonly id = pageId();
@@ -609,6 +627,39 @@ export class PageAlerts {
       if (!wanted(kind, this.env.prefs())) continue;
       if (this.env.visible()) this.handle(conv, kind);
       else this.env.later(() => this.handle(conv, kind), BACKGROUND_DELAY_MS);
+    }
+  }
+
+  /**
+   * The inbox's suggestions to explore, with each list (`InboxSummary.suggestions`): a newer one than last time
+   * is told as a reply is (`done`), with the topic. The first it hears is where it starts; while the page comes
+   * back with push on, the push told of it already. Called before `heard`, which ends that.
+   */
+  heardSuggestions(s: InboxSuggestions | undefined): void {
+    const before = this.suggestion;
+    this.suggestion = { newest: s?.newest };
+    if (!before || !s || s.newest === before.newest || this.rebase) return;
+    if (!wanted('done', this.env.prefs())) return;
+    const tell = () => this.handleSuggestion(s);
+    if (this.env.visible()) tell();
+    else this.env.later(tell, BACKGROUND_DELAY_MS);
+  }
+
+  private handleSuggestion(s: InboxSuggestions): void {
+    const p = this.env.prefs();
+    const visible = this.env.visible();
+    const act = alertActions(
+      { notify: p.notify && this.env.allowed(), sound: p.sound },
+      { visible, focused: this.env.focused(), viewing: false, pushActive: this.env.pushActive() },
+    );
+    if (!visible && !act.sound && !act.notify) return;
+    if (!claimAlert(this.env.storage, `suggestion:${s.newest}`, this.id, this.env.now())) return;
+    if (act.sound) this.env.play('done');
+    const m = this.deps.suggestionMessages?.();
+    if (act.notify && m) {
+      void this.env
+        .show(m.notifyTitle(s.unread), s.topic, 'relay-suggestions', INBOX_HASH)
+        .catch((err: unknown) => console.warn('[alerts] could not show a notification:', err));
     }
   }
 

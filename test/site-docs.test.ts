@@ -493,7 +493,7 @@ describe('the docs', () => {
       'per-member',
     ];
     // At the end, in the page's Advanced fold: the sign-in settings at the bottom of Settings → Apps, and what
-    // Settings → Advanced holds (the tool library, then Labs and its two parts).
+    // Settings → Advanced holds (the tool library, then Labs and its three parts).
     const advanced = [
       'oauth-settings',
       'google-oauth-setup',
@@ -508,6 +508,7 @@ describe('the docs', () => {
       'labs',
       'labs-tools',
       'long-term-memory',
+      'suggestions-to-explore',
     ];
     const order = [...steps, 'trouble', ...advanced];
     const pages = docs.filter((d) => d.path === 'docs/tools/');
@@ -550,7 +551,7 @@ describe('the docs', () => {
       expect(parents('trouble')).toEqual([]);
       for (const id of ['library', 'mcp-servers', 'skills', 'memory', 'hooks', 'default-team-checks'])
         expect(parents(id).slice(0, 2)).toEqual([more, zh ? '工具庫' : 'Tool library']);
-      for (const id of ['own-setup', 'labs', 'labs-tools', 'long-term-memory']) expect(parents(id)[0]).toBe(more);
+      for (const id of ['own-setup', 'labs', 'labs-tools', 'long-term-memory', 'suggestions-to-explore']) expect(parents(id)[0]).toBe(more);
       for (const [section, assets] of Object.entries({
         'oauth-settings': ['tools-oauth-accounts'],
         'google-oauth-setup': ['google-cloud-client-details', 'tools-oauth-settings'],
