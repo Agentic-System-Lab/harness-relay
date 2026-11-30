@@ -19,7 +19,7 @@
     <meta property="og:title" content="加入成員 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="安裝成員的程式、登入並在「模型連線」設定開源成員的 API Key 或自訂端點，也可以新增帳號、查看方案用量和選擇首席成員。"
+      content="安裝成員的程式、登入並在「模型連線」設定開源成員的 API Key 或自訂端點，也可以新增帳號、查看方案用量和選擇首席成員；首席成員也會保存長期記憶、主動提議探索的主題。"
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/agents/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-zh-TW.png?v=718f767a53" />
@@ -258,6 +258,8 @@
                 <li><a href="#models" aria-label="預設模型與首席成員概覽">概覽</a></li>
                 <li><a href="#default-model">預設模型與推理強度</a></li>
                 <li><a href="#lead-agent">選擇首席成員</a></li>
+                <li><a href="#long-term-memory">長期記憶</a></li>
+                <li><a href="#suggestions-to-explore">主動提議探索</a></li>
               </ol>
             </details>
           </li>
@@ -409,10 +411,10 @@
           </p>
           <h3 id="lead-agent">選擇首席成員</h3>
           <p>
-            <b>設定 → 成員 → 首席成員</b>決定由哪位成員（以及選填的模型與推理強度）為每個問題設計團隊、審閱團隊的回覆、替新對話命名並歸進你的群組，並在長期記憶開啟時整理它。請選一位已登入的成員，或已有模型來源的開源成員。通常小而快的模型就夠用。
+            <b>設定 → 成員 → 首席成員</b>決定由哪位成員（以及選填的模型與推理強度）為每個問題設計團隊、審閱團隊的回覆、替新對話命名並歸進你的群組、整理長期記憶，並主動提議探索的主題（兩者見下方）。請選一位已登入的成員，或已有模型來源的開源成員。通常小而快的模型就夠用。
           </p>
           <p>
-            你要求時，它也會替你撰寫：依一句話寫好範本、<a href="../teams/#checks">團隊檢查</a>或<a href="../automations/#create">自動任務</a>，以及<a href="../conversations/#conversation-groups">整理群組</a>的建議。它寫的內容由你看過，你儲存之前什麼都不會保存。它旁邊的<b>自動為新對話命名</b>預設開啟：取消勾選，新對話就沿用第一則訊息的第一行當標題。
+            你要求時，它也會替你撰寫：依一句話寫好範本、<a href="../teams/#checks">團隊檢查</a>或<a href="../automations/#create">自動任務</a>，以及<a href="../conversations/#conversation-groups">整理群組</a>的建議。它寫的內容由你看過，你儲存之前什麼都不會保存。它旁邊的<b>自動為新對話命名</b>預設開啟：取消勾選，新對話就沿用第一則訊息的第一行當標題。同一張卡片下方的<b>長期記憶</b>與<b>主動提議探索</b>也預設開啟，都可以在那裡調整或關閉。
           </p>
           <figure class="doc-figure">
             <img
@@ -424,6 +426,34 @@
             />
             <figcaption>首席成員也可以選用自訂端點提供的模型。<a href="../../use-cases/#contract-review">在自己的模型伺服器上修訂合約</a>示範了這項設定。</figcaption>
           </figure>
+          <h3 id="long-term-memory">長期記憶</h3>
+          <p>
+            預設開啟，在<b>設定 → 成員 → 首席成員 → 長期記憶</b>。成員會把在對話中學到、之後的對話也用得到的事記下來，例如你的偏好和決定，或查證過的事實；在你要它記住某件事，或明顯值得保留時記下。每則記憶都會顯示在記下它的回覆下方的<b>長期記憶</b>卡片裡，你可以在那裡擱置或還原它。釘選的記憶會帶進每個對話；其他記憶在和你說的話相關時才提供給成員。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/tools-memory-card-zh-TW.webp"><img src="../../../assets/media/docs/tools-memory-card-zh-TW.webp" width="754" height="78" alt="回覆下方的長期記憶卡片：記下「我們都在週五發版，週一不發版」，標示使用中，並有擱置按鈕。" loading="lazy" /></a>
+            <figcaption>記下記憶的回覆下方的卡片。</figcaption>
+          </figure>
+          <p>
+            卡片的同一部分可以搜尋、新增、編輯、釘選、擱置與刪除記憶，也可以選擇新記憶是否要等你保留。首席成員會不時對照記憶來自的對話整理它們，也可以按<b>立即整理</b>馬上進行；它從不修改你寫的記憶，成員也從不刪除記憶。取消勾選<b>讓成員讀取和記下長期記憶</b>就會關閉，記憶本身會保留。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/agents-lead-memory-zh-TW.webp"><img src="../../../assets/media/docs/agents-lead-memory-zh-TW.webp" width="626" height="780" alt="首席成員卡片裡開啟的長期記憶：三個開關、立即整理、新增記憶的輸入框，以及三則使用中的記憶，其中一則已釘選，每則都標出怎麼知道的、作者，以及釘選或取消釘選、編輯與擱置按鈕。" loading="lazy" /></a>
+            <figcaption>依狀態列出每則記憶，以及作者和來自哪個對話。</figcaption>
+          </figure>
+          <h3 id="suggestions-to-explore">主動提議探索</h3>
+          <p>
+            預設開啟，在<b>設定 → 成員 → 首席成員 → 主動提議探索</b>。首席成員會不時看看你最近在對話裡問了什麼，提議最多三個你可能想進一步了解的主題，每則都寫著為什麼提議、來自哪個對話。它們放在通知收件匣的<b>可以探索的主題</b>裡等你，鈴鐺也會算進你還沒看過的提議。
+          </p>
+          <ul>
+            <li><b>探索</b>會以這個主題開一個唯讀的新對話，由首席成員組隊，團隊立刻回答。</li>
+            <li><b>沒興趣</b>可以寫原因（選填）。之後的提議會知道你探索了什麼、對什麼沒興趣，越來越符合你的需要。提議過的主題只要還保留著就不會再提，但換個說法可能再出現。</li>
+            <li><b>不先問我，直接探索，完成後通知我</b>要你勾選才會開啟，會讓每則新提議立刻開一個唯讀的對話，需要你核准的事都會被拒絕，回覆完成時通知你。</li>
+            <li><b>也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話</b>要你勾選才會開啟，會加上你自己直接使用 Claude Code、Codex 等成員的程式時打的字：不讀它們的回覆、執行的指令或你的檔案。Harness Relay 執行的對話不讀，靠的是它的執行回報的 id 與各程式自己的標記。看起來像金鑰、權杖或密碼的字會先遮掉。</li>
+          </ul>
+          <p>
+            它每天最多自己找一次，而且要你送出幾則新的訊息之後；也可以按<b>立即找</b>馬上找。卡片依狀態列出每則提議，可以在那裡探索、標為沒興趣或忘掉。取消勾選<b>從我的對話整理出可能感興趣的主題，主動提議探索</b>就會關閉。它讀的內容會交給首席成員的模型，使用首席成員的帳號。
+          </p>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">

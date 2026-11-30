@@ -26,7 +26,7 @@ interface Props {
  * The notification inbox (the bell beside the sidebar's collapse button): what the team told the user,
  * the newest first, kept by the server for every signed-in browser (src/server/inbox.ts). Each one
  * opens its chat, which marks that chat's notifications read; the footer marks them all read, or
- * clears them. Above them, the suggestions to explore that wait for the user's answer (Labs), each with
+ * clears them. Above them, the suggestions to explore that wait for the user's answer (the lead member's), each with
  * Explore and Not interested, marked seen once shown. Rendered on the page's body, as the sidebar is moved on
  * a phone (a transform), which would carry a fixed dialog with it.
  */

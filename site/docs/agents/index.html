@@ -19,7 +19,7 @@
     <meta property="og:title" content="Add members · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Install your members’ programs, sign them in and use Model connections to give members API keys or your own endpoint. Add accounts, check plan usage and choose the lead member."
+      content="Install your members’ programs, sign them in and use Model connections to give members API keys or your own endpoint. Add accounts, check plan usage and choose the lead member, which also keeps long-term memory and suggests topics to explore."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/agents/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png?v=3ee29217fc" />
@@ -261,6 +261,8 @@
                 <li><a href="#models" aria-label="Default models and the lead member overview">Overview</a></li>
                 <li><a href="#default-model">Default model and reasoning effort</a></li>
                 <li><a href="#lead-agent">Choose the lead member</a></li>
+                <li><a href="#long-term-memory">Long-term memory</a></li>
+                <li><a href="#suggestions-to-explore">Suggestions to explore</a></li>
               </ol>
             </details>
           </li>
@@ -443,7 +445,7 @@
           <h3 id="lead-agent">Choose the lead member</h3>
           <p>
             <b>Settings → Members → Lead member</b> picks the member, and optionally its model and effort, that designs a team for each
-            question, reviews the team's replies, names new chats and sorts them into your groups, and tidies the long-term memory while it is on. Choose one that is signed in, or an
+            question, reviews the team's replies, names new chats and sorts them into your groups, keeps the long-term memory tidy and suggests topics to explore (both below). Choose one that is signed in, or an
             open-source member with a model backend. A small, fast model is usually enough.
           </p>
           <p>
@@ -451,7 +453,8 @@
             <a href="../automations/#create">automation</a> from a sentence, and suggestions to
             <a href="../conversations/#conversation-groups">organize your groups</a>. You review what it wrote, and nothing is
             saved until you save it. <b>Name new chats</b>, beside it, is on by default: untick it to keep naming new chats
-            after the first line of their first message.
+            after the first line of their first message. <b>Long-term memory</b> and <b>Suggestions to explore</b>, below it in
+            the same card, are on by default too, and each can be adjusted or turned off there.
           </p>
           <figure class="doc-figure">
             <img
@@ -463,6 +466,52 @@
             />
             <figcaption>The lead member can use a model from your custom endpoint. See the <a href="../../use-cases/#contract-review">contract review example</a> for this setup.</figcaption>
           </figure>
+          <h3 id="long-term-memory">Long-term memory</h3>
+          <p>
+            On by default, in <b>Settings → Members → Lead member → Long-term memory</b>. Members save what they learn in a chat
+            that later chats can use, such as your preferences and decisions or a fact they checked, when you ask them to
+            remember something or when it is clearly worth keeping. Each note shows in a <b>Long-term memory</b> card under the
+            reply that saved it, where you can set it aside or restore it. Pinned notes come with every chat; the others reach a
+            member when they bear on what you said.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/tools-memory-card-en.webp"><img src="../../assets/media/docs/tools-memory-card-en.webp" width="754" height="78" alt="A Long-term memory card under a reply: Saved, We release on Fridays, never on Mondays, In use, and a Set aside button." loading="lazy" /></a>
+            <figcaption>The card under a reply that saved a note.</figcaption>
+          </figure>
+          <p>
+            The same part of the card lets you search, add, edit, pin, set aside and delete notes, and choose whether new notes
+            wait for you to keep them. Now and then the lead member tidies them against the chats they came from, or at once
+            with <b>Tidy up now</b>; it never changes notes you wrote, and members never delete a note. Untick
+            <b>Let members read and save long-term memory</b> to turn it off; the notes stay.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/agents-lead-memory-en.webp"><img src="../../assets/media/docs/agents-lead-memory-en.webp" width="626" height="820" alt="The Long-term memory part of the Lead member card, on: its three switches, Tidy up now, a box to add a note, and three notes in use, one pinned, each with how it is known, who wrote it and its Pin or Unpin, Edit and Set aside buttons." loading="lazy" /></a>
+            <figcaption>Every note, by state, with who wrote it and the chat it came from.</figcaption>
+          </figure>
+          <h3 id="suggestions-to-explore">Suggestions to explore</h3>
+          <p>
+            On by default, in <b>Settings → Members → Lead member → Suggestions to explore</b>. Now and then the lead member reads
+            what you asked lately in your chats and suggests up to three topics you may want to explore further, each with why
+            it was suggested and the chat it came from. They wait in the notification inbox, under <b>Worth exploring</b>, and
+            the bell counts the ones you have not seen.
+          </p>
+          <ul>
+            <li><b>Explore</b> opens a new chat on the topic, read-only, where the lead member builds a team that answers at
+              once.</li>
+            <li><b>Not interested</b> takes a reason if you like. Later suggestions are told what you explored and what you
+              declined, so they fit you better. The same topic is not suggested again while its suggestion is kept, though one in other words may be.</li>
+            <li><b>Explore without asking, and tell me when it's done</b>, off until you tick it, starts each new suggestion's
+              chat at once, read-only, refusing anything that would need your approval, and tells you when its reply is done.</li>
+            <li><b>Also read my own sessions with these programs outside Harness Relay</b>, off until you tick it, adds what you
+              typed yourself in Claude Code, Codex and the other programs members run on, when you used them on their own: never
+              their replies, the commands they ran or your files. Sessions Harness Relay ran are left out, by the ids its runs
+              report and the programs' own marks. Anything that looks like a key, token or password is blanked first.</li>
+          </ul>
+          <p>
+            It looks by itself at most once a day, once you have sent a few new messages, or at once with <b>Look now</b>. The
+            card lists every suggestion by state, where you can explore, decline or forget one. Untick <b>Suggest topics to
+            explore from my chats</b> to turn it off. What it reads goes to the lead member's model, on the lead member's account.
+          </p>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">

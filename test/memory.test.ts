@@ -5,6 +5,7 @@
  */
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../src/server/config';
 import { openDatabase } from '../src/server/db';
 import { applyTidy, buildTidyPrompt, cleanNoteText, LongTermMemory, memorySeenKey, parseTidyReply } from '../src/server/memory';
 import { withLang } from '../src/server/i18n';
@@ -407,7 +408,7 @@ describe('LongTermMemory', () => {
     const store = new Store(db);
     const cards: [string, string][] = [];
     const memory = new LongTermMemory(store, new SettingsStore(db), { cardChanged: (n, status) => cards.push([n.id, status]) });
-    // An experiment in Labs, off until the user turns it on: these tests are about it on.
+    // On by default, but off in the tests (`RELAY_LONG_TERM_MEMORY=off`, test/setup.ts): these tests are about it on.
     memory.updateSettings({ enabled: true });
     const conv: Conversation = {
       id: 'c1',
@@ -601,12 +602,8 @@ describe('LongTermMemory', () => {
     expect(cards.map(([id]) => id)).toEqual(['m_a', 'm_b', 'm_ab']);
   });
 
-  it('is off until the user turns it on: nothing saved or given meanwhile', () => {
-    const db = openDatabase(':memory:');
-    const store = new Store(db);
-    const memory = new LongTermMemory(store, new SettingsStore(db));
-    expect(memory.config).toEqual({ enabled: false, review: false, autoTidy: true });
-    store.create({
+  it('is on by default unless the environment turned it off, and an off the user saved stays off', () => {
+    const conv: Conversation = {
       id: 'c1',
       title: 'Chat',
       createdAt: 0,
@@ -616,8 +613,34 @@ describe('LongTermMemory', () => {
       messages: [],
       agentState: {},
       worktrees: {},
-    });
-    expect(memory.view().notes).toEqual([]);
+    };
+    const was = CONFIG.longTermMemory;
+    try {
+      // Nothing saved yet: on, its other switches as they were, and members told of it.
+      CONFIG.longTermMemory = true;
+      const db = openDatabase(':memory:');
+      const store = new Store(db);
+      const memory = new LongTermMemory(store, new SettingsStore(db));
+      expect(memory.config).toEqual({ enabled: true, review: false, autoTidy: true });
+      expect(memory.forBriefing(conv)).toEqual({ pinned: [], review: false });
+      // Turned off by the user: off from then on, after a restart too, whatever the default.
+      memory.updateSettings({ enabled: false });
+      expect(new LongTermMemory(store, new SettingsStore(db)).config.enabled).toBe(false);
+      expect(memory.forBriefing(conv)).toBeUndefined();
+
+      // RELAY_LONG_TERM_MEMORY=off: off until the user turns it on, with nothing saved or given meanwhile.
+      CONFIG.longTermMemory = false;
+      const other = openDatabase(':memory:');
+      const off = new LongTermMemory(new Store(other), new SettingsStore(other));
+      expect(off.config).toEqual({ enabled: false, review: false, autoTidy: true });
+      expect(off.forBriefing(conv)).toBeUndefined();
+      expect(off.view().notes).toEqual([]);
+      // Turned on by the user: on, whatever the environment says.
+      off.updateSettings({ enabled: true });
+      expect(new LongTermMemory(new Store(other), new SettingsStore(other)).config.enabled).toBe(true);
+    } finally {
+      CONFIG.longTermMemory = was;
+    }
   });
 
   it('keeps its settings across a restart', () => {

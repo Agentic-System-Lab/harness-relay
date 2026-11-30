@@ -3462,7 +3462,7 @@ export const en: Messages = {
     themes: { system: 'Follow system', light: 'Light', dark: 'Dark' },
     lead: 'Lead member',
     leadHint:
-      'For each new question, this member reads the question and the conversation so far, then keeps the current team, picks a template, adapts one, or designs a new team.',
+      'For each new question, this member reads the question and the conversation so far, then keeps the current team, picks a template, adapts one, or designs a new team. It also names new chats, keeps long-term memory and suggests topics to explore: each is on unless you turn it off here.',
     chatTitles: 'Name new chats',
     chatTitlesHint:
       'The lead member gives each new chat a short title from its first message, in the background; a title you changed yourself stays. With groups, this is the same request as sorting.',
@@ -3744,7 +3744,7 @@ export const en: Messages = {
   inbox: {
     open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
     title: 'Notifications',
-    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question), the same in every signed-in browser. Opening its chat marks it read. With suggestions to explore on in Labs, the topics the lead member suggests wait here too.',
+    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question), the same in every signed-in browser. Opening its chat marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
     empty: 'When the team is done, or needs you to decide, it shows up here.',
     unread: (n) => `${n} unread`,
     unreadMark: 'Unread',
@@ -3960,9 +3960,9 @@ export const en: Messages = {
         action: 'Install Cua',
       },
       {
-        title: 'Labs',
-        body: 'Where supported, try CodeAct or RLM for tools. Turn on long-term memory across chats, or let the lead member suggest topics from your chats and learn what you decline. All off by default.',
-        action: 'Open Labs',
+        title: 'Lead member',
+        body: 'Besides building teams, the lead member keeps long-term memory across chats and suggests topics to explore, learning what you decline. Both are on; adjust or turn them off in its settings.',
+        action: 'Open its settings',
       },
     ],
   },

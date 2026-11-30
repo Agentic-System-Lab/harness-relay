@@ -209,7 +209,7 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('mic, attach files or folders');
     await expect(listed(page, 'While the team works')).toContainText('Updated');
     await expect(listed(page, 'After a reply')).toContainText('Updated');
-    await expect(listed(page, 'Labs')).not.toContainText('Updated');
+    await expect(listed(page, 'Lead member')).not.toContainText('Updated');
     // The chat's computer is new since then: unread, not updated; the apps topic, now with the tool library, updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await expect(listed(page, 'Common apps')).toContainText('Updated');
@@ -226,13 +226,15 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    await listed(page, 'Labs').click();
-    await expect(tour(page)).toContainText('CodeAct');
-    await expect(tour(page)).toContainText('RLM');
+    // Long-term memory and suggestions to explore, Labs' before: the lead member's, on by default.
+    await listed(page, 'Lead member').click();
     await expect(tour(page)).toContainText('long-term memory');
-    await tour(page).getByRole('link', { name: 'Open Labs' }).click();
-    await expect(page).toHaveURL(/#\/settings\/labs$/);
-    await expect(page.locator('#settings-labs')).toBeInViewport();
+    await expect(tour(page)).toContainText('suggests topics to explore');
+    await expect(tour(page)).toContainText('Both are on');
+    await tour(page).getByRole('link', { name: 'Open its settings' }).click();
+    await expect(page).toHaveURL(/#\/settings\/lead$/);
+    await expect(page.locator('#settings-lead')).toBeInViewport();
+    await expect(page.locator('#settings-lead').getByRole('group', { name: 'Long-term memory' })).toBeVisible();
     await page.goBack();
     await page.reload();
     await appShown(page);

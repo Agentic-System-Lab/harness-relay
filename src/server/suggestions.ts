@@ -19,6 +19,7 @@ import {
 import { runners } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { questionDir } from './cliSubModel';
+import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
 import { currentLang, t, withLang } from './i18n';
@@ -30,7 +31,7 @@ import type { SettingsStore } from './settings';
 import type { Store } from './store';
 
 /*
- * Suggestions to explore (Settings → Advanced → Labs; docs/architecture.md, "Suggestions to explore"): now
+ * Suggestions to explore (Settings → Members → Lead member; docs/architecture.md, "Suggestions to explore"): now
  * and then the lead agent looks through what the user said lately in their chats (and, only when the user
  * allows it, in their own sessions with the CLIs outside Harness Relay: `outsideHistory.ts`) and finds a few
  * topics they would likely want to explore further. Each one waits in the inbox (the sidebar's bell) for the
@@ -41,14 +42,20 @@ import type { Store } from './store';
  *
  * What the user answered is given to every later pass, so that it suggests more of what was explored and
  * none of what was declined: that is how it comes to know what the user cares about. The user sees every
- * answer in Labs and can forget one.
+ * answer in Settings and can forget one.
  *
  * A pass is one read-only run of the lead agent with no session kept (`freshState`), in an empty folder of
- * its own, asked for a JSON object; what it is given is data, never instructions. Nothing runs while this is
- * off (the default), and nothing outside Harness Relay is read unless `outside` is on.
+ * its own, asked for a JSON object; what it is given is data, never instructions. It is on by default: nothing
+ * runs while the user (or `RELAY_SUGGESTIONS=off`) has it off, and nothing outside Harness Relay is read unless
+ * `outside` is on (off by default).
  */
 
-const DEFAULT_SETTINGS: SuggestionSettings = { enabled: false, autoExplore: false, outside: false };
+/**
+ * Until the user changes them in Settings → Members → Lead member: on, unless the environment turned it off
+ * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), without exploring by itself or reading outside sessions; a
+ * choice the user saved, off included, stays.
+ */
+const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: false });
 
 /** How often the timer asks whether a pass is due (it also is after each run). */
 export const LOOK_CHECK_MS = 30 * 60_000;
@@ -135,11 +142,12 @@ export class Suggestions {
     }
     const s = raw.settings ?? ({} as Partial<SuggestionSettings>);
     const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+    const d = defaultSettings();
     return {
       settings: {
-        enabled: flag(s.enabled, DEFAULT_SETTINGS.enabled),
-        autoExplore: flag(s.autoExplore, DEFAULT_SETTINGS.autoExplore),
-        outside: flag(s.outside, DEFAULT_SETTINGS.outside),
+        enabled: flag(s.enabled, d.enabled),
+        autoExplore: flag(s.autoExplore, d.autoExplore),
+        outside: flag(s.outside, d.outside),
       },
       ...(raw.lastPass && typeof raw.lastPass.at === 'number' ? { lastPass: raw.lastPass } : {}),
       ...(typeof raw.since === 'number' ? { since: raw.since } : {}),

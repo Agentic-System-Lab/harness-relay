@@ -11,9 +11,9 @@ export function memoryCounts(notes: readonly MemoryNote[]): Record<MemoryState, 
 }
 
 /**
- * Whether Settings → Advanced → Labs → Long-term memory shows more than its explanation and its switch: while it is
- * on, or while notes are kept (to look through, change or delete with it off). Off with none, it is only
- * an experiment to turn on.
+ * Whether Settings → Members → Lead member → Long-term memory shows more than its explanation and its switch: while
+ * it is on (the default), or while notes are kept (to look through, change or delete with it off). Turned off with
+ * none, it is only its switch, to turn on again.
  */
 export function memoryManaged(view: Pick<MemoryView, 'settings' | 'notes'>): boolean {
   return view.settings.enabled || view.notes.length > 0;

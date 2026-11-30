@@ -55,6 +55,16 @@ export interface ServerConfig extends ServerLimits {
    */
   chatTitles: boolean;
   /**
+   * Whether long-term memory is on (`LongTermMemory.config`), until it is changed in Settings → Members → Lead
+   * member: on unless `RELAY_LONG_TERM_MEMORY=off`.
+   */
+  longTermMemory: boolean;
+  /**
+   * Whether the lead agent suggests topics to explore from the user's chats (`Suggestions.config`), until it is
+   * changed in Settings → Members → Lead member: on unless `RELAY_SUGGESTIONS=off`.
+   */
+  suggestions: boolean;
+  /**
    * RLM mode (`RELAY_RLM=<backend>/<model>`, a model connection of Settings), as Labs' mode until it is
    * changed there: `run_code` keeps a `state` for the rest of the agent's turn and gives the code
    * `llm_query()`, a question to this sub-model, which the server asks with no tools (`llmQuery.ts`). It
@@ -202,7 +212,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const rlmModel = rlm();
   const runCode = onOff('RELAY_RUN_CODE');
   // On unless set to off.
-  const chatTitles = env.RELAY_CHAT_TITLES?.trim() ? onOff('RELAY_CHAT_TITLES') : true;
+  const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
+  const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
+  const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
+  const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   if (rlmModel && env.RELAY_RUN_CODE?.trim().toLowerCase() === 'off')
     problems.push('RELAY_RLM needs run_code: leave RELAY_RUN_CODE unset, or set it to on.');
 
@@ -232,6 +245,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     microsoftSmtp: mailServer('RELAY_MICROSOFT_SMTP', 'smtp'),
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
+    longTermMemory,
+    suggestions,
     ...(rlmModel ? { rlmModel } : {}),
     renderApiUrl: local('RELAY_RENDER_API_URL'),
     neonApiUrl: local('RELAY_NEON_API_URL'),

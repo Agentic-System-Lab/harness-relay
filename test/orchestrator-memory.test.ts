@@ -6,6 +6,7 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONFIG } from '../src/server/config';
 import { MEMORY_LIMITS, type MemoryNote } from '../src/shared/types';
 import { agentMessages, calls, conversation, fake, finish, orchestrator, store, textOf } from './orchestrator-harness';
 
@@ -19,8 +20,8 @@ const note = (over: Partial<MemoryNote> & { id: string; text: string }): MemoryN
 });
 
 describe('long-term memory in team runs', () => {
-  // An experiment in Labs, off until the user turns it on: these tests are about it on (the harness's
-  // own beforeEach, which makes `orchestrator`, runs first).
+  // On by default, but off in the tests (`RELAY_LONG_TERM_MEMORY=off`, test/setup.ts): these tests are about it
+  // on (the harness's own beforeEach, which makes `orchestrator`, runs first).
   beforeEach(() => orchestrator.memory.updateSettings({ enabled: true }));
 
   it("takes a reply's blocks out of its text, records them, and tells the next teammate", async () => {
@@ -101,6 +102,24 @@ describe('long-term memory in team runs', () => {
     expect(card()).toMatchObject({ notes: [{ id: n!.id, status: 'archived' }] });
     orchestrator.memory.remove(n!.id);
     expect(card()).toMatchObject({ notes: [{ id: n!.id, status: 'deleted' }] });
+  });
+
+  it('is on in a new install, with nothing turned on: members are told of it and a note is kept', async () => {
+    const was = CONFIG.longTermMemory;
+    store.saveMemoryMeta('{}');
+    CONFIG.longTermMemory = true;
+    try {
+      expect(orchestrator.memory.config.enabled).toBe(true);
+      const conv = conversation({ mode: 'relay' });
+      fake.reply = () => 'Noted.\n<remember basis="user">Releases go out on Fridays.</remember>';
+      await orchestrator.send(conv.id, 'We release on Fridays.');
+      await finish(conv.id);
+      expect(calls.find((c) => c.name === 'Alice')!.systemPrompt).toContain('# Long-term memory');
+      expect(textOf(agentMessages(store.get(conv.id)!)[0]!)).toBe('Noted.');
+      expect(orchestrator.memory.view().notes).toMatchObject([{ text: 'Releases go out on Fridays.', state: 'active' }]);
+    } finally {
+      CONFIG.longTermMemory = was;
+    }
   });
 
   it('leaves the blocks and says nothing about memory while it is off', async () => {

@@ -18,6 +18,8 @@ describe('server configuration from the environment', () => {
       voiceDir: undefined,
       runCode: false,
       chatTitles: true,
+      longTermMemory: true,
+      suggestions: true,
       headlessWindows: false,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
@@ -29,6 +31,8 @@ describe('server configuration from the environment', () => {
       RELAY_VOICE_MODEL_BASE_URL: '',
       RELAY_RUN_CODE: ' ',
       RELAY_CHAT_TITLES: ' ',
+      RELAY_LONG_TERM_MEMORY: '',
+      RELAY_SUGGESTIONS: ' ',
     });
     expect(blank).toEqual({ config, problems: [] });
   });
@@ -38,6 +42,23 @@ describe('server configuration from the environment', () => {
     expect(readConfig({ RELAY_CHAT_TITLES: 'on' }).config.chatTitles).toBe(true);
     expect(readConfig({ RELAY_CHAT_TITLES: ' OFF ' })).toMatchObject({ config: { chatTitles: false }, problems: [] });
     expect(readConfig({ RELAY_CHAT_TITLES: 'sometimes' }).problems).toEqual(['RELAY_CHAT_TITLES=sometimes is neither on nor off.']);
+  });
+
+  it('keeps long-term memory and suggestions to explore on unless each is set to off, and refuses a value that is neither', () => {
+    expect(readConfig({})).toMatchObject({ config: { longTermMemory: true, suggestions: true }, problems: [] });
+    expect(readConfig({ RELAY_LONG_TERM_MEMORY: 'On', RELAY_SUGGESTIONS: 'on' }).config).toMatchObject({
+      longTermMemory: true,
+      suggestions: true,
+    });
+    expect(readConfig({ RELAY_LONG_TERM_MEMORY: ' off ' })).toMatchObject({
+      config: { longTermMemory: false, suggestions: true },
+      problems: [],
+    });
+    expect(readConfig({ RELAY_SUGGESTIONS: 'OFF' })).toMatchObject({ config: { longTermMemory: true, suggestions: false }, problems: [] });
+    expect(readConfig({ RELAY_LONG_TERM_MEMORY: 'yes', RELAY_SUGGESTIONS: '0' }).problems).toEqual([
+      'RELAY_LONG_TERM_MEMORY=yes is neither on nor off.',
+      'RELAY_SUGGESTIONS=0 is neither on nor off.',
+    ]);
   });
 
   it('turns on RLM mode with its sub-model as <backend>/<model>, which turns run_code on too', () => {

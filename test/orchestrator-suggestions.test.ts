@@ -26,6 +26,7 @@ import {
 const { createApp } = await import('../src/server/app');
 const { ProviderService } = await import('../src/server/providers');
 const { Suggestions, LOOK_MIN_GAP_MS } = await import('../src/server/suggestions');
+const { CONFIG } = await import('../src/server/config');
 
 const PLAN = '```json\n{"choice": "template", "templateId": "builtin-general", "reason": "It fits."}\n```';
 
@@ -335,6 +336,39 @@ describe('a pass by itself', () => {
     expect(last!.quiet).toBeUndefined();
     own.stopAll();
   });
+
+  it('runs in a new install with nothing turned on (off in the tests), asking before exploring and reading nothing outside', async () => {
+    // Off in the tests (`RELAY_SUGGESTIONS=off`, test/setup.ts), so that the chats below start no pass of their own.
+    await chat('Build speed', 'How do I make our CI build faster?', 'And with Docker layers?', 'What about remote caching?');
+    const was = CONFIG.suggestions;
+    CONFIG.suggestions = true;
+    const explored: string[] = [];
+    const own = new Suggestions(store, settings, {
+      explore: async (s) => {
+        explored.push(s.id);
+        return 'x';
+      },
+    });
+    try {
+      expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: false });
+      fake.suggestReply = reply(idea());
+      calls.length = 0;
+      own.maybeLook();
+      await own.settled();
+      expect(calls.filter((c) => c.name === 'suggester')).toHaveLength(1);
+      expect(own.view()).toMatchObject({ lastPass: { chats: 1, outside: 0, made: 1 }, suggestions: [{ state: 'waiting' }] });
+      expect(own.inbox()).toHaveLength(1);
+      expect(explored).toEqual([]);
+      // Turned off by the user: off from then on, whatever the default; the inbox shows none.
+      own.updateSettings({ enabled: false });
+      const again = new Suggestions(store, settings, { explore: async () => 'x' });
+      expect(again.config.enabled).toBe(false);
+      expect(again.inbox()).toEqual([]);
+    } finally {
+      CONFIG.suggestions = was;
+      own.stopAll();
+    }
+  });
 });
 
 describe('the HTTP API', () => {
@@ -349,6 +383,7 @@ describe('the HTTP API', () => {
   it('switches it on, looks, shows the inbox its suggestions, and takes the answers', async () => {
     const a = app();
     await chat('Build speed', 'How do I make our CI build faster?');
+    // Off here as RELAY_SUGGESTIONS=off says (test/setup.ts); on by default elsewhere.
     expect(((await (await req(a, '/api/suggestions')).json()) as SuggestionsView).settings).toEqual({
       enabled: false,
       autoExplore: false,

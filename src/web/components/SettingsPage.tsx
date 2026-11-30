@@ -55,6 +55,7 @@ import { PROVIDER_COLOR, accountName, accountOf, accountState, inheritModelLabel
 import { AccountPicker } from './AccountPicker';
 import { BackendsCard } from './BackendsSettings';
 import { LabsCard } from './LabsSettings';
+import { LongTermMemorySection } from './LongTermMemory';
 import { CliInstall } from './CliInstall';
 import { CwdInput } from './CwdInput';
 import { LoginLinks, LoginOutput } from './LoginLinks';
@@ -70,6 +71,7 @@ import { BrowsersCard } from './BrowsersSettings';
 import { HomeScreenGuide } from './HomeScreenGuide';
 import { SessionsCard } from './SessionsSettings';
 import { SharesCard } from './SharesSettings';
+import { SuggestionsSection } from './SuggestionsSection';
 import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
 import { ToolsCard, useToolLibrary } from './ToolsSettings';
@@ -677,7 +679,10 @@ function EnvCard({ settings, onSettings }: { settings: SettingsView; onSettings:
   );
 }
 
-/** The agent that designs the team in auto-team conversations. */
+/**
+ * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
+ * here: naming new chats, long-term memory (`LongTermMemorySection`) and suggestions to explore (`SuggestionsSection`).
+ */
 function LeadCard({
   lead: saved,
   chatTitles,
@@ -816,6 +821,15 @@ function LeadCard({
         </span>
       </label>
       {note.text ? <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p> : <SavedNote shown={savedShown} />}
+      {/* What the lead member does by itself besides designing teams, each on unless turned off here, saved as switched. */}
+      <div className="settings-part" role="group" aria-labelledby="lead-memory-title">
+        <h4 id="lead-memory-title">{t.longTerm.title}</h4>
+        <LongTermMemorySection />
+      </div>
+      <div className="settings-part" role="group" aria-labelledby="lead-suggestions-title">
+        <h4 id="lead-suggestions-title">{t.suggestions.title}</h4>
+        <SuggestionsSection />
+      </div>
     </section>
   );
 }

@@ -19,9 +19,9 @@ import { SuggestionCard } from './SuggestionCard';
 const LOOK_POLL_MS = 3000;
 
 /**
- * Settings → Advanced → Labs → Suggestions to explore: its switches (the outside sessions it may read, by
+ * Settings → Members → Lead member → Suggestions to explore: its switches (the outside sessions it may read, by
  * folder), the lead agent's passes and Look now, and every suggestion by state, to explore, decline or
- * forget. Off (the default) with none kept, only its explanation and the switch that turns it on.
+ * forget. On by default; turned off with none kept, only its explanation and the switch that turns it on again.
  */
 export function SuggestionsSection() {
   const { t, lang } = useI18n();
@@ -154,7 +154,7 @@ export function SuggestionsSection() {
                   key={s.id}
                   s={s}
                   chats={view.chats}
-                  place="labs"
+                  place="settings"
                   busy={busy}
                   onExplore={async (id) => {
                     setBusy(true);

@@ -10,8 +10,12 @@ import { slow } from './timeouts';
 for (const k of Object.keys(process.env)) if (k.startsWith('RELAY_')) delete process.env[k];
 
 // The lead agent does not name new conversations unless a test turns it on (`SettingsStore.setChatTitles`):
-// a lead run for every first message would change what most tests' fake runners are asked.
+// a lead run for every first message would change what most tests' fake runners are asked. Long-term memory
+// and suggestions to explore, on by default too, are off as well unless a test turns them on
+// (`updateSettings({ enabled: true })`): one changes every briefing, the other may start a lead run after a turn.
 process.env.RELAY_CHAT_TITLES = 'off';
+process.env.RELAY_LONG_TERM_MEMORY = 'off';
+process.env.RELAY_SUGGESTIONS = 'off';
 
 /*
  * Windows' temporary folder may be named by its short 8.3 name (`C:\Users\RUNNER~1\…` for a user

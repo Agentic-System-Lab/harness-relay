@@ -26,15 +26,13 @@ import {
 } from '../labs';
 import { sectionId } from '../route';
 import { accountName } from '../util';
-import { LongTermMemorySection } from './LongTermMemory';
 import { SectionTitle } from './SectionTitle';
-import { SuggestionsSection } from './SuggestionsSection';
 
 /**
- * Settings → Advanced → Labs: experimental features, each off until the user turns it on. Its three parts: the ways
- * agents use Harness Relay's own tools, one at a time (`src/server/runCode.ts`), each explained in plain
- * words with what it is good for and what it costs; long-term memory (`LongTermMemorySection`); and suggestions
- * to explore (`SuggestionsSection`).
+ * Settings → Advanced → Labs: experimental features, each off until the user turns it on: the ways agents use
+ * Harness Relay's own tools, one at a time (`src/server/runCode.ts`), each explained in plain words with what it
+ * is good for and what it costs. (Long-term memory and suggestions to explore, once here, are the lead member's
+ * now, on by default: `LeadCard` in `SettingsPage.tsx`.)
  */
 export function LabsCard({ providers = [], catalog = [] }: { providers?: ProviderStatus[]; catalog?: ProviderModels[] }) {
   const t = useT();
@@ -202,16 +200,6 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
           </button>
         </div>
         {note && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}
-      </div>
-
-      <div className="settings-part" role="group" aria-labelledby="labs-memory-title">
-        <h4 id="labs-memory-title">{t.longTerm.title}</h4>
-        <LongTermMemorySection />
-      </div>
-
-      <div className="settings-part" role="group" aria-labelledby="labs-suggestions-title">
-        <h4 id="labs-suggestions-title">{t.suggestions.title}</h4>
-        <SuggestionsSection />
       </div>
     </section>
   );

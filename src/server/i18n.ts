@@ -617,7 +617,7 @@ const zhTW = {
   memoryOff: '長期記憶已關閉。',
   memoryNothingToTidy: '還沒有記憶可以整理。',
 
-  // Suggestions to explore (Labs)
+  // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
     notFound: '找不到這則提議',
     off: '主動提議探索已關閉。',
@@ -626,7 +626,7 @@ const zhTW = {
     full: (max: number) => `已有 ${max} 則提議等你回覆：請先回覆一些，再找新的。`,
     unparsable: '首席成員的回覆裡沒有 JSON 格式的提議。',
     chatNote: (why: string) => `首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：${why}`,
-    autoNote: '你在「實驗室」開了「不先問我，直接探索」：這個對話不經詢問就開始了，以唯讀執行，需要你核准的事都會被拒絕。',
+    autoNote: '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了，以唯讀執行，需要你核准的事都會被拒絕。',
     pushTitle: (n: number) => (n === 1 ? '有一個主題可以探索' : `有 ${n} 個主題可以探索`),
     pushExplored: (n: number) => (n === 1 ? '已替你開始探索一個主題' : `已替你開始探索 ${n} 個主題`),
   },
@@ -2244,7 +2244,7 @@ const en: ServerMessages = {
     chatNote: (why: string) =>
       `The lead member saw in your chats that you may want to know more about this, so it suggested exploring it: ${why}`,
     autoNote:
-      'You turned on "Explore without asking" in Labs: this chat started without asking you, read-only, and anything that would need your approval is refused.',
+      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you, read-only, and anything that would need your approval is refused.',
     pushTitle: (n: number) => (n === 1 ? 'Something to explore' : `${n} things to explore`),
     pushExplored: (n: number) => (n === 1 ? 'Started exploring something for you' : `Started exploring ${n} things for you`),
   },

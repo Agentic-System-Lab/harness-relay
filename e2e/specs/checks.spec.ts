@@ -387,7 +387,7 @@ test.describe('team checks', () => {
     await page.goto(`${relay.base}/#/settings/tools`);
     const hooks = await openToolCategory(page, 'Hooks');
     const checks = await openToolCategory(page, 'Default team checks');
-    // Hooks come after Memory (long-term memory is in Labs).
+    // Hooks come after Memory (long-term memory is the lead member's, in Settings → Members).
     await expect(page.locator('.library-category:has(.memory-input) + details')).toHaveAccessibleName('Hooks');
     // Settings' default in the same steps, without a fold of its own: its fields under Detailed settings, with no hooks.
     await expect(checks.locator('details.checks-editor')).toHaveCount(0);
