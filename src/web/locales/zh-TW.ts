@@ -3666,10 +3666,12 @@ export const zhTW = {
         `有測試過的新版 ${p} ${to}，這份是 ${from}。「更新」會在同一個資料夾換上 ${to}，新版能執行之前這份都留著，裝不起來就照舊用這份。登入和設定都照舊。`,
       updating: (p: string) => `正在更新 ${p}…`,
       cancelUpdate: '取消更新',
-      back: (version?: string) => (version ? `改回 v${version}` : '改回先前的版本'),
+      back: (version?: string) => (version ? `退回 v${version}` : '退回先前的版本'),
       backHint: (p: string, version?: string) =>
-        `先前的 ${p}${version ? ` v${version}` : ''} 還留在旁邊：「改回」會立刻換回它，不用下載，這一份則留在它的位置，之後還能再換回來。`,
-      wentBack: (p: string, version?: string) => `已把 ${p} 改回${version ? ` v${version}` : '先前的版本'}`,
+        `先前的 ${p}${version ? ` v${version}` : ''} 還留在旁邊：這一份有問題時，「退回」會換回它，不用下載；這一份會被刪除，之後按「更新」就會再裝回來。`,
+      confirmBack: (p: string, version?: string, current?: string) =>
+        `要把 ${p} 退回${version ? ` v${version} ` : '先前的版本'}嗎？現在這份${current ? ` v${current} ` : ''}會被刪除，之後按「更新」就會再裝回來。`,
+      wentBack: (p: string, version?: string) => `已把 ${p} 退回${version ? ` v${version}` : '先前的版本'}`,
       updateFailed: '更新失敗',
       updateKept: '原本那份還在，和更新前一樣。',
       updateCancelled: '已取消更新，原本那份還在，和更新前一樣。',

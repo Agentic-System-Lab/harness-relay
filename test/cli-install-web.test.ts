@@ -140,14 +140,12 @@ describe('cliUpdate', () => {
     expect(cliUpdate(found('0.150.0'), undefined)).toBeUndefined();
   });
 
-  it('offers nothing when the copy kept to go back to is that version already: the user went back from it', () => {
-    const wentBack = (version: string) => ourCodex({ installed: { ...ours, previous: { version, at: 100 } } });
-    expect(cliUpdate(found('0.150.0'), wentBack('0.167.0'))).toBeUndefined();
-    expect(cliUpdate(found('0.150.0'), wentBack('0.170.0'))).toBeUndefined();
-    // One kept that is older than the version checked now: the update is offered again.
-    expect(cliUpdate(found('0.150.0'), wentBack('0.160.0'))).toEqual({ tooOld: false, to: '0.167.0', from: '0.150.0' });
+  it('offers the update whatever copy is kept: a rollback deletes the newer copy, so Update installs it again', () => {
+    const keeping = (version: string) => ourCodex({ installed: { ...ours, previous: { version, at: 100 } } });
+    for (const kept of ['0.140.0', '0.160.0', '0.167.0'])
+      expect(cliUpdate(found('0.150.0'), keeping(kept))).toEqual({ tooOld: false, to: '0.167.0', from: '0.150.0' });
     // Too old to run, whatever is kept.
-    expect(cliUpdate(found('0.27.0', { tooOld: '0.133.0' }), wentBack('0.167.0'))).toMatchObject({ tooOld: true });
+    expect(cliUpdate(found('0.27.0', { tooOld: '0.133.0' }), keeping('0.167.0'))).toMatchObject({ tooOld: true });
   });
 
   it('waits for a status checked since the copy was installed or updated', () => {
@@ -278,7 +276,7 @@ describe('cliBack', () => {
   const kept = (o: Partial<NonNullable<CliInstallView['installed']>> = {}, v: Partial<CliInstallView> = {}) =>
     view({ installed: { ...ours, previous: { version: '0.160.0', at: 100 }, ...o }, ...v });
 
-  it('offers to switch to the copy an update replaced, kept beside its own', () => {
+  it('offers to roll back to the copy an update replaced, kept beside its own', () => {
     expect(cliBack(kept())).toEqual({ version: '0.160.0' });
     // A copy kept whose install recorded no version: offered all the same.
     expect(cliBack(kept({ previous: { at: 100 } }))).toEqual({});
@@ -293,7 +291,7 @@ describe('cliBack', () => {
     expect(cliBack(view({ installed: ours }))).toBeUndefined();
     expect(cliBack(kept({ inUse: false }))).toBeUndefined();
     expect(cliBack(kept({}, { job: job('running') }))).toBeUndefined();
-    // Codex needs 0.133.0 at least: a copy kept from before that is not one to go back to.
+    // Codex needs 0.133.0 at least: a copy kept from before that is not one to roll back to.
     expect(cliBack(kept({ previous: { version: '0.120.0', at: 100 } }))).toBeUndefined();
     expect(cliBack(undefined)).toBeUndefined();
   });

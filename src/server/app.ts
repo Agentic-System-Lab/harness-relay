@@ -1382,7 +1382,7 @@ export function createApp({
   // now; the copy there stays when it fails); poll GET /api/clis, stop it as an install.
   app.post('/api/clis/:provider/update', (c) => c.json(clis.update(provider(c))));
 
-  // Switch to the copy an update replaced, kept to go back to (the two folders swapped, so the user can switch again).
+  // Roll back to the copy an update replaced, kept for it: put back in place, the newer copy deleted (Update installs it again).
   app.post('/api/clis/:provider/rollback', async (c) => c.json(await clis.rollBack(provider(c))));
 
   // Stop the install (or update) under way.

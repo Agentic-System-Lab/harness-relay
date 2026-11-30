@@ -3680,10 +3680,12 @@ export const en: Messages = {
         `${p} ${to}, the version Harness Relay was checked with, is newer than this copy (${from}). Update puts ${to} in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.`,
       updating: (p) => `Updating ${p}…`,
       cancelUpdate: 'Cancel update',
-      back: (version) => (version ? `Go back to v${version}` : 'Go back to the version before'),
+      back: (version) => (version ? `Roll back to v${version}` : 'Roll back to the version before'),
       backHint: (p, version) =>
-        `The ${p} you had before${version ? `, v${version},` : ''} is kept beside this copy: Go back switches to it at once, without downloading anything, and keeps this copy in its place, so you can switch again.`,
-      wentBack: (p, version) => `Switched ${p} back${version ? ` to v${version}` : ''}`,
+        `The ${p} you had before${version ? `, v${version},` : ''} is kept beside this copy: if this copy gives trouble, Roll back puts it back without downloading anything and deletes this copy, which Update installs again when you want it.`,
+      confirmBack: (p, version, current) =>
+        `Roll ${p} back to ${version ? `v${version}` : 'the version before'}? This copy${current ? ` (v${current})` : ''} is deleted; Update installs it again when you want it.`,
+      wentBack: (p, version) => `Rolled ${p} back${version ? ` to v${version}` : ''}`,
       updateFailed: 'Update failed',
       updateKept: 'The copy you had is still there, as it was.',
       updateCancelled: 'Update cancelled: the copy you had is still there, as it was.',
