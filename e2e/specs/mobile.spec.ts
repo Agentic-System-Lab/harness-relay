@@ -969,20 +969,29 @@ test.describe('on a phone', () => {
     return { row, status, first };
   };
 
-  /** Records where the team status row is scrolled at every frame from now on (`scrolls()`, from `from`). */
+  /**
+   * Records where the team status row is scrolled at every frame from now on, with the frame's time (`frames()`,
+   * from `from`; `scrolls()` the places alone).
+   */
   const recordRowScrolls = async (page: Page) => {
     await page.evaluate(() => {
-      const w = window as unknown as { rowScrolls: number[] };
+      const w = window as unknown as { rowScrolls: { at: number; t: number }[] };
       w.rowScrolls = [];
-      const tick = () => {
+      const tick = (t: number) => {
         const row = document.querySelector('.team-status');
-        if (row) w.rowScrolls.push(row.scrollLeft);
+        if (row) w.rowScrolls.push({ at: row.scrollLeft, t });
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
     });
-    return (from = 0) => page.evaluate((from) => (window as unknown as { rowScrolls: number[] }).rowScrolls.slice(from), from);
+    const frames = (from = 0) =>
+      page.evaluate((from) => (window as unknown as { rowScrolls: { at: number; t: number }[] }).rowScrolls.slice(from), from);
+    const scrolls = async (from = 0) => (await frames(from)).map((f) => f.at);
+    return Object.assign(scrolls, { frames });
   };
+
+  /** A frame's time at 60 frames a second, in milliseconds. */
+  const FRAME_MS = 1000 / 60;
 
   test('the team status row stays on one line, brings the member at work to its start each time the work passes on, and glides back to the one that failed', async ({
     page,
@@ -1012,10 +1021,15 @@ test.describe('on a phone', () => {
     await expect.poll(async () => (await status('Analyst')).scroll, { timeout: TURN_MS }).toBe(0);
     expect((await status('Analyst')).more).toBe('end');
     // Gliding: no frame takes it most of the way at once (as when the room after the last member went first).
-    const glide = (await scrolls(forward.length)).filter((at, i, all) => i === 0 || at !== all[i - 1]);
-    const steps = glide.slice(1).map((at, i) => glide[i]! - at);
-    expect(Math.min(...steps), `went forward on its way back: ${glide.join(' ')}`).toBeGreaterThanOrEqual(-1);
-    expect(Math.max(...steps), `jumped on its way back: ${glide.join(' ')}`).toBeLessThan(0.4 * last.scroll);
+    // The frames are the page's, and a busy page (the run's end rendered) misses some while the browser glides
+    // on: a step is measured by the frames' worth of time it took, so that a late frame is not taken for a jump.
+    const frames = await scrolls.frames(forward.length);
+    const moves = frames.filter((f, i, all) => i === 0 || f.at !== all[i - 1]!.at);
+    const glide = moves.map((f) => `${f.at}@${Math.round(f.t - (moves[1] ?? f).t)}ms`).join(' ');
+    // From one frame to the next, so that the wait before the glide is not counted in its first step.
+    const steps = frames.slice(1).map((f, i) => ({ by: frames[i]!.at - f.at, frames: Math.max(1, (f.t - frames[i]!.t) / FRAME_MS) }));
+    expect(Math.min(...steps.map((s) => s.by)), `went forward on its way back: ${glide}`).toBeGreaterThanOrEqual(-1);
+    expect(Math.max(...steps.map((s) => s.by / s.frames)), `jumped on its way back: ${glide}`).toBeLessThan(0.4 * last.scroll);
   });
 
   test('in parallel, the team status row keeps the first member at work at its start as the others finish, unless the user scrolled it', async ({

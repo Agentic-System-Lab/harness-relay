@@ -12,6 +12,7 @@ import {
   replies,
   settled,
   startChat,
+  TURN_MS,
   confirmTeam,
   openMoreSettings,
   unfoldPlan,
@@ -262,12 +263,15 @@ test.describe('templates', () => {
   });
 
   test('the lead agent can pick a template as it is', async ({ page, relay }) => {
+    // Six turns, one after another (three members, two rounds): on a busy Windows runner each starts seconds
+    // after the one before (its snapshot's git processes), 6 to 10 seconds a turn in all.
+    test.setTimeout(150_000);
     const id = await startChat(page, 'Should we rewrite it? e2e:template=builtin-debate');
     await expect(awaitingPlan(page)).toContainText('Using the template "Three-way debate"');
     await page.getByRole('button', { name: 'Confirm team' }).click();
     // Its two rounds: each member answers in the first, and in the second has nothing to add. Checked
     // once the run is over, so that a slow runner's second round is not taken for the first.
-    await settled(relay, id);
+    await settled(relay, id, 2 * TURN_MS);
     for (const [name, label] of [
       ['Proposer', 'Claude Code'],
       ['Pragmatist', 'Codex'],

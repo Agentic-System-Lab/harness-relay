@@ -9,6 +9,7 @@ import {
   LEAD_REVIEW,
   awaitingPlan,
   composer,
+  DESIGN_MS,
   finishedReply,
   openNewChat,
   openTeamChat,
@@ -267,6 +268,7 @@ test.describe('lead review', () => {
   }) => {
     const id = await startChat(page, 'Build and check it', { leadReview: false });
     const card = awaitingPlan(page);
+    await expect(card).toBeVisible({ timeout: DESIGN_MS });
     const box = card.getByRole('checkbox', { name: LEAD_REVIEW });
     await expect(box).not.toBeChecked();
     await expect(card).toContainText("The team's answer is the end of it");

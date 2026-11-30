@@ -102,6 +102,19 @@ describe('following new output in the messages', () => {
     expect(followsAfterScroll(true, was(1400), at(1300))).toBe(false);
   });
 
+  it('does not take the browser moving the list up a pixel at the bottom for the reader scrolling up', () => {
+    // At the bottom (1400), a line over the message box went a fraction of a pixel shorter: the browser moved
+    // the list up a pixel. Before that scroll's event, "Still working" came over the box (32px): 33px up now.
+    const lower = (scrollTop: number) => ({ scrollTop, scrollHeight: 2000, clientHeight: 568 });
+    expect(followsAfterScroll(true, was(1400), lower(1399))).toBe(true);
+    expect(followsAfterScroll(true, was(1400), lower(1400 - BOTTOM_SLACK))).toBe(true);
+    // More than counts as the bottom is the reader's, and from short of the bottom however little.
+    expect(followsAfterScroll(true, was(1400), lower(1400 - BOTTOM_SLACK - 1))).toBe(false);
+    expect(followsAfterScroll(true, was(1400 - BOTTOM_SLACK - 1), lower(1400 - BOTTOM_SLACK - 2))).toBe(false);
+    // Nor does it start following a reader who stopped at the bottom (opening an activity row there).
+    expect(followsAfterScroll(false, was(1400), lower(1399))).toBe(false);
+  });
+
   it('keeps following while more comes in below and the list has not moved', () => {
     // It scrolled to 1400 to follow; a reply grew by 200px before the next scroll event or resize.
     expect(followsAfterScroll(true, was(1400), at(1400, 2200))).toBe(true);

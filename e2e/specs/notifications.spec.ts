@@ -11,6 +11,7 @@ import {
   send,
   settled,
   startChat,
+  TURN_MS,
 } from '../support/app';
 
 /*
@@ -166,7 +167,8 @@ test.describe('notifications and sound', () => {
     await recordAlerts(page, { prefs: { ...ON, sound: false }, allowed: true });
     await setFocused(page, false);
     await startChat(page, 'Plan the release e2e:ask', { autoConfirm: true });
-    await expect.poll(() => bodies(page), { timeout: 15_000 }).toEqual([expect.stringMatching(/^Claude asked you something\n/)]);
+    // After the lead agent's design and the start of the member's turn, each seconds on a busy Windows runner.
+    await expect.poll(() => bodies(page), { timeout: TURN_MS }).toEqual([expect.stringMatching(/^Claude asked you something\n/)]);
     expect((await recorded(page)).tones).toBe(0);
   });
 
