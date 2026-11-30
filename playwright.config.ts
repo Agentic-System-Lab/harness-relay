@@ -11,7 +11,10 @@ import { defineConfig, devices, type Project } from '@playwright/test';
  * (A phone's screen and touch are tried in `e2e/specs/mobile.spec.ts`, in each of them.)
  */
 const BROWSERS: Record<string, Project['use']> = {
-  chromium: { ...devices['Desktop Chrome'] },
+  // Smooth scrolls glide in Chromium as they do on a computer with its animations on: GitHub's Windows
+  // runners have them off (SPI_GETCLIENTAREAANIMATION), where Chromium would make each one instant,
+  // whatever reduced motion the page is told, and a glide could not be checked there.
+  chromium: { ...devices['Desktop Chrome'], launchOptions: { args: ['--enable-smooth-scrolling'] } },
   firefox: { ...devices['Desktop Firefox'] },
   webkit: { ...devices['Desktop Safari'] },
 };
