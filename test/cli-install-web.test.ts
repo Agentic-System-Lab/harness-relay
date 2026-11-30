@@ -5,6 +5,7 @@ import {
   FOLLOW_TRIES,
   anyInstalling,
   assistantReadiness,
+  cliBack,
   cliInstallShown,
   cliUpdate,
   followInstalls,
@@ -126,7 +127,7 @@ describe('cliUpdate', () => {
     expect(cliUpdate(found('0.167.0'), ourCodex())).toBeUndefined();
     expect(cliUpdate(found('0.170.1'), ourCodex())).toBeUndefined();
     expect(cliUpdate(found(undefined), ourCodex())).toBeUndefined();
-    // Grok, Cursor, Antigravity, Muse Code: their makers' newest, which they keep up to date themselves.
+    // Grok, Cursor, Antigravity, Muse Code: their makers' newest (their installers take no version).
     expect(cliUpdate(found('1.0.10', { provider: 'grok' }), ourCodex({ installs: undefined }))).toBeUndefined();
   });
 
@@ -137,6 +138,16 @@ describe('cliUpdate', () => {
     expect(cliUpdate(found('0.150.0'), ourCodex({ job: job('running') }))).toBeUndefined();
     expect(cliUpdate(undefined, ourCodex())).toBeUndefined();
     expect(cliUpdate(found('0.150.0'), undefined)).toBeUndefined();
+  });
+
+  it('offers nothing when the copy kept to go back to is that version already: the user went back from it', () => {
+    const wentBack = (version: string) => ourCodex({ installed: { ...ours, previous: { version, at: 100 } } });
+    expect(cliUpdate(found('0.150.0'), wentBack('0.167.0'))).toBeUndefined();
+    expect(cliUpdate(found('0.150.0'), wentBack('0.170.0'))).toBeUndefined();
+    // One kept that is older than the version checked now: the update is offered again.
+    expect(cliUpdate(found('0.150.0'), wentBack('0.160.0'))).toEqual({ tooOld: false, to: '0.167.0', from: '0.150.0' });
+    // Too old to run, whatever is kept.
+    expect(cliUpdate(found('0.27.0', { tooOld: '0.133.0' }), wentBack('0.167.0'))).toMatchObject({ tooOld: true });
   });
 
   it('waits for a status checked since the copy was installed or updated', () => {
@@ -260,5 +271,30 @@ describe('following the installs', () => {
     const log = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n') + '\n\n';
     expect(logTail(log, 3)).toBe('line 18\nline 19\nline 20');
     expect(logTail('')).toBe('');
+  });
+});
+
+describe('cliBack', () => {
+  const kept = (o: Partial<NonNullable<CliInstallView['installed']>> = {}, v: Partial<CliInstallView> = {}) =>
+    view({ installed: { ...ours, previous: { version: '0.160.0', at: 100 }, ...o }, ...v });
+
+  it('offers to switch to the copy an update replaced, kept beside its own', () => {
+    expect(cliBack(kept())).toEqual({ version: '0.160.0' });
+    // A copy kept whose install recorded no version: offered all the same.
+    expect(cliBack(kept({ previous: { at: 100 } }))).toEqual({});
+    expect(cliInstallShown(status({ installed: true, version: '0.167.0', checkedAt: 300 }), kept())).toEqual({
+      kind: 'ours',
+      inUse: true,
+      back: { version: '0.160.0' },
+    });
+  });
+
+  it('offers none without a copy kept, for another program in use, under way, or for one too old to run', () => {
+    expect(cliBack(view({ installed: ours }))).toBeUndefined();
+    expect(cliBack(kept({ inUse: false }))).toBeUndefined();
+    expect(cliBack(kept({}, { job: job('running') }))).toBeUndefined();
+    // Codex needs 0.133.0 at least: a copy kept from before that is not one to go back to.
+    expect(cliBack(kept({ previous: { version: '0.120.0', at: 100 } }))).toBeUndefined();
+    expect(cliBack(undefined)).toBeUndefined();
   });
 });

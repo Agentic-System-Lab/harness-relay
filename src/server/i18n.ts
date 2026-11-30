@@ -1637,6 +1637,12 @@ const zhTW = {
   cliUpdateBusy: (cli: string) => `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再更新 ${cli}。`,
   cliUpdateNotAside: (dir: string, detail: string) =>
     `無法把 ${dir} 先移到旁邊再更新（${detail}），可能還有程式從那裡執行中。什麼都沒有改變，請稍後再試。`,
+  cliSwitching: (cli: string) => `正在把 ${cli} 改回先前的版本，請等它完成。`,
+  cliBeingReplaced: (cli: string) => `${cli} 正在「設定」裡更新（或改回先前的版本），請等它完成再試一次。`,
+  cliRollbackNone: (cli: string) => `Harness Relay 沒有留著 ${cli} 先前的版本，沒有可以改回去的。`,
+  cliRollbackBusy: (cli: string) =>
+    `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再改回 ${cli} 先前的版本。`,
+  cliRollbackFailed: (dir: string, detail: string) => `無法改回先前的版本（${detail}），${dir} 維持原樣。`,
   cliUpdateNotBack: (aside: string, dir: string, detail: string) =>
     `原本的版本留在 ${aside}，沒能移回 ${dir}（${detail}）。Harness Relay 下次啟動時，或下次安裝、更新它之前會再移回去。`,
   cliInstallBlocked: (cli: string, block: CliInstallBlock) =>
@@ -3253,6 +3259,12 @@ const en: ServerMessages = {
     `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before updating ${cli}.`,
   cliUpdateNotAside: (dir, detail) =>
     `Could not move ${dir} aside to update it (${detail}): a program may still be running from it. Nothing changed; try again in a moment.`,
+  cliSwitching: (cli) => `${cli} is being switched back to the version before. Wait until it is done.`,
+  cliBeingReplaced: (cli) => `${cli} is being updated (or switched back) in Settings. Try again once that is done.`,
+  cliRollbackNone: (cli) => `Harness Relay keeps no earlier version of ${cli} to go back to.`,
+  cliRollbackBusy: (cli) =>
+    `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before switching ${cli} back.`,
+  cliRollbackFailed: (dir, detail) => `Could not switch back to the version before (${detail}): ${dir} is as it was.`,
   cliUpdateNotBack: (aside, dir, detail) =>
     `The version you had stays in ${aside}, which could not be moved back to ${dir} (${detail}). Harness Relay moves it back when it starts next, or before it installs or updates it again.`,
   cliInstallBlocked: (cli, block) =>

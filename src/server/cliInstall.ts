@@ -26,12 +26,13 @@ import {
   type LoginState,
   type Provider,
 } from '../shared/types';
-import { CHECKED_VERSIONS } from '../shared/cliVersions';
+import { CHECKED_VERSIONS, tooOldFor } from '../shared/cliVersions';
 import { openAgents } from './agents/index';
 import { openHomeEnv } from './agents/open';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { runProcess, runShellScript, stripAnsi, tail, type RunOptions, type SpawnOptions, type SpawnResult } from './process';
+import { replacingProgram } from './cliReplacing';
 import { cliFolder } from './protect';
 import { parseVersion } from './providers';
 import type { SettingsStore } from './settings';
@@ -88,21 +89,28 @@ import { BREW_DIRS, findOnPath, sha256Of } from './executable';
  * none: the CLI's name on the PATH), unless the user set another one meanwhile.
  *
  * Updating it installs what an install puts in now (the version checked, or the maker's newest) in its
- * place: the folder is moved aside whole (`<folder>.previous`, `ASIDE`), the CLI installed into the
- * folder as a first install would be, and the copy moved aside deleted once the new one runs. An update
- * that fails or is cancelled deletes what it left and moves the copy back, under its own name, where
- * the links and paths an installer wrote into it lead again: the CLI runs as before. A folder cannot be
- * installed elsewhere and moved into place instead, as Cua's archive is: uv's tools and some makers'
- * scripts write the folder's own path into what they install. A copy left aside by a server that
- * stopped during an update is settled at the next start (`recover`): deleted when the update had ended,
- * else moved back.
+ * place: the folder is moved aside whole (`<folder>.moving`, `MOVING`), the CLI installed into the
+ * folder as a first install would be, and once the new one runs, the copy it replaced is kept as the
+ * version to go back to (`<folder>.previous`, `PREVIOUS`, in place of an older one kept there; not when
+ * it is too old to run). An update that fails or is cancelled deletes what it left and moves the copy
+ * back, under its own name, where the links and paths an installer wrote into it lead again: the CLI
+ * runs as before, and the version kept to go back to stays. Going back (`rollBack`) swaps the two
+ * folders, through the same `<folder>.moving`: the newer copy is then the one kept, so the user can
+ * switch again, and nothing is downloaded. A folder cannot be installed elsewhere and moved into place
+ * instead, as Cua's archive is: uv's tools and some makers' scripts write the folder's own path into
+ * what they install, and a copy moved back under that same name has them lead where they did. A
+ * `<folder>.moving` left by a server stopped during an update or a switch is settled at the next start
+ * (`recover`) and before anything else is done with the CLI (`settle`): when the folder holds a finished
+ * install it becomes the version kept, else it goes back in place of what is there.
  */
 
 /** What an install leaves in the CLI's folder once it is done and its program runs: what was installed. */
 export const INSTALL_NOTE = 'harness-relay-install.json';
 
-/** What a CLI's folder is called while an update installs into the folder's own name: `<folder>.previous`. */
-export const ASIDE = '.previous';
+/** Where a CLI's folder is while an update installs into its name, or while it is switched with the version kept: `<folder>.moving`. */
+export const MOVING = '.moving';
+/** The copy an update replaced, kept to go back to: `<folder>.previous`. */
+export const PREVIOUS = '.previous';
 
 /**
  * npm's and uv's download caches while a CLI installs, in its folder, deleted when the install ends:
@@ -684,6 +692,7 @@ interface InstallNote {
   source: string;
   bin: string;
   version?: string;
+  /** When this copy was put in place: installed, or switched to (`rollBack`). */
   at: number;
   /** The CLI's executable path in Settings before the install set it to `bin` (empty: none), which removing it sets back. */
   previousBin: string;
@@ -878,6 +887,8 @@ export class CliInstaller {
   private jobs = new Map<Provider, InstallJob>();
   /** The CLIs whose folder is being deleted: not installed again before that is done. */
   private removing = new Set<Provider>();
+  /** The CLIs being switched to the copy kept (`rollBack`): nothing else done with their folders meanwhile. */
+  private switching = new Set<Provider>();
   /** On Windows, the scripts that may change the user's PATH, one after another (`keepingUserPath`). */
   private userPathTurn: Promise<void> = Promise.resolve();
   private userPathWaiting = 0;
@@ -929,6 +940,7 @@ export class CliInstaller {
     const job = this.jobs.get(p);
     const blocked = this.blocked(p);
     const installed = job?.state === 'running' ? undefined : this.installed(p);
+    const previous = installed && !this.switching.has(p) ? this.previousCopy(p) : undefined;
     const node = blocked ? undefined : this.nodeFirst(recipe);
     return {
       provider: p,
@@ -945,6 +957,7 @@ export class CliInstaller {
               ...(installed.version ? { version: installed.version } : {}),
               at: installed.at,
               inUse: this.settings.customBin(p) === installed.bin,
+              ...(previous ? { previous: { ...(previous.version ? { version: previous.version } : {}), at: previous.at } } : {}),
             },
           }
         : {}),
@@ -1018,11 +1031,14 @@ export class CliInstaller {
     return note && this.host.isFile(note.bin) ? note : undefined;
   }
 
-  /** The install's note in the CLI's folder, when it is one Harness Relay wrote for this CLI. */
-  private note(p: Provider): InstallNote | undefined {
+  /**
+   * The install's note in the CLI's folder (or in `from`, where that folder is moved), when it is one
+   * Harness Relay wrote for this CLI: its program is named where it is in the CLI's folder.
+   */
+  private note(p: Provider, from = this.folder(p)): InstallNote | undefined {
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(join(this.folder(p), INSTALL_NOTE), 'utf8'));
+      raw = JSON.parse(readFileSync(join(from, INSTALL_NOTE), 'utf8'));
     } catch {
       return undefined;
     }
@@ -1039,12 +1055,36 @@ export class CliInstaller {
     };
   }
 
+  /**
+   * The copy an update replaced, kept to go back to (`PREVIOUS`), when its note and its program are
+   * there: its program as its note names it, where it is in the CLI's folder (so it is looked for in
+   * the copy kept, and a link there counts, which may lead into the folder until it is moved back).
+   */
+  private previousCopy(p: Provider): InstallNote | undefined {
+    const kept = this.previous(p);
+    const note = this.note(p, kept);
+    if (!note) return undefined;
+    try {
+      lstatSync(join(kept, relative(this.folder(p), note.bin)));
+      return note;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Refuses what changes the CLI's folders while one of them is being installed, removed or switched. */
+  private notBusy(p: Provider, label: string): void {
+    if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
+    if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
+    if (this.switching.has(p)) throw new HttpError(409, t().cliSwitching(label));
+  }
+
   /** Starts installing the CLI in the background; its view says how it goes. */
   install(p: Provider): CliInstallView {
     const label = PROVIDER_LABEL[p];
-    if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
-    if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
-    this.settleAside(p);
+    this.notBusy(p, label);
+    // A copy an update or a switch left moving, put back just now: that is what the card should show.
+    if (this.settle(p) && this.installed(p)) return this.view(p);
     if (this.installed(p)) throw new HttpError(409, t().cliAlreadyInstalled(label));
     const blocked = this.blocked(p);
     if (blocked) throw new HttpError(400, t().cliInstallBlocked(label, blocked));
@@ -1062,44 +1102,114 @@ export class CliInstaller {
    */
   update(p: Provider): CliInstallView {
     const label = PROVIDER_LABEL[p];
-    if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
-    if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
-    this.settleAside(p);
-    if (!this.installed(p)) throw new HttpError(404, t().cliNotInstalledHere(label));
+    this.notBusy(p, label);
+    // A copy an update or a switch left moving, put back just now: the card shows it before anything else.
+    if (this.settle(p)) return this.view(p);
+    const current = this.installed(p);
+    if (!current) throw new HttpError(404, t().cliNotInstalledHere(label));
     if (this.hooks.busy?.()) throw new HttpError(409, t().cliUpdateBusy(label));
     const blocked = this.blocked(p);
     if (blocked) throw new HttpError(400, t().cliInstallBlocked(label, blocked));
     const job = new InstallJob();
     job.update = true;
     this.jobs.set(p, job);
-    job.ended = this.runJob(p, job);
+    // No run starts on its program until the update has ended (`newEnoughOnly()`), and its status says it is not there meanwhile.
+    if (this.settings.customBin(p) === current.bin) replacingProgram(p, current.bin);
+    job.ended = this.runJob(p, job).finally(() => replacingProgram(p));
+    this.hooks.changed?.(p);
     return this.view(p);
   }
 
-  /** Where the CLI's folder is kept while an update installs into its name (`ASIDE`). */
-  private aside(p: Provider): string {
-    return this.folder(p) + ASIDE;
+  /**
+   * Switches the CLI to the copy an update replaced, kept to go back to (`PREVIOUS`): the two folders
+   * are swapped, through `MOVING`, so the copy in use until now is kept in its place and the user can
+   * switch again. Nothing is downloaded or run. Not while agents are at work: a turn of the CLI would
+   * lose its program under it.
+   */
+  async rollBack(p: Provider): Promise<CliInstallView> {
+    const label = PROVIDER_LABEL[p];
+    this.notBusy(p, label);
+    if (this.settle(p)) return this.view(p);
+    const current = this.installed(p);
+    if (!current) throw new HttpError(404, t().cliNotInstalledHere(label));
+    const kept = this.previousCopy(p);
+    if (!kept) throw new HttpError(404, t().cliRollbackNone(label));
+    if (this.hooks.busy?.()) throw new HttpError(409, t().cliRollbackBusy(label));
+    const dir = this.folder(p);
+    const moving = this.moving(p);
+    const previous = this.previous(p);
+    const inUse = this.settings.customBin(p) === current.bin;
+    this.switching.add(p);
+    if (inUse) replacingProgram(p, current.bin);
+    try {
+      await rm(moving, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      await moveFolder(dir, moving, this.host.platform);
+      try {
+        await moveFolder(previous, dir, this.host.platform);
+      } catch (err) {
+        // The copy in use goes back where it was: nothing changed.
+        await moveFolder(moving, dir, this.host.platform).catch(() => undefined);
+        throw err;
+      }
+      // The copy in use until now, kept in its place (or there at the next start, `settle`).
+      await moveFolder(moving, previous, this.host.platform).catch((err: Error) =>
+        console.warn(`[clis] could not keep ${moving} as ${previous}: ${err.message}`),
+      );
+      // When it was put in place, so that what a status said of the other copy is not taken for it.
+      writeFileSync(join(dir, INSTALL_NOTE), JSON.stringify({ ...kept, at: Date.now() }, null, 2) + '\n');
+      // Its program where the copy switched to has it (the same path, unless a newer Harness Relay moved it).
+      if (inUse) this.settings.update(p, { bin: kept.bin });
+    } catch (err) {
+      throw new Error(t().cliRollbackFailed(dir, (err as Error).message));
+    } finally {
+      this.switching.delete(p);
+      replacingProgram(p);
+      this.hooks.changed?.(p);
+    }
+    return this.view(p);
+  }
+
+  /** Where the CLI's folder is while an update installs into its name, or it is switched with the copy kept (`MOVING`). */
+  private moving(p: Provider): string {
+    return this.folder(p) + MOVING;
+  }
+
+  /** Where the copy an update replaced is kept to go back to (`PREVIOUS`). */
+  private previous(p: Provider): string {
+    return this.folder(p) + PREVIOUS;
   }
 
   /**
-   * A copy an update moved aside, which a server stopped during that update left there: deleted when the
-   * update had ended (its note and program are in the folder), else moved back in place of what it left.
-   * Never while an install of the CLI runs.
+   * What a server stopped during an update or a switch left in `MOVING`: when the folder holds a
+   * finished install (the update had installed it, or the switch had moved the copy kept into it), it is
+   * the copy to keep, in place of the one kept; else it goes back in place of what the folder holds.
+   * And a kept copy that is not one (no note, or no program) is deleted. Never while an install, a
+   * removal or a switch of the CLI runs. Whether a copy went back in place of what the folder held.
    */
-  private settleAside(p: Provider): void {
-    const aside = this.aside(p);
-    if (this.jobs.get(p)?.state === 'running' || !existsSync(aside)) return;
+  private settle(p: Provider): boolean {
+    if (this.jobs.get(p)?.state === 'running' || this.removing.has(p) || this.switching.has(p)) return false;
+    const dir = this.folder(p);
+    const moving = this.moving(p);
+    const previous = this.previous(p);
+    const rmrf = (path: string) => rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    let putBack = false;
     try {
-      if (this.installed(p)) {
-        rmSync(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-        return;
+      if (existsSync(moving)) {
+        if (this.installed(p)) {
+          rmrf(previous);
+          renameSync(moving, previous);
+        } else {
+          rmrf(dir);
+          renameSync(moving, dir);
+          putBack = true;
+        }
       }
-      const dir = this.folder(p);
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-      renameSync(aside, dir);
+      if (existsSync(previous) && !this.previousCopy(p)) rmrf(previous);
     } catch (err) {
-      console.warn(`[clis] could not settle ${aside}: ${(err as Error).message}`);
+      console.warn(`[clis] could not settle ${moving}: ${(err as Error).message}`);
     }
+    if (putBack) this.hooks.changed?.(p);
+    return putBack;
   }
 
   /** Stops the CLI's install under way; what it left is removed. */
@@ -1117,9 +1227,8 @@ export class CliInstaller {
    */
   async remove(p: Provider): Promise<CliInstallView> {
     const label = PROVIDER_LABEL[p];
-    if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
-    if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
-    this.settleAside(p);
+    this.notBusy(p, label);
+    this.settle(p);
     const note = this.note(p);
     if (!note) throw new HttpError(404, t().cliNotInstalledHere(label));
     if (this.hooks.busy?.()) throw new HttpError(409, t().cliRemoveBusy(label));
@@ -1128,9 +1237,10 @@ export class CliInstaller {
     this.jobs.delete(p);
     this.removing.add(p);
     try {
-      // Links in it are removed, never followed; and a copy an update left aside goes with it.
+      // Links in it are removed, never followed; and the copy kept to go back to goes with it.
       await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-      await rm(this.aside(p), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      await rm(this.previous(p), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      await rm(this.moving(p), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
       // And the links an installer put outside it that lead into it.
       this.dropOutside(dir);
     } catch (err) {
@@ -1157,8 +1267,8 @@ export class CliInstaller {
    * see end (it was killed, or the computer stopped), as kept in `USER_PATH_SAVED`. Run at startup.
    */
   async recover(): Promise<void> {
-    // A copy an update moved aside, on every system.
-    for (const p of PROVIDERS) this.settleAside(p);
+    // What an update or a switch left moving, on every system.
+    for (const p of PROVIDERS) this.settle(p);
     if (this.host.platform !== 'win32') return;
     try {
       await this.userPathQueue(() => this.restoreSaved());
@@ -1169,13 +1279,11 @@ export class CliInstaller {
 
   private async runJob(p: Provider, job: InstallJob): Promise<void> {
     const dir = this.folder(p);
-    const aside = this.aside(p);
+    const aside = this.moving(p);
     const recipe = CLI_RECIPES[p];
     // An earlier install of it (whose program is gone, or the copy an update replaces): the path set
     // before that one is the one to go back to.
     const earlier = this.note(p);
-    /** Whether the copy updated is in use (the CLI's executable path is its program): the new one is then. */
-    const inUse = Boolean(earlier && this.settings.customBin(p) === earlier.bin);
     let movedAside = false;
     try {
       if (job.update) {
@@ -1188,7 +1296,7 @@ export class CliInstaller {
           throw new InstallError(() => t().cliUpdateNotAside(dir, detail));
         }
         movedAside = true;
-        job.append(`Moved ${dir} aside to ${aside} until the new one runs\n`);
+        job.append(`Moved ${dir} to ${aside} until the new one runs\n`);
       }
       // What an install the server was stopped during left, or a program removed by hand left beside its note.
       await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
@@ -1227,16 +1335,9 @@ export class CliInstaller {
       };
       writeFileSync(join(dir, INSTALL_NOTE), JSON.stringify(note, null, 2) + '\n');
       // Every start of the CLI runs it from now on (the user can set another path, or remove it); an
-      // update leaves another path the user set as it is.
-      if (!job.update || inUse) this.settings.update(p, { bin });
-      if (movedAside) {
-        try {
-          await rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-        } catch (err) {
-          // Settled at the next start, or before the next install or update of it.
-          job.append(`Could not delete ${aside}: ${(err as Error).message}\n`);
-        }
-      }
+      // update leaves another path the user set as it is, also one set while it ran.
+      if (!job.update || (earlier && this.settings.customBin(p) === earlier.bin)) this.settings.update(p, { bin });
+      if (movedAside) await this.keepReplaced(p, earlier, job);
       job.finish('success');
     } catch (err) {
       // What the install left; but not the copy an update could not move aside, which is still there.
@@ -1265,6 +1366,29 @@ export class CliInstaller {
       else job.finish('failed', putBack ? () => `${why()} ${putBack!()}` : why);
     } finally {
       this.hooks.changed?.(p);
+    }
+  }
+
+  /**
+   * Once an update's new copy runs: the copy it replaced (in `MOVING`) is kept to go back to, in
+   * place of an older one kept, unless it is too old to run (or there were none: `earlier`), then
+   * deleted. Settled at the next start (`settle`) when it cannot be done now.
+   */
+  private async keepReplaced(p: Provider, earlier: InstallNote | undefined, job: InstallJob): Promise<void> {
+    const moving = this.moving(p);
+    const previous = this.previous(p);
+    const rmrf = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    try {
+      if (!earlier || (earlier.version && tooOldFor(p, earlier.version))) {
+        await rmrf(moving);
+        job.append(`Deleted ${moving}: ${earlier?.version ?? 'it'} is too old to go back to\n`);
+        return;
+      }
+      await rmrf(previous);
+      await moveFolder(moving, previous, this.host.platform);
+      job.append(`Kept ${earlier.version ? `${earlier.version}, ` : ''}the copy it replaced, in ${previous}, to go back to\n`);
+    } catch (err) {
+      job.append(`Could not keep ${moving} as ${previous}: ${(err as Error).message}\n`);
     }
   }
 

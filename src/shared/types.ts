@@ -3813,7 +3813,17 @@ export interface CliInstallView {
    * Installed by Harness Relay: its program, its version, when, and whether the CLI's executable path
    * is that program (an install sets it so; the user may set another one since).
    */
-  installed?: { bin: string; version?: string; at: number; inUse: boolean };
+  installed?: {
+    bin: string;
+    version?: string;
+    at: number;
+    inUse: boolean;
+    /**
+     * The copy an update replaced, kept beside it to go back to (`<dir>.previous`): its version as its
+     * install recorded it, and when it was installed. `POST /api/clis/:provider/rollback` switches to it.
+     */
+    previous?: { version?: string; at: number };
+  };
   /** The latest install since the server started, while it runs and after it ended. */
   job?: CliInstallJobView;
 }

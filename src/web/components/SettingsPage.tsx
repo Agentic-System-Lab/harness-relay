@@ -230,6 +230,10 @@ export function SettingsPage({
   const cliChanged = useCallback(async () => {
     await Promise.all([refreshProviders(true), api.getSettings().then(setSettings, () => {})]);
   }, [refreshProviders]);
+  /** A card's install, update, switch or removal changed (or was refused): its status, settings and install asked again. */
+  const cardChanged = useCallback(async () => {
+    await Promise.all([cliChanged(), installs.refresh()]);
+  }, [cliChanged, installs.refresh]);
 
   // The CLIs' status, and whether there is a new version (the desktop app asks GitHub now).
   const refresh = async () => {
@@ -356,7 +360,7 @@ export function SettingsPage({
                     settings={settings?.providers.find((x) => x.provider === p)}
                     install={installs.views.find((x) => x.provider === p)}
                     onInstallView={installs.update}
-                    onCliChanged={cliChanged}
+                    onCliChanged={cardChanged}
                     onSettings={setSettings}
                     onRefresh={() => refreshProviders(true)}
                     onDefaults={() => refreshProviders()}
@@ -372,7 +376,7 @@ export function SettingsPage({
                     settings={settings?.providers.find((x) => x.provider === p)}
                     install={installs.views.find((x) => x.provider === p)}
                     onInstallView={installs.update}
-                    onCliChanged={cliChanged}
+                    onCliChanged={cardChanged}
                     onSettings={setSettings}
                     onRefresh={() => refreshProviders(true)}
                   />

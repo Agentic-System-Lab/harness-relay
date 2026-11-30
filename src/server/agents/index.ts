@@ -1,5 +1,7 @@
-import { isOpenProvider, type OpenProvider, type Provider } from '../../shared/types';
+import { PROVIDER_LABEL, isOpenProvider, type OpenProvider, type Provider } from '../../shared/types';
+import { beingReplaced } from '../cliReplacing';
 import { CliKilledError, CliTooOldError, tooOld } from '../cliVersion';
+import { t } from '../i18n';
 import { antigravityRunner } from './antigravity';
 import { claudeRunner } from './claude';
 import { clineAgent } from './cline';
@@ -39,6 +41,8 @@ export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): Ag
   return {
     provider,
     run: async (o) => {
+      // Its program being replaced from Settings (an update, or a switch back): not there, or half there.
+      if (beingReplaced(provider, o.bin)) throw new AgentRunError(t().cliBeingReplaced(PROVIDER_LABEL[provider]));
       const old = await tooOld(provider, o.bin, versionEnv(provider, o.env)).catch((err: unknown) => {
         // Killed as it starts (macOS, a revoked signature): the turn says so, as the CLI's card does.
         throw err instanceof CliKilledError ? new AgentRunError(err.message) : err;

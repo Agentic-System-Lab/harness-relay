@@ -41,6 +41,8 @@ export function CliInstall({
       if (ok) setNote({ text: ok });
     } catch (e) {
       setNote({ text: (e as Error).message, error: true });
+      // Refused: what is there may have changed meanwhile (a copy an update left moving, put back).
+      await onChanged();
     } finally {
       setBusy(false);
     }
@@ -66,7 +68,7 @@ export function CliInstall({
   const job = view.job;
 
   if (shown.kind === 'ours') {
-    const { update: offer, failed } = shown;
+    const { update: offer, back, failed } = shown;
     return (
       <div className="cli-install ours">
         {failed?.state === 'failed' && (
@@ -94,6 +96,15 @@ export function CliInstall({
               {offer.to ? i.updateTo(offer.to) : i.update(label)}
             </button>
           )}
+          {back && (
+            <button
+              className="ghost small-button"
+              disabled={busy}
+              onClick={() => void act(() => api.rollbackCli(provider), i.wentBack(label, back.version), true)}
+            >
+              {i.back(back.version)}
+            </button>
+          )}
           <button
             className="ghost small-button"
             disabled={busy}
@@ -105,6 +116,7 @@ export function CliInstall({
         {offer && (
           <p className="muted small">{offer.tooOld || !offer.to || !offer.from ? i.updateHint : i.behind(label, offer.from, offer.to)}</p>
         )}
+        {back && <p className="muted small">{i.backHint(label, back.version)}</p>}
         {note.text && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}
       </div>
     );
@@ -147,7 +159,7 @@ export function CliInstall({
       {ended?.state === 'failed' && (
         <div className="login-panel failed">
           <div className="login-state">
-            <strong>{i.failed}</strong>
+            <strong>{ended.update ? i.updateFailed : i.failed}</strong>
           </div>
           {ended.error && <p className="error-line">{ended.error}</p>}
           <details className="login-output" open>
@@ -156,7 +168,8 @@ export function CliInstall({
           </details>
         </div>
       )}
-      {ended?.state === 'cancelled' && <p className="muted small">{i.cancelled}</p>}
+      {/* An update cancelled whose copy could not be put back says where it is. */}
+      {ended?.state === 'cancelled' && <p className="muted small">{(ended.update && ended.error) || i.cancelled}</p>}
       <div className="button-row">
         <button className="primary" disabled={busy} onClick={() => void act(() => api.installCli(provider))}>
           {ended ? i.retry : i.install(label)}

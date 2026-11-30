@@ -998,6 +998,7 @@ export const api = {
   clis: () => request<CliInstallView[]>('GET', '/api/clis'),
   installCli: (p: Provider) => request<CliInstallView>('POST', `/api/clis/${p}/install`),
   updateCli: (p: Provider) => request<CliInstallView>('POST', `/api/clis/${p}/update`),
+  rollbackCli: (p: Provider) => request<CliInstallView>('POST', `/api/clis/${p}/rollback`),
   cancelCliInstall: (p: Provider) => request<CliInstallView>('DELETE', `/api/clis/${p}/install`),
   removeCli: (p: Provider) => request<CliInstallView>('DELETE', `/api/clis/${p}`),
   gitInstall: (requirement: GitRequirement, signal?: AbortSignal) =>

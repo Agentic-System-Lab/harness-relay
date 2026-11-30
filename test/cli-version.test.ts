@@ -16,6 +16,7 @@ const { assertNotTooOld, CliKilledError, CliTooOldError, cliVersion, forgetVersi
 const { newEnoughOnly } = await import('../src/server/agents/index');
 const { AgentRunError } = await import('../src/server/agents/types');
 const { t } = await import('../src/server/i18n');
+const { replacingProgram } = await import('../src/server/cliReplacing');
 
 describe('comparing versions', () => {
   it('compares their numbers, however the CLI writes them', () => {
@@ -278,6 +279,32 @@ posix("a CLI's version, read from its program", () => {
       expect((err as Error).message).toBe(t().cliTooOld('Codex', '0.27.0', MIN_VERSIONS.codex!));
       expect(ran).toBe(false);
       expect(starts(bin)).toEqual(['--version']);
+    });
+
+    it('is refused while Settings replaces its program (an update or a switch back), and runs once that is done', async () => {
+      const bin = fake('codex-run-replaced', `codex-cli ${CHECKED_VERSIONS.codex}`);
+      let ran = 0;
+      const runner = newEnoughOnly('codex', () => ({
+        provider: 'codex',
+        run: async () => {
+          ran++;
+          return { text: 'done', sessionId: 's' } as never;
+        },
+      }));
+      replacingProgram('codex', bin);
+      try {
+        const err = await runner.run(options(bin)).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(AgentRunError);
+        expect((err as Error).message).toBe(t().cliBeingReplaced('Codex'));
+        expect(ran).toBe(0);
+        // Another program the CLI is pointed at runs as usual.
+        const other = fake('codex-run-other', `codex-cli ${CHECKED_VERSIONS.codex}`);
+        await expect(runner.run(options(other))).resolves.toMatchObject({ text: 'done' });
+      } finally {
+        replacingProgram('codex');
+      }
+      await expect(runner.run(options(bin))).resolves.toMatchObject({ text: 'done' });
+      expect(ran).toBe(2);
     });
 
     it('runs as before once it is new enough, or when its version cannot be told', async () => {

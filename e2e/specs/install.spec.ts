@@ -91,7 +91,7 @@ test.describe('installing a CLI from Settings', () => {
     expect(existsSync(dir)).toBe(false);
   });
 
-  test('offers the version checked for a copy an earlier Harness Relay installed, and keeps that copy when the update fails', async ({
+  test('offers the version checked for a copy an earlier Harness Relay installed, keeps that copy when the update fails, and goes back to it after one', async ({
     page,
     relay,
   }) => {
@@ -129,7 +129,7 @@ test.describe('installing a CLI from Settings', () => {
     expect(existsSync(join(dir, 'harness-relay-install.json'))).toBe(true);
     expect(existsSync(`${dir}.previous`)).toBe(false);
 
-    // Updated: the new version in the same folder, the copy aside gone.
+    // Updated: the new version in the same folder, and the copy it replaced kept beside it.
     npm.clear('fail');
     npm.set('hold');
     rmSync(said);
@@ -137,19 +137,61 @@ test.describe('installing a CLI from Settings', () => {
     const running = card.locator('.cli-install.running');
     await expect(running).toContainText('Updating Cline…');
     await expect(running.getByRole('button', { name: 'Cancel update' })).toBeVisible();
-    await expect(running.locator('.cli-install-log')).toContainText(`Moved ${dir} aside to ${dir}.previous until the new one runs`);
+    await expect(running.locator('.cli-install-log')).toContainText(`Moved ${dir} to ${dir}.moving until the new one runs`);
     npm.clear('hold');
     await expect(card.locator('.provider-head')).toContainText('v3.99.999', { timeout: 15_000 });
     await expect(ours).toContainText(`Installed by Harness Relay in ${dir}`);
     await expect(ours.getByRole('button', { name: /^Update/ })).toHaveCount(0);
     await expect(ours.locator('.login-panel.failed')).toHaveCount(0);
-    expect(existsSync(`${dir}.previous`)).toBe(false);
-    expect(
+    expect(existsSync(`${dir}.moving`)).toBe(false);
+    expect(existsSync(join(`${dir}.previous`, 'harness-relay-install.json'))).toBe(true);
+    const npmRuns = () =>
       relay
         .fakeLog()
         .filter((e) => e.cli === 'npm')
-        .map((e) => e.args?.at(-1)),
-    ).toEqual([`cline@${checked}`, `cline@${checked}`, `cline@${checked}`]);
+        .map((e) => e.args?.at(-1));
+    expect(npmRuns()).toEqual([`cline@${checked}`, `cline@${checked}`, `cline@${checked}`]);
+
+    // The new one has a problem: back to the copy it replaced, at once, with no download.
+    const back = ours.getByRole('button', { name: 'Go back to v3.0.1' });
+    await expect(back).toBeVisible();
+    await expect(ours).toContainText('The Cline you had before, v3.0.1, is kept beside this copy');
+    // The fake says what the copy switched to would.
+    writeFileSync(said, '3.0.1');
+    await back.click();
+    await expect(card).toContainText('Switched Cline back to v3.0.1');
+    await expect(card.locator('.provider-head')).toContainText('v3.0.1', { timeout: 15_000 });
+    // The newer copy is the one kept now, to switch to again; Update is not offered for the version gone back from.
+    await expect(ours.getByRole('button', { name: 'Go back to v3.99.999' })).toBeVisible();
+    await expect(ours.getByRole('button', { name: /^Update/ })).toHaveCount(0);
+    expect(npmRuns()).toHaveLength(3);
+    await page.goto(`${relay.base}/#/settings/overview`);
+    await expect(page.locator('#settings-overview .settings-member-row', { hasText: 'Cline' })).not.toContainText('Update to');
+  });
+
+  test('updates a copy it installed that is too old to run, and keeps nothing too old to go back to', async ({ page, relay }) => {
+    const dir = join(relay.dataDir, 'clis', 'cline');
+    const checked = CHECKED_VERSIONS.cline;
+    // Older than the 3.0.0 Harness Relay needs: installed, but nothing runs on it.
+    const said = join(relay.root, 'fake-version', 'cline');
+    mkdirSync(dirname(said), { recursive: true });
+    writeFileSync(said, '2.0.0');
+    await page.goto(`${relay.base}/#/settings/cline`);
+    const card = page.locator('#settings-cline');
+    await card.getByRole('button', { name: 'Install Cline' }).click();
+    const ours = card.locator('.cli-install.ours');
+    await expect(card.locator('.provider-head .pill')).toHaveText('Too old', { timeout: 15_000 });
+    const update = ours.getByRole('button', { name: `Update to v${checked}` });
+    await expect(update).toBeVisible();
+    await expect(ours).toContainText('Update puts a current one in the same folder');
+    rmSync(said);
+    await update.click();
+    await expect(card.locator('.provider-head')).toContainText('v3.99.999', { timeout: 15_000 });
+    // An open agent's pill says whether it can work: now it can.
+    await expect(card.locator('.provider-head .pill')).toHaveText('Ready');
+    await expect(ours.getByRole('button', { name: /^(Update|Go back)/ })).toHaveCount(0);
+    expect(existsSync(`${dir}.previous`)).toBe(false);
+    expect(existsSync(`${dir}.moving`)).toBe(false);
   });
 
   test('says why an install failed, leaves nothing behind, and stops one under way', async ({ page, relay }) => {

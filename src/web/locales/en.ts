@@ -3367,6 +3367,7 @@ export const en: Messages = {
       requirements: 'View install requirements',
       executable: 'Check executable',
       installing: 'Installing…',
+      updating: 'Updating…',
       unknown: 'Check connection status',
     },
     version: {
@@ -3615,6 +3616,10 @@ export const en: Messages = {
         `${p} ${to}, the version Harness Relay was checked with, is newer than this copy (${from}). Update puts ${to} in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.`,
       updating: (p) => `Updating ${p}…`,
       cancelUpdate: 'Cancel update',
+      back: (version) => (version ? `Go back to v${version}` : 'Go back to the version before'),
+      backHint: (p, version) =>
+        `The ${p} you had before${version ? `, v${version},` : ''} is kept beside this copy: Go back switches to it at once, without downloading anything, and keeps this copy in its place, so you can switch again.`,
+      wentBack: (p, version) => `Switched ${p} back${version ? ` to v${version}` : ''}`,
       updateFailed: 'Update failed',
       updateKept: 'The copy you had is still there, as it was.',
       updateCancelled: 'Update cancelled: the copy you had is still there, as it was.',

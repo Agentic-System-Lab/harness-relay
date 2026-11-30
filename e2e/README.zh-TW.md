@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、726 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、727 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -77,7 +77,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 26 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
-| [安裝 CLI](#安裝-cli) | [`install.spec.ts`](specs/install.spec.ts) | 4 | [使用者說明 → 從設定頁安裝 CLI](../docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[架構 → 從設定頁安裝 CLI](../docs/architecture.zh-TW.md#從設定頁安裝-cli) |
+| [安裝 CLI](#安裝-cli) | [`install.spec.ts`](specs/install.spec.ts) | 5 | [使用者說明 → 從設定頁安裝 CLI](../docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[架構 → 從設定頁安裝 CLI](../docs/architecture.zh-TW.md#從設定頁安裝-cli) |
 | [安裝 Git](#安裝-git) | [`git-install.spec.ts`](specs/git-install.spec.ts) | 3 | [使用者說明 → 對話設定](../docs/user-guide.zh-TW.md#對話規則) |
 | [沙箱需要的元件](#沙箱需要的元件) | [`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts) | 6 | [使用者說明 → 安裝沙箱需要的元件](../docs/user-guide.zh-TW.md#安裝沙箱需要的元件)、[各平台的 OS 沙箱 → 由 Harness Relay 安裝它們需要的東西](../docs/sandboxing.zh-TW.md#由-harness-relay-安裝它們需要的東西) |
 | [在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli) | [`windows.spec.ts`](specs/windows.spec.ts) | 5 | [架構 → CLI 轉接器](../docs/architecture.zh-TW.md#cli-轉接器) |
@@ -729,7 +729,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 找不到的 CLI 裝進專屬的資料夾，再移除 | Copilot | 卡片顯示**未安裝**（Not installed，沒有「找不到」那一行，也沒有官網連結），有 **Install Copilot** 與資料夾（`<data>/clis/copilot`），不顯示會執行的指令。安裝中（`fake-npm/hold`）：**Installing Copilot…**、目前為止 npm 的輸出（第一行是它的指令），以及 **Cancel install**；這時關掉設定頁，裝好後側邊欄的成員一樣會列出 Copilot（旁邊有 **加入成員**）。完成：「Installed by Harness Relay in …」、標題顯示版本且沒有狀態標籤、**執行檔**是裝好的程式、側邊欄列出它，而 npm 收到的是 `install --global --prefix <資料夾> --cache <資料夾>/install-cache/npm … @github/copilot@<驗證過的版本>`，裝完後那個快取（假的 npm 會寫入它）已經不在。**Remove**（確認後）刪掉資料夾，卡片又提供安裝，顯示**未安裝**（執行檔設定改回安裝前的）。 |
-| 先前的 Harness Relay 裝的那份，會提議更新到驗證過的版本；更新失敗時保留那份，之後更新成功 | Cline | `fake-version/cline` 寫 3.0.1：裝好後標題顯示 v3.0.1，卡片有 **Update to v3.0.74** 與「Cline 3.0.74, the version Harness Relay was checked with, is newer than this copy (3.0.1)」，成員總覽那一列寫「Update to v3.0.74 available」。`fake-npm/fail`：**Update failed** 與 npm 的訊息、「The copy you had is still there, as it was」，仍是 v3.0.1，紀錄還在，也沒有 `<資料夾>.previous`。刪掉版本檔，用 `fake-npm/hold` 按 **Update to v3.0.74**：**Updating Cline…** 與 **Cancel update**，輸出寫著資料夾已移到旁邊；完成後標題是 v3.99.999，沒有更新按鈕也沒有失敗訊息，沒有 `<資料夾>.previous`，npm 每次拿到的都是 `cline@3.0.74`。 |
+| 先前的 Harness Relay 裝的那份，會提議更新到驗證過的版本；更新失敗時保留那份，之後更新成功，再改回去 | Cline | `fake-version/cline` 寫 3.0.1：裝好後標題顯示 v3.0.1，卡片有 **Update to v3.0.74** 與「Cline 3.0.74, the version Harness Relay was checked with, is newer than this copy (3.0.1)」，成員總覽那一列寫「Update to v3.0.74 available」。`fake-npm/fail`：**Update failed** 與 npm 的訊息、「The copy you had is still there, as it was」，仍是 v3.0.1，紀錄還在，也沒有 `<資料夾>.previous`。刪掉版本檔，用 `fake-npm/hold` 按 **Update to v3.0.74**：**Updating Cline…** 與 **Cancel update**，輸出寫著資料夾已移到旁邊；完成後標題是 v3.99.999，沒有更新按鈕也沒有失敗訊息，沒有 `<資料夾>.moving`，被換下的那份留在 `<資料夾>.previous`，npm 每次拿到的都是 `cline@3.0.74`。按 **Go back to v3.0.1**（旁邊寫著「The Cline you had before, v3.0.1, is kept beside this copy」）：「Switched Cline back to v3.0.1」、標題是 v3.0.1、出現 **Go back to v3.99.999** 而沒有更新按鈕、npm 沒有再執行，成員那一列也不再寫可以更新。 |
+| 自己裝的那份太舊而不能執行時可以更新，太舊的不留著供改回 | Cline | `fake-version/cline` 寫 2.0.0（Cline 需要 3.0.0）：裝好後狀態標籤是 **Too old**，卡片有 **Update to v3.0.74** 與「更新會在同一個資料夾換上新版」的說明。刪掉版本檔，按 **Update to v3.0.74**：v3.99.999、**Ready**，沒有更新也沒有 **Go back**，也沒有 `<資料夾>.previous` 或 `<資料夾>.moving`。 |
 | 安裝失敗會說明原因且不留下任何東西；安裝中可以取消 | Cline | `fake-npm/fail`：**Install failed**、「npm install -g --prefix … cline@3.0.74 failed (exit 1)」、安裝程式的輸出裡有 npm 自己的 404，而且沒有資料夾。用 `fake-npm/hold` 按 **Try again**，再按 **Cancel install**：「Install cancelled; nothing was left behind.」、**Try again**，且沒有資料夾。 |
 | 提供官方安裝程式：macOS 與 Linux 上是 bash 腳本，Windows 上是 PowerShell 版，但不顯示它的指令 | Grok | **Install Grok** 與安裝程式會以那個資料夾當家目錄的說明（不按：那是官方在網路上的腳本），不顯示它的指令；`GET /api/clis` 說那是 `curl -fsSL https://x.ai/cli/install.sh \| bash`（Windows 上是 `irm https://x.ai/cli/install.ps1 \| iex`），沒有「找不到」那一行，也沒有官網連結。 |
 
