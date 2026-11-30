@@ -11,6 +11,7 @@ import {
   tailLines,
   timeOf,
   typed,
+  type Candidate,
   type OutsideReader,
   type SessionRead,
 } from './outsideHistory';
@@ -352,8 +353,225 @@ const pi: OutsideReader = {
   },
 };
 
+// --- Grok (1.0.77–1.0.92) --------------------------------------------------------------------------------
+
+/** The sandbox profile Harness Relay gives Grok below full access (`GROK_SANDBOX`). */
+const GROK_RELAY_PROFILE = /^harness-relay(-[0-9a-f]{12})?$/;
+/** The kinds of Grok sessions no one typed in: a subagent's, and `grok -p`'s (a program's). */
+const GROK_NOT_TYPED = new Set(['subagent', 'subagent_resume', 'subagent_fork', 'headless']);
+
+/**
+ * The prompts the user typed in each Grok session of one project, from the project's `prompt_history.jsonl`
+ * (rows `{timestamp, session_id, prompt, is_bash}`: what was typed, never a subagent's or Grok's own), by
+ * session, the oldest first; a `!command` (`is_bash`) left out.
+ */
+export function grokHistory(lines: readonly string[], since = 0): Map<string, { at: number; prompts: string[] }> {
+  const out = new Map<string, { at: number; prompts: string[] }>();
+  for (const line of lines) {
+    const e = parse(line);
+    if (!e || e.is_bash === true || typeof e.session_id !== 'string' || typeof e.prompt !== 'string') continue;
+    const at = timeOf(e.timestamp);
+    if (since && at <= since) continue;
+    const text = e.prompt.trim();
+    if (!text || ADDED.test(text)) continue;
+    const s = out.get(e.session_id) ?? { at: 0, prompts: [] };
+    s.prompts.push(text);
+    s.at = Math.max(s.at, at);
+    out.set(e.session_id, s);
+  }
+  return out;
+}
+
+/**
+ * Whether a Grok session is one no one typed in, from its `summary.json` and `system_prompt.txt`: a
+ * subagent's or `grok -p`'s, one in Harness Relay's sandbox profile, or one given project rules from outside
+ * (`<human_rules>`: Harness Relay passes its rules so in every run; the user's own `grok --rules` too).
+ * Undefined when neither file could be read (it cannot be told).
+ */
+export function grokProgramRun(summary: Record<string, any> | undefined, systemPrompt: string | undefined): boolean | undefined {
+  if (!summary && systemPrompt === undefined) return undefined;
+  if (summary) {
+    if (typeof summary.session_kind === 'string' && GROK_NOT_TYPED.has(summary.session_kind)) return true;
+    if (typeof summary.sandbox_profile === 'string' && GROK_RELAY_PROFILE.test(summary.sandbox_profile)) return true;
+  }
+  return Boolean(systemPrompt?.includes('<human_rules>'));
+}
+
+const grok: OutsideReader = {
+  cli: 'grok',
+  folders: (env, home) => [join(env.GROK_HOME?.trim() || join(home, '.grok'), 'sessions')],
+  shared: true,
+  marked: false,
+  async list(root, since) {
+    const out: Candidate[] = [];
+    for (const group of await dirsBelow(root, 1)) {
+      const history = join(group, 'prompt_history.jsonl');
+      if ((await mtimeOf(history)) <= since) continue;
+      const parts = await readParts(history);
+      if (!parts) continue;
+      let project: string | undefined;
+      try {
+        project = decodeURIComponent(baseName(group));
+      } catch {
+        project = undefined;
+      }
+      for (const [id, typedIn] of grokHistory(tailLines(parts.tail, parts.whole), since)) {
+        out.push({
+          cli: 'grok',
+          at: typedIn.at,
+          async read(after) {
+            const dir = join(group, id);
+            const summaryText = (await readParts(join(dir, 'summary.json')))?.tail;
+            const summary = summaryText ? parse(summaryText.trim()) : undefined;
+            const systemPrompt = (await readParts(join(dir, 'system_prompt.txt'), true))?.head;
+            const program = grokProgramRun(summary, systemPrompt);
+            if (program) return { own: false, marked: true, prompts: [] };
+            const cwd = typeof summary?.info?.cwd === 'string' ? summary.info.cwd : project;
+            const prompts =
+              after > since ? [...(grokHistory(tailLines(parts.tail, parts.whole), after).get(id)?.prompts ?? [])] : typedIn.prompts;
+            return { own: true, id, ...(program === false ? { marked: true } : {}), ...(cwd ? { project: cwd } : {}), prompts };
+          },
+        });
+      }
+    }
+    return out.sort((a, b) => b.at - a.at);
+  },
+};
+
+// --- Cursor (cursor-agent 2026.11.11) --------------------------------------------------------------------
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** The time of Cursor's `<timestamp>Monday, Nov 30, 2026, 2:08 PM (UTC+8)</timestamp>` (to the minute); 0 when unreadable. */
+export function cursorTime(text: string): number {
+  const m =
+    /<timestamp>[^,<]*,\s*([A-Z][a-z]{2})[a-z]*\s+(\d{1,2}),\s*(\d{4}),\s*(\d{1,2}):(\d{2})\s*([AP]M)\s*\(UTC([+-]\d{1,2})(?::?(\d{2}))?\)<\/timestamp>/.exec(
+      text,
+    );
+  if (!m) return 0;
+  const month = MONTHS.indexOf(m[1]!);
+  if (month < 0) return 0;
+  const hour = (Number(m[4]) % 12) + (m[6] === 'PM' ? 12 : 0);
+  const offset = Number(m[7]) * 60 + Math.sign(Number(m[7]) || 1) * Number(m[8] ?? 0);
+  return Date.UTC(Number(m[3]), month, Number(m[2]), hour, Number(m[5])) - offset * 60_000;
+}
+
+/**
+ * The prompts the user typed in a Cursor transcript (`agent-transcripts/<id>/<id>.jsonl`): the user lines'
+ * `<user_query>`, not a notification or the context Cursor adds (a string, or text with no query); none
+ * (`own: false`) for one Harness Relay's briefing opens. A prompt whose time cannot be read counts as `at`.
+ */
+export function cursorPrompts(lines: readonly string[], since: number, at: number): SessionRead {
+  const prompts: string[] = [];
+  for (const line of lines) {
+    const e = parse(line);
+    if (!e || e.role !== 'user' || !Array.isArray(e.message?.content)) continue;
+    for (const part of e.message.content) {
+      if (!part || part.type !== 'text' || typeof part.text !== 'string') continue;
+      const q = /<user_query>\n?([\s\S]*?)\n?<\/user_query>/.exec(part.text);
+      if (!q) continue;
+      const text = q[1]!.trim();
+      if (text.startsWith('<harness-relay-briefing>')) return { own: false, marked: true, prompts: [] };
+      const when = cursorTime(part.text) || at;
+      if (since && when <= since) continue;
+      if (text && !ADDED.test(text)) prompts.push(text);
+    }
+  }
+  return { own: true, prompts };
+}
+
+const cursor: OutsideReader = {
+  cli: 'cursor',
+  folders: (env, home) => [join(env.CURSOR_DATA_DIR?.trim() || join(home, '.cursor'), 'projects')],
+  // Harness Relay's runs keep their sessions in a config folder of their own and write no transcript.
+  shared: false,
+  marked: false,
+  async list(root, since) {
+    // `<project>/agent-transcripts/<id>/<id>.jsonl` (a subagent's in `subagents/` below, left out).
+    const transcripts = (await Promise.all((await dirsBelow(root, 1)).map((p) => dirsBelow(join(p, 'agent-transcripts'), 1)))).flat();
+    const files = (
+      await Promise.all(
+        transcripts.map(async (dir) => ({
+          dir,
+          file: join(dir, `${baseName(dir)}.jsonl`),
+          at: await mtimeOf(join(dir, `${baseName(dir)}.jsonl`)),
+        })),
+      )
+    )
+      .filter((f) => f.at > since)
+      .sort((a, b) => b.at - a.at);
+    return files.map((f) => ({
+      cli: 'cursor' as const,
+      at: f.at,
+      async read(after) {
+        const parts = await readParts(f.file);
+        if (!parts) return { own: false, prompts: [] };
+        return { ...cursorPrompts(tailLines(parts.tail, parts.whole), after, f.at), id: baseName(f.dir) };
+      },
+    }));
+  },
+};
+
+// --- Antigravity (agy 1.5.6–1.5.15) ----------------------------------------------------------------------
+
+/**
+ * The prompts the user typed in an Antigravity conversation, from its plain transcript
+ * (`brain/<id>/.system_generated/logs/transcript.jsonl`): its `USER_INPUT` rows the user wrote
+ * (`USER_EXPLICIT`), the request inside agy's envelope (`<USER_REQUEST>…</USER_REQUEST>` and the metadata
+ * after it). agy marks nothing of who started a conversation: the list of Harness Relay's runs, and their
+ * age, tell (`outsideHistory.ts`).
+ */
+export function antigravityPrompts(lines: readonly string[], since = 0): SessionRead {
+  const prompts: string[] = [];
+  let started: number | undefined;
+  for (const line of lines) {
+    const e = parse(line);
+    if (!e) continue;
+    const at = timeOf(e.created_at);
+    if (at && (started === undefined || at < started)) started = at;
+    if (e.type !== 'USER_INPUT' || e.source !== 'USER_EXPLICIT' || typeof e.content !== 'string') continue;
+    if (since && at <= since) continue;
+    const envelope = /^\s*<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(e.content);
+    const text = (envelope ? envelope[1]! : e.content).trim();
+    if (text && !ADDED.test(text)) prompts.push(text);
+  }
+  return { own: true, ...(started ? { started } : {}), prompts };
+}
+
+const antigravity: OutsideReader = {
+  cli: 'antigravity',
+  folders: (_env, home) => [join(home, '.gemini', 'antigravity-cli', 'brain')],
+  shared: true,
+  marked: false,
+  async list(root, since) {
+    const files = (
+      await Promise.all(
+        (await dirsBelow(root, 1)).map(async (dir) => {
+          const file = join(dir, '.system_generated', 'logs', 'transcript.jsonl');
+          return { dir, file, at: await mtimeOf(file) };
+        }),
+      )
+    )
+      .filter((f) => f.at > since)
+      .sort((a, b) => b.at - a.at);
+    return files.map((f) => ({
+      cli: 'antigravity' as const,
+      at: f.at,
+      async read(after) {
+        const parts = await readParts(f.file);
+        if (!parts) return { own: false, prompts: [] };
+        // Its start: the first line's time, when the file was read from its start.
+        const read = antigravityPrompts(tailLines(parts.tail, parts.whole), after);
+        const first = parse(headLines(parts.head, parts.whole)[0] ?? '');
+        const started = timeOf(first?.created_at) || read.started;
+        return { ...read, id: baseName(f.dir), ...(started ? { started } : {}) };
+      },
+    }));
+  },
+};
+
 /** The last part of a path, on any system. */
 const baseName = (path: string) => path.replace(/[\\/]+$/, '').replace(/^.*[\\/]/, '');
 
 /** Every CLI whose sessions outside Harness Relay can be read. */
-export const READERS: readonly OutsideReader[] = [claude, codex, copilot, muse, pi];
+export const READERS: readonly OutsideReader[] = [claude, codex, grok, cursor, antigravity, copilot, muse, pi];

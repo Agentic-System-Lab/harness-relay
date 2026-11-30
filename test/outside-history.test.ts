@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
 import { outsideFolders, promptLine, readOutside, redactSecrets, type RelayRuns } from '../src/server/outsideHistory';
-import { READERS, claudePrompts, codexPrompts, copilotClient } from '../src/server/outsideReaders';
+import { READERS, claudePrompts, codexPrompts, copilotClient, cursorTime, grokProgramRun } from '../src/server/outsideReaders';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-outside-')));
 afterAll(() => removeTree(root));
@@ -348,6 +348,105 @@ describe('the other CLIs', () => {
         { cli: 'muse', project: '/home/me/site', at: Date.UTC(2026, 10, 28), prompts: ['make the header sticky'] },
       ]);
       expect(outsideFolders(readersOf('muse'), { XDG_DATA_HOME: '/d' }, home)[0]!.path).toBe(join('/d', 'muse', 'sessions'));
+    });
+  });
+
+  describe('Grok', () => {
+    const home = join(base, 'grok-home');
+    const sessions = join(home, '.grok', 'sessions');
+    const group = join(sessions, encodeURIComponent('/home/me/api'));
+    const row = (session_id: string, prompt: string, is_bash = false, at = T(28)) =>
+      JSON.stringify({ timestamp: at, session_id, prompt, is_bash });
+    write(
+      join(group, 'prompt_history.jsonl'),
+      [
+        row('mine', 'why is the API slow'),
+        row('mine', 'ls -la', true),
+        row('relay', 'a turn Harness Relay ran'),
+        row('sandboxed', 'another'),
+        row('headless', 'a script'),
+        row('mine', 'old', false, T(2)),
+      ].join('\n') + '\n',
+    );
+    const summary = (extra: Record<string, unknown> = {}) => JSON.stringify({ info: { id: 'x', cwd: '/home/me/api' }, ...extra });
+    write(join(group, 'mine', 'summary.json'), summary({ sandbox_profile: 'workspace' }));
+    write(join(group, 'mine', 'system_prompt.txt'), 'You are Grok.\n<project_rules>…</project_rules>\n');
+    write(join(group, 'relay', 'summary.json'), summary());
+    write(join(group, 'relay', 'system_prompt.txt'), 'You are Grok.\n<human_rules>\nthe briefing\n</human_rules>\n');
+    write(join(group, 'sandboxed', 'summary.json'), summary({ sandbox_profile: 'harness-relay-0123456789ab' }));
+    write(join(group, 'headless', 'summary.json'), summary({ session_kind: 'headless' }));
+
+    it("reads the prompts the user typed, not a command, Harness Relay's runs (its rules, its sandbox) or a program's", async () => {
+      const relay: RelayRuns = { ran: () => false, since: Date.UTC(2026, 10, 30) };
+      expect(await readAll(['grok'], {}, home, relay)).toEqual([
+        { cli: 'grok', project: '/home/me/api', at: Date.UTC(2026, 10, 28, 12), prompts: ['why is the API slow'] },
+      ]);
+      expect(grokProgramRun(undefined, undefined)).toBeUndefined();
+      expect(grokProgramRun({ session_kind: 'subagent' }, undefined)).toBe(true);
+      expect(grokProgramRun({}, 'plain')).toBe(false);
+      expect(outsideFolders(readersOf('grok'), { GROK_HOME: '/g' }, home)[0]!.path).toBe(join('/g', 'sessions'));
+    });
+  });
+
+  describe('Cursor', () => {
+    const home = join(base, 'cursor-home');
+    const transcripts = join(home, '.cursor', 'projects', 'home-me-shop', 'agent-transcripts');
+    const user = (text: string) => JSON.stringify({ role: 'user', message: { content: [{ type: 'text', text }] } });
+    const query = (text: string, when = 'Saturday, Nov 28, 2026, 8:05 PM (UTC+8)') =>
+      user(`<timestamp>${when}</timestamp>\n<user_query>\n${text}\n</user_query>`);
+    write(
+      join(transcripts, 'chat-1', 'chat-1.jsonl'),
+      [
+        JSON.stringify({ role: 'user', message: { content: '<user_info>the context</user_info>' } }),
+        query('add a cart page'),
+        user(
+          '<timestamp>Saturday, Nov 28, 2026, 8:06 PM (UTC+8)</timestamp>\n<system_notification><task>done</task></system_notification>',
+        ),
+        JSON.stringify({ role: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] } }),
+        query('an old one', 'Monday, Nov 2, 2026, 9:00 AM (UTC+8)'),
+      ].join('\n') + '\n',
+    );
+    write(join(transcripts, 'chat-1', 'subagents', 'kid.jsonl'), query('a subagent') + '\n');
+    write(join(transcripts, 'relay', 'relay.jsonl'), query('<harness-relay-briefing>…</harness-relay-briefing> a turn') + '\n');
+
+    it("reads the user's queries, not the context, a notification, a subagent's or Harness Relay's", async () => {
+      expect(await readAll(['cursor'], {}, home)).toEqual([{ cli: 'cursor', at: Date.UTC(2026, 10, 28), prompts: ['add a cart page'] }]);
+      expect(cursorTime('<timestamp>Saturday, Nov 28, 2026, 8:05 PM (UTC+8)</timestamp>')).toBe(Date.UTC(2026, 10, 28, 12, 5));
+      expect(cursorTime('<timestamp>Monday, Jan 5, 2026, 12:30 AM (UTC-5:30)</timestamp>')).toBe(Date.UTC(2026, 0, 5, 6, 0));
+      expect(cursorTime('no time')).toBe(0);
+      expect(outsideFolders(readersOf('cursor'), { CURSOR_DATA_DIR: '/c' }, home)[0]!.path).toBe(join('/c', 'projects'));
+    });
+  });
+
+  describe('Antigravity', () => {
+    const home = join(base, 'agy-home');
+    const brain = join(home, '.gemini', 'antigravity-cli', 'brain');
+    const step = (type: string, source: string, content: string, at = T(28)) =>
+      JSON.stringify({ step_index: 0, source, type, status: 'DONE', created_at: at, content });
+    const transcript = (id: string, ...lines: string[]) =>
+      write(join(brain, id, '.system_generated', 'logs', 'transcript.jsonl'), lines.join('\n') + '\n');
+    transcript(
+      'mine',
+      step(
+        'USER_INPUT',
+        'USER_EXPLICIT',
+        '<USER_REQUEST>\nplan the migration\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>',
+      ),
+      step('SYSTEM_MESSAGE', 'SYSTEM', 'a reminder'),
+      step('USER_INPUT', 'SYSTEM', 'not typed'),
+    );
+    transcript('relay', step('USER_INPUT', 'USER_EXPLICIT', '<USER_REQUEST>\na turn Harness Relay ran\n</USER_REQUEST>'));
+    transcript(
+      'older',
+      step('USER_INPUT', 'USER_EXPLICIT', '<USER_REQUEST>\nbefore the list began\n</USER_REQUEST>', T(25)),
+      step('USER_INPUT', 'USER_EXPLICIT', 'later', T(28)),
+    );
+
+    it("reads the user's requests; Harness Relay's runs left out by their ids, and conversations older than the list", async () => {
+      const relay: RelayRuns = { ran: (cli, id) => cli === 'antigravity' && id === 'relay', since: Date.UTC(2026, 10, 26) };
+      expect(await readAll(['antigravity'], {}, home, relay)).toEqual([
+        { cli: 'antigravity', at: Date.UTC(2026, 10, 28), prompts: ['plan the migration'] },
+      ]);
     });
   });
 
