@@ -3370,10 +3370,12 @@ export const en: Messages = {
       signIn: 'Sign in',
       install: 'Needs installation',
       update: 'Needs an update',
+      updateAvailable: (version) => `Update to v${version} available`,
       backend: 'Set up model connections',
       requirements: 'View install requirements',
       executable: 'Check executable',
       installing: 'Installing…',
+      updating: 'Updating…',
       unknown: 'Check connection status',
     },
     version: {
@@ -3615,8 +3617,20 @@ export const en: Messages = {
       installedHere: (dir) => `Installed by Harness Relay in ${dir}`,
       notInUse: ' (the executable path is set to another program now, so this one is not in use)',
       update: (p) => `Update ${p}`,
+      updateTo: (version) => `Update to v${version}`,
       updateHint:
-        'Harness Relay installed this copy: Update deletes it and installs a current one in the same folder. Its sign-in and settings stay as they are.',
+        'Harness Relay installed this copy: Update puts a current one in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.',
+      behind: (p, from, to) =>
+        `${p} ${to}, the version Harness Relay was checked with, is newer than this copy (${from}). Update puts ${to} in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.`,
+      updating: (p) => `Updating ${p}…`,
+      cancelUpdate: 'Cancel update',
+      back: (version) => (version ? `Go back to v${version}` : 'Go back to the version before'),
+      backHint: (p, version) =>
+        `The ${p} you had before${version ? `, v${version},` : ''} is kept beside this copy: Go back switches to it at once, without downloading anything, and keeps this copy in its place, so you can switch again.`,
+      wentBack: (p, version) => `Switched ${p} back${version ? ` to v${version}` : ''}`,
+      updateFailed: 'Update failed',
+      updateKept: 'The copy you had is still there, as it was.',
+      updateCancelled: 'Update cancelled: the copy you had is still there, as it was.',
       remove: 'Remove',
       confirmRemove: (p, dir) =>
         `Remove the ${p} Harness Relay installed? This deletes ${dir}. ${p}'s sign-in, settings and sessions are not deleted.`,

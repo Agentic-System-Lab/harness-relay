@@ -47,6 +47,10 @@
  * says 0.0.1, and anything else fails as Codex 0.27 does without a terminal (it takes a subcommand it
  * does not know for a prompt, and its terminal UI cannot start).
  *
+ * A file `fake-version/<provider id>` next to E2E_FAKE_LOG (the test's own folder) makes that CLI say
+ * the version it holds to `--version` (in its own words: `GitHub Copilot CLI 1.0.1.`), as an older or
+ * newer copy would; nothing else changes.
+ *
  * E2E_FAKE_LOG names a file that gets a JSON line for each start (its arguments, its home, and
  * whether it got the API key a test expects), each session started or resumed and each prompt (with
  * the images and MCP servers the turn got, its model and effort, and the skills the CLI loaded by
@@ -55,6 +59,8 @@
  * Relay's own sandbox), a line goes to the test's fake endpoint instead (E2E_FAKE_LOG_URL), which
  * adds it to the same file (`lib/log.cjs`).
  */
+const fs = require('node:fs');
+const path = require('node:path');
 const { record } = require('./lib/log.cjs');
 const self = require('./lib/self.cjs');
 
@@ -74,6 +80,17 @@ const AGENTS = [
   require('./agents/pi.cjs'),
 ];
 
+/** The version a test set for the CLI `cli` to say (`fake-version/<cli>` next to E2E_FAKE_LOG), if any. */
+function versionSet(cli) {
+  const log = process.env.E2E_FAKE_LOG;
+  if (!log) return undefined;
+  try {
+    return fs.readFileSync(path.join(path.dirname(log), 'fake-version', cli), 'utf8').trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const name = self.runName();
 const agent = AGENTS.find((a) => a.bin === name || (a.aliases || []).includes(name) || (a.aliasRe && a.aliasRe.test(name)));
 if (!agent) {
@@ -85,7 +102,9 @@ if (!agent) {
     .split(',')
     .map((c) => c.trim().toLowerCase())
     .includes(self.cli());
-  if (!tooOld) agent.main(self.args);
+  const said = self.args.includes('--version') ? versionSet(self.cli()) : undefined;
+  if (said) process.stdout.write(`${agent.version.replace(/\d+(\.\d+)+/, said)}\n`);
+  else if (!tooOld) agent.main(self.args);
   else if (self.args.includes('--version')) process.stdout.write(`${agent.version.replace(/\d+(\.\d+)+/, '0.0.1')}\n`);
   else process.stderr.write('Error: Device not configured (os error 6)\n', () => process.exit(1));
 }

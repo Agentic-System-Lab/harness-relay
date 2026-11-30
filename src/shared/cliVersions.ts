@@ -3,9 +3,11 @@ import type { Provider } from './types';
 /**
  * The version of each agent CLI that Harness Relay was last checked with, end to end, against the
  * real CLI (docs/sandboxing.md, "What was tested", has the systems and dates). The one place it is written:
- * Settings installs the open agents' versions from it (`CLI_RECIPES` in `src/server/cliInstall.ts`),
- * the user guide's list of CLIs says the same (`test/cli-check.test.ts` holds them equal), and
- * `scripts/cli-check.ts` compares it with what each maker has published since.
+ * Settings installs these versions where the maker publishes them apart (`CLI_RECIPES` and
+ * `INSTALLS_CHECKED` in `src/server/cliInstall.ts`: Claude Code, Codex, Copilot and the open agents) and
+ * offers to update to them the copies an earlier Harness Relay installed, the user guide's list of CLIs
+ * says the same (`test/cli-check.test.ts` holds them equal), and `scripts/cli-check.ts` compares it with
+ * what each maker has published since.
  *
  * Move a version forward only once `npx tsx scripts/cli-check.ts <cli>` passes for the new one and
  * what it reported was looked at (docs/developer-guide.md, "Checking a CLI's new version"), in the
