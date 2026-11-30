@@ -1306,7 +1306,7 @@ export const en: Messages = {
     enabled: 'Suggest topics to explore from my chats',
     autoExplore: "Explore without asking, and tell me when it's done",
     autoExploreHint:
-      'Each new suggestion opens a read-only chat at once, with a team the lead member designs; anything that would need your approval is refused.',
+      'Each new suggestion opens a chat at once, with a team the lead member designs, on Approve for me: anything beyond its permission is reviewed by the lead member first, and only what may not be safe is asked of you.',
     outside: 'Also read my own sessions with these programs outside Harness Relay',
     outsideHint:
       "Only what you typed in Claude Code, Codex and the other members' programs yourself: not their replies, the commands they ran or your files; anything that looks like a key, token or password is blanked first. Sessions Harness Relay ran are left out, and so are older ones it cannot tell apart from them. Read from:",
@@ -3468,6 +3468,8 @@ export const en: Messages = {
     chatTitles: 'Name new chats',
     chatTitlesHint:
       'The lead member gives each new chat a short title from its first message, in the background; a title you changed yourself stays. With groups, this is the same request as sorting.',
+    chatTitlesSummary: 'Title each new chat from its first message',
+    chatTitlesOn: 'Let the lead member name new chats',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,
     leadNoBackend: (p) => `${p} needs a model. Set one up under Settings → Members → Model connections or pick another member.`,
     leadNotInstalled: (p) => `${p} was not found on this computer: install it (or set its executable on its card), or pick another member.`,

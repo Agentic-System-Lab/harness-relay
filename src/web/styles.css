@@ -12649,10 +12649,12 @@ a.share-action {
   overflow-wrap: anywhere;
 }
 
-/* Settings → Lead member: naming new chats, under the lead agent's own choices; then its long-term memory and
-   suggestions to explore, a folded row each, as the tool library's (toolLibrary.css). */
-.check-row.chat-titles {
-  margin-top: 12px;
+/* Settings → Lead member: under the lead agent's own choices, naming new chats, long-term memory and suggestions
+   to explore, a folded row each, as the tool library's (toolLibrary.css). */
+.chat-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 /* The rows look as they do on their own: the card's accent, the lead CLI's colour, stands for the member picked

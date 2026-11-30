@@ -13,6 +13,7 @@ import {
   shownNotes,
   tidyStatus,
 } from '../memory';
+import { draftWith } from '../leadCard';
 import { PinIcon } from './icons';
 import { Loading } from './Loading';
 
@@ -22,9 +23,19 @@ const TIDY_POLL_MS = 3000;
 /**
  * Settings → Members → Lead member → Long-term memory: its switches, the lead agent's tidying, and every note, by
  * state, to keep, change, pin, set aside, restore or delete. On by default; turned off with no notes kept, only
- * its explanation and the switch that turns it on again (`memoryManaged()`).
+ * its explanation and the switch that turns it on again (`memoryManaged()`). Its switches are the lead card's
+ * draft (`settingsDraft`, saved by the card's one Save, which hands back the view it saved as `saved`); its notes and
+ * tidying act at once.
  */
-export function LongTermMemorySection() {
+export function LongTermMemorySection({
+  settingsDraft,
+  onDraft,
+  saved,
+}: {
+  settingsDraft: Partial<MemorySettings>;
+  onDraft: (draft: Partial<MemorySettings>) => void;
+  saved?: MemoryView;
+}) {
   const { t, lang } = useI18n();
   const m = t.longTerm;
   const [view, setView] = useState<MemoryView>();
@@ -58,6 +69,11 @@ export function LongTermMemorySection() {
       .catch(() => undefined);
   }, []);
 
+  // What the card's Save saved.
+  useEffect(() => {
+    if (saved) setView(saved);
+  }, [saved]);
+
   // While the lead agent tidies, its changes show up as they are made.
   useEffect(() => {
     if (!view?.tidying) return;
@@ -76,25 +92,28 @@ export function LongTermMemorySection() {
   const state = filter ?? firstFilter(counts);
   const notes = shownNotes(view.notes, state, query);
   const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
-  const setting = (patch: Partial<MemorySettings>) => void run(() => api.memorySettings(patch));
+  // As the user set them, saved or not; what acts at once (Tidy up now) follows what is saved.
+  const settings = { ...view.settings, ...settingsDraft };
+  const managed = memoryManaged({ ...view, settings });
+  const setting = (patch: Partial<MemorySettings>) => onDraft(draftWith(view.settings, settingsDraft, patch));
   const options = folderOptions(view.notes, folders);
 
   return (
     <div className="long-term-memory">
       <p className="muted small">{m.hint}</p>
       <label className="check-row">
-        <input type="checkbox" checked={view.settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
+        <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
         <span>{m.enabled}</span>
       </label>
-      {memoryManaged(view) && (
+      {managed && (
         <>
-          <fieldset className="memory-options" disabled={!view.settings.enabled || busy}>
+          <fieldset className="memory-options" disabled={!settings.enabled || busy}>
             <label className="check-row">
-              <input type="checkbox" checked={view.settings.review} onChange={(e) => setting({ review: e.target.checked })} />
+              <input type="checkbox" checked={settings.review} onChange={(e) => setting({ review: e.target.checked })} />
               <span>{m.review}</span>
             </label>
             <label className="check-row">
-              <input type="checkbox" checked={view.settings.autoTidy} onChange={(e) => setting({ autoTidy: e.target.checked })} />
+              <input type="checkbox" checked={settings.autoTidy} onChange={(e) => setting({ autoTidy: e.target.checked })} />
               <span>{m.autoTidy}</span>
             </label>
             <p className="muted small">{m.autoTidyHint(MEMORY_LIMITS.tidyAfterChanges, MEMORY_LIMITS.tidyHours)}</p>
@@ -105,7 +124,7 @@ export function LongTermMemorySection() {
               <button
                 type="button"
                 className="ghost small-button"
-                disabled={view.tidying || !counts.active}
+                disabled={view.tidying || !counts.active || !view.settings.enabled}
                 onClick={() => void run(() => api.tidyMemory())}
               >
                 {m.tidyNow}
@@ -178,7 +197,7 @@ export function LongTermMemorySection() {
         </>
       )}
       {error && <p className="error-line">{error}</p>}
-      {memoryManaged(view) &&
+      {managed &&
         (notes.length ? (
           <ul className="memory-list">
             {notes.map((n) => (

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { devices, type Page } from '@playwright/test';
 import type { Conversation, InboxSummary, SuggestionsView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { finishedReply, openLeadPart, send, settled, TURN_MS } from '../support/app';
+import { finishedReply, openLeadPart, saveLead, send, settled, TURN_MS } from '../support/app';
 import { chatWith, cli, logged } from '../support/clis';
 import type { RelayServer } from '../support/relay';
 
@@ -75,12 +75,10 @@ test.describe('suggestions to explore in a new install', () => {
     await page.goto(`${relay.base}/#/settings/lead`);
     const part = await leadSuggestions(page);
     const enabled = part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' });
-    // On with nothing turned on; it asks before exploring, and reads nothing outside Harness Relay.
+    // On with nothing turned on; it asks before exploring, and reads the user's own sessions outside Harness Relay too.
     await expect(enabled).toBeChecked();
     await expect(part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" })).not.toBeChecked();
-    await expect(
-      part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ }),
-    ).not.toBeChecked();
+    await expect(part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ })).toBeChecked();
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 chat, 1 suggestion', { timeout: TURN_MS });
@@ -124,9 +122,10 @@ test.describe('suggestions to explore in a new install', () => {
     expect(told.at(-1)!.prompt).toContain(`<answer topic="${TOPIC}" choice="not interested" reason="I know CI caching well"/>`);
     expect((await relay.api<SuggestionsView>('/api/suggestions')).suggestions).toHaveLength(1);
 
-    // Turned off: kept after a reload, its answers still listed, and no look until it is on again.
+    // Turned off and saved: kept after a reload, its answers still listed, and no look until it is on again.
     await enabled.click();
     await expect(enabled).not.toBeChecked();
+    await saveLead(page);
     await page.reload();
     await leadSuggestions(page);
     await expect(enabled).not.toBeChecked();
@@ -196,10 +195,13 @@ test.describe('suggestions to explore', () => {
     await expect(part.getByRole('checkbox')).toHaveCount(1);
     await part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' }).click();
     await part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" }).click();
+    // Outside sessions are read by default.
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
-    await outside.click();
     await expect(outside).toBeChecked();
     await expect(part).toContainText(`Claude Code: ${join(relay.home, '.claude', 'projects')}`);
+    // Nothing applies until the card's Save: no look yet.
+    await expect(part.getByRole('button', { name: 'Look now' })).toBeDisabled();
+    await saveLead(page);
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 outside session, 1 suggestion', { timeout: TURN_MS });
@@ -213,7 +215,8 @@ test.describe('suggestions to explore', () => {
       sources: [{ kind: 'outside', cli: 'claude', project: '/work/site' }],
     });
     const chat = await settled(relay, s.conversationId!, TURN_MS);
-    expect(chat.settings).toMatchObject({ permission: 'read-only', approvals: 'deny' });
+    // On Approve for me: the lead member reviews what would need the user first.
+    expect(chat.settings).toMatchObject({ permission: 'edit', approvals: 'auto' });
 
     // The sidebar has its chat; the inbox shows it explored, with its chat.
     await expect(page.locator('.sidebar').getByText('Outside: “Add a dark mode to my site”')).toBeVisible();

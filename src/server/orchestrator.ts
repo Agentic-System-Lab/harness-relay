@@ -52,7 +52,7 @@ import type {
   StepsPart,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
-import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel } from '../shared/types';
+import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -3296,16 +3296,20 @@ export class Orchestrator {
    * A chat that explores a suggestion (`Suggestions.explore`): new, named after its topic, with auto team
    * (the lead agent designs the team at once, no confirmation), read-only, in the folder of the chats it came
    * from when it is still there, else the default ones; a note says why it was suggested, then the
-   * suggestion's prompt goes as the user's message. Explored without asking (`auto`), whatever would need the
-   * user's approval is refused. A chat whose run could not start is removed again. Returns its id.
+   * suggestion's prompt goes as the user's message. Explored without asking (`auto`), it runs on "Approve for
+   * me" (Edit, the lead agent reviewing what would need the user's approval first, pushing and publishing
+   * always asked), or, in folders where edit mode is refused (`relayFolderRefusal()`), read-only with
+   * whatever would need the user's approval refused; a second note says which. A chat whose run could not
+   * start is removed again. Returns its id.
    */
   async startExploration(s: Suggestion, auto: boolean): Promise<string> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     const own = s.cwd && isDirectory(s.cwd) ? { cwd: s.cwd, extraCwds: [] } : {};
-    const settings = validateSettings(
-      { autoTeam: true, autoConfirm: true, permission: 'read-only', ...(auto ? { approvals: 'deny' } : {}), ...own },
-      { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds },
-    );
+    const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const base = { autoTeam: true, autoConfirm: true, ...own };
+    let settings = validateSettings({ ...base, ...(auto ? levelSettings('auto', {}) : { permission: 'read-only' }) }, where);
+    const readOnly = auto && relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined;
+    if (readOnly) settings = validateSettings({ ...base, permission: 'read-only', approvals: 'deny' }, where);
     const now = Date.now();
     const chat: Conversation = {
       id: randomUUID(),
@@ -3321,7 +3325,7 @@ export class Orchestrator {
     this.store.create(chat);
     try {
       this.systemNote(chat, t().suggestions.chatNote(s.why));
-      if (auto) this.systemNote(chat, t().suggestions.autoNote);
+      if (auto) this.systemNote(chat, readOnly ? t().suggestions.autoNoteReadOnly : t().suggestions.autoNote);
       await this.send(chat.id, s.prompt);
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);

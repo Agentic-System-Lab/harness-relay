@@ -194,7 +194,8 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
           </div>
         )}
 
-        <div className="button-row">
+        {/* Save at the part's bottom right, below the choices it saves. */}
+        <div className="button-row end">
           <button className="primary" onClick={() => void save()} disabled={!view || busy || !draft.settings || !changed}>
             {t.common.save}
           </button>

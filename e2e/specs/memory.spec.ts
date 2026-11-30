@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { MemoryView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { finishedReply, openLeadPart, send, settled } from '../support/app';
+import { finishedReply, openLeadPart, saveLead, send, settled } from '../support/app';
 import { chatOf, chatWith, cli, eachHalf, teamOf } from '../support/clis';
 import type { RelayServer } from '../support/relay';
 
@@ -136,10 +136,13 @@ test.describe('long-term memory', () => {
     await expect(enabled).not.toBeChecked();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toHaveCount(0);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toHaveCount(0);
-    // Turned on, the rest shows, and it is kept (the switch follows the server's answer).
+    // Turned on, the rest shows; it is saved only with the card's Save, then kept.
     await enabled.click();
     await expect(enabled).toBeChecked();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toBeVisible();
+    await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeDisabled();
+    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
+    await saveLead(page);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeVisible();
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
     await page.reload();
@@ -167,11 +170,12 @@ test.describe('long-term memory in a new install', () => {
     // In the lead member's card, a folded row each, with a few words, as the tool library's.
     await page.goto(`${relay.base}/#/settings/lead`);
     const rows = page.locator('#settings-lead .library-category');
-    await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
-    await expect(rows.nth(1).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0).locator(':scope > summary')).toContainText('Title each new chat from its first message');
+    await expect(rows.nth(1).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
+    await expect(rows.nth(2).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
     for (const row of await rows.all()) expect(await row.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
-    await expect(rows.nth(0).getByRole('checkbox')).toHaveCount(0);
+    await expect(page.locator('#settings-lead').getByRole('checkbox')).toHaveCount(0);
     const memory = await leadMemory(page);
     const enabled = memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' });
     await expect(enabled).toBeChecked();
@@ -179,9 +183,10 @@ test.describe('long-term memory in a new install', () => {
     await expect(memory.getByRole('checkbox', { name: 'Let the lead member tidy the memory now and then' })).toBeChecked();
     await expect(memory.locator('.memory-row', { hasText: 'The release day is Friday' })).toBeVisible();
 
-    // Off: kept after a reload, its notes still listed (to look through or delete), and a reply saves none.
+    // Off, once saved: kept after a reload, its notes still listed (to look through or delete), and a reply saves none.
     await enabled.click();
     await expect(enabled).not.toBeChecked();
+    await saveLead(page);
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
     await page.reload();
     await leadMemory(page);

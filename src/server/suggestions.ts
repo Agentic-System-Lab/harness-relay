@@ -37,8 +37,8 @@ import type { Store } from './store';
  * topics they would likely want to explore further. Each one waits in the inbox (the sidebar's bell) for the
  * user's answer: Explore starts a chat of its own on it, read-only, whose team the lead agent designs; Not
  * interested (with a reason, if the user gives one) sets it aside. With "Explore without asking" on, each new
- * suggestion's chat starts at once, refusing whatever would need the user, and the user is told when its
- * reply is done, as for any chat.
+ * suggestion's chat starts at once on "Approve for me" (read-only, refusing whatever would need the user,
+ * where edit mode is refused), and the user is told when its reply is done, as for any chat.
  *
  * What the user answered is given to every later pass, so that it suggests more of what was explored and
  * none of what was declined: that is how it comes to know what the user cares about. The user sees every
@@ -46,16 +46,16 @@ import type { Store } from './store';
  *
  * A pass is one read-only run of the lead agent with no session kept (`freshState`), in an empty folder of
  * its own, asked for a JSON object; what it is given is data, never instructions. It is on by default: nothing
- * runs while the user (or `RELAY_SUGGESTIONS=off`) has it off, and nothing outside Harness Relay is read unless
- * `outside` is on (off by default).
+ * runs while the user (or `RELAY_SUGGESTIONS=off`) has it off, and nothing outside Harness Relay is read while
+ * `outside` is off (on by default).
  */
 
 /**
  * Until the user changes them in Settings → Members → Lead member: on, unless the environment turned it off
- * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), without exploring by itself or reading outside sessions; a
- * choice the user saved, off included, stays.
+ * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), reading the user's own sessions outside Harness Relay too,
+ * without exploring by itself; a choice the user saved, off included, stays.
  */
-const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: false });
+const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: true });
 
 /** How often the timer asks whether a pass is due (it also is after each run). */
 export const LOOK_CHECK_MS = 30 * 60_000;

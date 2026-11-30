@@ -4,7 +4,8 @@
  * are told of the user's answers, when a pass runs by itself, and the HTTP API (`/api/suggestions…`, the inbox's
  * summary).
  */
-import { describe, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Suggestion, SuggestionsView } from '../src/shared/types';
 import { NATIVE_OFF_SUPPORT, PROVIDERS, SUGGESTION_LIMITS } from '../src/shared/types';
 import {
@@ -16,6 +17,7 @@ import {
   Hub,
   orchestrator,
   project,
+  root,
   settings,
   store,
   SUGGEST_BRIEFING,
@@ -27,6 +29,14 @@ const { createApp } = await import('../src/server/app');
 const { ProviderService } = await import('../src/server/providers');
 const { Suggestions, LOOK_MIN_GAP_MS } = await import('../src/server/suggestions');
 const { CONFIG } = await import('../src/server/config');
+type SuggestionHooks = import('../src/server/suggestions').SuggestionHooks;
+
+// Never this computer's own sessions outside Harness Relay (`outside` is on by default): each CLI's place, none
+// there, as on a new computer. A test that reads some gives its own.
+const NO_OUTSIDE = { outsideFolders: () => PROVIDERS.map((cli) => ({ cli, path: join(project, 'no-sessions', cli), found: false })) };
+beforeEach(() => {
+  Object.assign((orchestrator.suggestions as unknown as { hooks: SuggestionHooks }).hooks, NO_OUTSIDE);
+});
 
 const PLAN = '```json\n{"choice": "template", "templateId": "builtin-general", "reason": "It fits."}\n```';
 
@@ -258,7 +268,7 @@ describe('exploring a suggestion', () => {
     expect(store.get(conversationId)!.settings.cwd).toBe(project);
   });
 
-  it('explores each new one at once when told to, refusing approvals, and announces them', async () => {
+  it('explores each new one at once when told to, on Approve for me, and announces them', async () => {
     await chat('Build speed', 'How do I make our CI build faster?');
     orchestrator.suggestions.updateSettings({ enabled: true, autoExplore: true });
     const announced: Suggestion[] = [];
@@ -270,13 +280,13 @@ describe('exploring a suggestion', () => {
     expect(s).toMatchObject({ state: 'explored', auto: true, read: false });
     await finish(s.conversationId!);
     const explored = store.get(s.conversationId!)!;
-    expect(explored.settings).toMatchObject({ permission: 'read-only', approvals: 'deny', autoTeam: true });
+    expect(explored.settings).toMatchObject({ permission: 'edit', approvals: 'auto', autoTeam: true });
     expect(
       explored.messages
         .filter((m) => m.author.kind === 'system')
         .map(textOf)
         .join('\n'),
-    ).toContain('Explore without asking');
+    ).toContain('this chat started without asking you, on Approve for me');
     expect(announced.map((a) => a.state)).toEqual(['explored']);
     // The inbox shows it, and the user may still say it is not for them.
     expect(orchestrator.suggestions.inbox().map((x) => x.id)).toEqual([s.id]);
@@ -286,11 +296,43 @@ describe('exploring a suggestion', () => {
   });
 });
 
+describe('exploring without asking where edit mode is refused', () => {
+  it('runs read-only, refusing whatever would need the user, and says so', async () => {
+    await chat('Build speed', 'How do I make our CI build faster?');
+    orchestrator.suggestions.updateSettings({ enabled: true, autoExplore: true });
+    fake.suggestReply = reply(idea());
+    fake.leadReply = PLAN;
+    const s = (await look()).suggestions[0]!;
+    await finish(s.conversationId!);
+    // Came from a chat in a folder that holds Harness Relay's own data, where no member may change files (the
+    // test's own, not this checkout: the fake team writes in its folder).
+    const folder = root;
+    const refused = { ...store.suggestion(s.id)!, id: 's_refused', state: 'waiting' as const, cwd: folder };
+    delete refused.conversationId;
+    store.saveSuggestion(refused);
+    const id = await withLang('en', () => orchestrator.startExploration(refused, true));
+    await finish(id);
+    const chat2 = store.get(id)!;
+    expect(chat2.settings).toMatchObject({ permission: 'read-only', approvals: 'deny', cwd: folder });
+    expect(
+      chat2.messages
+        .filter((m) => m.author.kind === 'system')
+        .map(textOf)
+        .join('\n'),
+    ).toContain('Its folder does not allow changing files, so it runs read-only');
+  });
+});
+
 describe('a pass by itself', () => {
   it('runs only when on, once enough is new, and at most once in a day', async () => {
     let now = Date.now();
     const made: Suggestion[][] = [];
-    const own = new Suggestions(store, settings, { explore: async () => 'x', announce: (m) => made.push(m), now: () => now });
+    const own = new Suggestions(store, settings, {
+      ...NO_OUTSIDE,
+      explore: async () => 'x',
+      announce: (m) => made.push(m),
+      now: () => now,
+    });
     own.maybeLook();
     await own.settled();
     expect(calls.some((c) => c.name === 'suggester')).toBe(false);
@@ -337,11 +379,12 @@ describe('a pass by itself', () => {
     own.stopAll();
   });
 
-  it('runs in a new install with nothing turned on (off in the tests), asking before exploring and reading nothing outside', async () => {
+  it('runs in a new install with nothing turned on (off in the tests), asking before exploring and allowed to read outside sessions', async () => {
     const was = CONFIG.suggestions;
     CONFIG.suggestions = true;
     const explored: string[] = [];
     const own = new Suggestions(store, settings, {
+      ...NO_OUTSIDE,
       explore: async (s) => {
         explored.push(s.id);
         return 'x';
@@ -350,7 +393,7 @@ describe('a pass by itself', () => {
     try {
       // Off in the tests (`RELAY_SUGGESTIONS=off`, test/setup.ts) for the orchestrator's own, so that the chats below
       // start no pass of their own; this one is on as a new install's is.
-      expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: false });
+      expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: true });
       // A chat from before it came on by itself (the server's start): never read by a pass by itself.
       await chat('Old plans', 'What did we decide about the database last month?', 'And the backups?', 'And the region?');
       own.start();
@@ -382,7 +425,10 @@ describe('a pass by itself', () => {
       // Turned off by the user: off from then on, whatever the default; the inbox shows none.
       own.updateSettings({ enabled: false });
       expect(JSON.parse(store.suggestionsMeta()!).settings).toEqual({ enabled: false });
-      const again = new Suggestions(store, settings, { explore: async () => 'x' });
+      const again = new Suggestions(store, settings, {
+        ...NO_OUTSIDE,
+        explore: async () => 'x',
+      });
       expect(again.config.enabled).toBe(false);
       expect(again.inbox()).toEqual([]);
     } finally {
@@ -408,7 +454,7 @@ describe('the HTTP API', () => {
     expect(((await (await req(a, '/api/suggestions')).json()) as SuggestionsView).settings).toEqual({
       enabled: false,
       autoExplore: false,
-      outside: false,
+      outside: true,
     });
     expect((await req(a, '/api/suggestions/look', 'POST')).status).toBe(409);
     expect((await req(a, '/api/suggestions/settings', 'PUT', { enabled: 'yes' })).status).toBe(400);

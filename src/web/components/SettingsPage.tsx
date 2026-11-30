@@ -19,6 +19,8 @@ import {
   type LeadAgentSettings,
   type LoginMethod,
   type LoginSessionView,
+  type MemorySettings,
+  type MemoryView,
   type OpenProvider,
   type Provider,
   type ProviderAccountView,
@@ -26,10 +28,13 @@ import {
   type ProviderSettingsView,
   type ProviderStatus,
   type SettingsView,
+  type SuggestionSettings,
+  type SuggestionsView,
   type UpdateStatus,
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import { LANG_NAMES, useI18n, useT, type Messages } from '../i18n';
+import { changes } from '../leadCard';
 import { useLimits } from '../limits';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
@@ -681,7 +686,9 @@ function EnvCard({ settings, onSettings }: { settings: SettingsView; onSettings:
 
 /**
  * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
- * here: naming new chats, long-term memory (`LongTermMemorySection`) and suggestions to explore (`SuggestionsSection`).
+ * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`) and
+ * suggestions to explore (`SuggestionsSection`). One Save, at the card's bottom right, saves all of it together:
+ * until then the choice and the rows' switches are drafts (`src/web/leadCard.ts`).
  */
 function LeadCard({
   lead: saved,
@@ -700,8 +707,15 @@ function LeadCard({
   const t = useT();
   const [lead, setLead] = useState<LeadAgentSettings>(saved);
   // A failed save is shown as an error, so it cannot pass for "saved".
-  const [note, setNote] = useState<{ text: string; error?: boolean }>({ text: '' });
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // The rows' drafts, and the views their parts were saved as (handed back to them).
+  const [titles, setTitles] = useState(chatTitles);
+  useEffect(() => setTitles(chatTitles), [chatTitles]);
+  const [memoryDraft, setMemoryDraft] = useState<Partial<MemorySettings>>({});
+  const [memorySaved, setMemorySaved] = useState<MemoryView>();
+  const [suggestionsDraft, setSuggestionsDraft] = useState<Partial<SuggestionSettings>>({});
+  const [suggestionsSaved, setSuggestionsSaved] = useState<SuggestionsView>();
   /** The model and effort picked for each CLI while switching between them, so switching back restores them. */
   const kept = useRef<Partial<Record<Provider, ModelChoice>>>({});
   // Saving any other setting returns a new (equal) lead object: keep the user's unsaved edits then.
@@ -711,40 +725,35 @@ function LeadCard({
   // As its account runs it: that account's models and defaults.
   const pm = catalogFor(catalog, lead.provider, lead.account);
   const account = accountOf(status, lead.account);
-  const unchanged =
+  const leadUnchanged =
     lead.provider === saved.provider &&
     (lead.model ?? '') === (saved.model ?? '') &&
     (lead.effort ?? '') === (saved.effort ?? '') &&
     (lead.account ?? '') === (saved.account ?? '');
+  const unchanged = leadUnchanged && titles === chatTitles && !changes(memoryDraft) && !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
-  const [naming, setNaming] = useState(false);
-  // Shown switched at once, and back again if saving it fails.
-  const [titles, setTitlesShown] = useState(chatTitles);
-  useEffect(() => setTitlesShown(chatTitles), [chatTitles]);
-  const setTitles = async (on: boolean) => {
-    setNaming(true);
-    setTitlesShown(on);
-    setNote({ text: '' });
-    try {
-      onSettings(await api.updateSettings({ chatTitles: on }));
-      flashSaved();
-    } catch (e) {
-      setTitlesShown(!on);
-      setNote({ text: (e as Error).message, error: true });
-    } finally {
-      setNaming(false);
-    }
-  };
 
+  // Each part as it changed, one after another; a part saved stays saved if a later one fails.
   const save = async () => {
     setBusy(true);
-    setNote({ text: '' });
+    setError('');
     try {
-      onSettings(await api.updateSettings({ lead }));
+      if (!leadUnchanged || titles !== chatTitles)
+        onSettings(
+          await api.updateSettings({ ...(leadUnchanged ? {} : { lead }), ...(titles !== chatTitles ? { chatTitles: titles } : {}) }),
+        );
+      if (changes(memoryDraft)) {
+        setMemorySaved(await api.memorySettings(memoryDraft));
+        setMemoryDraft({});
+      }
+      if (changes(suggestionsDraft)) {
+        setSuggestionsSaved(await api.suggestionSettings(suggestionsDraft));
+        setSuggestionsDraft({});
+      }
       flashSaved();
     } catch (e) {
-      setNote({ text: (e as Error).message, error: true });
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -807,31 +816,45 @@ function LeadCard({
           )}
         </p>
       )}
-      <div className="button-row">
+      {/* What the lead member does by itself besides designing teams, each on unless turned off here: a folded row
+          each, as the tool library's, opened on a click. */}
+      <div className="library-categories lead-rows">
+        <LibraryCategory title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
+          <ChatTitlesSection on={titles} onChange={setTitles} />
+        </LibraryCategory>
+        <LibraryCategory title={t.longTerm.title} hint={t.longTerm.summary}>
+          <LongTermMemorySection settingsDraft={memoryDraft} onDraft={setMemoryDraft} saved={memorySaved} />
+        </LibraryCategory>
+        <LibraryCategory title={t.suggestions.title} hint={t.suggestions.summary}>
+          <SuggestionsSection settingsDraft={suggestionsDraft} onDraft={setSuggestionsDraft} saved={suggestionsSaved} />
+        </LibraryCategory>
+      </div>
+      {/* One Save for the whole card, at its bottom right, its "Saved" beside it. */}
+      <div className="button-row end">
+        <SavedNote shown={savedShown} />
         <button className="primary" onClick={save} disabled={busy || unchanged}>
           {t.common.save}
         </button>
       </div>
-      {/* Saved as soon as it is switched, apart from the lead agent above. */}
-      <label className="check-row chat-titles">
-        <input type="checkbox" checked={titles} disabled={naming} onChange={(e) => void setTitles(e.target.checked)} />
-        <span>
-          {t.settings.chatTitles}
-          <span className="small muted checks-flag-hint">{t.settings.chatTitlesHint}</span>
-        </span>
-      </label>
-      {note.text ? <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p> : <SavedNote shown={savedShown} />}
-      {/* What the lead member does by itself besides designing teams, each on unless turned off here, saved as
-          switched: a folded row each, as the tool library's, opened on a click. */}
-      <div className="library-categories lead-rows">
-        <LibraryCategory title={t.longTerm.title} hint={t.longTerm.summary}>
-          <LongTermMemorySection />
-        </LibraryCategory>
-        <LibraryCategory title={t.suggestions.title} hint={t.suggestions.summary}>
-          <SuggestionsSection />
-        </LibraryCategory>
-      </div>
+      {error && <p className="error-line">{error}</p>}
     </section>
+  );
+}
+
+/**
+ * Settings → Members → Lead member → Name new chats: whether the lead agent names new chats after their first
+ * message (`AutoGrouper`), a draft of the card's until its Save.
+ */
+function ChatTitlesSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const t = useT();
+  return (
+    <div className="chat-titles">
+      <p className="muted small">{t.settings.chatTitlesHint}</p>
+      <label className="check-row">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
+        <span>{t.settings.chatTitlesOn}</span>
+      </label>
+    </div>
   );
 }
 
