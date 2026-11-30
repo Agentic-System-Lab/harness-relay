@@ -30,21 +30,25 @@ const memberClis = (page: Page) =>
     .evaluateAll((rows) => rows.map((r) => r.querySelector('.member-row-name .muted')?.textContent));
 
 test.describe('templates on the CLIs that can run here', () => {
-  test("a new template has a member for each CLI installed here only, also when opened before the CLIs' statuses came", async ({
+  test("a new template has a member for each CLI installed here only, also when opened before the CLIs' statuses came, and an example picked before they came gives them its roles", async ({
     page,
   }) => {
     // The page reloaded and the template opened while the statuses were still on their way.
     let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
+    let held = Promise.resolve();
     await page.route(/\/api\/providers$/, async (route) => {
       await held;
       await route.continue();
     });
-    await page.reload();
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
-    await page.locator('.preset-card.new-template .preset-main').click();
+    const openHeld = async () => {
+      held = new Promise<void>((resolve) => (release = resolve));
+      await page.reload();
+      await openNewChat(page);
+      await openMoreSettings(page);
+      await page.locator('.template-library > summary').click();
+      await page.locator('.preset-card.new-template .preset-main').click();
+    };
+    await openHeld();
     const editor = page.getByRole('dialog');
     await expect(editor.getByRole('heading', { name: 'New template' })).toBeVisible();
     // A new one in three steps: what the team does, then who goes first, where its members are.
@@ -58,6 +62,16 @@ test.describe('templates on the CLIs that can run here', () => {
     // Nothing was changed by the user: closing asks nothing.
     await page.keyboard.press('Escape');
     await expect(editor).toBeHidden();
+    // Again, with an example picked before they came, whose roles had no members to go to: the members
+    // come with its roles, one for each.
+    await openHeld();
+    const example = en.template.flow.examples[1];
+    await editor.getByRole('button', { name: example.label }).click();
+    await flowNext(editor).click();
+    expect(await memberClis(page)).toEqual([]);
+    release();
+    await expect.poll(() => memberClis(page)).toEqual(['Claude Code', 'Codex']);
+    await expect(editor.locator('.member-row-role')).toHaveText(example.roles);
   });
 
   test.describe('without Grok', () => {

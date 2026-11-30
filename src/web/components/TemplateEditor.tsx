@@ -90,14 +90,24 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
   const [saving, setSaving] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const known = useRef(resume ? true : start.known);
+  /** The example last picked: picked before the statuses came, its roles had no members to go to yet. */
+  const picked = useRef<{ text: string; roles: readonly string[] } | undefined>(undefined);
   // Once, when the statuses first come: the team opened as they say. Not while the lead agent writes it
   // (asked before they came, as on a slow start): its answer is about the team as it was, and would be
   // dropped as stale; once it is done, its team stands, or, when it changed nothing, the statuses' does.
   useEffect(() => {
     if (known.current || !providers.length || drafting) return;
     known.current = true;
-    if (changed) return;
     const next = opening(preset, providers);
+    if (changed) {
+      // A new template changed before its members came (an example picked, a setting): they come now, with
+      // the roles of the example still described. Members the user added meanwhile stand.
+      if (preset || team.agents.length) return;
+      const example = picked.current?.text === description ? picked.current : undefined;
+      setTeam({ ...team, agents: example ? applyTeamExample(next.team.agents, example.roles) : next.team.agents });
+      setOpened(templateKey({ name: '', description: '', agents: next.team.agents, settings: next.team.settings }));
+      return;
+    }
     setTeam(next.team);
     setMoved(next.moved);
     setOpened(keyOf(next.team.agents, next.team.settings));
@@ -222,6 +232,7 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
             key: example.label,
             label: example.label,
             onClick: () => {
+              picked.current = example;
               setDescription(example.text);
               setTeam((now) => ({ ...now, agents: applyTeamExample(now.agents, example.roles) }));
               requestAnimationFrame(() => document.getElementById(whatId)?.focus());
