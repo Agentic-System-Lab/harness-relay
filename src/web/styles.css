@@ -10274,7 +10274,7 @@ a.share-action {
 }
 
 /* A shared page's top bar (shareInfoBar in share.ts, design/design-language.md 10.5): the conversation's
-   title, the day it was shared, that it is a copy, and a link to start a team of one's own. */
+   title, the day it was shared, and that it is a copy. */
 .share-info {
   display: flex;
   align-items: center;
@@ -10298,15 +10298,6 @@ a.share-action {
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 12px;
-}
-
-.share-info .share-info-own {
-  margin-left: auto;
-  font-weight: 600;
-  color: var(--text);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
 }
 
 /* A card that waited for a decision, in a shared copy (shareDecision): grey, not the decision's orange, so
@@ -10362,10 +10353,6 @@ a.share-action {
 
   .share-info {
     padding: 8px 14px;
-  }
-
-  .share-info .share-info-own {
-    margin-left: 0;
   }
 }
 

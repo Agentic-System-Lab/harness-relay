@@ -104,7 +104,6 @@
 .login-steps {padding-left:24px;line-height:1.85;}
 .login-stage form {display:grid;justify-items:start;gap:8px;}
 .login-stage .fc-label {width:100%;}
-.fc-textlink {display:inline-flex;align-items:center;min-height:46px;color:inherit;text-underline-offset:3px;}
 .shared-thread {display:grid;gap:6px;}
 .shared-result,.shared-decision {display:grid;gap:4px;}
 .shared-result {display:block;}
