@@ -26,7 +26,7 @@ import {
   type LoginState,
   type Provider,
 } from '../shared/types';
-import { CHECKED_VERSIONS, tooOldFor } from '../shared/cliVersions';
+import { CHECKED_VERSIONS, tooOldFor, versionBefore } from '../shared/cliVersions';
 import { openAgents } from './agents/index';
 import { openHomeEnv } from './agents/open';
 import { HttpError } from './errors';
@@ -1075,6 +1075,10 @@ export class CliInstaller {
     const kept = this.previous(p);
     const note = this.note(p, kept);
     if (!note) return undefined;
+    // Only an earlier version than the copy in use, where both are known (a newer one is never rolled back to:
+    // left by an older Harness Relay's switch, it is deleted when settled).
+    const current = this.note(p)?.version;
+    if (note.version && current && versionBefore(note.version, current) !== true) return undefined;
     try {
       lstatSync(join(kept, relative(this.folder(p), note.bin)));
       return note;
@@ -1087,7 +1091,7 @@ export class CliInstaller {
   private notBusy(p: Provider, label: string): void {
     if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
     if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
-    if (this.rollingBack.has(p)) throw new HttpError(409, t().cliSwitching(label));
+    if (this.rollingBack.has(p)) throw new HttpError(409, t().cliRollingBack(label));
   }
 
   /** Starts installing the CLI in the background; its view says how it goes. */
@@ -1153,26 +1157,39 @@ export class CliInstaller {
     this.rollingBack.add(p);
     if (inUse) replacingProgram(p, current.bin);
     try {
-      await rm(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
       const move = (from: string, to: string) => moveFolder(from, to, this.host.platform, this.host.rename);
-      await move(dir, out);
+      try {
+        await rm(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        await move(dir, out);
+      } catch (err) {
+        // The copy in use was not moved: nothing changed.
+        throw new Error(t().cliRollbackFailed(dir, (err as Error).message));
+      }
       try {
         await move(previous, dir);
       } catch (err) {
-        // The copy in use goes back where it was: nothing changed.
-        await move(out, dir).catch(() => undefined);
-        throw err;
+        // The copy in use goes back where it was, and nothing changed; or it stays out, said where (`settle`
+        // puts it back at the next start, or before anything else is done with the CLI).
+        const back = await move(out, dir).then(
+          () => true,
+          () => false,
+        );
+        const why = (err as Error).message;
+        throw new Error(back ? t().cliRollbackFailed(dir, why) : t().cliRollbackNotBack(out, dir, why));
       }
-      // When it was put in place, so that what a status said of the other copy is not taken for it.
-      writeFileSync(join(dir, INSTALL_NOTE), JSON.stringify({ ...kept, at: Date.now() }, null, 2) + '\n');
+      // The copy kept is in place: nothing after this undoes the rollback, nor says it failed.
+      try {
+        // When it was put in place, so that what a status said of the other copy is not taken for it.
+        writeFileSync(join(dir, INSTALL_NOTE), JSON.stringify({ ...kept, at: Date.now() }, null, 2) + '\n');
+      } catch (err) {
+        console.warn(`[clis] could not note when ${dir} was put in place: ${(err as Error).message}`);
+      }
       // Its program where the copy rolled back to has it (the same path, unless a newer Harness Relay moved it).
       if (inUse) this.settings.update(p, { bin: kept.bin });
       // The newer copy goes (or at the next start, `settle`): Update installs it again.
       await rm(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch((err: Error) =>
         console.warn(`[clis] could not delete ${out}: ${err.message}`),
       );
-    } catch (err) {
-      throw new Error(t().cliRollbackFailed(dir, (err as Error).message));
     } finally {
       this.rollingBack.delete(p);
       replacingProgram(p);
@@ -1212,30 +1229,39 @@ export class CliInstaller {
     const previous = this.previous(p);
     const out = this.rolledBack(p);
     const rmrf = (path: string) => rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    const step = (what: string, fn: () => void) => {
+      try {
+        fn();
+      } catch (err) {
+        console.warn(`[clis] could not settle ${what}: ${(err as Error).message}`);
+      }
+    };
     let putBack = false;
-    try {
-      if (existsSync(out)) {
-        if (this.installed(p)) rmrf(out);
-        else {
-          rmrf(dir);
-          renameSync(out, dir);
-          putBack = true;
-        }
+    // An update's first: a newer copy a rollback could not delete (still in `ROLLED_BACK`) must never go back
+    // in place of the copy an update stopped half way had moved aside, the one rolled back to.
+    step(moving, () => {
+      if (!existsSync(moving)) return;
+      if (this.installed(p)) {
+        rmrf(previous);
+        renameSync(moving, previous);
+      } else {
+        rmrf(dir);
+        renameSync(moving, dir);
+        putBack = true;
       }
-      if (existsSync(moving)) {
-        if (this.installed(p)) {
-          rmrf(previous);
-          renameSync(moving, previous);
-        } else {
-          rmrf(dir);
-          renameSync(moving, dir);
-          putBack = true;
-        }
+    });
+    step(out, () => {
+      if (!existsSync(out)) return;
+      if (this.installed(p)) rmrf(out);
+      else {
+        rmrf(dir);
+        renameSync(out, dir);
+        putBack = true;
       }
+    });
+    step(previous, () => {
       if (existsSync(previous) && !this.previousCopy(p)) rmrf(previous);
-    } catch (err) {
-      console.warn(`[clis] could not settle ${moving} or ${out}: ${(err as Error).message}`);
-    }
+    });
     if (putBack) this.hooks.changed?.(p);
     return putBack;
   }

@@ -158,6 +158,12 @@ test.describe('installing a CLI from Settings', () => {
     await expect(ours).toContainText(
       'The Cline you had before, v3.0.1, is kept beside this copy: if this copy gives trouble, Roll back puts it back without downloading anything and deletes this copy, which Update installs again when you want it.',
     );
+    // Asked first: declined, nothing changes.
+    page.once('dialog', (d) => void d.dismiss());
+    await back.click();
+    await expect(back).toBeEnabled();
+    await expect(card).not.toContainText('Rolled Cline back');
+    expect(existsSync(join(`${dir}.previous`, 'harness-relay-install.json'))).toBe(true);
     // The fake says what the copy rolled back to would.
     writeFileSync(said, '3.0.1');
     let asked = '';

@@ -1517,9 +1517,11 @@ describe('updating what it installed', () => {
   it('puts the newer copy back when the copy kept cannot go in: nothing changed, the copy kept still there', async () => {
     const { rename } = await import('node:fs/promises');
     let busyKept = false;
+    let busyOut = false;
     const { clis, settings, state } = updater({
       rename: async (from, to) => {
         if (busyKept && from.endsWith(PREVIOUS)) throw new Error('EBUSY: resource busy');
+        if (busyOut && from.endsWith(ROLLED_BACK)) throw new Error('EBUSY: resource busy');
         await rename(from, to);
       },
     });
@@ -1532,11 +1534,64 @@ describe('updating what it installed', () => {
     await ended(clis, 'cline');
     busyKept = true;
     await expect(withLang('en', () => clis.rollBack('cline'))).rejects.toThrow(
-      /Could not roll back to the version before \(EBUSY: resource busy\)/,
+      /Could not roll back to the version before \(EBUSY: resource busy\): .* is as it was/,
     );
     expect(clis.view('cline').installed).toMatchObject({ bin, version: '20.0.0', inUse: true, previous: { version: '10.0.0' } });
     expect(existsSync(dir + ROLLED_BACK)).toBe(false);
     expect(settings.customBin('cline')).toBe(bin);
+
+    // Nor can the newer copy go back: said where it is, and put back before anything else is done.
+    busyOut = true;
+    await expect(withLang('en', () => clis.rollBack('cline'))).rejects.toThrow(
+      `the newer copy stays in ${dir}${ROLLED_BACK}, which could not be moved back to ${dir}`,
+    );
+    busyKept = false;
+    busyOut = false;
+    await clis.recover();
+    expect(clis.view('cline').installed).toMatchObject({ bin, version: '20.0.0', previous: { version: '10.0.0' } });
+    expect(existsSync(dir + ROLLED_BACK)).toBe(false);
+  });
+
+  it('never puts a newer copy a rollback could not delete back in place of the one rolled back to', async () => {
+    const { clis, settings, state } = updater();
+    clis.install('cline');
+    await ended(clis, 'cline');
+    state.version = '20.0.0';
+    clis.update('cline');
+    await ended(clis, 'cline');
+    await clis.rollBack('cline');
+    const dir = clis.folder('cline');
+    const { cpSync, renameSync } = await import('node:fs');
+    // The newer copy left behind (its deletion failed), then an update of the copy rolled back to stopped
+    // half way by the server: the copy rolled back to aside, a half install in the folder.
+    cpSync(dir, dir + ROLLED_BACK, { recursive: true });
+    writeFileSync(join(dir + ROLLED_BACK, INSTALL_NOTE), JSON.stringify({ ...noteIn(dir), version: '20.0.0' }));
+    renameSync(dir, dir + MOVING);
+    touch(join(dir, 'lib', 'half-installed'));
+    const next = new CliInstaller(settings, {}, fakeHost(dirname(dir)).host);
+    await next.recover();
+    expect(next.view('cline').installed).toMatchObject({ version: '10.0.0' });
+    for (const left of [MOVING, ROLLED_BACK, PREVIOUS]) expect(existsSync(dir + left), left).toBe(false);
+  });
+
+  it('keeps only an earlier version to roll back to: a newer one an older Harness Relay left kept is not offered, and is deleted', async () => {
+    const { clis, settings, state } = updater();
+    clis.install('cline');
+    await ended(clis, 'cline');
+    state.version = '20.0.0';
+    clis.update('cline');
+    await ended(clis, 'cline');
+    // What an older Harness Relay's switch left: the earlier version in use, the newer one kept.
+    const dir = clis.folder('cline');
+    const { renameSync } = await import('node:fs');
+    renameSync(dir, dir + '.tmp');
+    renameSync(dir + PREVIOUS, dir);
+    renameSync(dir + '.tmp', dir + PREVIOUS);
+    expect(clis.view('cline').installed).toMatchObject({ version: '10.0.0' });
+    expect(clis.view('cline').installed?.previous).toBeUndefined();
+    await expect(withLang('en', () => clis.rollBack('cline'))).rejects.toThrow(/keeps no earlier version of Cline/);
+    await new CliInstaller(settings, {}, fakeHost(dirname(dir)).host).recover();
+    expect(existsSync(dir + PREVIOUS)).toBe(false);
   });
 
   it('rolls back only to a copy it kept, never while agents are at work or anything else changes its folders', async () => {
@@ -1770,7 +1825,10 @@ describe('CLI install HTTP API', () => {
     body: JSON.stringify(body),
   });
 
+  /** The version the test host's CLIs say they are (an update then puts in a newer one). */
+  let said = '1.2.3';
   function app(onRun?: (s: SpawnOptions) => Promise<SpawnResult>) {
+    said = '1.2.3';
     const db = openDatabase(':memory:');
     const settings = new SettingsStore(db);
     const store = new Store(db);
@@ -1778,7 +1836,7 @@ describe('CLI install HTTP API', () => {
     const providers = new ProviderService(settings);
     const orchestrator = new Orchestrator(store, hub, settings);
     const invalidate = vi.spyOn(providers, 'invalidate');
-    const { host } = fakeHost(freshDir(), { onRun });
+    const { host } = fakeHost(freshDir(), { onRun, version: async () => said });
     const clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }, host);
     return { a: createApp({ auth: null, store, settings, hub, orchestrator, providers, clis }), clis, settings, invalidate };
   }
@@ -1800,7 +1858,8 @@ describe('CLI install HTTP API', () => {
     // Nothing under way to cancel.
     expect((await a.request('/api/clis/codex/install', json('DELETE'))).status).toBe(409);
 
-    // Updated in the background, as it is installed.
+    // Updated in the background, as it is installed (to a newer version).
+    said = '2.0.0';
     const updated = await a.request('/api/clis/codex/update', json('POST'));
     expect(updated.status).toBe(200);
     expect(await updated.json()).toMatchObject({
