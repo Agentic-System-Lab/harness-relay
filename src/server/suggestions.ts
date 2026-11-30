@@ -22,7 +22,7 @@ import { questionDir } from './cliSubModel';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
-import { currentLang, t, withLang } from './i18n';
+import { contextLang, currentLang, t, withLang } from './i18n';
 import { draftsDir } from './leadDrafts';
 import { outsideFolders, promptLine, readOutside, redactSecrets, type OutsideSession, type RelayRuns } from './outsideHistory';
 import { READERS } from './outsideReaders';
@@ -65,7 +65,13 @@ export const LOOK_MIN_GAP_MS = 10 * 60_000;
 export const INBOX_AUTO_DAYS = 3;
 
 interface Meta {
+  /** The switches as they apply now: what the user saved, else the defaults (`defaultSettings()`). */
   settings: SuggestionSettings;
+  /**
+   * Only the switches the user saved, written back as they are: a pass records how it went without keeping a
+   * default as if it were chosen, so that RELAY_SUGGESTIONS still decides one the user never changed.
+   */
+  saved: Partial<SuggestionSettings>;
   lastPass?: SuggestionPass;
   /** What passes by themselves have read up to: the start of the last one that asked the lead agent. */
   since?: number;
@@ -140,15 +146,12 @@ export class Suggestions {
     } catch {
       /* the defaults */
     }
-    const s = raw.settings ?? ({} as Partial<SuggestionSettings>);
-    const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
-    const d = defaultSettings();
+    const s = (raw.settings ?? {}) as Record<string, unknown>;
+    const saved: Partial<SuggestionSettings> = {};
+    for (const k of ['enabled', 'autoExplore', 'outside'] as const) if (typeof s[k] === 'boolean') saved[k] = s[k];
     return {
-      settings: {
-        enabled: flag(s.enabled, d.enabled),
-        autoExplore: flag(s.autoExplore, d.autoExplore),
-        outside: flag(s.outside, d.outside),
-      },
+      settings: { ...defaultSettings(), ...saved },
+      saved,
       ...(raw.lastPass && typeof raw.lastPass.at === 'number' ? { lastPass: raw.lastPass } : {}),
       ...(typeof raw.since === 'number' ? { since: raw.since } : {}),
       ...(raw.lang === 'en' || raw.lang === 'zh-TW' ? { lang: raw.lang } : {}),
@@ -156,7 +159,21 @@ export class Suggestions {
   }
 
   private saveMeta(meta: Meta): void {
-    this.store.saveSuggestionsMeta(JSON.stringify(meta));
+    const { settings: _now, saved, ...rest } = meta;
+    this.store.saveSuggestionsMeta(JSON.stringify({ settings: saved, ...rest }));
+  }
+
+  /**
+   * Keeps the language of the request or run this is part of, when it is new: a pass the timer starts (outside
+   * any) writes in it, as the user last used Harness Relay. The page asks the inbox's summary as it opens.
+   */
+  private noteLang(meta: Meta = this.meta()): Lang | undefined {
+    const lang = contextLang();
+    if (lang && meta.lang !== lang) {
+      meta.lang = lang;
+      this.saveMeta(meta);
+    }
+    return lang ?? meta.lang;
   }
 
   get config(): SuggestionSettings {
@@ -170,6 +187,7 @@ export class Suggestions {
   updateSettings(patch: Partial<SuggestionSettings>): SuggestionsView {
     const meta = this.meta();
     const before = meta.settings;
+    meta.saved = { ...meta.saved, ...patch };
     meta.settings = { ...before, ...patch };
     meta.lang = currentLang();
     this.saveMeta(meta);
@@ -213,6 +231,7 @@ export class Suggestions {
 
   /** The bell's part: how many of those the user has not seen, and the newest of them. */
   inboxSummary(): InboxSuggestions | undefined {
+    this.noteLang();
     const unseen = this.inbox().filter((s) => !s.read);
     const newest = unseen[0];
     return newest ? { unread: unseen.length, newest: newest.id, topic: newest.topic } : undefined;
@@ -275,6 +294,13 @@ export class Suggestions {
   /** Checks now and then whether a pass is due (`maybeLook`), until `stopAll()`. */
   start(): void {
     if (this.timer) return;
+    // On by default, never turned on by the user, and no pass by itself yet: passes by themselves read only what
+    // is said from now on, never the chats from before it came on by itself (Look now still reads the latest days).
+    const meta = this.meta();
+    if (meta.since === undefined && meta.saved.enabled === undefined && meta.settings.enabled) {
+      meta.since = this.now();
+      this.saveMeta(meta);
+    }
     this.timer = setInterval(() => this.maybeLook(), LOOK_CHECK_MS);
     this.timer.unref?.();
   }
@@ -291,8 +317,12 @@ export class Suggestions {
     if (now - this.lastCheck < LOOK_MIN_GAP_MS) return;
     if (meta.lastPass && now - meta.lastPass.at < SUGGESTION_LIMITS.everyHours * 3_600_000) return;
     if (this.waiting() >= SUGGESTION_LIMITS.maxWaiting) return;
+    // In the language the user last used (a request's or a run's); none known yet (the timer, before any page
+    // opened): it waits for one, rather than writing in a language that may not be theirs.
+    const lang = this.noteLang(meta);
+    if (!lang) return;
     this.lastCheck = now;
-    this.startPass(false, meta.lang ?? currentLang());
+    this.startPass(false, lang);
   }
 
   /** The user's Look now: reads the latest chats whatever passes read before. */

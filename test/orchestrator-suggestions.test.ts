@@ -338,8 +338,6 @@ describe('a pass by itself', () => {
   });
 
   it('runs in a new install with nothing turned on (off in the tests), asking before exploring and reading nothing outside', async () => {
-    // Off in the tests (`RELAY_SUGGESTIONS=off`, test/setup.ts), so that the chats below start no pass of their own.
-    await chat('Build speed', 'How do I make our CI build faster?', 'And with Docker layers?', 'What about remote caching?');
     const was = CONFIG.suggestions;
     CONFIG.suggestions = true;
     const explored: string[] = [];
@@ -350,17 +348,40 @@ describe('a pass by itself', () => {
       },
     });
     try {
+      // Off in the tests (`RELAY_SUGGESTIONS=off`, test/setup.ts) for the orchestrator's own, so that the chats below
+      // start no pass of their own; this one is on as a new install's is.
       expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: false });
+      // A chat from before it came on by itself (the server's start): never read by a pass by itself.
+      await chat('Old plans', 'What did we decide about the database last month?', 'And the backups?', 'And the region?');
+      own.start();
+      await new Promise((r) => setTimeout(r, 5));
+      await chat('Build speed', 'How do I make our CI build faster?', 'And with Docker layers?', 'What about remote caching?');
       fake.suggestReply = reply(idea());
       calls.length = 0;
+      // The timer, before any page or run said which language the user reads: it waits.
       own.maybeLook();
       await own.settled();
-      expect(calls.filter((c) => c.name === 'suggester')).toHaveLength(1);
+      expect(calls.filter((c) => c.name === 'suggester')).toHaveLength(0);
+      // The page opens (its inbox's summary, in English): the next check writes in English.
+      withLang('en', () => own.inboxSummary());
+      own.maybeLook();
+      await own.settled();
+      const asked = calls.filter((c) => c.name === 'suggester');
+      expect(asked).toHaveLength(1);
+      expect(asked[0]!.prompt).toContain('English');
+      expect(asked[0]!.prompt).toContain('How do I make our CI build faster?');
+      expect(asked[0]!.prompt).not.toContain('What did we decide about the database');
       expect(own.view()).toMatchObject({ lastPass: { chats: 1, outside: 0, made: 1 }, suggestions: [{ state: 'waiting' }] });
       expect(own.inbox()).toHaveLength(1);
       expect(explored).toEqual([]);
+      // The pass kept how it went, never the switches: RELAY_SUGGESTIONS=off after a restart turns it off.
+      expect(JSON.parse(store.suggestionsMeta()!).settings).toEqual({});
+      CONFIG.suggestions = false;
+      expect(own.config.enabled).toBe(false);
+      CONFIG.suggestions = true;
       // Turned off by the user: off from then on, whatever the default; the inbox shows none.
       own.updateSettings({ enabled: false });
+      expect(JSON.parse(store.suggestionsMeta()!).settings).toEqual({ enabled: false });
       const again = new Suggestions(store, settings, { explore: async () => 'x' });
       expect(again.config.enabled).toBe(false);
       expect(again.inbox()).toEqual([]);

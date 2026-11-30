@@ -22,6 +22,11 @@ export function currentLang(): Lang {
   return als.getStore() ?? 'zh-TW';
 }
 
+/** The language of the request or run this is part of; undefined outside any (a timer's). */
+export function contextLang(): Lang | undefined {
+  return als.getStore();
+}
+
 /** Reads `X-Relay-Lang`, falling back to the first tag of Accept-Language. */
 export function parseLang(explicit?: string, acceptLanguage?: string): Lang {
   if (explicit && (LANGS as string[]).includes(explicit)) return explicit as Lang;

@@ -587,7 +587,7 @@ export function validateMemorySettings(input: unknown): Partial<MemorySettings> 
   return out;
 }
 
-/** A change to the suggestions' settings (Labs): only the switches given, each a boolean. */
+/** A change to the suggestions' settings (Settings → Members → Lead member): only the switches given, each a boolean. */
 export function validateSuggestionSettings(input: unknown): Partial<SuggestionSettings> {
   const b = (input ?? {}) as Record<string, unknown>;
   if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('settings'));

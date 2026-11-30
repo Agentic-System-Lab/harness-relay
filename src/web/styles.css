@@ -12655,6 +12655,12 @@ a.share-action {
   margin-top: 12px;
 }
 
+/* The rows look as they do on their own: the card's accent, the lead CLI's colour, stands for the member picked
+   above (colour means "who", design 2), never for a tab chosen in them ("In use", "Waiting"). */
+.lead-rows {
+  --accent: initial;
+}
+
 /* The fieldsets that hold an editor still while the lead agent drafts for it: their fields keep the
    editor's own layout (its gaps), as if the fieldset were not there. */
 .checks-fieldset,

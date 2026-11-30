@@ -188,9 +188,12 @@ test.describe('suggestions to explore', () => {
     writeFileSync(join(projects, 'mine.jsonl'), entry('Add a dark mode to my site', 'cli') + '\n');
     writeFileSync(join(projects, 'relay.jsonl'), entry('A run Harness Relay made', 'sdk-cli') + '\n');
 
-    // Off on this server (RELAY_SUGGESTIONS=off): turned on in the lead member's card.
+    // Off on this server (RELAY_SUGGESTIONS=off) with none kept: opened, its row shows only its explanation and its
+    // switch, which turns it on.
     await page.goto(`${relay.base}/#/settings/lead`);
     const part = await leadSuggestions(page);
+    await expect(part.getByRole('button', { name: 'Look now' })).toHaveCount(0);
+    await expect(part.getByRole('checkbox')).toHaveCount(1);
     await part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' }).click();
     await part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" }).click();
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });

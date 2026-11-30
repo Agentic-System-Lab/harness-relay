@@ -122,6 +122,34 @@ describe('long-term memory in team runs', () => {
     }
   });
 
+  it('leaves a switch the user never changed to the environment: a tidying keeps its report, never the switches', async () => {
+    const was = CONFIG.longTermMemory;
+    store.saveMemoryMeta('{}');
+    CONFIG.longTermMemory = true;
+    try {
+      store.saveMemoryNote(note({ id: 'm_1', text: 'one', author: { kind: 'agent', name: 'Alice', provider: 'claude' } }));
+      // A tidying that fails and one that works each record how it went.
+      fake.tidyReply = 'not json';
+      orchestrator.memory.tidyNow();
+      await vi.waitFor(() => expect(orchestrator.memory.tidying).toBe(false));
+      expect(orchestrator.memory.view().lastTidy?.error).toBeTruthy();
+      fake.tidyReply = JSON.stringify({ changes: [{ op: 'pin', id: 'm_1' }], summary: 'Pinned one.' });
+      orchestrator.memory.tidyNow();
+      await vi.waitFor(() => expect(orchestrator.memory.tidying).toBe(false));
+      expect(orchestrator.memory.view().lastTidy).toMatchObject({ changes: 1 });
+      expect(JSON.parse(store.memoryMeta()!).settings).toEqual({});
+      // RELAY_LONG_TERM_MEMORY=off after a restart: off, as nothing the user chose says otherwise.
+      CONFIG.longTermMemory = false;
+      expect(orchestrator.memory.config.enabled).toBe(false);
+      // Only what the user changes is theirs.
+      orchestrator.memory.updateSettings({ review: true });
+      expect(JSON.parse(store.memoryMeta()!).settings).toEqual({ review: true });
+      expect(orchestrator.memory.config).toEqual({ enabled: false, review: true, autoTidy: true });
+    } finally {
+      CONFIG.longTermMemory = was;
+    }
+  });
+
   it('leaves the blocks and says nothing about memory while it is off', async () => {
     orchestrator.memory.updateSettings({ enabled: false });
     store.saveMemoryNote(note({ id: 'm_pin', text: 'pinned', pinned: 'user' }));

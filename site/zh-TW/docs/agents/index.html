@@ -452,7 +452,7 @@
             <li><b>也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話</b>要你勾選才會開啟，會加上你自己直接使用 Claude Code、Codex 等成員的程式時打的字：不讀它們的回覆、執行的指令或你的檔案。Harness Relay 執行的對話不讀，靠的是它的執行回報的 id 與各程式自己的標記。看起來像金鑰、權杖或密碼的字會先遮掉。</li>
           </ul>
           <p>
-            它每天最多自己找一次，而且要你送出幾則新的訊息之後；也可以按<b>立即找</b>馬上找。卡片依狀態列出每則提議，可以在那裡探索、標為沒興趣或忘掉。取消勾選<b>從我的對話整理出可能感興趣的主題，主動提議探索</b>就會關閉。它讀的內容會交給首席成員的模型，使用首席成員的帳號。
+            它每天最多自己找一次，而且要你送出幾則新的訊息之後，只讀它開啟後你說的話（之前的對話只有按<b>立即找</b>時才會讀）；也可以按<b>立即找</b>馬上找。卡片依狀態列出每則提議，可以在那裡探索、標為沒興趣或忘掉。取消勾選<b>從我的對話整理出可能感興趣的主題，主動提議探索</b>就會關閉。它讀的內容會交給首席成員的模型，使用首席成員的帳號。
           </p>
         </section>
 
@@ -569,12 +569,14 @@
         <aside class="doc-more" aria-label="技術細節">
           <svg aria-hidden="true"><use href="#i-github" /></svg>
           <div>
-            <p>使用者說明有更多細節：每位成員的登入與它特別的地方、每位成員需要你的伺服器提供哪種 API、各帳號分開保存了什麼，以及每位成員自己會載入哪些東西。</p>
+            <p>使用者說明有更多細節：每位成員的登入與它特別的地方、每位成員需要你的伺服器提供哪種 API、各帳號分開保存了什麼、每位成員自己會載入哪些東西，以及首席成員的長期記憶與主動提議探索會讀取、保存什麼。</p>
             <ul>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#2-分別登入各個-agent設定">分別登入各位成員</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#模型連線">模型連線</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#多個帳號">多個帳號</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#subagent-與-workflow">Subagent 與 workflow</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#長期記憶">長期記憶</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#主動提議探索">主動提議探索</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/open-agents.zh-TW.md">開源成員</a></li>
             </ul>
           </div>

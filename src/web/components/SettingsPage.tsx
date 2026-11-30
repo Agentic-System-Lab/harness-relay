@@ -823,7 +823,7 @@ function LeadCard({
       {note.text ? <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p> : <SavedNote shown={savedShown} />}
       {/* What the lead member does by itself besides designing teams, each on unless turned off here, saved as
           switched: a folded row each, as the tool library's, opened on a click. */}
-      <div className="library-categories">
+      <div className="library-categories lead-rows">
         <LibraryCategory title={t.longTerm.title} hint={t.longTerm.summary}>
           <LongTermMemorySection />
         </LibraryCategory>

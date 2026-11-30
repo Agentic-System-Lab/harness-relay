@@ -90,7 +90,13 @@ export interface MemoryHooks {
 }
 
 interface Meta {
+  /** The switches as they apply now: what the user saved, else the defaults (`defaultSettings()`). */
   settings: MemorySettings;
+  /**
+   * Only the switches the user saved, written back as they are: a tidying records its report without keeping a
+   * default as if it were chosen, so that RELAY_LONG_TERM_MEMORY still decides one the user never changed.
+   */
+  saved: Partial<MemorySettings>;
   lastTidy?: MemoryTidyReport;
 }
 
@@ -112,21 +118,19 @@ export class LongTermMemory {
     } catch {
       /* the defaults */
     }
-    const s = raw.settings ?? ({} as Partial<MemorySettings>);
-    const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
-    const d = defaultSettings();
+    const s = (raw.settings ?? {}) as Record<string, unknown>;
+    const saved: Partial<MemorySettings> = {};
+    for (const k of ['enabled', 'review', 'autoTidy'] as const) if (typeof s[k] === 'boolean') saved[k] = s[k];
     return {
-      settings: {
-        enabled: flag(s.enabled, d.enabled),
-        review: flag(s.review, d.review),
-        autoTidy: flag(s.autoTidy, d.autoTidy),
-      },
+      settings: { ...defaultSettings(), ...saved },
+      saved,
       ...(raw.lastTidy && typeof raw.lastTidy.at === 'number' ? { lastTidy: raw.lastTidy } : {}),
     };
   }
 
   private saveMeta(meta: Meta): void {
-    this.store.saveMemoryMeta(JSON.stringify(meta));
+    const { settings: _now, saved, ...rest } = meta;
+    this.store.saveMemoryMeta(JSON.stringify({ settings: saved, ...rest }));
   }
 
   get config(): MemorySettings {
@@ -136,6 +140,7 @@ export class LongTermMemory {
   updateSettings(patch: Partial<MemorySettings>): MemoryView {
     const meta = this.meta();
     const before = meta.settings;
+    meta.saved = { ...meta.saved, ...patch };
     meta.settings = { ...before, ...patch };
     this.saveMeta(meta);
     // Switching memory off stops a tidying; switching automatic tidying off stops one that started by itself.
