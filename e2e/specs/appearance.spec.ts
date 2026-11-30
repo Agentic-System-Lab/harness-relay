@@ -234,7 +234,9 @@ test.describe('the guided tour', () => {
     await tour(page).getByRole('link', { name: 'Open its settings' }).click();
     await expect(page).toHaveURL(/#\/settings\/lead$/);
     await expect(page.locator('#settings-lead')).toBeInViewport();
-    await expect(page.locator('#settings-lead').getByRole('group', { name: 'Long-term memory' })).toBeVisible();
+    // Its two rows, folded until opened.
+    await expect(page.locator('#settings-lead').getByRole('group', { name: 'Long-term memory', exact: true })).toBeVisible();
+    await expect(page.locator('#settings-lead').getByRole('group', { name: 'Suggestions to explore', exact: true })).toBeVisible();
     await page.goBack();
     await page.reload();
     await appShown(page);

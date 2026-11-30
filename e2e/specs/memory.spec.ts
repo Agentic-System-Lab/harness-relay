@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { MemoryView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { finishedReply, send, settled } from '../support/app';
+import { finishedReply, openLeadPart, send, settled } from '../support/app';
 import { chatOf, chatWith, cli, eachHalf, teamOf } from '../support/clis';
 import type { RelayServer } from '../support/relay';
 
@@ -21,8 +21,8 @@ const NOTE = 'I deploy with the blue-green script';
 /** Turns long-term memory on, as its switch in the lead member's card does. */
 const on = (relay: RelayServer) => relay.api('/api/memory/settings', { method: 'PUT', body: { enabled: true } });
 
-/** Settings → Members → Lead member → Long-term memory. */
-const leadMemory = (page: Page) => page.locator('#settings-lead').getByRole('group', { name: 'Long-term memory' });
+/** Settings → Members → Lead member → Long-term memory, a folded row, opened. */
+const leadMemory = (page: Page) => openLeadPart(page, 'Long-term memory');
 
 eachHalf((half) =>
   test(
@@ -79,7 +79,7 @@ test.describe('long-term memory', () => {
     await settled(relay, id);
 
     await page.goto(`${relay.base}/#/settings/lead`);
-    const memory = leadMemory(page);
+    const memory = await leadMemory(page);
     const agents = memory.locator('.memory-row', { hasText: 'The release day is Friday' });
     await expect(agents).toContainText('You said it');
     await expect(agents).toContainText(`By @${claude.name} (${claude.label})`);
@@ -131,7 +131,7 @@ test.describe('long-term memory', () => {
     await expect(page.locator('#settings-labs').getByRole('heading', { name: "How members use Harness Relay's tools" })).toBeVisible();
     await expect(page.locator('#settings-labs').getByRole('group', { name: 'Long-term memory' })).toHaveCount(0);
     await page.goto(`${relay.base}/#/settings/lead`);
-    const memory = leadMemory(page);
+    const memory = await leadMemory(page);
     const enabled = memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' });
     await expect(enabled).not.toBeChecked();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toHaveCount(0);
@@ -143,6 +143,7 @@ test.describe('long-term memory', () => {
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeVisible();
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
     await page.reload();
+    await leadMemory(page);
     await expect(enabled).toBeChecked();
   });
 });
@@ -163,8 +164,15 @@ test.describe('long-term memory in a new install', () => {
     await expect(card).toContainText('In use');
     await settled(relay, id);
 
+    // In the lead member's card, a folded row each, with a few words, as the tool library's.
     await page.goto(`${relay.base}/#/settings/lead`);
-    const memory = leadMemory(page);
+    const rows = page.locator('#settings-lead .library-category');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
+    await expect(rows.nth(1).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
+    for (const row of await rows.all()) expect(await row.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
+    await expect(rows.nth(0).getByRole('checkbox')).toHaveCount(0);
+    const memory = await leadMemory(page);
     const enabled = memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' });
     await expect(enabled).toBeChecked();
     await expect(memory.getByRole('checkbox', { name: 'Keep notes members save or correct only once I keep them' })).not.toBeChecked();
@@ -176,6 +184,7 @@ test.describe('long-term memory in a new install', () => {
     await expect(enabled).not.toBeChecked();
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
     await page.reload();
+    await leadMemory(page);
     await expect(enabled).not.toBeChecked();
     await expect(memory.locator('.memory-row', { hasText: 'The release day is Friday' })).toBeVisible();
     await expect(memory.getByRole('checkbox', { name: 'Let the lead member tidy the memory now and then' })).toBeDisabled();
@@ -190,6 +199,7 @@ test.describe('long-term memory in a new install', () => {
     // On a 320px phone the card holds its parts: the states' tabs scroll sideways rather than push it wider.
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(`${relay.base}/#/settings/lead`);
+    await leadMemory(page);
     await expect(memory.locator('.memory-row')).toHaveCount(1);
     expect(await page.locator('#settings-lead').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     expect(await memory.getByRole('tablist').evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');

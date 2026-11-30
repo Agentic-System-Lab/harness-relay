@@ -1259,6 +1259,8 @@ export const zhTW = {
   },
   longTerm: {
     title: '長期記憶',
+    /** Its folded row's few words, in the lead member's card. */
+    summary: '把成員學到的事留給之後的對話',
     hint: '成員在對話中學到、之後的對話也用得到的事：你的偏好和決定、查證過的事實、要避開的錯誤。每則記憶各自一筆，你可以修改、釘選、擱置或刪除。釘選的記憶每個對話都會帶入；其他記憶在和你說的話相關時才提供給成員。',
     enabled: '讓成員讀取和記下長期記憶',
     review: '成員新記下或修正的記憶，要我保留後才使用',
@@ -1322,6 +1324,8 @@ export const zhTW = {
   },
   suggestions: {
     title: '主動提議探索',
+    /** Its folded row's few words, in the lead member's card. */
+    summary: '從你的對話找出值得探索的主題',
     hint: '首席成員會不時看看你最近在對話裡問了什麼，整理出你可能想進一步了解的主題，放進通知收件匣問你。按「探索」才會開一個新對話去做；按「沒興趣」（可以寫原因）它會記下來，之後就少提類似的，越來越懂你。看的內容會交給首席成員的模型，使用首席成員的帳號。',
     enabled: '從我的對話整理出可能感興趣的主題，主動提議探索',
     autoExplore: '不先問我，直接探索，完成後通知我',

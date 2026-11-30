@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { devices, type Page } from '@playwright/test';
 import type { Conversation, InboxSummary, SuggestionsView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { finishedReply, send, settled, TURN_MS } from '../support/app';
+import { finishedReply, openLeadPart, send, settled, TURN_MS } from '../support/app';
 import { chatWith, cli, logged } from '../support/clis';
 import type { RelayServer } from '../support/relay';
 
@@ -20,8 +20,8 @@ import type { RelayServer } from '../support/relay';
 const QUESTION = 'How do I speed up the CI build?';
 const TOPIC = `More on “${QUESTION}”`;
 
-/** Settings → Members → Lead member → Suggestions to explore. */
-const leadSuggestions = (page: Page) => page.locator('#settings-lead').getByRole('group', { name: 'Suggestions to explore' });
+/** Settings → Members → Lead member → Suggestions to explore, a folded row, opened. */
+const leadSuggestions = (page: Page) => openLeadPart(page, 'Suggestions to explore');
 const bell = (page: Page) => page.locator('.sidebar .brand').getByRole('button', { name: /^Notifications/ });
 const inbox = (page: Page) => page.getByRole('dialog', { name: 'Notifications' });
 
@@ -73,7 +73,7 @@ test.describe('suggestions to explore in a new install', () => {
     await expect(page.locator('#settings-labs').getByRole('heading', { name: "How members use Harness Relay's tools" })).toBeVisible();
     await expect(page.locator('#settings-labs').getByRole('group', { name: 'Suggestions to explore' })).toHaveCount(0);
     await page.goto(`${relay.base}/#/settings/lead`);
-    const part = leadSuggestions(page);
+    const part = await leadSuggestions(page);
     const enabled = part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' });
     // On with nothing turned on; it asks before exploring, and reads nothing outside Harness Relay.
     await expect(enabled).toBeChecked();
@@ -128,6 +128,7 @@ test.describe('suggestions to explore in a new install', () => {
     await enabled.click();
     await expect(enabled).not.toBeChecked();
     await page.reload();
+    await leadSuggestions(page);
     await expect(enabled).not.toBeChecked();
     await expect(part.getByRole('button', { name: 'Look now' })).toBeDisabled();
     await expect(part.getByRole('tab', { name: 'Not interested 1' })).toBeVisible();
@@ -137,6 +138,7 @@ test.describe('suggestions to explore in a new install', () => {
     // rather than push it wider.
     await page.setViewportSize({ width: 320, height: 800 });
     await page.reload();
+    await leadSuggestions(page);
     await expect(part.getByRole('tab', { name: 'Not interested 1' })).toBeVisible();
     expect(await page.locator('#settings-lead').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     expect(await part.getByRole('tablist').evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');
@@ -163,7 +165,7 @@ test.describe('suggestions to explore', () => {
 
     // The lead member's card: explored, with its chat.
     await page.goto(`${relay.base}/#/settings/lead`);
-    const part = leadSuggestions(page);
+    const part = await leadSuggestions(page);
     await part.getByRole('tab', { name: 'Explored 1' }).click();
     await expect(part.getByRole('article', { name: TOPIC }).getByRole('link', { name: 'Open chat' })).toHaveAttribute('href', `#/c/${id}`);
   });
@@ -188,7 +190,7 @@ test.describe('suggestions to explore', () => {
 
     // Off on this server (RELAY_SUGGESTIONS=off): turned on in the lead member's card.
     await page.goto(`${relay.base}/#/settings/lead`);
-    const part = leadSuggestions(page);
+    const part = await leadSuggestions(page);
     await part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' }).click();
     await part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" }).click();
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });

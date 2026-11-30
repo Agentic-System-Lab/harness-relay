@@ -74,7 +74,7 @@ import { SharesCard } from './SharesSettings';
 import { SuggestionsSection } from './SuggestionsSection';
 import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
-import { ToolsCard, useToolLibrary } from './ToolsSettings';
+import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
 import { CheckIcon, ChevronIcon } from './icons';
@@ -821,14 +821,15 @@ function LeadCard({
         </span>
       </label>
       {note.text ? <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p> : <SavedNote shown={savedShown} />}
-      {/* What the lead member does by itself besides designing teams, each on unless turned off here, saved as switched. */}
-      <div className="settings-part" role="group" aria-labelledby="lead-memory-title">
-        <h4 id="lead-memory-title">{t.longTerm.title}</h4>
-        <LongTermMemorySection />
-      </div>
-      <div className="settings-part" role="group" aria-labelledby="lead-suggestions-title">
-        <h4 id="lead-suggestions-title">{t.suggestions.title}</h4>
-        <SuggestionsSection />
+      {/* What the lead member does by itself besides designing teams, each on unless turned off here, saved as
+          switched: a folded row each, as the tool library's, opened on a click. */}
+      <div className="library-categories">
+        <LibraryCategory title={t.longTerm.title} hint={t.longTerm.summary}>
+          <LongTermMemorySection />
+        </LibraryCategory>
+        <LibraryCategory title={t.suggestions.title} hint={t.suggestions.summary}>
+          <SuggestionsSection />
+        </LibraryCategory>
       </div>
     </section>
   );

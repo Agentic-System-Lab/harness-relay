@@ -1236,6 +1236,7 @@ export const en: Messages = {
   },
   longTerm: {
     title: 'Long-term memory',
+    summary: 'Keep what members learn for later chats',
     hint: 'What members learn in a conversation that later conversations can use: your preferences and decisions, facts they checked, mistakes to avoid. Each note is kept on its own, and you can change, pin, set aside or delete it. Pinned notes come with every conversation; the others are given to members when they bear on what you said.',
     enabled: 'Let members read and save long-term memory',
     review: 'Keep notes members save or correct only once I keep them',
@@ -1300,6 +1301,7 @@ export const en: Messages = {
   },
   suggestions: {
     title: 'Suggestions to explore',
+    summary: 'Find topics in your chats worth exploring',
     hint: "Now and then the lead member looks at what you asked lately in your chats and finds topics you may want to explore further, then asks you in the notification inbox. A chat explores one only when you choose Explore; Not interested (with a reason, if you like) is remembered, so later suggestions fit you better. What it reads goes to the lead member's model, on the lead member's account.",
     enabled: 'Suggest topics to explore from my chats',
     autoExplore: "Explore without asking, and tell me when it's done",
