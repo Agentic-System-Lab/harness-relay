@@ -199,8 +199,9 @@ test.describe('suggestions to explore', () => {
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
     await expect(outside).toBeChecked();
     await expect(part).toContainText(`Claude Code: ${join(relay.home, '.claude', 'projects')}`);
-    // Nothing applies until the card's Save: no look yet.
+    // Nothing applies until the card's Save: no look yet, as the row says.
     await expect(part.getByRole('button', { name: 'Look now' })).toBeDisabled();
+    await expect(part.getByRole('status')).toHaveText('Save your changes first (Save, at the bottom of this card).');
     await saveLead(page);
 
     await part.getByRole('button', { name: 'Look now' }).click();
@@ -215,8 +216,9 @@ test.describe('suggestions to explore', () => {
       sources: [{ kind: 'outside', cli: 'claude', project: '/work/site' }],
     });
     const chat = await settled(relay, s.conversationId!, TURN_MS);
-    // On Approve for me: the lead member reviews what would need the user first.
-    expect(chat.settings).toMatchObject({ permission: 'edit', approvals: 'auto' });
+    // A session outside Harness Relay names no folder of the user's chats: with no folder of its own to change,
+    // it runs read-only, refusing whatever would need the user (in a chat's own folder, on Approve for me).
+    expect(chat.settings).toMatchObject({ permission: 'read-only', approvals: 'deny' });
 
     // The sidebar has its chat; the inbox shows it explored, with its chat.
     await expect(page.locator('.sidebar').getByText('Outside: “Add a dark mode to my site”')).toBeVisible();

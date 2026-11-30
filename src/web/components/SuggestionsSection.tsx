@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { SUGGESTION_LIMITS, type SuggestionSettings, type SuggestionState, type SuggestionsView } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { draftWith } from '../leadCard';
+import { changes, draftWith } from '../leadCard';
 import { hashFor } from '../route';
 import {
   outsidePlaces,
@@ -91,6 +91,8 @@ export function SuggestionsSection({
   const settings = { ...view.settings, ...settingsDraft };
   const managed = suggestionsManaged({ ...view, settings });
   const setting = (patch: Partial<SuggestionSettings>) => onDraft(draftWith(view.settings, settingsDraft, patch));
+  // Look now reads as saved (outside sessions included): not while a switch here waits for the card's Save.
+  const unsaved = changes(settingsDraft);
   const waiting = counts.waiting >= SUGGESTION_LIMITS.maxWaiting;
   const places = outsidePlaces(view.outsideFolders);
 
@@ -132,12 +134,12 @@ export function SuggestionsSection({
             </p>
             <div className="button-row memory-tidy">
               <span className="muted small" role="status">
-                {passStatus(t, view, when)}
+                {unsaved ? t.settings.saveFirst : passStatus(t, view, when)}
               </span>
               <button
                 type="button"
                 className="ghost small-button"
-                disabled={view.looking || waiting || !view.settings.enabled}
+                disabled={view.looking || waiting || !view.settings.enabled || unsaved}
                 onClick={() => void run(() => api.lookForSuggestions())}
               >
                 {m.lookNow}

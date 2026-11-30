@@ -13,7 +13,7 @@ import {
   shownNotes,
   tidyStatus,
 } from '../memory';
-import { draftWith } from '../leadCard';
+import { changes, draftWith } from '../leadCard';
 import { PinIcon } from './icons';
 import { Loading } from './Loading';
 
@@ -96,6 +96,8 @@ export function LongTermMemorySection({
   const settings = { ...view.settings, ...settingsDraft };
   const managed = memoryManaged({ ...view, settings });
   const setting = (patch: Partial<MemorySettings>) => onDraft(draftWith(view.settings, settingsDraft, patch));
+  // Tidy up now acts on what is saved: not while a switch here waits for the card's Save.
+  const unsaved = changes(settingsDraft);
   const options = folderOptions(view.notes, folders);
 
   return (
@@ -119,12 +121,12 @@ export function LongTermMemorySection({
             <p className="muted small">{m.autoTidyHint(MEMORY_LIMITS.tidyAfterChanges, MEMORY_LIMITS.tidyHours)}</p>
             <div className="button-row memory-tidy">
               <span className="muted small" role="status">
-                {tidyStatus(t, view, when)}
+                {unsaved ? t.settings.saveFirst : tidyStatus(t, view, when)}
               </span>
               <button
                 type="button"
                 className="ghost small-button"
-                disabled={view.tidying || !counts.active || !view.settings.enabled}
+                disabled={view.tidying || !counts.active || !view.settings.enabled || unsaved}
                 onClick={() => void run(() => api.tidyMemory())}
               >
                 {m.tidyNow}

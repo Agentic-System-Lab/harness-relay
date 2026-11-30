@@ -632,9 +632,9 @@ const zhTW = {
     unparsable: '首席成員的回覆裡沒有 JSON 格式的提議。',
     chatNote: (why: string) => `首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：${why}`,
     autoNote:
-      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了，權限是「替我核准」：超出權限的動作會先交給首席成員審查，它認為安全的直接放行，只有可能不安全的才問你，推送與發佈一律問你。',
+      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了，權限是「替我核准」。團隊在自己的 worktree（資料夾的副本）裡工作，修改要等你按「套用到資料夾」才會寫進資料夾；超出權限的動作會先交給首席成員審查，它認為安全的直接放行，只有可能不安全的才問你，推送與發佈一律問你。',
     autoNoteReadOnly:
-      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了。它的資料夾不能允許修改檔案，所以以唯讀執行，需要你核准的事都會被拒絕。',
+      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了。它沒有可以修改檔案的專屬資料夾，所以以唯讀執行，需要你核准的事都會被拒絕。',
     pushTitle: (n: number) => (n === 1 ? '有一個主題可以探索' : `有 ${n} 個主題可以探索`),
     pushExplored: (n: number) => (n === 1 ? '已替你開始探索一個主題' : `已替你開始探索 ${n} 個主題`),
   },
@@ -2252,9 +2252,9 @@ const en: ServerMessages = {
     chatNote: (why: string) =>
       `The lead member saw in your chats that you may want to know more about this, so it suggested exploring it: ${why}`,
     autoNote:
-      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you, on Approve for me: anything beyond its permission is reviewed by the lead member first, which lets through what it finds safe and asks you only about what may not be; pushing and publishing are always asked.',
+      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you, on Approve for me. Its team works in a worktree of its own (a copy of the folder): its changes reach the folder when you apply them ("Apply to folder"). Anything beyond its permission is reviewed by the lead member first, which lets through what it finds safe and asks you only about what may not be; pushing and publishing are always asked.',
     autoNoteReadOnly:
-      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you. Its folder does not allow changing files, so it runs read-only, and anything that would need your approval is refused.',
+      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you. It has no folder of its own where it may change files, so it runs read-only, and anything that would need your approval is refused.',
     pushTitle: (n: number) => (n === 1 ? 'Something to explore' : `${n} things to explore`),
     pushExplored: (n: number) => (n === 1 ? 'Started exploring something for you' : `Started exploring ${n} things for you`),
   },

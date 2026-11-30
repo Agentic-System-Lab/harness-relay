@@ -698,7 +698,7 @@ function LeadCard({
   onSettings,
 }: {
   lead: LeadAgentSettings;
-  /** Whether the lead agent names new chats (saved as soon as it is switched). */
+  /** Whether the lead agent names new chats, as saved (its row's draft until the card's Save). */
   chatTitles: boolean;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
@@ -743,13 +743,16 @@ function LeadCard({
         onSettings(
           await api.updateSettings({ ...(leadUnchanged ? {} : { lead }), ...(titles !== chatTitles ? { chatTitles: titles } : {}) }),
         );
+      // A draft changed again while it was saved stays, to be saved next.
       if (changes(memoryDraft)) {
-        setMemorySaved(await api.memorySettings(memoryDraft));
-        setMemoryDraft({});
+        const sent = memoryDraft;
+        setMemorySaved(await api.memorySettings(sent));
+        setMemoryDraft((now) => (now === sent ? {} : now));
       }
       if (changes(suggestionsDraft)) {
-        setSuggestionsSaved(await api.suggestionSettings(suggestionsDraft));
-        setSuggestionsDraft({});
+        const sent = suggestionsDraft;
+        setSuggestionsSaved(await api.suggestionSettings(sent));
+        setSuggestionsDraft((now) => (now === sent ? {} : now));
       }
       flashSaved();
     } catch (e) {

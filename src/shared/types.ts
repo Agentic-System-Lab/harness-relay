@@ -676,7 +676,10 @@ export interface MemoryNote {
 }
 
 export interface MemorySettings {
-  /** Agents read the notes and save new ones. An experiment in Settings → Advanced → Labs, off by default. */
+  /**
+   * Agents read the notes and save new ones. The lead member's, in Settings → Members → Lead member: on by
+   * default (unless `RELAY_LONG_TERM_MEMORY=off`), a choice the user saved kept.
+   */
   enabled: boolean;
   /** Agents' new notes and corrections wait for the user to keep them. */
   review: boolean;
@@ -1579,8 +1582,8 @@ export type SuggestionSource =
 export type SuggestionState = 'waiting' | 'explored' | 'declined';
 
 /**
- * A topic the lead agent found the user may want to look into further, from their chats (and, when
- * allowed, their sessions outside Harness Relay). What the user answers is given to later passes, so
+ * A topic the lead agent found the user may want to look into further, from their chats (and, unless the
+ * user turned it off, their sessions outside Harness Relay). What the user answers is given to later passes, so
  * that they suggest more of what was explored and less of what was declined.
  */
 export interface Suggestion {
@@ -1609,11 +1612,17 @@ export interface Suggestion {
 }
 
 export interface SuggestionSettings {
-  /** Off by default: no pass runs, and nothing is read. */
+  /** On by default (unless `RELAY_SUGGESTIONS=off`); off, no pass runs and nothing is read. */
   enabled: boolean;
-  /** Explore each new suggestion at once, read-only, and tell the user when its reply is done. */
+  /**
+   * Explore each new suggestion at once, on Approve for me in a worktree of its own (read-only with no folder of
+   * its own: `Orchestrator.startExploration`), and tell the user when its reply is done. Off by default.
+   */
   autoExplore: boolean;
-  /** Also read the user's own sessions with the coding-agent CLIs outside Harness Relay (`src/server/outsideHistory.ts`). */
+  /**
+   * Also read the user's own sessions with the coding-agent CLIs outside Harness Relay
+   * (`src/server/outsideHistory.ts`). On by default.
+   */
   outside: boolean;
 }
 
@@ -3272,6 +3281,12 @@ export interface ChatMessage {
   asked?: boolean;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
+  /**
+   * A user message Harness Relay sent for a suggestion to explore (`Orchestrator.startExploration`): the lead
+   * agent wrote it from what the user said elsewhere, and no one read it first. The lead agent's review of
+   * approvals never takes it for the user's words (`buildApprovalPrompt()`).
+   */
+  suggested?: boolean;
   /** A user message Relay sent by itself to fix the team checks (`CheckList.autoFix`): which attempt, of how many. */
   autoFix?: { attempt: number; of: number };
   /**

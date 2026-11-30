@@ -265,7 +265,18 @@ test.describe('naming new chats', () => {
     const [rows, button] = await Promise.all([card.locator('.lead-rows').boundingBox(), save.boundingBox()]);
     expect(Math.abs(rows!.x + rows!.width - (button!.x + button!.width))).toBeLessThanOrEqual(1);
     expect(button!.y).toBeGreaterThanOrEqual(rows!.y + rows!.height);
+    // A part that fails to save says why and keeps its change for the next Save; the parts before it are saved.
+    await page.route('**/api/memory/settings', (route) => route.fulfill({ status: 500, json: { error: 'The disk is full' } }), {
+      times: 1,
+    });
+    await save.click();
+    await expect(card.locator('.error-line')).toContainText('The disk is full');
+    await expect.poll(async () => (await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
+    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
+    await expect(memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' })).toBeChecked();
+    await expect(save).toBeEnabled();
     await saveLead(page);
+    await expect(card.locator('.error-line')).toHaveCount(0);
     await expect(row.locator('.saved-note')).toHaveCount(0);
     expect((await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);

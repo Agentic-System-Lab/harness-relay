@@ -910,6 +910,10 @@ p {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* How far in from the right every chevron of these rows sits (13px, its tip 8 of its 24 units inside its
+     box): their tips line up with each other and with the right edge of the report icon under them, which is
+     the report button's padding ((34px - 18px) / 2) and the icon's own margin (2 of its 24 units) inside. */
+  --chevron-end: calc((34px - 18px) / 2 + 18px * 2 / 24 - 13px * 8 / 24);
 }
 
 .provider-health {
@@ -1373,6 +1377,8 @@ p {
 }
 .sidebar-bottom .phone-link > svg:last-child {
   margin-inline-start: auto;
+  /* Its tip under the line above's and the report icon's right edge: into the link's own 10px padding. */
+  margin-inline-end: calc(var(--chevron-end) - 10px);
   color: var(--muted);
 }
 .phone-online {
@@ -9865,10 +9871,8 @@ a.settings-member-row:hover {
 
 .health-toggle {
   margin-left: auto;
-  /* The chevron's tip lines up with the right edge of the report icon under it: that edge is the
-     report button's padding ((34px - 18px) / 2) and the icon's own margin (2 of its 24 units)
-     inside the row, and the tip is 8 of the chevron's 24 units inside its 13px box. */
-  margin-right: calc((34px - 18px) / 2 + 18px * 2 / 24 - 13px * 8 / 24);
+  /* The chevron's tip at the report icon's right edge, as the other rows' (`--chevron-end`). */
+  margin-right: var(--chevron-end);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;

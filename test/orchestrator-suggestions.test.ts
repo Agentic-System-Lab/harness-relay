@@ -4,10 +4,11 @@
  * are told of the user's answers, when a pass runs by itself, and the HTTP API (`/api/suggestions…`, the inbox's
  * summary).
  */
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Suggestion, SuggestionsView } from '../src/shared/types';
-import { NATIVE_OFF_SUPPORT, PROVIDERS, SUGGESTION_LIMITS } from '../src/shared/types';
+import { NATIVE_OFF_SUPPORT, PROVIDERS, SUGGESTION_LIMITS, TEAM_WORKTREE } from '../src/shared/types';
 import {
   calls,
   conversation,
@@ -280,7 +281,13 @@ describe('exploring a suggestion', () => {
     expect(s).toMatchObject({ state: 'explored', auto: true, read: false });
     await finish(s.conversationId!);
     const explored = store.get(s.conversationId!)!;
-    expect(explored.settings).toMatchObject({ permission: 'edit', approvals: 'auto', autoTeam: true });
+    expect(explored.settings).toMatchObject({ permission: 'edit', approvals: 'auto', autoTeam: true, cwd: project });
+    // Its first message is the lead agent's, never taken for the user's words.
+    expect(firstUserMessage(explored)).toMatchObject({ suggested: true });
+    // Its team worked in a worktree of its own: the folder is as it was, until the user applies the changes.
+    expect(explored.agents.length).toBeGreaterThan(0);
+    for (const a of explored.agents) expect(existsSync(join(project, `${a.name}.txt`))).toBe(false);
+    expect(explored.worktrees[TEAM_WORKTREE]?.length).toBe(1);
     expect(
       explored.messages
         .filter((m) => m.author.kind === 'system')
@@ -319,7 +326,32 @@ describe('exploring without asking where edit mode is refused', () => {
         .filter((m) => m.author.kind === 'system')
         .map(textOf)
         .join('\n'),
-    ).toContain('Its folder does not allow changing files, so it runs read-only');
+    ).toContain('It has no folder of its own where it may change files, so it runs read-only');
+  });
+});
+
+describe('exploring without asking with no folder of its own', () => {
+  it('runs read-only, refusing whatever would need the user, in the default folders', async () => {
+    await chat('Build speed', 'How do I make our CI build faster?');
+    orchestrator.suggestions.updateSettings({ enabled: true });
+    fake.suggestReply = reply(idea());
+    const s = (await look()).suggestions[0]!;
+    // Suggested from a session outside Harness Relay: it names no folder of the user's chats.
+    const { cwd: _cwd, ...rest } = s;
+    const outside: Suggestion = { ...rest, id: 's_outside', sources: [{ kind: 'outside', cli: 'claude', project: '/work/site', at: 0 }] };
+    store.saveSuggestion(outside);
+    settings.setDefaultCwd(project);
+    fake.leadReply = PLAN;
+    const id = await withLang('en', () => orchestrator.startExploration(outside, true));
+    await finish(id);
+    const explored = store.get(id)!;
+    expect(explored.settings).toMatchObject({ permission: 'read-only', approvals: 'deny', cwd: project });
+    expect(
+      explored.messages
+        .filter((m) => m.author.kind === 'system')
+        .map(textOf)
+        .join('\n'),
+    ).toContain('It has no folder of its own where it may change files');
   });
 });
 
