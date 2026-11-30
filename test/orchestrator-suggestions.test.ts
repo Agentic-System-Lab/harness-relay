@@ -145,14 +145,33 @@ describe('a pass over the chats', () => {
     fake.suggestReply = reply(idea());
     lookNow();
     expect(orchestrator.suggestions.looking).toBe(true);
-    expect(orchestrator.busy()).toBe(1);
     expect(lookNow).toThrow(/looking/);
+    // Switched off while the lead agent is asked.
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'suggester')).toBe(true));
+    expect(orchestrator.busy()).toBe(1);
     orchestrator.suggestions.updateSettings({ enabled: false });
     open();
     await orchestrator.suggestions.settled();
     expect(orchestrator.suggestions.looking).toBe(false);
     expect(store.suggestions()).toEqual([]);
     expect(orchestrator.suggestions.view().lastPass).toBeUndefined();
+  });
+
+  it('keeps the desktop app from updating only while the lead agent is asked, not while a pass reads', async () => {
+    await chat('Build speed', 'How do I make our CI build faster?');
+    orchestrator.suggestions.updateSettings({ enabled: true });
+    let open!: () => void;
+    fake.suggestGate = new Promise((r) => (open = r));
+    fake.suggestReply = reply(idea());
+    lookNow();
+    // Reading the chats and outside sessions first (a run's end starts such a pass by itself): no agent at work.
+    expect(orchestrator.suggestions.looking).toBe(true);
+    expect(orchestrator.busy()).toBe(0);
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'suggester')).toBe(true));
+    expect(orchestrator.busy()).toBe(1);
+    open();
+    await orchestrator.suggestions.settled();
+    expect(orchestrator.busy()).toBe(0);
   });
 
   it('stops a pass when outside sessions are no longer allowed', async () => {

@@ -1209,8 +1209,9 @@ export class Orchestrator {
       ...this.drafts.keys(),
       // The lead agent tidying the long-term memory, which no conversation owns.
       ...(this.memory.tidying ? ['memory'] : []),
-      // The lead agent looking through the chats for topics to suggest, which no conversation owns either.
-      ...(this.suggestions.looking ? ['suggestions'] : []),
+      // The lead agent looking through the chats for topics to suggest, which no conversation owns either (once it
+      // is asked: a pass a run's end starts by itself reads first, and often stops there).
+      ...(this.suggestions.asking ? ['suggestions'] : []),
       // A fixed command's run (Try it, the outbox, a schedule): an update would stop it halfway, a post half sent.
       ...[...this.commandRuns.entries()].map(([id, r]) => r.convId ?? `command:${id}`),
     ]).size;

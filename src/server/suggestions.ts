@@ -184,6 +184,16 @@ export class Suggestions {
     return Boolean(this.run);
   }
 
+  /**
+   * The lead agent is at work for a pass (asked what to suggest): what keeps the desktop app's update waiting
+   * (`Orchestrator.busy()`). Not a pass still reading the chats and outside sessions, which a run's end starts by
+   * itself (`maybeLook()`) and which often finds too little new to ask anything.
+   */
+  get asking(): boolean {
+    return this.askingLead;
+  }
+  private askingLead = false;
+
   updateSettings(patch: Partial<SuggestionSettings>): SuggestionsView {
     const meta = this.meta();
     const before = meta.settings;
@@ -400,7 +410,13 @@ export class Suggestions {
       refs.set(`o${i + 1}`, { source: { kind: 'outside', cli: o.cli, ...(o.project ? { project: o.project } : {}), at: o.at } }),
     );
     const prompt = buildSuggestPrompt({ chats, outside, answered: all, room, lang });
-    const reply = await this.askLead(prompt, signal);
+    this.askingLead = true;
+    let reply: Record<string, any>;
+    try {
+      reply = await this.askLead(prompt, signal);
+    } finally {
+      this.askingLead = false;
+    }
     if (signal.aborted) return;
     // The suggestions as they are now: the user may have answered some while the lead agent read.
     const now = this.store.suggestions();
