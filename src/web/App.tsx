@@ -305,6 +305,8 @@ function RelayApp() {
   const [inbox, setInbox] = useState<InboxSummary>(EMPTY_INBOX);
   const inboxNow = useRef(inbox);
   inboxNow.current = inbox;
+  /** What the bell counts: unread notifications and the suggestions to explore not seen yet (the menu button's dot too). */
+  const unreadInbox = inboxCount(inbox);
   const [inboxOpen, setInboxOpen] = useState(false);
   // The conversations and the groups they are in (the lead agent sorts new ones in the background).
   /** The last refresh failed: the server may be restarting (the desktop app's Restart server…). */
@@ -716,13 +718,13 @@ function RelayApp() {
         <button
           className="menu-button"
           aria-label={
-            deciding ? t.app.openSidebarDecisions(deciding) : inbox.unread ? t.app.openSidebarUnread(inbox.unread) : t.app.openSidebar
+            deciding ? t.app.openSidebarDecisions(deciding) : unreadInbox ? t.app.openSidebarUnread(unreadInbox) : t.app.openSidebar
           }
           onClick={() => setSidebarOpen(true)}
         >
           <MenuIcon />
           {/* A chat waiting for the user's decision (amber, as its row), else notifications unread (the bell is in the sidebar). */}
-          {(deciding > 0 || inbox.unread > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
+          {(deciding > 0 || unreadInbox > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
         </button>
         {collapsed && (
           <div className="sidebar-tools">
@@ -735,7 +737,7 @@ function RelayApp() {
             >
               <PanelIcon />
             </button>
-            <InboxButton unread={inboxCount(inbox)} onOpen={() => setInboxOpen(true)} />
+            <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
           </div>
         )}
         {route.page === 'home' && (

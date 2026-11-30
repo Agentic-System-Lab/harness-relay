@@ -4,9 +4,9 @@
  * are told of the user's answers, when a pass runs by itself, and the HTTP API (`/api/suggestions…`, the inbox's
  * summary).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Suggestion, SuggestionsView } from '../src/shared/types';
-import { SUGGESTION_LIMITS } from '../src/shared/types';
+import { NATIVE_OFF_SUPPORT, SUGGESTION_LIMITS } from '../src/shared/types';
 import {
   calls,
   conversation,
@@ -25,7 +25,7 @@ import {
 
 const { createApp } = await import('../src/server/app');
 const { ProviderService } = await import('../src/server/providers');
-const { Suggestions, LOOK_MIN_GAP_MS, SUGGEST_SCHEMA } = await import('../src/server/suggestions');
+const { Suggestions, LOOK_MIN_GAP_MS } = await import('../src/server/suggestions');
 
 const PLAN = '```json\n{"choice": "template", "templateId": "builtin-general", "reason": "It fits."}\n```';
 
@@ -74,9 +74,11 @@ describe('a pass over the chats', () => {
     const view = await look();
 
     const call = calls.find((c) => c.name === 'suggester')!;
-    expect(call).toMatchObject({ permission: 'read-only', freshState: true, stateKey: 'suggestions' });
+    // Claude Code runs it with no tool at all (nor its own MCP servers, skills…), and keeps no session.
+    expect(call).toMatchObject({ permission: 'read-only', freshState: true, stateKey: 'suggestions', toolless: true });
+    expect(call.nativeOff).toEqual([...NATIVE_OFF_SUPPORT.claude]);
     expect(call.cwd).not.toBe(project);
-    expect(fake.schemas.suggester).toBe(SUGGEST_SCHEMA);
+    expect(fake.schemas.suggester).toBeUndefined();
     expect(call.prompt).toContain('<chat id="c1" title="Build speed"');
     expect(call.prompt).toContain('<message from="user">How do I make our CI build faster?</message>');
     // The start of the team's reply to it.
@@ -141,6 +143,21 @@ describe('a pass over the chats', () => {
     expect(orchestrator.suggestions.view().lastPass).toBeUndefined();
   });
 
+  it('stops a pass when outside sessions are no longer allowed', async () => {
+    await chat('Build speed', 'How do I make our CI build faster?');
+    orchestrator.suggestions.updateSettings({ enabled: true, outside: true });
+    let open!: () => void;
+    fake.suggestGate = new Promise((r) => (open = r));
+    fake.suggestReply = reply(idea());
+    lookNow();
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'suggester')).toBe(true));
+    orchestrator.suggestions.updateSettings({ outside: false });
+    open();
+    await orchestrator.suggestions.settled();
+    expect(store.suggestions()).toEqual([]);
+    expect(orchestrator.suggestions.view().settings).toMatchObject({ enabled: true, outside: false });
+  });
+
   it('records a failure', async () => {
     await chat('Build speed', 'How do I make our CI build faster?');
     orchestrator.suggestions.updateSettings({ enabled: true });
@@ -193,6 +210,41 @@ describe('exploring a suggestion', () => {
     const prompt = calls.find((c) => c.name === 'suggester')?.prompt ?? '';
     expect(prompt).not.toContain('Compare the caching options');
     expect(prompt).toContain('choice="explored"');
+  });
+
+  it('starts one chat when Explore comes twice at once, and a new one once its chat was deleted', async () => {
+    const s = await waiting();
+    fake.leadReply = PLAN;
+    let open!: () => void;
+    fake.leadGate = new Promise((r) => (open = r));
+    const first = orchestrator.suggestions.explore(s.id);
+    await expect(withLang('en', () => orchestrator.suggestions.explore(s.id))).rejects.toThrow(/opening/);
+    open();
+    const { conversationId } = await first;
+    await finish(conversationId);
+    await orchestrator.deleteConversation(conversationId);
+    expect(orchestrator.suggestions.view().chats[conversationId]).toBeUndefined();
+    fake.leadGate = undefined;
+    const again = await orchestrator.suggestions.explore(s.id);
+    await finish(again.conversationId);
+    expect(again.conversationId).not.toBe(conversationId);
+    expect(store.suggestion(s.id)).toMatchObject({ state: 'explored', conversationId: again.conversationId });
+  });
+
+  it('keeps the chat of one forgotten while it started, and saves nothing', async () => {
+    const s = await waiting();
+    fake.leadReply = PLAN;
+    let open!: () => void;
+    fake.leadGate = new Promise((r) => (open = r));
+    const exploring = orchestrator.suggestions.explore(s.id);
+    // Its chat exists once the lead agent designs its team: forget it then.
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'lead')).toBe(true));
+    orchestrator.suggestions.forget(s.id);
+    open();
+    const { conversationId } = await exploring;
+    await finish(conversationId);
+    expect(store.get(conversationId)).toBeDefined();
+    expect(store.suggestion(s.id)).toBeUndefined();
   });
 
   it('works in the default folders when the one it came from is gone', async () => {
@@ -274,8 +326,13 @@ describe('a pass by itself', () => {
     now += SUGGESTION_LIMITS.everyHours * 3_600_000;
     own.maybeLook();
     await own.settled();
-    // A day later, it reads only what is new since: nothing, so the lead agent is not asked.
+    // A day later, it reads only what is new since: nothing, so the lead agent is not asked, and nothing is
+    // recorded (a quiet look would hold the next one off for another day): the next check after the user's
+    // messages looks.
+    const last = own.view().lastPass;
     expect(calls.filter((c) => c.name === 'suggester')).toHaveLength(1);
+    expect(own.view().lastPass).toEqual(last);
+    expect(last!.quiet).toBeUndefined();
     own.stopAll();
   });
 });

@@ -2512,6 +2512,31 @@ export class Store {
     });
   }
 
+  /** A session a CLI reported for a run of Harness Relay's (`sessionLog`): kept to leave it out of the user's own. */
+  recordCliSession(provider: Provider, sessionId: string, at = Date.now()): void {
+    if (!sessionId) return;
+    this.db
+      .prepare('INSERT INTO cli_sessions (provider, session_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
+      .run(provider, sessionId, at);
+  }
+
+  /** Whether a CLI's session was one of Harness Relay's runs. */
+  relayRanSession(provider: Provider, sessionId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM cli_sessions WHERE provider = ? AND session_id = ?').get(provider, sessionId));
+  }
+
+  /** Since when Harness Relay has kept its runs' sessions (`cli_sessions`): the first start of a version that does. */
+  cliSessionsSince(): number {
+    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = 'cli_sessions_since'").get() as { value: string } | undefined;
+    const at = Number(row?.value);
+    return Number.isFinite(at) && at > 0 ? at : Date.now();
+  }
+
+  /** Forgets the sessions of runs older than `before` (a session no pass reads any more). */
+  pruneCliSessions(before: number): void {
+    this.db.prepare('DELETE FROM cli_sessions WHERE created_at < ?').run(before);
+  }
+
   /** The suggestions' settings and last pass, as kept (JSON under `suggestions` in app_settings). */
   suggestionsMeta(): string | undefined {
     return (this.db.prepare("SELECT value FROM app_settings WHERE key = 'suggestions'").get() as { value: string } | undefined)?.value;

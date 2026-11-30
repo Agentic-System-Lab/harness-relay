@@ -55,17 +55,19 @@ export function stateLabel(t: Messages, s: Pick<Suggestion, 'state' | 'auto'>): 
   return m[s.state];
 }
 
-/** What a suggestion's card offers: Explore and Not interested while it waits; its chat once explored; Forget once answered. */
+/** What a suggestion's card offers: Explore and Not interested while it waits (or its chat is gone); its chat once explored; Forget once answered. */
 export function cardActions(
   s: Pick<Suggestion, 'state' | 'conversationId'>,
   chats: Readonly<Record<string, string>>,
 ): { explore: boolean; decline: boolean; open: boolean; gone: boolean; forget: boolean } {
   const chat = s.conversationId !== undefined && s.conversationId in chats;
+  const gone = s.state === 'explored' && s.conversationId !== undefined && !chat;
   return {
-    explore: s.state !== 'explored',
+    // Explored, its chat since deleted: it may be explored again.
+    explore: s.state !== 'explored' || gone,
     decline: s.state !== 'declined',
     open: s.state === 'explored' && chat,
-    gone: s.state === 'explored' && s.conversationId !== undefined && !chat,
+    gone,
     forget: s.state !== 'waiting',
   };
 }

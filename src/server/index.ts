@@ -54,7 +54,7 @@ import {
 } from './protect';
 import { CONFIG, CONFIG_PROBLEMS } from './config';
 import { OPEN_PROVIDERS, type Lang } from '../shared/types';
-import { runners } from './agents/index';
+import { runners, sessionLog } from './agents/index';
 import { RUN_TMP_DIR, clearOpenRunLeftovers, privateRoots } from './agents/open';
 import { runCodeTool, sandboxedRunner } from './runCode';
 import { llmComplete, llmTarget } from './llmQuery';
@@ -320,6 +320,10 @@ const inbox = new Inbox({
   store,
   busy: () => orchestrator.busy() > 0,
 });
+// Every session a CLI reports for a run of Harness Relay's, so that reading the user's own leaves them out;
+// a year on, no pass reads them any more.
+sessionLog.record = (provider, sessionId) => store.recordCliSession(provider, sessionId);
+store.pruneCliSessions(Date.now() - 365 * 86_400_000);
 // New suggestions to explore are pushed like the team's alerts; the lead agent looks for them now and then.
 orchestrator.onSuggestions = (made) => void alerts.announce(made).catch((err) => console.warn('[alerts] could not push suggestions:', err));
 orchestrator.suggestions.start();

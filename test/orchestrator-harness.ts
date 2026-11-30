@@ -92,6 +92,8 @@ export interface Call {
   steered?: string[];
   /** Its run was stopped (its signal aborted) before it ended. */
   aborted?: boolean;
+  /** It was asked for a plain answer with no tool at all (`RunOptions.toolless`). */
+  toolless?: boolean;
 }
 
 /** Every fake CLI run, in order (emptied before each test; a test empties it with `calls.length = 0`). */
@@ -359,6 +361,8 @@ beforeAll(() => {
           stateKey: o.stateKey,
           freshState: o.freshState,
           permission: o.permission,
+          nativeOff: o.nativeOff,
+          ...(o.toolless ? { toolless: true } : {}),
         });
         fake.schemas.suggester = o.outputSchema;
         if (fake.suggestGate && !o.signal?.aborted) {

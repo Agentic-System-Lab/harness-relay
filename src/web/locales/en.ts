@@ -3959,7 +3959,7 @@ export const en: Messages = {
       },
       {
         title: 'Labs',
-        body: 'Try CodeAct or RLM for tools, long-term memory for notes across chats, or let the lead member suggest topics to explore from your chats and learn what you decline. All are off by default.',
+        body: 'Where supported, try CodeAct or RLM for tools. Turn on long-term memory across chats, or let the lead member suggest topics from your chats and learn what you decline. All off by default.',
         action: 'Open Labs',
       },
     ],

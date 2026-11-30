@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
+  NATIVE_OFF_SUPPORT,
   SUGGESTION_LIMITS,
+  isSubModelCli,
   type ChatMessage,
   type Conversation,
   type InboxSuggestions,
@@ -20,7 +22,7 @@ import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
 import { currentLang, t, withLang } from './i18n';
 import { draftsDir } from './leadDrafts';
-import { outsideFolders, promptLine, readOutside, redactSecrets, type OutsideSession } from './outsideHistory';
+import { outsideFolders, promptLine, readOutside, redactSecrets, type OutsideSession, type RelayRuns } from './outsideHistory';
 import { leadReply, strictObject } from './planner';
 import type { SettingsStore } from './settings';
 import type { Store } from './store';
@@ -92,6 +94,12 @@ export function cleanText(text: unknown, max: number): string {
 }
 
 const sameTopic = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The chats a suggestion names: those it came from, and the one that explores it. */
+const chatIdsOf = (s: Suggestion): string[] => [
+  ...s.sources.flatMap((src) => (src.kind === 'chat' ? [src.conversationId] : [])),
+  ...(s.conversationId ? [s.conversationId] : []),
+];
 
 /** Whether the inbox shows it: waiting for the user, or explored without asking in the last `INBOX_AUTO_DAYS`. */
 export function inInbox(s: Suggestion, now = Date.now()): boolean {
@@ -168,11 +176,16 @@ export class Suggestions {
     return {
       settings: meta.settings,
       suggestions: sorted,
-      chats: this.store.conversationTitles(list.flatMap((s) => (s.conversationId ? [s.conversationId] : []))),
+      chats: this.store.conversationTitles(list.flatMap(chatIdsOf)),
       ...(meta.lastPass ? { lastPass: meta.lastPass } : {}),
       looking: this.looking,
       outsideFolders: this.folders(),
     };
+  }
+
+  /** The sessions Harness Relay's own runs reported, to leave out of the user's own (`sessionLog`). */
+  private relayRuns(): RelayRuns {
+    return { ran: (cli, id) => this.store.relayRanSession(cli, id), since: this.store.cliSessionsSince() };
   }
 
   private folders(): OutsideFolder[] {
@@ -218,11 +231,12 @@ export class Suggestions {
     this.starting.add(id);
     try {
       const conversationId = await this.hooks.explore(s, false);
-      const now = this.now();
-      const done: Suggestion = { ...this.find(id), state: 'explored', conversationId, answeredAt: now, read: true };
+      // Forgotten while its chat started: the chat is the user's all the same, and nothing is kept.
+      const current = this.store.suggestion(id);
+      const done: Suggestion = { ...(current ?? s), state: 'explored', conversationId, answeredAt: this.now(), read: true };
       delete done.auto;
       delete done.reason;
-      this.store.saveSuggestion(done);
+      if (current) this.store.saveSuggestion(done);
       return { suggestion: done, conversationId };
     } finally {
       this.starting.delete(id);
@@ -308,11 +322,17 @@ export class Suggestions {
     const all = this.store.suggestions();
     const chats = this.chatExcerpts(since, all);
     const outside = meta.settings.outside
-      ? readOutside(this.folders(), since, {
-          sessions: SUGGESTION_LIMITS.outsideSessions,
-          perSession: SUGGESTION_LIMITS.outsideChars,
-          total: SUGGESTION_LIMITS.outsideTotalChars,
-        })
+      ? await readOutside(
+          this.folders(),
+          since,
+          {
+            sessions: SUGGESTION_LIMITS.outsideSessions,
+            perSession: SUGGESTION_LIMITS.outsideChars,
+            total: SUGGESTION_LIMITS.outsideTotalChars,
+          },
+          this.relayRuns(),
+          signal,
+        )
       : [];
     if (signal.aborted) return;
     const fresh = chats.reduce((n, c) => n + c.fresh, 0) + outside.reduce((n, s) => n + s.prompts.length, 0);
@@ -323,12 +343,13 @@ export class Suggestions {
       after.since = started;
       this.saveMeta(after);
     };
+    // By itself, too little new yet (nothing at all, too): it waits for more, and nothing is recorded, so that
+    // the next check after the user's messages looks. Look now says there was nothing new.
+    if (!manual && fresh < SUGGESTION_LIMITS.minNewMessages) return;
     if (!fresh) {
       record({ chats: 0, outside: 0, made: 0, quiet: true });
       return;
     }
-    // By itself, too little new yet: it waits for more, and nothing is recorded.
-    if (!manual && fresh < SUGGESTION_LIMITS.minNewMessages) return;
     const room = Math.min(SUGGESTION_LIMITS.perPass, SUGGESTION_LIMITS.maxWaiting - all.filter((s) => s.state === 'waiting').length);
     if (room <= 0) return;
 
@@ -352,26 +373,34 @@ export class Suggestions {
     for (const s of made) this.store.saveSuggestion(s);
     record({ chats: chats.length, outside: outside.length, made: made.length });
     if (!made.length) return;
-    const shown = this.meta().settings.autoExplore ? await this.exploreAll(made) : made;
-    this.hooks.announce?.(shown);
+    const shown = this.meta().settings.autoExplore ? await this.exploreAll(made, signal) : made;
+    if (shown.length) this.hooks.announce?.(shown);
   }
 
-  /** Explore without asking: each new suggestion's chat starts now; one that cannot start waits for the user. */
-  private async exploreAll(made: Suggestion[]): Promise<Suggestion[]> {
+  /**
+   * Explore without asking: each new suggestion's chat starts now, one after another, as it still waits (the
+   * user may have answered or forgotten it meanwhile, in another browser) and while the feature and exploring
+   * without asking stay on; one that cannot start waits for the user. Returns what the user is told of.
+   */
+  private async exploreAll(made: Suggestion[], signal: AbortSignal): Promise<Suggestion[]> {
     const out: Suggestion[] = [];
     for (const s of made) {
-      if (this.closing) {
-        out.push(s);
+      const now = this.store.suggestion(s.id);
+      if (!now || now.state !== 'waiting') continue;
+      const { enabled, autoExplore } = this.config;
+      if (this.closing || signal.aborted || !enabled || !autoExplore) {
+        out.push(now);
         continue;
       }
       try {
-        const conversationId = await this.hooks.explore(s, true);
-        const explored: Suggestion = { ...s, state: 'explored', auto: true, conversationId, answeredAt: this.now() };
-        this.store.saveSuggestion(explored);
+        const conversationId = await this.hooks.explore(now, true);
+        const current = this.store.suggestion(s.id) ?? now;
+        const explored: Suggestion = { ...current, state: 'explored', auto: true, conversationId, answeredAt: this.now() };
+        if (this.store.suggestion(s.id)) this.store.saveSuggestion(explored);
         out.push(explored);
       } catch (err) {
         console.warn(`[suggestions] could not explore "${s.topic}":`, (err as Error).message);
-        out.push(s);
+        out.push(now);
       }
     }
     return out;
@@ -380,17 +409,23 @@ export class Suggestions {
   private async askLead(prompt: string, signal: AbortSignal): Promise<Record<string, any>> {
     const lead = this.settings.lead;
     const own = questionDir(this.hooks.tmp ?? draftsDir());
+    // What it reads is the user's own words and the start of replies, which may quote a page or a mail: no
+    // tool at all where the CLI can run so (`toolless`: none of its own nor Harness Relay's, no session kept),
+    // else, read-only in an empty folder, without whatever of its own (MCP servers, skills, hooks…) it can leave out.
+    const toolless = isSubModelCli(lead.provider);
     let text = '';
     try {
       const result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        nativeOff: [...NATIVE_OFF_SUPPORT[lead.provider]],
+        nativeItems: {},
+        nativeOn: [],
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt,
         systemPrompt: SUGGEST_BRIEFING,
-        outputSchema: SUGGEST_SCHEMA,
+        ...(toolless ? { toolless: true } : { outputSchema: SUGGEST_SCHEMA }),
         cwd: own.cwd,
         permission: 'read-only',
         stateKey: stateKeys.suggestions(),

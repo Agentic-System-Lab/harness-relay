@@ -244,6 +244,46 @@ posix("a CLI's version, read from its program", () => {
       slow(30_000),
     );
 
+    it("keeps every session a CLI reports for a run of Harness Relay's, as it reports it and as the run ends", async () => {
+      const { sessionLog } = await import('../src/server/agents/index');
+      const bin = logging('runner-sessions', '99.0.0 (Claude Code)');
+      const kept: string[] = [];
+      const events: unknown[] = [];
+      sessionLog.record = (p, id) => void kept.push(`${p}:${id}`);
+      try {
+        const runner = newEnoughOnly('claude', () => ({
+          provider: 'claude',
+          run: async (o) => {
+            o.onEvent({ type: 'session', sessionId: 'early' });
+            o.onEvent({ type: 'text', text: 'hi' });
+            return { sessionId: 'final' };
+          },
+        }));
+        await runner.run({ ...options(bin), onEvent: (e) => void events.push(e) });
+        expect(kept).toEqual(['claude:early', 'claude:final']);
+        // The run's own listener hears every event as before.
+        expect(events).toEqual([
+          { type: 'session', sessionId: 'early' },
+          { type: 'text', text: 'hi' },
+        ]);
+        // One that fails after its CLI reported its session: kept all the same.
+        kept.length = 0;
+        const failing = newEnoughOnly('codex', () => ({
+          provider: 'codex',
+          run: async (o) => {
+            o.onEvent({ type: 'session', sessionId: 'thread-1' });
+            throw new AgentRunError('boom');
+          },
+        }));
+        await expect(
+          failing.run({ ...options(logging('runner-sessions-codex', 'codex-cli 9.0.0')), onEvent: () => undefined }),
+        ).rejects.toThrow('boom');
+        expect(kept).toEqual(['codex:thread-1']);
+      } finally {
+        sessionLog.record = undefined;
+      }
+    });
+
     it("reads Antigravity's version on a Google sign-in too, and on a Gemini API key", async () => {
       for (const key of ['', 'test-key']) {
         const bin = logging(`runner-agy-key-${key ? 'set' : 'none'}`, '0.0.1');

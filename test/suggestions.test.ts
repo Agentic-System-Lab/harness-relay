@@ -234,6 +234,23 @@ describe('the store', () => {
     expect(store.suggestions().map((s) => s.id)).toEqual(['d3', 'd2', 'w']);
   });
 
+  it("keeps the sessions Harness Relay's runs reported, since its first start, and forgets old ones", () => {
+    const before = Date.now();
+    const store = new Store(openDatabase(':memory:'));
+    expect(store.cliSessionsSince()).toBeGreaterThanOrEqual(before - 1000);
+    expect(store.cliSessionsSince()).toBeLessThanOrEqual(Date.now());
+    store.recordCliSession('grok', 's-1', 100);
+    store.recordCliSession('grok', 's-1', 200);
+    store.recordCliSession('copilot', 's-2', 300);
+    store.recordCliSession('copilot', '', 300);
+    expect(store.relayRanSession('grok', 's-1')).toBe(true);
+    expect(store.relayRanSession('copilot', 's-1')).toBe(false);
+    expect(store.relayRanSession('copilot', '')).toBe(false);
+    store.pruneCliSessions(250);
+    expect(store.relayRanSession('grok', 's-1')).toBe(false);
+    expect(store.relayRanSession('copilot', 's-2')).toBe(true);
+  });
+
   it('reads a state it does not know as declined, and sources that are not a list as none', () => {
     const db = openDatabase(':memory:');
     db.prepare(

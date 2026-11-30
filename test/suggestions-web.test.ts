@@ -99,7 +99,7 @@ describe('a card', () => {
       gone: false,
       forget: true,
     });
-    expect(cardActions({ state: 'explored', conversationId: 'c' }, {})).toMatchObject({ open: false, gone: true });
+    expect(cardActions({ state: 'explored', conversationId: 'c' }, {})).toMatchObject({ open: false, gone: true, explore: true });
     // Declined: the user may change their mind.
     expect(cardActions({ state: 'declined' }, {})).toEqual({ explore: true, decline: false, open: false, gone: false, forget: true });
   });

@@ -8,7 +8,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
-import { claudePrompts, codexPrompts, outsideFolders, promptLine, readOutside, redactSecrets } from '../src/server/outsideHistory';
+import {
+  READERS,
+  claudePrompts,
+  codexPrompts,
+  outsideFolders,
+  promptLine,
+  readOutside,
+  redactSecrets,
+  type RelayRuns,
+} from '../src/server/outsideHistory';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-outside-')));
 afterAll(() => removeTree(root));
@@ -99,6 +108,10 @@ describe("Codex's sessions", () => {
   it("leaves out Harness Relay's own sessions, a subagent's, and one whose first line says nothing of where it came from", () => {
     expect(codexPrompts(meta({ originator: 'harness_relay' }) + '\n', body(item('x'))).own).toBe(false);
     expect(codexPrompts(meta({ source: { subagent: { other: 'guardian' } } }) + '\n', body(item('x'))).own).toBe(false);
+    // Sessions another program ran: `codex exec`, `codex mcp-server`, Codex's own internal runs.
+    for (const source of ['exec', 'mcp', 'internal', 'custom'])
+      expect(codexPrompts(meta({ source }) + '\n', body(item('x'))).own).toBe(false);
+    expect(codexPrompts(meta({ source: 'vscode' }) + '\n', body(item('x'))).own).toBe(true);
     expect(codexPrompts(JSON.stringify({ type: 'turn_context' }) + '\n', body(item('x'))).own).toBe(false);
     // A first line too long to have been read whole.
     expect(codexPrompts(meta({}), body(item('x'))).own).toBe(false);
@@ -186,37 +199,45 @@ describe('reading the folders', () => {
     symlinkSync(join(root, 'elsewhere-dir'), join(claude, '-linked-project'));
   }
 
-  const folders = outsideFolders({}, home);
+  /** Claude Code's and Codex's places alone (the other readers have their own tests). */
+  const twoReaders = READERS.filter((r) => r.cli === 'claude' || r.cli === 'codex');
+  const folders = outsideFolders({}, home, process.platform, twoReaders);
   const limits = { sessions: 10, perSession: 800, total: 10_000 };
+  const read = (since: number, l = limits, relay?: RelayRuns) => readOutside(folders, since, l, relay, undefined, twoReaders);
 
   it("finds each CLI's folder, its own variables first", () => {
     expect(folders).toEqual([
       { cli: 'claude', path: claude, found: true },
       { cli: 'codex', path: codex, found: true },
     ]);
-    expect(outsideFolders({ CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x' }, home).map((f) => f.path)).toEqual([
+    expect(outsideFolders({ CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x' }, home, process.platform, twoReaders).map((f) => f.path)).toEqual([
       join('/c', 'projects'),
       join('/x', 'sessions'),
     ]);
   });
 
-  it("reads the user's own sessions changed since the last pass, the latest first", () => {
-    const sessions = readOutside(folders, Date.UTC(2026, 10, 20), limits);
+  it("reads the user's own sessions changed since the last pass, the latest first", async () => {
+    const sessions = await read(Date.UTC(2026, 10, 20));
     expect(sessions).toEqual([
       { cli: 'claude', project: '/home/me/app', at: Date.UTC(2026, 10, 28), prompts: ['profile the build', 'and the tests'] },
       { cli: 'codex', project: '/home/me/site', at: Date.UTC(2026, 10, 27), prompts: ['add dark mode'] },
     ]);
     expect(JSON.stringify(sessions)).not.toContain('through a link');
-    expect(readOutside(folders, 0, limits).map((s) => s.project)).toContain('/home/me/api');
+    expect((await read(0)).map((s) => s.project)).toContain('/home/me/api');
   });
 
-  it('keeps within its limits, the latest prompts first', () => {
-    expect(readOutside(folders, Date.UTC(2026, 10, 20), { ...limits, sessions: 1 })).toHaveLength(1);
-    expect(readOutside(folders, Date.UTC(2026, 10, 20), { ...limits, perSession: 15 })[0]!.prompts).toEqual(['and the tests']);
-    expect(readOutside(folders, Date.UTC(2026, 10, 20), { ...limits, total: 30 }).map((s) => s.cli)).toEqual(['claude']);
+  it('keeps within its limits, the latest prompts first', async () => {
+    expect(await read(Date.UTC(2026, 10, 20), { ...limits, sessions: 1 })).toHaveLength(1);
+    expect((await read(Date.UTC(2026, 10, 20), { ...limits, perSession: 15 }))[0]!.prompts).toEqual(['and the tests']);
+    expect((await read(Date.UTC(2026, 10, 20), { ...limits, total: 30 })).map((s) => s.cli)).toEqual(['claude']);
   });
 
-  it('reads nothing from folders that are not there', () => {
-    expect(readOutside(outsideFolders({}, join(root, 'nobody')), 0, limits)).toEqual([]);
+  it('leaves out the sessions Harness Relay ran, by the ids its runs reported', async () => {
+    const relay: RelayRuns = { ran: (cli, id) => cli === 'claude' && id === 'mine', since: 0 };
+    expect((await read(Date.UTC(2026, 10, 20), limits, relay)).map((s) => s.cli)).toEqual(['codex']);
+  });
+
+  it('reads nothing from folders that are not there', async () => {
+    expect(await readOutside(outsideFolders({}, join(root, 'nobody')), 0, limits)).toEqual([]);
   });
 });
