@@ -690,7 +690,7 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
     browser,
   }, testInfo) => {
     const root = testInfo.outputPath('github');
-    const ID = gist(6);
+    const ID = gist(7);
     // The bar as shareInfoBar() wrote it before: the title, the day, that it is a copy, and the link.
     writeGist(root, ID, {
       'index.html': sharedPage(
