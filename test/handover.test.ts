@@ -542,6 +542,7 @@ describe('the hand-over routes', () => {
     t.emit({ type: 'frame', data: 'BBB', width: 10, height: 20 });
     const res = await app.request(`/api/conversations/c1/handovers/${t.id}/screen`, { headers });
     expect(res.status).toBe(200);
+    expect(res.headers.get('x-accel-buffering')).toBe('no');
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let text = '';
     const readUntil = async (s: string) => {

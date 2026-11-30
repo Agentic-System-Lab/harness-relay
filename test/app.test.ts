@@ -579,6 +579,7 @@ describe('app preview control and content', () => {
 
     const stream = await get(route + '/' + session.id + '/terminal');
     expect(stream.headers.get('content-type')).toContain('text/event-stream');
+    expect(stream.headers.get('x-accel-buffering')).toBe('no');
     const text = await stream.text();
     expect(text.match(/^data: .*$/gm)!.map((line) => JSON.parse(line.slice(6)))).toEqual([...events, { type: 'closed' }]);
 

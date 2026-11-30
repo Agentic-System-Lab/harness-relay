@@ -307,6 +307,22 @@ function realDir(dir: string): string {
   }
 }
 
+/**
+ * A live stream (Server-Sent Events), as every one of this API is sent. `X-Accel-Buffering: no` has a
+ * reverse proxy in front of the server (nginx or openresty, as a host's HTTPS edge often is: redu.cloud's)
+ * pass each event on as it comes, rather than hold the stream in its buffers, where the chat would wait.
+ */
+const liveStream: typeof streamSSE = (c, cb, onError) => {
+  c.header('X-Accel-Buffering', 'no');
+  return streamSSE(c, cb, onError);
+};
+
+/**
+ * Whether a browser came over HTTPS, as its `Origin` says: through `tailscale serve`, a codespace's
+ * forwarded port or a host's edge, which end TLS before the server, so the request itself is plain HTTP.
+ */
+const overHttps = (c: Context) => /^https:\/\//i.test(c.req.header('origin') ?? '');
+
 /** The HTTP API (`/api/*`). Static files and the listening server are set up in `index.ts`. */
 /** The SHA-256 (hex) of a webhook's token: all the database keeps of it. */
 export function hookHash(token: string): string {
@@ -545,8 +561,15 @@ export function createApp({
     const signedIn = typeof code === 'string' ? auth.redeem(code, deviceLabel(c)) : undefined;
     if (!signedIn) throw new HttpError(400, t().signInWrongCode);
     if (previous) auth.revoke(previous);
-    // HttpOnly: no page script reads it. Strict: no other site's request carries it.
-    setCookie(c, SESSION_COOKIE, signedIn.cookie, { path: '/api', httpOnly: true, sameSite: 'Strict', maxAge: SESSION_MAX_AGE_S });
+    // HttpOnly: no page script reads it. Strict: no other site's request carries it. Secure for a browser
+    // that came over HTTPS: never sent to the same name over plain HTTP.
+    setCookie(c, SESSION_COOKIE, signedIn.cookie, {
+      path: '/api',
+      httpOnly: true,
+      sameSite: 'Strict',
+      secure: overHttps(c),
+      maxAge: SESSION_MAX_AGE_S,
+    });
     return c.json({ key: signedIn.key });
   });
 
@@ -572,7 +595,7 @@ export function createApp({
     if (!auth) throw new HttpError(404, 'Signing in is off');
     const id = c.req.param('id');
     if (!auth.revoke(id)) throw new HttpError(404, t().signInNoSession);
-    if (id === sessions.get(c.req.raw)) deleteCookie(c, SESSION_COOKIE, { path: '/api' });
+    if (id === sessions.get(c.req.raw)) deleteCookie(c, SESSION_COOKIE, { path: '/api', secure: overHttps(c) });
     return c.json({ ok: true });
   });
 
@@ -2409,7 +2432,7 @@ export function createApp({
     const browser = sessions.get(c.req.raw);
     const terminal = previews.terminal(conv.id, previewId, browser);
     c.header('cache-control', 'no-store');
-    return streamSSE(c, async (stream) => {
+    return liveStream(c, async (stream) => {
       let closed = false;
       const queue: PreviewTerminalEvent[] = [];
       let queued = 0;
@@ -2955,7 +2978,7 @@ export function createApp({
     if (typeof watching === 'string') handoverRefused(watching);
     const unwatch = watching as () => void;
     c.header('cache-control', 'no-store');
-    return streamSSE(c, async (stream) => {
+    return liveStream(c, async (stream) => {
       stream.onAbort(() => {
         unwatch();
         wake?.();
@@ -3064,7 +3087,7 @@ export function createApp({
       wake?.();
     });
     c.header('cache-control', 'no-store');
-    return streamSSE(c, async (stream) => {
+    return liveStream(c, async (stream) => {
       stream.onAbort(() => {
         unwatch();
         wake?.();
@@ -3282,7 +3305,7 @@ export function createApp({
 
   app.get('/api/conversations/:id/events', (c) => {
     const conv = getConv(c.req.param('id'));
-    return streamSSE(c, async (stream) => {
+    return liveStream(c, async (stream) => {
       const send = (e: ServerEvent) => stream.writeSSE({ data: JSON.stringify(e) });
       // The snapshot is serialized synchronously right after subscribing, so every event the listener
       // receives happened after it — deltas included. Events that arrive while the snapshot is still

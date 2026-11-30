@@ -92,9 +92,10 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'site/**',
     ...OAUTH_GUIDES,
     '!site/assets/downloads.js',
-    // The download mirror runs on Cloudflare, the dev container on Linux.
+    // The download mirror runs on Cloudflare, the dev container and redu.cloud's deploy on Linux.
     'mirror/**',
     '.devcontainer/**',
+    'deploy/**',
     // The other workflows: the tests only read them.
     '.github/workflows/e2e.yml',
     '.github/workflows/pages.yml',
@@ -113,6 +114,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '!site/assets/downloads.js',
     'mirror/**',
     '.devcontainer/**',
+    'deploy/**',
     'e2e/specs/**',
     'e2e/live/**',
     'e2e/fixtures.ts',
@@ -164,6 +166,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '!site/assets/share.js',
     'mirror/**',
     '.devcontainer/**',
+    'deploy/**',
     // The live tests never run on CI (npm run test:e2e:live).
     'e2e/live/**',
     'playwright.live.config.ts',

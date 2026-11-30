@@ -298,6 +298,35 @@ describe('the API with sign-in', () => {
     expect((await post('/api/conversations', {}, { cookie })).status).toBe(401);
   });
 
+  it('marks the cookie Secure for a browser that came over HTTPS through a proxy, and not over plain HTTP', async () => {
+    // Plain HTTP on this computer: no Secure, which a browser would refuse to keep there.
+    expect((await signIn()).setCookie).not.toMatch(/;\s*Secure/i);
+    const local = await post('/api/auth/login', { code: auth.createCode(CODE_TTL_MS.device).code }, { origin: 'http://127.0.0.1:8787' });
+    expect(local.headers.get('set-cookie')).not.toMatch(/;\s*Secure/i);
+    // HTTPS ended before the server (tailscale serve, a codespace, a host's edge): the request is plain
+    // HTTP, the browser's Origin says HTTPS.
+    const remote = { host: 'computer.example.ts.net', origin: 'https://computer.example.ts.net' };
+    const res = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { ...remote, 'content-type': 'application/json' },
+      body: JSON.stringify({ code: auth.createCode(CODE_TTL_MS.device).code }),
+    });
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get('set-cookie') ?? '';
+    expect(setCookie).toMatch(/;\s*Secure/i);
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/SameSite=Strict/i);
+    // Signing out there takes the same cookie away.
+    const signedIn = { ...remote, cookie: setCookie.split(';')[0]!, [AUTH_KEY_HEADER]: ((await res.json()) as { key: string }).key };
+    const [mine] = (await (await app.request('/api/auth/sessions', { headers: signedIn })).json()) as { id: string }[];
+    const out = await app.request(`/api/auth/sessions/${mine!.id}`, {
+      method: 'DELETE',
+      headers: { ...signedIn, 'content-type': 'application/json' },
+    });
+    expect(out.status).toBe(200);
+    expect(out.headers.get('set-cookie')).toMatch(new RegExp(`^${SESSION_COOKIE}=;.*Max-Age=0.*Secure`, 'i'));
+  });
+
   it('lets the browser load files with the cookie alone, and the live updates with the key in the query', async () => {
     const { cookie, key } = await signIn();
     const made = await post(
@@ -320,6 +349,8 @@ describe('the API with sign-in', () => {
     expect((await app.request(events, { headers: { ...HOST, cookie } })).status).toBe(401);
     const live = await app.request(`${events}?key=${encodeURIComponent(key)}`, { headers: { ...HOST, cookie } });
     expect(live.status).toBe(200);
+    // Passed on at once by a reverse proxy in front (nginx, openresty), not held in its buffers.
+    expect(live.headers.get('x-accel-buffering')).toBe('no');
     await live.body?.cancel();
     // Not every request of the browser's: listing the files is the UI's own request, with the key.
     expect((await app.request(`/api/conversations/${conv.id}/files?root=`, { headers: { ...HOST, cookie } })).status).toBe(401);

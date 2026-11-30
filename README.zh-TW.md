@@ -96,6 +96,7 @@ npm start
 
 - `git pull` 之後，請重新執行 `npm install` 和 `npm run build`，再執行 `npm start`。
 - 要用手機使用，把它分享到你的 tailnet：詳見[用手機連線（Tailscale）](docs/remote-access.zh-TW.md#1-把伺服器分享到-tailnet)。
+- 要在雲端一台自己的 VM 上執行，請你的 agent 把它部署到 redu.cloud：詳見[在 redu.cloud 上執行](docs/redu-cloud.zh-TW.md)（草稿，還沒在那裡試過）。
 - 要開發 Harness Relay 本身？改用 `npm run dev`（網址是 <http://localhost:5173>；那個 port 被佔用時是下一個空的）：詳見開發者說明的[執行](docs/developer-guide.zh-TW.md#執行)。
 
 <a id="開源-agent-與模型來源"></a>
@@ -147,6 +148,7 @@ agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只�
 | 開發者說明 | [docs/developer-guide.md](docs/developer-guide.md) | [docs/developer-guide.zh-TW.md](docs/developer-guide.zh-TW.md) |
 | 用手機連線（Tailscale） | [docs/remote-access.md](docs/remote-access.md) | [docs/remote-access.zh-TW.md](docs/remote-access.zh-TW.md) |
 | 在 GitHub Codespaces 試用 | [docs/codespaces.md](docs/codespaces.md) | [docs/codespaces.zh-TW.md](docs/codespaces.zh-TW.md) |
+| 在 redu.cloud 上執行 | [docs/redu-cloud.md](docs/redu-cloud.md) | [docs/redu-cloud.zh-TW.md](docs/redu-cloud.zh-TW.md) |
 | 開源 agent（OpenCode、Goose、Cline、OpenHands、Pi） | [docs/open-agents.md](docs/open-agents.md) | [docs/open-agents.zh-TW.md](docs/open-agents.zh-TW.md) |
 | 各平台的作業系統沙箱 | [docs/sandboxing.md](docs/sandboxing.md) | [docs/sandboxing.zh-TW.md](docs/sandboxing.zh-TW.md) |
 | 新增 coding agent 的流程 | [docs/adding-a-coding-agent.md](docs/adding-a-coding-agent.md) | [docs/adding-a-coding-agent.zh-TW.md](docs/adding-a-coding-agent.zh-TW.md) |

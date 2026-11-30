@@ -57,11 +57,12 @@ describe('ignoredBy', () => {
 });
 
 describe('needsOf', () => {
-  it('skips every gated job for the docs, the landing page and the dev container alone', () => {
+  it("skips every gated job for the docs, the landing page, the dev container and redu.cloud's deploy alone", () => {
     expect(runs('README.md', 'README.zh-TW.md', 'docs/developer-guide.md', 'docs/media/demo-en.mp4')).toEqual([]);
     expect(runs('e2e/README.md', 'desktop/README.zh-TW.md', 'site/DESIGN-GUIDELINES.md', '.github/pull_request_template.md')).toEqual([]);
     expect(runs('site/index.html', 'site/zh-TW/index.html')).toEqual([]);
     expect(runs('.devcontainer/setup.sh', '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/workflows/pages.yml')).toEqual([]);
+    expect(runs('deploy/redu/Dockerfile', 'deploy/redu/compose.yaml', 'deploy/redu/redu.md')).toEqual([]);
   });
 
   it('runs everything for the app itself, its packages and its config', () => {

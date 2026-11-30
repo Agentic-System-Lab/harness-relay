@@ -1,0 +1,24 @@
+# Harness Relay on redu.cloud (docs/redu-cloud.md): deploy_compose runs this file with Docker on one
+# VM and exposes the relay service's port at https://<name>.redu.cloud.
+services:
+  relay:
+    build: .
+    ports: ['8787:8787']
+    environment:
+      # The public name (relay-<8 lowercase letters or digits>.redu.cloud), the deploy's own dname, which
+      # redu.md has the agent pass in deploy_compose's env. Without it nothing starts.
+      RELAY_ALLOWED_HOSTS: ${RELAY_PUBLIC_HOST:?set RELAY_PUBLIC_HOST to the deployment's name}
+    volumes:
+      - relay-data:/data # the database, secrets.key, the accounts' homes, Harness Relay's repositories
+      - relay-work:/work # the agents' working folder
+      - relay-home:/home/node # the default accounts' sign-ins (~/.claude, ~/.codex and the others')
+    # What bubblewrap needs in a container, as in .devcontainer/devcontainer.json: without them, every
+    # agent below full access is refused. The VM around the container is the user's alone.
+    security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
+    # Copilot's sandbox gives its commands a network of their own through slirp4netns.
+    devices: [/dev/net/tun]
+    restart: unless-stopped
+volumes:
+  relay-data:
+  relay-work:
+  relay-home:

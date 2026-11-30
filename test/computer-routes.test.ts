@@ -175,6 +175,7 @@ describe('the computer over the HTTP API', () => {
     await post('/api/conversations/c1/computer', { action: 'start' });
     const res = await app.request('/api/conversations/c1/computer/screen', { headers });
     expect(res.status).toBe(200);
+    expect(res.headers.get('x-accel-buffering')).toBe('no');
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let text = '';
     while (!text.includes('"type":"frame"')) text += (await reader.read()).value ?? '';

@@ -96,6 +96,7 @@ Open the sign-in link `npm start` prints in the terminal (`http://127.0.0.1:8787
 
 - After a `git pull`, run `npm install` and `npm run build` again, then `npm start`.
 - To use it from your phone, share it with your tailnet: [Use it from your phone (Tailscale)](docs/remote-access.md#1-share-the-server-with-your-tailnet).
+- To run it on a VM of your own in the cloud, have your agent deploy it on redu.cloud: [Run it on redu.cloud](docs/redu-cloud.md) (a draft, not yet tried there).
 - Working on Harness Relay itself? Run `npm run dev` instead (at http://localhost:5173, or the next free port when that one is taken): see [Running](docs/developer-guide.md#running) in the developer guide.
 
 <a id="open-source-agents-and-model-backends"></a>
@@ -147,6 +148,7 @@ To learn to use Harness Relay, start with the [docs on the website](https://agen
 | Developer guide | [docs/developer-guide.md](docs/developer-guide.md) | [docs/developer-guide.zh-TW.md](docs/developer-guide.zh-TW.md) |
 | Use it from your phone (Tailscale) | [docs/remote-access.md](docs/remote-access.md) | [docs/remote-access.zh-TW.md](docs/remote-access.zh-TW.md) |
 | Try it in GitHub Codespaces | [docs/codespaces.md](docs/codespaces.md) | [docs/codespaces.zh-TW.md](docs/codespaces.zh-TW.md) |
+| Run it on redu.cloud | [docs/redu-cloud.md](docs/redu-cloud.md) | [docs/redu-cloud.zh-TW.md](docs/redu-cloud.zh-TW.md) |
 | Open agents (OpenCode, Goose, Cline, OpenHands, Pi) | [docs/open-agents.md](docs/open-agents.md) | [docs/open-agents.zh-TW.md](docs/open-agents.zh-TW.md) |
 | OS sandboxes by platform | [docs/sandboxing.md](docs/sandboxing.md) | [docs/sandboxing.zh-TW.md](docs/sandboxing.zh-TW.md) |
 | Adding a coding agent | [docs/adding-a-coding-agent.md](docs/adding-a-coding-agent.md) | [docs/adding-a-coding-agent.zh-TW.md](docs/adding-a-coding-agent.zh-TW.md) |
