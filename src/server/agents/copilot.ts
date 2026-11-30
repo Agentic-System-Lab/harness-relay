@@ -103,7 +103,14 @@ import { guardGlobs, isGuarded, type WriteGuard } from '../writeGuard';
  *   configuration"), and a model that takes no effort refuses to open a session with one, so the run
  *   starts again without it.
  * - On the user's own endpoint it runs with its BYOK variables (`COPILOT_PROVIDER_*`): chat completions
- *   at the endpoint's base URL, the effort sent as `reasoning_effort`.
+ *   at the endpoint's base URL, the effort sent as `reasoning_effort`. And offline (`COPILOT_OFFLINE=true`):
+ *   it contacts GitHub for nothing (no sign-in, telemetry, web tools, GitHub MCP server or self-update),
+ *   while the MCP servers it is given still connect: Harness Relay's own tools and the tool library's
+ *   servers, on this computer or elsewhere. Copilot
+ *   1.0.117 otherwise asks the GitHub CLI for the user's token as it starts (`gh auth token --user
+ *   <login>`, new since 1.0.109), which on a Linux whose keyring is locked (a server without a desktop
+ *   session) waits for it to be unlocked: Copilot gives up after 5 seconds and does not start at all
+ *   ("GitHub credential authority error: GitHub CLI token lookup timed out").
  */
 
 /** An account's Copilot home: `COPILOT_HOME`, else `~/.copilot`. */
@@ -617,7 +624,7 @@ const PROVIDER_VARS = [
  * The environment of a run: the account's, with the run's own home, none of the variables that would
  * let it run everything without asking, plugins found only where the run puts them when they are left
  * out, the skills in `~/.agents/skills` for an account in Copilot's usual home (below), and on an
- * endpoint Copilot's BYOK variables for it (chat completions at its base URL, its key).
+ * endpoint Copilot's BYOK variables for it (chat completions at its base URL, its key), offline.
  */
 export function copilotEnv(
   env: NodeJS.ProcessEnv,
@@ -649,6 +656,8 @@ export function copilotEnv(
     out.COPILOT_PROVIDER_WIRE_API = 'completions';
     out.COPILOT_MODEL = endpoint.model;
     if (endpoint.endpoint.apiKey) out.COPILOT_PROVIDER_API_KEY = endpoint.endpoint.apiKey;
+    // Nothing from GitHub on the user's own model (see the top of this file).
+    out.COPILOT_OFFLINE = 'true';
   }
   return out;
 }

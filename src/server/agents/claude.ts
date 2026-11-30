@@ -1154,7 +1154,7 @@ export function claudeNativeSettings(
   /** What the run turns on: `ultracode` (with workflows) sets `"ultracode": true`, which keeps the member's effort. */
   on: readonly NativeOnPart[] = [],
 ): Record<string, unknown> | undefined {
-  // Built-in mods are picked by ID too, but are absent from the installed plugin list.
+  // Built-in mods are picked by ID too, but are absent from the installed plugin list (`parseClaudePluginList`).
   const plugins = [...(off.includes('plugins') ? pluginIds : []), ...(items.plugins ?? [])];
   const skills = off.includes('skills') ? [] : (items.skills ?? []);
   const files = off.includes('instructions') ? [] : (items.instructions ?? []);
@@ -1219,7 +1219,13 @@ export interface ClaudePlugin {
   scope?: string;
 }
 
-/** The plugins in `claude plugin list --json`, once each; undefined when the output is not that list. */
+/**
+ * The plugins in `claude plugin list --json`, once each; undefined when the output is not that list.
+ * Not its built-in mods (`<name>@builtin`), which Claude Code 2.1.332 and later list there too (2.1.322
+ * did not): they are no installed plugin. Settings picks them one by one, on its Mods tab, and leaving
+ * every plugin out never reaches them: one of them (`cc-plugin-agents-md@builtin`) is what loads a
+ * project's AGENTS.md.
+ */
 export function parseClaudePluginList(stdout: string): ClaudePlugin[] | undefined {
   let list: unknown;
   try {
@@ -1231,7 +1237,7 @@ export function parseClaudePluginList(stdout: string): ClaudePlugin[] | undefine
   const seen = new Set<string>();
   const plugins: ClaudePlugin[] = [];
   for (const p of list) {
-    if (typeof p?.id !== 'string' || !p.id || seen.has(p.id)) continue;
+    if (typeof p?.id !== 'string' || !p.id || seen.has(p.id) || p.id.endsWith('@builtin')) continue;
     seen.add(p.id);
     plugins.push({
       id: p.id,

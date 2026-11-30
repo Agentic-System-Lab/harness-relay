@@ -939,7 +939,7 @@ describe("Copilot's home and settings for one run", () => {
     ]);
   });
 
-  it("gives it the run's home, none of the variables that would allow everything, and on an endpoint its BYOK variables", () => {
+  it("gives it the run's home, none of the variables that would allow everything, and on an endpoint its BYOK variables, offline", () => {
     const env = copilotEnv(
       { PATH: '/bin', COPILOT_ALLOW_ALL: 'true', COPILOT_ASSISTED_APPROVAL: '1', COPILOT_SKILLS_DIRS: '/s', COPILOT_HOME: '/acct' },
       '/run',
@@ -968,6 +968,8 @@ describe("Copilot's home and settings for one run", () => {
       COPILOT_PROVIDER_WIRE_API: 'completions',
       COPILOT_MODEL: 'gemma4',
       COPILOT_PROVIDER_API_KEY: 'k-1',
+      // Nothing from GitHub: 1.0.117 would otherwise wait on `gh auth token --user` as it starts.
+      COPILOT_OFFLINE: 'true',
     });
     expect(
       copilotEnv({ COPILOT_PROVIDER_API_KEY: 'stale' }, '/run', [], { ...endpoint, endpoint: { ...endpoint.endpoint, apiKey: undefined } }),

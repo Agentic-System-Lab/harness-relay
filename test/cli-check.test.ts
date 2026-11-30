@@ -185,7 +185,7 @@ describe('the versions checked (src/shared/cliVersions.ts)', () => {
 
 describe('layer 1: the newest versions', () => {
   it('reads each kind of source as its maker publishes it', () => {
-    expect(latestFrom(VERSION_SOURCES.claude, JSON.stringify({ name: '@anthropic-ai/claude-code', version: '2.1.327' }))).toBe('2.1.327');
+    expect(latestFrom(VERSION_SOURCES.claude, JSON.stringify({ name: '@anthropic-ai/claude-code', version: '2.1.337' }))).toBe('2.1.337');
     expect(latestFrom(VERSION_SOURCES.openhands, JSON.stringify({ info: { version: '1.16.0' } }))).toBe('1.16.0');
     expect(latestFrom(VERSION_SOURCES.goose, JSON.stringify({ tag_name: 'v1.60.1', prerelease: false }))).toBe('1.60.1');
     expect(latestFrom(VERSION_SOURCES.goose, JSON.stringify({ tag_name: 'v1.61.0', prerelease: true }))).toBeUndefined();
@@ -230,17 +230,17 @@ describe('layer 1: the newest versions', () => {
   });
 
   it('says whether a CLI is behind', () => {
-    expect(versionStatus('claude', '2.1.322', '2.1.327')).toBe('behind');
-    expect(versionStatus('claude', '2.1.322', '2.1.322')).toBe('current');
+    expect(versionStatus('claude', '2.1.332', '2.1.337')).toBe('behind');
+    expect(versionStatus('claude', '2.1.332', '2.1.332')).toBe('current');
     expect(versionStatus('muse', '1.4.18', '1.4.18-R8587.1')).toBe('current');
-    expect(versionStatus('claude', '2.1.330', '2.1.327')).toBe('ahead');
+    expect(versionStatus('claude', '2.1.340', '2.1.337')).toBe('ahead');
     // Another build of the same day: neither is known to be newer, so it is checked.
     expect(versionStatus('cursor', '2026.11.11-043ef28', '2026.11.11-ffffff0')).toBe('behind');
     // Whatever the hashes' letters or digits: one that sorts before, or is all digits, is not "ahead".
     expect(versionStatus('cursor', '2026.11.11-ffffff0', '2026.11.11-043ef28')).toBe('behind');
     expect(versionStatus('cursor', '2026.11.11-043ef28', '2026.11.11-0412345')).toBe('behind');
     expect(versionStatus('cursor', '2026.11.17-f532c45', '2026.11.11-043ef28')).toBe('ahead');
-    expect(versionStatus('claude', '2.1.322', undefined)).toBe('unknown');
+    expect(versionStatus('claude', '2.1.332', undefined)).toBe('unknown');
     expect(versionCore('2026.11.17-f532c45')).toBe('2026.11.17');
   });
 
@@ -260,13 +260,13 @@ describe('layer 1: the newest versions', () => {
 
   it('prints the rows as a table', () => {
     const rows: VersionRow[] = [
-      { provider: 'claude', checked: '2.1.322', latest: '2.1.327', installed: '2.1.327', status: 'behind' },
+      { provider: 'claude', checked: '2.1.332', latest: '2.1.337', installed: '2.1.337', status: 'behind' },
       { provider: 'cline', checked: '3.0.74', latest: '3.0.74', status: 'current' },
       { provider: 'muse', checked: '1.4.18', error: 'HTTP 500', status: 'unknown' },
     ];
     const t = versionTable(rows).split('\n');
     expect(t[0]).toMatch(/^CLI\s+checked\s+newest\s+here\s+status$/);
-    expect(t[1]).toMatch(/^Claude Code\s+2\.1\.322\s+2\.1\.327\s+2\.1\.327\s+behind$/);
+    expect(t[1]).toMatch(/^Claude Code\s+2\.1\.332\s+2\.1\.337\s+2\.1\.337\s+behind$/);
     expect(t[2]).toMatch(/^Cline\s+3\.0\.74\s+3\.0\.74\s+-\s+current$/);
     expect(t[3]).toContain('unknown (HTTP 500)');
   });
@@ -290,32 +290,32 @@ describe("layer 1: the CLI versions workflow's issues", () => {
   it('marks its issues with the CLI and the version they tell of', () => {
     expect(parseMarker(issueMarker('copilot', '1.0.113'))).toEqual({ provider: 'copilot', latest: '1.0.113' });
     expect(parseMarker('<!-- cli-check provider=nobody latest=1 -->')).toBeUndefined();
-    const body = issueBody(behind('claude', '2.1.327'));
+    const body = issueBody(behind('claude', '2.1.337'));
     expect(body).toContain('npx tsx scripts/cli-check.ts claude --bin');
     expect(body).toContain(CHECKED_VERSIONS.claude);
-    expect(parseMarker(body)).toEqual({ provider: 'claude', latest: '2.1.327' });
+    expect(parseMarker(body)).toEqual({ provider: 'claude', latest: '2.1.337' });
   });
 
   it('opens none for a CLI that is behind until the check finds a problem', () => {
-    expect(planIssues([behind('claude', '2.1.327')], [])).toEqual([]);
+    expect(planIssues([behind('claude', '2.1.337')], [])).toEqual([]);
   });
 
   it('leaves one that tells of the newest as it is, and updates one when a newer version came out', () => {
-    expect(planIssues([behind('claude', '2.1.327')], [issue(7, 'claude', '2.1.327')])).toEqual([]);
-    const [a] = planIssues([behind('claude', '2.1.330')], [issue(7, 'claude', '2.1.327')]);
-    expect(a).toMatchObject({ kind: 'update', number: 7, title: expect.stringContaining('2.1.330') });
-    expect(a!.kind === 'update' && a!.comment).toContain('2.1.330 is out now');
-    expect(a!.kind === 'update' && parseMarker(a!.body)?.latest).toBe('2.1.330');
+    expect(planIssues([behind('claude', '2.1.337')], [issue(7, 'claude', '2.1.337')])).toEqual([]);
+    const [a] = planIssues([behind('claude', '2.1.340')], [issue(7, 'claude', '2.1.337')]);
+    expect(a).toMatchObject({ kind: 'update', number: 7, title: expect.stringContaining('2.1.340') });
+    expect(a!.kind === 'update' && a!.comment).toContain('2.1.340 is out now');
+    expect(a!.kind === 'update' && parseMarker(a!.body)?.latest).toBe('2.1.340');
   });
 
   it('updates its title and body without a comment when the version checked moved forward but is still behind', () => {
-    const [a] = planIssues([row('claude', '2.1.330', '2.1.325')], [issue(7, 'claude', '2.1.330', '2.1.322')]);
+    const [a] = planIssues([row('claude', '2.1.340', '2.1.335')], [issue(7, 'claude', '2.1.340', '2.1.332')]);
     expect(a).toEqual({
       kind: 'update',
       provider: 'claude',
       number: 7,
-      title: 'Check Claude Code 2.1.330 (checked with 2.1.325)',
-      body: expect.stringContaining('checked with 2.1.325'),
+      title: 'Check Claude Code 2.1.340 (checked with 2.1.335)',
+      body: expect.stringContaining('checked with 2.1.335'),
     });
   });
 
@@ -329,12 +329,12 @@ describe("layer 1: the CLI versions workflow's issues", () => {
   });
 
   it('closes it once the version checked caught up with the one it told of, or went past it', () => {
-    const current = row('claude', '2.1.327', '2.1.327');
-    expect(planIssues([current], [issue(7, 'claude', '2.1.327')])).toEqual([expect.objectContaining({ kind: 'close', number: 7 })]);
-    const ahead = row('claude', '2.1.327', '2.1.330');
+    const current = row('claude', '2.1.337', '2.1.337');
+    expect(planIssues([current], [issue(7, 'claude', '2.1.337')])).toEqual([expect.objectContaining({ kind: 'close', number: 7 })]);
+    const ahead = row('claude', '2.1.337', '2.1.340');
     expect(ahead.status).toBe('ahead');
-    const [a] = planIssues([ahead], [issue(7, 'claude', '2.1.327')]);
-    expect(a).toMatchObject({ kind: 'close', number: 7, comment: expect.stringContaining('2.1.330 now, the newest or newer') });
+    const [a] = planIssues([ahead], [issue(7, 'claude', '2.1.337')]);
+    expect(a).toMatchObject({ kind: 'close', number: 7, comment: expect.stringContaining('2.1.340 now, the newest or newer') });
   });
 
   it('closes a second one for the same CLI, and touches only the issues of the CLIs it read', () => {
@@ -342,8 +342,8 @@ describe("layer 1: the CLI versions workflow's issues", () => {
     expect(actions).toEqual([expect.objectContaining({ kind: 'close', number: 12, comment: 'Kept in #9.' })]);
     // Several CLIs at once: each one's own issues only.
     const many = planIssues(
-      [row('claude', '2.1.327', '2.1.327'), behind('codex', '0.170.0')],
-      [issue(7, 'claude', '2.1.327'), issue(9, 'codex', '0.170.0'), issue(11, 'copilot', '1.0.113')],
+      [row('claude', '2.1.337', '2.1.337'), behind('codex', '0.170.0')],
+      [issue(7, 'claude', '2.1.337'), issue(9, 'codex', '0.170.0'), issue(11, 'copilot', '1.0.113')],
     );
     expect(many).toEqual([expect.objectContaining({ kind: 'close', provider: 'claude', number: 7 })]);
   });
@@ -355,13 +355,13 @@ describe("layer 1: the CLI versions workflow's issues", () => {
 
   it('keeps them through gh: the label, then the open issues, then each action, bodies on stdin', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
-    const open = [issue(7, 'claude', '2.1.327'), issue(9, 'codex', '0.169.0'), issue(11, 'cline', '3.0.75')];
+    const open = [issue(7, 'claude', '2.1.337'), issue(9, 'codex', '0.169.0'), issue(11, 'cline', '3.0.75')];
     // Cline's version checked caught up with the one its issue told of.
     const gh = async (args: string[], stdin?: string) => {
       calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
       return args[0] === 'issue' && args[1] === 'list' ? JSON.stringify(open) : '';
     };
-    const rows = [behind('claude', '2.1.330'), behind('codex', '0.170.0'), row('cline', '3.0.75', '3.0.75'), behind('pi', '1.5.2')];
+    const rows = [behind('claude', '2.1.340'), behind('codex', '0.170.0'), row('cline', '3.0.75', '3.0.75'), behind('pi', '1.5.2')];
     const lines = await keepIssues(rows, false, gh);
     expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual([
       'label create',
@@ -374,9 +374,9 @@ describe("layer 1: the CLI versions workflow's issues", () => {
     ]);
     expect(calls[0]!.args).toContain('--force');
     expect(calls[0]!.args).toContain('A new agent CLI version whose check found something to fix, or a Cua release to move to');
-    expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining('2.1.330'), '--body-file', '-']);
-    expect(parseMarker(calls[2]!.stdin!)?.latest).toBe('2.1.330');
-    expect(calls[3]!.stdin).toContain('2.1.330 is out now');
+    expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining('2.1.340'), '--body-file', '-']);
+    expect(parseMarker(calls[2]!.stdin!)?.latest).toBe('2.1.340');
+    expect(calls[3]!.stdin).toContain('2.1.340 is out now');
     expect(calls[6]!.args).toEqual(['issue', 'close', '11', '--comment', expect.stringContaining('3.0.75')]);
     expect(lines).toEqual([expect.stringMatching(/^Updated #7: /), expect.stringMatching(/^Updated #9: /), 'Closed #11 (Cline)']);
   });
@@ -396,9 +396,9 @@ describe("layer 1: the CLI versions workflow's issues", () => {
     const calls: string[][] = [];
     const gh = async (args: string[]) => {
       calls.push(args);
-      return args[1] === 'list' ? JSON.stringify([issue(7, 'claude', '2.1.330', '2.1.322')]) : '';
+      return args[1] === 'list' ? JSON.stringify([issue(7, 'claude', '2.1.340', '2.1.332')]) : '';
     };
-    await keepIssues([row('claude', '2.1.330', '2.1.325')], false, gh);
+    await keepIssues([row('claude', '2.1.340', '2.1.335')], false, gh);
     expect(calls.map((c) => c.slice(0, 2).join(' '))).toEqual(['label create', 'issue list', 'issue edit']);
   });
 
@@ -1538,9 +1538,9 @@ describe('layer 4 and 5: where their answers come from', () => {
 
 describe('getting a version apart (scripts/cli-check/obtain.ts)', () => {
   it("names where each CLI's version is for each system, from its maker", () => {
-    expect(artifactFor('claude', '2.1.327', 'linux', 'x64')).toEqual({
+    expect(artifactFor('claude', '2.1.337', 'linux', 'x64')).toEqual({
       kind: 'npm',
-      spec: '@anthropic-ai/claude-code@2.1.327',
+      spec: '@anthropic-ai/claude-code@2.1.337',
       bin: 'node_modules/@anthropic-ai/claude-code-linux-x64/claude',
     });
     expect(artifactFor('copilot', '1.0.113', 'darwin', 'arm64')).toMatchObject({
@@ -1653,15 +1653,15 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   });
 
   it('checks each CLI that is behind once, until that version was checked or its issue holds the report', () => {
-    const rows = [row('claude', '2.1.327'), row('cline', CHECKED_VERSIONS.cline), row('pi', '1.5.2'), row('codex', '0.170.0')];
+    const rows = [row('claude', '2.1.337'), row('cline', CHECKED_VERSIONS.cline), row('pi', '1.5.2'), row('codex', '0.170.0')];
     const issues = [
-      withComments(1, 'claude', '2.1.327'),
+      withComments(1, 'claude', '2.1.337'),
       withComments(2, 'pi', '1.5.2', [`old\n${reportMarker('pi', '1.5.2')}`]),
       // Codex's issue tells of an older version: its newest has no report yet.
       withComments(3, 'codex', '0.169.0', [reportMarker('codex', '0.169.0')]),
     ];
     expect(ciMatrix(rows, issues)).toEqual([
-      { cli: 'claude', version: '2.1.327' },
+      { cli: 'claude', version: '2.1.337' },
       { cli: 'codex', version: '0.170.0' },
     ]);
     // No issue yet: still checked. The report step opens one only when the check found a problem.
@@ -1678,11 +1678,11 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     // On a pull request: every CLI's newest, behind or not.
     expect(
       ciMatrix(
-        [row('claude', '2.1.327'), row('cline', CHECKED_VERSIONS.cline), { provider: 'muse', checked: '1.4.18', status: 'unknown' }],
+        [row('claude', '2.1.337'), row('cline', CHECKED_VERSIONS.cline), { provider: 'muse', checked: '1.4.18', status: 'unknown' }],
         'pull_request',
       ),
     ).toEqual([
-      { cli: 'claude', version: '2.1.327' },
+      { cli: 'claude', version: '2.1.337' },
       { cli: 'cline', version: CHECKED_VERSIONS.cline },
     ]);
   });
@@ -1777,7 +1777,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
 
   it('opens an issue only when the check found a problem, and remembers a clean one', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
-    const issues = [withComments(9, 'codex', '0.170.0'), withComments(7, 'claude', '2.1.327', [reportMarker('claude', '2.1.327')])];
+    const issues = [withComments(9, 'codex', '0.170.0'), withComments(7, 'claude', '2.1.337', [reportMarker('claude', '2.1.337')])];
     const gh = async (args: string[], stdin?: string) => {
       calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
       if (args[1] === 'list') return JSON.stringify(issues);
@@ -1792,12 +1792,12 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       text: '== 2. Copilot\n      - flag --plain-diff (its help no longer lists it)\n== 3. Copilot\n  7 of 7 scenarios passed\n== 4. Copilot\n  ! - Removed the sandbox @someone\n',
     });
     const { lines, seen } = await postReports(
-      [report(), report({ cli: 'claude', version: '2.1.327' }), report({ cli: 'pi', version: '1.5.2' }), removed],
+      [report(), report({ cli: 'claude', version: '2.1.337' }), report({ cli: 'pi', version: '1.5.2' }), removed],
       gh,
     );
     expect(lines).toEqual([
       'Codex 0.170.0: closed #9',
-      'Claude Code 2.1.327: already reported in #7',
+      'Claude Code 2.1.337: already reported in #7',
       'Pi 1.5.2: no issue opened',
       'Copilot 1.0.114: opened #142',
     ]);
@@ -1813,7 +1813,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(calls[3]!.stdin).toContain('found something removed');
     expect(calls[3]!.stdin!.split('@someone').length - 1).toBe(1);
     expect(seen).toEqual([
-      { cli: 'claude', version: '2.1.327' },
+      { cli: 'claude', version: '2.1.337' },
       { cli: 'codex', version: '0.170.0' },
       { cli: 'copilot', version: '1.0.114' },
       { cli: 'pi', version: '1.5.2' },
@@ -1830,7 +1830,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     const issues = [
       old(
         'claude',
-        '2.1.328',
+        '2.1.338',
         '== 2. Claude\n      + config.x:boolean\n== 3. Claude\n  7 of 7 scenarios passed\n== 4. Claude\n  ! - Removed the sandbox @someone\n',
         'It found something to look at: the report says what, layer by layer.',
       ),
@@ -1847,19 +1847,19 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     };
     expect(commentIsWorthy(issues[0]!.comments[0]!.body)).toBe(false);
     expect(commentIsWorthy(issues[1]!.comments[0]!.body)).toBe(true);
-    expect(commentIsWorthy(reportMarker('claude', '2.1.327'))).toBe(true);
+    expect(commentIsWorthy(reportMarker('claude', '2.1.337'))).toBe(true);
     const { lines, seen } = await postReports([], gh, [{ cli: 'pi', version: '1.5.2' }]);
-    expect(lines).toEqual(['Claude Code 2.1.328: closed #132']);
+    expect(lines).toEqual(['Claude Code 2.1.338: closed #132']);
     expect(calls.map((c) => c.slice(0, 3).join(' '))).toEqual(['issue list --label', 'issue close 132']);
     expect(calls[1]).toEqual(['issue', 'close', '132', '--comment', cleanClose]);
     expect(seen).toEqual([
-      { cli: 'claude', version: '2.1.328' },
+      { cli: 'claude', version: '2.1.338' },
       { cli: 'copilot', version: '1.0.114' },
       { cli: 'pi', version: '1.5.2' },
     ]);
     // An older comment does not replace a version this run, or a previous run, already settled.
-    const again = await postReports([], gh, [{ cli: 'claude', version: '2.1.330' }]);
-    expect(again.seen.find((s) => s.cli === 'claude')).toEqual({ cli: 'claude', version: '2.1.330' });
+    const again = await postReports([], gh, [{ cli: 'claude', version: '2.1.340' }]);
+    expect(again.seen.find((s) => s.cli === 'claude')).toEqual({ cli: 'claude', version: '2.1.340' });
   });
 
   it('does not close an issue that tells of a newer version when a source names an older one', async () => {

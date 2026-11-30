@@ -714,6 +714,8 @@ describe('leaving out what Claude Code loads by itself', () => {
       { id: 'deck@market' },
       { id: 'lsp@market', enabled: false },
       { name: 'no id' },
+      // A built-in mod, which Claude Code 2.1.332 lists here too: no installed plugin.
+      { id: 'cc-plugin-agents-md@builtin', version: 'unknown', scope: 'user', enabled: true, hasUserConfig: true },
     ];
     expect(parseClaudePluginList(JSON.stringify(list))).toEqual([
       { id: 'deck@market', enabled: true, scope: 'user' },
@@ -861,6 +863,7 @@ describe.skipIf(process.platform === 'win32')('a Claude Code run that leaves out
     await expect(r.result).resolves.toMatchObject({ sessionId: 'fake-session' });
     const lines = r.lines();
     const start = turn(lines)!;
+    // Not the built-in mod its plugin list names too (2.1.332): it keeps its own setting.
     expect(start.settings).toEqual({
       disableAllHooks: true,
       enabledPlugins: { 'deck@market': false, 'lsp@market': false },

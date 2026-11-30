@@ -1,6 +1,6 @@
 {
   "provider": "goose",
-  "version": "1.58.1",
+  "version": "1.61.1",
   "shapes": {
     "probe": {
       "kinds": {
@@ -36,7 +36,6 @@
           "result.entries[].models[].family:string",
           "result.entries[].models[].id:string",
           "result.entries[].models[].name:string",
-          "result.entries[].models[].name=GPT-4",
           "result.entries[].models[].name=GPT-4.1",
           "result.entries[].models[].name=GPT-4o",
           "result.entries[].models[].name=GPT-5",
@@ -53,12 +52,8 @@
           "result.entries[].models[].name=grok-4-fast-non-reasoning",
           "result.entries[].models[].name=grok-4-fast-reasoning",
           "result.entries[].models[].name=grok-code-fast-1",
-          "result.entries[].models[].name=o1",
-          "result.entries[].models[].name=o1-pro",
           "result.entries[].models[].name=o3",
-          "result.entries[].models[].name=o3-mini",
           "result.entries[].models[].name=o3-pro",
-          "result.entries[].models[].name=o4-mini",
           "result.entries[].models[].reasoning:boolean",
           "result.entries[].models[].recommended:boolean",
           "result.entries[].providerId:string",

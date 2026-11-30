@@ -122,7 +122,7 @@ export function picksInTab(
   const plugins = new Set(setup?.plugins?.map((p) => p.id));
   return picks.filter(({ id }) => {
     if (plugins.has(id)) return true;
-    // Claude's installed plugin list omits built-ins. An unavailable mod list cannot orphan one.
+    // Claude's installed plugin list omits built-ins (Harness Relay leaves them out of it, as newer CLIs list them). An unavailable mod list cannot orphan one.
     if (provider === 'claude' && setup?.mods === undefined && id.endsWith('@builtin')) return false;
     return !mods.has(id);
   });

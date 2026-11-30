@@ -900,7 +900,7 @@ describe('CliInstaller', () => {
     expect(calls[1]!.env).toMatchObject({
       HOME: slashed(join(dir, 'home')),
       GOOSE_BIN_DIR: slashed(join(dir, 'bin')),
-      GOOSE_VERSION: 'v1.58.1',
+      GOOSE_VERSION: `v${CHECKED_VERSIONS.goose}`,
     });
     expect(v.installed?.bin).toBe(join(dir, 'bin', 'goose.exe'));
   });

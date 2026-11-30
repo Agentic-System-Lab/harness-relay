@@ -81,7 +81,8 @@ if (args[0] === '--version' && process.env.FAKE_CLAUDE_VERSION) {
 if (args[0] === 'plugin' && args[1] === 'list') {
   if (process.env.FAKE_CLAUDE_PLUGIN_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_PLUGIN_LOG, 'listed\\n');
   if (process.env.FAKE_CLAUDE_NO_PLUGINS) { process.stderr.write('unknown command plugin'); process.exit(1); }
-  process.stdout.write(JSON.stringify([{ id: 'deck@market', enabled: true, scope: 'user' }, { id: 'lsp@market', enabled: false, scope: 'project' }]));
+  // As Claude Code 2.1.332 lists them: the installed plugins, and its built-in mods, which are none of them.
+  process.stdout.write(JSON.stringify([{ id: 'deck@market', enabled: true, scope: 'user' }, { id: 'lsp@market', enabled: false, scope: 'project' }, { id: 'cc-plugin-agents-md@builtin', version: 'unknown', scope: 'user', enabled: true }]));
   process.exit(0);
 }
 const flag = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
