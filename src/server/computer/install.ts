@@ -1,11 +1,18 @@
 import { existsSync, statSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, posix, win32 } from 'node:path';
-import type { InstallJob } from '../cliInstall';
+import { basename, dirname, join, posix, win32 } from 'node:path';
+import { InstallError, type InstallJob } from '../cliInstall';
 import { findOnPath, isProgram } from '../executable';
 import { t } from '../i18n';
-import { installPortableArchive, portableInstallEnv, systemArchiveTool, type ArchiveHost, type PortableBuild } from '../portableInstall';
+import {
+  installPortableArchive,
+  portableInstallEnv,
+  publishPortableDirectory,
+  systemArchiveTool,
+  type ArchiveHost,
+  type PortableBuild,
+} from '../portableInstall';
 import { runProcess, runSync } from '../process';
 import { cliFolder } from '../protect';
 import { CUA_MIN_VERSION, CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION, type CuaTarget } from './release';
@@ -17,12 +24,13 @@ import { CUA_MIN_VERSION, CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION, type Cu
  * or the one the user installed themselves, when it is new enough. Never updated by itself: a newer Cua
  * comes with a Harness Relay that moved `CUA_VERSION` forward (`release.ts`; the CLI versions workflow opens an
  * issue when Cua releases one, `scripts/cli-check/cua.ts`), and Settings then offers to update its own copy
- * (`cuaOutdated()`).
+ * (`cuaOutdated()`). The copy an update replaced is kept beside it (`clis/cua.previous`), for Settings to roll back
+ * to when the new one gives trouble (`previousCua()`, `rollbackCua()`).
  */
 
 export { CUA_MIN_VERSION, CUA_VERSION } from './release';
 
-/** The version `cua --version` printed ("cua 0.31.2"). */
+/** The version `cua --version` printed ("cua 0.31.7"). */
 export function parseCuaVersion(stdout: string): string | undefined {
   return /^cua (\d+\.\d+\.\d+)/m.exec(stdout)?.[1];
 }
@@ -58,6 +66,14 @@ export function cuaBuild(platform: NodeJS.Platform = process.platform, arch: str
 
 /** Where Settings installs it. */
 export const cuaFolder = () => join(cliFolder(), 'cua');
+
+/** Where Settings keeps the copy its last update replaced, to roll back to: `clis/cua.previous`. */
+export const cuaPreviousFolder = (folder = cuaFolder()) => folder + '.previous';
+
+/** Beside it, a mark that what it holds is not a copy to roll back to (it could not be taken away). */
+const staleMark = (folder: string) => cuaPreviousFolder(folder) + '.stale';
+
+const cuaExe = (folder: string) => join(folder, process.platform === 'win32' ? 'cua.exe' : 'cua');
 
 /** What `cua --version` said of each program, by path and modification time (asked once each). */
 const versions = new Map<string, string | undefined>();
@@ -124,6 +140,23 @@ export function findCua(
   return { tooOld: true, bin: theirs, ...(version ? { version } : {}) };
 }
 
+/** The version of the `cua` in `folder` (undefined: none there, or it does not say). */
+function versionIn(folder: string, probe = probeVersion): string | undefined {
+  const exe = cuaExe(folder);
+  return isProgram(exe) ? versionOf(exe, probe) : undefined;
+}
+
+/**
+ * The copy Settings can roll back to: the one its last update replaced (`clis/cua.previous`), when it runs, is new
+ * enough for the computer tools and is another version than Harness Relay's own copy; undefined when there is none.
+ */
+export function previousCua(folder = cuaFolder(), probe = probeVersion): { version: string } | undefined {
+  if (existsSync(staleMark(folder))) return undefined;
+  const version = versionIn(cuaPreviousFolder(folder), probe);
+  if (!version || !atLeast(version, CUA_MIN_VERSION) || version === versionIn(folder, probe)) return undefined;
+  return { version };
+}
+
 /** The `cua` to start, when there is one new enough. */
 export function usableCua(): FoundCua | undefined {
   const found = findCua();
@@ -154,16 +187,24 @@ interface CuaInstallHost extends ArchiveHost {
 }
 
 /**
- * Removes `cua` as Settings' Remove Cua ends: Harness Relay's own copy (`clis/cua`), never the user's own,
- * whose path is given back to say it stays.
+ * Removes `cua` as Settings' Remove Cua ends: Harness Relay's own copy (`clis/cua`), the one kept to roll back to
+ * (`clis/cua.previous`) and what a rollback stopped half way left beside them (`clis/cua-rollback-…`), never the
+ * user's own, whose path is given back to say it stays.
  */
 export async function uninstallCua(folder = cuaFolder(), found = findCua): Promise<{ removed: true } | { kept: string } | undefined> {
-  const exe = join(folder, process.platform === 'win32' ? 'cua.exe' : 'cua');
   let removed = false;
-  if (existsSync(exe)) {
-    await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-    removed = true;
-  }
+  for (const dir of [folder, cuaPreviousFolder(folder)])
+    if (existsSync(cuaExe(dir))) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      removed = true;
+    }
+  await rm(staleMark(folder), { force: true });
+  const left = basename(folder) + '-rollback-';
+  for (const name of await readdir(dirname(folder)).catch(() => [] as string[]))
+    if (name.startsWith(left))
+      await rm(join(dirname(folder), name), { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+        // What cannot be deleted stays: Remove Cua's own copy is gone all the same.
+      });
   versions.clear();
   const theirs = found();
   if (theirs) return { kept: theirs.bin };
@@ -173,7 +214,9 @@ export async function uninstallCua(folder = cuaFolder(), found = findCua): Promi
 /**
  * Installs `cua` into Harness Relay's folder (even beside the user's own: Settings asked for it), or over an
  * older copy of its own (Settings' Update): that one stays in place until the new one ran
- * (`publishPortableDirectory()`), and comes back if the swap fails.
+ * (`publishPortableDirectory()`), and comes back if the swap fails. Once replaced, a copy the computer tools could
+ * start is kept beside it (`clis/cua.previous`, over the one kept before), for Settings to roll back to; any other
+ * install leaves none kept.
  */
 export async function installCua(
   job: InstallJob,
@@ -192,6 +235,9 @@ export async function installCua(
       return false;
     }
   };
+  const replaced = versionIn(folder);
+  const previous = cuaPreviousFolder(folder);
+  const keep = replaced && atLeast(replaced, CUA_MIN_VERSION) && replaced !== CUA_VERSION ? previous : undefined;
   job.append('Cua ' + CUA_VERSION + '\n');
   await installPortableArchive(
     build,
@@ -200,7 +246,66 @@ export async function installCua(
     env,
     probe ?? version,
     (step) => new Error({ tools: t().appInstallManual, download: t().cuaArchiveDownload, run: t().cuaArchiveRun }[step]),
-    { progress: (done, total) => job.progress(done, total), ...host },
+    { progress: (done, total) => job.progress(done, total), ...host, keep },
   );
   versions.clear();
+  // Kept only when the copy there is the one replaced (not what is left of one kept before, its deletion failed).
+  if (keep && replaced && versionIn(previous) === replaced) {
+    await rm(staleMark(folder), { force: true });
+    job.append(t().computer.rollback.kept(replaced, previous) + '\n');
+  } else await dropKept(folder);
+}
+
+/**
+ * Takes away what `clis/cua.previous` holds when it is not the copy to roll back to: deleted, or where that fails
+ * (a folder it cannot write), moved aside with what a rollback leaves (`clis/cua-rollback-…`, which Remove Cua
+ * clears), so that Settings never offers it. The install it follows stands either way.
+ */
+async function dropKept(folder: string): Promise<void> {
+  const previous = cuaPreviousFolder(folder);
+  try {
+    await rm(previous, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    try {
+      await rename(previous, join(await mkdtemp(folder + '-rollback-'), 'stale'));
+    } catch {
+      // Left where it is, marked: never offered (Remove Cua tries again).
+      await writeFile(staleMark(folder), '').catch(() => undefined);
+    }
+  }
+  versions.clear();
+}
+
+/**
+ * Settings' Roll back: the copy its last update replaced (`clis/cua.previous`) goes back in place of Harness Relay's
+ * own copy, which is deleted (Settings then offers the update again); its version. The swap is
+ * `publishPortableDirectory()`'s, so the copy in place comes back when it fails, and the one kept goes back beside it.
+ */
+export async function rollbackCua(
+  job: InstallJob,
+  folder = cuaFolder(),
+  move: (from: string, to: string) => Promise<void> = rename,
+): Promise<string> {
+  const signal = job.abort.signal;
+  signal.throwIfAborted();
+  const previous = cuaPreviousFolder(folder);
+  const kept = previousCua(folder);
+  if (!kept) throw new InstallError(() => t().computer.rollback.none);
+  job.append(t().computer.rollback.start(kept.version) + '\n');
+  const temp = await mkdtemp(folder + '-rollback-');
+  const staged = join(temp, 'runtime');
+  try {
+    await move(previous, staged);
+    try {
+      await publishPortableDirectory(staged, folder, signal, move);
+    } catch (err) {
+      await move(staged, previous);
+      throw err;
+    }
+  } finally {
+    // Never the copy kept, when it could not be put back beside the one in place: it stays where it is.
+    if (!existsSync(staged)) await rm(temp, { recursive: true, force: true, maxRetries: 3 });
+    versions.clear();
+  }
+  return kept.version;
 }

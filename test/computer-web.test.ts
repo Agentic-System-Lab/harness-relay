@@ -9,6 +9,7 @@ import { COMPUTER_LIMITS, type ComputerInput, type ComputerSettingsView } from '
 import {
   computerEvent,
   computerKey,
+  cuaRollback,
   cuaUpdate,
   isDouble,
   mergeComputerInputs,
@@ -129,18 +130,32 @@ describe('updating Harness Relay’s own Cua in Settings', () => {
   it('is offered for its own copy, older or too old, never the user’s own, and counts the computers it turns off', () => {
     expect(cuaUpdate(undefined)).toEqual({ offered: false, on: 0 });
     const own = { version: '0.31.0', own: true, path: '/d/clis/cua/cua' };
-    expect(cuaUpdate({ cua: own, installs: '0.31.2', computers: [] }).offered).toBe(false);
+    expect(cuaUpdate({ cua: own, installs: '0.31.7', computers: [] }).offered).toBe(false);
     expect(
       cuaUpdate({
         cua: { ...own, outdated: true },
-        installs: '0.31.2',
+        installs: '0.31.7',
         computers: computers('ready', 'starting', 'off', 'failed', 'stopping'),
       }),
     ).toEqual({
       offered: true,
       on: 2,
     });
-    expect(cuaUpdate({ tooOld: { path: own.path, version: '0.20.0', own: true }, installs: '0.31.2', computers: [] }).offered).toBe(true);
-    expect(cuaUpdate({ tooOld: { path: '/usr/local/bin/cua', version: '0.20.0' }, installs: '0.31.2', computers: [] }).offered).toBe(false);
+    expect(cuaUpdate({ tooOld: { path: own.path, version: '0.20.0', own: true }, installs: '0.31.7', computers: [] }).offered).toBe(true);
+    expect(cuaUpdate({ tooOld: { path: '/usr/local/bin/cua', version: '0.20.0' }, installs: '0.31.7', computers: [] }).offered).toBe(false);
+  });
+
+  it('offers to roll back to the copy kept, never while Cua is updated, rolled back or removed, and counts the computers it turns off', () => {
+    const cua = { version: '0.31.7', own: true, path: '/d/clis/cua/cua' };
+    expect(cuaRollback(undefined)).toEqual({ offered: false, on: 0 });
+    expect(cuaRollback({ cua, installs: '0.31.7', computers: [] })).toEqual({ offered: false, on: 0 });
+    expect(cuaRollback({ cua, installs: '0.31.7', previous: '0.31.2', computers: computers('ready', 'off', 'starting') })).toEqual({
+      offered: true,
+      version: '0.31.2',
+      on: 2,
+    });
+    const running = { state: 'running' as const, startedAt: 1, log: '' };
+    for (const busy of [{ updating: true }, { rollback: running }, { removal: running }])
+      expect(cuaRollback({ cua, installs: '0.31.7', previous: '0.31.2', computers: [], ...busy }).offered).toBe(false);
   });
 });

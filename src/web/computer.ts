@@ -181,6 +181,19 @@ export const OPEN_COMPUTER = 'relay:open-computer';
 export function cuaUpdate(view: ComputerSettingsView | undefined): { offered: boolean; on: number } {
   return {
     offered: Boolean(view?.cua?.outdated || view?.tooOld?.own),
-    on: view?.computers.filter((x) => x.status === 'ready' || x.status === 'starting').length ?? 0,
+    on: computersOn(view),
   };
+}
+
+const computersOn = (view: ComputerSettingsView | undefined) =>
+  view?.computers.filter((x) => x.status === 'ready' || x.status === 'starting').length ?? 0;
+
+/**
+ * Settings' Roll back (`ComputerSettings.tsx`): offered when the copy Settings' last update replaced is kept
+ * (`previous`, its version) and Cua is not being updated, rolled back or removed, with how many of the computers
+ * listed are on (or starting), which the rollback turns off first: the user is asked then.
+ */
+export function cuaRollback(view: ComputerSettingsView | undefined): { offered: boolean; version?: string; on: number } {
+  const offered = Boolean(view?.previous && !view.updating && view.rollback?.state !== 'running' && view.removal?.state !== 'running');
+  return { offered, ...(offered ? { version: view!.previous } : {}), on: computersOn(view) };
 }

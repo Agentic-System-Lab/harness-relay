@@ -3051,6 +3051,13 @@ export function createApp({
     return c.json(await computer.settingsView(false, () => store.folders()));
   });
 
+  // Settings' Roll back, in the background: the copy of Cua Settings' last update replaced, back in place of
+  // Harness Relay's own (its computers on turned off first); GET /api/computer says how it goes.
+  app.post('/api/computer/rollback', async (c) => {
+    computer.startRollback();
+    return c.json(await computer.settingsView(false, () => store.folders()));
+  });
+
   // Deletes one of this server's computers by its name (Settings' list), with its disk.
   app.delete('/api/computers/:name', async (c) => {
     if (!(await computer.removeByName(c.req.param('name')))) throw new HttpError(404, t().computer.unknown);

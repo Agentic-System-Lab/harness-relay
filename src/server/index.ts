@@ -78,7 +78,7 @@ import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { commonAppDependencies } from './appDependencies';
 import { cuaEnv, cuaRunner, linuxRuntime, removeCuaRuntime } from './computer/cua';
-import { cuaAvailable, findCua, uninstallCua, usableCua } from './computer/install';
+import { cuaAvailable, findCua, previousCua, rollbackCua, uninstallCua, usableCua } from './computer/install';
 import { StdioMcp } from './computer/mcp';
 import { COMPUTER_MCP_PERMISSIONS, ComputerService } from './computer/session';
 import { computerTools } from './computer/tools';
@@ -210,8 +210,11 @@ const computer = new ComputerService({
   handovers: browser.handovers,
   // One computer per working directory: the chats there share it.
   folderOf: (id) => store.cwdOf(id),
-  // Remove Cua's last step: Harness Relay's own copy of cua (the user's own stays).
+  // Remove Cua's last step: Harness Relay's own copy of cua, and the one kept to roll back to (the user's own stays).
   uninstall: () => uninstallCua(),
+  // Settings' Roll back: the copy its last update replaced, back in place.
+  previous: () => previousCua(),
+  rollback: (job) => rollbackCua(job),
   // Then Cua's own Linux VM (macOS), once no sandbox is left in Cua's home.
   removeRuntime: () => removeCuaRuntime(),
   // What a copy to or from a computer never touches: the folders kept from agents, Cua's home too.
