@@ -35,6 +35,14 @@ const fs = require('node:fs');
 const { callMcpTool } = require('../lib/mcp.cjs');
 const os = require('node:os');
 const path = require('node:path');
+
+/** What `claude plugin list --json` answers with no plugin installed, as Claude Code 2.1.332 does: its built-in mods. */
+const BUILTIN_PLUGINS = ['agents-md', 'plugin-authoring', 'privacy', 'telemetry'].map((name) => ({
+  id: `cc-plugin-${name}@builtin`,
+  version: 'unknown',
+  scope: 'user',
+  enabled: true,
+}));
 const readline = require('node:readline');
 const { inside, notAWorkingDirectory, ownSkills, targetOf, writeFile } = require('../lib/files.cjs');
 const { keyVerdict, planResets, planUsedPercent, sessions, signIn, signedOut } = require('../lib/home.cjs');
@@ -68,7 +76,8 @@ function claudeStatic() {
     });
     return;
   }
-  if (args[0] === 'plugin' && args[1] === 'list') return void process.stdout.write('[]\n');
+  // As Claude Code 2.1.332 answers with no plugin installed: its built-in mods only.
+  if (args[0] === 'plugin' && args[1] === 'list') return void process.stdout.write(`${JSON.stringify(BUILTIN_PLUGINS)}\n`);
   if (args[0] === 'mcp' && args[1] === 'list') return void process.stdout.write('No MCP servers configured.\n');
   if (args.length === 3 && args[0] === 'mcp' && args[1] === 'get') {
     // Hosted connector settings for this test account, as reported by the real CLI, keyed by the exact connector name it is asked for.

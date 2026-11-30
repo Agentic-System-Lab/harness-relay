@@ -714,6 +714,8 @@ describe('leaving out what Claude Code loads by itself', () => {
       { id: 'deck@market' },
       { id: 'lsp@market', enabled: false },
       { name: 'no id' },
+      // A built-in mod, which Claude Code 2.1.332 lists here too: no installed plugin.
+      { id: 'cc-plugin-agents-md@builtin', version: 'unknown', scope: 'user', enabled: true, hasUserConfig: true },
     ];
     expect(parseClaudePluginList(JSON.stringify(list))).toEqual([
       { id: 'deck@market', enabled: true, scope: 'user' },
