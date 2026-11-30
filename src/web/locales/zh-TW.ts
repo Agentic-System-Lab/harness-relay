@@ -3609,7 +3609,7 @@ export const zhTW = {
       backHint: (p: string, version?: string) =>
         `先前的 ${p}${version ? ` v${version}` : ''} 還留在旁邊：這一份有問題時，「退回」會換回它，不用下載；這一份會被刪除，之後按「更新」就會再裝回來。`,
       confirmBack: (p: string, version?: string, current?: string) =>
-        `要把 ${p} 退回${version ? ` v${version}` : '先前的版本'}嗎？現在這份${current ? ` v${current}` : ''}會被刪除，之後按「更新」就會再裝回來。`,
+        `要把 ${p} 退回${version ? ` v${version} ` : '先前的版本'}嗎？現在這份${current ? ` v${current} ` : ''}會被刪除，之後按「更新」就會再裝回來。`,
       wentBack: (p: string, version?: string) => `已把 ${p} 退回${version ? ` v${version}` : '先前的版本'}`,
       updateFailed: '更新失敗',
       updateKept: '原本那份還在，和更新前一樣。',
