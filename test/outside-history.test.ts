@@ -123,16 +123,19 @@ describe("Codex's sessions", () => {
 
 describe('secrets', () => {
   it('blanks keys, tokens, private keys, passwords in URLs and values given as secrets', () => {
+    // Each made-up key is put together here, so that no secret scanner takes this file for a real key.
+    const key = (prefix: string, rest: string) => `${prefix}${rest}`;
+    const pem = (edge: 'BEGIN' | 'END') => `-----${edge} RSA PRIVATE KEY-----`;
     const text = [
-      'key sk-ant-api03-abcdefghijklmnopqrstuvwxyz and sk-proj-ABCDEFGHIJKLMNOPQRST',
-      'gh ghp_abcdefghijklmnopqrstuvwxyz0123 github_pat_11ABCDEFG0123456789_abcdefghij',
-      'aws AKIAABCDEFGHIJKLMNOP google AIzaSyA-abcdefghijklmnopqrstuvwxyz12345',
-      'slack xoxb-1234567890-abcdefghij',
+      `key ${key('sk-ant-', 'api03-abcdefghijklmnopqrstuvwxyz')} and ${key('sk-proj-', 'ABCDEFGHIJKLMNOPQRST')}`,
+      `gh ${key('ghp_', 'abcdefghijklmnopqrstuvwxyz0123')} ${key('github_pat_', '11ABCDEFG0123456789_abcdefghij')}`,
+      `aws ${key('AKIA', 'ABCDEFGHIJKLMNOP')} google ${key('AIza', 'SyA-abcdefghijklmnopqrstuvwxyz12345')}`,
+      `slack ${key('xoxb-', '1234567890-abcdefghij')}`,
       'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature',
       'db postgres://admin:hunter22@db.example.com/app',
       'password = "correct horse battery"',
       'API_KEY=abcdef123456 token: 0123456789abcdef',
-      '-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----',
+      `${pem('BEGIN')}\nMIIEow\n${pem('END')}`,
     ].join('\n');
     const out = redactSecrets(text);
     for (const secret of [
