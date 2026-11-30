@@ -58,6 +58,9 @@ import {
   answeredAfter,
   failedRound,
   memberStates,
+  statusEdges,
+  statusLead,
+  statusScroll,
   type MemberState,
 } from '../chat';
 import { useI18n, useT } from '../i18n';
@@ -200,7 +203,44 @@ interface Props {
   onChanged: () => void;
 }
 
-/** The status row: each member, and where it stands in the question the team answers now. */
+/**
+ * Brings the status row's member at `lead` to its start (`statusScroll()`), with the room after the last
+ * member that takes (`--status-tail`), and says which of its edges hide members (`data-more`, which fades
+ * them). `scroll`: how it moves there, or 'keep' to leave it where it is and only make that room. Returns
+ * where the member comes first, or undefined with no such member.
+ */
+function placeStatus(row: HTMLElement, lead: number, scroll: 'smooth' | 'instant' | 'keep'): number | undefined {
+  const member = row.querySelectorAll<HTMLElement>(':scope > .member-state')[lead];
+  let to: number | undefined;
+  if (member) {
+    const inset = parseFloat(getComputedStyle(row).getPropertyValue('--status-inset')) || 0;
+    const place = statusScroll({ left: member.offsetLeft, end: statusEnd(row), width: row.clientWidth, inset });
+    row.style.setProperty('--status-tail', `${place.tail}px`);
+    if (scroll !== 'keep') row.scrollTo({ left: place.scroll, behavior: scroll });
+    to = place.scroll;
+  }
+  markStatusEdges(row);
+  return to;
+}
+
+/** Where the status row's last member ends, in its content (the row is their offset parent). */
+function statusEnd(row: HTMLElement): number {
+  const last = row.lastElementChild as HTMLElement | null;
+  return last ? last.offsetLeft + last.offsetWidth : 0;
+}
+
+/** Marks the status row's edges that hide members (`data-more`), as it scrolls. */
+function markStatusEdges(row: HTMLElement) {
+  const edges = statusEdges({ scroll: row.scrollLeft, width: row.clientWidth, end: statusEnd(row) });
+  if (edges.length) row.dataset.more = edges.join(' ');
+  else delete row.dataset.more;
+}
+
+/**
+ * The status row: each member, and where it stands in the question the team answers now. One line, which
+ * scrolls sideways where they do not all fit, and brings the member at work to its start each time the work
+ * passes on (after the run, the member that failed); it follows that member while the user leaves it there.
+ */
 function TeamStatus({
   states,
   running,
@@ -211,8 +251,48 @@ function TeamStatus({
   onRetry: (messageId: string) => void;
 }) {
   const t = useT();
+  const row = useRef<HTMLUListElement>(null);
+  const lead = statusLead(states);
+  const leadId = lead < 0 ? undefined : states[lead]!.agent.id;
+  // What changes the members' widths: their states, and Retry once the run is over.
+  const shape = `${running}:${states.map((s) => `${s.agent.id}=${s.state}`).join(',')}`;
+  // The member the row last brought first, and where it put the row for it.
+  const placed = useRef<{ id: string; scroll: number } | undefined>(undefined);
+  // The lead for a new width, which the observer below reads.
+  const current = useRef({ lead, leadId });
+  useLayoutEffect(() => {
+    current.current = { lead, leadId };
+    const el = row.current;
+    if (!el) return;
+    const before = placed.current;
+    // A new member at work: there, at once the first time, else gliding (at once for reduced motion). The
+    // same one: kept first as the widths change, unless the user scrolled the row away from it.
+    let how: 'smooth' | 'instant' | 'keep' = 'keep';
+    if (leadId !== undefined && before?.id !== leadId)
+      how = !before || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    else if (leadId !== undefined && before && Math.abs(el.scrollLeft - before.scroll) <= 1) how = 'instant';
+    const scroll = placeStatus(el, lead, how);
+    if (how !== 'keep' && leadId !== undefined && scroll !== undefined) placed.current = { id: leadId, scroll };
+  }, [lead, leadId, shape]);
+  useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const onScroll = () => markStatusEdges(el);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    // Another width (a turned phone, a wider window): the member at work first again.
+    const resized = new ResizeObserver(() => {
+      const { lead, leadId } = current.current;
+      const scroll = placeStatus(el, lead, leadId === undefined ? 'keep' : 'instant');
+      if (leadId !== undefined && scroll !== undefined) placed.current = { id: leadId, scroll };
+    });
+    resized.observe(el);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      resized.disconnect();
+    };
+  }, []);
   return (
-    <ul className="team-status" aria-label={t.chat.teamStatus}>
+    <ul ref={row} className="team-status" aria-label={t.chat.teamStatus}>
       {states.map(({ agent, state, messageId }) => (
         <li key={agent.id} className={`member-state ${state}`} style={{ ['--accent' as string]: PROVIDER_COLOR[agent.provider] }}>
           <span className="avatar xs" aria-hidden>

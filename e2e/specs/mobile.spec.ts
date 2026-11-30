@@ -923,37 +923,69 @@ test.describe('on a phone', () => {
     await close('still working');
   });
 
-  test('the team status row on two lines keeps the room one line has above and below its members', async ({ page, relay }) => {
+  test('the team status row stays on one line, and brings the member at work to its start each time the work passes on', async ({
+    page,
+    relay,
+  }) => {
     await openTeamChat(page, relay, [
       { name: 'Analyst', provider: 'claude' },
       { name: 'Critic', provider: 'claude' },
       { name: 'Synthesizer', provider: 'claude' },
     ]);
-    await composer(page).fill('Take your time e2e:slow=40');
+    // One after another (a round table), a few seconds each.
+    await composer(page).fill('Take your time e2e:slow=6');
     await page.locator('.composer .send').tap();
     const row = page.getByRole('list', { name: 'Team progress' });
     await expect(row.locator('.member-state')).toHaveCount(3);
-    await expect(row.locator('.member-state.work')).toHaveCount(1);
-    // From the row's edges to its members (their avatars, the tallest thing in them), and on how many lines.
-    const room = () =>
+    // Who works, and where it shows: from the row's left edge, and whole; on how many lines the members are,
+    // how tall the row is, whether it scrolls sideways, and which of its edges fade.
+    const status = () =>
       row.evaluate((el) => {
         const r = el.getBoundingClientRect();
-        const avatars = [...el.querySelectorAll('.member-state .avatar')].map((a) => a.getBoundingClientRect());
+        const work = el.querySelector('.member-state.work');
+        const w = work?.getBoundingClientRect();
         return {
-          lines: new Set(avatars.map((a) => Math.round(a.top))).size,
-          above: Math.min(...avatars.map((a) => a.top)) - r.top,
-          below: r.bottom - Math.max(...avatars.map((a) => a.bottom)),
+          work: work?.querySelector('b')?.textContent ?? '',
+          left: w ? w.left - r.left : NaN,
+          whole: w ? w.left >= r.left - 0.5 && w.right <= r.right + 0.5 : false,
+          lines: new Set([...el.querySelectorAll('.member-state .avatar')].map((a) => Math.round(a.getBoundingClientRect().top))).size,
+          height: r.height,
+          scrolls: el.scrollWidth > el.clientWidth + 1,
+          more: el.dataset.more ?? '',
+          inset: parseFloat(getComputedStyle(el).getPropertyValue('--status-inset')),
         };
       });
-    const wrapped = await room();
-    expect(wrapped.lines).toBe(2);
-    // On a tablet's width the three fit on one line: the room it has is the room two lines keep.
-    await page.setViewportSize({ width: 768, height: 1024 });
-    const one = await room();
-    expect(one.lines).toBe(1);
-    expect(one.above).toBeGreaterThan(2);
-    expect(Math.abs(wrapped.above - one.above), `above: ${wrapped.above} on two lines, ${one.above} on one`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(wrapped.below - one.below), `below: ${wrapped.below} on two lines, ${one.below} on one`).toBeLessThanOrEqual(0.5);
+    // The member at work at `left` from the row's edge, once the row has glided there.
+    const first = async (name: string, left: (inset: number) => number) => {
+      await expect
+        .poll(
+          async () => {
+            const s = await status();
+            return s.work === name && s.inset > 0 && Math.abs(s.left - left(s.inset)) <= 1;
+          },
+          { timeout: TURN_MS, message: `${name} at the start of the row` },
+        )
+        .toBe(true);
+      const s = await status();
+      // One line, as tall as the other lines over the box, wherever the row is scrolled.
+      expect(s.lines, name).toBe(1);
+      expect(Math.abs(s.height - 32), `${name}: the row is ${s.height}px tall`).toBeLessThanOrEqual(0.5);
+      expect(s.scrolls, `${name}: the three do not fit on a phone`).toBe(true);
+      expect(s.whole, name).toBe(true);
+      return s;
+    };
+    // The first at the start, the others past the right edge, which fades.
+    expect((await first('Analyst', () => 0)).more).toBe('end');
+    // Then each in its turn: past the faded edge, where the end of the one before it fades in.
+    expect((await first('Critic', (inset) => inset)).more).toContain('start');
+    // The last one too, with room after it: nothing past the right edge, which does not fade.
+    expect((await first('Synthesizer', (inset) => inset)).more).toBe('start');
+    // Scrolled back by the user, the row shows the first again, and stays there while the same member works.
+    await row.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
+    await expect.poll(async () => (await status()).more).toBe('end');
+    await page.waitForTimeout(500);
+    expect(await status()).toMatchObject({ work: 'Synthesizer', more: 'end' });
+    expect(await row.evaluate((el) => el.scrollLeft)).toBe(0);
   });
 
   for (const lang of ['en', 'zh-TW'] as const)
@@ -1169,6 +1201,12 @@ test.describe('on a phone', () => {
         await expect(row.locator('.member-state.error')).toHaveCount(2, { timeout: TURN_MS * 2 });
         const member = row.locator('.member-state').filter({ hasText: long });
         await expect(member.getByRole('button', { name: t.message.retry })).toBeVisible();
+        // The row on one line glides back to the first that failed once the run is over; the second is past
+        // its right edge, as far as the user scrolls it.
+        await expect.poll(() => row.evaluate((el) => el.scrollLeft)).toBe(0);
+        await expect(row).toHaveAttribute('data-more', 'end');
+        await row.evaluate((el) => el.scrollTo({ left: el.scrollWidth, behavior: 'instant' }));
+        await expect(row).toHaveAttribute('data-more', 'start');
         const parts = await member.evaluate((el) => {
           const height = (s: string) => el.querySelector(s)!.getBoundingClientRect().height;
           const name = el.querySelector('b')!;

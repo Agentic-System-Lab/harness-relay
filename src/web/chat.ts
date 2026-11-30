@@ -741,6 +741,39 @@ export function failedRound(states: { state: MemberState }[]): boolean {
 }
 
 /**
+ * The member the status row, on one line, brings to its start: the first who works now, else (the row
+ * after the run) the first who failed, whose Retry is what is left to do. -1 for none (between two turns):
+ * the row stays where it is.
+ */
+export function statusLead(states: readonly { state: MemberState }[]): number {
+  const working = states.findIndex((s) => s.state === 'work');
+  return working >= 0 ? working : states.findIndex((s) => s.state === 'error');
+}
+
+/**
+ * Where the status row scrolls to show its lead member first, in pixels of the row's content: `left` where
+ * that member starts, `end` where the last member ends, `width` how much of the row shows, `inset` the faded
+ * edge kept before the member, where a little of the one before it shows. A row that fits does not scroll.
+ * `tail` is the room after the last member that lets the last ones come first too, as far as the others do.
+ */
+export function statusScroll(o: { left: number; end: number; width: number; inset: number }): { scroll: number; tail: number } {
+  if (o.end <= o.width) return { scroll: 0, tail: 0 };
+  const scroll = Math.max(0, o.left - o.inset);
+  return { scroll, tail: Math.max(0, scroll + o.width - o.end) };
+}
+
+/**
+ * Which edges of the status row hide members, and fade: `start` while it is scrolled from its start, `end`
+ * while members go on past its right edge (`end` is where the last one ends, not the room after it).
+ */
+export function statusEdges(o: { scroll: number; width: number; end: number }): ('start' | 'end')[] {
+  const edges: ('start' | 'end')[] = [];
+  if (o.scroll > 1) edges.push('start');
+  if (o.scroll + o.width < o.end - 1) edges.push('end');
+  return edges;
+}
+
+/**
  * A sentence about some names (`(names) => string`, as the locales write them) split around them: the words
  * before and after the names, so that a line can let only the names give way (the folded team design).
  */

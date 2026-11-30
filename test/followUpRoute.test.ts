@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asksTeam, type FollowUpSource } from '../src/shared/followUp';
 import type { AgentConfig, ChatMessage, MessagePart } from '../src/shared/types';
-import { answeredAfter, failedRound, memberStates, waitingDecisions } from '../src/web/chat';
+import { answeredAfter, failedRound, memberStates, statusEdges, statusLead, statusScroll, waitingDecisions } from '../src/web/chat';
 import { decisionReminder, followUpRoute } from '../src/web/followUpRoute';
 
 const claude: AgentConfig = { id: 'claude', name: 'Claude', role: '', provider: 'claude' };
@@ -154,5 +154,43 @@ describe("the team status row's members", () => {
       [],
     );
     expect(stopped.map((s) => s.state)).toEqual(['error', 'stopped']);
+  });
+
+  it('brings the first member at work to the start of the row, else after the run the first that failed', () => {
+    const of = (...states: ('wait' | 'work' | 'done' | 'error' | 'stopped')[]) => states.map((state) => ({ state }));
+    expect(statusLead(of('done', 'work', 'wait'))).toBe(1);
+    // Several at once (parallel): the first of them.
+    expect(statusLead(of('done', 'work', 'work'))).toBe(1);
+    // A member at work before one that failed in this round.
+    expect(statusLead(of('error', 'done', 'work'))).toBe(2);
+    // After the run: the first that failed, whose Retry is what is left to do.
+    expect(statusLead(of('done', 'error', 'stopped', 'error'))).toBe(1);
+    // Between two turns: none, and the row stays where it is.
+    expect(statusLead(of('done', 'wait', 'wait'))).toBe(-1);
+    expect(statusLead([])).toBe(-1);
+  });
+
+  it('scrolls the row to show its lead member first, after the faded edge, with room after the last when it needs it', () => {
+    // Members that fit: nothing scrolls, whoever works.
+    expect(statusScroll({ left: 200, end: 300, width: 300, inset: 24 })).toEqual({ scroll: 0, tail: 0 });
+    // Too many: the first member at work, at the start; the row needs no room after its last.
+    expect(statusScroll({ left: 0, end: 500, width: 300, inset: 24 })).toEqual({ scroll: 0, tail: 0 });
+    // One in the middle: at the faded edge, the members after it filling the rest.
+    expect(statusScroll({ left: 150, end: 500, width: 300, inset: 24 })).toEqual({ scroll: 126, tail: 0 });
+    // The last one: it comes first too, with room after it (126 + 300 − 400).
+    expect(statusScroll({ left: 350, end: 400, width: 300, inset: 24 })).toEqual({ scroll: 326, tail: 226 });
+    // So close to the start that the faded edge would be before it: from the start.
+    expect(statusScroll({ left: 10, end: 400, width: 300, inset: 24 })).toEqual({ scroll: 0, tail: 0 });
+  });
+
+  it('fades the edges that hide members, not the room after the last one', () => {
+    expect(statusEdges({ scroll: 0, width: 300, end: 300 })).toEqual([]);
+    expect(statusEdges({ scroll: 0, width: 300, end: 500 })).toEqual(['end']);
+    expect(statusEdges({ scroll: 126, width: 300, end: 500 })).toEqual(['start', 'end']);
+    // At the end of the members, or scrolled into the room after them.
+    expect(statusEdges({ scroll: 200, width: 300, end: 500 })).toEqual(['start']);
+    expect(statusEdges({ scroll: 326, width: 300, end: 400 })).toEqual(['start']);
+    // Within a pixel of either end (fractional scroll positions): not faded.
+    expect(statusEdges({ scroll: 0.5, width: 300, end: 300.5 })).toEqual([]);
   });
 });
