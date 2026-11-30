@@ -13,11 +13,14 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import { PROVIDERS, type Provider } from '../src/shared/types';
 import { createApp } from '../src/server/app';
 import {
+  ASIDE,
   CLI_RECIPES,
   CliInstaller,
+  INSTALLS_CHECKED,
   INSTALL_CACHE,
   INSTALL_NOTE,
   NODE_VERSION,
@@ -33,6 +36,7 @@ import {
   installCommand,
   installedProgram,
   installerEnv,
+  installsVersion,
   linkFolders,
   nodeBuildFor,
   npmLaunch,
@@ -54,6 +58,10 @@ import type { RunOptions, SpawnOptions, SpawnResult } from '../src/server/proces
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
+
+/** The packages Claude Code and Codex install as: the versions checked. */
+const CODEX = `@openai/codex@${CHECKED_VERSIONS.codex}`;
+const CLAUDE = `@anthropic-ai/claude-code@${CHECKED_VERSIONS.claude}`;
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-clis-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -225,21 +233,30 @@ describe('the recipes', () => {
     }
   });
 
-  it('installs the open agents at the versions the user guide names, and the others at their newest', () => {
+  it('installs the versions checked where their makers publish them apart, as the user guide names them, and the others at their newest', () => {
     const guide = readFileSync(join(__dirname, '..', 'docs', 'user-guide.md'), 'utf8');
-    for (const p of ['opencode', 'cline', 'openhands', 'pi'] as const) {
-      const r = CLI_RECIPES[p] as Extract<CliRecipe, { package: string }>;
-      expect(guide, p).toContain(r.package);
+    expect([...INSTALLS_CHECKED].sort()).toEqual(['claude', 'cline', 'codex', 'copilot', 'goose', 'opencode', 'openhands', 'pi']);
+    for (const p of PROVIDERS) {
+      const r = CLI_RECIPES[p];
+      const v = CHECKED_VERSIONS[p];
+      if (!INSTALLS_CHECKED.has(p)) {
+        // The maker's installer gives its newest: it takes no version.
+        expect(installsVersion(p), p).toBeUndefined();
+        expect(r.method, p).toBe('script');
+        continue;
+      }
+      expect(installsVersion(p), p).toBe(v);
+      if (r.method === 'npm') expect(r.package, p).toMatch(new RegExp(`[^@]@${v.replace(/\./g, '\\.')}$`));
+      if (r.method === 'uv') expect(r.package, p).toBe(`openhands==${v}`);
+      if (r.method !== 'script') expect(guide, p).toContain(r.package);
     }
-    expect(script('goose').posix.env!('/d').GOOSE_VERSION).toBe('v1.58.1');
-    expect(script('goose').windows.env!('/d').GOOSE_VERSION).toBe('v1.58.1');
-    expect(guide).toContain('1.58.1');
-    for (const p of ['claude', 'codex', 'copilot'] as const)
-      expect((CLI_RECIPES[p] as Extract<CliRecipe, { package: string }>).package).not.toMatch(/@\d/);
+    expect(script('goose').posix.env!('/d').GOOSE_VERSION).toBe(`v${CHECKED_VERSIONS.goose}`);
+    expect(script('goose').windows.env!('/d').GOOSE_VERSION).toBe(`v${CHECKED_VERSIONS.goose}`);
+    expect(guide).toContain(CHECKED_VERSIONS.goose);
   });
 
   it('says what each runs, as one would type it', () => {
-    expect(installCommand(CLI_RECIPES.codex)).toBe('npm install -g @openai/codex');
+    expect(installCommand(CLI_RECIPES.codex)).toBe(`npm install -g ${CODEX}`);
     expect(installCommand(CLI_RECIPES.openhands, 'linux')).toBe('uv tool install openhands==1.16.0');
     // Without uv, uv's own installer first.
     expect(installCommand(CLI_RECIPES.openhands, 'darwin', true)).toBe(
@@ -490,7 +507,7 @@ describe('CliInstaller', () => {
     expect(views.map((v) => v.provider)).toEqual(PROVIDERS);
     expect(views.find((v) => v.provider === 'codex')).toMatchObject({
       method: 'npm',
-      command: 'npm install -g @openai/codex',
+      command: `npm install -g ${CODEX}`,
       dir: clis.folder('codex'),
     });
     expect(views.every((v) => !v.blocked && !v.installed && !v.job)).toBe(true);
@@ -538,7 +555,7 @@ describe('CliInstaller', () => {
     const dir = clis.folder('codex');
     const bin = join(dir, 'bin', 'codex');
     expect(v.job).toMatchObject({ state: 'success' });
-    expect(v.job?.log).toContain(`$ npm install -g --prefix ${dir} @openai/codex`);
+    expect(v.job?.log).toContain(`$ npm install -g --prefix ${dir} ${CODEX}`);
     expect(v.job?.log).toContain('npm done');
     expect(v.installed).toMatchObject({ bin, version: '1.2.3', inUse: true });
     expect(calls).toHaveLength(1);
@@ -546,7 +563,7 @@ describe('CliInstaller', () => {
     expect(calls[0]).toMatchObject({
       bin: '/fake/bin/npm',
       cwd: dir,
-      args: ['install', '--global', '--prefix', dir, '--cache', cache, '--no-audit', '--no-fund', '--no-update-notifier', '@openai/codex'],
+      args: ['install', '--global', '--prefix', dir, '--cache', cache, '--no-audit', '--no-fund', '--no-update-notifier', CODEX],
     });
     // npm's cache was the install's alone: not in the user's ~/.npm, and gone once it is done.
     expect(existsSync(join(dir, INSTALL_CACHE))).toBe(false);
@@ -557,7 +574,7 @@ describe('CliInstaller', () => {
     expect(JSON.parse(readFileSync(join(dir, INSTALL_NOTE), 'utf8'))).toMatchObject({
       provider: 'codex',
       method: 'npm',
-      source: '@openai/codex',
+      source: CODEX,
       bin,
       version: '1.2.3',
     });
@@ -997,7 +1014,8 @@ describe('CliInstaller', () => {
     expect(before).toMatchObject({ method: 'npm', node: '26.0.0' });
     expect(before.blocked).toBeUndefined();
     expect(before.command).toBe(
-      'curl -fsSLO https://nodejs.org/dist/v26.0.0/node-v26.0.0-linux-x64.tar.gz; tar -xf node-v26.0.0-linux-x64.tar.gz; npm install -g @openai/codex',
+      'curl -fsSLO https://nodejs.org/dist/v26.0.0/node-v26.0.0-linux-x64.tar.gz; tar -xf node-v26.0.0-linux-x64.tar.gz; npm install -g ' +
+        CODEX,
     );
     clis.install('codex');
     const v = await ended(clis, 'codex');
@@ -1043,7 +1061,7 @@ describe('CliInstaller', () => {
       '--no-audit',
       '--no-fund',
       '--no-update-notifier',
-      '@openai/codex',
+      CODEX,
     ]);
     expect(v.job?.log).toContain(`npm is not on the PATH: Node.js 26.0.0, with its npm, goes into ${dir} first`);
     expect(v.job?.log).toContain(`SHA-256 ${EMPTY_SHA256}: as Node.js published it`);
@@ -1112,7 +1130,7 @@ describe('CliInstaller', () => {
     expect(installer({ tools: ['/fake/bin/tar'], nodeBuild: build }).clis.view('copilot').blocked).toBe('curl');
     // No build for this computer: npm it is, as for the open agents.
     const none = installer({ tools: ['/fake/bin/curl', '/fake/bin/tar'], nodeBuild: () => undefined }).clis;
-    expect(none.view('claude')).toMatchObject({ blocked: 'npm', command: 'npm install -g @anthropic-ai/claude-code' });
+    expect(none.view('claude')).toMatchObject({ blocked: 'npm', command: `npm install -g ${CLAUDE}` });
     expect(none.view('claude').node).toBeUndefined();
     expect(installer({ tools: ['/fake/bin/curl', '/fake/bin/tar'], nodeBuild: build }).clis.view('pi').blocked).toBe('npm');
     // The default build follows the computer's system and processor.
@@ -1325,6 +1343,191 @@ describe('CliInstaller', () => {
   });
 });
 
+describe('updating what it installed', () => {
+  /** An installer whose runs `mode` decides: install (as `fakeHost` does), fail, or run until stopped. */
+  function updater(o: { busy?: () => boolean } = {}) {
+    const state = { mode: 'install' as 'install' | 'fail' | 'hold', version: '1.0.0', seen: [] as { aside: boolean; dir: boolean }[] };
+    let dir = '';
+    const t = installer({
+      ...o,
+      version: async () => state.version,
+      onRun: (s) => {
+        // What was there while the installer ran: the copy aside, and nothing yet in the folder.
+        const p = basename(s.cwd ?? '') as Provider;
+        state.seen.push({ aside: existsSync(join(dir, `${p}${ASIDE}`, INSTALL_NOTE)), dir: existsSync(join(dir, p, INSTALL_NOTE)) });
+        if (state.mode === 'fail') return result(1, '', 'npm error 404');
+        if (state.mode === 'hold') return untilStopped(s);
+        return undefined;
+      },
+    });
+    dir = t.dir;
+    return { ...t, state };
+  }
+
+  it('says which version an install puts in, the one checked, where it is known', () => {
+    const { clis } = installer();
+    expect(clis.view('codex').installs).toBe(CHECKED_VERSIONS.codex);
+    expect(clis.view('goose').installs).toBe(CHECKED_VERSIONS.goose);
+    expect(clis.view('grok')).not.toHaveProperty('installs');
+    expect(clis.view('muse')).not.toHaveProperty('installs');
+  });
+
+  it('installs the new version in place, keeping the copy aside until it runs, then deletes that copy', async () => {
+    const { clis, settings, changed, calls, state } = updater();
+    settings.update('codex', { bin: '/old/codex' });
+    clis.install('codex');
+    await ended(clis, 'codex');
+    const dir = clis.folder('codex');
+    const bin = join(dir, 'bin', 'codex');
+    writeFileSync(join(dir, 'old-file'), '');
+    state.version = '2.0.0';
+    changed.mockClear();
+
+    const started = clis.update('codex');
+    expect(started.job).toMatchObject({ state: 'running', update: true });
+    expect(started.installed).toBeUndefined();
+    const v = await ended(clis, 'codex');
+    expect(v.job).toMatchObject({ state: 'success', update: true });
+    expect(v.job?.log).toContain(`Moved ${dir} aside to ${dir}${ASIDE} until the new one runs`);
+    expect(v.installed).toMatchObject({ bin, version: '2.0.0', inUse: true });
+    // npm ran into an empty folder, with the copy it replaces aside.
+    expect(state.seen.at(-1)).toEqual({ aside: true, dir: false });
+    expect(calls.at(-1)!.args.at(-1)).toBe(CODEX);
+    expect(existsSync(join(dir, 'old-file'))).toBe(false);
+    expect(existsSync(dir + ASIDE)).toBe(false);
+    // Still the program in use; removing it later sets back the path from before the first install.
+    expect(settings.customBin('codex')).toBe(bin);
+    expect(JSON.parse(readFileSync(join(dir, INSTALL_NOTE), 'utf8'))).toMatchObject({ version: '2.0.0', previousBin: '/old/codex' });
+    expect(changed).toHaveBeenCalledWith('codex');
+    await clis.remove('codex');
+    expect(settings.customBin('codex')).toBe('/old/codex');
+  });
+
+  it('puts the copy it had back when the update fails or is cancelled, so the CLI runs as before', async () => {
+    const { clis, settings, state } = updater();
+    clis.install('pi');
+    await ended(clis, 'pi');
+    const dir = clis.folder('pi');
+    const bin = join(dir, 'bin', 'pi');
+    writeFileSync(join(dir, 'old-file'), '');
+    const note = readFileSync(join(dir, INSTALL_NOTE), 'utf8');
+
+    state.mode = 'fail';
+    clis.update('pi');
+    const failed = await ended(clis, 'pi');
+    expect(failed.job).toMatchObject({ state: 'failed', update: true });
+    expect(withLang('en', () => clis.view('pi').job?.error)).toContain('failed (exit 1)');
+    expect(failed.job?.log).toContain(`Moved ${dir}${ASIDE} back to ${dir}: the CLI runs as it did before the update`);
+    expect(failed.installed).toMatchObject({ bin, version: '1.0.0', inUse: true });
+    expect(readFileSync(join(dir, INSTALL_NOTE), 'utf8')).toBe(note);
+    expect(existsSync(join(dir, 'old-file'))).toBe(true);
+    expect(existsSync(dir + ASIDE)).toBe(false);
+    expect(settings.customBin('pi')).toBe(bin);
+
+    state.mode = 'hold';
+    clis.update('pi');
+    await vi.waitFor(() => expect(state.seen.at(-1)).toEqual({ aside: true, dir: false }));
+    clis.cancel('pi');
+    const cancelled = await ended(clis, 'pi');
+    // Nothing more to say: the card says the copy is still there.
+    expect(cancelled.job).toMatchObject({ state: 'cancelled', update: true });
+    expect(cancelled.job?.error).toBeUndefined();
+    expect(cancelled.installed).toMatchObject({ bin, inUse: true });
+    expect(existsSync(join(dir, 'old-file'))).toBe(true);
+    expect(existsSync(dir + ASIDE)).toBe(false);
+  });
+
+  it('leaves another executable path the user set as it is, and what removing sets back', async () => {
+    const { clis, settings, state } = updater();
+    settings.update('copilot', { bin: '/old/copilot' });
+    clis.install('copilot');
+    await ended(clis, 'copilot');
+    const bin = join(clis.folder('copilot'), 'bin', 'copilot');
+    settings.update('copilot', { bin: '/mine/copilot' });
+    state.version = '2.0.0';
+    clis.update('copilot');
+    const v = await ended(clis, 'copilot');
+    expect(v.installed).toMatchObject({ bin, version: '2.0.0', inUse: false });
+    expect(settings.customBin('copilot')).toBe('/mine/copilot');
+    expect(JSON.parse(readFileSync(join(clis.folder('copilot'), INSTALL_NOTE), 'utf8')).previousBin).toBe('/old/copilot');
+    settings.update('copilot', { bin });
+    await clis.remove('copilot');
+    expect(settings.customBin('copilot')).toBe('/old/copilot');
+  });
+
+  it('updates only what it installed, never while agents are at work, an install runs, or it cannot install here', async () => {
+    let busy = false;
+    const { clis, settings, dir, state } = updater({ busy: () => busy });
+    expect(() => clis.update('codex')).toThrow(expect.objectContaining({ status: 404 }));
+    clis.install('codex');
+    await ended(clis, 'codex');
+    busy = true;
+    expect(() => withLang('en', () => clis.update('codex'))).toThrow(/before updating Codex/);
+    expect(() => clis.update('codex')).toThrow(expect.objectContaining({ status: 409 }));
+    busy = false;
+    state.mode = 'hold';
+    clis.update('codex');
+    expect(() => clis.update('codex')).toThrow(expect.objectContaining({ status: 409 }));
+    await expect(clis.remove('codex')).rejects.toMatchObject({ status: 409 });
+    clis.cancel('codex');
+    await ended(clis, 'codex');
+    // The same folder where npm is no longer on the PATH: nothing it could install there.
+    const { host } = fakeHost(dir, { tools: [] });
+    const without = new CliInstaller(settings, {}, host);
+    expect(without.view('codex').installed).toBeDefined();
+    expect(() => without.update('codex')).toThrow(expect.objectContaining({ status: 400 }));
+    expect(existsSync(join(clis.folder('codex'), INSTALL_NOTE))).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('changes nothing when the copy cannot be moved aside', async () => {
+    const { clis, state } = updater();
+    clis.install('cline');
+    await ended(clis, 'cline');
+    const runs = state.seen.length;
+    const { chmodSync } = await import('node:fs');
+    chmodSync(dirname(clis.folder('cline')), 0o555);
+    try {
+      clis.update('cline');
+      const v = await ended(clis, 'cline');
+      expect(v.job).toMatchObject({ state: 'failed', update: true });
+      expect(withLang('en', () => clis.view('cline').job?.error)).toMatch(/^Could not move .* aside to update it .*Nothing changed/);
+    } finally {
+      chmodSync(dirname(clis.folder('cline')), 0o755);
+    }
+    expect(state.seen).toHaveLength(runs);
+    expect(clis.view('cline').installed).toBeDefined();
+  });
+
+  it('settles a copy an update left aside when the server stopped during it', async () => {
+    const { clis, settings } = updater();
+    for (const p of ['codex', 'pi'] as const) {
+      clis.install(p);
+      await ended(clis, p);
+    }
+    // Codex's update had ended: the copy aside goes. Pi's had not: its copy comes back.
+    const codex = clis.folder('codex');
+    touch(join(codex + ASIDE, 'bin', 'codex'));
+    const pi = clis.folder('pi');
+    const { renameSync } = await import('node:fs');
+    renameSync(pi, pi + ASIDE);
+    touch(join(pi, 'lib', 'half-installed'));
+    const next = new CliInstaller(settings, {}, fakeHost(dirname(codex)).host);
+    await next.recover();
+    expect(existsSync(codex + ASIDE)).toBe(false);
+    expect(next.view('codex').installed).toBeDefined();
+    expect(existsSync(pi + ASIDE)).toBe(false);
+    expect(existsSync(join(pi, 'lib', 'half-installed'))).toBe(false);
+    expect(next.view('pi').installed).toMatchObject({ bin: join(pi, 'bin', 'pi'), inUse: true });
+
+    // Also before a removal (or an install, or an update) of it: the removal then deletes it.
+    renameSync(pi, pi + ASIDE);
+    await next.remove('pi');
+    expect(existsSync(pi)).toBe(false);
+    expect(existsSync(pi + ASIDE)).toBe(false);
+    expect(settings.customBin('pi')).toBe('');
+  });
+});
+
 describe('CLI install HTTP API', () => {
   const HOST = { host: '127.0.0.1:8787' };
   const json = (method: string, body: unknown = {}) => ({
@@ -1362,6 +1565,17 @@ describe('CLI install HTTP API', () => {
     expect((await a.request('/api/clis/codex/install', json('POST'))).status).toBe(409);
     // Nothing under way to cancel.
     expect((await a.request('/api/clis/codex/install', json('DELETE'))).status).toBe(409);
+
+    // Updated in the background, as it is installed.
+    const updated = await a.request('/api/clis/codex/update', json('POST'));
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({
+      provider: 'codex',
+      installs: CHECKED_VERSIONS.codex,
+      job: { state: 'running', update: true },
+    });
+    expect((await ended(clis, 'codex')).job?.state).toBe('success');
+    expect((await a.request('/api/clis/pi/update', json('POST'))).status).toBe(404);
 
     const removed = await a.request('/api/clis/codex', json('DELETE'));
     expect(removed.status).toBe(200);

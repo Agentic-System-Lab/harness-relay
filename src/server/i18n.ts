@@ -1634,6 +1634,11 @@ const zhTW = {
   cliTooOld: (cli: string, version: string, min: string) =>
     `${cli} ${version} 太舊了：Harness Relay 需要 ${min} 以上的版本。請更新它，或到「設定 → ${cli}」安裝新版。`,
   cliRemoveBusy: (cli: string) => `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再移除 ${cli}。`,
+  cliUpdateBusy: (cli: string) => `有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話）再更新 ${cli}。`,
+  cliUpdateNotAside: (dir: string, detail: string) =>
+    `無法把 ${dir} 先移到旁邊再更新（${detail}），可能還有程式從那裡執行中。什麼都沒有改變，請稍後再試。`,
+  cliUpdateNotBack: (aside: string, dir: string, detail: string) =>
+    `原本的版本留在 ${aside}，沒能移回 ${dir}（${detail}）。Harness Relay 下次啟動時，或下次安裝、更新它之前會再移回去。`,
   cliInstallBlocked: (cli: string, block: CliInstallBlock) =>
     block === 'system'
       ? `Harness Relay 無法在這個系統上安裝 ${cli}，請照它官方頁面的說明安裝。`
@@ -3244,6 +3249,12 @@ const en: ServerMessages = {
     `${cli} ${version} is too old: Harness Relay needs ${min} or later. Update it, or install a current one in Settings → ${cli}.`,
   cliRemoveBusy: (cli) =>
     `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before removing ${cli}.`,
+  cliUpdateBusy: (cli) =>
+    `A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation) before updating ${cli}.`,
+  cliUpdateNotAside: (dir, detail) =>
+    `Could not move ${dir} aside to update it (${detail}): a program may still be running from it. Nothing changed; try again in a moment.`,
+  cliUpdateNotBack: (aside, dir, detail) =>
+    `The version you had stays in ${aside}, which could not be moved back to ${dir} (${detail}). Harness Relay moves it back when it starts next, or before it installs or updates it again.`,
   cliInstallBlocked: (cli, block) =>
     block === 'system'
       ? `Harness Relay cannot install ${cli} on this system. Install it as its own page says.`

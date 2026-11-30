@@ -6,6 +6,7 @@ import {
   anyInstalling,
   assistantReadiness,
   cliInstallShown,
+  cliUpdate,
   followInstalls,
   installsEnded,
   logTail,
@@ -58,32 +59,91 @@ describe('cliInstallShown', () => {
   });
 
   it('offers to remove what Harness Relay installed, and says when another program is in use', () => {
-    expect(cliInstallShown(status({ installed: true }), view({ installed: ours, job: job('success') }))).toEqual({
+    expect(cliInstallShown(status({ installed: true, checkedAt: 300 }), view({ installed: ours, job: job('success') }))).toEqual({
       kind: 'ours',
       inUse: true,
-      update: false,
     });
     expect(cliInstallShown(status({ installed: true }), view({ installed: { ...ours, inUse: false } }))).toEqual({
       kind: 'ours',
       inUse: false,
-      update: false,
     });
     // Also when the path set instead is not found: it can still be removed.
     expect(cliInstallShown(status(), view({ installed: { ...ours, inUse: false } }))).toEqual({
       kind: 'ours',
       inUse: false,
-      update: false,
     });
   });
 
   it("offers a current copy for a CLI too old to run: installed beside the user's own, or updated when it is ours", () => {
-    const old = status({ tooOld: '0.100.0', version: '0.27.0' });
+    const old = status({ tooOld: '0.100.0', version: '0.27.0', checkedAt: 300 });
     // The user's own copy (Homebrew's, npm's…): another one in Harness Relay's folder, the user's left as it is.
     expect(cliInstallShown(old, view())).toEqual({ kind: 'offer', retry: false });
-    // The one Harness Relay installed and runs: Update installs it anew.
-    expect(cliInstallShown(old, view({ installed: ours }))).toEqual({ kind: 'ours', inUse: true, update: true });
+    // The one Harness Relay installed and runs: Update installs it anew (to the version checked, when known).
+    expect(cliInstallShown(old, view({ installed: ours }))).toEqual({
+      kind: 'ours',
+      inUse: true,
+      update: { tooOld: true, from: '0.27.0' },
+    });
+    expect(cliInstallShown(old, view({ installed: ours, installs: '0.167.0' }))).toEqual({
+      kind: 'ours',
+      inUse: true,
+      update: { tooOld: true, to: '0.167.0', from: '0.27.0' },
+    });
     // Ours, but another program is in use (that one is too old): not ours to update.
-    expect(cliInstallShown(old, view({ installed: { ...ours, inUse: false } }))).toEqual({ kind: 'ours', inUse: false, update: false });
+    expect(cliInstallShown(old, view({ installed: { ...ours, inUse: false } }))).toEqual({ kind: 'ours', inUse: false });
+  });
+
+  it('says how an update of its own copy ended when that copy stayed', () => {
+    const updated = (state: 'failed' | 'cancelled' | 'success') => ({ ...job(state), update: true, error: 'npm failed' });
+    const installed = status({ installed: true, version: '0.150.0', checkedAt: 300 });
+    const v = (state: 'failed' | 'cancelled' | 'success') => view({ installed: ours, installs: '0.167.0', job: updated(state) });
+    expect(cliInstallShown(installed, v('failed'))).toEqual({
+      kind: 'ours',
+      inUse: true,
+      update: { tooOld: false, to: '0.167.0', from: '0.150.0' },
+      failed: updated('failed'),
+    });
+    expect(cliInstallShown(installed, v('cancelled'))).toMatchObject({ failed: { state: 'cancelled' } });
+    expect(cliInstallShown(installed, v('success'))).not.toHaveProperty('failed');
+    // A first install's job is not an update's.
+    expect(cliInstallShown(installed, view({ installed: ours, job: job('failed') }))).not.toHaveProperty('failed');
+  });
+});
+
+describe('cliUpdate', () => {
+  const ourCodex = (o: Partial<CliInstallView> = {}) => view({ installed: ours, installs: '0.167.0', ...o });
+  const found = (version: string | undefined, o: Partial<ProviderStatus> = {}) =>
+    status({ installed: true, version, checkedAt: 300, ...o });
+
+  it('offers the version checked for its own copy installed by an earlier Harness Relay, which was checked with an older one', () => {
+    expect(cliUpdate(found('0.150.0'), ourCodex())).toEqual({ tooOld: false, to: '0.167.0', from: '0.150.0' });
+    expect(cliUpdate(found('0.150.0', { provider: 'claude' }), ourCodex())).toBeDefined();
+    // A suffix (`-alpha.1`, Cursor's `-043ef28`) is not compared: this is the version checked.
+    expect(cliUpdate(found('0.167.0-alpha.1'), ourCodex())).toBeUndefined();
+  });
+
+  it('offers nothing for the version checked or a newer one (a CLI that updated itself), nor where the version an install puts in is not known', () => {
+    expect(cliUpdate(found('0.167.0'), ourCodex())).toBeUndefined();
+    expect(cliUpdate(found('0.170.1'), ourCodex())).toBeUndefined();
+    expect(cliUpdate(found(undefined), ourCodex())).toBeUndefined();
+    // Grok, Cursor, Antigravity, Muse Code: their makers' newest, which they keep up to date themselves.
+    expect(cliUpdate(found('1.0.10', { provider: 'grok' }), ourCodex({ installs: undefined }))).toBeUndefined();
+  });
+
+  it("never offers one for the user's own copy, another program in use, one that cannot be installed here, or under way", () => {
+    expect(cliUpdate(found('0.150.0'), view({ installs: '0.167.0' }))).toBeUndefined();
+    expect(cliUpdate(found('0.150.0'), ourCodex({ installed: { ...ours, inUse: false } }))).toBeUndefined();
+    expect(cliUpdate(found('0.150.0'), ourCodex({ blocked: 'npm' }))).toBeUndefined();
+    expect(cliUpdate(found('0.150.0'), ourCodex({ job: job('running') }))).toBeUndefined();
+    expect(cliUpdate(undefined, ourCodex())).toBeUndefined();
+    expect(cliUpdate(found('0.150.0'), undefined)).toBeUndefined();
+  });
+
+  it('waits for a status checked since the copy was installed or updated', () => {
+    // Checked at 150, installed (or updated) at 200: what it said is of the copy before.
+    expect(cliUpdate(found('0.150.0', { checkedAt: 150 }), ourCodex())).toBeUndefined();
+    expect(cliUpdate(found('0.150.0', { checkedAt: 200 }), ourCodex())).toBeDefined();
+    expect(cliUpdate(status({ tooOld: '0.133.0', version: '0.27.0', checkedAt: 150 }), ourCodex())).toBeUndefined();
   });
 });
 

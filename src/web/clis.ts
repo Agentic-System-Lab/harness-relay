@@ -1,5 +1,7 @@
+import { versionBefore } from '../shared/cliVersions';
 import {
   isOpenProvider,
+  type CliInstallJobView,
   type AccountStatus,
   type CliInstallBlock,
   type CliInstallView,
@@ -14,9 +16,10 @@ import {
  *   cancelled, whose words and output are shown with it);
  * - `blocked`: why it cannot be installed here (a program its install needs, or this system);
  * - `running`: its install under way, with Cancel and the installer's output so far;
+ * - `running`: its install (or update, `job.update`) under way, with Cancel and the installer's output so far;
  * - `ours`: Harness Relay installed it, with Remove (`inUse`: the CLI's executable path is that program;
- *   `update`: that program is older than Harness Relay supports, `tooOld`, and Update installs it anew,
- *   unless it could not be installed here now, `blocked`: Update would remove it and install nothing).
+ *   `update`: the update offered, `cliUpdate`; `failed`: an update that failed or was cancelled since,
+ *   which left this copy in place, with how it ended).
  *
  * A CLI that is too old is not `installed` (nothing runs on it): an Install button is offered, which
  * installs a current one in Harness Relay's own folder and leaves the user's own copy as it is.
@@ -26,17 +29,49 @@ export type CliInstallShown =
   | { kind: 'offer'; retry: boolean }
   | { kind: 'blocked'; block: CliInstallBlock }
   | { kind: 'running' }
-  | { kind: 'ours'; inUse: boolean; update: boolean };
+  | { kind: 'ours'; inUse: boolean; update?: CliUpdate; failed?: CliInstallJobView };
 
 export function cliInstallShown(status: ProviderStatus | undefined, view: CliInstallView | undefined): CliInstallShown {
   if (!status || !view) return { kind: 'none' };
   if (view.job?.state === 'running') return { kind: 'running' };
-  if (view.installed)
-    return { kind: 'ours', inUse: view.installed.inUse, update: view.installed.inUse && Boolean(status.tooOld) && !view.blocked };
+  if (view.installed) {
+    const update = cliUpdate(status, view);
+    const job = view.job;
+    const failed = job?.update && (job.state === 'failed' || job.state === 'cancelled') ? job : undefined;
+    return { kind: 'ours', inUse: view.installed.inUse, ...(update ? { update } : {}), ...(failed ? { failed } : {}) };
+  }
   if (status.installed) return { kind: 'none' };
   if (view.blocked) return { kind: 'blocked', block: view.blocked };
   const ended = view.job?.state;
   return { kind: 'offer', retry: ended === 'failed' || ended === 'cancelled' };
+}
+
+/**
+ * The update Settings offers for the copy Harness Relay installed of a CLI (never for the user's own):
+ * while it is the program in use, it can be installed here now (not `blocked`), and its status was
+ * checked since it was installed, either
+ * - too old to run (`tooOld`): Update installs a current one (`to`, when an install puts in a known
+ *   version: `CliInstallView.installs`);
+ * - or older than the version an install puts in now (`to`, the one this Harness Relay was checked
+ *   with): installed by an earlier Harness Relay, which was checked with an older one.
+ * `from`: the version it says it is. Undefined when there is none to offer.
+ */
+export interface CliUpdate {
+  tooOld: boolean;
+  to?: string;
+  from?: string;
+}
+
+export function cliUpdate(status: ProviderStatus | undefined, view: CliInstallView | undefined): CliUpdate | undefined {
+  const ours = view?.installed;
+  if (!status || !view || !ours?.inUse || view.blocked || view.job?.state === 'running') return undefined;
+  // What it said before it was installed (or updated): not of this copy.
+  if ((status.checkedAt ?? 0) < ours.at) return undefined;
+  const to = view.installs;
+  const from = status.version;
+  if (status.tooOld) return { tooOld: true, ...(to ? { to } : {}), ...(from ? { from } : {}) };
+  if (!status.installed || !to || !from || versionBefore(from, to) !== true) return undefined;
+  return { tooOld: false, to, from };
 }
 
 /**

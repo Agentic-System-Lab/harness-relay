@@ -3362,6 +3362,7 @@ export const en: Messages = {
       signIn: 'Sign in',
       install: 'Needs installation',
       update: 'Needs an update',
+      updateAvailable: (version) => `Update to v${version} available`,
       backend: 'Set up model connections',
       requirements: 'View install requirements',
       executable: 'Check executable',
@@ -3607,8 +3608,16 @@ export const en: Messages = {
       installedHere: (dir) => `Installed by Harness Relay in ${dir}`,
       notInUse: ' (the executable path is set to another program now, so this one is not in use)',
       update: (p) => `Update ${p}`,
+      updateTo: (version) => `Update to v${version}`,
       updateHint:
-        'Harness Relay installed this copy: Update deletes it and installs a current one in the same folder. Its sign-in and settings stay as they are.',
+        'Harness Relay installed this copy: Update puts a current one in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.',
+      behind: (p, from, to) =>
+        `${p} ${to}, the version Harness Relay was checked with, is newer than this copy (${from}). Update puts ${to} in the same folder, keeping this copy until the new one runs, and this copy stays if it does not install. Its sign-in and settings stay as they are.`,
+      updating: (p) => `Updating ${p}…`,
+      cancelUpdate: 'Cancel update',
+      updateFailed: 'Update failed',
+      updateKept: 'The copy you had is still there, as it was.',
+      updateCancelled: 'Update cancelled: the copy you had is still there, as it was.',
       remove: 'Remove',
       confirmRemove: (p, dir) =>
         `Remove the ${p} Harness Relay installed? This deletes ${dir}. ${p}'s sign-in, settings and sessions are not deleted.`,

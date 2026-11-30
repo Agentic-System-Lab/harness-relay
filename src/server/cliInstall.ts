@@ -1,16 +1,18 @@
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
 import {
@@ -64,8 +66,10 @@ import { BREW_DIRS, findOnPath, sha256Of } from './executable';
  *   while it installs, its cache in the folder: OpenHands. Without uv on the PATH, uv's own installer
  *   puts one in the folder first (`UV_UNMANAGED_INSTALL`: no PATH change, no updater), removed with
  *   OpenHands.
- * The open agents get the versions they were checked with (`CHECKED_VERSIONS`, which the user guide
- * lists too); the others their newest, as their makers' installers give them.
+ * Each CLI whose maker publishes its versions apart gets the version Harness Relay was checked with
+ * (`CHECKED_VERSIONS`, which the user guide lists too; `INSTALLS_CHECKED`): Claude Code, Codex and
+ * Copilot, and the open agents. Grok, Cursor, Antigravity and Muse Code get their newest, as their
+ * makers' installers give them (they take no version).
  *
  * Some installers add to the user's PATH anyway: a link in a folder on the PATH that it may write in
  * (Grok's bash script, into /usr/local/bin), or on Windows the user's PATH in the registry (Cursor's,
@@ -82,10 +86,23 @@ import { BREW_DIRS, findOnPath, sha256Of } from './executable';
  * every start of the CLI runs it. An install that fails or is cancelled leaves no folder. Removing it
  * deletes the folder and sets the executable path back to what it was before the install (usually
  * none: the CLI's name on the PATH), unless the user set another one meanwhile.
+ *
+ * Updating it installs what an install puts in now (the version checked, or the maker's newest) in its
+ * place: the folder is moved aside whole (`<folder>.previous`, `ASIDE`), the CLI installed into the
+ * folder as a first install would be, and the copy moved aside deleted once the new one runs. An update
+ * that fails or is cancelled deletes what it left and moves the copy back, under its own name, where
+ * the links and paths an installer wrote into it lead again: the CLI runs as before. A folder cannot be
+ * installed elsewhere and moved into place instead, as Cua's archive is: uv's tools and some makers'
+ * scripts write the folder's own path into what they install. A copy left aside by a server that
+ * stopped during an update is settled at the next start (`recover`): deleted when the update had ended,
+ * else moved back.
  */
 
 /** What an install leaves in the CLI's folder once it is done and its program runs: what was installed. */
 export const INSTALL_NOTE = 'harness-relay-install.json';
+
+/** What a CLI's folder is called while an update installs into the folder's own name: `<folder>.previous`. */
+export const ASIDE = '.previous';
 
 /**
  * npm's and uv's download caches while a CLI installs, in its folder, deleted when the install ends:
@@ -163,8 +180,8 @@ export const UV_INSTALLERS: Record<'posix' | 'windows', ScriptInstaller> = {
 
 /** How each CLI is installed (see the top of this file). */
 export const CLI_RECIPES: Record<Provider, CliRecipe> = {
-  claude: { method: 'npm', package: '@anthropic-ai/claude-code', command: 'claude', withNode: true },
-  codex: { method: 'npm', package: '@openai/codex', command: 'codex', withNode: true },
+  claude: { method: 'npm', package: `@anthropic-ai/claude-code@${CHECKED_VERSIONS.claude}`, command: 'claude', withNode: true },
+  codex: { method: 'npm', package: `@openai/codex@${CHECKED_VERSIONS.codex}`, command: 'codex', withNode: true },
   // Its program in ~/.grok/downloads, linked (on Windows copied) into GROK_BIN_DIR.
   grok: {
     method: 'script',
@@ -202,7 +219,7 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
       args: (dir) => ['--dir', join(dir, 'bin')],
     },
   },
-  copilot: { method: 'npm', package: '@github/copilot', command: 'copilot', withNode: true },
+  copilot: { method: 'npm', package: `@github/copilot@${CHECKED_VERSIONS.copilot}`, command: 'copilot', withNode: true },
   // A launcher, which fetches Muse Code's binary beside itself (and keeps it up to date there); on
   // Windows `muse.cmd`, which `winLaunch.ts` reads for the binary it names.
   muse: {
@@ -240,6 +257,27 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
   },
   pi: { method: 'npm', package: `@earendil-works/pi-coding-agent@${CHECKED_VERSIONS.pi}`, command: 'pi' },
 };
+
+/**
+ * The CLIs whose install puts in the version Harness Relay was checked with (`CHECKED_VERSIONS`): their
+ * npm and uv packages name it, Goose's installer is given it. Settings offers to update a copy it
+ * installed of one of these to that version once a newer Harness Relay checked a newer one.
+ */
+export const INSTALLS_CHECKED: ReadonlySet<Provider> = new Set<Provider>([
+  'claude',
+  'codex',
+  'copilot',
+  'opencode',
+  'goose',
+  'cline',
+  'openhands',
+  'pi',
+]);
+
+/** The version an install of the CLI puts in, when it is the one checked (`INSTALLS_CHECKED`); undefined when it is the maker's newest. */
+export function installsVersion(p: Provider): string | undefined {
+  return INSTALLS_CHECKED.has(p) ? CHECKED_VERSIONS[p] : undefined;
+}
 
 /** The script of a recipe's maker for `platform`: bash on macOS and Linux, its Windows one there, none elsewhere. */
 export function scriptFor(r: Extract<CliRecipe, { method: 'script' }>, platform: NodeJS.Platform): ScriptInstaller | undefined {
@@ -602,6 +640,23 @@ export function dropLinksInto(dir: string, folders: readonly string[]): string[]
   return removed;
 }
 
+/**
+ * Moves the folder `from` to `to` (in the same folder): a rename, tried again for a few seconds on
+ * Windows, where a program still running from it (its status asked, say) holds it a moment.
+ */
+async function moveFolder(from: string, to: string, platform: NodeJS.Platform): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (platform !== 'win32' || tries >= 9 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+}
+
 /** Settles once `signal` is aborted. */
 function untilAborted(signal: AbortSignal): Promise<void> {
   return new Promise((done) => (signal.aborted ? done() : signal.addEventListener('abort', () => done(), { once: true })));
@@ -653,6 +708,8 @@ export class InstallJob {
   ended: Promise<void> = Promise.resolve();
   state: LoginState = 'running';
   finishedAt?: number;
+  /** An update of a copy Harness Relay installed (`CliInstaller.update`): that copy stays when it fails. */
+  update = false;
   private log = '';
   private error?: () => string;
   private download?: { done: number; total?: number };
@@ -880,6 +937,7 @@ export class CliInstaller {
       ...(blocked ? { blocked } : {}),
       ...(node ? { node: node.version } : {}),
       dir: this.folder(p),
+      ...(installsVersion(p) ? { installs: installsVersion(p) } : {}),
       ...(installed
         ? {
             installed: {
@@ -890,7 +948,7 @@ export class CliInstaller {
             },
           }
         : {}),
-      ...(job ? { job: job.view() } : {}),
+      ...(job ? { job: { ...job.view(), ...(job.update ? { update: true } : {}) } } : {}),
     };
   }
 
@@ -986,6 +1044,7 @@ export class CliInstaller {
     const label = PROVIDER_LABEL[p];
     if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
     if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
+    this.settleAside(p);
     if (this.installed(p)) throw new HttpError(409, t().cliAlreadyInstalled(label));
     const blocked = this.blocked(p);
     if (blocked) throw new HttpError(400, t().cliInstallBlocked(label, blocked));
@@ -993,6 +1052,54 @@ export class CliInstaller {
     this.jobs.set(p, job);
     job.ended = this.runJob(p, job);
     return this.view(p);
+  }
+
+  /**
+   * Starts updating what Harness Relay installed of the CLI in the background: what an install puts in
+   * now (`installsVersion`, else the maker's newest) in its place, the copy there kept aside until the
+   * new one runs, and put back when it does not (see the top of this file). Not while agents are at
+   * work, as for a removal: a turn of the CLI would lose its program under it.
+   */
+  update(p: Provider): CliInstallView {
+    const label = PROVIDER_LABEL[p];
+    if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
+    if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
+    this.settleAside(p);
+    if (!this.installed(p)) throw new HttpError(404, t().cliNotInstalledHere(label));
+    if (this.hooks.busy?.()) throw new HttpError(409, t().cliUpdateBusy(label));
+    const blocked = this.blocked(p);
+    if (blocked) throw new HttpError(400, t().cliInstallBlocked(label, blocked));
+    const job = new InstallJob();
+    job.update = true;
+    this.jobs.set(p, job);
+    job.ended = this.runJob(p, job);
+    return this.view(p);
+  }
+
+  /** Where the CLI's folder is kept while an update installs into its name (`ASIDE`). */
+  private aside(p: Provider): string {
+    return this.folder(p) + ASIDE;
+  }
+
+  /**
+   * A copy an update moved aside, which a server stopped during that update left there: deleted when the
+   * update had ended (its note and program are in the folder), else moved back in place of what it left.
+   * Never while an install of the CLI runs.
+   */
+  private settleAside(p: Provider): void {
+    const aside = this.aside(p);
+    if (this.jobs.get(p)?.state === 'running' || !existsSync(aside)) return;
+    try {
+      if (this.installed(p)) {
+        rmSync(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        return;
+      }
+      const dir = this.folder(p);
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      renameSync(aside, dir);
+    } catch (err) {
+      console.warn(`[clis] could not settle ${aside}: ${(err as Error).message}`);
+    }
   }
 
   /** Stops the CLI's install under way; what it left is removed. */
@@ -1012,6 +1119,7 @@ export class CliInstaller {
     const label = PROVIDER_LABEL[p];
     if (this.jobs.get(p)?.state === 'running') throw new HttpError(409, t().cliInstallRunning(label));
     if (this.removing.has(p)) throw new HttpError(409, t().cliRemoving(label));
+    this.settleAside(p);
     const note = this.note(p);
     if (!note) throw new HttpError(404, t().cliNotInstalledHere(label));
     if (this.hooks.busy?.()) throw new HttpError(409, t().cliRemoveBusy(label));
@@ -1020,8 +1128,9 @@ export class CliInstaller {
     this.jobs.delete(p);
     this.removing.add(p);
     try {
-      // Links in it are removed, never followed.
+      // Links in it are removed, never followed; and a copy an update left aside goes with it.
       await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      await rm(this.aside(p), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
       // And the links an installer put outside it that lead into it.
       this.dropOutside(dir);
     } catch (err) {
@@ -1048,6 +1157,8 @@ export class CliInstaller {
    * see end (it was killed, or the computer stopped), as kept in `USER_PATH_SAVED`. Run at startup.
    */
   async recover(): Promise<void> {
+    // A copy an update moved aside, on every system.
+    for (const p of PROVIDERS) this.settleAside(p);
     if (this.host.platform !== 'win32') return;
     try {
       await this.userPathQueue(() => this.restoreSaved());
@@ -1058,10 +1169,27 @@ export class CliInstaller {
 
   private async runJob(p: Provider, job: InstallJob): Promise<void> {
     const dir = this.folder(p);
+    const aside = this.aside(p);
     const recipe = CLI_RECIPES[p];
-    // An earlier install of it whose program is gone: the path set before that one is the one to go back to.
+    // An earlier install of it (whose program is gone, or the copy an update replaces): the path set
+    // before that one is the one to go back to.
     const earlier = this.note(p);
+    /** Whether the copy updated is in use (the CLI's executable path is its program): the new one is then. */
+    const inUse = Boolean(earlier && this.settings.customBin(p) === earlier.bin);
+    let movedAside = false;
     try {
+      if (job.update) {
+        // The copy there now, whole, under another name until the new one runs (a leftover first).
+        await rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        try {
+          await moveFolder(dir, aside, this.host.platform);
+        } catch (err) {
+          const detail = (err as Error).message;
+          throw new InstallError(() => t().cliUpdateNotAside(dir, detail));
+        }
+        movedAside = true;
+        job.append(`Moved ${dir} aside to ${aside} until the new one runs\n`);
+      }
       // What an install the server was stopped during left, or a program removed by hand left beside its note.
       await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
       mkdirSync(dir, { recursive: true });
@@ -1094,20 +1222,47 @@ export class CliInstaller {
         bin,
         ...(version ? { version } : {}),
         at: Date.now(),
-        previousBin: this.previousBin(p, bin, earlier),
+        // An update keeps what the copy it replaces would have set back, whichever path is set now.
+        previousBin: job.update ? (earlier?.previousBin ?? '') : this.previousBin(p, bin, earlier),
       };
       writeFileSync(join(dir, INSTALL_NOTE), JSON.stringify(note, null, 2) + '\n');
-      // Every start of the CLI runs it from now on (the user can set another path, or remove it).
-      this.settings.update(p, { bin });
+      // Every start of the CLI runs it from now on (the user can set another path, or remove it); an
+      // update leaves another path the user set as it is.
+      if (!job.update || inUse) this.settings.update(p, { bin });
+      if (movedAside) {
+        try {
+          await rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        } catch (err) {
+          // Settled at the next start, or before the next install or update of it.
+          job.append(`Could not delete ${aside}: ${(err as Error).message}\n`);
+        }
+      }
       job.finish('success');
     } catch (err) {
-      try {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-      } catch (rmErr) {
-        console.warn(`[clis] could not remove ${dir}: ${(rmErr as Error).message}`);
+      // What the install left; but not the copy an update could not move aside, which is still there.
+      if (!job.update || movedAside) {
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        } catch (rmErr) {
+          console.warn(`[clis] could not remove ${dir}: ${(rmErr as Error).message}`);
+        }
       }
-      if (job.abort.signal.aborted) job.finish('cancelled', () => t().cliInstallCancelled);
-      else job.finish('failed', err instanceof InstallError ? err.render : () => (err as Error).message);
+      let putBack: (() => string) | undefined;
+      if (movedAside) {
+        try {
+          await moveFolder(aside, dir, this.host.platform);
+          job.append(`Moved ${aside} back to ${dir}: the CLI runs as it did before the update\n`);
+        } catch (backErr) {
+          // Moved back at the next start (`recover`), or before the next install or update of it.
+          const detail = (backErr as Error).message;
+          console.warn(`[clis] could not move ${aside} back: ${detail}`);
+          putBack = () => t().cliUpdateNotBack(aside, dir, detail);
+        }
+      }
+      const why = err instanceof InstallError ? err.render : () => (err as Error).message;
+      // An update cancelled and put back has nothing more to say: the card says the copy is still there.
+      if (job.abort.signal.aborted) job.finish('cancelled', putBack ?? (job.update ? undefined : () => t().cliInstallCancelled));
+      else job.finish('failed', putBack ? () => `${why()} ${putBack!()}` : why);
     } finally {
       this.hooks.changed?.(p);
     }

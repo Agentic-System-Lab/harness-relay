@@ -7,9 +7,10 @@ import { LogoSpinner } from './Logo';
 
 /**
  * A CLI's install from its card in Settings: an Install button when the CLI is not found (or why it
- * cannot be installed here), its install under way with the installer's output, and Remove for a CLI
- * Harness Relay installed, which deletes only the folder it installed it in (`src/server/cliInstall.ts`).
- * `onChanged`: a removal (or an install refused) changed the CLI's status and executable path.
+ * cannot be installed here), its install under way with the installer's output, and for a CLI Harness
+ * Relay installed, Update when there is one to offer (`cliUpdate`: too old, or older than the version
+ * checked) and Remove, which deletes only the folder it installed it in (`src/server/cliInstall.ts`).
+ * `onChanged`: a removal (or an install or update refused) changed the CLI's status and executable path.
  */
 export function CliInstall({
   provider,
@@ -45,20 +46,19 @@ export function CliInstall({
     }
   };
 
-  // Too old and ours: removed, then installed again, current, in the same folder. Each answer is shown as
-  // it comes, and the status asked again whatever happened: an install refused after the removal (its
-  // program gone since, say) leaves the card true to what is there, with Install.
+  // Ours, too old or older than the version checked: the server installs the new one in its place,
+  // keeping this one until it runs (and when it does not), in the background as an install. The status is
+  // asked again when the update is refused (its program gone since, say), so the card stays true to it.
   const update = async () => {
     setBusy(true);
     setNote({ text: '' });
     try {
-      onView(await api.removeCli(provider));
-      onView(await api.installCli(provider));
+      onView(await api.updateCli(provider));
     } catch (e) {
       setNote({ text: (e as Error).message, error: true });
+      await onChanged();
     } finally {
       setBusy(false);
-      await onChanged();
     }
   };
 
@@ -66,25 +66,45 @@ export function CliInstall({
   const job = view.job;
 
   if (shown.kind === 'ours') {
+    const { update: offer, failed } = shown;
     return (
       <div className="cli-install ours">
-        <span className="muted small">
+        {failed?.state === 'failed' && (
+          <div className="login-panel failed">
+            <div className="login-state">
+              <strong>{i.updateFailed}</strong>
+            </div>
+            {failed.error && <p className="error-line">{failed.error}</p>}
+            <p className="muted small">{i.updateKept}</p>
+            <details className="login-output">
+              <summary className="small muted">{i.output}</summary>
+              <pre>{failed.log.trim() || i.noOutput}</pre>
+            </details>
+          </div>
+        )}
+        {failed?.state === 'cancelled' && <p className="muted small">{i.updateCancelled}</p>}
+        <span className="muted small cli-install-where">
           {i.installedHere(view.dir)}
           {!shown.inUse && i.notInUse}
         </span>
-        {shown.update && (
-          <button className="primary small-button" disabled={busy} onClick={() => void update()}>
-            {i.update(label)}
+        {/* Together, beside the folder while it keeps about 12rem, else below it: the folder yields, never them. */}
+        <span className="cli-install-actions">
+          {offer && (
+            <button className="primary small-button" disabled={busy} onClick={() => void update()}>
+              {offer.to ? i.updateTo(offer.to) : i.update(label)}
+            </button>
+          )}
+          <button
+            className="ghost small-button"
+            disabled={busy}
+            onClick={() => confirm(i.confirmRemove(label, view.dir)) && void act(() => api.removeCli(provider), i.removed(label), true)}
+          >
+            {i.remove}
           </button>
+        </span>
+        {offer && (
+          <p className="muted small">{offer.tooOld || !offer.to || !offer.from ? i.updateHint : i.behind(label, offer.from, offer.to)}</p>
         )}
-        <button
-          className="ghost small-button"
-          disabled={busy}
-          onClick={() => confirm(i.confirmRemove(label, view.dir)) && void act(() => api.removeCli(provider), i.removed(label), true)}
-        >
-          {i.remove}
-        </button>
-        {shown.update && <p className="muted small">{i.updateHint}</p>}
         {note.text && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}
       </div>
     );
@@ -108,9 +128,9 @@ export function CliInstall({
       <div className="cli-install login-panel running" aria-live="polite">
         <div className="login-state">
           <LogoSpinner />
-          <strong>{i.installing(label)}</strong>
+          <strong>{job.update ? i.updating(label) : i.installing(label)}</strong>
           <button className="ghost small-button" disabled={busy} onClick={() => void act(() => api.cancelCliInstall(provider))}>
-            {i.cancel}
+            {job.update ? i.cancelUpdate : i.cancel}
           </button>
         </div>
         <pre className="cli-install-log">{logTail(job.log) || i.noOutput}</pre>

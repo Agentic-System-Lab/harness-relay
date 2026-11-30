@@ -49,7 +49,7 @@ import {
 import { hasNativePanel, hasSubagents } from '../native';
 import { CliFeatures } from './CliFeatures';
 import { AgentEnvSettings } from './AgentEnvSettings';
-import { assistantReadiness, statusBeforeInstall } from '../clis';
+import { assistantReadiness, cliUpdate, statusBeforeInstall } from '../clis';
 import { useCliInstalls } from '../useCliInstalls';
 import { PROVIDER_COLOR, accountName, accountOf, accountState, inheritModelLabel, switchProvider, type ModelChoice } from '../util';
 import { AccountPicker } from './AccountPicker';
@@ -564,13 +564,13 @@ function MembersOverview({
   const a = t.settings.assistants;
   const states = PROVIDERS.map((provider) => {
     const status = providers.find((s) => s.provider === provider);
+    const install = installs.find((i) => i.provider === provider);
     return {
       provider,
-      state: assistantReadiness(
-        status,
-        installs.find((i) => i.provider === provider),
-      ),
+      state: assistantReadiness(status, install),
       installed: status?.installed,
+      // A newer version checked for the copy Harness Relay installed: said on its row, offered on its card.
+      update: cliUpdate(status, install),
     };
   });
   const readyStates = states.filter(({ provider }) => ready.has(provider));
@@ -600,11 +600,14 @@ function MembersOverview({
       )}
       {readyStates.length > 0 && (
         <ul className="settings-member-list">
-          {readyStates.map(({ provider, state }) => (
+          {readyStates.map(({ provider, state, update }) => (
             <li key={provider}>
               <a href={settingsHref(provider)} onClick={go(provider)} className="settings-member-row">
                 <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
-                <span className="settings-member-name">{PROVIDER_LABEL[provider]}</span>
+                <span className="settings-member-name">
+                  {PROVIDER_LABEL[provider]}
+                  {update?.to && <small>{a.updateAvailable(update.to)}</small>}
+                </span>
                 <span className="settings-member-state">
                   <CheckIcon size={13} />
                   {state.kind === 'ready' && state.account ? a.readyAccount(accountName(state.account, t)) : a.ready}

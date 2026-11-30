@@ -1345,7 +1345,11 @@ export function createApp({
   // Install a CLI in the background into a folder of its own (`cliInstall.ts`); poll GET /api/clis.
   app.post('/api/clis/:provider/install', (c) => c.json(clis.install(provider(c))));
 
-  // Stop the install under way.
+  // Update what Harness Relay installed of a CLI in the background (the version an install puts in
+  // now; the copy there stays when it fails); poll GET /api/clis, stop it as an install.
+  app.post('/api/clis/:provider/update', (c) => c.json(clis.update(provider(c))));
+
+  // Stop the install (or update) under way.
   app.delete('/api/clis/:provider/install', (c) => c.json(clis.cancel(provider(c))));
 
   // Delete what Harness Relay installed of a CLI (only that: never a CLI installed another way).
