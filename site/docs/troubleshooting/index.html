@@ -349,6 +349,10 @@
                 <td>Expected: they end their turn after any refusal, and never see your note. Say what to do instead in your next message.</td>
               </tr>
               <tr>
+                <th scope="row">On a Linux server, Copilot does not start: <i>GitHub CLI token lookup timed out</i></th>
+                <td>Copilot asks the GitHub CLI for your token as it starts, which waits while the system keyring is locked (no desktop session). On its own models, set a GitHub token for Copilot under <b>Settings → Members</b>; on your own model connections it is not affected.</td>
+              </tr>
+              <tr>
                 <th scope="row"><b>Connection lost, reconnecting…</b> does not go away</th>
                 <td>Harness Relay's server stopped or is restarting; the page reconnects by itself once it is back. In the desktop app, <b>Start server</b> in its menu starts it again.</td>
               </tr>

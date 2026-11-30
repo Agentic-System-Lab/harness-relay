@@ -105,7 +105,8 @@ import { guardGlobs, isGuarded, type WriteGuard } from '../writeGuard';
  * - On the user's own endpoint it runs with its BYOK variables (`COPILOT_PROVIDER_*`): chat completions
  *   at the endpoint's base URL, the effort sent as `reasoning_effort`. And offline (`COPILOT_OFFLINE=true`):
  *   it contacts GitHub for nothing (no sign-in, telemetry, web tools, GitHub MCP server or self-update),
- *   while MCP servers on this computer, Harness Relay's own tools among them, still connect. Copilot
+ *   while the MCP servers it is given still connect: Harness Relay's own tools and the tool library's
+ *   servers, on this computer or elsewhere. Copilot
  *   1.0.117 otherwise asks the GitHub CLI for the user's token as it starts (`gh auth token --user
  *   <login>`, new since 1.0.109), which on a Linux whose keyring is locked (a server without a desktop
  *   session) waits for it to be unlocked: Copilot gives up after 5 seconds and does not start at all
