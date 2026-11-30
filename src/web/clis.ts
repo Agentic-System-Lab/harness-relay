@@ -18,7 +18,7 @@ import {
  * - `running`: its install under way, with Cancel and the installer's output so far;
  * - `running`: its install (or update, `job.update`) under way, with Cancel and the installer's output so far;
  * - `ours`: Harness Relay installed it, with Remove (`inUse`: the CLI's executable path is that program;
- *   `update`: the update offered, `cliUpdate`; `back`: the copy an update replaced, kept to go back to,
+ *   `update`: the update offered, `cliUpdate`; `back`: the copy an update replaced, kept to roll back to,
  *   `cliBack`; `failed`: an update that failed or was cancelled since, which left this copy in place,
  *   with how it ended).
  *
@@ -62,8 +62,7 @@ export function cliInstallShown(status: ProviderStatus | undefined, view: CliIns
  *   version: `CliInstallView.installs`);
  * - or older than the version an install puts in now (`to`, the one this Harness Relay was checked
  *   with): installed by an earlier Harness Relay, which was checked with an older one.
- * `from`: the version it says it is. Undefined when there is none to offer, nor when the copy kept to
- * go back to is that version already (the user went back from it): Go back switches to it.
+ * `from`: the version it says it is. Undefined when there is none to offer.
  */
 export interface CliUpdate {
   tooOld: boolean;
@@ -80,14 +79,12 @@ export function cliUpdate(status: ProviderStatus | undefined, view: CliInstallVi
   const from = status.version;
   if (status.tooOld) return { tooOld: true, ...(to ? { to } : {}), ...(from ? { from } : {}) };
   if (!status.installed || !to || !from || versionBefore(from, to) !== true) return undefined;
-  const kept = ours.previous?.version;
-  if (kept && versionBefore(kept, to) === false) return undefined;
   return { tooOld: false, to, from };
 }
 
 /**
- * The copy an update replaced, kept beside Harness Relay's own to go back to (`installed.previous`),
- * which Settings offers to switch to: while the copy in use is Harness Relay's and nothing is under way,
+ * The copy an update replaced, kept beside Harness Relay's own to roll back to (`installed.previous`),
+ * which Settings offers to roll back to: while the copy in use is Harness Relay's and nothing is under way,
  * unless it is too old to run. `version`: its version, when its install recorded one.
  */
 export interface CliBack {
