@@ -257,9 +257,16 @@ describe('the other CLIs', () => {
   };
   const limits = { sessions: 20, perSession: 800, total: 10_000 };
   const readersOf = (...clis: string[]) => READERS.filter((r) => clis.includes(r.cli));
-  const readAll = (clis: string[], env: NodeJS.ProcessEnv, home: string, relay?: RelayRuns) => {
+  /** `platform`: where the CLI's places are looked for (the tests that write them where macOS and Linux keep them say so). */
+  const readAll = (
+    clis: string[],
+    env: NodeJS.ProcessEnv,
+    home: string,
+    relay?: RelayRuns,
+    platform: NodeJS.Platform = process.platform,
+  ) => {
     const readers = readersOf(...clis);
-    return readOutside(readers, outsideFolders(readers, env, home, process.platform), Date.UTC(2026, 10, 20), limits, relay);
+    return readOutside(readers, outsideFolders(readers, env, home, platform), Date.UTC(2026, 10, 20), limits, relay);
   };
 
   describe('Copilot', () => {
@@ -561,7 +568,8 @@ describe('the other CLIs', () => {
     );
 
     it('reads what the user typed in their own sessions, not the turn context, a tool result, or a scheduled, subagent or recipe session', async () => {
-      expect(await readAll(['goose'], {}, home)).toEqual([
+      // Written where Goose keeps it on macOS and Linux (Windows' place, under %APPDATA%, is checked below).
+      expect(await readAll(['goose'], {}, home, undefined, 'linux')).toEqual([
         { cli: 'goose', project: '/home/me/ops', at: ms(28), prompts: ['rotate the logs'] },
       ]);
       expect(existsSync(`${db}-shm`)).toBe(false);
