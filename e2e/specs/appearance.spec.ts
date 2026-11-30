@@ -203,13 +203,17 @@ test.describe('the guided tour', () => {
     });
     await page.reload();
     await appShown(page);
-    await expect(nudge(page)).toContainText('The guided tour has 6 topics you have not read.');
+    await expect(nudge(page)).toContainText('The guided tour has 7 topics you have not read.');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
+    // Getting a member ready changed since: it tells of the lead member's long-term memory and suggestions now.
+    await expect(shown(page)).toHaveText('Get a member ready');
+    await expect(tour(page)).toContainText('The lead member keeps long-term memory and suggests topics to explore, both on.');
+    await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
     await expect(tour(page)).toContainText('mic, attach files or folders');
     await expect(listed(page, 'While the team works')).toContainText('Updated');
     await expect(listed(page, 'After a reply')).toContainText('Updated');
-    await expect(listed(page, 'Lead member')).not.toContainText('Updated');
+    await expect(listed(page, 'Labs')).not.toContainText('Updated');
     // The chat's computer is new since then: unread, not updated; the apps topic, now with the tool library, updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await expect(listed(page, 'Common apps')).toContainText('Updated');
@@ -226,17 +230,14 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Long-term memory and suggestions to explore, Labs' before: the lead member's, on by default.
-    await listed(page, 'Lead member').click();
-    await expect(tour(page)).toContainText('long-term memory');
-    await expect(tour(page)).toContainText('suggests topics to explore');
-    await expect(tour(page)).toContainText('Both are on');
-    await tour(page).getByRole('link', { name: 'Open its settings' }).click();
-    await expect(page).toHaveURL(/#\/settings\/lead$/);
-    await expect(page.locator('#settings-lead')).toBeInViewport();
-    // Its two rows, folded until opened.
-    await expect(page.locator('#settings-lead').getByRole('group', { name: 'Long-term memory', exact: true })).toBeVisible();
-    await expect(page.locator('#settings-lead').getByRole('group', { name: 'Suggestions to explore', exact: true })).toBeVisible();
+    // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now).
+    await listed(page, 'Labs').click();
+    await expect(tour(page)).toContainText('CodeAct');
+    await expect(tour(page)).toContainText('RLM');
+    await expect(tour(page)).not.toContainText('long-term memory');
+    await tour(page).getByRole('link', { name: 'Open Labs' }).click();
+    await expect(page).toHaveURL(/#\/settings\/labs$/);
+    await expect(page.locator('#settings-labs')).toBeInViewport();
     await page.goBack();
     await page.reload();
     await appShown(page);

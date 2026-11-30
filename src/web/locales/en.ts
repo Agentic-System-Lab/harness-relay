@@ -3925,7 +3925,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add any member under Settings (install it or sign in), and you can start. Open-source members need no sign-in: add an API key or endpoint under Model connections.',
+        body: 'Add any member under Settings (install it or sign in); open-source ones need an API key or endpoint. The lead member keeps long-term memory and suggests topics to explore, both on.',
         action: 'Open Settings',
       },
       {
@@ -3962,9 +3962,9 @@ export const en: Messages = {
         action: 'Install Cua',
       },
       {
-        title: 'Lead member',
-        body: 'Besides building teams, the lead member keeps long-term memory across chats and suggests topics to explore, learning what you decline. Both are on; adjust or turn them off in its settings.',
-        action: 'Open its settings',
+        title: 'Labs',
+        body: 'Where supported, try CodeAct to let members script the tools, or RLM to read long texts in parts. Both off by default.',
+        action: 'Open Labs',
       },
     ],
   },

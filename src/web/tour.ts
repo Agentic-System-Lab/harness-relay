@@ -9,7 +9,7 @@ export const TOUR_VERSION = 53;
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
-  { id: 'agents', revision: 39 }, // signing in, the open agents' model connections
+  { id: 'agents', revision: 53 }, // signing in, the open agents' model connections, the lead member's memory and suggestions
   { id: 'chat', revision: 51 }, // examples, More settings, attachments, dictation and the team the lead builds
   { id: 'team', revision: 51 }, // replies as they come, the reminder of what needs a decision, the Files panel
   { id: 'replies', revision: 51, introduced: 47 }, // whoever answered alone answers next, share through a reply, each stage's usage
@@ -17,7 +17,7 @@ export const TOUR_STEPS = [
   { id: 'automations', revision: 44 },
   { id: 'apps', revision: 50 }, // common apps and the tool library
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'lead', revision: 53, introduced: 53 }, // long-term memory and suggestions to explore (Labs' before)
+  { id: 'labs', revision: 53, introduced: 48 }, // CodeAct and RLM (memory and suggestions went to the lead member: agents)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];
