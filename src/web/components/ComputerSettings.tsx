@@ -132,9 +132,10 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
       const now = await api.computerSettings(false);
       setView(now);
       const { offered, version, on } = cuaRollback(now);
-      if (!offered || !version || !confirm(r.confirmRollback(version, now.cua?.version ?? '', on))) return;
+      if (!offered || !version || !now.cua || !confirm(r.confirmRollback(version, now.cua.version, on))) return;
+      const started = await api.rollbackCua();
       setRolledBackHere(true);
-      setView(await api.rollbackCua());
+      setView(started);
       setError('');
     } catch (err) {
       setError((err as Error).message);
@@ -172,7 +173,7 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
       <p className="small muted">
         {[view && (!view.cua || updatable) ? r.installs(view.installs) : '', r.where].filter(Boolean).join(t.filesEdit.sentenceGap)}
       </p>
-      {view && (!view.cua || updatable) && (
+      {view && (!view.cua || updatable) && !rollingBack && (
         <AppDependencyInstall
           name="cua"
           onReady={() => load()}

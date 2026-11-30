@@ -971,7 +971,7 @@ export class ComputerService {
       });
     }
     const outdated = cuaOutdated(found);
-    const previous = this.updating || this.removal?.state === 'running' ? undefined : this.deps.previous?.();
+    const previous = this.updating || this.removal?.state === 'running' ? undefined : this.rollbackTo(found);
     return {
       ...(found && !found.tooOld
         ? { cua: { version: found.version, own: found.own, path: found.bin, ...(outdated ? { outdated } : {}) } }
@@ -1002,6 +1002,15 @@ export class ComputerService {
 
   private rollingBack(): boolean {
     return this.rollbackJob?.state === 'running';
+  }
+
+  /**
+   * The copy kept to roll back to, offered only over Harness Relay's own copy in use: never over the user's own
+   * (Harness Relay's put back would be started in its place), nor where there is none that starts (Settings offers
+   * the install then, which a rollback must not run beside: `installCua()` publishes only a copy that ran).
+   */
+  private rollbackTo(found: ReturnType<typeof findCua> | undefined): { version: string } | undefined {
+    return found && !found.tooOld && found.own ? this.deps.previous?.() : undefined;
   }
 
   /** Why no computer starts now: Cua is being updated, or rolled back. */
@@ -1122,7 +1131,7 @@ export class ComputerService {
     if (this.removal?.state === 'running') throw new HttpError(409, t().computer.rollback.removing);
     if (this.updating) throw new HttpError(409, t().computer.rollback.updating);
     const rollback = this.deps.rollback;
-    if (!rollback || !this.deps.previous?.()) throw new HttpError(409, t().computer.rollback.none);
+    if (!rollback || !this.rollbackTo(this.deps.found?.())) throw new HttpError(409, t().computer.rollback.none);
     const job = new InstallJob();
     this.rollbackJob = job;
     job.ended = this.runRollback(job, rollback);

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -303,6 +304,9 @@ describe('installing Cua', () => {
     // The end-to-end tests' fake is Harness Relay's own copy at this version: never outdated there.
     expect(read('e2e/fake-cli/fake-cua.cjs')).toContain(`'cua ${CUA_VERSION}\\n'`);
     expect(read('e2e/specs/computer.spec.ts')).toContain(`Cua ${CUA_VERSION} (installed by Harness Relay)`);
+    // Its single executable (Windows) is checked against this version, never one written there.
+    expect(read('e2e/support/fake-cli.ts')).toContain('[cua, cuaVersionRe]');
+    expect(read('e2e/support/fake-cli.ts')).toContain("new RegExp('^cua ' + CUA_VERSION");
   });
 
   it('calls its own copy outdated when an older Harness Relay installed it, too old below the minimum; never the user’s own', () => {
@@ -402,6 +406,32 @@ describe.skipIf(process.platform === 'win32')('keeping the copy an update replac
     expect(previousCua(folder)).toEqual({ version: '0.31.0' });
     // Nothing else left beside them: no download, no copy on its way.
     expect(readdirSync(dirname(folder)).sort()).toEqual(['cua', 'cua.previous']);
+  });
+
+  it('keeps nothing it cannot vouch for: what is left of a copy kept before that could not be deleted is never offered', async () => {
+    const folder = join(root, 'keep-locked', 'cua');
+    putCua(folder, '0.31.0');
+    putCua(cuaPreviousFolder(folder), '0.31.1');
+    // The copy kept before cannot be written: neither deleted nor moved aside, its `cua` (0.31.1) stays.
+    chmodSync(cuaPreviousFolder(folder), 0o555);
+    try {
+      const job = new InstallJob();
+      await withLang('en', () => installCua(job, { folder, ...standInRelease() }));
+      // The update stands, says it kept nothing, and offers no rollback to what is left.
+      expect(versionOf(folder)).toBe(CUA_VERSION);
+      expect(job.view().log).not.toContain('Kept Cua');
+      expect(previousCua(folder)).toBeUndefined();
+      await withLang('en', async () => expect(rollbackCua(new InstallJob(), folder)).rejects.toThrow('No earlier copy of Cua is kept'));
+    } finally {
+      chmodSync(cuaPreviousFolder(folder), 0o755);
+    }
+    // Remove Cua clears it, and its mark.
+    await uninstallCua(folder, () => undefined);
+    expect(readdirSync(dirname(folder))).toEqual([]);
+    // A later update keeps the copy it replaces again.
+    putCua(folder, '0.31.0');
+    await installCua(new InstallJob(), { folder, ...standInRelease() });
+    expect(previousCua(folder)).toEqual({ version: '0.31.0' });
   });
 
   it('keeps none over a copy the computer tools cannot start, and a first install deletes one kept before', async () => {
@@ -516,13 +546,14 @@ describe('putting a new copy in place', () => {
 describe('removing Cua’s program', () => {
   it('deletes the copy kept to roll back to with its own', async () => {
     const folder = join(root, 'uninstall-kept', 'cua');
-    for (const at of [folder, cuaPreviousFolder(folder)]) {
+    for (const at of [folder, cuaPreviousFolder(folder), join(dirname(folder), 'cua-rollback-x1', 'runtime')]) {
       mkdirSync(at, { recursive: true });
       writeFileSync(join(at, process.platform === 'win32' ? 'cua.exe' : 'cua'), 'x');
     }
+    // Another program's folder beside them stays.
+    mkdirSync(join(dirname(folder), 'gh'));
     expect(await uninstallCua(folder, () => undefined)).toEqual({ removed: true });
-    expect(existsSync(folder)).toBe(false);
-    expect(existsSync(cuaPreviousFolder(folder))).toBe(false);
+    expect(readdirSync(dirname(folder))).toEqual(['gh']);
   });
 
   it('deletes its own copy, never the user’s own', async () => {
@@ -1444,6 +1475,8 @@ describe('the chat’s computer', () => {
       expect(() => service.startImage()).toThrow('Cua is being rolled back: the desktop image is downloaded once it is done.');
       expect(() => service.startRemoval()).toThrow('Cua is being rolled back: it cannot be removed now.');
       expect(service.installGuard().refuse()).toBe('Cua is being rolled back: it cannot be updated now.');
+      await expect(service.removeByName(NAME)).rejects.toThrow(/Cua is being rolled back/);
+      await expect(service.viewerLink('c1')).rejects.toThrow(/Cua is being rolled back/);
       // Asked again while it runs: the same rollback.
       service.startRollback();
       expect(rollback).toHaveBeenCalledTimes(1);
@@ -1464,6 +1497,57 @@ describe('the chat’s computer', () => {
     expect(after.image?.job).toBeDefined();
     expect(service.unavailable()).toBeUndefined();
     await service.shutdown();
+  });
+
+  it('offers a rollback only over Harness Relay’s own copy in use, never over the user’s own or where none starts', async () => {
+    const kept = { previous: () => ({ version: '0.31.0' }), rollback: async () => '0.31.0' };
+    for (const found of [{ bin: '/home/u/.local/bin/cua', version: '0.31.7', own: false }, undefined]) {
+      const { service } = setup({ ...kept, found });
+      expect((await service.settingsView(false, () => [])).previous).toBeUndefined();
+      await withLang('en', async () => expect(() => service.startRollback()).toThrow('No earlier copy of Cua is kept to roll back to.'));
+      await service.shutdown();
+    }
+    const own = setup(kept);
+    expect((await own.service.settingsView(false, () => [])).previous).toBe('0.31.0');
+    await own.service.shutdown();
+  });
+
+  it('stops a rollback at shutdown and waits for one swapping its copies; one not swapping yet does not start', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let stopped: boolean | undefined;
+    let swapping = false;
+    const { service } = setup({
+      previous: () => ({ version: '0.31.0' }),
+      rollback: async (job) => {
+        swapping = true;
+        await held;
+        stopped = job.abort.signal.aborted;
+        job.abort.signal.throwIfAborted();
+        return '0.31.0';
+      },
+    });
+    service.startRollback();
+    await vi.waitFor(() => expect(swapping).toBe(true));
+    let down = false;
+    const shutdown = service.shutdown().then(() => {
+      down = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(down).toBe(false);
+    release();
+    await shutdown;
+    expect(stopped).toBe(true);
+    expect((await service.settingsView(false, () => [])).rollback?.state).toBe('cancelled');
+    // Stopped before its swap: none.
+    swapping = false;
+    const early = setup({ previous: () => ({ version: '0.31.0' }), rollback: async () => ((swapping = true), '0.31.0') });
+    early.service.startRollback();
+    await early.service.shutdown();
+    expect(swapping).toBe(false);
+    expect((await early.service.settingsView(false, () => [])).rollback?.state).toBe('cancelled');
   });
 
   it('rolls back only to a copy kept, never while Cua is updated or removed; a rollback that fails says why', async () => {

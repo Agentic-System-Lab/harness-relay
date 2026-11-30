@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
-import { mkdtemp, rename, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, posix, win32 } from 'node:path';
+import { basename, dirname, join, posix, win32 } from 'node:path';
 import { InstallError, type InstallJob } from '../cliInstall';
 import { findOnPath, isProgram } from '../executable';
 import { t } from '../i18n';
@@ -69,6 +69,9 @@ export const cuaFolder = () => join(cliFolder(), 'cua');
 
 /** Where Settings keeps the copy its last update replaced, to roll back to: `clis/cua.previous`. */
 export const cuaPreviousFolder = (folder = cuaFolder()) => folder + '.previous';
+
+/** Beside it, a mark that what it holds is not a copy to roll back to (it could not be taken away). */
+const staleMark = (folder: string) => cuaPreviousFolder(folder) + '.stale';
 
 const cuaExe = (folder: string) => join(folder, process.platform === 'win32' ? 'cua.exe' : 'cua');
 
@@ -148,6 +151,7 @@ function versionIn(folder: string, probe = probeVersion): string | undefined {
  * enough for the computer tools and is another version than Harness Relay's own copy; undefined when there is none.
  */
 export function previousCua(folder = cuaFolder(), probe = probeVersion): { version: string } | undefined {
+  if (existsSync(staleMark(folder))) return undefined;
   const version = versionIn(cuaPreviousFolder(folder), probe);
   if (!version || !atLeast(version, CUA_MIN_VERSION) || version === versionIn(folder, probe)) return undefined;
   return { version };
@@ -183,8 +187,9 @@ interface CuaInstallHost extends ArchiveHost {
 }
 
 /**
- * Removes `cua` as Settings' Remove Cua ends: Harness Relay's own copy (`clis/cua`) and the one kept to roll back
- * to (`clis/cua.previous`), never the user's own, whose path is given back to say it stays.
+ * Removes `cua` as Settings' Remove Cua ends: Harness Relay's own copy (`clis/cua`), the one kept to roll back to
+ * (`clis/cua.previous`) and what a rollback stopped half way left beside them (`clis/cua-rollback-…`), never the
+ * user's own, whose path is given back to say it stays.
  */
 export async function uninstallCua(folder = cuaFolder(), found = findCua): Promise<{ removed: true } | { kept: string } | undefined> {
   let removed = false;
@@ -193,6 +198,13 @@ export async function uninstallCua(folder = cuaFolder(), found = findCua): Promi
       await rm(dir, { recursive: true, force: true, maxRetries: 3 });
       removed = true;
     }
+  await rm(staleMark(folder), { force: true });
+  const left = basename(folder) + '-rollback-';
+  for (const name of await readdir(dirname(folder)).catch(() => [] as string[]))
+    if (name.startsWith(left))
+      await rm(join(dirname(folder), name), { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+        // What cannot be deleted stays: Remove Cua's own copy is gone all the same.
+      });
   versions.clear();
   const theirs = found();
   if (theirs) return { kept: theirs.bin };
@@ -237,8 +249,31 @@ export async function installCua(
     { progress: (done, total) => job.progress(done, total), ...host, keep },
   );
   versions.clear();
-  if (keep && replaced && existsSync(cuaExe(previous))) job.append(t().computer.rollback.kept(replaced, previous) + '\n');
-  else await rm(previous, { recursive: true, force: true, maxRetries: 3 });
+  // Kept only when the copy there is the one replaced (not what is left of one kept before, its deletion failed).
+  if (keep && replaced && versionIn(previous) === replaced) {
+    await rm(staleMark(folder), { force: true });
+    job.append(t().computer.rollback.kept(replaced, previous) + '\n');
+  } else await dropKept(folder);
+}
+
+/**
+ * Takes away what `clis/cua.previous` holds when it is not the copy to roll back to: deleted, or where that fails
+ * (a folder it cannot write), moved aside with what a rollback leaves (`clis/cua-rollback-…`, which Remove Cua
+ * clears), so that Settings never offers it. The install it follows stands either way.
+ */
+async function dropKept(folder: string): Promise<void> {
+  const previous = cuaPreviousFolder(folder);
+  try {
+    await rm(previous, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    try {
+      await rename(previous, join(await mkdtemp(folder + '-rollback-'), 'stale'));
+    } catch {
+      // Left where it is, marked: never offered (Remove Cua tries again).
+      await writeFile(staleMark(folder), '').catch(() => undefined);
+    }
+  }
+  versions.clear();
 }
 
 /**
