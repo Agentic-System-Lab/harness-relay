@@ -12887,30 +12887,85 @@ summary:focus-visible,
 }
 
 /* Who works now (design: the member status row): each member's name in its colour, what it does in words,
-   a pulsing blue dot while it works, a green check once done, red when it failed. One at a time works in turn. */
+   a pulsing blue dot while it works, a green check once done, red when it failed. One at a time works in turn
+   (relay), several at once in parallel. */
 .team-status {
+  /* The faded edge where members are scrolled out of sight (design language 3); how far from the start
+     ChatView brings the member at work, past the fade and the gap, so that the end of the member before
+     it (its check mark, its dot) fades in there whole; and the room ChatView makes after the last member,
+     so that the member at work comes first however late it is. */
+  --status-fade: 24px;
+  /* A length as it is (ChatView reads it): the fade's 24px and the gap's 16px. */
+  --status-inset: 40px;
+  --status-tail: 0px;
   list-style: none;
   max-width: 840px;
-  /* A line over the box (see --context-line): its members in its middle, down to what follows it. On two
-     lines (three members on a phone) it keeps the room one line has above and below them, (32 − 22) / 2,
-     rather than its first members touching the messages over it. */
+  /* A line over the box (see --context-line): its members in its middle, down to what follows it. Always
+     one line: where the members do not all fit (a phone), it scrolls sideways, without a scroll bar, and
+     ChatView brings the member at work to its start. */
   margin: 0 auto;
   padding: calc((var(--context-line) - 22px) / 2) 0;
+  /* The members' offset parent, which ChatView measures them in. */
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  align-content: center;
   min-height: var(--context-line);
-  gap: 4px 16px;
+  gap: 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   font-size: 14px;
   line-height: 22px;
 }
 
+.team-status::-webkit-scrollbar {
+  display: none;
+}
+
+/* The room after the last member (none in the gap before it, which the negative margin takes back). */
+.team-status::after {
+  content: '';
+  flex: none;
+  width: var(--status-tail);
+  height: 1px;
+  margin-inline-start: -16px;
+}
+
+/* An edge with members past it fades out (data-more, set by ChatView as the row scrolls): at the start,
+   where the member before the one at work shows a little, and at the end. */
+.team-status[data-more] {
+  --fade-start: 0px;
+  --fade-end: 0px;
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+}
+
+.team-status[data-more~='start'] {
+  --fade-start: var(--status-fade);
+}
+
+.team-status[data-more~='end'] {
+  --fade-end: var(--status-fade);
+}
+
+/* A row that scrolls, with no button in it, is a stop for the keyboard in Chromium (its arrow keys scroll it):
+   its ring inside it, where the mask, gone while it has focus, would not hide it. */
+.team-status:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+  mask-image: none;
+}
+
+/* Each member whole, side by side; one too long for the row (a long name) is as wide as fits between where
+   the member at work starts and the faded right edge, and its name gives way. */
 .member-state {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: calc(100% - var(--status-inset) - var(--status-fade));
 }
 
 .member-state b {

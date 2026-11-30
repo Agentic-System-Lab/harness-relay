@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 56 個 spec 檔、729 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 56 個 spec 檔、732 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -55,7 +55,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 44 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 28 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
-| [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 22 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
+| [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 24 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
 | [工作目錄與其他資料夾](#工作目錄與其他資料夾) | [`folders.spec.ts`](specs/folders.spec.ts) | 34 | [架構 → 多個工作目錄](../docs/architecture.zh-TW.md#多個工作目錄)、[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md) |
 | [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [各平台的作業系統沙箱 → Harness Relay 自己的沙箱](../docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)、[開源 agent → Harness Relay 的沙箱](../docs/open-agents.zh-TW.md#harness-relay-的沙箱) |
@@ -92,7 +92,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 35 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 36 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -369,6 +369,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 驗證內容 |
 | --- | --- | --- |
 | 從「檔案」試用靜態網站 | Claude Code | 資料夾會直接開啟並載入 JavaScript 模組，全程不需設定 Docker。網頁出現後，工具列有**重新整理**、**在新視窗開啟**與**發布**，步驟（準備 → 建置 → 啟動）也不見了。修改原始檔後重建可以看見新頁面。錯誤與原本的草稿一起保留，手機上可以回到仍在執行的預覽。停止後 frame 移除。 |
+| 「預覽已開啟。」在它那一行的正中間，介於摘要列的線和頁面之間（2 個情境，英文與中文） | Claude Code | 從「檔案」預覽一個靜態網站，頁面的時鐘停住讓那一行留著：它從摘要列的線一直延伸到頁面，沒有外距，字（從截圖的像素量）離上緣和離下緣一樣遠，差距在 `inLineTolerance()` 以內。 |
 | 桌面 app 視窗裡的「在新視窗開啟」 | Claude Code | user agent 帶著 Electron 的名稱，`window.open()` 也像 app 的視窗那樣回傳 null（它的防護會拒絕空白頁，並把不是伺服器的網頁交給預設瀏覽器開啟）：**在新視窗開啟**（Open in new window）的提示說明會在預設瀏覽器開啟，頁面不先開空白分頁，而是直接開啟預覽的一次性網址（`_blank`、`noopener,noreferrer`），也不說彈出式視窗被擋下；另一個沒有登入 Relay 的瀏覽器，用這個網址就能打開網頁。 |
 | 大到無法整個複製的工作目錄最上層的網頁 | Claude Code | 旁邊的資料夾有 4,097 個檔案時，在工作目錄最上層按 **Preview this folder**，會開啟它的 `index.html` 並帶著它引用的樣式表（標題是紅色），面板說明只帶了網頁和它引用的檔案。 |
 | 平行成員回覆中的同名檔案 | Claude Code、Codex | 手機上，團隊寫出的網頁不會自動打開，改由卡片提供。每個連結可繼續下載，預覽則開啟該成員自己的版本。在 320 CSS 像素寬的手機上，內嵌網頁能使用整個面板寬度，標題列按鈕也都在畫面內。 |
@@ -921,9 +922,10 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 「檔案」裡檔案的動作排成一行，⋯ 的「複製路徑」在畫面內打開（2 個情境，英文與中文） | — | 在 412 與 360px 打開 Markdown 檔：編輯、預覽／原始內容、下載、重新整理與 ⋯ 在同一行（編輯與下載只顯示圖示，螢幕閱讀器仍讀得到名稱），預覽與原始內容完整顯示；⋯ 的選單（有**複製路徑**）在畫面內打開。 |
 | 設定的分類在頁面捲動時固定在頂端，在選單按鈕旁 | — | 頁面頂端時在標題下；捲動後在最上方，與選單按鈕的垂直中線相差不超過 1px，排在它旁邊，從那裡仍能打開**進階**（Advanced）；連結打開的卡片（`#/settings/voice`）出現在它下方。 |
 | 用觸控時，輸入框上方的每一行一直延伸到輸入框，從一行的上緣到輸入框，字在正中間 | Claude Code | 和用滑鼠時一樣（見「成員如何輪流發言」），這一行高 32px：**改問全隊**（Ask the whole team）與回覆的圖示有 44px 的觸控範圍，最後一則回覆的不伸出訊息列表的底；在平板寬度，點回覆的圖示時點到的是圖示。 |
-| 成員狀態列排成兩行時，上下仍留一行時的空間 | Claude Code | 三位成員工作中（Analyst、Critic、Synthesizer），在 Pixel 7 上排成兩行：從上緣到第一行的頭像、從最後一行的頭像到下緣，和排成一行時（平板寬度，三位放得下）相差不超過半個像素，第一行不會貼著上方的訊息。 |
+| 成員狀態列永遠只有一行，每次換人工作時把正在工作的成員捲到最前面，結束後滑回出錯的那位 | Claude Code、Codex、Grok | 三位成員依序回答（圓桌）：Analyst（Claude Code）一開始就出錯（`e2e:error@claude`），Critic（Codex）與 Synthesizer（Grok）各花四秒，在 Pixel 7 的寬度放不下。那一列仍只有一行、32px 高，可以橫向捲動。接著 Critic、最後一位 Synthesizer 各自滑到離開頭 40px 處（`--status-inset`：淡出的邊緣之後，前一位成員的結尾在那裡淡入），完整顯示，左緣淡出（`data-more`）；Synthesizer 後面留有空間，右緣不淡出。每一個畫面都記下位置：工作往後走時，那一列從不往回（寬度改變時也不會退一格）。這一輪結束後滑回 Analyst，旁邊有**重試**，右緣淡出：一路往回，沒有一個畫面一下子走掉大半段。 |
+| 平行時，其他成員完成時，第一位正在工作的成員仍在成員狀態列的最前面，除非使用者自己捲開 | Claude Code、Codex、Grok | 三位同時回答：Analyst 一開始就出錯，Synthesizer（在 Critic 後面）比 Critic 早完成。正在工作的 Critic 在離開頭 40px 處；Synthesizer 完成（變窄）時它留在原處，任何一個畫面那一列都沒有移動一個像素。再問一次，使用者用手指把那一列捲回開頭（Chromium 用瀏覽器自己的觸控；其他瀏覽器送出觸控事件，並照它們該捲的捲動那一列）：Synthesizer 完成時它仍停在那裡，側邊欄也沒有打開。 |
 | 按鈕旁有很長的文字時，按鈕的字仍在一行，讓位的是文字（2 個情境，英文與中文） | Claude Code | 用觸控、在 320 與 390px，每個按鈕的字都在一行：設定 → App 裡電腦的**刪除**（旁邊是很長的資料夾名稱與路徑）、登入設定的**解除帳號連結**（旁邊是很長的地址；電腦與 Google 帳號用 `page.route` 代替）、瀏覽器路徑的**儲存**（在那一列裡，放不下時排到欄位下一行）、通知裡的 **iPhone · Safari** 與 **Android · Chrome**，以及 Claude Code 自己載入的內容裡每個分頁的名稱（**內建工具**…）；Claude Code 卡片裡 subagent 與 workflow 的徽章在卡片內，放不下時排到文字下一行；已登入的瀏覽器名稱與「**· 這個瀏覽器**」放不下時換行，都不截斷；刪除、解除帳號連結與瀏覽器的登出旁的文字至少有 192px（12rem），否則按鈕排到文字下方；每一頁（也打開 Slack 的「從 Relay 發送」設定）都不會橫向捲動，頁面和其中任何一個框（設定的捲動區）都不會，設定的分類列除外。 |
-| 出錯的成員在狀態列裡，「沒能完成。」和「重試」都在一行；名字太長時讓位（2 個情境，英文與中文） | Claude Code | 在 320px，兩位成員出錯（`e2e:error`），其中一位叫 *Synthesizer-with-a-long-name*：它的那句話、**重試**和名字各占一行（22px），名字以「…」截斷，紅點完整（8×8），全都在那一列裡。 |
+| 出錯的成員在狀態列裡，「沒能完成。」和「重試」都在一行；名字太長時讓位（2 個情境，英文與中文） | Claude Code | 在 320px，兩位成員出錯（`e2e:error`），其中一位叫 *Synthesizer-with-a-long-name*：它的那句話、**重試**和名字各占一行（22px），名字以「…」截斷，紅點完整（8×8）。回合結束後，只有一行的那一列滑回第一位出錯的成員（在開頭、右緣淡出）；捲到最後時，名字很長的那位成員整個在那一列裡。 |
 | 團隊回答後收合的團隊設計只占一行，只截斷名字（2 個情境，英文與中文） | Claude Code | 直接採用首席成員組的團隊；五個名字、320px 寬時仍是一行，在卡片內：名字以「…」結尾，*Answered:*／已回答與**查看團隊**完整，查看團隊有手指的高度（44px）。 |
 | 從電腦首頁連接手機 | — | 側欄和收合後的首頁入口可直達「連接手機」內的配對操作。登出仍在「已登入的瀏覽器」中。手機能切換 Android／iPhone 圖解並開啟通知設定，關閉網頁、登出後電腦端狀態會更新。 |
 | 安裝 Tailscale 後配對 | — | 下載碼與登入碼分開；用帶有 8443 port 的模擬分享位址產生連結，獨立瀏覽器用真實代碼登入一次。 |
