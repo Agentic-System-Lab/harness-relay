@@ -389,8 +389,7 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
-  // Labs: three choices for using tools, then two settings of their own below: long-term memory, and
-  // suggestions to explore (the second ticked, its line ending in the inbox's dot).
+  // Labs: three choices for using tools, one of them chosen, and Save below.
   labs: () => (
     <svg viewBox="0 0 400 280" focusable="false">
       <g className="enter">
@@ -404,24 +403,18 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
           strokeLinejoin="round"
         />
         <rect className="line" x="112" y="44" width="88" height="10" rx="5" />
-        <path className="divider" d="M74 77h252M74 188h252" />
+        <path className="divider" d="M74 77h252" />
       </g>
-      {[102, 135, 168].map((y, i) => (
+      {[110, 152, 194].map((y, i) => (
         <g key={y} className="show" style={at(0.3 + i * 0.2)}>
           <circle className="chip" cx="90" cy={y} r="9" />
-          {i === 0 && <circle className="send" cx="90" cy={y} r="5" />}
+          {i === 2 && <circle className="send" cx="90" cy={y} r="5" />}
           <rect className="line" x="116" y={y - 4} width={[46, 132, 112][i]} height="8" rx="4" />
         </g>
       ))}
       <g className="show" style={at(1)}>
-        <rect className="chip" x="81" y="202" width="18" height="18" rx="3" />
-        <rect className="line" x="116" y="207" width="148" height="8" rx="4" />
-      </g>
-      <g className="show" style={at(1.2)}>
-        <rect className="chip" x="81" y="232" width="18" height="18" rx="3" />
-        <path className="glyph" d="M85 241l3 3 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        <rect className="line" x="116" y="237" width="120" height="8" rx="4" />
-        <circle className="send" cx="252" cy="241" r="5" />
+        <rect className="pill" x="74" y="224" width="64" height="22" rx="11" />
+        <rect className="pill-text" x="90" y="231" width="32" height="8" rx="4" />
       </g>
     </svg>
   ),

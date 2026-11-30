@@ -327,6 +327,10 @@ export async function startRelay(o: StartOptions): Promise<RelayServer> {
   const OWN =
     /^(CURSOR_API_KEY|CURSOR_AUTH_TOKEN|CURSOR_CONFIG_DIR|CURSOR_INVOKED_AS|AGENT_CLI_CREDENTIAL_STORE|NO_OPEN_BROWSER|GEMINI_API_KEY|AGY_ADC_AUTH|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|ANTIGRAVITY_.*|COPILOT_.*|XDG_DATA_HOME|XDG_STATE_HOME|XDG_CACHE_HOME)$/;
   if (!o.live) for (const k of Object.keys(env)) if (OWN.test(k)) delete env[k];
+  // Nor where the user's own sessions with the open agents' CLIs are, which suggestions to explore read by
+  // default (`outsideReaders.ts`): a test's server finds only those its test writes, in its own home.
+  const SESSIONS = /^(CLINE_.*|CURSOR_DATA_DIR|GOOSE_PATH_ROOT|OPENCODE_DB|OPENHANDS_.*|PI_CODING_AGENT_.*)$/;
+  if (!o.live) for (const k of Object.keys(env)) if (SESSIONS.test(k)) delete env[k];
   // Nor, outside live runs, the developer's credentials: should a real CLI or gh ever be found
   // instead of a fake (a fake build removed under a run), it finds no key or token to reach a service with.
   if (!o.live)
@@ -360,8 +364,12 @@ export async function startRelay(o: StartOptions): Promise<RelayServer> {
     RELAY_KEYRING: 'off',
     RELAY_KEYRING_SERVICE: 'harness-relay-e2e',
     // The lead agent names no new conversation, so that a chat keeps the title its first line gives it
-    // and no lead run starts beside each first message; the specs of naming turn it on (`env`).
+    // and no lead run starts beside each first message; the specs of naming turn it on (`env`). Long-term
+    // memory and suggestions to explore, on by default too, are off as well, so that briefings stay as the
+    // fakes expect and no lead run looks through the chats after a turn; their specs turn them on.
     RELAY_CHAT_TITLES: 'off',
+    RELAY_LONG_TERM_MEMORY: 'off',
+    RELAY_SUGGESTIONS: 'off',
     ...homes,
     GIT_AUTHOR_NAME: 'Relay E2E',
     GIT_AUTHOR_EMAIL: 'e2e@example.com',

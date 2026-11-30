@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { SUGGESTION_LIMITS, type SuggestionSettings, type SuggestionState, type SuggestionsView } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { changes, draftWith } from '../leadCard';
 import { hashFor } from '../route';
 import {
   outsidePlaces,
@@ -19,11 +20,21 @@ import { SuggestionCard } from './SuggestionCard';
 const LOOK_POLL_MS = 3000;
 
 /**
- * Settings → Advanced → Labs → Suggestions to explore: its switches (the outside sessions it may read, by
+ * Settings → Members → Lead member → Suggestions to explore: its switches (the outside sessions it may read, by
  * folder), the lead agent's passes and Look now, and every suggestion by state, to explore, decline or
- * forget. Off (the default) with none kept, only its explanation and the switch that turns it on.
+ * forget. On by default; turned off with none kept, only its explanation and the switch that turns it on again.
+ * Its switches are the lead card's draft (`settingsDraft`, saved by the card's one Save, which hands back the view it
+ * saved as `saved`); Look now and the answers act at once.
  */
-export function SuggestionsSection() {
+export function SuggestionsSection({
+  settingsDraft,
+  onDraft,
+  saved,
+}: {
+  settingsDraft: Partial<SuggestionSettings>;
+  onDraft: (draft: Partial<SuggestionSettings>) => void;
+  saved?: SuggestionsView;
+}) {
   const { t, lang } = useI18n();
   const m = t.suggestions;
   const [view, setView] = useState<SuggestionsView>();
@@ -53,6 +64,11 @@ export function SuggestionsSection() {
     return () => window.removeEventListener(SUGGESTIONS_CHANGED, reload);
   }, []);
 
+  // What the card's Save saved.
+  useEffect(() => {
+    if (saved) setView(saved);
+  }, [saved]);
+
   // While the lead agent looks, what it suggests shows up once it is done.
   useEffect(() => {
     if (!view?.looking) return;
@@ -71,7 +87,12 @@ export function SuggestionsSection() {
   const state = filter ?? firstSuggestionFilter(counts);
   const shown = suggestionsIn(view.suggestions, state);
   const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
-  const setting = (patch: Partial<SuggestionSettings>) => void run(() => api.suggestionSettings(patch));
+  // As the user set them, saved or not; what acts at once (Look now) follows what is saved.
+  const settings = { ...view.settings, ...settingsDraft };
+  const managed = suggestionsManaged({ ...view, settings });
+  const setting = (patch: Partial<SuggestionSettings>) => onDraft(draftWith(view.settings, settingsDraft, patch));
+  // Look now reads as saved (outside sessions included): not while a switch here waits for the card's Save.
+  const unsaved = changes(settingsDraft);
   const waiting = counts.waiting >= SUGGESTION_LIMITS.maxWaiting;
   const places = outsidePlaces(view.outsideFolders);
 
@@ -79,19 +100,19 @@ export function SuggestionsSection() {
     <div className="suggestions-section">
       <p className="muted small">{m.hint}</p>
       <label className="check-row">
-        <input type="checkbox" checked={view.settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
+        <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
         <span>{m.enabled}</span>
       </label>
-      {suggestionsManaged(view) && (
+      {managed && (
         <>
-          <fieldset className="memory-options" disabled={!view.settings.enabled || busy}>
+          <fieldset className="memory-options" disabled={!settings.enabled || busy}>
             <label className="check-row">
-              <input type="checkbox" checked={view.settings.autoExplore} onChange={(e) => setting({ autoExplore: e.target.checked })} />
+              <input type="checkbox" checked={settings.autoExplore} onChange={(e) => setting({ autoExplore: e.target.checked })} />
               <span>{m.autoExplore}</span>
             </label>
             <p className="muted small">{m.autoExploreHint}</p>
             <label className="check-row">
-              <input type="checkbox" checked={view.settings.outside} onChange={(e) => setting({ outside: e.target.checked })} />
+              <input type="checkbox" checked={settings.outside} onChange={(e) => setting({ outside: e.target.checked })} />
               <span>{m.outside}</span>
             </label>
             <div className="muted small suggestions-outside">
@@ -113,12 +134,12 @@ export function SuggestionsSection() {
             </p>
             <div className="button-row memory-tidy">
               <span className="muted small" role="status">
-                {passStatus(t, view, when)}
+                {unsaved ? t.settings.saveFirst : passStatus(t, view, when)}
               </span>
               <button
                 type="button"
                 className="ghost small-button"
-                disabled={view.looking || waiting}
+                disabled={view.looking || waiting || !view.settings.enabled || unsaved}
                 onClick={() => void run(() => api.lookForSuggestions())}
               >
                 {m.lookNow}
@@ -145,7 +166,7 @@ export function SuggestionsSection() {
         </>
       )}
       {error && <p className="error-line">{error}</p>}
-      {suggestionsManaged(view) && (
+      {managed && (
         <>
           {shown.length ? (
             <div className="suggestion-list">
@@ -154,7 +175,7 @@ export function SuggestionsSection() {
                   key={s.id}
                   s={s}
                   chats={view.chats}
-                  place="labs"
+                  place="settings"
                   busy={busy}
                   onExplore={async (id) => {
                     setBusy(true);

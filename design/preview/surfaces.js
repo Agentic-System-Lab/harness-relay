@@ -49,7 +49,7 @@ const settingsIntro = [
 ];
 function settingsNote(index) {
   const notes = [
-    ['已可用的成員','Claude 留在主清單。打開「＋ 加入成員」，就能在 Codex 的列上看到「還不能用」和「連接」。','改了就儲存','切換「自動為新對話命名」後，原處顯示「已儲存」兩秒。'],
+    ['已可用的成員','Claude 留在主清單。打開「＋ 加入成員」，就能在 Codex 的列上看到「還不能用」和「連接」。','收合的列','首席成員做的事各是一列，點一下展開；改好之後按卡片右下角的「儲存」，和首席成員的選擇一起生效。'],
     ['連接郵件','在郵件列按「連接」，完成後該列會顯示「已可用」。','查看其他連線','展開行事曆或 Google Drive 的列，可看到各自的登入設定。'],
     ['通知','團隊做完，或需要你決定時，可透過系統通知和提示音提醒你。','其他裝置','電腦上的「其他裝置」收納連接手機的入口。'],
     ['外觀','介面語言、深淺色和語音輸入放在一起。','語音輸入','提問框的麥克風設定放在「語音輸入」。'],
@@ -61,9 +61,10 @@ function settingsNote(index) {
   return note(...notes[index]);
 }
 function memberSettings() {
-  return '<div class="pref-row"><div><small>首席成員</small><b>Claude Code</b></div>' +
-    '<label class="switch-label"><input type="checkbox" role="switch" checked>自動為新對話命名</label></div>' +
-    '<div class="save-status" role="status"></div><div class="member-entry"><span class="face" style="--c:var(--claude)">C</span>' +
+  return '<div class="pref-row"><div><small>首席成員</small><b>Claude Code</b></div></div>' +
+    '<details class="join-member"><summary>自動為新對話命名</summary>' +
+    '<label class="switch-label"><input type="checkbox" role="switch" checked>讓首席成員替新對話命名</label></details>' +
+    '<div class="member-entry"><span class="face" style="--c:var(--claude)">C</span>' +
     '<div><b>Claude Code</b><small>' + stateLine('Claude 可以開始。','ok') + '</small></div></div>' +
     '<details class="join-member"><summary>＋ 加入成員</summary><div class="service-item"><div><b>Codex</b><small>還不能用</small></div>' +
     '<button type="button" data-connect="Codex" class="btn">連接</button></div></details>';
@@ -252,9 +253,7 @@ function wireSurfaceExamples(deck) {
     connected.add(setup.dataset.account);
     reflectConnections();
   });
-  let saveTimer;
   function category(index) {
-    clearTimeout(saveTimer);
     settings.innerHTML = settingsContent(index);
     settings.closest('.slide').querySelector('.note').outerHTML = settingsNote(index);
     reflectConnections();
@@ -277,10 +276,6 @@ function wireSurfaceExamples(deck) {
   settings.addEventListener('change',event => {
     if (!event.target.matches('[role="switch"]')) return;
     autoTitle = event.target.checked;
-    const status = settings.querySelector('.save-status');
-    status.textContent = '已儲存';
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {status.textContent = '';},2000);
   });
   deck.addEventListener('click',event => {
     const entry = event.target.closest('[data-category],[data-doc-link],[data-open-services],[data-add-member],[data-connect]');

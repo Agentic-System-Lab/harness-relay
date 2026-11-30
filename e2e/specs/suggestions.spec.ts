@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { devices, type Page } from '@playwright/test';
 import type { Conversation, InboxSummary, SuggestionsView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { finishedReply, send, settled, TURN_MS } from '../support/app';
+import { finishedReply, openLeadPart, saveLead, send, settled, TURN_MS } from '../support/app';
 import { chatWith, cli, logged } from '../support/clis';
 import type { RelayServer } from '../support/relay';
 
 /*
- * Suggestions to explore, an experiment in Settings → Advanced → Labs that is off until the user turns it on:
- * the lead agent looks through what the user asked in their chats (and, when allowed, their own sessions with
+ * Suggestions to explore, the lead member's (Settings → Members → Lead member), on by default but off on the
+ * end-to-end servers (RELAY_SUGGESTIONS=off, e2e/support/relay.ts) unless a test starts one as a new install has
+ * it: the lead agent looks through what the user asked in their chats (and, when allowed, their own sessions with
  * Claude Code and Codex outside Harness Relay) and suggests topics to explore further, which wait in the
  * notification inbox. Explore opens a chat of its own on one; Not interested, with a reason, is kept and told
  * to later passes. The fake lead agent suggests one topic per chat or outside session it is given, from its
@@ -19,8 +20,8 @@ import type { RelayServer } from '../support/relay';
 const QUESTION = 'How do I speed up the CI build?';
 const TOPIC = `More on “${QUESTION}”`;
 
-/** Settings → Advanced → Labs → Suggestions to explore. */
-const labsSuggestions = (page: Page) => page.getByRole('region', { name: 'Labs' }).getByRole('group', { name: 'Suggestions to explore' });
+/** Settings → Members → Lead member → Suggestions to explore, a folded row, opened. */
+const leadSuggestions = (page: Page) => openLeadPart(page, 'Suggestions to explore');
 const bell = (page: Page) => page.locator('.sidebar .brand').getByRole('button', { name: /^Notifications/ });
 const inbox = (page: Page) => page.getByRole('dialog', { name: 'Notifications' });
 
@@ -57,24 +58,27 @@ async function lookNow(relay: RelayServer): Promise<SuggestionsView> {
   return view!;
 }
 
-test.describe('suggestions to explore', () => {
-  test('are off until turned on; a suggestion waits in the inbox, and Not interested with a reason is told to later passes', async ({
+test.describe('suggestions to explore in a new install', () => {
+  // As it is without RELAY_SUGGESTIONS=off: on until the user turns it off.
+  test.use({ serverEnv: { RELAY_SUGGESTIONS: 'on' } });
+
+  test("are on in the lead member's card; a suggestion waits in the inbox, Not interested with a reason is told to later passes, and off stays off", async ({
     page,
     relay,
   }) => {
     const id = await askedChat(page, relay, QUESTION);
 
+    // Not in Labs any more.
     await page.goto(`${relay.base}/#/settings/labs`);
-    const part = labsSuggestions(page);
+    await expect(page.locator('#settings-labs').getByRole('heading', { name: "How members use Harness Relay's tools" })).toBeVisible();
+    await expect(page.locator('#settings-labs').getByRole('group', { name: 'Suggestions to explore' })).toHaveCount(0);
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const part = await leadSuggestions(page);
     const enabled = part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' });
-    await expect(enabled).not.toBeChecked();
-    await expect(part.getByRole('button', { name: 'Look now' })).toHaveCount(0);
-    await enabled.click();
+    // On with nothing turned on; it asks before exploring, and reads the user's own sessions outside Harness Relay too.
     await expect(enabled).toBeChecked();
     await expect(part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" })).not.toBeChecked();
-    await expect(
-      part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ }),
-    ).not.toBeChecked();
+    await expect(part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ })).toBeChecked();
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 chat, 1 suggestion', { timeout: TURN_MS });
@@ -109,7 +113,7 @@ test.describe('suggestions to explore', () => {
     await expect(dialog.getByRole('article')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
 
-    // Labs lists it with the user's reason; the next pass is told of it, and suggests nothing like it.
+    // The lead member's card lists it with the user's reason; the next pass is told of it, and suggests nothing like it.
     await part.getByRole('tab', { name: 'Not interested 1' }).click();
     await expect(part.getByRole('article', { name: TOPIC })).toContainText('Why: I know CI caching well');
     await part.getByRole('button', { name: 'Look now' }).click();
@@ -117,8 +121,30 @@ test.describe('suggestions to explore', () => {
     const told = await logged(relay, (e) => e.prompt?.includes('Reply with only this JSON object:\n{"suggestions"'));
     expect(told.at(-1)!.prompt).toContain(`<answer topic="${TOPIC}" choice="not interested" reason="I know CI caching well"/>`);
     expect((await relay.api<SuggestionsView>('/api/suggestions')).suggestions).toHaveLength(1);
-  });
 
+    // Turned off and saved: kept after a reload, its answers still listed, and no look until it is on again.
+    await enabled.click();
+    await expect(enabled).not.toBeChecked();
+    await saveLead(page);
+    await page.reload();
+    await leadSuggestions(page);
+    await expect(enabled).not.toBeChecked();
+    await expect(part.getByRole('button', { name: 'Look now' })).toBeDisabled();
+    await expect(part.getByRole('tab', { name: 'Not interested 1' })).toBeVisible();
+    expect((await relay.api<SuggestionsView>('/api/suggestions')).settings.enabled).toBe(false);
+
+    // On a 320px phone the card holds its parts: the states' tabs (Not interested the longest) scroll sideways
+    // rather than push it wider.
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.reload();
+    await leadSuggestions(page);
+    await expect(part.getByRole('tab', { name: 'Not interested 1' })).toBeVisible();
+    expect(await page.locator('#settings-lead').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await part.getByRole('tablist').evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');
+  });
+});
+
+test.describe('suggestions to explore', () => {
   test('Explore opens a chat of its own, read-only, in which the lead member builds a team for it', async ({ page, relay }) => {
     await askedThroughApi(relay, QUESTION);
     await relay.api('/api/suggestions/settings', { method: 'PUT', body: { enabled: true } });
@@ -136,9 +162,9 @@ test.describe('suggestions to explore', () => {
     expect(chat.settings).toMatchObject({ permission: 'read-only', autoTeam: true, autoConfirm: true });
     expect(chat.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
 
-    // Labs: explored, with its chat.
-    await page.goto(`${relay.base}/#/settings/labs`);
-    const part = labsSuggestions(page);
+    // The lead member's card: explored, with its chat.
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const part = await leadSuggestions(page);
     await part.getByRole('tab', { name: 'Explored 1' }).click();
     await expect(part.getByRole('article', { name: TOPIC }).getByRole('link', { name: 'Open chat' })).toHaveAttribute('href', `#/c/${id}`);
   });
@@ -161,14 +187,22 @@ test.describe('suggestions to explore', () => {
     writeFileSync(join(projects, 'mine.jsonl'), entry('Add a dark mode to my site', 'cli') + '\n');
     writeFileSync(join(projects, 'relay.jsonl'), entry('A run Harness Relay made', 'sdk-cli') + '\n');
 
-    await page.goto(`${relay.base}/#/settings/labs`);
-    const part = labsSuggestions(page);
+    // Off on this server (RELAY_SUGGESTIONS=off) with none kept: opened, its row shows only its explanation and its
+    // switch, which turns it on.
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const part = await leadSuggestions(page);
+    await expect(part.getByRole('button', { name: 'Look now' })).toHaveCount(0);
+    await expect(part.getByRole('checkbox')).toHaveCount(1);
     await part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' }).click();
     await part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" }).click();
+    // Outside sessions are read by default.
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
-    await outside.click();
     await expect(outside).toBeChecked();
     await expect(part).toContainText(`Claude Code: ${join(relay.home, '.claude', 'projects')}`);
+    // Nothing applies until the card's Save: no look yet, as the row says.
+    await expect(part.getByRole('button', { name: 'Look now' })).toBeDisabled();
+    await expect(part.getByRole('status')).toHaveText('Save your changes first (Save, at the bottom of this card).');
+    await saveLead(page);
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 outside session, 1 suggestion', { timeout: TURN_MS });
@@ -182,6 +216,8 @@ test.describe('suggestions to explore', () => {
       sources: [{ kind: 'outside', cli: 'claude', project: '/work/site' }],
     });
     const chat = await settled(relay, s.conversationId!, TURN_MS);
+    // A session outside Harness Relay names no folder of the user's chats: with no folder of its own to change,
+    // it runs read-only, refusing whatever would need the user (in a chat's own folder, on Approve for me).
     expect(chat.settings).toMatchObject({ permission: 'read-only', approvals: 'deny' });
 
     // The sidebar has its chat; the inbox shows it explored, with its chat.

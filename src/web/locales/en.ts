@@ -1236,6 +1236,7 @@ export const en: Messages = {
   },
   longTerm: {
     title: 'Long-term memory',
+    summary: 'Keep what members learn for later chats',
     hint: 'What members learn in a conversation that later conversations can use: your preferences and decisions, facts they checked, mistakes to avoid. Each note is kept on its own, and you can change, pin, set aside or delete it. Pinned notes come with every conversation; the others are given to members when they bear on what you said.',
     enabled: 'Let members read and save long-term memory',
     review: 'Keep notes members save or correct only once I keep them',
@@ -1300,11 +1301,12 @@ export const en: Messages = {
   },
   suggestions: {
     title: 'Suggestions to explore',
+    summary: 'Find topics in your chats worth exploring',
     hint: "Now and then the lead member looks at what you asked lately in your chats and finds topics you may want to explore further, then asks you in the notification inbox. A chat explores one only when you choose Explore; Not interested (with a reason, if you like) is remembered, so later suggestions fit you better. What it reads goes to the lead member's model, on the lead member's account.",
     enabled: 'Suggest topics to explore from my chats',
     autoExplore: "Explore without asking, and tell me when it's done",
     autoExploreHint:
-      'Each new suggestion opens a read-only chat at once, with a team the lead member designs; anything that would need your approval is refused.',
+      'Each new suggestion opens a chat at once, with a team the lead member designs, on Approve for me: it may change files, but its changes stay in a worktree of its own until you apply them; anything beyond its permission is reviewed by the lead member first, and only what may not be safe is asked of you.',
     outside: 'Also read my own sessions with these programs outside Harness Relay',
     outsideHint:
       "Only what you typed in Claude Code, Codex and the other members' programs yourself: not their replies, the commands they ran or your files; anything that looks like a key, token or password is blanked first. Sessions Harness Relay ran are left out, and so are older ones it cannot tell apart from them. Read from:",
@@ -3462,10 +3464,13 @@ export const en: Messages = {
     themes: { system: 'Follow system', light: 'Light', dark: 'Dark' },
     lead: 'Lead member',
     leadHint:
-      'For each new question, this member reads the question and the conversation so far, then keeps the current team, picks a template, adapts one, or designs a new team.',
+      'For each new question, this member reads the question and the conversation so far, then keeps the current team, picks a template, adapts one, or designs a new team. It also names new chats, keeps long-term memory and suggests topics to explore: each is on unless you turn it off here.',
     chatTitles: 'Name new chats',
     chatTitlesHint:
       'The lead member gives each new chat a short title from its first message, in the background; a title you changed yourself stays. With groups, this is the same request as sorting.',
+    chatTitlesSummary: 'Title each new chat from its first message',
+    chatTitlesOn: 'Let the lead member name new chats',
+    saveFirst: 'Save your changes first (Save, at the bottom of this card).',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,
     leadNoBackend: (p) => `${p} needs a model. Set one up under Settings → Members → Model connections or pick another member.`,
     leadNotInstalled: (p) => `${p} was not found on this computer: install it (or set its executable on its card), or pick another member.`,
@@ -3744,7 +3749,7 @@ export const en: Messages = {
   inbox: {
     open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
     title: 'Notifications',
-    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question), the same in every signed-in browser. Opening its chat marks it read. With suggestions to explore on in Labs, the topics the lead member suggests wait here too.',
+    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question), the same in every signed-in browser. Opening its chat marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
     empty: 'When the team is done, or needs you to decide, it shows up here.',
     unread: (n) => `${n} unread`,
     unreadMark: 'Unread',
@@ -3923,7 +3928,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add any member under Settings (install it or sign in), and you can start. Open-source members need no sign-in: add an API key or endpoint under Model connections.',
+        body: 'Add any member under Settings (install it or sign in); open-source ones need an API key or endpoint. The lead member keeps long-term memory and suggests topics to explore, both on.',
         action: 'Open Settings',
       },
       {
@@ -3961,7 +3966,7 @@ export const en: Messages = {
       },
       {
         title: 'Labs',
-        body: 'Where supported, try CodeAct or RLM for tools. Turn on long-term memory across chats, or let the lead member suggest topics from your chats and learn what you decline. All off by default.',
+        body: 'Where supported, try CodeAct to let members script the tools, or RLM to read long texts in parts. Both off by default.',
         action: 'Open Labs',
       },
     ],

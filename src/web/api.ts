@@ -769,7 +769,7 @@ export const api = {
     request<MemoryView>('PATCH', `/api/memory/notes/${encodeURIComponent(id)}`, patch),
   deleteMemoryNote: (id: string) => request<MemoryView>('DELETE', `/api/memory/notes/${encodeURIComponent(id)}`),
   tidyMemory: () => request<MemoryView>('POST', '/api/memory/tidy'),
-  // Suggestions to explore (Labs): each change answers with the whole view.
+  // Suggestions to explore (Settings → Members → Lead member): each change answers with the whole view.
   suggestions: () => request<SuggestionsView>('GET', '/api/suggestions'),
   inboxSuggestions: () => request<SuggestionsView>('GET', '/api/suggestions/inbox'),
   suggestionSettings: (s: Partial<SuggestionSettings>) => request<SuggestionsView>('PUT', '/api/suggestions/settings', s),

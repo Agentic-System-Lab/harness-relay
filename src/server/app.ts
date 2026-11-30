@@ -991,7 +991,7 @@ export function createApp({
     return c.json(memory.view());
   });
 
-  // Suggestions to explore (src/server/suggestions.ts): each change answers with the whole view, as Labs shows it.
+  // Suggestions to explore (src/server/suggestions.ts): each change answers with the whole view, as the lead member's card in Settings shows it.
   const suggestions = orchestrator.suggestions;
   app.get('/api/suggestions', (c) => c.json(suggestions.view()));
   /** The ones the inbox shows: waiting, or explored without asking lately. */

@@ -19,9 +19,10 @@ import {
 import { runners } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { questionDir } from './cliSubModel';
+import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
-import { currentLang, t, withLang } from './i18n';
+import { contextLang, currentLang, t, withLang } from './i18n';
 import { draftsDir } from './leadDrafts';
 import { outsideFolders, promptLine, readOutside, redactSecrets, type OutsideSession, type RelayRuns } from './outsideHistory';
 import { READERS } from './outsideReaders';
@@ -30,25 +31,31 @@ import type { SettingsStore } from './settings';
 import type { Store } from './store';
 
 /*
- * Suggestions to explore (Settings → Advanced → Labs; docs/architecture.md, "Suggestions to explore"): now
+ * Suggestions to explore (Settings → Members → Lead member; docs/architecture.md, "Suggestions to explore"): now
  * and then the lead agent looks through what the user said lately in their chats (and, only when the user
  * allows it, in their own sessions with the CLIs outside Harness Relay: `outsideHistory.ts`) and finds a few
  * topics they would likely want to explore further. Each one waits in the inbox (the sidebar's bell) for the
  * user's answer: Explore starts a chat of its own on it, read-only, whose team the lead agent designs; Not
  * interested (with a reason, if the user gives one) sets it aside. With "Explore without asking" on, each new
- * suggestion's chat starts at once, refusing whatever would need the user, and the user is told when its
- * reply is done, as for any chat.
+ * suggestion's chat starts at once on "Approve for me" (read-only, refusing whatever would need the user,
+ * where edit mode is refused), and the user is told when its reply is done, as for any chat.
  *
  * What the user answered is given to every later pass, so that it suggests more of what was explored and
  * none of what was declined: that is how it comes to know what the user cares about. The user sees every
- * answer in Labs and can forget one.
+ * answer in Settings and can forget one.
  *
  * A pass is one read-only run of the lead agent with no session kept (`freshState`), in an empty folder of
- * its own, asked for a JSON object; what it is given is data, never instructions. Nothing runs while this is
- * off (the default), and nothing outside Harness Relay is read unless `outside` is on.
+ * its own, asked for a JSON object; what it is given is data, never instructions. It is on by default: nothing
+ * runs while the user (or `RELAY_SUGGESTIONS=off`) has it off, and nothing outside Harness Relay is read while
+ * `outside` is off (on by default).
  */
 
-const DEFAULT_SETTINGS: SuggestionSettings = { enabled: false, autoExplore: false, outside: false };
+/**
+ * Until the user changes them in Settings → Members → Lead member: on, unless the environment turned it off
+ * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), reading the user's own sessions outside Harness Relay too,
+ * without exploring by itself; a choice the user saved, off included, stays.
+ */
+const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: true });
 
 /** How often the timer asks whether a pass is due (it also is after each run). */
 export const LOOK_CHECK_MS = 30 * 60_000;
@@ -58,7 +65,13 @@ export const LOOK_MIN_GAP_MS = 10 * 60_000;
 export const INBOX_AUTO_DAYS = 3;
 
 interface Meta {
+  /** The switches as they apply now: what the user saved, else the defaults (`defaultSettings()`). */
   settings: SuggestionSettings;
+  /**
+   * Only the switches the user saved, written back as they are: a pass records how it went without keeping a
+   * default as if it were chosen, so that RELAY_SUGGESTIONS still decides one the user never changed.
+   */
+  saved: Partial<SuggestionSettings>;
   lastPass?: SuggestionPass;
   /** What passes by themselves have read up to: the start of the last one that asked the lead agent. */
   since?: number;
@@ -133,14 +146,12 @@ export class Suggestions {
     } catch {
       /* the defaults */
     }
-    const s = raw.settings ?? ({} as Partial<SuggestionSettings>);
-    const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+    const s = (raw.settings ?? {}) as Record<string, unknown>;
+    const saved: Partial<SuggestionSettings> = {};
+    for (const k of ['enabled', 'autoExplore', 'outside'] as const) if (typeof s[k] === 'boolean') saved[k] = s[k];
     return {
-      settings: {
-        enabled: flag(s.enabled, DEFAULT_SETTINGS.enabled),
-        autoExplore: flag(s.autoExplore, DEFAULT_SETTINGS.autoExplore),
-        outside: flag(s.outside, DEFAULT_SETTINGS.outside),
-      },
+      settings: { ...defaultSettings(), ...saved },
+      saved,
       ...(raw.lastPass && typeof raw.lastPass.at === 'number' ? { lastPass: raw.lastPass } : {}),
       ...(typeof raw.since === 'number' ? { since: raw.since } : {}),
       ...(raw.lang === 'en' || raw.lang === 'zh-TW' ? { lang: raw.lang } : {}),
@@ -148,7 +159,21 @@ export class Suggestions {
   }
 
   private saveMeta(meta: Meta): void {
-    this.store.saveSuggestionsMeta(JSON.stringify(meta));
+    const { settings: _now, saved, ...rest } = meta;
+    this.store.saveSuggestionsMeta(JSON.stringify({ settings: saved, ...rest }));
+  }
+
+  /**
+   * Keeps the language of the request or run this is part of, when it is new: a pass the timer starts (outside
+   * any) writes in it, as the user last used Harness Relay. The page asks the inbox's summary as it opens.
+   */
+  private noteLang(meta: Meta = this.meta()): Lang | undefined {
+    const lang = contextLang();
+    if (lang && meta.lang !== lang) {
+      meta.lang = lang;
+      this.saveMeta(meta);
+    }
+    return lang ?? meta.lang;
   }
 
   get config(): SuggestionSettings {
@@ -159,9 +184,20 @@ export class Suggestions {
     return Boolean(this.run);
   }
 
+  /**
+   * The lead agent is at work for a pass (asked what to suggest): what keeps the desktop app's update waiting
+   * (`Orchestrator.busy()`). Not a pass still reading the chats and outside sessions, which a run's end starts by
+   * itself (`maybeLook()`) and which often finds too little new to ask anything.
+   */
+  get asking(): boolean {
+    return this.askingLead;
+  }
+  private askingLead = false;
+
   updateSettings(patch: Partial<SuggestionSettings>): SuggestionsView {
     const meta = this.meta();
     const before = meta.settings;
+    meta.saved = { ...meta.saved, ...patch };
     meta.settings = { ...before, ...patch };
     meta.lang = currentLang();
     this.saveMeta(meta);
@@ -205,6 +241,7 @@ export class Suggestions {
 
   /** The bell's part: how many of those the user has not seen, and the newest of them. */
   inboxSummary(): InboxSuggestions | undefined {
+    this.noteLang();
     const unseen = this.inbox().filter((s) => !s.read);
     const newest = unseen[0];
     return newest ? { unread: unseen.length, newest: newest.id, topic: newest.topic } : undefined;
@@ -267,6 +304,13 @@ export class Suggestions {
   /** Checks now and then whether a pass is due (`maybeLook`), until `stopAll()`. */
   start(): void {
     if (this.timer) return;
+    // On by default, never turned on by the user, and no pass by itself yet: passes by themselves read only what
+    // is said from now on, never the chats from before it came on by itself (Look now still reads the latest days).
+    const meta = this.meta();
+    if (meta.since === undefined && meta.saved.enabled === undefined && meta.settings.enabled) {
+      meta.since = this.now();
+      this.saveMeta(meta);
+    }
     this.timer = setInterval(() => this.maybeLook(), LOOK_CHECK_MS);
     this.timer.unref?.();
   }
@@ -283,8 +327,12 @@ export class Suggestions {
     if (now - this.lastCheck < LOOK_MIN_GAP_MS) return;
     if (meta.lastPass && now - meta.lastPass.at < SUGGESTION_LIMITS.everyHours * 3_600_000) return;
     if (this.waiting() >= SUGGESTION_LIMITS.maxWaiting) return;
+    // In the language the user last used (a request's or a run's); none known yet (the timer, before any page
+    // opened): it waits for one, rather than writing in a language that may not be theirs.
+    const lang = this.noteLang(meta);
+    if (!lang) return;
     this.lastCheck = now;
-    this.startPass(false, meta.lang ?? currentLang());
+    this.startPass(false, lang);
   }
 
   /** The user's Look now: reads the latest chats whatever passes read before. */
@@ -362,7 +410,13 @@ export class Suggestions {
       refs.set(`o${i + 1}`, { source: { kind: 'outside', cli: o.cli, ...(o.project ? { project: o.project } : {}), at: o.at } }),
     );
     const prompt = buildSuggestPrompt({ chats, outside, answered: all, room, lang });
-    const reply = await this.askLead(prompt, signal);
+    this.askingLead = true;
+    let reply: Record<string, any>;
+    try {
+      reply = await this.askLead(prompt, signal);
+    } finally {
+      this.askingLead = false;
+    }
     if (signal.aborted) return;
     // The suggestions as they are now: the user may have answered some while the lead agent read.
     const now = this.store.suggestions();

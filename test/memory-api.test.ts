@@ -54,7 +54,7 @@ const view = async (res: Response) => {
 };
 
 describe('long-term memory API', () => {
-  it('shows the memory, empty at first, and off until the user turns it on', async () => {
+  it('shows the memory, empty at first, and off as RELAY_LONG_TERM_MEMORY=off says in the tests (test/setup.ts)', async () => {
     const v = await view(await app.request('/api/memory', { headers: HOST }));
     expect(v).toEqual({
       settings: { enabled: false, review: false, autoTidy: true },

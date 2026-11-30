@@ -19,7 +19,7 @@
     <meta property="og:title" content="Tools for the team · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Connect mail, calendars, Google Drive and Docs, Slack, Teams, Obsidian, GitHub and the browser in Common apps, and give each folder a computer its chats share, with Cua. Configure OAuth, choose members and review outgoing messages and document changes. The Tool library holds MCP servers, skills, memory and hooks; Labs holds long-term memory and suggestions to explore."
+      content="Connect mail, calendars, Google Drive and Docs, Slack, Teams, Obsidian, GitHub and the browser in Common apps, and give each folder a computer its chats share, with Cua. Configure OAuth, choose members and review outgoing messages and document changes. The Tool library holds MCP servers, skills, memory and hooks; Labs holds experimental ways for members to use the tools."
     />
     <meta property="og:url" content="https://agentic-system-lab.github.io/harness-relay/docs/tools/" />
     <meta property="og:image" content="https://agentic-system-lab.github.io/harness-relay/assets/media/og-en.png?v=3ee29217fc" />
@@ -367,8 +367,6 @@
                     <ol>
                       <li><a href="#labs" aria-label="Labs: experimental features overview">Overview</a></li>
                       <li><a href="#labs-tools">How members use Harness Relay's tools</a></li>
-                      <li><a href="#long-term-memory">Long-term memory</a></li>
-                      <li><a href="#suggestions-to-explore">Suggestions to explore</a></li>
                     </ol>
                   </details>
                 </li>
@@ -773,15 +771,14 @@
             <h2 id="labs-title">Labs: experimental features</h2>
             <p>
               <b>Settings → Advanced → Labs</b> holds features that are still experimental, each off until you
-              turn it on. It has three parts, each described below:
+              turn it on: <a href="#labs-tools">how members use Harness Relay's tools</a>, to let members script the tools, or
+              read a long text in parts, one at a time.
             </p>
-            <ul>
-              <li><a href="#labs-tools">How members use Harness Relay's tools</a>: let members script the tools, or read a long
-                text in parts, one at a time.</li>
-              <li><a href="#long-term-memory">Long-term memory</a>: notes members keep for later chats.</li>
-              <li><a href="#suggestions-to-explore">Suggestions to explore</a>: topics from your chats the lead member offers to
-                explore.</li>
-            </ul>
+            <p>
+              Long-term memory and suggestions to explore were here before. They are the lead member's now, on by default: see
+              <a href="../agents/#long-term-memory">Long-term memory</a> and
+              <a href="../agents/#suggestions-to-explore">Suggestions to explore</a>.
+            </p>
             <p><a href="../../assets/media/docs/tools-labs-desktop-en.webp">Labs on desktop</a> · <a href="../../assets/media/docs/tools-labs-phone-en.webp">Labs on a phone</a></p>
           </section>
 
@@ -815,52 +812,6 @@
             </ul>
             <p>Neither works on Windows, nor where Harness Relay's own sandbox cannot start: on Linux it needs bubblewrap, which <b>Settings → Advanced → Sandboxes</b> installs. The card says so.</p>
           </section>
-
-          <section id="long-term-memory" aria-labelledby="long-term-memory-title">
-            <h2 id="long-term-memory-title">Long-term memory</h2>
-            <p>An experiment, off until you turn it on: in <b>Settings → Advanced → Labs → Long-term memory</b>, tick
-                <b>Let members read and save long-term memory</b>. Members then save what they learn in a chat that later chats
-                can use, such as your preferences and decisions or a fact they checked, when you ask them to remember
-                something or when it is clearly worth keeping. Each note shows in a
-                <b>Long-term memory</b> card under the reply that saved it, where you can set it aside or restore it. Pinned notes
-                come with every chat; the others reach a member when they bear on what you said.</p>
-            <figure class="doc-figure">
-              <a href="../../assets/media/docs/tools-memory-card-en.webp"><img src="../../assets/media/docs/tools-memory-card-en.webp" width="754" height="78" alt="A Long-term memory card under a reply: Saved, We release on Fridays, never on Mondays, In use, and a Set aside button." loading="lazy" /></a>
-              <figcaption>The card under a reply that saved a note.</figcaption>
-            </figure>
-            <p>Once it is on, the same part of Labs lets you search, add, edit, pin, set aside and delete notes, and choose
-                whether new notes wait for you to keep them. Now and then the lead member tidies them against the chats they
-                came from, or at once with <b>Tidy up now</b>; it never changes notes you wrote, and members never delete a
-                note.</p>
-            <figure class="doc-figure">
-              <a href="../../assets/media/docs/labs-long-term-memory-en.webp"><img src="../../assets/media/docs/labs-long-term-memory-en.webp" width="626" height="820" alt="The Long-term memory part of Labs, turned on: its three switches, Tidy up now, a box to add a note, and three notes in use, one pinned, each with how it is known, who wrote it and its Pin or Unpin, Edit and Set aside buttons." loading="lazy" /></a>
-              <figcaption>Every note, by state, with who wrote it and the chat it came from.</figcaption>
-            </figure>
-          </section>
-
-          <section id="suggestions-to-explore" aria-labelledby="suggestions-to-explore-title">
-            <h2 id="suggestions-to-explore-title">Suggestions to explore</h2>
-            <p>An experiment, off until you turn it on: in <b>Settings → Advanced → Labs → Suggestions to explore</b>, tick
-                <b>Suggest topics to explore from my chats</b>. Now and then the lead member reads what you asked lately in your
-                chats and suggests up to three topics you may want to explore further, each with why it was suggested and the
-                chat it came from. They wait in the notification inbox, under <b>Worth exploring</b>, and the bell counts the
-                ones you have not seen.</p>
-            <ul>
-              <li><b>Explore</b> opens a new chat on the topic, read-only, where the lead member builds a team that answers at
-                once.</li>
-              <li><b>Not interested</b> takes a reason if you like. Later suggestions are told what you explored and what you
-                declined, so they fit you better. The same topic is not suggested again while its suggestion is kept, though one in other words may be.</li>
-              <li><b>Explore without asking, and tell me when it's done</b> starts each new suggestion's chat at once,
-                read-only, refusing anything that would need your approval, and tells you when its reply is done.</li>
-              <li><b>Also read my own sessions with these programs outside Harness Relay</b> adds what you typed yourself in
-                Claude Code, Codex and the other programs members run on, when you used them on their own: never their replies,
-                the commands they ran or your files. Sessions Harness Relay ran are left out, by the ids its runs report and the
-                programs' own marks. Anything that looks like a key, token or password is blanked first.</li>
-            </ul>
-            <p>It looks by itself at most once a day, once you have sent a few new messages, or at once with <b>Look now</b>.
-                Labs lists every suggestion by state, where you can explore, decline or forget one. What it reads goes to the
-                lead member's model, on the lead member's account.</p>
-          </section>
         </details>
 
         <aside class="doc-more" aria-label="Technical details">
@@ -872,8 +823,6 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#tool-library-mcp-servers-skills-and-memory">Tool library</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#what-each-cli-loads-by-itself">What each member loads by itself</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#labs">Labs</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#long-term-memory">Long-term memory</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#suggestions-to-explore">Suggestions to explore</a></li>
             </ul>
           </div>
         </aside>

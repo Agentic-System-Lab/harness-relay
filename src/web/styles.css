@@ -910,6 +910,10 @@ p {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* How far in from the right every chevron of these rows sits (13px, its tip 8 of its 24 units inside its
+     box): their tips line up with each other and with the right edge of the report icon under them, which is
+     the report button's padding ((34px - 18px) / 2) and the icon's own margin (2 of its 24 units) inside. */
+  --chevron-end: calc((34px - 18px) / 2 + 18px * 2 / 24 - 13px * 8 / 24);
 }
 
 .provider-health {
@@ -1373,6 +1377,8 @@ p {
 }
 .sidebar-bottom .phone-link > svg:last-child {
   margin-inline-start: auto;
+  /* Its tip under the line above's and the report icon's right edge: into the link's own 10px padding. */
+  margin-inline-end: calc(var(--chevron-end) - 10px);
   color: var(--muted);
 }
 .phone-online {
@@ -2039,13 +2045,16 @@ p {
 }
 
 /* A choice of CLI (nine of them, `CliPicker`), of a schedule's kind (five, `.schedule-kinds`), of the
-   permission level (four in a chat, `.levels`) or of voice input's language (four, `.voice-languages`):
-   one row, each name whole, that scrolls sideways where it does not fit; the chosen one is scrolled
-   into view. */
+   permission level (four in a chat, `.levels`) or of voice input's language (four, `.voice-languages`),
+   and the states long-term memory's notes and the suggestions to explore are listed by (three each, in
+   the lead member's card, `.memory-list-head`): one row, each name whole, that scrolls sideways where it
+   does not fit (a 320px phone); the chosen CLI is scrolled into view. */
 .segmented.cli-picker,
 .segmented.schedule-kinds,
 .segmented.levels,
-.segmented.voice-languages {
+.segmented.voice-languages,
+.memory-list-head .segmented {
+  max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scroll-snap-type: x proximity;
@@ -2056,7 +2065,8 @@ p {
 .segmented.cli-picker button,
 .segmented.schedule-kinds button,
 .segmented.levels button,
-.segmented.voice-languages button {
+.segmented.voice-languages button,
+.memory-list-head .segmented button {
   flex: 1 0 auto;
   scroll-snap-align: start;
 }
@@ -9861,10 +9871,8 @@ a.settings-member-row:hover {
 
 .health-toggle {
   margin-left: auto;
-  /* The chevron's tip lines up with the right edge of the report icon under it: that edge is the
-     report button's padding ((34px - 18px) / 2) and the icon's own margin (2 of its 24 units)
-     inside the row, and the tip is 8 of the chevron's 24 units inside its 13px box. */
-  margin-right: calc((34px - 18px) / 2 + 18px * 2 / 24 - 13px * 8 / 24);
+  /* The chevron's tip at the report icon's right edge, as the other rows' (`--chevron-end`). */
+  margin-right: var(--chevron-end);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -11966,7 +11974,7 @@ a.share-action {
 }
 
 /* Settings → Advanced → Labs: its modes, one at a time, each with what it is good for and what it costs (in a
-   settings-part, whose gap spaces them), then long-term memory's part. */
+   settings-part, whose gap spaces them). */
 .labs-options {
   display: grid;
   gap: 10px;
@@ -12205,7 +12213,7 @@ a.share-action {
   white-space: nowrap;
 }
 
-/* Suggestions to explore (Labs; SuggestionCard.tsx): a card each, in Labs and at the top of the inbox. A
+/* Suggestions to explore (the lead member's; SuggestionCard.tsx): a card each, in Settings and at the top of the inbox. A
    waiting one is edged in the info colour; its buttons are a finger's height on touch, as a decision's. */
 .suggestions-section {
   display: flex;
@@ -12645,9 +12653,18 @@ a.share-action {
   overflow-wrap: anywhere;
 }
 
-/* Settings → Lead agent: naming new chats, under the lead agent's own choices. */
-.check-row.chat-titles {
-  margin-top: 12px;
+/* Settings → Lead member: under the lead agent's own choices, naming new chats, long-term memory and suggestions
+   to explore, a folded row each, as the tool library's (toolLibrary.css). */
+.chat-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* The rows look as they do on their own: the card's accent, the lead CLI's colour, stands for the member picked
+   above (colour means "who", design 2), never for a tab chosen in them ("In use", "Waiting"). */
+.lead-rows {
+  --accent: initial;
 }
 
 /* The fieldsets that hold an editor still while the lead agent drafts for it: their fields keep the

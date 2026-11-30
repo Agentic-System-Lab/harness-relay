@@ -56,6 +56,27 @@ export async function openToolCategory(page: Page, name: string): Promise<Locato
   return category;
 }
 
+/**
+ * Opens one of the lead member's folded rows in Settings → Members (Name new chats, Long-term memory, Suggestions
+ * to explore), folded again after each reload, and returns it.
+ */
+export async function openLeadPart(page: Page, name: 'Name new chats' | 'Long-term memory' | 'Suggestions to explore'): Promise<Locator> {
+  const part = page.locator('#settings-lead .library-category').and(page.getByRole('group', { name, exact: true }));
+  await expect(part).toBeVisible();
+  if (!(await part.evaluate((element) => (element as HTMLDetailsElement).open))) await part.locator(':scope > summary').click();
+  return part;
+}
+
+/**
+ * Saves the lead member's card in Settings → Members: its one Save, at the card's bottom right, saves the lead
+ * agent and its rows' switches (Name new chats, Long-term memory, Suggestions to explore) together.
+ */
+export async function saveLead(page: Page): Promise<void> {
+  const card = page.locator('#settings-lead');
+  await card.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(card.locator('.saved-note')).toHaveText('Saved');
+}
+
 /** Shows one of Settings' five categories (Members, Apps, Notifications, Appearance, Advanced), from its link on the page. */
 export async function openSettingsCategory(
   page: Page,

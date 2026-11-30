@@ -22,6 +22,7 @@ import {
 import { pinnedFor, recallFor, type MemoryOp } from '../shared/memory';
 import { runners } from './agents';
 import { stateKeys } from './agents/types';
+import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
 import { currentLang, t, withLang } from './i18n';
@@ -47,7 +48,11 @@ import type { Store } from './store';
  * aside stays for the user to restore or delete, and a note the user wrote changes only when they say.
  */
 
-const DEFAULT_SETTINGS: MemorySettings = { enabled: false, review: false, autoTidy: true };
+/**
+ * Until the user changes them in Settings → Members → Lead member: on, unless the environment turned it off
+ * (`RELAY_LONG_TERM_MEMORY=off`, `CONFIG.longTermMemory`); a choice the user saved, off included, stays.
+ */
+const defaultSettings = (): MemorySettings => ({ enabled: CONFIG.longTermMemory, review: false, autoTidy: true });
 
 /** How a recalled note is kept in an agent's `seen` list (next to message ids), so it is recalled once per session. */
 export const memorySeenKey = (id: string): string => `memory:${id}`;
@@ -85,7 +90,13 @@ export interface MemoryHooks {
 }
 
 interface Meta {
+  /** The switches as they apply now: what the user saved, else the defaults (`defaultSettings()`). */
   settings: MemorySettings;
+  /**
+   * Only the switches the user saved, written back as they are: a tidying records its report without keeping a
+   * default as if it were chosen, so that RELAY_LONG_TERM_MEMORY still decides one the user never changed.
+   */
+  saved: Partial<MemorySettings>;
   lastTidy?: MemoryTidyReport;
 }
 
@@ -107,20 +118,19 @@ export class LongTermMemory {
     } catch {
       /* the defaults */
     }
-    const s = raw.settings ?? ({} as Partial<MemorySettings>);
-    const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+    const s = (raw.settings ?? {}) as Record<string, unknown>;
+    const saved: Partial<MemorySettings> = {};
+    for (const k of ['enabled', 'review', 'autoTidy'] as const) if (typeof s[k] === 'boolean') saved[k] = s[k];
     return {
-      settings: {
-        enabled: flag(s.enabled, DEFAULT_SETTINGS.enabled),
-        review: flag(s.review, DEFAULT_SETTINGS.review),
-        autoTidy: flag(s.autoTidy, DEFAULT_SETTINGS.autoTidy),
-      },
+      settings: { ...defaultSettings(), ...saved },
+      saved,
       ...(raw.lastTidy && typeof raw.lastTidy.at === 'number' ? { lastTidy: raw.lastTidy } : {}),
     };
   }
 
   private saveMeta(meta: Meta): void {
-    this.store.saveMemoryMeta(JSON.stringify(meta));
+    const { settings: _now, saved, ...rest } = meta;
+    this.store.saveMemoryMeta(JSON.stringify({ settings: saved, ...rest }));
   }
 
   get config(): MemorySettings {
@@ -130,6 +140,7 @@ export class LongTermMemory {
   updateSettings(patch: Partial<MemorySettings>): MemoryView {
     const meta = this.meta();
     const before = meta.settings;
+    meta.saved = { ...meta.saved, ...patch };
     meta.settings = { ...before, ...patch };
     this.saveMeta(meta);
     // Switching memory off stops a tidying; switching automatic tidying off stops one that started by itself.

@@ -6,6 +6,7 @@
  * test files), with a temporary folder and a data folder of its own.
  */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
@@ -528,14 +529,20 @@ beforeAll(() => {
 
 // As the server does at its next start: a folder a run locked (`chmod 000`) stays set aside until then, and
 // rmSync cannot remove it as it is (Node 24's, not even an empty one).
-afterAll(() => {
+afterAll(async () => {
+  // The last test's work in the background first (what a run records once its replies are in, say), as the
+  // server waits for it on shutdown: its folders cannot go from under it.
+  orchestrator.stopAll();
+  await orchestrator.settled(slow(10_000));
   removeTree(root, { restore: true });
   // Windows: a process of the last test (a git command, say) may still be letting go of a file in it, which
-  // refuses its removal for a moment (EPERM, EBUSY): again, as Node retries those. A busy runner (its
-  // antivirus scanning what git wrote) can hold one for seconds: up to 15 s.
-  if (process.platform === 'win32' && existsSync(root)) rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 500 });
+  // refuses its removal for a moment (EPERM, EBUSY): again, as Node retries those, and without blocking the
+  // event loop meanwhile, or a git command still running there could never end and would hold the folder for
+  // good (a run on CI once retried for four minutes so). A busy runner (its antivirus scanning what git wrote)
+  // can hold one for seconds; Node waits 0.5 s longer before each try: ten tries, about 27 s in all.
+  if (process.platform === 'win32' && existsSync(root)) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   expect(existsSync(root)).toBe(false);
-});
+}, slow(60_000));
 
 beforeEach(() => {
   calls.length = 0;

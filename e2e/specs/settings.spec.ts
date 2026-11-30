@@ -814,6 +814,10 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   const save = card.getByRole('button', { name: 'Save' });
   await expect(off).toBeChecked();
   await expect(save).toBeDisabled();
+  // Save at the bottom right, below the choices it saves.
+  const [options, button] = await Promise.all([card.locator('.labs-options').boundingBox(), save.boundingBox()]);
+  expect(Math.abs(options!.x + options!.width - (button!.x + button!.width))).toBeLessThanOrEqual(1);
+  expect(button!.y).toBeGreaterThanOrEqual(options!.y + options!.height);
   // Each mode says what it costs.
   await expect(code).toHaveAccessibleDescription(/no network, and it cannot change any file/);
   await expect(rlm).toHaveAccessibleDescription(/billed on the model connection's key or the CLI account's plan/);

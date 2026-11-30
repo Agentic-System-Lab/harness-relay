@@ -8,8 +8,8 @@ interface Props {
   s: Suggestion;
   /** The exploration chats still there, by id, with their titles now. */
   chats: Readonly<Record<string, string>>;
-  /** In the inbox: what waits for the user, without Forget. In Labs: every suggestion. */
-  place: 'inbox' | 'labs';
+  /** In the inbox: what waits for the user, without Forget. In Settings (the lead member's card): every suggestion. */
+  place: 'inbox' | 'settings';
   busy: boolean;
   onExplore: (id: string) => void;
   onDecline: (id: string, reason: string) => void;
@@ -21,7 +21,7 @@ interface Props {
 /**
  * One suggestion to explore (src/web/suggestions.ts): its topic, why it was suggested and where it came from,
  * with Explore and Not interested while it waits (Not interested asks for a reason first, which may stay
- * empty), its chat once explored, and in Labs Forget once answered.
+ * empty), its chat once explored, and in Settings Forget once answered.
  */
 export function SuggestionCard({ s, chats, place, busy, onExplore, onDecline, onOpened, onForget }: Props) {
   const t = useT();
@@ -31,7 +31,7 @@ export function SuggestionCard({ s, chats, place, busy, onExplore, onDecline, on
   const [reason, setReason] = useState('');
   const can = cardActions(s, chats);
   const from = sourceLabels(t, s.sources, chats);
-  // Only where the list does not say it already: explored without asking (Labs' tabs and the inbox's place say the rest).
+  // Only where the list does not say it already: explored without asking (Settings' tabs and the inbox's place say the rest).
   const showState = s.state === 'explored' && Boolean(s.auto);
 
   return (
@@ -93,7 +93,7 @@ export function SuggestionCard({ s, chats, place, busy, onExplore, onDecline, on
               {m.notInterested}
             </button>
           )}
-          {place === 'labs' && can.forget && onForget && (
+          {place === 'settings' && can.forget && onForget && (
             <button
               type="button"
               className="ghost small-button"

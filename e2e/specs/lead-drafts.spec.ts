@@ -1,4 +1,4 @@
-import type { Conversation } from '../../src/shared/types';
+import type { Conversation, MemoryView, SettingsView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { en } from '../../src/web/locales/en';
 import {
@@ -7,7 +7,9 @@ import {
   finishedReply,
   flowNext,
   openFlowMore,
+  openLeadPart,
   openNewChat,
+  saveLead,
   openTeamChat,
   send,
   startChat,
@@ -238,14 +240,50 @@ test('the lead agent suggests groups for the sidebar, and applies the ones the u
 test.describe('naming new chats', () => {
   test.use({ serverEnv: { RELAY_CHAT_TITLES: 'on' } });
 
-  test('the lead agent names a new chat after its first message, until it is turned off in Settings', async ({ page }) => {
+  test('the lead agent names a new chat after its first message, until it is turned off in Settings', async ({ page, relay }) => {
     await startChat(page, 'Can you find out why the test is flaky e2e:title=Flaky_test_hunt');
     await expect(page.locator('.conv-list').getByText('Flaky test hunt')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
-    const titles = page.getByRole('checkbox', { name: new RegExp(en.settings.chatTitles) });
+    // A folded row of the lead member's card, as long-term memory's and suggestions to explore's, on by default.
+    const row = await openLeadPart(page, 'Name new chats');
+    await expect(row.locator(':scope > summary')).toContainText(en.settings.chatTitlesSummary);
+    const titles = row.getByRole('checkbox', { name: en.settings.chatTitlesOn });
     await expect(titles).toBeChecked();
     await titles.uncheck();
-    await expect(page.locator('#settings-lead .saved-note')).toHaveText(en.common.saved);
+    // Nothing applies until the card's one Save, which saves the rows together: long-term memory turned on too.
+    const memory = await openLeadPart(page, 'Long-term memory');
+    await memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' }).check();
+    expect((await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(true);
+    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
+    // Folded and opened again, the rows keep what was changed.
+    await row.locator(':scope > summary').click();
+    await row.locator(':scope > summary').click();
+    await expect(titles).not.toBeChecked();
+    // Save at the card's bottom right, below the rows; no "Saved" in the rows.
+    const card = page.locator('#settings-lead');
+    const save = card.getByRole('button', { name: 'Save', exact: true });
+    const [rows, button] = await Promise.all([card.locator('.lead-rows').boundingBox(), save.boundingBox()]);
+    expect(Math.abs(rows!.x + rows!.width - (button!.x + button!.width))).toBeLessThanOrEqual(1);
+    expect(button!.y).toBeGreaterThanOrEqual(rows!.y + rows!.height);
+    // A part that fails to save says why and keeps its change for the next Save; the parts before it are saved.
+    await page.route('**/api/memory/settings', (route) => route.fulfill({ status: 500, json: { error: 'The disk is full' } }), {
+      times: 1,
+    });
+    await save.click();
+    await expect(card.locator('.error-line')).toContainText('The disk is full');
+    await expect.poll(async () => (await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
+    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
+    await expect(memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' })).toBeChecked();
+    await expect(save).toBeEnabled();
+    await saveLead(page);
+    await expect(card.locator('.error-line')).toHaveCount(0);
+    await expect(row.locator('.saved-note')).toHaveCount(0);
+    expect((await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
+    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
+    await expect(save).toBeDisabled();
+    await page.reload();
+    await openLeadPart(page, 'Name new chats');
+    await expect(titles).not.toBeChecked();
     await startChat(page, 'Second question e2e:title=Not_this_one');
     await expect(page.locator('.chat-head')).toContainText('Second question');
     await expect(page.locator('.conv-list').getByText('Not this one')).toHaveCount(0);

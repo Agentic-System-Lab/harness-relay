@@ -461,7 +461,9 @@ test.describe('the sidebar', () => {
     await expect(page).toHaveURL(/#\/new$/);
   });
 
-  test("every CLI's dot, Add a member and the count fit on one line, the chevron ending at the report icon's edge", async ({ page }) => {
+  test("every CLI's dot, Add a member and the count fit on one line, the chevron ending at the report icon's edge, Open on another device's under it", async ({
+    page,
+  }) => {
     // Every CLI installed and ready, the widest the line gets ("12/12 ready"), whichever fakes are
     // written yet: the server's answer is changed on the way to the page.
     await page.route('**/api/providers*', async (route) => {
@@ -489,6 +491,7 @@ test.describe('the sidebar', () => {
         return {
           overflow: row.scrollWidth - row.clientWidth,
           chevron: end(document.querySelector('.health-toggle svg')!),
+          phoneChevron: end(document.querySelector('.sidebar-bottom .phone-link > svg:last-child')!),
           reportIcon: end(document.querySelector('.report-button svg')!),
           firstDot: document.querySelector('.provider-health .health i')!.getBoundingClientRect().left,
           settingsText: settings.getBoundingClientRect().left + parseFloat(getComputedStyle(settings).paddingLeft),
@@ -508,6 +511,8 @@ test.describe('the sidebar', () => {
     expect(dots.overflow).toBe(0);
     expect(Math.abs(dots.firstDot - dots.settingsText)).toBeLessThan(0.5);
     expect(Math.abs(dots.chevron - dots.reportIcon)).toBeLessThan(0.5);
+    // Open on another device's chevron right under it.
+    expect(Math.abs(dots.phoneChevron - dots.chevron)).toBeLessThan(0.5);
 
     // With the names, the chevron turned down still ends there (once it has turned).
     await toggle.click();

@@ -60,6 +60,7 @@
 - **由你掌控**：每個對話有自己的權限（唯讀、可編輯、替我核准、完全存取），超出範圍的動作在對話中請你核准（替我核准時，首席 agent 先放行它認為安全的，其餘才問你）；agent 不確定時先問你而不亂猜，或給你一張可以逐項勾選的步驟清單；要密鑰時用卡片，值不進聊天也不交給 agent，只交給 Harness Relay 在自己的沙箱裡執行的腳本；需要登入的指令由你從卡片上執行；要你親自登入網站時，對話的瀏覽器會交給你；團隊回覆時你也能插話。（[核准](docs/user-guide.zh-TW.md#核准)、[密鑰與固定指令](docs/user-guide.zh-TW.md#密鑰與固定指令)、[對話](docs/user-guide.zh-TW.md#4-對話)）
 - **團隊檢查**：在可編輯與完全存取的對話中，為整個團隊設定受保護路徑、commit 格式、`npm test` 這類指令，以及應用程式要能在預覽中開啟。Harness Relay 會自行檢查成果，可以把沒通過的自動交回團隊，也會在支援的工具呼叫前後執行 hook。（[團隊檢查](docs/user-guide.zh-TW.md#團隊檢查)）
 - **首席 agent 替你撰寫**：用一句話說想要什麼，它就寫好範本、團隊檢查（會先查看專案）或自動任務，讓你看過再儲存；它也會替新對話命名、建議群組怎麼整理；你請團隊之後再做或定期做某件事時，agent 會用卡片提議一個自動任務。（[首席助理](docs/user-guide.zh-TW.md#首席成員)、[提議的自動任務](docs/user-guide.zh-TW.md#自動任務)）
+- **首席 agent 會記住、會提議**：長期記憶把成員在一個對話學到的事留給之後的對話，每則記憶你都能修改、釘選或擱置，由首席 agent 整理；首席 agent 也會從你的對話（以及你在 Harness Relay 以外自己使用寫程式 agent CLI 的對話，除非你取消勾選）主動提議值得探索的主題，先問過你，也記得你說沒興趣的。兩者預設開啟，在「設定 → 成員 → 首席成員」可以調整或關閉。（[長期記憶](docs/user-guide.zh-TW.md#長期記憶)、[主動提議探索](docs/user-guide.zh-TW.md#主動提議探索)）
 - **一切即時呈現**：回覆、推理、計畫與工具動作即時串流；Mermaid 圖表、圖片與 agent 做出的檔案直接顯示在對話中；可複製、編輯或重試回覆，也可從側欄或指定回覆帶入紀錄開新議題或子分支。（[複製、編輯與重試](docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](docs/user-guide.zh-TW.md#分支對話)）
 - **Harness Relay 自己的工具**：給每個 CLI 的 agent（Grok、Muse Code 與 OpenCode 以外的開源 agent 只在完全存取時）一個它自己的瀏覽器、郵件與行事曆，透過同一個 MCP server；網頁需要你本人時（登入、CAPTCHA），瀏覽器會交給你，用視窗或在對話中操作；會送到別人那裡的東西在待送出匣等你送出。Microsoft 365、Outlook.com 與 Google 的行事曆與郵件在瀏覽器中登入（OAuth），權杖不會交給 agent。（[Harness Relay 的工具](docs/user-guide.zh-TW.md#harness-relay-的工具瀏覽器郵件與行事曆)）
 - **每個工作目錄一台電腦**：同一個資料夾的對話共用的 Linux 桌面（[Cua](https://github.com/trycua/cua)，可在設定中單獨安裝），agent 用截圖、點擊、打字與指令操作它，你在對話旁邊觀看，隨時可以接手，agent 也會在需要你時（登入、CAPTCHA）請你接手。（[對話的電腦](docs/user-guide.zh-TW.md#對話的電腦cua)）
@@ -70,7 +71,7 @@
 - **井然有序**：群組、釘選在最上面的對話、搜尋、側邊欄上每個對話的狀態、通知與提示音（手機上是推播通知），以及收著每一則通知的鈴鐺（每個瀏覽器都一樣）。（[群組](docs/user-guide.zh-TW.md#群組)、[釘選](docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](docs/user-guide.zh-TW.md#搜尋)、[通知與提示音](docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](docs/user-guide.zh-TW.md#通知收件匣)）
 - **設定 → App 連線**可連結常用 App、選擇能使用它們的成員，並在待送出匣審核要發出的訊息、Google 文件與 Obsidian 筆記的變更。[連結常用 App](docs/user-guide.zh-TW.md#常用-app)
 - **agent 自己的功能**：每個帳號開關各 CLI 自己的 subagent 與 Claude Code 的 workflow；subagent 的步驟收在啟動它的那一步底下；訊息直接送進正在發言的成員進行中的回合；你自己模型的上下文長度；成員自己的上限。（[Subagent 與 workflow](docs/user-guide.zh-TW.md#subagent-與-workflow)）
-- **實驗室**：還在試驗中的功能，每一項都要你開啟才會使用：Harness Relay 工具的用法，一次只能開一種（在 Harness Relay 自己的沙箱裡寫程式來用工具 CodeAct，或用你選的模型分段閱讀長文字 RLM，每一種都寫了代價）、長期記憶，以及主動提議探索：首席 agent 從你的對話提議值得探索的主題，也記得你說沒興趣的。（[實驗室](docs/user-guide.zh-TW.md#實驗室)）
+- **實驗室**：還在試驗中的 Harness Relay 工具用法，要你開啟才會使用，一次只能開一種：在 Harness Relay 自己的沙箱裡寫程式來用工具（CodeAct），或用你選的模型分段閱讀長文字（RLM），每一種都寫了代價。（[實驗室](docs/user-guide.zh-TW.md#實驗室)）
 - **設定一次，每個 CLI 都適用**：找不到的 CLI 在它的卡片上一鍵安裝（也能再移除），MCP 伺服器（用 OAuth 登入的也在這裡登入）、skill 與記憶的工具庫，每個 CLI 多個帳號、每個帳號的方案用量、各 CLI 自己載入的內容，以及在 [AgentsView](https://www.agentsview.io) 中檢視 agent 的 session。（[安裝 CLI](docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[工具庫](docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[多個帳號](docs/user-guide.zh-TW.md#多個帳號)、[方案用量](docs/user-guide.zh-TW.md#方案用量)、[AgentsView](docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)）
 - **完全在本機，你的裝置都能用**：所有資料存在單一 SQLite 檔案，伺服器只監聽 `127.0.0.1`；透過 Tailscale 用手機連線；選用的桌面 app；English 與繁體中文。（[用手機連線](docs/remote-access.zh-TW.md#1-把伺服器分享到-tailnet)、[桌面 app](#桌面-app)）
 

@@ -1,4 +1,4 @@
-// Suggestions to explore as Labs and the inbox show them (components/SuggestionsSection.tsx,
+// Suggestions to explore as Settings (the lead member's card) and the inbox show them (components/SuggestionsSection.tsx,
 // components/SuggestionCard.tsx): pure, so it can be tested without a DOM. The server finds and keeps them
 // (src/server/suggestions.ts).
 
@@ -14,11 +14,11 @@ import {
 import type { Messages } from './locales/zh-TW';
 import { folderName } from './memory';
 
-/** The event the inbox sends when the user answered a suggestion there: Labs, open behind it, reads its list again. */
+/** The event the inbox sends when the user answered a suggestion there: Settings, open behind it, reads its list again. */
 export const SUGGESTIONS_CHANGED = 'relay:suggestions-changed';
 
 /**
- * The places outside sessions are read from, as Labs shows them: those on this computer, each with its CLI's
+ * The places outside sessions are read from, as Settings shows them: those on this computer, each with its CLI's
  * name, and the names of the CLIs with none here (once each, in the order given).
  */
 export function outsidePlaces(folders: readonly OutsideFolder[]): { found: { cli: string; path: string }[]; missing: string[] } {
@@ -35,7 +35,7 @@ export function suggestionCounts(list: readonly Suggestion[]): Record<Suggestion
   return out;
 }
 
-/** The list Labs opens on: the waiting ones when there are any, else those explored. */
+/** The list Settings opens on: the waiting ones when there are any, else those explored. */
 export function firstSuggestionFilter(counts: Record<SuggestionState, number>): SuggestionState {
   if (counts.waiting) return 'waiting';
   return counts.explored || !counts.declined ? 'explored' : 'declined';
@@ -47,8 +47,8 @@ export function suggestionsIn(list: readonly Suggestion[], state: SuggestionStat
 }
 
 /**
- * Whether Labs shows more than the part's explanation and its switch: while it is on, or while suggestions
- * are kept (to look through or forget with it off).
+ * Whether Settings shows more than the part's explanation and its switch: while it is on (the default), or while
+ * suggestions are kept (to look through or forget with it off).
  */
 export function suggestionsManaged(view: Pick<SuggestionsView, 'settings' | 'suggestions'>): boolean {
   return view.settings.enabled || view.suggestions.length > 0;
@@ -88,7 +88,7 @@ export function cardActions(
   };
 }
 
-/** What Labs says of the passes: that one is under way, how the last went, or that none ran yet. */
+/** What Settings says of the passes: that one is under way, how the last went, or that none ran yet. */
 export function passStatus(t: Messages, view: Pick<SuggestionsView, 'looking' | 'lastPass'>, when: (ms: number) => string): string {
   const m = t.suggestions;
   if (view.looking) return m.looking;

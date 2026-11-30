@@ -52,7 +52,7 @@ import type {
   StepsPart,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
-import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel } from '../shared/types';
+import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -754,6 +754,11 @@ export function branchOrigin(
  * goes, so with none of the conversation it was branched from left, it is a branch of the one further
  * up. Undefined once nothing copied is left: it is no longer a branch.
  */
+/** A chat that explores a suggestion (`startExploration`): its first message is the lead agent's prompt. */
+function exploresSuggestion(conv: Conversation): boolean {
+  return conv.messages.some((m) => m.author.kind === 'user' && m.suggested);
+}
+
 export function branchAfterCut(
   conv: Pick<Conversation, 'branch' | 'messages'>,
   dropped: ReadonlySet<string>,
@@ -1005,6 +1010,8 @@ export class Orchestrator {
   private reserved = new Map<string, Promise<void>>();
   /** Conversations whose run is being set up: a message sent meanwhile waits in the queue. */
   private starting = new Set<string>();
+  /** Chats whose next user message is a suggestion's prompt, the lead agent's (`startExploration`, `suggested`). */
+  private suggestedNext = new Set<string>();
   /** Conversations whose run (running or being set up) only designs the team: nobody is replying yet. */
   private designing = new Set<string>();
   /** Conversations whose run has the lead agent review the team's replies: the team has answered. */
@@ -1202,8 +1209,9 @@ export class Orchestrator {
       ...this.drafts.keys(),
       // The lead agent tidying the long-term memory, which no conversation owns.
       ...(this.memory.tidying ? ['memory'] : []),
-      // The lead agent looking through the chats for topics to suggest, which no conversation owns either.
-      ...(this.suggestions.looking ? ['suggestions'] : []),
+      // The lead agent looking through the chats for topics to suggest, which no conversation owns either (once it
+      // is asked: a pass a run's end starts by itself reads first, and often stops there).
+      ...(this.suggestions.asking ? ['suggestions'] : []),
       // A fixed command's run (Try it, the outbox, a schedule): an update would stop it halfway, a post half sent.
       ...[...this.commandRuns.entries()].map(([id, r]) => r.convId ?? `command:${id}`),
     ]).size;
@@ -3296,16 +3304,24 @@ export class Orchestrator {
    * A chat that explores a suggestion (`Suggestions.explore`): new, named after its topic, with auto team
    * (the lead agent designs the team at once, no confirmation), read-only, in the folder of the chats it came
    * from when it is still there, else the default ones; a note says why it was suggested, then the
-   * suggestion's prompt goes as the user's message. Explored without asking (`auto`), whatever would need the
-   * user's approval is refused. A chat whose run could not start is removed again. Returns its id.
+   * suggestion's prompt goes as the user's message, marked as the lead agent's (`suggested`: the review of
+   * approvals never takes it for the user's words). Explored without asking (`auto`), it runs on "Approve for
+   * me" (Edit, the lead agent reviewing what would need the user's approval first, pushing and publishing
+   * always asked) in the folder it came from, its team in a worktree of its own (`exploresSuggestion()`: it
+   * never takes the folder from the user's own chats, and its changes reach it only once applied); with no
+   * folder of its own (one an outside session suggested, or one gone since), or one where edit mode is refused
+   * (`relayFolderRefusal()`), read-only with whatever would need the user's approval refused. A second note
+   * says which. A chat whose run could not start is removed again. Returns its id.
    */
   async startExploration(s: Suggestion, auto: boolean): Promise<string> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
-    const own = s.cwd && isDirectory(s.cwd) ? { cwd: s.cwd, extraCwds: [] } : {};
-    const settings = validateSettings(
-      { autoTeam: true, autoConfirm: true, permission: 'read-only', ...(auto ? { approvals: 'deny' } : {}), ...own },
-      { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds },
-    );
+    const own = s.cwd && isDirectory(s.cwd) ? { cwd: s.cwd, extraCwds: [] } : undefined;
+    const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const base = { autoTeam: true, autoConfirm: true, ...own };
+    const edits = auto && own !== undefined;
+    let settings = validateSettings({ ...base, ...(edits ? levelSettings('auto', {}) : { permission: 'read-only' }) }, where);
+    const readOnly = auto && (!edits || relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined);
+    if (readOnly) settings = validateSettings({ ...base, permission: 'read-only', approvals: 'deny' }, where);
     const now = Date.now();
     const chat: Conversation = {
       id: randomUUID(),
@@ -3321,11 +3337,14 @@ export class Orchestrator {
     this.store.create(chat);
     try {
       this.systemNote(chat, t().suggestions.chatNote(s.why));
-      if (auto) this.systemNote(chat, t().suggestions.autoNote);
+      if (auto) this.systemNote(chat, readOnly ? t().suggestions.autoNoteReadOnly : t().suggestions.autoNote);
+      this.suggestedNext.add(chat.id);
       await this.send(chat.id, s.prompt);
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);
       throw err;
+    } finally {
+      this.suggestedNext.delete(chat.id);
     }
     return chat.id;
   }
@@ -4020,7 +4039,9 @@ export class Orchestrator {
         this.lockDirs(lockRoots, conv);
         dropTeamWorktrees = Boolean(conv.worktrees[TEAM_WORKTREE]?.length);
       };
-      if (writes) decide(writes, pending);
+      // A chat that explores a suggestion, which may run with no one watching, never takes the folders from the
+      // user's own chats: its team works in its own worktree, and what it changes reaches them once applied.
+      if (writes) decide(writes, pending || exploresSuggestion(conv));
       beforePost?.();
       // A rewind (a resend or a retry) dropped what the team's worktrees held, marking them for a reset:
       // it writes in the folders again, unless another conversation does.
@@ -4189,6 +4210,7 @@ export class Orchestrator {
         ...(scheduled ? { scheduled: true } : {}),
         ...(scheduled ? event : {}),
         ...(autoFix ? { autoFix } : {}),
+        ...(this.suggestedNext.delete(conv.id) ? { suggested: true } : {}),
       };
       conv.messages.push(msg);
       try {

@@ -61,6 +61,11 @@ export async function startServer(
     cwd: ROOT,
     env: {
       ...process.env,
+      // A recording shows the task it records, not what the lead member does by itself beside it (a look through
+      // the chats that lights the bell, notes kept from one recording into the next): both on by default in the
+      // app, off here unless a recording turns them on (`o.env`).
+      RELAY_LONG_TERM_MEMORY: 'off',
+      RELAY_SUGGESTIONS: 'off',
       ...o.env,
       PORT: String(port),
       RELAY_DATA_DIR: dataDir,
