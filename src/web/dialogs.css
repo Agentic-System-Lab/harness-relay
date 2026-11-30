@@ -576,13 +576,17 @@
   font-weight: 600;
 }
 
-.app-preview-still,
-.app-preview-opened {
+/* Still working: under the state's line (.app-preview-status), which has the room above it. */
+.app-preview-still {
   margin: 0;
   padding: 0 18px 10px;
 }
 
+/* "The preview is open.", for two seconds, alone between the summary row's line and the page: its words in
+   the middle, with the room the state's line has above and below them. */
 .app-preview-opened {
+  margin: 0;
+  padding: 10px 18px;
   color: var(--ok);
 }
 

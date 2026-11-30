@@ -741,13 +741,13 @@ export function failedRound(states: { state: MemberState }[]): boolean {
 }
 
 /**
- * The member the status row, on one line, brings to its start: the first who works now, else (the row
- * after the run) the first who failed, whose Retry is what is left to do. -1 for none (between two turns):
- * the row stays where it is.
+ * The member the status row, on one line, brings to its start: the first who works now, else once the run is
+ * over the first who failed, whose Retry is what is left to do. -1 for none (between two turns, even after a
+ * member failed): the row stays where it is.
  */
-export function statusLead(states: readonly { state: MemberState }[]): number {
+export function statusLead(states: readonly { state: MemberState }[], running: boolean): number {
   const working = states.findIndex((s) => s.state === 'work');
-  return working >= 0 ? working : states.findIndex((s) => s.state === 'error');
+  return working >= 0 || running ? working : states.findIndex((s) => s.state === 'error');
 }
 
 /**
@@ -760,6 +760,35 @@ export function statusScroll(o: { left: number; end: number; width: number; inse
   if (o.end <= o.width) return { scroll: 0, tail: 0 };
   const scroll = Math.max(0, o.left - o.inset);
   return { scroll, tail: Math.max(0, scroll + o.width - o.end) };
+}
+
+/**
+ * The room after the status row's last member: what its lead needs to come first (`need`, from
+ * `statusScroll()`), and enough to keep the row where it is now (`at`) within reach. Members' widths change
+ * as their states do, and with less room the browser would move the row at once, by itself: before a glide
+ * from there, or under a user's finger. A row at its start needs none however its members change.
+ */
+export function statusTail(need: number, at: number, width: number, end: number): number {
+  return Math.max(need, at > 0 ? at + width - end : 0, 0);
+}
+
+/**
+ * How the status row moves when what it shows changes: to a new member at work it glides (at once the first
+ * time it shows one, and for reduced motion); the same member, as widths change, it keeps first, at once or
+ * gliding on while it is still on its way there, unless the user scrolled the row since it was brought there
+ * (a wheel, a finger, a key): then it stays. With no member to bring first (between two turns) it stays.
+ */
+export function statusMove(o: {
+  lead: string | undefined;
+  placed: string | undefined;
+  scrolled: boolean;
+  gliding: boolean;
+  reducedMotion: boolean;
+}): 'smooth' | 'instant' | 'keep' {
+  if (o.lead === undefined) return 'keep';
+  if (o.lead !== o.placed) return o.placed === undefined || o.reducedMotion ? 'instant' : 'smooth';
+  if (o.scrolled) return 'keep';
+  return o.gliding && !o.reducedMotion ? 'smooth' : 'instant';
 }
 
 /**

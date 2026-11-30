@@ -923,39 +923,32 @@ test.describe('on a phone', () => {
     await close('still working');
   });
 
-  test('the team status row stays on one line, and brings the member at work to its start each time the work passes on', async ({
-    page,
-    relay,
-  }) => {
-    await openTeamChat(page, relay, [
-      { name: 'Analyst', provider: 'claude' },
-      { name: 'Critic', provider: 'claude' },
-      { name: 'Synthesizer', provider: 'claude' },
-    ]);
-    // One after another (a round table), a few seconds each.
-    await composer(page).fill('Take your time e2e:slow=6');
-    await page.locator('.composer .send').tap();
+  /** The team status row's members, and where it shows them, as a phone shows them (see the two tests below). */
+  const teamRow = (page: Page) => {
     const row = page.getByRole('list', { name: 'Team progress' });
-    await expect(row.locator('.member-state')).toHaveCount(3);
     // Who works, and where it shows: from the row's left edge, and whole; on how many lines the members are,
     // how tall the row is, whether it scrolls sideways, and which of its edges fade.
-    const status = () =>
-      row.evaluate((el) => {
+    const status = (name?: string) =>
+      row.evaluate((el, name) => {
         const r = el.getBoundingClientRect();
-        const work = el.querySelector('.member-state.work');
-        const w = work?.getBoundingClientRect();
+        const member = [...el.querySelectorAll('.member-state')].find((m) =>
+          name ? m.querySelector('b')?.textContent === name : m.classList.contains('work'),
+        );
+        const w = member?.getBoundingClientRect();
         return {
-          work: work?.querySelector('b')?.textContent ?? '',
+          work: el.querySelector('.member-state.work b')?.textContent ?? '',
           left: w ? w.left - r.left : NaN,
           whole: w ? w.left >= r.left - 0.5 && w.right <= r.right + 0.5 : false,
           lines: new Set([...el.querySelectorAll('.member-state .avatar')].map((a) => Math.round(a.getBoundingClientRect().top))).size,
           height: r.height,
           scrolls: el.scrollWidth > el.clientWidth + 1,
+          scroll: el.scrollLeft,
           more: el.dataset.more ?? '',
           inset: parseFloat(getComputedStyle(el).getPropertyValue('--status-inset')),
         };
-      });
-    // The member at work at `left` from the row's edge, once the row has glided there.
+      }, name);
+    // `name` at work, `left` from the row's edge, once the row has glided there; one line as tall as the other
+    // lines over the box, scrolling, the member whole.
     const first = async (name: string, left: (inset: number) => number) => {
       await expect
         .poll(
@@ -967,25 +960,112 @@ test.describe('on a phone', () => {
         )
         .toBe(true);
       const s = await status();
-      // One line, as tall as the other lines over the box, wherever the row is scrolled.
       expect(s.lines, name).toBe(1);
       expect(Math.abs(s.height - 32), `${name}: the row is ${s.height}px tall`).toBeLessThanOrEqual(0.5);
       expect(s.scrolls, `${name}: the three do not fit on a phone`).toBe(true);
       expect(s.whole, name).toBe(true);
       return s;
     };
-    // The first at the start, the others past the right edge, which fades.
-    expect((await first('Analyst', () => 0)).more).toBe('end');
-    // Then each in its turn: past the faded edge, where the end of the one before it fades in.
+    return { row, status, first };
+  };
+
+  /** Records where the team status row is scrolled at every frame from now on (`scrolls()`, from `from`). */
+  const recordRowScrolls = async (page: Page) => {
+    await page.evaluate(() => {
+      const w = window as unknown as { rowScrolls: number[] };
+      w.rowScrolls = [];
+      const tick = () => {
+        const row = document.querySelector('.team-status');
+        if (row) w.rowScrolls.push(row.scrollLeft);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    return (from = 0) => page.evaluate((from) => (window as unknown as { rowScrolls: number[] }).rowScrolls.slice(from), from);
+  };
+
+  test('the team status row stays on one line, brings the member at work to its start each time the work passes on, and glides back to the one that failed', async ({
+    page,
+    relay,
+  }) => {
+    await openTeamChat(page, relay, [
+      { name: 'Analyst', provider: 'claude' },
+      { name: 'Critic', provider: 'codex' },
+      { name: 'Synthesizer', provider: 'grok' },
+    ]);
+    const { row, status, first } = teamRow(page);
+    const scrolls = await recordRowScrolls(page);
+    // One after another (a round table): Analyst fails at once, the other two take a few seconds each.
+    await composer(page).fill('Take your time e2e:error@claude e2e:slow=4@codex e2e:slow=4@grok');
+    await page.locator('.composer .send').tap();
+    // Each in its turn: past the faded edge, where the end of the one before it fades in.
     expect((await first('Critic', (inset) => inset)).more).toContain('start');
     // The last one too, with room after it: nothing past the right edge, which does not fade.
-    expect((await first('Synthesizer', (inset) => inset)).more).toBe('start');
-    // Scrolled back by the user, the row shows the first again, and stays there while the same member works.
-    await row.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
-    await expect.poll(async () => (await status()).more).toBe('end');
-    await page.waitForTimeout(500);
-    expect(await status()).toMatchObject({ work: 'Synthesizer', more: 'end' });
-    expect(await row.evaluate((el) => el.scrollLeft)).toBe(0);
+    const last = await first('Synthesizer', (inset) => inset);
+    expect(last.more).toBe('start');
+    const forward = await scrolls();
+    // As the work went on, the row only went forward: never back for a moment as the widths changed.
+    const back = forward.slice(1).map((at, i) => forward[i]! - at);
+    expect(Math.max(...back), `went back while the work went forward: ${forward.join(' ')}`).toBeLessThanOrEqual(1);
+    // The run over, Analyst failed: the row glides back to it, with Retry, its right edge faded.
+    await expect(row.locator('.member-state.error').getByRole('button', { name: 'Retry' })).toBeVisible({ timeout: TURN_MS });
+    await expect.poll(async () => (await status('Analyst')).scroll, { timeout: TURN_MS }).toBe(0);
+    expect((await status('Analyst')).more).toBe('end');
+    // Gliding: no frame takes it most of the way at once (as when the room after the last member went first).
+    const glide = (await scrolls(forward.length)).filter((at, i, all) => i === 0 || at !== all[i - 1]);
+    const steps = glide.slice(1).map((at, i) => glide[i]! - at);
+    expect(Math.min(...steps), `went forward on its way back: ${glide.join(' ')}`).toBeGreaterThanOrEqual(-1);
+    expect(Math.max(...steps), `jumped on its way back: ${glide.join(' ')}`).toBeLessThan(0.4 * last.scroll);
+  });
+
+  test('in parallel, the team status row keeps the first member at work at its start as the others finish, unless the user scrolled it', async ({
+    page,
+    relay,
+    browserName,
+  }) => {
+    await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Analyst', provider: 'claude' },
+        { name: 'Critic', provider: 'codex' },
+        { name: 'Synthesizer', provider: 'grok' },
+      ],
+      { mode: 'parallel' },
+    );
+    const { row, status, first } = teamRow(page);
+    const scrolls = await recordRowScrolls(page);
+    // All at once: Analyst fails at once, Synthesizer (after Critic) is done before Critic.
+    const ask = async () => {
+      await composer(page).fill('All of you e2e:error@claude e2e:slow=7@codex e2e:slow=4@grok');
+      await page.locator('.composer .send').tap();
+    };
+    await ask();
+    const placed = await first('Critic', (inset) => inset);
+    const since = (await scrolls()).length;
+    // Synthesizer done, narrower: Critic stays where it is, not moved back for want of room after the last.
+    await expect(row.locator('.member-state.done')).toHaveText(/Synthesizer/, { timeout: TURN_MS });
+    await page.waitForTimeout(300);
+    expect(Math.abs((await status('Critic')).left - placed.inset)).toBeLessThanOrEqual(1);
+    const still = await scrolls(since);
+    expect(Math.max(...still) - Math.min(...still), `moved: ${still.join(' ')}`).toBeLessThanOrEqual(1);
+    // The run over: back to Analyst, which failed.
+    await expect.poll(async () => (await status('Analyst')).scroll, { timeout: TURN_MS }).toBe(0);
+    // Again, the user's finger scrolling the row back to its start before Synthesizer is done: it stays where
+    // they put it, and the swipe was the row's, not the sidebar's. The browser's own touches in Chromium, which
+    // scroll it; elsewhere the touch events, and the row scrolled as they would.
+    await ask();
+    await first('Critic', (inset) => inset);
+    if (browserName === 'chromium') await browserSwipe(page, ...(await middle(row)), 300);
+    else {
+      await swipe(row, 150);
+      await row.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
+    }
+    await expect.poll(async () => (await status()).scroll).toBe(0);
+    expect(await drawerOpen(page)).toBe(false);
+    await expect(row.locator('.member-state.done')).toHaveText(/Synthesizer/, { timeout: TURN_MS });
+    await page.waitForTimeout(300);
+    expect(await status()).toMatchObject({ work: 'Critic', scroll: 0, more: 'end' });
   });
 
   for (const lang of ['en', 'zh-TW'] as const)

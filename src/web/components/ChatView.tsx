@@ -60,7 +60,9 @@ import {
   memberStates,
   statusEdges,
   statusLead,
+  statusMove,
   statusScroll,
+  statusTail,
   type MemberState,
 } from '../chat';
 import { useI18n, useT } from '../i18n';
@@ -204,23 +206,17 @@ interface Props {
 }
 
 /**
- * Brings the status row's member at `lead` to its start (`statusScroll()`), with the room after the last
- * member that takes (`--status-tail`), and says which of its edges hide members (`data-more`, which fades
- * them). `scroll`: how it moves there, or 'keep' to leave it where it is and only make that room. Returns
- * where the member comes first, or undefined with no such member.
+ * What the status row keeps between renders: the member it last brought first, the room its lead needs after
+ * the last member (`statusScroll()`) and the room it has now (`--status-tail`), where it was last seen
+ * scrolled, where it glides to while it does, and whether the user has scrolled it since.
  */
-function placeStatus(row: HTMLElement, lead: number, scroll: 'smooth' | 'instant' | 'keep'): number | undefined {
-  const member = row.querySelectorAll<HTMLElement>(':scope > .member-state')[lead];
-  let to: number | undefined;
-  if (member) {
-    const inset = parseFloat(getComputedStyle(row).getPropertyValue('--status-inset')) || 0;
-    const place = statusScroll({ left: member.offsetLeft, end: statusEnd(row), width: row.clientWidth, inset });
-    row.style.setProperty('--status-tail', `${place.tail}px`);
-    if (scroll !== 'keep') row.scrollTo({ left: place.scroll, behavior: scroll });
-    to = place.scroll;
-  }
-  markStatusEdges(row);
-  return to;
+interface StatusPlace {
+  placed?: string;
+  need: number;
+  tail: number;
+  at: number;
+  glide?: number;
+  scrolled: boolean;
 }
 
 /** Where the status row's last member ends, in its content (the row is their offset parent). */
@@ -229,17 +225,77 @@ function statusEnd(row: HTMLElement): number {
   return last ? last.offsetLeft + last.offsetWidth : 0;
 }
 
-/** Marks the status row's edges that hide members (`data-more`), as it scrolls. */
-function markStatusEdges(row: HTMLElement) {
-  const edges = statusEdges({ scroll: row.scrollLeft, width: row.clientWidth, end: statusEnd(row) });
-  if (edges.length) row.dataset.more = edges.join(' ');
+/** Sets the room after the status row's last member, when it changed. */
+function writeTail(row: HTMLElement, p: StatusPlace, tail: number) {
+  if (Math.abs(tail - p.tail) < 0.5) return;
+  p.tail = tail;
+  row.style.setProperty('--status-tail', `${tail}px`);
+}
+
+/** Marks the status row's edges that hide members (`data-more`, which fades them), when they changed. */
+function markStatusEdges(row: HTMLElement, scroll: number, width: number, end: number) {
+  const more = statusEdges({ scroll, width, end }).join(' ');
+  if ((row.dataset.more ?? '') === more) return;
+  if (more) row.dataset.more = more;
   else delete row.dataset.more;
+}
+
+/**
+ * Brings the status row's member at `lead` to its start (`statusScroll()`) as `how` says (`statusMove()`), or
+ * keeps the row where it was. Members whose widths just changed may have had the browser move the row back
+ * already, for want of room after the last one: before the screen shows it, the row goes back to where it was
+ * (`p.at`), and keeps the room for it until it has glided away from there (`onStatusScroll()`).
+ */
+function placeStatus(row: HTMLElement, p: StatusPlace, lead: number, leadId: string | undefined, how: 'smooth' | 'instant' | 'keep') {
+  const member = leadId === undefined ? undefined : row.querySelectorAll<HTMLElement>(':scope > .member-state')[lead];
+  const width = row.clientWidth;
+  const end = statusEnd(row);
+  const now = row.scrollLeft;
+  const moved = now < p.at - 1 && now >= row.scrollWidth - width - 1;
+  if (member) {
+    const inset = parseFloat(getComputedStyle(row).getPropertyValue('--status-inset')) || 0;
+    const place = statusScroll({ left: member.offsetLeft, end, width, inset });
+    p.need = place.tail;
+    if (how === 'instant') {
+      writeTail(row, p, place.tail);
+      row.scrollTo({ left: place.scroll, behavior: 'instant' });
+      p.glide = undefined;
+    } else {
+      writeTail(row, p, statusTail(place.tail, p.at, width, end));
+      if (moved) row.scrollTo({ left: p.at, behavior: 'instant' });
+      if (how === 'smooth') {
+        row.scrollTo({ left: place.scroll, behavior: 'smooth' });
+        p.glide = place.scroll;
+      }
+    }
+    if (how !== 'keep') {
+      p.placed = leadId;
+      p.scrolled = false;
+    }
+  } else {
+    writeTail(row, p, statusTail(p.need, p.at, width, end));
+    if (moved) row.scrollTo({ left: p.at, behavior: 'instant' });
+  }
+  p.at = row.scrollLeft;
+  markStatusEdges(row, p.at, width, end);
+}
+
+/** The status row scrolled (a glide, the user, the browser): where it is, its faded edges, and no more room after its last member than that takes. */
+function onStatusScroll(row: HTMLElement, p: StatusPlace) {
+  const at = row.scrollLeft;
+  const width = row.clientWidth;
+  const end = statusEnd(row);
+  p.at = at;
+  if (p.glide !== undefined && Math.abs(at - p.glide) <= 1) p.glide = undefined;
+  writeTail(row, p, statusTail(p.need, at, width, end));
+  markStatusEdges(row, at, width, end);
 }
 
 /**
  * The status row: each member, and where it stands in the question the team answers now. One line, which
  * scrolls sideways where they do not all fit, and brings the member at work to its start each time the work
- * passes on (after the run, the member that failed); it follows that member while the user leaves it there.
+ * passes on (after the run, the member that failed); it keeps that member first while the user leaves the
+ * row alone.
  */
 function TeamStatus({
   states,
@@ -250,44 +306,47 @@ function TeamStatus({
   running: boolean;
   onRetry: (messageId: string) => void;
 }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const row = useRef<HTMLUListElement>(null);
-  const lead = statusLead(states);
+  const lead = statusLead(states, running);
   const leadId = lead < 0 ? undefined : states[lead]!.agent.id;
-  // What changes the members' widths: their states, and Retry once the run is over.
-  const shape = `${running}:${states.map((s) => `${s.agent.id}=${s.state}`).join(',')}`;
-  // The member the row last brought first, and where it put the row for it.
-  const placed = useRef<{ id: string; scroll: number } | undefined>(undefined);
+  // What changes the members' widths: their states, Retry once the run is over, the language.
+  const shape = `${lang}:${running}:${states.map((s) => `${s.agent.id}=${s.state}`).join(',')}`;
+  const place = useRef<StatusPlace>({ need: 0, tail: 0, at: 0, scrolled: false });
   // The lead for a new width, which the observer below reads.
   const current = useRef({ lead, leadId });
   useLayoutEffect(() => {
     current.current = { lead, leadId };
     const el = row.current;
     if (!el) return;
-    const before = placed.current;
-    // A new member at work: there, at once the first time, else gliding (at once for reduced motion). The
-    // same one: kept first as the widths change, unless the user scrolled the row away from it.
-    let how: 'smooth' | 'instant' | 'keep' = 'keep';
-    if (leadId !== undefined && before?.id !== leadId)
-      how = !before || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
-    else if (leadId !== undefined && before && Math.abs(el.scrollLeft - before.scroll) <= 1) how = 'instant';
-    const scroll = placeStatus(el, lead, how);
-    if (how !== 'keep' && leadId !== undefined && scroll !== undefined) placed.current = { id: leadId, scroll };
+    const p = place.current;
+    const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const how = statusMove({ lead: leadId, placed: p.placed, scrolled: p.scrolled, gliding: p.glide !== undefined, reducedMotion });
+    placeStatus(el, p, lead, leadId, how);
   }, [lead, leadId, shape]);
   useEffect(() => {
     const el = row.current;
     if (!el) return;
-    const onScroll = () => markStatusEdges(el);
+    const p = place.current;
+    const onScroll = () => onStatusScroll(el, p);
+    // The user scrolls the row (a wheel or trackpad, a finger, the arrow keys once it has focus): it stays
+    // where they put it until another member works.
+    const onTouched = () => {
+      p.scrolled = true;
+      p.glide = undefined;
+    };
+    const inputs = ['wheel', 'touchstart', 'keydown'] as const;
     el.addEventListener('scroll', onScroll, { passive: true });
+    for (const name of inputs) el.addEventListener(name, onTouched, { passive: true });
     // Another width (a turned phone, a wider window): the member at work first again.
     const resized = new ResizeObserver(() => {
       const { lead, leadId } = current.current;
-      const scroll = placeStatus(el, lead, leadId === undefined ? 'keep' : 'instant');
-      if (leadId !== undefined && scroll !== undefined) placed.current = { id: leadId, scroll };
+      placeStatus(el, p, lead, leadId, leadId === undefined ? 'keep' : 'instant');
     });
     resized.observe(el);
     return () => {
       el.removeEventListener('scroll', onScroll);
+      for (const name of inputs) el.removeEventListener(name, onTouched);
       resized.disconnect();
     };
   }, []);

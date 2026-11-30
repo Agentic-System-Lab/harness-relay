@@ -12870,9 +12870,10 @@ summary:focus-visible,
 }
 
 /* Who works now (design: the member status row): each member's name in its colour, what it does in words,
-   a pulsing blue dot while it works, a green check once done, red when it failed. One at a time works in turn. */
+   a pulsing blue dot while it works, a green check once done, red when it failed. One at a time works in turn
+   (relay), several at once in parallel. */
 .team-status {
-  /* The faded edge where members are scrolled out of sight (design language 4); how far from the start
+  /* The faded edge where members are scrolled out of sight (design language 3); how far from the start
      ChatView brings the member at work, past the fade and the gap, so that the end of the member before
      it (its check mark, its dot) fades in there whole; and the room ChatView makes after the last member,
      so that the member at work comes first however late it is. */
@@ -12929,6 +12930,14 @@ summary:focus-visible,
 
 .team-status[data-more~='end'] {
   --fade-end: var(--status-fade);
+}
+
+/* A row that scrolls, with no button in it, is a stop for the keyboard in Chromium (its arrow keys scroll it):
+   its ring inside it, where the mask, gone while it has focus, would not hide it. */
+.team-status:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+  mask-image: none;
 }
 
 /* Each member whole, side by side; one too long for the row (a long name) is as wide as fits between where
