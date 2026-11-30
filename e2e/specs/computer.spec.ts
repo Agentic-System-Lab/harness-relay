@@ -1,4 +1,4 @@
-import { copyFileSync, linkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
@@ -10,8 +10,8 @@ import type { RelayServer } from '../support/relay';
  * The chat's computer (Cua): Settings' Computer row, an agent's screenshot of it (Claude Code's fake,
  * `e2e:mcp`), its panel beside the chat (the screen, taking control, the user's clicks and keys, handing it
  * back), an agent refused while the user has it, the agent's hand-over through its card, and deleting it;
- * Settings' download of the desktop image, with its progress; Cua's own viewer through Harness Relay's proxy,
- * its powers following control.
+ * Settings' download of the desktop image, with its progress; Settings' Roll back to the copy of Cua an update
+ * kept; Cua's own viewer through Harness Relay's proxy, its powers following control.
  * The fake Cua CLI (`e2e/fake-cli/fake-cua.cjs`) stands in for cua and its computer: it is linked into the
  * server's own Cua folder, as Settings' install puts it there; each of its starts and tool calls is in the
  * fake log. Installing Cua itself downloads from GitHub, which these tests never do: test/computer.test.ts
@@ -20,9 +20,12 @@ import type { RelayServer } from '../support/relay';
  * touched.
  */
 
-/** Cua installed in the server's own folder (`<data>/clis/cua`), as Settings' install puts it: the fake, linked there. */
-function installFakeCua(relay: RelayServer, fakeBinDir: string): void {
-  const dir = join(relay.dataDir, 'clis', 'cua');
+/**
+ * Cua installed in the server's own folder (`<data>/clis/cua`), as Settings' install puts it: the fake, linked there;
+ * or in `folder` (`cua.previous`, the copy an update kept to roll back to).
+ */
+function installFakeCua(relay: RelayServer, fakeBinDir: string, folder = 'cua'): void {
+  const dir = join(relay.dataDir, 'clis', folder);
   mkdirSync(dir, { recursive: true });
   const target = join(dir, process.platform === 'win32' ? 'cua.exe' : 'cua');
   try {
@@ -63,7 +66,7 @@ test.describe('the chat’s computer', () => {
     // Settings: Cua as Harness Relay installed it, and who may use the computer.
     await page.goto(`${relay.base}/#/settings/apps`);
     const row = page.locator('.app-row').filter({ hasText: 'Computer (Cua)' });
-    await expect(row).toContainText('Cua 0.31.2 (installed by Harness Relay)');
+    await expect(row).toContainText('Cua 0.31.7 (installed by Harness Relay)');
     await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { computer: ['claude'] } } });
 
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Computer');
@@ -226,6 +229,45 @@ test.describe('the chat’s computer', () => {
     await expect(image.getByRole('button')).toHaveCount(0);
   });
 
+  test('Settings rolls Cua back to the copy its last update kept, the computer on turned off first, then offers the update again', async ({
+    page,
+    relay,
+    fakeBinDir,
+  }) => {
+    installFakeCua(relay, fakeBinDir);
+    // The copy an earlier update replaced, kept beside Harness Relay's own: the fake again, saying it is 0.31.2.
+    installFakeCua(relay, fakeBinDir, 'cua.previous');
+    writeFileSync(join(relay.dataDir, 'clis', 'cua.previous', 'fake-version'), '0.31.2');
+    await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { computer: ['claude'] } } });
+    // A computer on, which the rollback turns off first.
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Roll back');
+    await relay.api(`/api/conversations/${id}/computer`, { body: { action: 'start' } });
+    await expect.poll(async () => (await relay.api<{ status: string }>(`/api/conversations/${id}/computer`)).status).toBe('ready');
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const row = page.locator('.app-row').filter({ hasText: 'Computer (Cua)' });
+    await row.locator('summary').first().click();
+    await expect(row).toContainText('Cua 0.31.7 (installed by Harness Relay)');
+    const rollback = row.locator('.computer-rollback');
+    await expect(rollback).toContainText(
+      'Cua 0.31.2, the version before the update, is kept beside it: if this version gives trouble, you can go back to it.',
+    );
+    let asked = '';
+    page.once('dialog', (d) => {
+      asked = d.message();
+      void d.accept();
+    });
+    await rollback.getByRole('button', { name: 'Roll back to Cua 0.31.2' }).click();
+    await expect(rollback.getByRole('status')).toHaveText('Rolled back to Cua 0.31.2.');
+    expect(asked).toContain('The computer that is on is turned off first');
+    expect(asked).toContain('Cua 0.31.7 is deleted; Update installs it again when you want it.');
+    expect(cuaLog(relay).some((e) => e.args?.[0] === 'sb' && e.args[1] === 'suspend')).toBe(true);
+    // The copy kept is Harness Relay's own now, the newer one deleted: the update is offered again, no rollback.
+    await expect(row).toContainText('Cua 0.31.2 (installed by Harness Relay)');
+    await expect(row.getByRole('button', { name: 'Update Cua to 0.31.7' })).toBeVisible();
+    await expect(row.getByRole('button', { name: /Roll back/ })).toHaveCount(0);
+    expect(existsSync(join(relay.dataDir, 'clis', 'cua.previous'))).toBe(false);
+  });
+
   test('Cua’s viewer opens through Harness Relay’s proxy, and takes input only while the user has control', async ({
     page,
     relay,
@@ -311,7 +353,7 @@ test.describe('the chat’s computer', () => {
     await page.goto(`${relay.base}/#/settings/apps`);
     const row = page.locator('.app-row').filter({ hasText: 'Computer (Cua)' });
     await row.locator('summary').first().click();
-    await expect(row).toContainText('Installs Cua 0.31.2 (the official release, its checksum checked)');
+    await expect(row).toContainText('Installs Cua 0.31.7 (the official release, its checksum checked)');
     await expect(row.getByRole('button', { name: 'Install Cua' })).toBeVisible();
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'No Cua');
     const panel = await openComputer(page);

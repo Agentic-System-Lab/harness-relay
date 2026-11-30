@@ -59,6 +59,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative } from 'node:path';
+import { CUA_VERSION } from '../../src/server/computer/release';
 import { PROVIDERS, type Provider } from '../../src/shared/types';
 import { FACTS } from './clis/all';
 import {
@@ -71,6 +72,9 @@ import {
   FAKE_PWSH_SCRIPT,
   ROOT,
 } from './paths';
+
+/** What the fake Cua says to `--version`: the version Settings installs (`CUA_VERSION`), every character as it is. */
+const cuaVersionRe = new RegExp('^cua ' + CUA_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'm');
 
 /** The CLIs whose fake is written; the others' fakes say they are not and exit with code 2. */
 export const IMPLEMENTED_FAKES: readonly Provider[] = PROVIDERS.filter((p) => FACTS[p].implemented);
@@ -264,7 +268,7 @@ export async function installFakeClis(): Promise<string> {
       seaEntry(script, ghScript, npmScript, pwshScript, cuaScript),
       folder,
       [...bins, gh, npm, pwsh, cua],
-      [...checks, [gh, /^gh version/], [npm, /^10\.9\.9-e2e/], [pwsh, /^PowerShell 7/], [cua, /^cua 0\.31\.2/]],
+      [...checks, [gh, /^gh version/], [npm, /^10\.9\.9-e2e/], [pwsh, /^PowerShell 7/], [cua, cuaVersionRe]],
     );
   } else {
     for (const p of PROVIDERS) {
