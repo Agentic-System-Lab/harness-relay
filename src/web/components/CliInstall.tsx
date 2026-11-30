@@ -100,7 +100,11 @@ export function CliInstall({
             <button
               className="ghost small-button"
               disabled={busy}
-              onClick={() => void act(() => api.rollbackCli(provider), i.wentBack(label, back.version), true)}
+              onClick={() =>
+                // Asked first: the copy in use is deleted (Update installs it again).
+                confirm(i.confirmBack(label, back.version, view.installed?.version)) &&
+                void act(() => api.rollbackCli(provider), i.wentBack(label, back.version), true)
+              }
             >
               {i.back(back.version)}
             </button>

@@ -91,7 +91,7 @@ test.describe('installing a CLI from Settings', () => {
     expect(existsSync(dir)).toBe(false);
   });
 
-  test('offers the version checked for a copy an earlier Harness Relay installed, keeps that copy when the update fails, and goes back to it after one', async ({
+  test('offers the version checked for a copy an earlier Harness Relay installed, keeps that copy when the update fails, and rolls back to it after one, deleting the newer one', async ({
     page,
     relay,
   }) => {
@@ -152,24 +152,35 @@ test.describe('installing a CLI from Settings', () => {
         .map((e) => e.args?.at(-1));
     expect(npmRuns()).toEqual([`cline@${checked}`, `cline@${checked}`, `cline@${checked}`]);
 
-    // The new one has a problem: back to the copy it replaced, at once, with no download.
-    const back = ours.getByRole('button', { name: 'Go back to v3.0.1' });
+    // The new one has a problem: rolled back to the copy it replaced, asked first, with no download.
+    const back = ours.getByRole('button', { name: 'Roll back to v3.0.1' });
     await expect(back).toBeVisible();
-    await expect(ours).toContainText('The Cline you had before, v3.0.1, is kept beside this copy');
-    // The fake says what the copy switched to would.
+    await expect(ours).toContainText(
+      'The Cline you had before, v3.0.1, is kept beside this copy: if this copy gives trouble, Roll back puts it back without downloading anything and deletes this copy, which Update installs again when you want it.',
+    );
+    // The fake says what the copy rolled back to would.
     writeFileSync(said, '3.0.1');
+    let asked = '';
+    page.once('dialog', (d) => {
+      asked = d.message();
+      void d.accept();
+    });
     await back.click();
-    await expect(card).toContainText('Switched Cline back to v3.0.1');
+    await expect(card).toContainText('Rolled Cline back to v3.0.1');
+    expect(asked).toMatch(/^Roll Cline back to v3\.0\.1\? This copy \(v[\d.]+\) is deleted; Update installs it again when you want it\.$/);
     await expect(card.locator('.provider-head')).toContainText('v3.0.1', { timeout: 15_000 });
-    // The newer copy is the one kept now, to switch to again; Update is not offered for the version gone back from.
-    await expect(ours.getByRole('button', { name: 'Go back to v3.99.999' })).toBeVisible();
-    await expect(ours.getByRole('button', { name: /^Update/ })).toHaveCount(0);
+    // The newer copy is deleted, nothing kept: no rollback now, and Update installs it again.
+    await expect(ours.getByRole('button', { name: /^Roll back/ })).toHaveCount(0);
+    await expect(ours.getByRole('button', { name: `Update to v${checked}` })).toBeVisible();
+    for (const left of ['.previous', '.moving', '.rolled-back']) expect(existsSync(dir + left), left).toBe(false);
     expect(npmRuns()).toHaveLength(3);
     await page.goto(`${relay.base}/#/settings/overview`);
-    await expect(page.locator('#settings-overview .settings-member-row', { hasText: 'Cline' })).not.toContainText('Update to');
+    await expect(page.locator('#settings-overview .settings-member-row', { hasText: 'Cline' })).toContainText(
+      `Update to v${checked} available`,
+    );
   });
 
-  test('updates a copy it installed that is too old to run, and keeps nothing too old to go back to', async ({ page, relay }) => {
+  test('updates a copy it installed that is too old to run, and keeps nothing too old to roll back to', async ({ page, relay }) => {
     const dir = join(relay.dataDir, 'clis', 'cline');
     const checked = CHECKED_VERSIONS.cline;
     // Older than the 3.0.0 Harness Relay needs: installed, but nothing runs on it.
@@ -189,7 +200,7 @@ test.describe('installing a CLI from Settings', () => {
     await expect(card.locator('.provider-head')).toContainText('v3.99.999', { timeout: 15_000 });
     // An open agent's pill says whether it can work: now it can.
     await expect(card.locator('.provider-head .pill')).toHaveText('Ready');
-    await expect(ours.getByRole('button', { name: /^(Update|Go back)/ })).toHaveCount(0);
+    await expect(ours.getByRole('button', { name: /^(Update|Roll back)/ })).toHaveCount(0);
     expect(existsSync(`${dir}.previous`)).toBe(false);
     expect(existsSync(`${dir}.moving`)).toBe(false);
   });

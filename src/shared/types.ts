@@ -3819,7 +3819,7 @@ export interface CliInstallView {
     at: number;
     inUse: boolean;
     /**
-     * The copy an update replaced, kept beside it to go back to (`<dir>.previous`): its version as its
+     * The copy an update replaced, kept beside it to roll back to (`<dir>.previous`): its version as its
      * install recorded it, and when it was installed. `POST /api/clis/:provider/rollback` switches to it.
      */
     previous?: { version?: string; at: number };
