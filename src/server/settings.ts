@@ -43,6 +43,7 @@ import { t } from './i18n';
 import { devRunVars } from './ports';
 import { maskSecret, type SecretStore } from './secrets';
 import { PublishStore } from './publish/store';
+import { googleOwnModel } from './roleGuides';
 import { HandoffStore } from './handoffs';
 import { ToolLibrary } from './tools';
 import { SlackPosting } from './connectors/slack';
@@ -180,13 +181,15 @@ export const ANTIGRAVITY_KEY_ONLY_ENV = 'HARNESS_RELAY_ANTIGRAVITY_KEY_ONLY';
  * Tried with agy 1.5.14 on a stand-in Gemini API, with `modelProvider: "gemini"`: `AGY_ADC_AUTH` made it
  * sign in with those credentials instead, and a gateway made it send the gateway's key there and list its
  * models, which could be any; neither `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI` nor the `AGY_CDE_*`
- * sign-ins changed the key or the API it used. Antigravity runs on a Gemini API key or a Google sign-in
+ * sign-ins changed the key or the API it used. `GOOGLE_GEMINI_BASE_URL` points a key at another server
+ * than Google's Gemini API (agy 1.1.13's release notes; `scripts/cli-check` puts agy on its scripted
+ * model with it), which could serve any model. Antigravity runs on a Gemini API key or a Google sign-in
  * only, and on Google's own models only (`antigravityGoogleModel`), so none of these reaches agy, the
  * server's own included. Named in any letter case (Windows ignores it).
  */
 export function antigravityOtherSignIn(name: string): boolean {
   const n = name.toUpperCase();
-  return n === 'AGY_ADC_AUTH' || n === 'AGY_ACP_ENABLE_GATEWAY_AUTH' || n.startsWith('AGY_LLM_GATEWAY_');
+  return n === 'AGY_ADC_AUTH' || n === 'AGY_ACP_ENABLE_GATEWAY_AUTH' || n.startsWith('AGY_LLM_GATEWAY_') || n === 'GOOGLE_GEMINI_BASE_URL';
 }
 
 /**
@@ -920,9 +923,14 @@ export class SettingsStore {
     return (id && this.accountList[p].find((a) => a.id === id)) || this.providers[p];
   }
 
-  /** The model an agent of this account runs when it names none; empty = the CLI's own default. */
+  /**
+   * The model an agent of this account runs when it names none; empty = the CLI's own default. For
+   * Antigravity, which runs on Google's own models only (`googleOwnModel`), a default saved for another
+   * maker's model (one a Google AI plan listed before that rule) is left for agy's own default.
+   */
   defaultModel(p: Provider, account?: string): string {
-    return this.run(p, account).defaultModel.trim();
+    const model = this.run(p, account).defaultModel.trim();
+    return p === 'antigravity' && model && !googleOwnModel(model) ? '' : model;
   }
 
   /** The effort an agent of this account runs with when it names none; empty = the CLI's own default. */

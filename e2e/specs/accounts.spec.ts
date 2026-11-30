@@ -13,7 +13,7 @@ withClis('codex', 'grok');
 /*
  * The CLIs with a sign-in of their own have accounts (the open agents have none: they run on the
  * model backends). An account besides the default one signs in on its own (`accounts: 'sign-in'`),
- * or with an API key only (`key-only`: Cursor, Antigravity), which these tests then give it.
+ * or with an API key only (`key-only`: Cursor, Antigravity, Muse Code), which these tests then give it.
  */
 
 /** An account's box in a CLI's card in Settings, by the name it shows. */

@@ -34,7 +34,10 @@ import {
   antigravityGeminiDir,
   antigravityGoogleFallback,
   antigravityGoogleModel,
+  antigravityHasKey,
   antigravityLogout,
+  antigravityOnKey,
+  antigravityProbeSettings,
   antigravityPermissionDecision,
   antigravityProbeEnv,
   antigravityPromptText,
@@ -404,13 +407,12 @@ describe("Antigravity's settings and home for one run", () => {
     expect(antigravityRunSettings({ model: 'gemini-3.8-flash' }, 'edit', false)).toMatchObject({ model: 'gemini-3.8-flash' });
   });
 
-  it("tells Google's own models from other makers', by their ids and the names agy gives them", () => {
+  it("tells Google's own models from other makers' by their ids, which a run sets, and the names agy gives them", () => {
     for (const [id, name] of [
       ['gemini-4-argon', 'Gemini 4 Argon'],
       ['gemini-3.8-flash-high', undefined],
       ['gemini-3.1-pro', 'Gemini 3.1 Pro (High)'],
       ['gemini-pro-orchestrator', 'Orchestrator (Neon)'],
-      ['neon', 'Gemini 4 Neon'],
     ] as const)
       expect(antigravityGoogleModel(id, name), id).toBe(true);
     for (const [id, name] of [
@@ -420,10 +422,59 @@ describe("Antigravity's settings and home for one run", () => {
       ['gemini-4-x', 'Claude Opus 5.5'],
       ['orchestrator-opus', 'Orchestrator (Opus)'],
       ['orchestrator-neon', 'Orchestrator (Neon)'],
+      // Its id says no maker: offered, it would be refused at the run, which goes by the id.
+      ['neon', 'Gemini 4 Neon'],
       ['gemma-3-27b', 'Gemma 3 27B'],
       ['', undefined],
     ] as const)
       expect(antigravityGoogleModel(id, name), id).toBe(false);
+  });
+
+  it('takes a Gemini API key of blanks for none, as its status, questions, runs and usage do', async () => {
+    const { askUsage } = await import('../src/server/usage');
+    for (const key of ['', '   ']) {
+      expect(antigravityHasKey({ GEMINI_API_KEY: key })).toBe(false);
+      expect(antigravityOnKey({ GEMINI_API_KEY: key })).toBe(false);
+      expect(antigravityProbeSettings({ GEMINI_API_KEY: key })).toEqual([]);
+      // Not on a key: agy is asked for its plan (here a program that is not there), rather than "on an API key".
+      await expect(askUsage('antigravity', join(root, 'no-agy-here'), { GEMINI_API_KEY: key })).rejects.toThrow(/no-agy-here/);
+    }
+    expect(antigravityOnKey({ GEMINI_API_KEY: 'AIza-1' })).toBe(true);
+    expect(antigravityProbeSettings({ HARNESS_RELAY_ANTIGRAVITY_KEY_ONLY: '1' })).toEqual(['--settings', '{"modelProvider":"gemini"}']);
+  });
+
+  it("chooses Google's model for a session, or says it offers none", () => {
+    const opt = (currentValue: string | undefined, ...values: [string, string?][]) => ({
+      id: 'model',
+      currentValue,
+      options: values.map(([value, name]) => ({ value, ...(name ? { name } : {}) })),
+    });
+    expect(antigravityGoogleFallback(undefined)).toBeUndefined();
+    expect(antigravityGoogleFallback(opt('gemini-3.1-pro', ['gemini-3.1-pro'], ['claude-opus-5-5']))).toBeUndefined();
+    expect(antigravityGoogleFallback(opt('claude-opus-5-5', ['claude-opus-5-5'], ['gemini-3.1-pro']))).toBe('gemini-3.1-pro');
+    expect(antigravityGoogleFallback(opt(undefined, ['orchestrator-x', 'Orchestrator (Opus)'], ['gemini-3.1-pro']))).toBe('gemini-3.1-pro');
+    // A Gemini-looking id that agy names after another maker is not Google's.
+    expect(antigravityGoogleFallback(opt('gemini-x', ['gemini-x', 'Claude Opus 5.5'], ['gemini-y', 'Gemini Y']))).toBe('gemini-y');
+    expect(antigravityGoogleFallback(opt('claude-opus-5-5', ['claude-opus-5-5']))).toBeNull();
+  });
+
+  it("refuses another maker's model for a member before agy starts, on a key and on a Google sign-in", async () => {
+    for (const env of [{ GEMINI_API_KEY: 'AIza-test-0000' }, {}]) {
+      const o = {
+        bin: join(root, 'no-agy-here'),
+        env,
+        prompt: 'hi',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'edit',
+        model: 'claude-sonnet-5-5-thinking',
+        signal: new AbortController().signal,
+        onEvent: () => undefined,
+      } as RunOptions;
+      await expect(withLang('en', () => antigravityRunner.run(o))).rejects.toThrow(
+        withLang('en', () => t().antigravityOtherMaker('claude-sonnet-5-5-thinking')),
+      );
+    }
   });
 
   it("keeps the account's choice of running on its AI credits once a quota is used up, as agy's own CLI takes it, never with a key", () => {
@@ -936,17 +987,6 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     expect(r.approvals).toEqual([]);
   });
 
-  it("refuses another maker's model for a member before agy starts, on a key and on a Google sign-in", async () => {
-    for (const keyed of [true, false]) {
-      const r = run(undefined, { model: 'claude-sonnet-5-5-thinking' });
-      if (!keyed) delete r.o.env.GEMINI_API_KEY;
-      await expect(withLang('en', () => antigravityRunner.run(r.o))).rejects.toThrow(
-        withLang('en', () => t().antigravityOtherMaker('claude-sonnet-5-5-thinking')),
-      );
-      expect(r.log()).toEqual([]);
-    }
-  });
-
   it("moves a session on another maker's model (the account's default, or agy's) to the first of Google's it offers", async () => {
     const r = run(undefined);
     delete r.o.env.GEMINI_API_KEY; // on the Google sign-in agy keeps: its plan offers other makers' models too
@@ -1012,21 +1052,6 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     keyed.o.env.FAKE_AGY_NO_MODEL = '1';
     await antigravityRunner.run(keyed.o);
     expect(methods(keyed)).toContain('session/prompt');
-  });
-
-  it("chooses Google's model for a session, or says it offers none", () => {
-    const opt = (currentValue: string | undefined, ...values: [string, string?][]) => ({
-      id: 'model',
-      currentValue,
-      options: values.map(([value, name]) => ({ value, ...(name ? { name } : {}) })),
-    });
-    expect(antigravityGoogleFallback(undefined)).toBeUndefined();
-    expect(antigravityGoogleFallback(opt('gemini-3.1-pro', ['gemini-3.1-pro'], ['claude-opus-5-5']))).toBeUndefined();
-    expect(antigravityGoogleFallback(opt('claude-opus-5-5', ['claude-opus-5-5'], ['gemini-3.1-pro']))).toBe('gemini-3.1-pro');
-    expect(antigravityGoogleFallback(opt(undefined, ['orchestrator-x', 'Orchestrator (Opus)'], ['gemini-3.1-pro']))).toBe('gemini-3.1-pro');
-    // A Gemini-looking id that agy names after another maker is not Google's.
-    expect(antigravityGoogleFallback(opt('gemini-x', ['gemini-x', 'Claude Opus 5.5'], ['gemini-y', 'Gemini Y']))).toBe('gemini-y');
-    expect(antigravityGoogleFallback(opt('claude-opus-5-5', ['claude-opus-5-5']))).toBeNull();
   });
 
   it('says to sign in when agy is not signed in', async () => {

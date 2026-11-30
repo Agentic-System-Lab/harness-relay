@@ -267,6 +267,8 @@ describe("Antigravity's sign-in", () => {
       vi.stubEnv('AGY_LLM_GATEWAY_URL', 'https://gateway.example.invalid');
       vi.stubEnv('AGY_LLM_GATEWAY_API_KEY', 'gw-key');
       vi.stubEnv('AGY_ACP_ENABLE_GATEWAY_AUTH', '1');
+      // Nor another server for its key, which could serve any model.
+      vi.stubEnv('GOOGLE_GEMINI_BASE_URL', 'https://elsewhere.example.invalid');
       // Not a sign-in of agy's: the agent's own commands keep it.
       vi.stubEnv('AGY_CLI_THEME', 'dark');
       try {
@@ -276,7 +278,9 @@ describe("Antigravity's sign-in", () => {
         const team = settings.addAccount('antigravity', 'Team');
         for (const account of ['', team]) {
           const env = settings.env('antigravity', account);
-          expect(Object.keys(env).filter((k) => /^agy_(adc_auth|llm_gateway_|acp_enable_gateway_auth)/i.test(k))).toEqual([]);
+          expect(
+            Object.keys(env).filter((k) => /^agy_(adc_auth|llm_gateway_|acp_enable_gateway_auth)|^google_gemini_base_url$/i.test(k)),
+          ).toEqual([]);
           expect(env.AGY_CLI_THEME).toBe('dark');
         }
         const service = new ProviderService(settings);

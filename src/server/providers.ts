@@ -15,6 +15,7 @@ import {
 } from '../shared/types';
 import { tooOldFor } from '../shared/cliVersions';
 import {
+  antigravityHasKey,
   antigravityKeyOnly,
   antigravityLogout,
   antigravityProbeEnv,
@@ -114,7 +115,7 @@ async function checkAuth(p: Provider, bin: string, env: NodeJS.ProcessEnv): Prom
     }
     case 'antigravity': {
       // With a Gemini API key it runs on that key (its runs' own settings make agy use it).
-      if (env.GEMINI_API_KEY) return { loggedIn: true, method: 'API key' };
+      if (antigravityHasKey(env)) return { loggedIn: true, method: 'API key' };
       // An account besides the default one runs on its own key only: without one it is signed out,
       // whatever Google sign-in agy keeps (that is the default account's).
       if (antigravityKeyOnly(env)) return { loggedIn: false };

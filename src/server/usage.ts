@@ -800,7 +800,7 @@ export async function askUsage(p: Provider, bin: string, env: NodeJS.ProcessEnv,
   const old = await tooOld(p, bin, env).catch((err: Error) => err);
   if (old instanceof Error) return failed(old.message);
   if (old) return trouble('cliTooOld');
-  const apiKey = (BILLED_KEY_ENV[p] ?? []).some((k) => env[k]);
+  const apiKey = (BILLED_KEY_ENV[p] ?? []).some((k) => env[k]?.trim());
   switch (p) {
     case 'claude':
       // Claude Code says by itself that an API key has no plan limits (`rate_limits_available`).

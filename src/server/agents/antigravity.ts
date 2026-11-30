@@ -7,7 +7,7 @@ import type { Permission } from '../../shared/types';
 import { t } from '../i18n';
 import { converse, runProcess, runSync, tail } from '../process';
 import { agentProtectedReads, realPath } from '../protect';
-import { modelFamily } from '../roleGuides';
+import { googleOwnModel } from '../roleGuides';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
 import {
   JsonRpcConnection,
@@ -72,10 +72,13 @@ import { isGuarded, type WriteGuard } from '../writeGuard';
  *   third-party software may not reach it on a consumer sign-in; a Google staff reply on its developer
  *   forum (2026-11-02, as https://altsol.tw/antigravity-acp-third-party-policy reports it) allows the
  *   unmodified agy binary in an ACP client, signed in with its own Google sign-in, one person driving it,
- *   on the plan's Gemini models only. So Harness Relay starts the user's own agy as it is, over ACP, never
- *   reads or moves its sign-in, and runs it on Google's own models only, whichever way it signs in
- *   (`antigravityGoogleModel`): the account's default model and a member's are refused, and a session on
- *   another model is moved to one of Google's (`setAntigravityOptions`).
+ *   on the plan's Gemini models only; a Google collaborator (google-antigravity/antigravity-cli#1493)
+ *   adds that another agent or a background queue driving agy, or overriding its system identity, is
+ *   not permitted on a consumer sign-in. So Harness Relay starts the user's own agy as it is, over ACP,
+ *   never reads or moves its sign-in, and runs it on Google's own models only, whichever way it signs in
+ *   (`antigravityGoogleModel`): another maker's default model is left out of the run and a member's is
+ *   refused, and a session on another model is moved to one of Google's (`setAntigravityOptions`). The
+ *   rest (who drives it, what its briefing adds to its system prompt) is the user's: see the user guide.
  */
 
 /** The `.gemini` folder of an account (`ANTIGRAVITY_HOME_ENV`), else the user's own. */
@@ -100,15 +103,14 @@ function readSettings(file: string): Record<string, any> | undefined {
 }
 
 /**
- * Whether an Antigravity model is one of Google's own (Gemini), by its id and the name agy gives it:
- * one of them names Gemini and neither names another family (Claude, GPT, GPT-OSS and the other open
- * weights: `modelFamily`). Antigravity also offers other makers' models on a Google AI plan (Claude
- * Sonnet and Opus, GPT-OSS), which Harness Relay never runs; a model whose names say no maker (an
- * Orchestrator not named after Gemini) is not taken for Google's either.
+ * Whether an Antigravity model is one of Google's own (Gemini): its id names Gemini, and the name agy
+ * gives it, when known, names no other family (Claude, GPT, GPT-OSS and the other open weights:
+ * `googleOwnModel`). Antigravity also offers other makers' models on a Google AI plan (Claude Sonnet
+ * and Opus, GPT-OSS), which Harness Relay never runs. The id decides, as it is what a run sets: a model
+ * whose id says no maker (an Orchestrator not named after Gemini) is not taken for Google's.
  */
 export function antigravityGoogleModel(id: string, name?: string): boolean {
-  const families = [modelFamily(id), name ? modelFamily(name) : undefined];
-  return families.includes('gemini') && families.every((f) => f === undefined || f === 'gemini');
+  return googleOwnModel(id, name);
 }
 
 /**
@@ -157,7 +159,12 @@ export function antigravityProbeEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Pla
  * as if signed out. Placed before the subcommand (`agy --settings … models`); `-p` takes it after.
  */
 export function antigravityProbeSettings(env: NodeJS.ProcessEnv): string[] {
-  return env.GEMINI_API_KEY || antigravityKeyOnly(env) ? ['--settings', JSON.stringify({ modelProvider: 'gemini' })] : [];
+  return antigravityOnKey(env) ? ['--settings', JSON.stringify({ modelProvider: 'gemini' })] : [];
+}
+
+/** Whether there is a Gemini API key (`GEMINI_API_KEY`, its own or, for the default account, the server's): blanks are none. */
+export function antigravityHasKey(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.GEMINI_API_KEY?.trim());
 }
 
 /** Whether this is an account that runs on its own Gemini API key only (`ANTIGRAVITY_KEY_ONLY_ENV`). */
@@ -170,7 +177,7 @@ export function antigravityKeyOnly(env: NodeJS.ProcessEnv): boolean {
  * Google sign-in agy keeps: the Gemini API serves Google's models alone.
  */
 export function antigravityOnKey(env: NodeJS.ProcessEnv): boolean {
-  return Boolean(env.GEMINI_API_KEY) || antigravityKeyOnly(env);
+  return antigravityHasKey(env) || antigravityKeyOnly(env);
 }
 
 /**
@@ -964,7 +971,7 @@ export const antigravityRunner: AgentRunner = {
     await antigravityProjectGate(o);
     let run: AntigravityRun;
     try {
-      run = prepareAntigravityRun(antigravityAppDir(o.env), o.permission, Boolean(o.env.GEMINI_API_KEY), antigravityKeyOnly(o.env));
+      run = prepareAntigravityRun(antigravityAppDir(o.env), o.permission, antigravityHasKey(o.env), antigravityKeyOnly(o.env));
     } catch (err) {
       throw new AgentRunError(t().antigravityConfigFailed((err as Error).message));
     }

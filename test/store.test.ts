@@ -1609,6 +1609,18 @@ describe('Store write errors', () => {
 });
 
 describe('SettingsStore (SQLite)', () => {
+  it("leaves an Antigravity account's saved default model for agy's own when it is not one of Google's", () => {
+    const s = new SettingsStore(openDatabase(':memory:'));
+    const work = s.addAccount('antigravity', 'Work');
+    s.updateAccount('antigravity', '', { defaultModel: 'claude-sonnet-5-5-thinking' });
+    s.updateAccount('antigravity', work, { defaultModel: 'gemini-3.8-flash' });
+    expect(s.defaultModel('antigravity')).toBe('');
+    expect(s.defaultModel('antigravity', work)).toBe('gemini-3.8-flash');
+    // Other CLIs keep theirs, whoever made the model.
+    s.updateAccount('cursor', '', { defaultModel: 'claude-opus-5-5' });
+    expect(s.defaultModel('cursor')).toBe('claude-opus-5-5');
+  });
+
   it('persists provider settings and keeps the database private', () => {
     const s = new SettingsStore(db);
     s.update('grok', { apiKey: 'xai-1234567890', bin: '/opt/grok' });

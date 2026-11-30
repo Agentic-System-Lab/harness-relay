@@ -374,8 +374,10 @@
                 <b>不論怎麼登入，Antigravity 都只用 Google 自己的 Gemini 模型執行</b>：Google AI 方案也提供的 Claude 與 GPT-OSS
                 模型從不列出、也從不執行。Google 的常見問題說第三方應用程式不能用 Google 登入使用 Antigravity；依<a
                   href="https://altsol.tw/antigravity-acp-third-party-policy">這篇整理</a>，一位 Google 人員在開發者論壇的回覆允許未經修改的
-                <code>agy</code> 接進 ACP 客戶端、用 Google 登入、由一個人操作、只用方案內的 Gemini 模型。所以 Google
-                登入請只用在你自己操作的對話，自動任務請改給 Gemini API key。<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#登入">使用者說明有更多說明</a>
+                <code>agy</code> 接進 ACP 客戶端、用 Google 登入、由一個人操作、只用方案內的 Gemini 模型；一位 Google
+                協作者也說，由其他 agent 或背景佇列驅動 <code>agy</code> 不行，覆寫它的系統身分也不行。團隊對話裡，其他成員的回覆會傳給
+                Antigravity，Harness Relay 的角色說明也會放進它的系統提示，可能不在允許範圍內。所以用 Google 登入時，請只在你自己操作、只有
+                Antigravity 的對話使用它，團隊與自動任務請改給 Gemini API key。<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#登入">使用者說明有更多說明</a>
               </p>
             </div>
           </div>

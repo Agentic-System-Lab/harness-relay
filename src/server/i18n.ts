@@ -558,7 +558,7 @@ const zhTW = {
   antigravityRejectedMode: (err: string) => `Antigravity 無法切換回預設模式：${err}`,
   antigravitySignIn: (err: string) => `Antigravity 尚未登入（${err}）。請到「設定」的 Antigravity 登入，或設定 Gemini API key。`,
   antigravityOtherMaker: (model: string) =>
-    `Harness Relay 只用 Google 自己的 Gemini 模型執行 Antigravity，「${model}」不是，所以沒有啟動它。請在團隊設定替這位成員選一個 Gemini 模型。`,
+    `Harness Relay 只用 Google 自己的 Gemini 模型執行 Antigravity，「${model}」不是，所以沒有啟動它。請替它選一個 Gemini 模型：成員的在團隊設定，首席成員的在「設定」的首席成員。`,
   antigravityNoGoogleModel: (current: string) =>
     current
       ? `Antigravity 這個 session 用的是「${current}」，又沒有提供 Google 自己的 Gemini 模型可以換，所以這一輪沒有執行：Harness Relay 只用 Gemini 模型執行 Antigravity。`
@@ -1702,7 +1702,7 @@ const zhTW = {
     cursorBrowser: ['Cursor 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Cursor 並允許 CLI。'],
     antigravityGoogle: [
       'Google 帳號',
-      '開啟下方連結，在任何一台裝置的瀏覽器登入 Google，再把頁面顯示的授權碼（或整個網址）貼回來。之後 Harness Relay 只用你方案內的 Gemini 模型執行它，不用 Claude、GPT 等其他廠商的模型。Google 只允許一個人親自操作時這樣用；自動化與排程請改用 Gemini API key（見使用者說明）。',
+      '開啟下方連結，在任何一台裝置的瀏覽器登入 Google，再把頁面顯示的授權碼（或整個網址）貼回來。之後 Harness Relay 只用你方案內的 Gemini 模型執行它，不用 Claude、GPT 等其他廠商的模型。Google 只允許由一個人親自操作，不允許其他 agent 或自動任務驅動它：團隊、自動任務與排程請改用 Gemini API key（見使用者說明）。',
     ],
     copilotDevice: ['GitHub 帳號（裝置代碼）', '開啟下方的 GitHub 連結，在任何一台裝置的瀏覽器輸入顯示的代碼並授權。'],
     museMeta: ['Meta 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Meta 帳號，確認頁面上的代碼和下方的一樣。'],
@@ -2129,7 +2129,7 @@ const en: ServerMessages = {
   antigravityRejectedMode: (err) => `Antigravity could not switch back to its default mode: ${err}`,
   antigravitySignIn: (err) => `Antigravity is not signed in (${err}). Sign in under Antigravity in Settings, or set a Gemini API key.`,
   antigravityOtherMaker: (model) =>
-    `Harness Relay runs Antigravity on Google's own Gemini models only, and "${model}" is not one, so it was not started. Choose a Gemini model for this member in Team settings.`,
+    `Harness Relay runs Antigravity on Google's own Gemini models only, and "${model}" is not one, so it was not started. Choose a Gemini model for it: a member's in Team settings, the lead member's under Lead member in Settings.`,
   antigravityNoGoogleModel: (current) =>
     current
       ? `This Antigravity session is on "${current}" and offers none of Google's own Gemini models to switch to, so the turn did not run: Harness Relay runs Antigravity on Gemini models only.`
@@ -3316,7 +3316,7 @@ const en: ServerMessages = {
     cursorBrowser: ['Cursor account', 'Open the link below in a browser on any device, sign in to Cursor and allow the CLI.'],
     antigravityGoogle: [
       'Google account',
-      "Open the link below in a browser on any device, sign in to Google, then paste back the code the page shows (or its whole address). Harness Relay then runs it on your plan's Gemini models only, never another maker's such as Claude or GPT. Google allows this only while one person drives it: for automations and schedules, use a Gemini API key (see the user guide).",
+      "Open the link below in a browser on any device, sign in to Google, then paste back the code the page shows (or its whole address). Harness Relay then runs it on your plan's Gemini models only, never another maker's such as Claude or GPT. Google allows this only with one person driving it, not another agent or an automation: for teams, automations and schedules, use a Gemini API key (see the user guide).",
     ],
     copilotDevice: [
       'GitHub account (device code)',
