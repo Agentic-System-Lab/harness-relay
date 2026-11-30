@@ -6,10 +6,21 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
 import { outsideFolders, promptLine, readOutside, redactSecrets, type RelayRuns } from '../src/server/outsideHistory';
-import { READERS, claudePrompts, codexPrompts, copilotClient, cursorTime, grokProgramRun } from '../src/server/outsideReaders';
+import {
+  READERS,
+  claudePrompts,
+  clinePrompts,
+  codexPrompts,
+  copilotClient,
+  cursorTime,
+  grokProgramRun,
+  openhandsPrompt,
+} from '../src/server/outsideReaders';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-outside-')));
 afterAll(() => removeTree(root));
@@ -447,6 +458,200 @@ describe('the other CLIs', () => {
       expect(await readAll(['antigravity'], {}, home, relay)).toEqual([
         { cli: 'antigravity', at: Date.UTC(2026, 10, 28), prompts: ['plan the migration'] },
       ]);
+    });
+  });
+
+  /** A SQLite database in WAL mode, as these CLIs keep theirs, closed so that its `-wal` is gone. */
+  const database = (path: string, sql: string, fill: (db: DatabaseSync) => void) => {
+    mkdirSync(join(path, '..'), { recursive: true });
+    const db = new DatabaseSync(path);
+    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec(sql);
+    fill(db);
+    db.close();
+    utimesSync(path, new Date(Date.UTC(2026, 10, 28)), new Date(Date.UTC(2026, 10, 28)));
+  };
+  const ms = (day: number) => Date.UTC(2026, 10, day);
+
+  describe('OpenCode', () => {
+    const home = join(base, 'opencode-home');
+    const db = join(home, '.local', 'share', 'opencode', 'opencode.db');
+    database(
+      db,
+      `CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, time_updated INTEGER NOT NULL);
+       CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, data TEXT NOT NULL);
+       CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, data TEXT NOT NULL);`,
+      (d) => {
+        d.prepare('INSERT INTO session VALUES (?, ?, ?, ?)').run('ses_mine', null, '/home/me/blog', ms(28));
+        d.prepare('INSERT INTO session VALUES (?, ?, ?, ?)').run('ses_child', 'ses_mine', '/home/me/blog', ms(28));
+        const msg = (id: string, session: string, role: string, day: number) =>
+          d.prepare('INSERT INTO message VALUES (?, ?, ?, ?)').run(id, session, ms(day), JSON.stringify({ role }));
+        const part = (id: string, message: string, data: Record<string, unknown>) =>
+          d.prepare('INSERT INTO part VALUES (?, ?, ?, ?)').run(id, message, 'ses_mine', JSON.stringify(data));
+        msg('m1', 'ses_mine', 'user', 28);
+        part('p1', 'm1', { type: 'text', text: '"write a post about caching"' });
+        part('p2', 'm1', { type: 'text', synthetic: true, text: 'Called the Read tool with the file' });
+        part('p3', 'm1', { type: 'file', filename: 'a.md' });
+        msg('m2', 'ses_mine', 'assistant', 28);
+        part('p4', 'm2', { type: 'text', text: 'ok' });
+        msg('m3', 'ses_mine', 'user', 2);
+        part('p5', 'm3', { type: 'text', text: 'too old' });
+        msg('m4', 'ses_child', 'user', 28);
+        d.prepare('INSERT INTO part VALUES (?, ?, ?, ?)').run(
+          'p6',
+          'm4',
+          'ses_child',
+          JSON.stringify({ type: 'text', text: 'a subagent' }),
+        );
+      },
+    );
+
+    it("reads the user's text parts, not what OpenCode added or a subagent's, and leaves nothing beside the database", async () => {
+      expect(existsSync(`${db}-wal`)).toBe(false);
+      expect(await readAll(['opencode'], {}, home)).toEqual([
+        { cli: 'opencode', project: '/home/me/blog', at: ms(28), prompts: ['write a post about caching'] },
+      ]);
+      expect(existsSync(`${db}-wal`)).toBe(false);
+      expect(existsSync(`${db}-shm`)).toBe(false);
+      const r = readersOf('opencode');
+      expect(outsideFolders(r, { OPENCODE_DB: '/x/o.db' }, home)[0]!.path).toBe('/x/o.db');
+      expect(outsideFolders(r, { XDG_DATA_HOME: '/d' }, home)[0]!.path).toBe(join('/d', 'opencode', 'opencode.db'));
+    });
+  });
+
+  describe('Goose', () => {
+    const home = join(base, 'goose-home');
+    const db = join(home, '.local', 'share', 'goose', 'sessions', 'sessions.db');
+    const at = (day: number) => new Date(ms(day)).toISOString().slice(0, 19).replace('T', ' ');
+    database(
+      db,
+      `CREATE TABLE sessions (id TEXT PRIMARY KEY, session_type TEXT NOT NULL DEFAULT 'user', working_dir TEXT NOT NULL, updated_at TIMESTAMP, parent_session_id TEXT, recipe_json TEXT);
+       CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content_json TEXT NOT NULL, created_timestamp INTEGER NOT NULL, metadata_json TEXT);`,
+      (d) => {
+        const session = (id: string, type: string, extra: [string | null, string | null] = [null, null]) =>
+          d.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)').run(id, type, '/home/me/ops', at(28), ...extra);
+        session('20261128_1', 'user');
+        session('20261128_2', 'scheduled');
+        session('20261128_3', 'sub_agent');
+        session('20261128_4', 'user', [null, '{"title":"a recipe"}']);
+        const message = (
+          session: string,
+          role: string,
+          content: unknown[],
+          meta: Record<string, unknown> = { userVisible: true },
+          day = 28,
+        ) =>
+          d
+            .prepare('INSERT INTO messages (session_id, role, content_json, created_timestamp, metadata_json) VALUES (?, ?, ?, ?, ?)')
+            .run(session, role, JSON.stringify(content), Math.floor(ms(day) / 1000), JSON.stringify(meta));
+        message('20261128_1', 'user', [{ type: 'text', text: '<turn-context>…</turn-context>' }], {
+          userVisible: false,
+          turnContext: true,
+        });
+        message('20261128_1', 'user', [{ type: 'text', text: 'rotate the logs' }]);
+        message('20261128_1', 'user', [{ type: 'toolResponse', id: 't' }]);
+        message('20261128_1', 'assistant', [{ type: 'text', text: 'done' }]);
+        message('20261128_2', 'user', [{ type: 'text', text: 'a scheduled run' }]);
+        message('20261128_3', 'user', [{ type: 'text', text: 'a subagent' }]);
+        message('20261128_4', 'user', [{ type: 'text', text: "a recipe's prompt" }]);
+      },
+    );
+
+    it('reads what the user typed in their own sessions, not the turn context, a tool result, or a scheduled, subagent or recipe session', async () => {
+      expect(await readAll(['goose'], {}, home)).toEqual([
+        { cli: 'goose', project: '/home/me/ops', at: ms(28), prompts: ['rotate the logs'] },
+      ]);
+      expect(existsSync(`${db}-shm`)).toBe(false);
+      const r = readersOf('goose');
+      expect(outsideFolders(r, { GOOSE_PATH_ROOT: '/g' }, home)[0]!.path).toBe(join('/g', 'data', 'sessions', 'sessions.db'));
+      expect(outsideFolders(r, { APPDATA: 'C:\\Users\\me\\AppData\\Roaming' }, home, 'win32')[0]!.path).toBe(
+        join('C:\\Users\\me\\AppData\\Roaming', 'Block', 'goose', 'data', 'sessions', 'sessions.db'),
+      );
+    });
+  });
+
+  describe('Cline', () => {
+    const home = join(base, 'cline-home');
+    const sessions = join(home, '.cline', 'data', 'sessions');
+    const message = (text: string, extra: Record<string, unknown> = {}, day = 28) => ({
+      role: 'user',
+      content: [{ type: 'text', text }],
+      ts: ms(day),
+      ...extra,
+    });
+    write(
+      join(sessions, '1796_mine_cli', '1796_mine_cli.json'),
+      JSON.stringify({ session_id: '1796_mine_cli', source: 'cli', cwd: '/home/me/game' }),
+    );
+    write(
+      join(sessions, '1796_mine_cli', '1796_mine_cli.messages.json'),
+      JSON.stringify({
+        agent: 'lead',
+        origin: { source: 'cli', mode: 'user' },
+        messages: [
+          message('<user_input mode="act">add a high score table<mode_notice>you are in act mode</mode_notice></user_input>'),
+          message('[SYSTEM] a reminder', { metadata: { userRunSpan: 0 } }),
+          message('<user_input mode="act">compacted</user_input>', { metadata: { kind: 'compaction_summary' } }),
+          message('<user_command slash="review">…</user_command>'),
+          { role: 'user', content: [{ type: 'tool_result', content: [] }], ts: ms(28) },
+          message('<user_input mode="plan">too old</user_input>', {}, 2),
+        ],
+      }),
+    );
+    write(join(sessions, '1796_kid', '1796_kid.json'), JSON.stringify({ source: 'subagent' }));
+    write(
+      join(sessions, '1796_kid', '1796_kid.messages.json'),
+      JSON.stringify({ agent: 'lead', messages: [message('<user_input mode="act">a subagent</user_input>')] }),
+    );
+
+    it("reads the user's inputs, not a slash command, what Cline adds, a tool result or a subagent's", async () => {
+      expect(await readAll(['cline'], {}, home)).toEqual([
+        { cli: 'cline', project: '/home/me/game', at: ms(28), prompts: ['add a high score table'] },
+      ]);
+      expect(clinePrompts({ messages: 'none' })).toEqual([]);
+      expect(outsideFolders(readersOf('cline'), { CLINE_DIR: '/c' }, home)[0]!.path).toBe(join('/c', 'data', 'sessions'));
+    });
+  });
+
+  describe('OpenHands', () => {
+    const home = join(base, 'openhands-home');
+    const conv = join(home, '.openhands', 'conversations', '57b046ee464a497eaa3052810f7e9eea');
+    const event = (n: number, e: Record<string, unknown>) =>
+      write(join(conv, 'events', `event-${String(n).padStart(5, '0')}-x${n}.json`), JSON.stringify(e));
+    const user = (text: string, extra: Record<string, unknown> = {}) => ({
+      kind: 'MessageEvent',
+      source: 'user',
+      llm_message: { role: 'user', content: [{ type: 'text', text }] },
+      extended_content: [{ type: 'text', text: 'a skill' }],
+      ...extra,
+    });
+    write(
+      join(conv, 'base_state.json'),
+      JSON.stringify({
+        id: '57b046ee-464a-497e-aa30-52810f7e9eea',
+        agent: { kind: 'Agent' },
+        workspace: { working_dir: '/home/me/infra' },
+      }),
+    );
+    event(0, { kind: 'SystemPromptEvent', source: 'agent' });
+    event(1, user('set up the CI'));
+    event(2, { kind: 'ActionEvent', source: 'agent' });
+    event(3, user('Your last response did not include a function call or a message. Please use a tool to proceed with the task.'));
+    event(4, user('from another agent', { sender: 'agent-2' }));
+    utimesSync(join(conv, 'events'), new Date(ms(28)), new Date(ms(28)));
+
+    it("reads the user's messages, not the SDK's nudges, another sender's or other events", async () => {
+      expect(await readAll(['openhands'], {}, home)).toEqual([
+        { cli: 'openhands', project: '/home/me/infra', at: ms(28), prompts: ['set up the CI'] },
+      ]);
+      expect(
+        openhandsPrompt({
+          kind: 'MessageEvent',
+          source: 'user',
+          llm_message: { role: 'user', content: [{ type: 'text', text: '[BEGIN USER PROVIDED ADDITIONAL CONTEXT] x' }] },
+        }),
+      ).toBeUndefined();
+      expect(outsideFolders(readersOf('openhands'), { OPENHANDS_PERSISTENCE_DIR: '/o' }, home)[0]!.path).toBe(join('/o', 'conversations'));
     });
   });
 

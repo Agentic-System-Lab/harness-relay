@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { Suggestion, SuggestionsView } from '../src/shared/types';
-import { NATIVE_OFF_SUPPORT, SUGGESTION_LIMITS } from '../src/shared/types';
+import { NATIVE_OFF_SUPPORT, PROVIDERS, SUGGESTION_LIMITS } from '../src/shared/types';
 import {
   calls,
   conversation,
@@ -358,7 +358,8 @@ describe('the HTTP API', () => {
     expect((await req(a, '/api/suggestions/settings', 'PUT', { enabled: 'yes' })).status).toBe(400);
     const on = (await (await req(a, '/api/suggestions/settings', 'PUT', { enabled: true })).json()) as SuggestionsView;
     expect(on.settings.enabled).toBe(true);
-    expect(on.outsideFolders.map((f) => f.cli)).toEqual(['claude', 'codex']);
+    // A place for each CLI Harness Relay runs.
+    expect(new Set(on.outsideFolders.map((f) => f.cli))).toEqual(new Set(PROVIDERS));
 
     fake.suggestReply = reply(idea());
     expect((await req(a, '/api/suggestions/look', 'POST')).status).toBe(200);

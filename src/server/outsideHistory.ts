@@ -1,7 +1,9 @@
-import { constants, lstatSync, type Dirent } from 'node:fs';
+import { constants, existsSync, lstatSync, type Dirent } from 'node:fs';
 import { lstat, open, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import type { OutsideCli, OutsideFolder } from '../shared/types';
 
 /*
@@ -146,6 +148,59 @@ export async function readParts(path: string, headOnly = false): Promise<{ head:
   } finally {
     await fh?.close().catch(() => undefined);
   }
+}
+
+/** A file read whole as text, when it is no larger than `max` bytes (never through a link). */
+export async function readWhole(path: string, max: number): Promise<string | undefined> {
+  let fh: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    fh = await open(path, READ_FLAGS);
+    const { size } = await fh.stat();
+    if (size > max) return undefined;
+    const buf = Buffer.alloc(size);
+    const { bytesRead } = await fh.read(buf, 0, size, 0);
+    return buf.subarray(0, bytesRead).toString('utf8');
+  } catch {
+    return undefined;
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
+}
+
+/**
+ * A CLI's SQLite database, opened read-only and leaving nothing behind: SQLite would make its `-wal` and
+ * `-shm` files beside a database in WAL mode that has none, so one without a `-wal` (no CLI writing it) is
+ * opened as unchanging (`immutable=1`); with one, as any reader would. Undefined when it cannot be opened
+ * (not there, a link, locked, not a database). The caller closes it.
+ */
+export function openDatabaseReadOnly(path: string): DatabaseSync | undefined {
+  try {
+    if (!lstatSync(path).isFile()) return undefined;
+    if (existsSync(`${path}-wal`)) return new DatabaseSync(path, { readOnly: true });
+    const url = pathToFileURL(path);
+    url.searchParams.set('immutable', '1');
+    return new DatabaseSync(url, { readOnly: true });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Runs `fn` on a CLI's database opened read-only (`openDatabaseReadOnly`), and closes it; `fallback` when it cannot. */
+export function withDatabase<T>(path: string, fallback: T, fn: (db: DatabaseSync) => T): T {
+  const db = openDatabaseReadOnly(path);
+  if (!db) return fallback;
+  try {
+    return fn(db);
+  } catch {
+    return fallback;
+  } finally {
+    db.close();
+  }
+}
+
+/** When a database last changed: its own file's time, or its `-wal`'s, whichever is later. */
+export async function databaseTime(path: string): Promise<number> {
+  return Math.max(await mtimeOf(path), await mtimeOf(`${path}-wal`));
 }
 
 /** The lines of a text read from a file's end: the first one, cut in the middle, left out. */

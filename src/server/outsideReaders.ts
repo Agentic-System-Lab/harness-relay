@@ -1,16 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import {
   ADDED,
+  databaseTime,
   dirsBelow,
+  entries,
   filesSince,
   headLines,
   mtimeOf,
   parse,
   readParts,
+  readWhole,
   tailLines,
   timeOf,
   typed,
+  withDatabase,
   type Candidate,
   type OutsideReader,
   type SessionRead,
@@ -570,8 +575,297 @@ const antigravity: OutsideReader = {
   },
 };
 
+// --- OpenCode (1.19.5) -----------------------------------------------------------------------------------
+
+/** The prompts the user typed in OpenCode sessions, by session: user messages' text parts, not those OpenCode added (`synthetic`). */
+export function opencodePrompts(db: DatabaseLike, sessionId: string, since: number): string[] {
+  const rows = db
+    .prepare(
+      `SELECT json_extract(p.data, '$.text') AS text FROM message m JOIN part p ON p.message_id = m.id
+       WHERE m.session_id = ? AND m.time_created > ?
+         AND json_extract(m.data, '$.role') = 'user' AND json_extract(p.data, '$.type') = 'text'
+         AND coalesce(json_extract(p.data, '$.synthetic'), 0) = 0 AND coalesce(json_extract(p.data, '$.ignored'), 0) = 0
+       ORDER BY m.time_created, p.id`,
+    )
+    .all(sessionId, since) as { text: unknown }[];
+  return rows.flatMap((r) => {
+    // `opencode run` quotes a prompt that has spaces in it.
+    const text =
+      typeof r.text === 'string'
+        ? r.text
+            .trim()
+            .replace(/^"([\s\S]*)"$/, '$1')
+            .trim()
+        : '';
+    return text && !ADDED.test(text) ? [text] : [];
+  });
+}
+
+const opencode: OutsideReader = {
+  cli: 'opencode',
+  folders: (env, home) => {
+    const db = env.OPENCODE_DB?.trim();
+    if (db && isAbsolute(db)) return [db];
+    const data = join(env.XDG_DATA_HOME?.trim() || join(home, '.local', 'share'), 'opencode');
+    return [db && db !== ':memory:' ? join(data, db) : join(data, 'opencode.db')];
+  },
+  // Harness Relay runs OpenCode in a data folder of its own (`XDG_DATA_HOME`), never the user's.
+  shared: false,
+  marked: false,
+  async list(db, since) {
+    if ((await databaseTime(db)) <= since) return [];
+    // Sessions the user started (a subagent's has a parent), changed since `since`.
+    const sessions = withDatabase(
+      db,
+      [] as { id: string; directory: unknown; at: number }[],
+      (d) =>
+        d
+          .prepare(
+            'SELECT id, directory, time_updated AS at FROM session WHERE parent_id IS NULL AND time_updated > ? ORDER BY time_updated DESC',
+          )
+          .all(since) as {
+          id: string;
+          directory: unknown;
+          at: number;
+        }[],
+    );
+    return sessions.map((s) => ({
+      cli: 'opencode' as const,
+      at: s.at,
+      async read(after) {
+        const prompts = withDatabase(db, [] as string[], (d) => opencodePrompts(d, s.id, after));
+        return { own: true, id: s.id, ...(typeof s.directory === 'string' ? { project: s.directory } : {}), prompts };
+      },
+    }));
+  },
+};
+
+// --- Goose (1.58.1, its database's schema 17) ------------------------------------------------------------
+
+/** The Goose sessions the user typed in themselves (not a subagent's, a scheduled or hidden one, nor a recipe's). */
+const GOOSE_TYPED = ['user', 'acp', 'terminal', 'gateway'];
+
+/**
+ * The prompts the user typed in a Goose session: user messages' text blocks, not the turn context Goose
+ * adds before each turn, what it hides from the user, a compaction's summary or a tool's result.
+ */
+export function goosePrompts(db: DatabaseLike, sessionId: string, since: number): string[] {
+  const rows = db
+    .prepare(
+      `SELECT json_extract(b.value, '$.text') AS text FROM messages m, json_each(m.content_json) b
+       WHERE m.session_id = ? AND m.role = 'user' AND m.created_timestamp * 1000 > ?
+         AND coalesce(json_extract(m.metadata_json, '$.userVisible'), 1) = 1
+         AND coalesce(json_extract(m.metadata_json, '$.turnContext'), 0) = 0
+         AND coalesce(json_extract(m.metadata_json, '$.compactionSummary'), 0) = 0
+         AND json_extract(b.value, '$.type') = 'text'
+       ORDER BY m.id`,
+    )
+    .all(sessionId, since) as { text: unknown }[];
+  return rows.flatMap((r) => {
+    const text = typeof r.text === 'string' ? r.text.trim() : '';
+    return text && !ADDED.test(text) ? [text] : [];
+  });
+}
+
+const goose: OutsideReader = {
+  cli: 'goose',
+  folders: (env, home, platform) => {
+    const root = env.GOOSE_PATH_ROOT?.trim();
+    if (root) return [join(root, 'data', 'sessions', 'sessions.db')];
+    if (platform === 'win32')
+      return [join(env.APPDATA?.trim() || join(home, 'AppData', 'Roaming'), 'Block', 'goose', 'data', 'sessions', 'sessions.db')];
+    return [join(env.XDG_DATA_HOME?.trim() || join(home, '.local', 'share'), 'goose', 'sessions', 'sessions.db')];
+  },
+  // Harness Relay runs Goose with a home of its own (`HOME`, `GOOSE_PATH_ROOT`), never the user's.
+  shared: false,
+  marked: false,
+  async list(db, since) {
+    if ((await databaseTime(db)) <= since) return [];
+    const sessions = withDatabase(db, [] as { id: string; working_dir: unknown; updated: string }[], (d) => {
+      const columns = new Set((d.prepare('PRAGMA table_info(sessions)').all() as { name: string }[]).map((c) => c.name));
+      const only = [
+        `session_type IN (${GOOSE_TYPED.map(() => '?').join(', ')})`,
+        ...(columns.has('parent_session_id') ? ['parent_session_id IS NULL'] : []),
+        ...(columns.has('recipe_json') ? ["(recipe_json IS NULL OR recipe_json = '')"] : []),
+      ].join(' AND ');
+      return d
+        .prepare(
+          `SELECT id, working_dir, updated_at AS updated FROM sessions WHERE ${only} AND updated_at > datetime(? / 1000, 'unixepoch') ORDER BY updated_at DESC`,
+        )
+        .all(...GOOSE_TYPED, since) as { id: string; working_dir: unknown; updated: string }[];
+    });
+    return sessions.map((s) => ({
+      cli: 'goose' as const,
+      // `YYYY-MM-DD HH:MM:SS`, in UTC.
+      at: Date.parse(`${s.updated.replace(' ', 'T')}Z`) || since + 1,
+      async read(after) {
+        const prompts = withDatabase(db, [] as string[], (d) => goosePrompts(d, s.id, after));
+        return { own: true, id: s.id, ...(typeof s.working_dir === 'string' ? { project: s.working_dir } : {}), prompts };
+      },
+    }));
+  },
+};
+
+// --- Cline (the CLI, 3.0.76) -----------------------------------------------------------------------------
+
+/** A Cline messages file larger than this is not read (it is one JSON object, read whole). */
+export const CLINE_MAX_BYTES = 8 * 1024 * 1024;
+/** What Cline adds as a user's message of its own (`metadata.kind`). */
+const CLINE_ADDED_KINDS = new Set([
+  'auto_compaction',
+  'compaction_budget_emergency',
+  'completion_reminder',
+  'loop_detection_notice',
+  'manual_compaction',
+  'mistake_stop_notice',
+  'recovery_notice',
+  'compaction',
+  'compaction_summary',
+]);
+
+/**
+ * The prompts the user typed in a Cline session (`<id>.messages.json`): what Cline wraps as
+ * `<user_input mode="…">` (without the mode notice inside it), not a slash command, a reminder or notice
+ * Cline adds, or a tool's result.
+ */
+export function clinePrompts(file: Record<string, any>, since = 0): string[] {
+  const out: string[] = [];
+  for (const m of Array.isArray(file.messages) ? file.messages : []) {
+    if (!m || m.role !== 'user' || !Array.isArray(m.content)) continue;
+    const meta = m.metadata && typeof m.metadata === 'object' ? m.metadata : {};
+    if (meta.userRunSpan === 0 || CLINE_ADDED_KINDS.has(meta.kind) || ['system', 'status', 'error'].includes(meta.displayRole)) continue;
+    if (since && timeOf(m.ts) <= since) continue;
+    for (const b of m.content) {
+      if (!b || b.type !== 'text' || typeof b.text !== 'string') continue;
+      const input = /<user_input(?:\s[^>]*)?>([\s\S]*?)<\/user_input>/.exec(b.text);
+      if (!input) continue;
+      const text = input[1]!.replace(/<mode_notice>[\s\S]*?<\/mode_notice>/g, '').trim();
+      if (text && !ADDED.test(text)) out.push(text);
+    }
+  }
+  return out;
+}
+
+const cline: OutsideReader = {
+  cli: 'cline',
+  folders: (env, home) => {
+    const own = env.CLINE_SESSION_DATA_DIR?.trim();
+    if (own) return [own];
+    const data = env.CLINE_DATA_DIR?.trim() || join(env.CLINE_DIR?.trim() || join(home, '.cline'), 'data');
+    return [join(data, 'sessions')];
+  },
+  // Harness Relay runs Cline with a data folder of its own (`CLINE_DATA_DIR`), never the user's.
+  shared: false,
+  marked: false,
+  async list(root, since) {
+    const dirs = (await dirsBelow(root, 1)).filter((d) => /^[\w.-]+$/.test(baseName(d)));
+    const files = (
+      await Promise.all(
+        dirs.map(async (dir) => ({
+          dir,
+          file: join(dir, `${baseName(dir)}.messages.json`),
+          at: await mtimeOf(join(dir, `${baseName(dir)}.messages.json`)),
+        })),
+      )
+    )
+      .filter((f) => f.at > since)
+      .sort((a, b) => b.at - a.at);
+    return files.map((f) => ({
+      cli: 'cline' as const,
+      at: f.at,
+      async read(after) {
+        const text = await readWhole(f.file, CLINE_MAX_BYTES);
+        const file = text ? parse(text) : undefined;
+        // A subagent's, or a teammate's, is not the user's.
+        if (!file || (file.agent !== undefined && file.agent !== 'lead') || file.origin?.source === 'subagent')
+          return { own: false, prompts: [] };
+        const meta = parse((await readWhole(join(f.dir, `${baseName(f.dir)}.json`), 1024 * 1024)) ?? '');
+        if (meta && (meta.source === 'subagent' || meta.is_subagent === true || meta.parent_session_id)) return { own: false, prompts: [] };
+        const project = typeof meta?.cwd === 'string' ? meta.cwd : undefined;
+        return { own: true, id: baseName(f.dir), ...(project ? { project } : {}), prompts: clinePrompts(file, after) };
+      },
+    }));
+  },
+};
+
+// --- OpenHands (the CLI 1.16.0, its SDK 1.21.0) ----------------------------------------------------------
+
+/** Events of a conversation read at most, the latest first. */
+const OPENHANDS_EVENTS = 400;
+/** Text the OpenHands CLI or its SDK sends as the user's, which the user did not type. */
+const OPENHANDS_ADDED =
+  /^(\[BEGIN USER PROVIDED ADDITIONAL (CONTEXT|RESOURCE)|User provided image with unsupported format|Starting this session with file context\.|Your last response did not include a function call or a message\.|Parameter '[^']*' (is not allowed|is expected)|Missing required parameters for function|Function '[^']*' not found in available tools)/;
+
+/** The text the user typed in one OpenHands event, or none: a user's `MessageEvent` (no other sender's), its text items. */
+export function openhandsPrompt(e: Record<string, any>): string | undefined {
+  if (e.kind !== 'MessageEvent' || e.source !== 'user' || e.sender != null || e.llm_message?.role !== 'user') return undefined;
+  const items: unknown[] = Array.isArray(e.llm_message.content) ? e.llm_message.content : [];
+  const text = items
+    .flatMap((c: any) =>
+      c && c.type === 'text' && typeof c.text === 'string' && !OPENHANDS_ADDED.test(c.text.trim()) ? [c.text as string] : [],
+    )
+    .join('\n')
+    .trim();
+  return text && !ADDED.test(text) ? text : undefined;
+}
+
+const openhands: OutsideReader = {
+  cli: 'openhands',
+  folders: (env, home) => [
+    env.OPENHANDS_CONVERSATIONS_DIR?.trim() || join(env.OPENHANDS_PERSISTENCE_DIR?.trim() || join(home, '.openhands'), 'conversations'),
+  ],
+  // Harness Relay runs OpenHands with a conversations folder and a home of its own, never the user's.
+  shared: false,
+  marked: false,
+  async list(root, since) {
+    // A conversation's `events/` folder changes with each event (a subagent's are further down).
+    const convs = (await Promise.all((await dirsBelow(root, 1)).map(async (dir) => ({ dir, at: await mtimeOf(join(dir, 'events')) }))))
+      .filter((c) => c.at > since)
+      .sort((a, b) => b.at - a.at);
+    return convs.map((c) => ({
+      cli: 'openhands' as const,
+      at: c.at,
+      async read(after) {
+        const events = join(c.dir, 'events');
+        const names = (await entries(events, 'file'))
+          .filter((n) => /^event-\d+-[\w-]+\.json$/.test(n))
+          .sort()
+          .reverse()
+          .slice(0, OPENHANDS_EVENTS);
+        const prompts: string[] = [];
+        for (const name of names) {
+          // Their times are the computer's local time, without a zone: the files' times say when.
+          if ((await mtimeOf(join(events, name))) <= after) break;
+          const e = parse((await readWhole(join(events, name), 1024 * 1024)) ?? '');
+          const text = e && openhandsPrompt(e);
+          if (text) prompts.unshift(text);
+        }
+        const state = parse((await readWhole(join(c.dir, 'base_state.json'), 8 * 1024 * 1024)) ?? '');
+        const project = typeof state?.workspace?.working_dir === 'string' ? state.workspace.working_dir : undefined;
+        return { own: true, ...(typeof state?.id === 'string' ? { id: state.id } : {}), ...(project ? { project } : {}), prompts };
+      },
+    }));
+  },
+};
+
+/** What the readers ask of a database (`node:sqlite`'s `DatabaseSync`, or a test's). */
+type DatabaseLike = Pick<DatabaseSync, 'prepare'>;
+
 /** The last part of a path, on any system. */
 const baseName = (path: string) => path.replace(/[\\/]+$/, '').replace(/^.*[\\/]/, '');
 
 /** Every CLI whose sessions outside Harness Relay can be read. */
-export const READERS: readonly OutsideReader[] = [claude, codex, grok, cursor, antigravity, copilot, muse, pi];
+export const READERS: readonly OutsideReader[] = [
+  claude,
+  codex,
+  grok,
+  cursor,
+  antigravity,
+  copilot,
+  muse,
+  opencode,
+  goose,
+  cline,
+  openhands,
+  pi,
+];
