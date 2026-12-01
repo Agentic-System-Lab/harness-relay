@@ -609,7 +609,7 @@ function CardItem({
           </button>
           <button
             type="button"
-            className="icon-button task-card-delete"
+            className="icon-button danger task-card-delete"
             aria-label={k.deleteCard(card.title)}
             title={k.deleteCard(card.title)}
             onClick={onDelete}

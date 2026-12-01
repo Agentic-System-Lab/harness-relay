@@ -438,7 +438,7 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
         )}
         <button
           type="button"
-          className="icon-button conv-delete"
+          className="icon-button danger conv-delete"
           aria-label={t.sidebar.deleteConversation}
           title={t.sidebar.deleteConversation}
           onClick={() => onDelete(c)}
@@ -562,7 +562,7 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
                         aria-label={t.sidebar.deleteGroup}
                         title={t.sidebar.deleteGroup}
                       >
-                        ×
+                        <TrashIcon size={14} />
                       </button>
                       {group.task ? (
                         <a
