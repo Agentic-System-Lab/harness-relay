@@ -620,6 +620,48 @@ const MIGRATIONS: string[] = [
   INSERT INTO app_settings (key, value) VALUES ('cli_sessions_since', CAST(strftime('%s', 'now') AS INTEGER) * 1000)
     ON CONFLICT(key) DO NOTHING;
   `,
+  // 48: task groups (docs/architecture.md, "Task groups"): a sidebar group the user made a task group
+  // (conversation_groups.task_since; task_goal: what the task is for, kept when it is made a plain group
+  // again), each conversation's purpose in its task (task_purpose; task_purpose_by: 'user' or 'agent', an
+  // agent's never replacing the user's), the newest task message when it joined the task (task_joined_seq:
+  // its agents get those after it) and the newest one its agents took (task_read_seq), the
+  // board's cards (task_cards; author, JSON: TaskAuthor; conversation_id: the thread on it, no reference,
+  // cleared when the thread leaves the task) and the messages the threads and the user send each other
+  // (task_messages, in the order of seq). A group's cards and messages go with it.
+  `
+  ALTER TABLE conversation_groups ADD COLUMN task_since INTEGER;
+  ALTER TABLE conversation_groups ADD COLUMN task_goal TEXT;
+  ALTER TABLE conversations ADD COLUMN task_purpose TEXT;
+  ALTER TABLE conversations ADD COLUMN task_purpose_by TEXT;
+  ALTER TABLE conversations ADD COLUMN task_read_seq INTEGER;
+  ALTER TABLE conversations ADD COLUMN task_joined_seq INTEGER;
+  CREATE TABLE task_cards (
+    id              TEXT PRIMARY KEY,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    title           TEXT NOT NULL,
+    notes           TEXT,
+    status          TEXT NOT NULL,
+    conversation_id TEXT,
+    author          TEXT NOT NULL,
+    position        INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX task_cards_group ON task_cards(group_id, position);
+  CREATE TABLE task_messages (
+    seq                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                   TEXT NOT NULL UNIQUE,
+    group_id             TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    from_conversation_id TEXT,
+    from_title           TEXT,
+    from_name            TEXT,
+    to_conversation_id   TEXT,
+    to_title             TEXT,
+    text                 TEXT NOT NULL,
+    created_at           INTEGER NOT NULL
+  );
+  CREATE INDEX task_messages_group ON task_messages(group_id, seq);
+  `,
 ];
 
 /**

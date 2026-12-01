@@ -64,6 +64,7 @@ import {
   GIT_MISSING,
   HOOK_PROVIDERS,
   MEMORY_LIMITS,
+  TASK_LIMITS,
   OPEN_PROVIDERS,
   PROVIDER_LABEL,
   REVISE_REQUEST_MAX,
@@ -112,6 +113,8 @@ import { LeadDrafts } from './leadDrafts';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
+import { splitTask, type TaskOp } from '../shared/task';
+import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, taskNow } from './taskGroups';
 import {
   defaultFixedCommandDeps,
   dropPin,
@@ -2511,6 +2514,32 @@ export class Orchestrator {
     if (!ops.length) return;
     const notes = this.memory.apply(conv, msg, agent, ops.slice(0, MEMORY_LIMITS.perReply));
     if (notes.length) msg.parts.push({ type: 'memory', notes });
+  }
+
+  /**
+   * Takes a reply's task blocks out of its text (see `src/shared/task.ts`) while the conversation is a
+   * thread of a task group, and (`apply`: the reply finished) does what they say: the reply keeps what
+   * they did as a `task` part. A reply that failed or was stopped sends nothing, and its blocks never
+   * show as text. Outside a task group, the blocks stay in the text: its agents were never told of them.
+   */
+  private takeTask(conv: Conversation, msg: ChatMessage, agent: AgentConfig, apply: boolean): void {
+    if (!this.store.taskGroupOf(conv.id)) return;
+    const ops: TaskOp[] = [];
+    for (let i = msg.parts.length - 1; i >= 0; i--) {
+      const part = msg.parts[i]!;
+      if (part.type !== 'text') continue;
+      const split = splitTask(part.text);
+      if (!split.ops.length) continue;
+      ops.unshift(...split.ops);
+      if (split.text) part.text = split.text;
+      else msg.parts.splice(i, 1);
+    }
+    if (!ops.length || !apply) return;
+    const done = applyTaskOps(this.store, conv, agent, ops.slice(0, TASK_LIMITS.blocksPerReply));
+    if (!done?.actions.length) return;
+    const earlier = msg.parts.find((p) => p.type === 'task');
+    if (earlier && earlier.type === 'task' && earlier.groupId === done.groupId) earlier.actions.push(...done.actions);
+    else msg.parts.push({ type: 'task', ...done });
   }
 
   /** The schedule an agent proposed in a reply, while it waits for the user (404: none; 409: dealt with already). */
@@ -7229,6 +7258,8 @@ export class Orchestrator {
 
     // The tokens RLM's sub-model spent on this turn's questions (`llm_query()`), over both attempts.
     const subModel: SubModelTokens = { inputTokens: 0, outputTokens: 0 };
+    /** The newest of the task's messages this turn's prompt gave (`taskNow()`): taken once the turn ends well. */
+    let taskReadSeq: number | undefined;
     let spent: ReportedUsage = {};
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
@@ -7268,6 +7299,10 @@ export class Orchestrator {
         const handoffs = this.handoffsNow(conv, seen);
         // This chat's automation, told when it changed since this session last heard it (`schedule:<digest>`).
         const scheduled = this.scheduleNow(conv, seen);
+        // Its task group, told when it changed since this session last heard it, and the task's messages
+        // for this thread that came since its last turn (`task:` and `task-read:` keys).
+        const tasked = taskNow(this.store, conv, seen);
+        taskReadSeq = tasked?.readSeq;
         prompt = buildTurnPrompt(
           conv,
           agent,
@@ -7278,12 +7313,19 @@ export class Orchestrator {
             notes: [...noted.notes, ...outcomes.notes, ...tried.notes],
             ...(handoffs ? { handoffs: handoffs.text } : {}),
             ...(scheduled ? { schedule: scheduled.text } : {}),
+            ...(tasked?.task !== undefined ? { task: tasked.task } : {}),
+            ...(tasked?.taskMessages ? { taskMessages: tasked.taskMessages } : {}),
           },
           recalled,
         );
         files = delta.flatMap((m) => (m.author.kind === 'user' ? m.parts.filter((p): p is AttachmentPart => p.type === 'attachment') : []));
         state.seen = [
-          ...state.seen.filter((k) => !(handoffs && k.startsWith(HANDOFFS_SEEN)) && !(scheduled && k.startsWith(SCHEDULE_SEEN))),
+          ...state.seen.filter(
+            (k) =>
+              !(handoffs && k.startsWith(HANDOFFS_SEEN)) &&
+              !(scheduled && k.startsWith(SCHEDULE_SEEN)) &&
+              !(tasked && (k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN))),
+          ),
           ...delta.map((m) => m.id).filter((id) => !seen.has(id)),
           ...recalled.map((n) => memorySeenKey(n.id)),
           ...(noted.id ? [`notice:${noted.id}`] : []),
@@ -7291,6 +7333,7 @@ export class Orchestrator {
           ...tried.keys,
           ...(handoffs ? [handoffs.key] : []),
           ...(scheduled ? [scheduled.key] : []),
+          ...(tasked ? tasked.keys : []),
         ];
       }
       // Read on every turn, so library changes reach agents at their next turn. Its MCP servers that
@@ -7450,6 +7493,8 @@ export class Orchestrator {
       // ask marker, a steps block and a <progress> block end it.
       this.takeMemory(conv, msg, agent);
       takeSchedule(msg);
+      // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread.
+      this.takeTask(conv, msg, agent, true);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does.
       const handedOff = this.takeHandoffs(conv, msg, agent, { automation: Boolean(run.unattended) });
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
@@ -7488,6 +7533,7 @@ export class Orchestrator {
         // Its notes and a schedule it proposed are kept, as from any reply, finished or not.
         this.takeMemory(conv, msg, agent);
         takeSchedule(msg);
+        this.takeTask(conv, msg, agent, !failed);
         if (!failed) {
           if (this.takeHandoffs(conv, msg, agent, { again: true })) asks = true;
           if (takeAsk(msg)) asks = true;
@@ -7544,6 +7590,8 @@ export class Orchestrator {
       for (const id of steered) if (!state.seen.includes(id)) state.seen.push(id);
       outcome = 'done';
       state.seen.push(msg.id);
+      // The task's messages this turn was given were taken: they no longer wait for this thread.
+      if (taskReadSeq) this.store.markTaskRead(conv.id, taskReadSeq);
     } catch (err) {
       outcome = 'failed';
       const aborted = err instanceof AgentRunError && err.aborted;
@@ -7560,6 +7608,12 @@ export class Orchestrator {
         console.warn('[orchestrator] could not record memory notes:', (memoryErr as Error).message);
       }
       takeSchedule(msg);
+      // Its task blocks do nothing: taken out, never shown as text.
+      try {
+        this.takeTask(conv, msg, agent, false);
+      } catch (taskErr) {
+        console.warn('[orchestrator] could not take task blocks:', (taskErr as Error).message);
+      }
       // Hand-off and steps blocks are acted on only in a reply that finished: one that failed or was
       // stopped asks nothing, and they are taken out of it, never shown (nor given to teammates) as text.
       for (let i = msg.parts.length - 1; i >= 0; i--) {

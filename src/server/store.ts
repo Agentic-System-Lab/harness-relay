@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { HttpError } from './errors';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
@@ -53,6 +53,14 @@ import type {
   Suggestion,
   SuggestionSource,
   SuggestionState,
+  TaskAuthor,
+  TaskBoard,
+  TaskCard,
+  TaskCardStatus,
+  TaskGroupInfo,
+  TaskMessage,
+  TaskPartAction,
+  TaskThread,
 } from '../shared/types';
 import {
   ALERT_KINDS,
@@ -64,6 +72,8 @@ import {
   SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
   PROVIDERS,
+  TASK_CARD_STATUSES,
+  TASK_LIMITS,
   TOOL_CALL_KINDS,
   TRIGGER_SOURCES,
   agentLimitsFor,
@@ -275,6 +285,71 @@ function parseJson<T>(json: string | null, fallback: T): T {
 
 const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v);
 
+/** A group as stored: a task group's when `task_since` is set. */
+interface GroupRow {
+  id: string;
+  name: string;
+  task_since: number | null;
+  task_goal: string | null;
+}
+
+function groupOfRow(r: GroupRow): ConversationGroup {
+  return { id: r.id, name: r.name, ...(r.task_since !== null ? { task: { goal: r.task_goal ?? '', since: r.task_since } } : {}) };
+}
+
+/** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
+const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL';
+
+interface TaskCardRow {
+  id: string;
+  title: string;
+  notes: string | null;
+  status: string;
+  conversation_id: string | null;
+  author: string;
+  created_at: number;
+  updated_at: number;
+}
+
+/** A card as the board shows it: on a thread only while that thread is in the task (`threads`). */
+function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
+  const status = (TASK_CARD_STATUSES as readonly string[]).includes(r.status) ? (r.status as TaskCardStatus) : 'todo';
+  const author = parseJson<TaskAuthor>(r.author, { kind: 'user' });
+  return {
+    id: r.id,
+    title: r.title,
+    ...(r.notes ? { notes: r.notes } : {}),
+    status,
+    ...(r.conversation_id && threads.has(r.conversation_id) ? { threadId: r.conversation_id } : {}),
+    author: author.kind === 'agent' && typeof author.name === 'string' ? author : { kind: 'user' },
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+interface TaskMessageRow {
+  seq: number;
+  id: string;
+  from_conversation_id: string | null;
+  from_title: string | null;
+  from_name: string | null;
+  to_conversation_id: string | null;
+  to_title: string | null;
+  text: string;
+  created_at: number;
+}
+
+function messageOfRow(r: TaskMessageRow): TaskMessage {
+  return {
+    id: r.id,
+    seq: r.seq,
+    ...(r.from_conversation_id ? { from: { threadId: r.from_conversation_id, title: r.from_title ?? '', name: r.from_name ?? '' } } : {}),
+    ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
+    text: r.text,
+    createdAt: r.created_at,
+  };
+}
+
 function toAgent(r: AgentRow): AgentConfig {
   const agent: AgentConfig = {
     id: r.agent_id,
@@ -441,6 +516,15 @@ function toPart(r: PartRow): MessagePart {
       const notes = parseJson<{ notes?: unknown }>(r.data, {}).notes;
       return { type: 'memory', notes: Array.isArray(notes) ? (notes as MemoryPartNote[]) : [] };
     }
+    case 'task': {
+      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown }>(r.data, {});
+      return {
+        type: 'task',
+        groupId: typeof d.groupId === 'string' ? d.groupId : '',
+        name: typeof d.name === 'string' ? d.name : '',
+        actions: Array.isArray(d.actions) ? (d.actions as TaskPartAction[]) : [],
+      };
+    }
     case 'steps': {
       const data = parseJson<{ items?: unknown; answer?: unknown }>(r.data, {});
       const items = Array.isArray(data.items)
@@ -492,6 +576,7 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'approval':
     case 'attachment':
     case 'memory':
+    case 'task':
     case 'schedule':
     case 'outbox':
     case 'secrets':
@@ -1042,12 +1127,15 @@ export class Store {
   ): ConversationSummary[] {
     const rows = this.db
       .prepare(
-        'SELECT id, title, created_at, updated_at, group_id, pinned_at, branch, pause IS NOT NULL AS asking FROM conversations ORDER BY updated_at DESC',
+        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking,
+                CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose
+         FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id ORDER BY c.updated_at DESC`,
       )
       .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch'> & {
       group_id: string | null;
       pinned_at: number | null;
       asking: number;
+      task_purpose: string | null;
     })[];
     const agents = this.db
       .prepare('SELECT conversation_id, name, provider FROM conversation_agents ORDER BY conversation_id, position')
@@ -1119,6 +1207,7 @@ export class Store {
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
+          ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
           ...(sorting(r.id) ? { sorting: true } : {}),
           ...scheduleOf(live, schedules.get(r.id)),
@@ -1392,6 +1481,8 @@ export class Store {
       this.db.prepare('UPDATE schedules SET last_chat_id = NULL WHERE last_chat_id = ?').run(id);
       // Long-term memory outlives the conversation: its notes only lose where they came from.
       this.db.prepare('UPDATE memories SET conversation_id = NULL, message_id = NULL WHERE conversation_id = ?').run(id);
+      // Its task's cards are left to nobody; the messages it sent keep its title as it was.
+      this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
@@ -1860,13 +1951,17 @@ export class Store {
 
   /** The user's groups, in the order they were made. (The default group, "Other", is not stored.) */
   listGroups(): ConversationGroup[] {
-    return this.db
-      .prepare('SELECT id, name FROM conversation_groups ORDER BY position, created_at')
-      .all() as unknown as ConversationGroup[];
+    return (
+      this.db
+        .prepare('SELECT id, name, task_since, task_goal FROM conversation_groups ORDER BY position, created_at')
+        .all() as unknown as GroupRow[]
+    ).map(groupOfRow);
   }
 
   getGroup(id: string): ConversationGroup | undefined {
-    return this.db.prepare('SELECT id, name FROM conversation_groups WHERE id = ?').get(id) as ConversationGroup | undefined;
+    const row = this.db.prepare('SELECT id, name, task_since, task_goal FROM conversation_groups WHERE id = ?').get(id) as
+      GroupRow | undefined;
+    return row && groupOfRow(row);
   }
 
   /** A new group goes after the others. */
@@ -1883,9 +1978,15 @@ export class Store {
     this.db.prepare('UPDATE conversation_groups SET name = ? WHERE id = ?').run(name, id);
   }
 
-  /** Its conversations go to the default group (the foreign key sets their group to NULL). */
+  /**
+   * Its conversations go to the default group (the foreign key sets their group to NULL), no longer
+   * threads of a task; its task board's cards and messages go with it (`ON DELETE CASCADE`).
+   */
   deleteGroup(id: string): void {
-    this.db.prepare('DELETE FROM conversation_groups WHERE id = ?').run(id);
+    transaction(this.db, () => {
+      this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
+      this.db.prepare('DELETE FROM conversation_groups WHERE id = ?').run(id);
+    });
   }
 
   /**
@@ -1981,10 +2082,39 @@ export class Store {
    */
   moveToGroup(convId: string, groupId: string | null): void {
     const ids = this.family(convId);
+    transaction(this.db, () => this.relocate(ids.length ? ids : [convId], groupId));
+  }
+
+  /**
+   * Puts conversations in a group (`null`: "Other") as the user's choice, in a transaction of the
+   * caller's: one that leaves a task group is no longer its thread (its purpose cleared, the cards on it
+   * left to nobody, see `LEFT_TASK`), and one that joins a task group gets only the task's messages sent
+   * from now on.
+   */
+  private relocate(ids: readonly string[], groupId: string | null): void {
+    const from = this.db.prepare(
+      `SELECT c.group_id, g.task_since FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id WHERE c.id = ?`,
+    );
     const update = this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?");
-    transaction(this.db, () => {
-      for (const id of ids.length ? ids : [convId]) update.run(groupId, id);
-    });
+    const left = this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE id = ?`);
+    const unassign = this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE group_id = ? AND conversation_id = ?');
+    const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
+    const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
+    const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
+    for (const id of ids) {
+      const was = from.get(id) as { group_id: string | null; task_since: number | null } | undefined;
+      if (!was) continue;
+      if (was.group_id === groupId) {
+        update.run(groupId, id);
+        continue;
+      }
+      if (was.group_id !== null) {
+        unassign.run(was.group_id, id);
+        left.run(id);
+      }
+      update.run(groupId, id);
+      if (intoTask) joined.run(newest, newest, id);
+    }
   }
 
   /**
@@ -2002,19 +2132,21 @@ export class Store {
 
   /** A new branch goes into its family's group, as the user's choice (so the lead agent does not sort it). */
   placeBranch(convId: string, groupFrom = convId): void {
-    this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?").run(this.familyGroupOf(groupFrom), convId);
+    const groupId = this.familyGroupOf(groupFrom);
+    transaction(this.db, () => this.relocate([convId], groupId));
   }
 
   /**
    * The lead agent sorted a conversation by its first message: it goes into `groupId` (`null`: stays
    * in the default group) unless it was sorted already — the user may have moved it meanwhile — or
-   * the group is gone. Returns whether it moved.
+   * the group is gone, or is a task group (only the user puts a thread in a task). Returns whether it moved.
    */
   sortIntoGroup(convId: string, groupId: string | null): boolean {
     if (this.deleted.has(convId)) return false;
     const sort = this.db.prepare(
       `UPDATE conversations SET group_id = ?, group_source = 'auto'
-       WHERE id = ? AND group_source IS NULL AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ?))`,
+       WHERE id = ? AND group_source IS NULL
+         AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`,
     );
     const along = this.db.prepare('UPDATE conversations SET group_id = ? WHERE id = ?');
     const others = this.family(convId).filter((id) => id !== convId);
@@ -2080,14 +2212,267 @@ export class Store {
        VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_groups), ?)`,
     );
     const rename = this.db.prepare('UPDATE conversation_groups SET name = ? WHERE id = ?');
-    const move = this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?");
     const moved = input.move.map((m) => ({ to: m.to, ids: this.family(m.convId) }));
     const now = Date.now();
     transaction(this.db, () => {
       for (const g of input.create) create.run(g.id, g.name, now);
       for (const g of input.rename) rename.run(g.name, g.id);
-      for (const f of moved) for (const id of f.ids) move.run(f.to, id);
+      for (const f of moved) this.relocate(f.ids, f.to);
     });
+  }
+
+  // Task groups ----------------------------------------------------------------------
+
+  /**
+   * Makes a group a task group (`on`), keeping when it first became one, or a plain group again; its
+   * goal, purposes, cards and messages stay either way. Its conversations, as threads of the task, get
+   * only the messages sent from now on. Returns whether there was such a group.
+   */
+  setTaskGroup(id: string, on: boolean, goal?: string, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const was = this.getGroup(id);
+      if (!was) return false;
+      if (!on) {
+        this.db.prepare('UPDATE conversation_groups SET task_since = NULL WHERE id = ?').run(id);
+        return true;
+      }
+      this.db
+        .prepare('UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?')
+        .run(now, nul(goal), id);
+      if (!was.task) {
+        const newest = this.newestTaskSeq(id);
+        this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE group_id = ?').run(newest, newest, id);
+      }
+      return true;
+    });
+  }
+
+  /** A task group's goal, in the user's words. */
+  setTaskGoal(id: string, goal: string): void {
+    this.db.prepare('UPDATE conversation_groups SET task_goal = ? WHERE id = ?').run(goal, id);
+  }
+
+  /** The task group a conversation is a thread of; undefined when its group is not one (or it is in none). */
+  taskGroupOf(convId: string): (ConversationGroup & { task: TaskGroupInfo }) | undefined {
+    const groupId = this.groupOf(convId);
+    const group = groupId ? this.getGroup(groupId) : undefined;
+    return group?.task ? (group as ConversationGroup & { task: TaskGroupInfo }) : undefined;
+  }
+
+  /** A task group's threads, the oldest first: each one's title as it is now and its purpose in the task. */
+  taskThreads(groupId: string): TaskThread[] {
+    const rows = this.db
+      .prepare('SELECT id, title, task_purpose, task_purpose_by FROM conversations WHERE group_id = ? ORDER BY created_at, id')
+      .all(groupId) as { id: string; title: string; task_purpose: string | null; task_purpose_by: string | null }[];
+    return rows
+      .filter((r) => !this.deleted.has(r.id))
+      .map((r) => ({
+        id: r.id,
+        title: this.cache.get(r.id)?.title ?? r.title,
+        ...(r.task_purpose
+          ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
+          : {}),
+      }));
+  }
+
+  /**
+   * Sets a thread's purpose in its task (`''` clears it). An agent's never replaces the user's: returns
+   * false then, and true once set.
+   */
+  setTaskPurpose(convId: string, purpose: string, by: 'user' | 'agent'): boolean {
+    const set =
+      by === 'user'
+        ? this.db.prepare('UPDATE conversations SET task_purpose = ?, task_purpose_by = ? WHERE id = ?')
+        : this.db.prepare(
+            "UPDATE conversations SET task_purpose = ?, task_purpose_by = ? WHERE id = ? AND (task_purpose IS NULL OR task_purpose_by = 'agent')",
+          );
+    return set.run(purpose || null, purpose ? by : null, convId).changes > 0;
+  }
+
+  /** A task board's cards, column by column (`TASK_CARD_STATUSES`), each column in the order its cards came. */
+  taskCards(groupId: string): TaskCard[] {
+    const rows = this.db
+      .prepare('SELECT * FROM task_cards WHERE group_id = ? ORDER BY position, created_at')
+      .all(groupId) as unknown as TaskCardRow[];
+    const threads = new Set(this.taskThreads(groupId).map((t) => t.id));
+    const cards = rows.map((r) => cardOfRow(r, threads));
+    return TASK_CARD_STATUSES.flatMap((status) => cards.filter((c) => c.status === status));
+  }
+
+  taskCard(groupId: string, id: string): TaskCard | undefined {
+    const row = this.db.prepare('SELECT * FROM task_cards WHERE group_id = ? AND id = ?').get(groupId, id) as unknown as
+      TaskCardRow | undefined;
+    return row && cardOfRow(row, new Set(this.taskThreads(groupId).map((t) => t.id)));
+  }
+
+  /** A new card, at the end of its column; undefined when the board holds `TASK_LIMITS.cards` already. */
+  addTaskCard(
+    groupId: string,
+    card: { title: string; notes?: string; status: TaskCardStatus; threadId?: string; author: TaskAuthor },
+    now = Date.now(),
+  ): TaskCard | undefined {
+    return transaction(this.db, () => {
+      const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM task_cards WHERE group_id = ?').get(groupId) as { n: number };
+      if (n >= TASK_LIMITS.cards) return undefined;
+      const id = this.newCardId();
+      this.db
+        .prepare(
+          `INSERT INTO task_cards (id, group_id, title, notes, status, conversation_id, author, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
+        )
+        .run(
+          id,
+          groupId,
+          card.title,
+          nul(card.notes || undefined),
+          card.status,
+          nul(card.threadId),
+          JSON.stringify(card.author),
+          groupId,
+          now,
+          now,
+        );
+      return this.taskCard(groupId, id);
+    });
+  }
+
+  /**
+   * Changes a card: its title, notes, column (it goes to the end of its new one) or thread (`null`:
+   * nobody). Undefined when the board has no such card.
+   */
+  updateTaskCard(
+    groupId: string,
+    id: string,
+    change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null },
+    now = Date.now(),
+  ): TaskCard | undefined {
+    return transaction(this.db, () => {
+      const card = this.taskCard(groupId, id);
+      if (!card) return undefined;
+      const moved = change.status !== undefined && change.status !== card.status;
+      this.db
+        .prepare(
+          `UPDATE task_cards SET title = ?, notes = ?, status = ?, conversation_id = ?, updated_at = ?,
+             position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?) ELSE position END
+           WHERE group_id = ? AND id = ?`,
+        )
+        .run(
+          change.title ?? card.title,
+          nul((change.notes ?? card.notes) || undefined),
+          change.status ?? card.status,
+          change.threadId === undefined ? nul(card.threadId) : change.threadId,
+          now,
+          moved ? 1 : 0,
+          groupId,
+          groupId,
+          id,
+        );
+      return this.taskCard(groupId, id);
+    });
+  }
+
+  deleteTaskCard(groupId: string, id: string): boolean {
+    return this.db.prepare('DELETE FROM task_cards WHERE group_id = ? AND id = ?').run(groupId, id).changes > 0;
+  }
+
+  /** A card id no card has (`c_` and ten hex digits, short enough for an agent to copy). */
+  private newCardId(): string {
+    const taken = this.db.prepare('SELECT 1 FROM task_cards WHERE id = ?');
+    for (;;) {
+      const id = `c_${randomBytes(5).toString('hex')}`;
+      if (!taken.get(id)) return id;
+    }
+  }
+
+  /** The newest task message's place in a group (0: none yet). */
+  newestTaskSeq(groupId: string): number {
+    const row = this.db.prepare('SELECT MAX(seq) AS seq FROM task_messages WHERE group_id = ?').get(groupId) as { seq: number | null };
+    return row.seq ?? 0;
+  }
+
+  /** A message sent in a task; the task keeps its newest `TASK_LIMITS.messagesKept`. */
+  addTaskMessage(groupId: string, m: { from?: TaskMessage['from']; to?: TaskMessage['to']; text: string }, now = Date.now()): TaskMessage {
+    const id = randomUUID();
+    return transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, groupId, nul(m.from?.threadId), nul(m.from?.title), nul(m.from?.name), nul(m.to?.threadId), nul(m.to?.title), m.text, now);
+      this.db
+        .prepare(
+          `DELETE FROM task_messages WHERE group_id = ? AND seq <= (
+             SELECT seq FROM task_messages WHERE group_id = ? ORDER BY seq DESC LIMIT 1 OFFSET ?)`,
+        )
+        .run(groupId, groupId, TASK_LIMITS.messagesKept);
+      return messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
+    });
+  }
+
+  /** A task's newest messages (at most `limit`), oldest first. */
+  taskMessages(groupId: string, limit: number = TASK_LIMITS.messagesShown): TaskMessage[] {
+    const rows = this.db
+      .prepare('SELECT * FROM task_messages WHERE group_id = ? ORDER BY seq DESC LIMIT ?')
+      .all(groupId, limit) as unknown as TaskMessageRow[];
+    return rows.reverse().map(messageOfRow);
+  }
+
+  /**
+   * The messages for a thread after `after` (its own and those to every thread, not those it sent), the
+   * newest `limit` of them, oldest first; and how many there were in all.
+   */
+  taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
+    const where = `group_id = ? AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
+                   AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
+    const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
+      n: number;
+    };
+    const rows = this.db
+      .prepare(`SELECT * FROM task_messages WHERE ${where} ORDER BY seq DESC LIMIT ?`)
+      .all(groupId, after, convId, convId, limit) as unknown as TaskMessageRow[];
+    return { messages: rows.reverse().map(messageOfRow), total: n };
+  }
+
+  /** Where a thread's agents start taking the task's messages, and the newest they took. */
+  taskCursor(convId: string): { joined: number; read: number } {
+    const row = this.db.prepare('SELECT task_joined_seq, task_read_seq FROM conversations WHERE id = ?').get(convId) as
+      { task_joined_seq: number | null; task_read_seq: number | null } | undefined;
+    return { joined: row?.task_joined_seq ?? 0, read: row?.task_read_seq ?? 0 };
+  }
+
+  /** A thread's agents took the task's messages up to `seq`. */
+  markTaskRead(convId: string, seq: number): void {
+    this.db.prepare('UPDATE conversations SET task_read_seq = MAX(COALESCE(task_read_seq, 0), ?) WHERE id = ?').run(seq, convId);
+  }
+
+  /** How many messages wait for each thread of a task (by its id): those for it since its agents last took theirs. */
+  taskWaiting(groupId: string): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.seq > COALESCE(c.task_read_seq, 0)
+                  AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
+                  AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
+         FROM conversations c WHERE c.group_id = ?`,
+      )
+      .all(groupId) as { id: string; n: number }[];
+    return Object.fromEntries(rows.filter((r) => r.n > 0 && !this.deleted.has(r.id)).map((r) => [r.id, r.n]));
+  }
+
+  /** A task group's board as the user sees it. */
+  taskBoard(groupId: string): TaskBoard | undefined {
+    const group = this.getGroup(groupId);
+    if (!group?.task) return undefined;
+    return {
+      groupId,
+      name: group.name,
+      goal: group.task.goal,
+      since: group.task.since,
+      threads: this.taskThreads(groupId),
+      cards: this.taskCards(groupId),
+      messages: this.taskMessages(groupId),
+      waiting: this.taskWaiting(groupId),
+    };
   }
 
   /** The conversations' working directories (all of each), each once, the most recently used first. */

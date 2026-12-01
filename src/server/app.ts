@@ -42,6 +42,7 @@ import {
   type FileUploadRequest,
   keyOnlyAccount,
   GROUP_LIMITS,
+  TASK_LIMITS,
   LANGS,
   PROVIDER_LABEL,
   isOpenProvider,
@@ -190,6 +191,7 @@ import { existingFolder, systemFolderPicker, type FolderPicker } from './folderP
 import { nextRun, validTimeZone, watchOf } from '../shared/schedule';
 import { proposalUpdate } from '../shared/scheduleProposal';
 import { checkReorganize } from './grouping';
+import { cardStatus, changesTask, taskText, threadOf } from './taskGroups';
 import { currentLang, parseLang, t, withLang } from './i18n';
 import { testPayload, type AlertWatcher } from './alerts';
 import type { PushService } from './push';
@@ -1520,6 +1522,7 @@ export function createApp({
       store.listGroups(),
       (id) => Boolean(store.get(id)),
       () => randomUUID(),
+      (id) => store.familyGroupOf(id),
     );
     store.reorganize(checked);
     return c.json({ groups: store.listGroups(), created: checked.create });
@@ -1533,10 +1536,74 @@ export function createApp({
     return c.json({ ...group, name });
   });
 
-  // Its conversations go to the default group ("Other").
+  // Its conversations go to the default group ("Other"); a task group's board goes with it.
   app.delete('/api/groups/:id', (c) => {
     store.deleteGroup(getGroup(c.req.param('id')).id);
     return c.json({ ok: true });
+  });
+
+  // --- Task groups (docs/architecture.md, "Task groups") ---------------------------
+
+  function getTaskGroup(id: string) {
+    const group = getGroup(id);
+    if (!group.task) throw new HttpError(409, t().notTaskGroup);
+    return group;
+  }
+
+  // Make a group a task group (`task: true`, with its goal when given) or a plain group again.
+  app.put('/api/groups/:id/task', async (c) => {
+    const group = getGroup(c.req.param('id'));
+    const b = await body<{ task?: unknown; goal?: unknown }>(c);
+    if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
+    const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
+    store.setTaskGroup(group.id, b.task, goal);
+    return c.json(store.getGroup(group.id));
+  });
+
+  app.get('/api/groups/:id/task', (c) => c.json(store.taskBoard(getTaskGroup(c.req.param('id')).id)));
+
+  app.post('/api/groups/:id/task/cards', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown }>(c);
+    const card = store.addTaskCard(group.id, {
+      title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true),
+      notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) || undefined,
+      status: b.status === undefined ? 'todo' : cardStatus(b.status),
+      threadId: threadOf(store, group.id, b.threadId, 'threadId') ?? undefined,
+      author: { kind: 'user' },
+    });
+    if (!card) throw new HttpError(409, t().taskBoardFull(TASK_LIMITS.cards));
+    return c.json(card);
+  });
+
+  app.patch('/api/groups/:id/task/cards/:cardId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown }>(c);
+    const card = store.updateTaskCard(group.id, c.req.param('cardId'), {
+      ...(b.title !== undefined ? { title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true) } : {}),
+      ...(b.notes !== undefined ? { notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) } : {}),
+      ...(b.status !== undefined ? { status: cardStatus(b.status) } : {}),
+      ...(b.threadId !== undefined ? { threadId: threadOf(store, group.id, b.threadId, 'threadId') } : {}),
+    });
+    if (!card) throw new HttpError(404, t().taskCardNotFound);
+    return c.json(card);
+  });
+
+  app.delete('/api/groups/:id/task/cards/:cardId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    if (!store.deleteTaskCard(group.id, c.req.param('cardId'))) throw new HttpError(404, t().taskCardNotFound);
+    return c.json({ ok: true });
+  });
+
+  // The user sends the task's threads a message (`to`: one thread's id; none: every thread). It waits
+  // for each receiving thread's next turn: nothing starts here.
+  app.post('/api/groups/:id/task/messages', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ text?: unknown; to?: unknown }>(c);
+    const text = taskText(b.text, 'text', TASK_LIMITS.messageChars, true);
+    const to = threadOf(store, group.id, b.to, 'to');
+    const title = to ? store.taskThreads(group.id).find((th) => th.id === to)!.title : undefined;
+    return c.json(store.addTaskMessage(group.id, { text, ...(to ? { to: { threadId: to, title: title! } } : {}) }));
   });
 
   // --- Notifications ---------------------------------------------------------------
@@ -1909,12 +1976,25 @@ export function createApp({
   });
 
   // Put a conversation in a sidebar group; `groupId: null` is the default group ("Other").
+  // A move into or out of a task group shares (or stops sharing) the task with the chat's agents: the
+  // user confirmed the warning first (`confirmTask: true`).
   app.put('/api/conversations/:id/group', async (c) => {
     const conv = getConv(c.req.param('id'));
-    const b = await body<{ groupId?: unknown }>(c);
+    const b = await body<{ groupId?: unknown; confirmTask?: unknown }>(c);
     const groupId = b.groupId === null || b.groupId === undefined || b.groupId === '' ? null : String(b.groupId);
     if (groupId !== null && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
+    if (b.confirmTask !== true && changesTask(store, conv.id, groupId)) throw new HttpError(409, t().taskMoveUnconfirmed);
     store.moveToGroup(conv.id, groupId);
+    return c.json({ ok: true });
+  });
+
+  // What a thread of a task group is for in the task, as the user says it ('' clears it).
+  app.put('/api/conversations/:id/task-purpose', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);
+    const b = await body<{ purpose?: unknown }>(c);
+    const purpose = taskText(b.purpose, 'purpose', TASK_LIMITS.purposeChars).replace(/\s+/g, ' ');
+    store.setTaskPurpose(conv.id, purpose, 'user');
     return c.json({ ok: true });
   });
 

@@ -1,0 +1,221 @@
+import { createHash } from 'node:crypto';
+import {
+  TASK_CARD_STATUSES,
+  TASK_LIMITS,
+  type AgentConfig,
+  type Conversation,
+  type TaskCardStatus,
+  type TaskPartAction,
+} from '../shared/types';
+import { findThread, toEveryone, toNobody, type TaskOp } from '../shared/task';
+import { HttpError } from './errors';
+import { t } from './i18n';
+import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
+import type { Store } from './store';
+
+/*
+ * Task groups (docs/architecture.md, "Task groups"): a sidebar group the user made a task group. Its
+ * conversations are the task's threads: their agents are told the task's goal, its other threads and its
+ * board, and write to it with blocks in their replies (`src/shared/task.ts`); messages between threads
+ * wait for each receiving thread's next turn. Here: what the HTTP API takes, what a reply's blocks do,
+ * and what a member's turn is told.
+ */
+
+/** A text field the user typed: trimmed, at most `max` characters; `required` refuses an empty one. */
+export function taskText(value: unknown, field: string, max: number, required = false): string {
+  if (value === undefined || value === null) {
+    if (required) throw new HttpError(400, t().invalidField(field));
+    return '';
+  }
+  if (typeof value !== 'string') throw new HttpError(400, t().invalidField(field));
+  const text = value.trim();
+  if (required && !text) throw new HttpError(400, t().invalidField(field));
+  if (text.length > max) throw new HttpError(400, t().taskTooLong(max));
+  return text;
+}
+
+export function cardStatus(value: unknown): TaskCardStatus {
+  if (typeof value === 'string' && (TASK_CARD_STATUSES as readonly string[]).includes(value)) return value as TaskCardStatus;
+  throw new HttpError(400, t().invalidField('status'));
+}
+
+/** A thread of the task group named by the request (`null`: nobody); 400 when it is not one of its threads. */
+export function threadOf(store: Store, groupId: string, value: unknown, field: string): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'string' || !store.taskThreads(groupId).some((th) => th.id === value)) {
+    throw new HttpError(400, t().invalidField(field));
+  }
+  return value;
+}
+
+/** Whether moving a conversation to `to` (`null`: "Other") takes it into or out of a task group. */
+export function changesTask(store: Store, convId: string, to: string | null): boolean {
+  const from = store.familyGroupOf(convId);
+  if (from === to) return false;
+  return Boolean((from && store.getGroup(from)?.task) || (to && store.getGroup(to)?.task));
+}
+
+/**
+ * Applies a finished reply's task blocks for the thread `conv` of its task group: messages sent, cards
+ * made or changed, the thread's purpose said. Returns what each block did, for the reply's card;
+ * undefined when the conversation is not a thread of a task group (the blocks then stay in the text).
+ */
+export function applyTaskOps(
+  store: Store,
+  conv: Conversation,
+  agent: AgentConfig,
+  ops: readonly TaskOp[],
+  now = Date.now(),
+): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
+  const group = store.taskGroupOf(conv.id);
+  if (!group) return undefined;
+  const threads = store.taskThreads(group.id);
+  const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
+  const actions: TaskPartAction[] = [];
+  for (const op of ops) {
+    if (op.kind === 'message') {
+      const text = op.text.slice(0, TASK_LIMITS.messageChars);
+      if (!text) {
+        actions.push({ kind: 'message', text: '', status: 'skipped', reason: 'empty' });
+        continue;
+      }
+      if (toEveryone(op.to)) {
+        store.addTaskMessage(group.id, { from: { threadId: conv.id, title: self.title, name: agent.name }, text }, now);
+        actions.push({ kind: 'message', text, status: 'sent' });
+        continue;
+      }
+      const to = findThread(threads, op.to!);
+      if (!to) actions.push({ kind: 'message', to: op.to, text, status: 'skipped', reason: 'unknown-thread' });
+      else if (to.id === conv.id) actions.push({ kind: 'message', to: to.title, text, status: 'skipped', reason: 'self' });
+      else {
+        store.addTaskMessage(
+          group.id,
+          { from: { threadId: conv.id, title: self.title, name: agent.name }, to: { threadId: to.id, title: to.title }, text },
+          now,
+        );
+        actions.push({ kind: 'message', to: to.title, text, status: 'sent' });
+      }
+      continue;
+    }
+    if (op.kind === 'purpose') {
+      const text = op.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.purposeChars);
+      if (!text) actions.push({ kind: 'purpose', text: '', skipped: 'empty' });
+      else if (!store.setTaskPurpose(conv.id, text, 'agent')) actions.push({ kind: 'purpose', text, skipped: 'user' });
+      else actions.push({ kind: 'purpose', text });
+      continue;
+    }
+    // A card: its thread as the block names it (this one by default for a new card).
+    const title = op.title.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.cardTitleChars);
+    let threadId: string | null | undefined;
+    if (op.thread !== undefined) {
+      if (toNobody(op.thread)) threadId = null;
+      else {
+        const th = findThread(threads, op.thread);
+        if (!th) {
+          actions.push({
+            kind: 'card',
+            ...(op.id ? { id: op.id } : {}),
+            title: title || op.id || '',
+            op: op.id ? 'updated' : 'created',
+            status: op.status ?? 'todo',
+            skipped: 'unknown-thread',
+          });
+          continue;
+        }
+        threadId = th.id;
+      }
+    }
+    const titleOf = (id: string | undefined) => (id ? threads.find((th) => th.id === id)?.title : undefined);
+    if (op.id) {
+      const card = store.taskCard(group.id, op.id);
+      if (!card) {
+        actions.push({ kind: 'card', title: title || op.id, op: 'updated', status: op.status ?? 'todo', skipped: 'unknown-card' });
+        continue;
+      }
+      const changed = store.updateTaskCard(
+        group.id,
+        card.id,
+        { ...(title ? { title } : {}), ...(op.status ? { status: op.status } : {}), ...(threadId !== undefined ? { threadId } : {}) },
+        now,
+      )!;
+      const on = titleOf(changed.threadId);
+      actions.push({
+        kind: 'card',
+        id: changed.id,
+        title: changed.title,
+        op: 'updated',
+        status: changed.status,
+        ...(on ? { thread: on } : {}),
+      });
+      continue;
+    }
+    if (!title) {
+      actions.push({ kind: 'card', title: '', op: 'created', status: op.status ?? 'todo', skipped: 'empty' });
+      continue;
+    }
+    const made = store.addTaskCard(
+      group.id,
+      {
+        title,
+        status: op.status ?? 'todo',
+        ...(threadId === undefined ? { threadId: conv.id } : threadId ? { threadId } : {}),
+        author: { kind: 'agent', name: agent.name, threadId: conv.id },
+      },
+      now,
+    );
+    if (!made) {
+      actions.push({ kind: 'card', title, op: 'created', status: op.status ?? 'todo', skipped: 'full' });
+      continue;
+    }
+    const on = titleOf(made.threadId);
+    actions.push({ kind: 'card', id: made.id, title: made.title, op: 'created', status: made.status, ...(on ? { thread: on } : {}) });
+  }
+  return { groupId: group.id, name: group.name, actions };
+}
+
+/** How a member's `seen` keeps the task group it heard last (`task:<group>:<digest>`) and the task's messages it took (`task-read:<group>:<seq>`). */
+export const TASK_SEEN = 'task:';
+export const TASK_READ_SEEN = 'task-read:';
+
+/** What a member's turn is told of its task group (`TurnInfo.task`, `TurnInfo.taskMessages`), and the `seen` keys that record it. */
+export interface TaskNow {
+  task?: string;
+  taskMessages?: string;
+  /** The member's `seen` without its older task keys, and with these. */
+  keys: string[];
+  /** The newest message given: the thread's agents took the task's messages up to it, once the turn ends well. */
+  readSeq?: number;
+}
+
+/**
+ * What a member of `conv` is told of its task group in this turn, given what its session last heard
+ * (`seen`): the task as it is now when it changed since (or that the chat left its task), and the task's
+ * messages for this thread that came since it last took them (at most `TASK_LIMITS.messagesPerTurn`, the
+ * newest). Undefined when there is nothing to tell.
+ */
+export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<string>): TaskNow | undefined {
+  const group = store.taskGroupOf(conv.id);
+  const ours = [...seen].filter((k) => k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN));
+  if (!group) {
+    // Told once that it left: its keys go, so that a later task group starts afresh.
+    return ours.some((k) => k.startsWith(TASK_SEEN)) ? { task: TASK_LEFT, keys: [] } : undefined;
+  }
+  const threads = store.taskThreads(group.id);
+  const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
+  const context = taskContext({ name: group.name, goal: group.task.goal, self, threads, cards: store.taskCards(group.id) });
+  const key = `${TASK_SEEN}${group.id}:${createHash('sha256').update(context).digest('hex').slice(0, 16)}`;
+  const readPrefix = `${TASK_READ_SEEN}${group.id}:`;
+  const readKey = ours.find((k) => k.startsWith(readPrefix));
+  const cursor = store.taskCursor(conv.id);
+  // From where this member took them last, or (a new session, or new to this task) from when the thread joined.
+  const after = readKey ? Math.max(Number(readKey.slice(readPrefix.length)) || 0, cursor.joined) : cursor.joined;
+  const { messages, total } = store.taskMessagesFor(group.id, conv.id, after, TASK_LIMITS.messagesPerTurn);
+  const fresh = !seen.has(key);
+  if (!fresh && !messages.length) return undefined;
+  const readSeq = messages.length ? messages[messages.length - 1]!.seq : after;
+  return {
+    ...(fresh ? { task: context } : {}),
+    ...(messages.length ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq } : {}),
+    keys: [key, `${readPrefix}${readSeq}`],
+  };
+}

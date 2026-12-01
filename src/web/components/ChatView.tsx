@@ -12,6 +12,7 @@ import {
   type ChatMessage,
   type Conversation,
   type ConversationBranch,
+  type ConversationGroup,
   type ConversationSummary,
   type LeadAgentSettings,
   type ProviderModels,
@@ -85,6 +86,7 @@ import { Deferred, lazyPart } from './Deferred';
 import { pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
+  BoardIcon,
   BranchIcon,
   CheckIcon,
   ClockIcon,
@@ -201,6 +203,8 @@ interface Props {
   catalog: ProviderModels[];
   /** The sidebar's conversations (undefined until loaded): a branch names the one it comes from by its title now. */
   conversations?: ConversationSummary[];
+  /** The sidebar's groups: the task group this chat is a thread of shows in its head. */
+  groups?: ConversationGroup[];
   pins: PendingPins;
   onPin: (id: string, pinned: boolean) => void;
   onChanged: () => void;
@@ -426,7 +430,7 @@ function useAnyInView(ids: string): boolean {
   return inView;
 }
 
-export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, conversations, pins, onPin, onChanged }: Props) {
+export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, conversations, groups, pins, onPin, onChanged }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
@@ -1058,6 +1062,10 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   };
   const hasUserMessage = conv.messages.some((m) => m.author.kind === 'user');
   const waitingForTeam = autoTeam && conv.agents.length === 0;
+  // The task group this chat is a thread of (the sidebar's list says which group it is in), and what it handles there.
+  const listed = conversations?.find((c) => c.id === conv.id);
+  const taskGroup = listed?.groupId ? groups?.find((g) => g.id === listed.groupId && g.task) : undefined;
+  const task = taskGroup ? { group: taskGroup, purpose: listed?.taskPurpose } : undefined;
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
@@ -1283,6 +1291,16 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
             ))}
           </div>
           <div className="chat-head-badges">
+            {task && (
+              <a
+                className="badge task-badge"
+                href={hashFor({ page: 'task', id: task.group.id })}
+                title={task.purpose ? `${t.taskGroup.openBoard(task.group.name)}\n${task.purpose}` : t.taskGroup.openBoard(task.group.name)}
+              >
+                <BoardIcon size={12} />
+                <span>{task.group.name}</span>
+              </a>
+            )}
             {!waitingForTeam && (
               <span className="badge" title={t.modes[conv.settings.mode].hint}>
                 {t.modes[conv.settings.mode].label} ·{' '}

@@ -37,6 +37,8 @@ export const SHARE_DROP = [
   '.outbox-card',
   // What the user's long-term memory holds stays out of a shared page.
   '.memory-card',
+  // A task card keeps what the reply did in its task group: not the link to the board, which is the app's.
+  '.task-part-board',
   '.event-block',
   '.changes-card',
   // A result card keeps its file and preview: Open and Download are the app's own.

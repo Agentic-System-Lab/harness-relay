@@ -1508,6 +1508,13 @@ const zhTW = {
   groupNameTaken: (name: string) => `已經有叫「${name}」的群組了`,
   groupNotFound: '找不到這個群組',
   tooManyGroups: (max: number) => `最多只能建立 ${max} 個群組`,
+  notTaskGroup: '這個群組不是任務群組',
+  notTaskThread: '這個對話不在任務群組裡',
+  taskCardNotFound: '看板上沒有這張卡片',
+  taskBoardFull: (max: number) => `看板最多放 ${max} 張卡片`,
+  taskTooLong: (max: number) => `最多 ${max} 個字`,
+  taskMoveUnconfirmed: '這次移動會讓對話進出任務群組，請先確認提醒再移動',
+  taskReorganizeRefused: '任務群組的對話只能由你自己移進移出，不能用整理群組的建議移動',
 
   // Validation
   needAgent: '至少需要一位成員',
@@ -3161,6 +3168,13 @@ const en: ServerMessages = {
   groupNameTaken: (name) => `There is already a group called "${name}"`,
   groupNotFound: 'Group not found',
   tooManyGroups: (max) => `You can have at most ${max} groups`,
+  notTaskGroup: 'This group is not a task group',
+  notTaskThread: 'This chat is not in a task group',
+  taskCardNotFound: 'This card is not on the board',
+  taskBoardFull: (max) => `A board holds at most ${max} cards`,
+  taskTooLong: (max) => `At most ${max} characters`,
+  taskMoveUnconfirmed: 'This move takes the chat into or out of a task group: confirm the warning first',
+  taskReorganizeRefused: 'Only you move chats into or out of a task group: the group suggestions cannot move them',
 
   needAgent: 'At least one member is needed',
   tooManyAgents: (max) => `At most ${max} ${max === 1 ? 'member' : 'members'}`,

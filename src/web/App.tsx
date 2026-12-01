@@ -18,6 +18,7 @@ import { Deferred, lazyPart } from './components/Deferred';
 import { DraftAppStatus } from './draftAppStatus';
 import { startingPermission } from './autoTeam';
 import { Home } from './components/Home';
+import { TaskBoard } from './components/TaskBoard';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
@@ -795,10 +796,14 @@ function RelayApp() {
             providers={providers}
             catalog={catalog}
             conversations={loaded ? conversations : undefined}
+            groups={groups}
             pins={pins}
             onPin={pinConversation}
             onChanged={refreshConversations}
           />
+        )}
+        {route.page === 'task' && (
+          <TaskBoard key={route.id} id={route.id} conversations={conversations} seen={seen ?? {}} onChanged={refreshConversations} />
         )}
         {route.page === 'settings' && (
           <Deferred inPage>

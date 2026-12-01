@@ -181,7 +181,8 @@ export class AutoGrouper {
    */
   start(conv: Conversation, question: string, name = false): void {
     if (this.closing || this.runs.has(conv.id) || !question.trim()) return;
-    const groups = this.store.isSorted(conv.id) ? [] : this.store.listGroups();
+    // Never into a task group: only the user puts a thread in a task, with its warning.
+    const groups = this.store.isSorted(conv.id) ? [] : this.store.listGroups().filter((g) => !g.task);
     const titled = name && this.settings.chatTitles ? conv.title : undefined;
     if (!groups.length && titled === undefined) return;
     const abort = new AbortController();
@@ -399,6 +400,8 @@ export function decideOrganize(
     if (to === undefined) continue;
     const from = c.group >= 0 ? groups[c.group]!.id : null;
     if (to === from) continue;
+    // Never into or out of a task group: only the user moves its threads, with its warning.
+    if ((c.group >= 0 && groups[c.group]!.task) || groups.find((g) => g.id === to)?.task) continue;
     move.push({ convId: c.id, title: c.title, from, to });
   }
   const create = created.filter((c) => move.some((m) => m.to === c.key)).map(({ key, name }) => ({ key, name }));
@@ -416,6 +419,8 @@ export function checkReorganize(
   groups: ConversationGroup[],
   exists: (convId: string) => boolean,
   newId: () => string,
+  /** The group a conversation's family is in now (`null`: "Other"): a move into or out of a task group is refused. */
+  groupOf: (convId: string) => string | null = () => null,
 ): { create: ConversationGroup[]; rename: ConversationGroup[]; move: { convId: string; to: string | null }[] } {
   const b = (input && typeof input === 'object' ? input : {}) as Partial<Record<keyof GroupReorganize, unknown>>;
   const list = (v: unknown, field: string): Record<string, unknown>[] => {
@@ -453,6 +458,9 @@ export function checkReorganize(
     if (seen.has(convId)) throw new HttpError(400, t().invalidField('move'));
     seen.add(convId);
     const to = m.to === null ? null : String(m.to ?? '');
+    // Only the user moves a thread into or out of a task group, with its warning (the sidebar's own move).
+    const task = (id: string | null) => Boolean(id && groups.find((g) => g.id === id)?.task);
+    if (task(groupOf(convId)) || task(to)) throw new HttpError(409, t().taskReorganizeRefused);
     if (to === null) return { convId, to };
     const id = keys.get(to) ?? (groups.some((g) => g.id === to) ? to : undefined);
     if (!id) throw new HttpError(404, t().groupNotFound);

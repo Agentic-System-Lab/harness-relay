@@ -82,12 +82,12 @@ describe('guided tour', () => {
     expect(guideOnStart(parseGuide('999', null))).toBeNull();
     // An older one: the topics changed since, plus three that did not exist yet.
     const old = parseGuide('20', null);
-    expect(unread(old)).toEqual(['agents', 'chat', 'team', 'replies', 'phone', 'automations', 'apps', 'computer', 'labs']);
-    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'computer', 'labs']);
+    expect(unread(old)).toEqual(['agents', 'chat', 'team', 'replies', 'tasks', 'phone', 'automations', 'apps', 'computer', 'labs']);
+    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'tasks', 'computer', 'labs']);
     expect(guideOnStart(old)).toBe('ask');
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
-    expect(unread(last)).toEqual(['agents', 'chat', 'team', 'replies', 'apps', 'computer', 'labs']);
+    expect(unread(last)).toEqual(['agents', 'chat', 'team', 'replies', 'tasks', 'apps', 'computer', 'labs']);
     expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'chat', 'team', 'replies', 'apps']);
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
@@ -95,6 +95,7 @@ describe('guided tour', () => {
     expect(unread(parseGuide('20', guide({ seen: { agents: 53, chat: 51 } })))).toEqual([
       'team',
       'replies',
+      'tasks',
       'phone',
       'automations',
       'apps',
@@ -154,7 +155,7 @@ describe('guided tour', () => {
     const old = storage({ 'relay:onboarded': '47', 'relay:guide': guide({ quiet: 47 }) });
     try {
       expect(pendingTour()).toBe('ask');
-      for (const id of ['agents', 'chat', 'team', 'replies', 'apps', 'computer', 'labs'] as const) markRead(id);
+      for (const id of ['agents', 'chat', 'team', 'replies', 'tasks', 'apps', 'computer', 'labs'] as const) markRead(id);
       expect(pendingTour()).toBeNull();
       expect(old.get('relay:onboarded')).toBe('47');
     } finally {
@@ -206,6 +207,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 53, fingerprint: '5bf243d0e3ce' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 54, fingerprint: 'efbcf339b192' });
   });
 });

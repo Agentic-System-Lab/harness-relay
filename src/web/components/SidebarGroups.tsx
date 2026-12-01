@@ -32,7 +32,9 @@ import {
 } from '../sidebar';
 import type { ConvStatus } from '../locales/zh-TW';
 import { convStatus, relativeTime } from '../util';
-import { BranchIcon, ChevronIcon, ClockIcon, FolderIcon, FolderPlusIcon, PencilIcon, PinIcon } from './icons';
+import { BoardIcon, BranchIcon, ChevronIcon, ClockIcon, FolderIcon, FolderPlusIcon, PencilIcon, PinIcon } from './icons';
+import { TaskGroupDialog, TaskMoveDialog } from './TaskDialogs';
+import { taskMove, type TaskMove } from '../taskGroups';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 
@@ -201,6 +203,10 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
   /** The section a conversation is dragged over. */
   const [over, setOver] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** A move into or out of a task group, waiting for the user to confirm its warning. */
+  const [warning, setWarning] = useState<TaskMove | null>(null);
+  /** The group being made a task group (its dialog open). */
+  const [making, setMaking] = useState<ConversationGroup | null>(null);
 
   useEffect(() => setMoves((m) => settleMoves(m, conversations)), [conversations]);
 
@@ -239,14 +245,22 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
   /** The group each conversation shows in (its family's). */
   const shownIn = new Map(sections.flatMap((s) => s.conversations.map((c) => [c.id, s.group?.id ?? null] as const)));
 
-  /** The server moves the conversation's whole family; so does the sidebar until it hears back. */
-  const move = async (convId: string, groupId: string | null) => {
+  /**
+   * The server moves the conversation's whole family; so does the sidebar until it hears back. A move into
+   * or out of a task group waits for the user to confirm its warning first (`confirmed`).
+   */
+  const move = async (convId: string, groupId: string | null, confirmed = false) => {
     if (!shownIn.has(convId) || shownIn.get(convId) === groupId) return;
+    const task = taskMove(conversations, groups, convId, shownIn.get(convId) ?? null, groupId);
+    if (task && !confirmed) {
+      setWarning(task);
+      return;
+    }
     const before = moves;
     const { ids } = moveFamily(before, conversations, convId, groupId);
     setMoves((m) => moveFamily(m, conversations, convId, groupId).moves);
     try {
-      await api.moveToGroup(convId, groupId);
+      await api.moveToGroup(convId, groupId, Boolean(task));
     } catch (e) {
       setMoves((m) => undoMoves(m, ids, before));
       alert(t.sidebar.moveFailed((e as Error).message));
@@ -265,7 +279,7 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
   };
 
   const remove = async (group: ConversationGroup) => {
-    if (!confirm(t.sidebar.confirmDeleteGroup(group.name))) return;
+    if (!confirm(group.task ? t.sidebar.confirmDeleteTaskGroup(group.name) : t.sidebar.confirmDeleteGroup(group.name))) return;
     try {
       await api.deleteGroup(group.id);
     } catch (e) {
@@ -353,7 +367,7 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
           setOver(null);
         }}
       >
-        <a href={`#/c/${c.id}`} className="conv-link" draggable={false}>
+        <a href={`#/c/${c.id}`} className="conv-link" draggable={false} title={c.taskPurpose ? `${c.title}\n${c.taskPurpose}` : undefined}>
           <span className="conv-title">
             {/* Indented no further: it says it is a branch of the one above it. */}
             {depth > MAX_INDENT && (
@@ -454,6 +468,17 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
 
   return (
     <>
+      {warning && (
+        <TaskMoveDialog
+          move={warning}
+          onCancel={() => setWarning(null)}
+          onConfirm={async () => {
+            setWarning(null);
+            await move(warning.convId, warning.to, true);
+          }}
+        />
+      )}
+      {making && <TaskGroupDialog group={making} onClose={() => setMaking(null)} onDone={onChanged} />}
       {/* No chats yet (9.3): one sentence; its action is New chat, right above it. */}
       {empty && (
         <div className="sidebar-empty pad">
@@ -503,6 +528,12 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
                     <span className={`group-chevron ${isCollapsed ? '' : 'open'}`}>
                       <ChevronIcon size={14} />
                     </span>
+                    {group?.task && (
+                      <span className="group-task" title={t.taskGroup.label}>
+                        <BoardIcon size={13} />
+                        <span className="visually-hidden">{t.taskGroup.label}</span>
+                      </span>
+                    )}
                     <span className="group-name">{name}</span>
                     <span className="group-count">{section.conversations.length}</span>
                     {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
@@ -527,6 +558,30 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
                       >
                         ×
                       </button>
+                      {group.task ? (
+                        <a
+                          className="icon-button group-action group-board"
+                          href={`#/task/${encodeURIComponent(group.id)}`}
+                          aria-label={t.taskGroup.openBoard(group.name)}
+                          title={t.taskGroup.openBoard(group.name)}
+                        >
+                          <BoardIcon size={14} />
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-button group-action"
+                          onClick={(e) => {
+                            e.currentTarget.focus();
+                            setMaking(group);
+                          }}
+                          aria-label={t.taskGroup.make}
+                          aria-haspopup="dialog"
+                          title={t.taskGroup.make}
+                        >
+                          <BoardIcon size={14} />
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

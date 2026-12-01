@@ -1,0 +1,153 @@
+import type { Locator, Page } from '@playwright/test';
+import type { ConversationGroup, ConversationSummary } from '../../src/shared/types';
+import { expect, test } from '../fixtures';
+import { finishedReply, openTeamChat, send } from '../support/app';
+import type { RelayServer } from '../support/relay';
+
+/*
+ * Task groups (docs/architecture.md, "Task groups"): a sidebar group made a task group, a chat moved in
+ * or out only once its warning was confirmed, an agent's task blocks (a message to another thread, a
+ * card) and the board that shows them, and the message reaching the other thread at its next turn.
+ */
+
+/** Makes a group in the sidebar, as the user does, and returns its section. */
+async function newGroup(page: Page, name: string): Promise<Locator> {
+  await page.getByRole('button', { name: 'New group' }).click();
+  const field = page.getByRole('textbox', { name: 'Group name' });
+  await field.fill(name);
+  await field.press('Enter');
+  const group = page.getByRole('region', { name, exact: true });
+  await expect(group).toBeVisible();
+  return group;
+}
+
+/** A conversation's row in a part of the sidebar, by its whole title. */
+const row = (page: Page, scope: Page | Locator, title: string) =>
+  scope.locator('.conv-item').filter({ has: page.locator('.conv-title-text').getByText(title, { exact: true }) });
+
+/** Moves a chat with the folder menu on its row (shown on hover with a mouse). */
+async function moveWithMenu(page: Page, scope: Page | Locator, title: string, groupId: string): Promise<void> {
+  const r = row(page, scope, title);
+  await r.hover();
+  await r.locator('.conv-move select').selectOption(groupId);
+}
+
+/** The group the server keeps the conversation in (null: Other). */
+const groupOf = async (relay: RelayServer, id: string) =>
+  (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.groupId ?? null;
+
+const groupId = async (relay: RelayServer, name: string) =>
+  (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === name)!.id;
+
+test.describe('task groups', () => {
+  test('a group made a task group: chats move in only after its warning, agents message each other, and the board shows it all', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const schema = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' }, 'Schema');
+    const apiChat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' }, 'API');
+    const launch = await newGroup(page, 'Launch');
+    const launchId = await groupId(relay, 'Launch');
+    const other = page.getByRole('region', { name: 'Other', exact: true });
+
+    // Made a task group from its board icon: the dialog says what changes, and takes the goal.
+    await launch.locator('.group-head').hover();
+    await launch.getByRole('button', { name: 'Make it a task group' }).click();
+    const make = page.getByRole('dialog', { name: 'Make "Launch" a task group' });
+    await expect(make).toContainText('A task group splits one piece of work across several chats');
+    await make.getByRole('textbox').fill('Ship the v2 API');
+    await make.getByRole('button', { name: 'Make it a task group' }).click();
+    await expect(make).toHaveCount(0);
+    await expect(launch.locator('.group-task')).toBeVisible();
+    await expect(launch.getByRole('link', { name: 'Open the task board of "Launch"' })).toBeVisible();
+
+    // Moving a chat in warns first; Cancel leaves it where it was.
+    await moveWithMenu(page, other, 'Schema', launchId);
+    const warning = page.getByRole('dialog', { name: 'Move "Schema" into the task group "Launch"?' });
+    await expect(warning).toContainText('From their next turn, its members see the goal and board of "Launch"');
+    await expect(warning.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await warning.getByRole('button', { name: 'Cancel' }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(row(page, other, 'Schema')).toBeVisible();
+    expect(await groupOf(relay, schema)).toBeNull();
+    // The server refuses the move without the warning confirmed, too.
+    await expect(relay.api(`/api/conversations/${schema}/group`, { method: 'PUT', body: { groupId: launchId } })).rejects.toThrow(/: 409 /);
+
+    await moveWithMenu(page, other, 'Schema', launchId);
+    await page
+      .getByRole('dialog', { name: 'Move "Schema" into the task group "Launch"?' })
+      .getByRole('button', { name: 'Move into the task group' })
+      .click();
+    await expect(row(page, launch, 'Schema')).toBeVisible();
+    await expect.poll(() => groupOf(relay, schema)).toBe(launchId);
+
+    // Dragged in, it warns too.
+    await row(page, other, 'API').dragTo(launch);
+    await page
+      .getByRole('dialog', { name: 'Move "API" into the task group "Launch"?' })
+      .getByRole('button', { name: 'Move into the task group' })
+      .click();
+    await expect.poll(() => groupOf(relay, apiChat)).toBe(launchId);
+
+    // An agent of Schema sends API a message and adds a card: its reply shows what it did.
+    await row(page, launch, 'Schema').locator('.conv-link').click();
+    await send(page, 'The users table has an email column e2e:taskmsg=API e2e:taskcard');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply).not.toContainText('<task-message');
+    const card = reply.locator('.task-part');
+    await expect(card).toContainText('Task group "Launch"');
+    await expect(card).toContainText('Sent to "API"');
+    await expect(card).toContainText('Added the card "The users table has an email column" to In progress');
+    await expect(page.locator('.chat-head .task-badge')).toContainText('Launch');
+
+    // The board: the goal, both threads, the card in its column and the message waiting for API.
+    await card.getByRole('link', { name: 'Board' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Launch' })).toBeVisible();
+    await expect(page.locator('.task-goal')).toContainText('Ship the v2 API');
+    const threads = page.locator('.task-thread');
+    await expect(threads).toHaveCount(2);
+    const apiRow = threads.filter({ hasText: 'API' });
+    await expect(apiRow).toContainText('1 message waits for it');
+    await expect(page.getByRole('region', { name: 'In progress' })).toContainText('The users table has an email column');
+    await expect(page.locator('.task-message')).toContainText('Schema · @Claude');
+
+    // What API handles, said by the user, shows on the board.
+    await apiRow.getByRole('button', { name: 'Edit what "API" handles' }).click();
+    const purpose = apiRow.getByRole('textbox', { name: 'Edit what "API" handles' });
+    await purpose.fill('Writes the endpoints');
+    await purpose.press('Enter');
+    await expect(apiRow).toContainText('Writes the endpoints');
+
+    // A card added by the user, moved to Done from its menu.
+    await page.getByRole('textbox', { name: 'Card title' }).fill('Write the docs');
+    await page.getByRole('button', { name: 'Add a card' }).click();
+    const todo = page.getByRole('region', { name: 'To do' });
+    await expect(todo).toContainText('Write the docs');
+    await todo.getByRole('combobox', { name: 'Column of "Write the docs"' }).selectOption('done');
+    await expect(page.getByRole('region', { name: 'Done' })).toContainText('Write the docs');
+
+    // API's member gets the task and the message at its next turn; then it no longer waits.
+    await page.goto(`${relay.base}/#/c/${apiChat}`);
+    await send(page, 'What changed? e2e:taskread');
+    const heard = await finishedReply(page, 'Claude');
+    await expect(heard).toContainText('My task group: “Launch”');
+    await expect(heard).toContainText('Task messages for me: “The users table has an email column”');
+    await page.goto(`${relay.base}/#/task/${launchId}`);
+    await expect(page.locator('.task-thread').filter({ hasText: 'API' })).not.toContainText('waits for it');
+
+    // Moving a chat out warns of what it leaves behind.
+    await moveWithMenu(page, launch, 'Schema', '');
+    const out = page.getByRole('dialog', { name: 'Move "Schema" out of the task group "Launch"?' });
+    await expect(out).toContainText('Cards it handles are left to nobody');
+    await out.getByRole('button', { name: 'Move out of the task group' }).click();
+    await expect.poll(() => groupOf(relay, schema)).toBeNull();
+    await expect(page.locator('.task-thread')).toHaveCount(1);
+
+    // Made a plain group again from the board.
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'Make it a plain group' }).click();
+    await expect(page.locator('.task-board')).toContainText('This task group is gone');
+    await expect(launch.locator('.group-task')).toHaveCount(0);
+  });
+});

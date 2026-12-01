@@ -215,7 +215,8 @@ export class LeadDrafts {
   async groups(input: Partial<Record<keyof GroupSuggestionRequest, unknown>>, signal?: AbortSignal): Promise<GroupSuggestion> {
     const request = input.request === undefined || input.request === null || input.request === '' ? '' : requestOf(input.request);
     const groups = this.store.listGroups();
-    const heads = this.store.familyHeads(ORGANIZE_LIMITS.conversations);
+    // A task group's threads stay where they are: only the user moves them, with its warning.
+    const heads = this.store.familyHeads(ORGANIZE_LIMITS.conversations).filter((h) => !groups.find((g) => g.id === h.groupId)?.task);
     if (!heads.length) throw new HttpError(400, t().groupsNothingToOrganize);
     const conversations = heads.map((h) => ({ id: h.id, title: h.title, group: groups.findIndex((g) => g.id === h.groupId) }));
     const answer = await this.run({

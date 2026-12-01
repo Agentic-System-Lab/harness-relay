@@ -2823,6 +2823,11 @@ export type MessagePart =
     }
   /** What the reply saved to long-term memory (its `<remember>` and `<forget>` blocks, taken out of its text). */
   | { type: 'memory'; notes: MemoryPartNote[] }
+  /**
+   * What the reply did in its task group (its `<task-message>`, `<task-card>` and `<task-purpose>` blocks,
+   * taken out of its text): the group (its id and name then) and each block's outcome.
+   */
+  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[] }
   /** A schedule the agent proposed (its `<schedule>` block, taken out of its text), for the user to create or dismiss. */
   | { type: 'schedule'; proposal: ScheduleProposal; status?: ScheduleProposalStatus }
   /**
@@ -3780,6 +3785,8 @@ export interface ConversationSummary {
   pinnedAt?: number;
   /** The lead agent is sorting it into one of the user's groups (by its first message). */
   sorting?: boolean;
+  /** It is a thread of a task group (`ConversationGroup.task`): what it is for in the task, when that was said. */
+  taskPurpose?: string;
   /**
    * It was branched from another conversation: that one's id, its title when it was branched (shown
    * once it has been deleted), and where that one came from once deleted (`ConversationBranch.via`).
@@ -3809,10 +3816,137 @@ export interface ConversationSummary {
 export interface ConversationGroup {
   id: string;
   name: string;
+  /**
+   * The user made it a task group (docs/architecture.md, "Task groups"): its conversations are the
+   * task's threads, whose agents see the task's goal, its other threads and its board, and send each
+   * other messages. Absent: a plain group.
+   */
+  task?: TaskGroupInfo;
 }
 
 /** The longest group name, and the most groups there can be. */
 export const GROUP_LIMITS = { maxName: 40, maxGroups: 50 };
+
+// --- Task groups ------------------------------------------------------------------------------
+
+/** A task group's own settings (`ConversationGroup.task`). */
+export interface TaskGroupInfo {
+  /** What the task is for, in the user's words ('' when they wrote none). */
+  goal: string;
+  /** When the user made it a task group. */
+  since: number;
+}
+
+/** One thread of a task group (a conversation in it), as its agents and the board know it. */
+export interface TaskThread {
+  id: string;
+  /** Its title as it is now. */
+  title: string;
+  /** What it is for in the task, and who said so (an agent's never replaces the user's). */
+  purpose?: string;
+  purposeBy?: 'user' | 'agent';
+}
+
+/** A task board card's column, in the board's order. */
+export const TASK_CARD_STATUSES = ['todo', 'doing', 'blocked', 'done'] as const;
+export type TaskCardStatus = (typeof TASK_CARD_STATUSES)[number];
+
+/** Who wrote a card or a task message: the user, or an agent of one of the task's threads. */
+export type TaskAuthor = { kind: 'user' } | { kind: 'agent'; name: string; threadId: string };
+
+/** One card of a task board. */
+export interface TaskCard {
+  id: string;
+  title: string;
+  notes?: string;
+  status: TaskCardStatus;
+  /** The thread (a conversation of the task group) working on it; absent: nobody yet. */
+  threadId?: string;
+  author: TaskAuthor;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * A message one of a task's threads (or the user) sent to another thread, or to all of them. It waits
+ * for each receiving thread's next turn: nothing starts a thread but the user.
+ */
+export interface TaskMessage {
+  id: string;
+  /** Its place among the task's messages (the order they were sent in). */
+  seq: number;
+  /** The thread an agent sent it from (its title then, and the agent's name); absent: the user sent it. */
+  from?: { threadId: string; title: string; name: string };
+  /** The thread it is for (its title then); absent: every thread of the task. */
+  to?: { threadId: string; title: string };
+  text: string;
+  createdAt: number;
+}
+
+/** A task group's board (`GET /api/groups/:id/task`); its threads are the group's conversations. */
+export interface TaskBoard {
+  groupId: string;
+  name: string;
+  goal: string;
+  since: number;
+  /** Its threads, the oldest first, with what each one is for. */
+  threads: TaskThread[];
+  cards: TaskCard[];
+  /** The newest messages (at most `TASK_LIMITS.messagesShown`), oldest first. */
+  messages: TaskMessage[];
+  /** How many messages wait for each thread (by its id): sent to it, or to every thread, since its agents last took theirs. */
+  waiting: Record<string, number>;
+}
+
+/** What one task block of a reply did (`MessagePart` `task`). */
+export type TaskPartAction =
+  | {
+      kind: 'message';
+      /** The thread it went to (its title); absent: every other thread. */
+      to?: string;
+      text: string;
+      /** `skipped`: not sent (`reason`). */
+      status: 'sent' | 'skipped';
+      /** `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text. */
+      reason?: 'unknown-thread' | 'self' | 'empty';
+    }
+  | {
+      kind: 'card';
+      /** The card's id (absent when skipped). */
+      id?: string;
+      title: string;
+      op: 'created' | 'updated';
+      status: TaskCardStatus;
+      /** The thread it is on now (its title); absent: nobody. */
+      thread?: string;
+      /** Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board holds `TASK_LIMITS.cards`. */
+      skipped?: 'unknown-card' | 'unknown-thread' | 'empty' | 'full';
+    }
+  | {
+      kind: 'purpose';
+      text: string;
+      /** `user`: the user wrote this thread's purpose, which only they change; `empty`. */
+      skipped?: 'user' | 'empty';
+    };
+
+/** Task groups' sizes. */
+export const TASK_LIMITS = {
+  goalChars: 2000,
+  purposeChars: 300,
+  cardTitleChars: 200,
+  cardNotesChars: 2000,
+  /** The most cards a board holds. */
+  cards: 200,
+  messageChars: 4000,
+  /** The newest messages a task keeps; older ones are removed. */
+  messagesKept: 500,
+  /** The newest messages the board shows. */
+  messagesShown: 100,
+  /** The newest messages an agent is given in one turn (those waiting for its thread). */
+  messagesPerTurn: 20,
+  /** The most task blocks a reply's are taken; the rest stay as text. */
+  blocksPerReply: 10,
+} as const;
 
 /** A conversation that matches a search (`GET /api/search`). */
 export interface SearchResult {

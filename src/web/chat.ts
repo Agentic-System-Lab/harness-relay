@@ -398,6 +398,8 @@ export type Segment =
   | { kind: 'handover'; part: HandoverPart; key: number }
   /** What the reply saved to long-term memory. */
   | { kind: 'memory'; part: MemoryPart; key: number }
+  /** What the reply did in its task group (messages to other threads, cards, its thread's purpose). */
+  | { kind: 'task'; part: TaskPart; key: number }
   /** A schedule the reply proposed, for the user to create or dismiss. */
   | { kind: 'schedule'; part: SchedulePart; key: number }
   /** What Harness Relay noted about the turn (an MCP server left out of it), not the agent's words. */
@@ -414,6 +416,7 @@ export type Segment =
 
 export type OutboxPart = Extract<MessagePart, { type: 'outbox' }>;
 export type MemoryPart = Extract<MessagePart, { type: 'memory' }>;
+export type TaskPart = Extract<MessagePart, { type: 'task' }>;
 export type SchedulePart = Extract<MessagePart, { type: 'schedule' }>;
 
 /**
@@ -474,6 +477,9 @@ export function segments(parts: MessagePart[]): Segment[] {
         break;
       case 'memory':
         if (p.notes.length) out.push({ kind: 'memory', part: p, key: i });
+        break;
+      case 'task':
+        if (p.actions.length) out.push({ kind: 'task', part: p, key: i });
         break;
       case 'schedule':
         // A part a server kept that this one could not read again has no message: nothing to create.

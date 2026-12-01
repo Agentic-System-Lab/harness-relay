@@ -334,6 +334,17 @@ export function StepsIcon({ size }: { size?: number }) {
   );
 }
 
+/** A board of three columns, the first with two cards: a task group and its board. */
+export function BoardIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16M15 4v16" />
+      <path d="M5.5 8h1.5M5.5 11.5h1.5M11.5 8h1" />
+    </Svg>
+  );
+}
+
 /** Two people: the team. */
 export function UsersIcon({ size }: { size?: number }) {
   return (

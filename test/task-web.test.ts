@@ -1,0 +1,96 @@
+/*
+ * Task groups in the page (src/web/taskGroups.ts, src/web/route.ts): which moves warn and what about,
+ * the board's columns and threads, and the board's own route.
+ */
+import { describe, expect, it } from 'vitest';
+import type { ConversationGroup, ConversationSummary, TaskCard } from '../src/shared/types';
+import { hashFor, routeFromHash } from '../src/web/route';
+import { boardColumns, boardProgress, taskMove, taskThreads } from '../src/web/taskGroups';
+
+const conv = (id: string, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
+  id,
+  title: id.toUpperCase(),
+  createdAt: Number(id.replace(/\D/g, '')) || 1,
+  updatedAt: 1,
+  agents: [],
+  running: false,
+  ...over,
+});
+
+const groups: ConversationGroup[] = [
+  { id: 'task', name: 'Launch', task: { goal: 'Ship', since: 1 } },
+  { id: 'other-task', name: 'Docs', task: { goal: '', since: 1 } },
+  { id: 'plain', name: 'Plain' },
+];
+
+describe('moves that warn', () => {
+  const list = [
+    conv('c1', { groupId: 'task' }),
+    conv('c2', { groupId: 'task', branchFrom: { id: 'c1', title: 'C1' }, running: true }),
+    conv('c3'),
+    conv('c4', { groupId: 'plain' }),
+  ];
+
+  it('warns of nothing for a move between plain groups', () => {
+    expect(taskMove(list, groups, 'c3', null, 'plain')).toBeUndefined();
+    expect(taskMove(list, groups, 'c4', 'plain', null)).toBeUndefined();
+    expect(taskMove(list, groups, 'c1', 'task', 'task')).toBeUndefined();
+  });
+
+  it('says which task group a move joins or leaves, with the branches that go along and whether they are at work', () => {
+    expect(taskMove(list, groups, 'c3', null, 'task')).toEqual({
+      convId: 'c3',
+      title: 'C3',
+      family: 1,
+      to: 'task',
+      joins: groups[0],
+      running: false,
+    });
+    expect(taskMove(list, groups, 'c1', 'task', null)).toEqual({
+      convId: 'c1',
+      title: 'C1',
+      family: 2,
+      to: null,
+      leaves: groups[0],
+      running: true,
+    });
+    const across = taskMove(list, groups, 'c1', 'task', 'other-task')!;
+    expect(across.leaves?.id).toBe('task');
+    expect(across.joins?.id).toBe('other-task');
+  });
+
+  it('lists a task’s threads, the oldest first', () => {
+    expect(taskThreads(list, 'task').map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(taskThreads(list, 'plain').map((c) => c.id)).toEqual(['c4']);
+  });
+});
+
+describe('the board', () => {
+  const card = (id: string, status: TaskCard['status']): TaskCard => ({
+    id,
+    title: id,
+    status,
+    author: { kind: 'user' },
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  it('puts each card in its column, the columns in order', () => {
+    const columns = boardColumns([card('a', 'done'), card('b', 'todo'), card('c', 'done'), card('d', 'blocked')]);
+    expect(columns.map((c) => [c.status, c.cards.map((x) => x.id)])).toEqual([
+      ['todo', ['b']],
+      ['doing', []],
+      ['blocked', ['d']],
+      ['done', ['a', 'c']],
+    ]);
+    expect(boardProgress([card('a', 'done'), card('b', 'todo')])).toEqual({ done: 1, total: 2 });
+  });
+
+  it('has a route of its own, which round-trips', () => {
+    expect(routeFromHash('#/task/abc-123')).toEqual({ page: 'task', id: 'abc-123' });
+    expect(hashFor({ page: 'task', id: 'a b' })).toBe('#/task/a%20b');
+    expect(routeFromHash(hashFor({ page: 'task', id: 'a b' }))).toEqual({ page: 'task', id: 'a b' });
+    expect(routeFromHash('#/task/')).toEqual({ page: 'home' });
+    expect(routeFromHash('#/task/%E0%A4%A')).toEqual({ page: 'home' });
+  });
+});

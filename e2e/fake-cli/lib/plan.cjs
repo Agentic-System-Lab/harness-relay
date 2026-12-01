@@ -71,6 +71,11 @@ const DIRECTIVES = {
     'end the reply with a <schedule> block proposing a schedule for the chat: "Check the build" every day at 08:00 (`=mail` for one that waits for a new mail, its account for the user to pick; `=command` for one every hour that only runs the fixed command `e2e-check`)',
   title:
     'as the lead agent naming a new conversation, give it the title `=<words>`, with _ for a space (none by default: it keeps its first line)',
+  taskmsg:
+    "in a task group's thread, end the reply with a <task-message> block sending what the user said (without the directives) to the thread named `=<title>`, with _ for a space (every thread by default)",
+  taskcard:
+    'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread, titled with what the user said',
+  taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
 };
 
 /**
@@ -492,6 +497,15 @@ function plan(prompt, turn) {
     text += `\n\n<progress status="${status}">${goal ? `“${goal[1].trim()}”` : 'No goal tracked'}: ${status} (${me}).</progress>`;
   }
   if (d.remember) text += `\n\n<remember scope="everywhere" basis="user">${said}</remember>`;
+  if (d.taskread) {
+    const group = /<task_group name="([^"]*)">/.exec(prompt);
+    const messages = [...prompt.matchAll(/<task_message [^>]*>\n([\s\S]*?)\n<\/task_message>/g)].map((m) => `“${m[1].trim()}”`);
+    text += group ? ` My task group: “${group[1]}”.` : ' I was told of no task group this turn.';
+    text += messages.length ? ` Task messages for me: ${messages.join(', ')}.` : ' No task messages for me.';
+  }
+  if (d.taskmsg)
+    text += `\n\n<task-message to="${typeof d.taskmsg === 'string' ? d.taskmsg.replace(/_/g, ' ') : 'all'}">${said}</task-message>`;
+  if (d.taskcard) text += `\n\n<task-card status="doing">${said}</task-card>`;
   if (d.secret) {
     const name = typeof d.secret === 'string' ? d.secret : 'E2E_TOKEN';
     const url = typeof d.secreturl === 'string' ? ` url="${d.secreturl}"` : '';

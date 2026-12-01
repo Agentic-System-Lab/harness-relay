@@ -6,7 +6,7 @@
     <title>你的對話 · Harness Relay 文件</title>
     <meta
       name="description"
-      content="Harness Relay 文件：釘選、首席成員能替你整理的群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。"
+      content="Harness Relay 文件：釘選、群組與任務群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。"
     />
     <link rel="canonical" href="https://harnessrelay.app/zh-TW/docs/conversations/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/conversations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="你的對話 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="怎麼找到、釘選、分組與搜尋你的 Harness Relay 對話（首席成員會替新對話命名，也會建議群組怎麼整理），分支對話換個方式再試，瀏覽與下載成員做出來的檔案，在預覽面板試用團隊做的應用程式並發布到你自己的雲端帳號，把對話分享成連結，並在團隊完成或需要你時收到通知。"
+      content="怎麼找到、釘選、分組與搜尋你的 Harness Relay 對話（首席成員會替新對話命名，也會建議群組怎麼整理），用任務群組把一件事拆給幾個對話、共用目標和看板，分支對話換個方式再試，瀏覽與下載成員做出來的檔案，在預覽面板試用團隊做的應用程式並發布到你自己的雲端帳號，把對話分享成連結，並在團隊完成或需要你時收到通知。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/conversations/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=e41547f4df" />
@@ -55,7 +55,7 @@
         "@id": "https://harnessrelay.app/zh-TW/docs/conversations/#webpage",
         "url": "https://harnessrelay.app/zh-TW/docs/conversations/",
         "name": "你的對話 · Harness Relay 文件",
-        "description": "Harness Relay 文件：釘選、首席成員能替你整理的群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。",
+        "description": "Harness Relay 文件：釘選、群組與任務群組、對話標題與搜尋，分支對話、瀏覽檔案、試用與發布應用程式、分享對話，以及通知。",
         "inLanguage": "zh-TW",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -254,6 +254,7 @@
                 <li><a href="#organize" aria-label="釘選、群組與搜尋概覽">概覽</a></li>
                 <li><a href="#pin-a-conversation">釘選對話</a></li>
                 <li><a href="#conversation-groups">群組</a></li>
+                <li><a href="#task-groups">任務群組</a></li>
                 <li><a href="#search-conversations">搜尋</a></li>
               </ol>
             </details>
@@ -384,6 +385,21 @@
             要整理現有的對話，按 <b>新群組</b> 旁邊有 Harness Relay 標誌的按鈕（<b>請首席成員整理群組</b>）。在 <b>整理群組</b> 裡，想的話可以說說要怎麼分（例如「依客戶分組」），再按
             <b>取得建議</b>。首席成員會讀對話標題，建議要新增的群組、要改的名稱與要搬移的對話，每項都有勾選框，預設全部勾選。取消勾選你不要的，再按 <b>套用 N 項</b>：在那之前什麼都不會變。這樣搬移的對話算是你自己移動的。
           </p>
+          <h3 id="task-groups">任務群組</h3>
+          <p>
+            任務群組把一件事拆給幾個對話一起做。每個對話是任務的一條線，有自己的團隊和紀錄；它們共用任務的目標和一個看板，成員之間還能互傳訊息。訊息會等收件的對話下一回合才讀到：只有你能讓對話開始工作。
+          </p>
+          <ul>
+            <li><b>建立任務群組</b>：滑過群組名稱，按它的看板圖示（<b>轉成任務群組</b>）。對話框會說明會有什麼改變；想的話寫下任務目標（成員會照著它分工），再按 <b>轉成任務群組</b>。任務群組的名稱前面會有看板圖示。</li>
+            <li>
+              <b>移進移出對話</b>：和一般群組一樣拖曳或用資料夾按鈕。每次移動前都會先提醒你這次會分享什麼、或不再分享什麼。移進來後，它的成員會看到目標、看板，以及其他對話的標題和負責什麼，對話內容也可能透過訊息和卡片讓其他對話知道：有密碼或私人資料的對話先不要移進來。移出去後，它負責的卡片會變成沒人負責，還沒讀的訊息也不再送給它。按 <b>移進任務群組</b> 或 <b>移出任務群組</b> 繼續，或按 <b>取消</b>。同一串分支會一起移動；首席成員不會替你把對話移進或移出任務群組。
+            </li>
+            <li>
+              <b>看板</b>：按任務群組名稱旁的看板圖示。<b>對話</b> 列出它的對話、每個對話負責什麼（按鉛筆寫下；你還沒寫時，成員可能會先寫）和有幾則訊息等它讀；按 <b>讓它現在讀</b> 請那個對話讀這些訊息。<b>看板</b> 把卡片分成 <b>待辦</b>、<b>進行中</b>、<b>卡住</b>、<b>完成</b>：新增卡片後，用它的選單移到別欄或交給某個對話負責。<b>任務訊息</b> 列出對話之間互傳的訊息，你也可以傳一則給某個對話或全部對話。
+            </li>
+            <li>任務群組裡的對話上方會顯示它的群組；傳了訊息或改了卡片的回覆，會在內文下方寫出做了什麼。</li>
+            <li>看板最下方的 <b>改回一般群組</b> 會停止分享；看板和訊息會留著，再次轉成任務群組時會回來。刪除任務群組會一起刪除它的看板和訊息，裡面的對話移到 <b>其他</b>。</li>
+          </ul>
           <h3 id="search-conversations">搜尋</h3>
           <p>
             按 <b>新對話</b> 下方的 <b>搜尋</b>，輸入要找的內容。標題或訊息包含你輸入的每個詞的對話都會列出來，不分大小寫，並標出關鍵字；標題符合的排在前面。點結果即可打開，按 <kbd>Esc</kbd> 回到群組。中文不必空格。

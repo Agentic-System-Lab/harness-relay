@@ -21,10 +21,12 @@ import { splitAsk } from '../../shared/ask';
 import { withoutStepsTail } from '../../shared/steps';
 import { withoutProgressTail } from '../../shared/tracking';
 import { withoutMemoryBlocks } from '../../shared/memory';
+import { withoutTaskBlocks } from '../../shared/task';
+import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
 import { cardEntry } from '../memory';
 import { api } from '../api';
-import { settingsHref } from '../route';
+import { hashFor, settingsHref } from '../route';
 import {
   aroundNames,
   activityCounts,
@@ -48,6 +50,7 @@ import {
   type ToolItem,
   type ToolPart,
   type MemoryPart,
+  type TaskPart,
   type SchedulePart,
   type OutboxPart,
 } from '../chat';
@@ -67,6 +70,7 @@ import {
   CopyIcon,
   FolderIcon,
   MemoryIcon,
+  BoardIcon,
   PaperclipIcon,
   PencilIcon,
   FollowUpIcon,
@@ -525,6 +529,64 @@ function ScheduleCard({
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+/**
+ * What a reply did in its task group: the messages it sent other threads (or why one was not sent), the
+ * cards it added or moved, and what it said this thread handles; a link to the task's board.
+ */
+function TaskPartCard({ part }: { part: TaskPart }) {
+  const t = useT();
+  const k = t.taskGroup;
+  const p = k.part;
+  return (
+    <section className="task-part" aria-label={p.title(part.name)}>
+      <header className="task-part-head">
+        <BoardIcon size={15} />
+        <span>{p.title(part.name)}</span>
+        {part.groupId && (
+          <a className="task-part-board" href={hashFor({ page: 'task', id: part.groupId })}>
+            {p.openBoard}
+          </a>
+        )}
+      </header>
+      <ul>
+        {part.actions.map((a, i) => {
+          if (a.kind === 'message') {
+            if (a.status === 'skipped')
+              return (
+                <li key={i} className="skipped">
+                  {p.notSent[a.reason ?? 'empty'](a.to ?? '')}
+                </li>
+              );
+            return (
+              <li key={i}>
+                {a.to ? p.sentTo(a.to) : p.sentAll}
+                <span className="task-part-quote">{a.text}</span>
+              </li>
+            );
+          }
+          if (a.kind === 'card') {
+            if (a.skipped)
+              return (
+                <li key={i} className="skipped">
+                  {p.cardSkipped[a.skipped](a.title)}
+                </li>
+              );
+            const line = a.op === 'created' ? p.cardCreated(a.title, k.columns[a.status]) : p.cardUpdated(a.title, k.columns[a.status]);
+            return <li key={i}>{a.thread ? `${line} · ${p.cardOn(a.thread)}` : line}</li>;
+          }
+          return a.skipped ? (
+            <li key={i} className="skipped">
+              {p.purposeSkipped[a.skipped]()}
+            </li>
+          ) : (
+            <li key={i}>{p.purpose(a.text)}</li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
@@ -1896,8 +1958,10 @@ function AgentMessage({
                   key={s.key}
                   text={
                     live
-                      ? withoutScheduleBlocks(
-                          withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                      ? withoutTaskBlocks(
+                          withoutScheduleBlocks(
+                            withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                          ),
                         )
                       : s.text
                   }
@@ -1931,6 +1995,8 @@ function AgentMessage({
               );
             case 'memory':
               return <MemoryCard key={s.key} part={s.part} />;
+            case 'task':
+              return <TaskPartCard key={s.key} part={s.part} />;
             case 'secrets':
               return <SecretsCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
             case 'command':

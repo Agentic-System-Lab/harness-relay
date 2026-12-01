@@ -1,5 +1,6 @@
 // The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/schedule (new schedule), #/c/<id>,
-// #/settings, #/settings/<section>, and #/settings/apps/<item> or #/settings/tools/<item> for one row of Apps and tools.
+// #/task/<group id> (a task group's board), #/settings, #/settings/<section>, and #/settings/apps/<item> or
+// #/settings/tools/<item> for one row of Apps and tools.
 
 import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';
 
@@ -9,6 +10,7 @@ export type Route =
   | { page: 'new' }
   | { page: 'schedule' }
   | { page: 'chat'; id: string }
+  | { page: 'task'; id: string }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
 
 /** Where to continue after visiting Settings from a creation form. */
@@ -91,6 +93,13 @@ export const isAgentSection = (section: SettingsSection): section is Provider =>
 export function routeFromHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
   if (h.startsWith('c/')) return { page: 'chat', id: h.slice(2) };
+  if (h.startsWith('task/') && h.length > 'task/'.length) {
+    try {
+      return { page: 'task', id: decodeURIComponent(h.slice('task/'.length)) };
+    } catch {
+      return { page: 'home' };
+    }
+  }
   if (h === 'new') return { page: 'new' };
   if (h === 'schedule') return { page: 'schedule' };
   if (h === 'settings') return { page: 'settings' };
@@ -109,6 +118,7 @@ export function routeFromHash(hash: string): Route {
 
 export function hashFor(r: Route): string {
   if (r.page === 'chat') return `#/c/${r.id}`;
+  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}`;
   if (r.page === 'settings') {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';

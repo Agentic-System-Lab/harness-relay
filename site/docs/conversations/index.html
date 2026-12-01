@@ -6,7 +6,7 @@
     <title>Your conversations · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: pins, groups the lead member can organize, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
+      content="Harness Relay docs: pins, groups and task groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
     />
     <link rel="canonical" href="https://harnessrelay.app/docs/conversations/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/conversations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Your conversations · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
+      content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), split one task across several chats in a task group with a shared goal and board, branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/conversations/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
@@ -58,7 +58,7 @@
         "@id": "https://harnessrelay.app/docs/conversations/#webpage",
         "url": "https://harnessrelay.app/docs/conversations/",
         "name": "Your conversations · Harness Relay docs",
-        "description": "Harness Relay docs: pins, groups the lead member can organize, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
+        "description": "Harness Relay docs: pins, groups and task groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -257,6 +257,7 @@
                 <li><a href="#organize" aria-label="Pin, group and search overview">Overview</a></li>
                 <li><a href="#pin-a-conversation">Pin a conversation</a></li>
                 <li><a href="#conversation-groups">Groups</a></li>
+                <li><a href="#task-groups">Task groups</a></li>
                 <li><a href="#search-conversations">Search</a></li>
               </ol>
             </details>
@@ -417,6 +418,44 @@
             and conversations to move, each with a box, all ticked. Untick the ones you do not want, then click <b>Apply N
             suggestions</b>: nothing changes until then. A conversation moved this way counts as moved by you.
           </p>
+          <h3 id="task-groups">Task groups</h3>
+          <p>
+            A task group splits one piece of work across several chats. Each chat is one thread of the task, with its own
+            team and its own history; together they share the task's goal and a board, and their members can send each
+            other messages. A message waits for the receiving chat's next turn: nothing starts a chat but you.
+          </p>
+          <ul>
+            <li>
+              <b>Make one</b>: point at a group's name and click its board icon (<b>Make it a task group</b>). The dialog
+              says what changes. Write the task's goal if you like (the members split the work by it), then click
+              <b>Make it a task group</b>. A task group shows the board icon before its name.
+            </li>
+            <li>
+              <b>Move chats in and out</b> as with any group. Each time, a warning says what the move shares or stops
+              sharing. Moved in, the chat's members see the goal, the board, and the other chats' titles and what each one
+              handles, and parts of the chat may reach the others through messages and cards: keep chats with passwords or
+              private data out. Moved out, the cards it handles are left to nobody and messages it has not read no longer
+              reach it. Click <b>Move into the task group</b> or <b>Move out of the task group</b> to go ahead, or
+              <b>Cancel</b>. A chat's branches move with it, and the lead member never moves a chat into or out of a task
+              group.
+            </li>
+            <li>
+              <b>The board</b>: click the board icon beside the task group's name. <b>Chats</b> lists its chats, what each
+              one handles (click the pencil to say it; until you do, its members may write it) and how many messages wait
+              for it; <b>Have it read now</b> asks that chat to read them. <b>Board</b> holds the cards in <b>To do</b>,
+              <b>In progress</b>, <b>Blocked</b> and <b>Done</b>: add one, then move it or hand it to a chat from its menus.
+              <b>Task messages</b> lists what the chats sent each other; send them one yourself, to one chat or to all.
+            </li>
+            <li>
+              A chat of a task group shows its group at the top, and a reply that sent a message or changed a card says so
+              under its text.
+            </li>
+            <li>
+              <b>Make it a plain group</b>, at the bottom of the board, stops the sharing; the board and the messages are
+              kept, and come back if you make it a task group again. Deleting a task group deletes its board and messages;
+              its chats move to <b>Other</b>.
+            </li>
+          </ul>
           <h3 id="search-conversations">Search</h3>
           <p>
             Click <b>Search</b> under <b>New chat</b> and type. You get the conversations whose title or messages contain

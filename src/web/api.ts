@@ -42,6 +42,10 @@ import type {
   Permission,
   Conversation,
   ConversationGroup,
+  TaskBoard,
+  TaskCard,
+  TaskCardStatus,
+  TaskMessage,
   ConversationSchedule,
   ConversationSettings,
   ConversationSummary,
@@ -438,8 +442,15 @@ export const api = {
   updateConversation: (id: string, b: Partial<Pick<Conversation, 'title' | 'agents' | 'settings'>> & { createCwd?: boolean }) =>
     request<Conversation>('PATCH', `/api/conversations/${id}`, b),
   deleteConversation: (id: string) => request<{ ok: true }>('DELETE', `/api/conversations/${id}`),
-  /** `groupId: null` puts it in the default group ("Other"). */
-  moveToGroup: (id: string, groupId: string | null) => request<{ ok: true }>('PUT', `/api/conversations/${id}/group`, { groupId }),
+  /**
+   * `groupId: null` puts it in the default group ("Other"). A move into or out of a task group is refused
+   * (409) until the user confirmed its warning (`confirmTask`).
+   */
+  moveToGroup: (id: string, groupId: string | null, confirmTask = false) =>
+    request<{ ok: true }>('PUT', `/api/conversations/${id}/group`, { groupId, ...(confirmTask ? { confirmTask: true } : {}) }),
+  /** What a thread of a task group is for in the task ('' clears it). */
+  setTaskPurpose: (id: string, purpose: string) =>
+    request<{ ok: true }>('PUT', `/api/conversations/${encodeURIComponent(id)}/task-purpose`, { purpose }),
   /** Pin it to the top of the sidebar, or unpin it. */
   pinConversation: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/conversations/${id}/pin`, { pinned }),
   /** Set the conversation's schedule (it replaces the one there was). */
@@ -485,8 +496,25 @@ export const api = {
   listGroups: () => request<ConversationGroup[]>('GET', '/api/groups'),
   createGroup: (name: string) => request<ConversationGroup>('POST', '/api/groups', { name }),
   renameGroup: (id: string, name: string) => request<ConversationGroup>('PATCH', `/api/groups/${id}`, { name }),
-  /** Its conversations go to the default group ("Other"). */
+  /** Its conversations go to the default group ("Other"); a task group's board goes with it. */
   deleteGroup: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${id}`),
+  // task groups
+  /** Make a group a task group (with its goal, when given) or a plain group again. */
+  setTaskGroup: (id: string, task: boolean, goal?: string) =>
+    request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, { task, ...(goal !== undefined ? { goal } : {}) }),
+  taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
+  addTaskCard: (id: string, card: { title: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) =>
+    request<TaskCard>('POST', `/api/groups/${encodeURIComponent(id)}/task/cards`, card),
+  updateTaskCard: (
+    id: string,
+    cardId: string,
+    change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null },
+  ) => request<TaskCard>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/cards/${encodeURIComponent(cardId)}`, change),
+  deleteTaskCard: (id: string, cardId: string) =>
+    request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/cards/${encodeURIComponent(cardId)}`),
+  /** A message from the user to one thread (`to`) or every thread of the task; it waits for each one's next turn. */
+  sendTaskMessage: (id: string, text: string, to?: string) =>
+    request<TaskMessage>('POST', `/api/groups/${encodeURIComponent(id)}/task/messages`, { text, ...(to ? { to } : {}) }),
   /** The lead agent's suggestions for the groups (`request`: what the user wants, if they say); nothing changes. */
   suggestGroups: (text: string, signal?: AbortSignal) => request<GroupSuggestion>('POST', '/api/groups/suggest', { request: text }, signal),
   /** The suggestions the user took, applied together. */

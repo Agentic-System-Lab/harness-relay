@@ -1,0 +1,519 @@
+/* Task groups: the board page (#/task/<id>, components/TaskBoard.tsx), its dialogs (TaskDialogs.tsx), the
+   sidebar's task mark and the reply's task card. The design language's tokens, a 4px grid, 44px to tap on
+   touch screens (design §3, §10.8 "任務群組"). */
+
+/* Sidebar: the board mark before a task group's name, and its board link. ------------------------- */
+
+.group-task {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--info);
+}
+
+a.group-board {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+/* A task group's board link is always there (it is the way to its board), not only on hover. */
+.group-head .group-board {
+  opacity: 1;
+}
+
+/* Dialogs --------------------------------------------------------------------------------------- */
+
+.task-dialog-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.6;
+}
+
+.task-dialog-risk {
+  border-left: 3px solid var(--warn);
+  background: var(--surface);
+  border-radius: 0 12px 12px 0;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.task-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-dialog-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.task-dialog-field textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+
+/* The board page ---------------------------------------------------------------------------------- */
+
+.task-board {
+  max-width: 1120px;
+  gap: 32px;
+}
+
+.task-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info);
+}
+
+.task-head h1 {
+  overflow-wrap: anywhere;
+}
+
+.task-progress {
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-goal {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.task-goal-text {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-goal-label {
+  font-weight: 600;
+  margin-right: 8px;
+  color: var(--text);
+}
+
+.task-goal-form,
+.task-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-goal-form textarea,
+.task-composer textarea {
+  resize: vertical;
+  width: 100%;
+}
+
+.task-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.task-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.task-section-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.task-section-head p {
+  margin: 4px 0 0;
+}
+
+.task-empty {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Threads: one row each, its purpose under its title, what waits for it below. */
+.task-threads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.task-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  min-height: 44px;
+}
+
+.task-thread + .task-thread {
+  border-top: 1px solid var(--border);
+}
+
+.task-thread-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-thread-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.task-thread-title:hover .conv-title-text {
+  text-decoration: underline;
+}
+
+.task-thread-title .conv-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-purpose {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.task-tag {
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+
+.task-purpose-form {
+  display: flex;
+  gap: 8px;
+}
+
+.task-purpose-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-waiting {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.task-waiting-count {
+  color: var(--info);
+  font-weight: 600;
+}
+
+/* A new card: its title, its thread and Add a card in one row, wrapping on a narrow screen. */
+.task-new-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-new-card input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.task-new-card select {
+  flex: 0 1 14rem;
+  min-width: 0;
+}
+
+/* The columns: side by side on a wide screen, one under another on a narrow one. */
+.task-columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.task-column {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-column h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.task-column-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.task-column-dot.task-status-doing {
+  background: var(--info);
+}
+
+.task-column-dot.task-status-blocked {
+  background: var(--danger);
+}
+
+.task-column-dot.task-status-done {
+  background: var(--ok);
+}
+
+.task-column-empty {
+  margin: 0;
+}
+
+.task-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-card-title {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.task-card.task-status-done .task-card-title {
+  color: var(--muted);
+}
+
+.task-card-notes,
+.task-card-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-card-actions select {
+  flex: 1 1 6rem;
+  min-width: 0;
+  font-size: 13px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* Messages between the threads, oldest first. */
+.task-messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-message {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.task-message-from,
+.task-message-to {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.task-message-head time {
+  margin-left: auto;
+}
+
+.task-message-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+
+.task-composer-to {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-composer-to label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.task-composer-to select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 24rem;
+}
+
+.task-foot {
+  display: flex;
+  justify-content: flex-start;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+/* A reply's task card: what its blocks did, under its text. */
+.task-part {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: 0 12px 12px 0;
+  padding: 8px 12px;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.task-part-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.task-part-board {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.task-part ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-part li {
+  overflow-wrap: anywhere;
+}
+
+.task-part .skipped {
+  color: var(--muted);
+}
+
+.task-part-quote {
+  display: block;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+/* The chat's head: the task group it is a thread of. */
+a.task-badge {
+  text-decoration: none;
+  color: var(--info);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 16rem;
+}
+
+a.task-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .task-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .task-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .task-thread {
+    padding: 12px;
+  }
+}
+
+/* Touch: 44 to tap, also the board's small controls (the reach goes past the control without taking room). */
+@media (pointer: coarse) {
+  .task-card-actions select,
+  .task-new-card select,
+  .task-new-card input,
+  .task-composer-to select,
+  .task-purpose-form input {
+    min-height: 44px;
+  }
+
+  .task-purpose .icon-button,
+  .task-goal .icon-button,
+  .task-card-delete {
+    width: 44px;
+    height: 44px;
+  }
+
+  .task-waiting .small-button,
+  .task-purpose-form .small-button {
+    min-height: 44px;
+  }
+}
