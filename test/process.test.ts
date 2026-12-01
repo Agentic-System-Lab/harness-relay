@@ -356,6 +356,9 @@ describe('PowerShell on Windows', () => {
   });
 
   // Attached, with a hidden console. Detached, Windows PowerShell ran nothing and exited with 0.
+  // Two cold starts of Windows PowerShell took more than 30 s together on a busy runner (CI, 2026-12-01):
+  // the test waits for as long as both runs' own limits, so that one that hangs fails by its own.
+  const POWERSHELL_MS = 60_000;
   it.skipIf(process.platform !== 'win32')(
     'runs a script file and a command, with their output and exit code',
     async () => {
@@ -369,18 +372,18 @@ describe('PowerShell on Windows', () => {
         args: [...flags, '-File', file],
         env: process.env,
         onLine: (l) => lines.push(l),
-        timeoutMs: 60_000,
+        timeoutMs: POWERSHELL_MS,
       });
       expect(ran.code).toBe(3);
       expect(lines).toContain('from a file');
       const script = await runShellScript(powershell, flags, 'Write-Output $env:RELAY_TEST_VALUE; exit 4', {
         env: { ...process.env, RELAY_TEST_VALUE: 'from its env' },
-        timeoutMs: 60_000,
+        timeoutMs: POWERSHELL_MS,
       });
       expect(script.code).toBe(4);
       expect(script.stdout.trim()).toBe('from its env');
     },
-    30_000,
+    2 * POWERSHELL_MS + 10_000,
   );
 });
 
