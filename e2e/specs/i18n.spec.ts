@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { countPages, finishedReply, homePage } from '../support/app';
+import { countPages, finishedReply, homePage, proposedTeam } from '../support/app';
 
 test.describe('in Traditional Chinese', () => {
   test.use({ lang: 'zh-TW' });
@@ -29,7 +29,7 @@ test.describe('in Traditional Chinese', () => {
     await expect(submit).toBeDisabled();
     await page.getByRole('textbox', { name: '想請團隊幫你做什麼？' }).fill('這個專案在做什麼？');
     await submit.click();
-    const plan = page.locator('.plan-card.awaiting');
+    const plan = await proposedTeam(page);
     await expect(plan).toContainText('自訂團隊「E2E team」');
     await plan.getByRole('button', { name: '確認團隊' }).click();
     await expect(await finishedReply(page, 'Claude')).toContainText('You said: “這個專案在做什麼？”.');

@@ -3,21 +3,22 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import {
-  DESIGN_MS,
   askAndConfirm,
   awaitingPlan,
   chatId,
-  confirmTeam,
   composer,
+  confirmTeam,
+  DESIGN_MS,
   finishedReply,
   openTeamChat,
+  proposedTeam,
   replies,
   send,
+  sendToTeam,
   settled,
   startChat,
-  sendToTeam,
-  unfoldPlan,
   TURN_MS,
+  unfoldPlan,
 } from '../support/app';
 import { eachHalf, sharedPermission, teamOf, withClis } from '../support/clis';
 
@@ -139,7 +140,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
     test('shows the unavailable lead inside the fallback team card', async ({ page, relay }) => {
       await relay.api('/api/settings', { method: 'PUT', body: { lead: { provider: 'claude' } } });
       const id = await startChat(page, 'Choose a team', { permission: 'read-only' });
-      const card = awaitingPlan(page);
+      const card = await proposedTeam(page);
       const warning = card.getByText(/The lead member \(Claude Code\) reached its 5-hour limit/);
       await expect(warning).toContainText('reported reset time');
       await expect(card).toContainText('Default team for this task · General-question panel');
@@ -204,7 +205,7 @@ test.describe('team design progress and model checks', () => {
 
   test('checks a full-access team only after confirmation', async ({ page, relay }) => {
     await startChat(page, 'Choose a full-access team', { permission: 'full' });
-    await expect(awaitingPlan(page)).toContainText('Confirm this team to test the models before they answer.');
+    await expect(await proposedTeam(page)).toContainText('Confirm this team to test the models before they answer.');
     const checks = () => relay.fakeLog(true).filter((e) => e.prompt?.includes('Reply with exactly RELAY_MODEL_OK.'));
     expect(checks()).toEqual([]);
 
@@ -232,8 +233,7 @@ test.describe('team design progress and model checks', () => {
 test.describe('a new chat', () => {
   test('the lead agent proposes a team, and once it is confirmed the team answers', async ({ page, relay }) => {
     await startChat(page, 'What does this project do?');
-    const card = awaitingPlan(page);
-    await expect(card).toBeVisible();
+    const card = await proposedTeam(page);
     await expect(card).toContainText('Custom team "E2E team"');
     await expect(card).toContainText('The fake lead agent picked the members the question asked for.');
     await expect(card).toContainText('@Claude');
@@ -418,8 +418,7 @@ test.describe('a new chat', () => {
 
   test('a team the user confirms folds into one line at once, and opens again from it', async ({ page }) => {
     await startChat(page, 'Take a moment e2e:slow=5');
-    const card = awaitingPlan(page).last();
-    await expect(card).toBeVisible({ timeout: DESIGN_MS });
+    const card = await proposedTeam(page);
     // Waiting for the user: open, its Confirm in view.
     await expect(page.locator('.plan-card.plan-folded')).toHaveCount(0);
     await confirmTeam(page);

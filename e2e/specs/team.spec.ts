@@ -2,19 +2,19 @@ import type { Locator } from '@playwright/test';
 import { PROVIDERS } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import {
-  DESIGN_MS,
   chooseChatAction,
-  awaitingPlan,
+  confirmTeam,
+  DESIGN_MS,
   finishedReply,
   heightWithoutAddCard,
   openTeamChat,
+  proposedTeam,
   replies,
   reviewCards,
   send,
+  sendToTeam,
   settled,
   startChat,
-  confirmTeam,
-  sendToTeam,
   unfoldPlan,
 } from '../support/app';
 import { withClis } from '../support/clis';
@@ -70,7 +70,7 @@ test.describe("changing a chat's team", () => {
 
   test("when the lead agent's answer cannot be read, a template stands in", async ({ page }) => {
     await startChat(page, 'Pick something e2e:badplan e2e:slow=2@claude');
-    const card = awaitingPlan(page);
+    const card = await proposedTeam(page);
     await expect(card).toContainText('Default team for this task · General-question panel');
     await expect(card.getByText(/was unavailable for this design/)).toHaveCount(0);
     await expect(card.getByText('Once you confirm this team, it answers your question.')).toBeVisible();
@@ -94,7 +94,7 @@ test.describe("changing a chat's team", () => {
     await finishedReply(page, 'Claude');
     // Claude answered alone: a new team (and its design) only when the whole team is asked.
     await sendToTeam(page, 'Second e2e:team=codex');
-    const card = awaitingPlan(page);
+    const card = await proposedTeam(page);
     await expect(card).toContainText('@Codex');
     await card.getByRole('button', { name: 'No, keep the current team' }).click();
     await expect(page.locator('.plan-card').last()).toContainText('Not used; the current team answered');
