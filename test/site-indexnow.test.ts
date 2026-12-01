@@ -3,7 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { PAGE_FILES, SITE_PAGES } from './site-pages';
+import { PAGE_FILES, SITE as ROOT, SITE_PAGES } from './site-pages';
 import { slow } from './timeouts';
 import { jobsIn, pagesStep, pagesWorkflow, stepsOf } from './workflow-steps';
 
@@ -18,8 +18,8 @@ const KEY = /^ {2}INDEXNOW_KEY: (\S+)$/m.exec(workflow)?.[1];
 const FIND = 'Find the pages the deployment changes';
 const TELL = 'Tell IndexNow which pages changed';
 const PAGES = PAGE_FILES;
-const EN = 'https://harnessrelay.app/';
-const ZH = 'https://harnessrelay.app/zh-TW/';
+const EN = ROOT;
+const ZH = `${ROOT}zh-TW/`;
 /** Every page of the sitemap, in its order. */
 const ALL = SITE_PAGES.map((p) => p.url);
 /** The Chinese pages, all under zh-TW/, in the sitemap's order. */
@@ -277,6 +277,22 @@ describe.skipIf(process.platform === 'win32')('finding the pages the deployment 
     });
     expect(r.status, r.out).toBe(0);
     expect(r.changed).toEqual([OLD]);
+  });
+
+  it('leaves out the pages a live sitemap lists at another address: one from before the site moved, not this host’s to tell of', () => {
+    const BEFORE = 'https://example.github.io/before/';
+    const r = step(FIND, { live: (dir) => edit(dir, 'sitemap.xml', (xml) => xml.replaceAll(`<loc>${SITE}`, `<loc>${BEFORE}`)) });
+    expect(r.status, r.out).toBe(0);
+    expect(r.changed).toEqual([]);
+    // A page of the site's own that went is still told of.
+    const OLD = `${SITE}old/`;
+    const gone = step(FIND, {
+      live: (dir) =>
+        edit(dir, 'sitemap.xml', (xml) =>
+          xml.replaceAll(`<loc>${SITE}`, `<loc>${BEFORE}`).replace('</urlset>', `  <url>\n    <loc>${OLD}</loc>\n  </url>\n</urlset>`),
+        ),
+    });
+    expect(gone.changed).toEqual([OLD]);
   });
 
   it('takes every page as changed when the live site cannot be read, and none as removed', () => {

@@ -4,7 +4,7 @@ import { INSTALLERS } from '../site/assets/downloads.js';
 import { opencodeSandboxUnsupported } from '../src/server/agents/opencode';
 import { DEFAULT_HOST } from '../src/server/ports';
 import { API_BACKEND_LABEL, PROVIDER_LABEL } from '../src/shared/types';
-import { markupText } from './site-pages';
+import { SITE, markupText } from './site-pages';
 
 // What search and answer engines (Google, Bing, ChatGPT search, Perplexity, the coding agents that read
 // llms.txt) are told about the landing page beyond its text: each page's JSON-LD, its meta description, and
@@ -14,7 +14,6 @@ import { markupText } from './site-pages';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const exists = (path: string) => existsSync(new URL(`../${path}`, import.meta.url));
-const SITE = 'https://harnessrelay.app/';
 const REPO = 'https://github.com/Agentic-System-Lab/harness-relay';
 const RAW = 'https://raw.githubusercontent.com/Agentic-System-Lab/harness-relay/main/';
 const PAGES = [

@@ -17,12 +17,13 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 const PAGES = PAGE_FILES;
 const sitemap = read('site/sitemap.xml');
 
-/** A page's canonical address and its language alternates, from its <head>. */
+/** A page's canonical address, the address its link previews name (og:url) and its language alternates, from its <head>. */
 const head = (page: string) => {
   const html = read(page).split('</head>')[0];
   const canonical = html.match(/<link rel="canonical" href="([^"]+)" \/>/)?.[1];
+  const og = html.match(/<meta property="og:url" content="([^"]+)" \/>/)?.[1];
   const alternates = [...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)" \/>/g)].map((m) => `${m[1]} ${m[2]}`);
-  return { canonical, alternates };
+  return { canonical, og, alternates };
 };
 
 /** The sitemap's pages: each one's address, date and language alternates. */
@@ -34,12 +35,13 @@ const entries = (xml: string) =>
   }));
 
 describe("the landing page's sitemap", () => {
-  it('lists every page once, at its canonical address, with the same language alternates as the page', () => {
+  it('lists every page once, at its canonical address on the site, with the same language alternates as the page', () => {
     const pages = entries(sitemap);
     expect(pages).toHaveLength(PAGES.length);
     for (const page of PAGES) {
-      const { canonical, alternates } = head(page);
-      expect(canonical, page).toMatch(/^https:\/\/harnessrelay\.app\//);
+      const { canonical, og, alternates } = head(page);
+      expect(canonical?.startsWith(ROOT), `${page}: ${canonical}`).toBe(true);
+      expect(og, page).toBe(canonical);
       expect(alternates.length, page).toBeGreaterThan(0);
       const entry = pages.find((e) => e.loc === canonical);
       expect(entry, page).toBeDefined();
@@ -113,8 +115,8 @@ const git = (cwd: string, args: string[], date?: string) =>
     },
   });
 
-const EN = 'https://harnessrelay.app/';
-const ZH = 'https://harnessrelay.app/zh-TW/';
+const EN = ROOT;
+const ZH = `${ROOT}zh-TW/`;
 /** The date of the checkout's first commit, in UTC: every page's but the Chinese home page's. */
 const FIRST = '2026-01-01T19:04:05Z';
 /** Each page's address and the date the step gives it, in the sitemap's order. */

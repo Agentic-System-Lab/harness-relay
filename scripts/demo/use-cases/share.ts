@@ -32,10 +32,15 @@ export interface ShareRecord {
   sharedAt: string;
 }
 
-/** The share kept beside a recording, if any. */
+/**
+ * The share kept beside a recording, if any, its page on the viewer where it is now: one shared before the site
+ * moved to its own domain names the viewer at the old address, whose `#owner/id` names the same page here.
+ */
 export function readShare(dir: string): ShareRecord | undefined {
   const file = join(dir, 'share.json');
-  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as ShareRecord) : undefined;
+  if (!existsSync(file)) return undefined;
+  const record = JSON.parse(readFileSync(file, 'utf8')) as ShareRecord;
+  return { ...record, url: `${SHARE_VIEWER_URL}${new URL(record.url).hash}` };
 }
 
 /** The gist's id at the end of its address. */

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { SITE } from './site-pages';
 
 // The landing page's hero (site/DESIGN-GUIDELINES.md, "Page structure", row 2; design language 7.1): who the
 // page is for, the headline, the sentence that defines Harness Relay, the ask box, the downloads, and last an
@@ -166,7 +167,6 @@ describe("the landing page's team design in its preview", () => {
 
 describe("the landing pages' links", () => {
   it('lead only to what is there: their sections, the site’s pages and sections, and the repository’s files', () => {
-    const SITE = 'https://harnessrelay.app/';
     const BLOB = 'https://github.com/Agentic-System-Lab/harness-relay/blob/main/';
     const ids = (html: string) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
     for (const { file } of PAGES) {

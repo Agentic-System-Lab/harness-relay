@@ -698,7 +698,7 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
         [
           '<div class="share-info"><strong class="share-info-title">週報</strong>',
           '<span class="share-info-date">分享於 2026年11月30日</span><span class="share-info-copy">這是分享的副本</span>',
-          '<a class="share-info-own" href="https://harnessrelay.app/zh-TW/" target="_blank" rel="noopener noreferrer">用 Harness Relay 打開自己的團隊 →</a></div>',
+          '<a class="share-info-own" href="https://agentic-system-lab.github.io/harness-relay/zh-TW/" target="_blank" rel="noopener noreferrer">用 Harness Relay 打開自己的團隊 →</a></div>',
           // A reply's link with the same words stays: only the bar's own link goes.
           '<p id="reply"><a class="share-info-own" href="https://example.com/">用 Harness Relay 打開自己的團隊 →</a></p>',
         ].join(''),

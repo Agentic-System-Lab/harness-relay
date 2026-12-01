@@ -57,6 +57,7 @@ import {
 import { quoteElementId, scrollToCenter } from '../src/web/review';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
+import { SITE } from './site-pages';
 
 const msg = (id: string): ChatMessage =>
   ({ id, author: { kind: 'user' }, parts: [], status: 'done', createdAt: 0 }) as unknown as ChatMessage;
@@ -368,7 +369,7 @@ describe('the shared page', () => {
         `<a class="share-brand-site" href="${HARNESS_RELAY_URL}" target="_blank" rel="noopener noreferrer" ` +
         'aria-label="Harness Relay\'s &quot;website&quot;" title="Harness Relay\'s &quot;website&quot;"><svg class="share"></svg></a></span>',
     );
-    expect(HARNESS_RELAY_URL).toBe('https://harnessrelay.app/');
+    expect(HARNESS_RELAY_URL).toBe(SITE);
   });
 });
 

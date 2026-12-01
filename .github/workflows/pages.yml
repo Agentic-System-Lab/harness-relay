@@ -104,6 +104,8 @@ jobs:
       # IndexNow is told only of the pages a deployment adds, changes or removes, as its protocol asks:
       # each page of the new sitemap whose HTML is not the one live now (or that cannot be read there: a
       # new page, or the site unreachable), and each page the live sitemap lists and the new one does not.
+      # Only pages at the site's address: a live sitemap from before the site moved names its pages at the
+      # old one, which IndexNow refuses to hear of from this host (422), with every page sent alongside.
       # Read before the deployment replaces them, and handed to the deploy job as the build job's output.
       - name: Find the pages the deployment changes
         id: changed
@@ -121,7 +123,7 @@ jobs:
             fi
           done < "$live/new-pages"
           if curl -fsS --max-time 30 -o "$live/sitemap.xml" "${SITE}sitemap.xml"; then
-            locs "$live/sitemap.xml" | grep -vxF -f "$live/new-pages" >> "$changed" || true
+            locs "$live/sitemap.xml" | awk -v site="$SITE" 'index($0, site) == 1' | grep -vxF -f "$live/new-pages" >> "$changed" || true
           fi
           if [ -s "$changed" ]; then
             echo "The deployment changes:"
