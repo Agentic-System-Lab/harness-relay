@@ -3436,6 +3436,7 @@ export const zhTW = {
       upToDate: (at: string) => `已是最新版本（${at} 檢查）`,
       notChecked: '還沒檢查過有沒有新版本。',
       checkFailed: '無法連到 GitHub 檢查新版本，稍後會再試。',
+      checkLimited: (at: string) => `GitHub 每小時給同一個網路的查詢次數已經用完（同網路的其他程式也算在內），${at} 會自動再檢查。`,
       noUpdates: '這個 Harness Relay 不會自己更新：只有安裝好的桌面版會檢查新版本（設定了 RELAY_UPDATES=off 時也不會）。',
       downloading: (percent: number) => `正在下載更新…（${percent}%）`,
       installing: '正在安裝更新…',

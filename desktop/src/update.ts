@@ -97,10 +97,67 @@ export const CHECK_TIMEOUT_MS = 30_000;
 
 /**
  * Whether a check asks GitHub now: for a copy that updates itself, with no update nor check under way,
- * and none asked too recently (`mayAskGitHub`). Otherwise the chat is told what is known.
+ * none asked too recently (`mayAskGitHub`), and not before the time GitHub's limit set (`limitedUntil`,
+ * `retryAfterLimit()`). Otherwise the chat is told what is known.
  */
-export function checkNow(o: { updates: boolean; updating: boolean; checking: boolean; askedAt?: number; now: number }): boolean {
-  return o.updates && !o.updating && !o.checking && mayAskGitHub(o.askedAt, o.now);
+export function checkNow(o: {
+  updates: boolean;
+  updating: boolean;
+  checking: boolean;
+  askedAt?: number;
+  limitedUntil?: number;
+  now: number;
+}): boolean {
+  return (
+    o.updates && !o.updating && !o.checking && mayAskGitHub(o.askedAt, o.now) && (o.limitedUntil === undefined || o.now >= o.limitedUntil)
+  );
+}
+
+/**
+ * A check GitHub refused for its rate limit: the questions it allows this address (the 60 an hour
+ * without signing in, shared by everything on the same network) are used up, until `resetAt` (ms
+ * since the epoch, by this computer's clock).
+ */
+export class CheckLimited extends Error {
+  constructor(
+    readonly status: number,
+    readonly resetAt: number,
+  ) {
+    super(`GitHub answered ${status}: its rate limit for this address, until ${new Date(resetAt).toISOString()}`);
+  }
+}
+
+/**
+ * When GitHub takes questions again after refusing one (ms since the epoch, by this computer's clock),
+ * or undefined when it was not its rate limit. As GitHub's documentation says: a 403 or 429 with
+ * `retry-after` (seconds) waits that long; one with `x-ratelimit-remaining: 0` waits until
+ * `x-ratelimit-reset` (seconds since the epoch, by GitHub's clock: counted from its `date`, so a
+ * computer whose clock is wrong waits as long as GitHub says); any other 429, a minute. Never longer
+ * than an hour, GitHub's window, so a header gone wrong cannot stop the checks for longer than one.
+ */
+export function rateLimitReset(status: number, headers: Headers, now: number): number | undefined {
+  if (status !== 403 && status !== 429) return undefined;
+  const wait = (ms: number) => now + Math.min(Math.max(ms, 0), CHECK_EVERY_MS);
+  const retry = headers.get('retry-after')?.trim();
+  if (retry && /^\d+$/.test(retry)) return wait(Number(retry) * 1000);
+  const reset = headers.get('x-ratelimit-reset')?.trim();
+  if (headers.get('x-ratelimit-remaining')?.trim() === '0' && reset && /^\d+$/.test(reset)) {
+    const github = Date.parse(headers.get('date') ?? '');
+    return wait(Number(reset) * 1000 - (Number.isFinite(github) ? github : now));
+  }
+  return status === 429 ? wait(60_000) : undefined;
+}
+
+/** How long after GitHub's limit ends the app asks again: a little later, so that its clock and GitHub's agree it ended. */
+export const AFTER_LIMIT_MS = 5_000;
+
+/**
+ * When the app asks GitHub again after a check it refused for its limit (`resetAt`), the last question
+ * having been asked at `askedAt`: a little after the limit ended, and after the least time between two
+ * questions (`MIN_CHECK_GAP_MS`), so that the check it makes then is not turned down as too soon.
+ */
+export function retryAfterLimit(resetAt: number, askedAt: number): number {
+  return Math.max(resetAt, askedAt + MIN_CHECK_GAP_MS) + AFTER_LIMIT_MS;
 }
 
 /** Whether a check may ask GitHub now, the last question having been asked at `askedAt` (none yet: undefined). */
@@ -126,6 +183,8 @@ export function chatUpdate(o: {
   checking: boolean;
   checkedAt?: number;
   checkFailed: boolean;
+  /** The last check was refused for GitHub's rate limit: when the app asks again (`retryAfterLimit()`). */
+  limitedUntil?: number;
 }): DesktopUpdate {
   if (!o.updates) return { updates: false };
   const u = o.updating;
@@ -137,6 +196,7 @@ export function chatUpdate(o: {
     ...(o.checking ? { checking: true } : {}),
     ...(o.checkedAt !== undefined ? { checkedAt: o.checkedAt } : {}),
     ...(o.checkFailed ? { checkFailed: true } : {}),
+    ...(o.checkFailed && o.limitedUntil !== undefined ? { limitedUntil: o.limitedUntil } : {}),
   };
 }
 
@@ -319,17 +379,22 @@ export type Fetch = (
 /**
  * Asks GitHub for the newest release, release candidates included; undefined when there is none yet.
  * Each installer is fetched from its copy in the copies' repository of `source` (never asked here).
+ * Refused for GitHub's rate limit, it throws `CheckLimited`, which says until when.
  */
 export async function checkLatest(
   fetch: Fetch,
-  o: { source: UpdateSource; candidates?: boolean; signal?: AbortSignal },
+  o: { source: UpdateSource; candidates?: boolean; signal?: AbortSignal; now?: () => number },
 ): Promise<UpdateRelease | undefined> {
-  const { source, candidates = true, signal } = o;
+  const { source, candidates = true, signal, now = Date.now } = o;
   // A release candidate (or a build of your own) looks through the newest releases, candidates too; a
   // release asks for the newest release alone.
   const res = await fetch(candidates ? RELEASES_API : LATEST_RELEASE_API, { headers: API_HEADERS, signal });
   if (res.status === 404) return undefined;
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  if (!res.ok) {
+    res.body?.cancel().catch(() => undefined);
+    const resetAt = rateLimitReset(res.status, res.headers, now());
+    throw resetAt === undefined ? new Error(`GitHub answered ${res.status}`) : new CheckLimited(res.status, resetAt);
+  }
   const json: unknown = await res.json();
   if (candidates) return newestRelease(json, source, true);
   const latest = parseRelease(json, source);

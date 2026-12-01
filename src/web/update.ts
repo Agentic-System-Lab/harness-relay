@@ -91,6 +91,9 @@ export function updateLine(s: UpdateStatus, t: Messages, lang: string): { text: 
     return { text: p.kind === 'downloading' ? v.downloading(p.percent) : p.kind === 'waiting' ? v.waiting : v.installing, tone: 'news' };
   if (s.checking) return { text: v.checking, tone: 'muted' };
   if (s.available) return { text: v.available(s.available.version), tone: 'news' };
+  // Refused for GitHub's limit: nothing for the user to do, the app asks again by itself, at a time it says.
+  if (s.checkFailed && s.limitedUntil !== undefined)
+    return { text: v.checkLimited(new Date(s.limitedUntil).toLocaleTimeString(lang, { timeStyle: 'short' })), tone: 'muted' };
   if (s.checkFailed) return { text: v.checkFailed, tone: 'warn' };
   if (s.checkedAt === undefined) return { text: v.notChecked, tone: 'muted' };
   const at = new Date(s.checkedAt).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });

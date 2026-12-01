@@ -4756,6 +4756,11 @@ export interface DesktopUpdate {
   /** The last check could not reach GitHub (offline, or its hourly limit): the next one tries again. */
   checkFailed?: boolean;
   /**
+   * The last check (`checkFailed`) was refused for GitHub's rate limit, which the questions of everything
+   * on the same network use up: when the app asks again (ms since the epoch), by itself.
+   */
+  limitedUntil?: number;
+  /**
    * The chat's checks (`update-check`, by id) this state answers: told once they were checked (or
    * refused, asked too soon). A state already on its way when one was asked for never answers it.
    */

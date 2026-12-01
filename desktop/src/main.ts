@@ -61,6 +61,7 @@ import {
   CheckAnswers,
   CHECK_EVERY_MS,
   CHECK_TIMEOUT_MS,
+  CheckLimited,
   checkNow,
   checkLatest,
   DOWNLOAD_CONNECTIONS,
@@ -76,6 +77,7 @@ import {
   relaunchEnv,
   removeAppImageLeftovers,
   removeMacLeftovers,
+  retryAfterLimit,
   stageMacApp,
   type StartCommand,
   takesCandidates,
@@ -330,6 +332,12 @@ function run(): void {
   let checkedAt: number | undefined;
   /** The last question could not reach GitHub (offline, or its hourly limit). */
   let checkFailed = false;
+  /**
+   * The last question was refused for GitHub's rate limit: when the app asks again (`retryAfterLimit()`),
+   * by itself (`afterLimit`), and not sooner, however often the chat asks.
+   */
+  let limitedUntil: number | undefined;
+  let afterLimit: ReturnType<typeof setTimeout> | undefined;
   /** Updating, from asking the user to the switch: asked for again meanwhile (the menu, the chat), it does nothing. */
   const updateOnce = oneAtATime(() => runUpdate());
   /** The chat's checks the app owes an answer to. */
@@ -718,16 +726,19 @@ function run(): void {
 
   /**
    * Asks GitHub for the newest release (a release candidate too); the menu, and the chat, offer it when
-   * it is newer. A failure waits for the next time. GitHub is asked at most every five minutes (`mayAskGitHub`):
-   * a check asked for sooner from the chat gives what is known.
+   * it is newer. A failure waits for the next time, written in the log; one GitHub refused for its rate
+   * limit, for the limit's end (`limitedUntil`), when the app asks again by itself. GitHub is asked at
+   * most every five minutes (`mayAskGitHub`): a check asked for sooner from the chat gives what is known.
    */
   async function checkForUpdate(): Promise<void> {
-    if (!checkNow({ updates: checksUpdates(), updating: !!updating, checking, askedAt, now: Date.now() })) {
+    if (!checkNow({ updates: checksUpdates(), updating: !!updating, checking, askedAt, limitedUntil, now: Date.now() })) {
       tellServer();
       return;
     }
     checking = true;
     askedAt = Date.now();
+    clearTimeout(afterLimit);
+    afterLimit = undefined;
     tellServer();
     try {
       // A release candidate is offered only to an app that is one (or a build of your own): a release, only releases.
@@ -740,9 +751,21 @@ function run(): void {
       update = isNewer(latest, app.getVersion()) && system && latest.assets[system] ? latest : undefined;
       checkedAt = Date.now();
       checkFailed = false;
-    } catch {
-      /* offline, or GitHub's limit: the menu stays as it is */
+      limitedUntil = undefined;
+    } catch (err) {
+      // Offline, or GitHub's limit: the menu stays as it is. Refused for its limit, the app asks again as
+      // soon as it ended rather than at the next hourly check, and the chat says when.
       checkFailed = true;
+      limitedUntil = err instanceof CheckLimited ? retryAfterLimit(err.resetAt, askedAt) : undefined;
+      if (limitedUntil !== undefined) {
+        // The wait ends then whatever the clock says meanwhile (set back, or adjusted).
+        afterLimit = setTimeout(() => {
+          limitedUntil = undefined;
+          void checkForUpdate();
+        }, limitedUntil - Date.now());
+        afterLimit.unref?.();
+      }
+      log.write(`${new Date().toISOString()} Harness Relay could not check GitHub for updates: ${checkProblem(err)}\n`);
     } finally {
       checking = false;
     }
@@ -750,9 +773,25 @@ function run(): void {
     tellServer();
   }
 
+  /** Why a check failed, for the log: the error, and its cause (Electron's network error, such as net::ERR_INTERNET_DISCONNECTED). */
+  function checkProblem(err: unknown): string {
+    const message = err instanceof Error ? err.message : String(err);
+    const cause = err instanceof Error && err.cause instanceof Error ? err.cause.message : undefined;
+    return cause && cause !== message ? `${message} (${cause})` : message;
+  }
+
   /** What the chat shows of updates (Settings' Version card, the dialog offering a new version). */
   function desktopUpdate() {
-    return chatUpdate({ updates: checksUpdates(), current: __RELAY_VERSION__, update, updating, checking, checkedAt, checkFailed });
+    return chatUpdate({
+      updates: checksUpdates(),
+      current: __RELAY_VERSION__,
+      update,
+      updating,
+      checking,
+      checkedAt,
+      checkFailed,
+      limitedUntil,
+    });
   }
 
   /** Tells the server what the chat shows of updates, each time that changes, and which of its checks that answers. */

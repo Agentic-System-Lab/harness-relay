@@ -3,6 +3,7 @@ import type { DesktopUpdate, ServerToDesktop, UpdateStatus } from '../src/shared
 import { CHECK_ANSWER_MS, Updates } from '../src/server/updates';
 import { CHECK_TIMEOUT_MS, CheckAnswers } from '../desktop/src/update';
 import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
 import {
   SHOW_LOADING_MS,
   STILL_WORKING_MS,
@@ -189,6 +190,15 @@ describe('the update in the chat', () => {
     expect(updateLine(status({ checking: true, available }), en, 'en').text).toBe(v.checking);
     expect(updateLine(status({ available }), en, 'en')).toEqual({ text: v.available('2026-11-12'), tone: 'news' });
     expect(updateLine(status({ checkFailed: true }), en, 'en')).toEqual({ text: v.checkFailed, tone: 'warn' });
+    // Refused for GitHub's rate limit: not that GitHub could not be reached, nothing for the user to do,
+    // and when the app checks again, in the page's language.
+    const at = Date.UTC(2026, 11, 1, 1, 35, 58);
+    const limited = updateLine(status({ checkFailed: true, limitedUntil: at, checkedAt: 1 }), en, 'en');
+    expect(limited).toEqual({ text: v.checkLimited(new Date(at).toLocaleTimeString('en', { timeStyle: 'short' })), tone: 'muted' });
+    expect(limited.text).toMatch(/^GitHub's hourly limit .* checking again at \d{1,2}:\d{2}\s?[AP]M\.$/);
+    const zh = updateLine(status({ checkFailed: true, limitedUntil: at }), zhTW, 'zh-TW');
+    expect(zh.text).toBe(zhTW.settings.version.checkLimited(new Date(at).toLocaleTimeString('zh-TW', { timeStyle: 'short' })));
+    expect(zh.text).toContain('會自動再檢查');
     expect(updateLine(status(), en, 'en')).toEqual({ text: v.notChecked, tone: 'muted' });
     const up = updateLine(status({ checkedAt: Date.UTC(2026, 10, 11, 8, 30) }), en, 'en');
     expect(up.tone).toBe('ok');
