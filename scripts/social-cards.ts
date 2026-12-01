@@ -3,8 +3,8 @@
  * `og-zh-TW.png`, the picture a link to the site shows on social media and in chat apps (1200×630).
  *
  * Each card is the landing page itself, in its language, made into a card in a browser: its own markup and
- * stylesheet (`site/assets/site.css`), light theme, without its scripts. It keeps the page's mark and name, its
- * headline and the sentence under it (design language, 7.1), and the first example's question in the ask box
+ * stylesheet (`site/assets/site.css`), light theme, without its scripts. It keeps the page's mark and name, who
+ * the page is for, its headline and the sentence under it (design language, 7.1), and the first example's question in the ask box
  * over the result it brings and the decision card that waits for the user before anything is sent (the meeting
  * notes, the example that runs through the site, the docs and the app). Nothing is drawn by hand, so a change
  * to the page's words or components is a card drawn again; `test/site-social-cards.test.ts` checks that each
@@ -67,8 +67,9 @@ export function stampPages(lang: CardLang, url: string, folder = join(ROOT, 'sit
   return changed;
 }
 
-/** What a card says: the page's headline, its sentence, the question in its ask box, and its result and decision cards' words. */
+/** What a card says: who the page is for, its headline, its sentence, the question in its ask box, and its result and decision cards' words. */
 export interface CardText {
+  reader: string;
   title: string;
   lead: string;
   question: string;
@@ -79,7 +80,7 @@ export interface CardText {
 /** A short digest of what a card says, kept in its PNG (whose text is Latin-1): a page that says something else no longer matches it. */
 export const cardDigest = (text: CardText): string =>
   createHash('sha256')
-    .update(JSON.stringify([text.title, text.lead, text.question, text.result, text.decision]))
+    .update(JSON.stringify([text.reader, text.title, text.lead, text.question, text.result, text.decision]))
     .digest('hex')
     .slice(0, 16);
 
@@ -87,24 +88,25 @@ export const cardDigest = (text: CardText): string =>
 export const cardOrigin = (lang: CardLang, said: CardText): string =>
   `Origin: social preview card drawn by scripts/social-cards.ts with Playwright from ${
     lang === 'en' ? 'site/index.html' : 'site/zh-TW/index.html'
-  } and site/assets/site.css (its headline, sentence, ask box and the meeting notes' result and decision cards); no generated imagery.\n` +
+  } and site/assets/site.css (who it is for, its headline, sentence, ask box and the meeting notes' result and decision cards); no generated imagery.\n` +
   `Says: ${cardDigest(said)}\n`;
 
 /**
- * The card's layout, over the page's own styles: the mark, the headline and the sentence on the left, the ask
+ * The card's layout, over the page's own styles: the mark, who the page is for, the headline and the sentence on the left, the ask
  * box with the first example's question and the cards it brings on the right.
  */
 const CARD_CSS = `
 html, body { margin: 0; width: ${CARD_SIZE.width}px; height: ${CARD_SIZE.height}px; overflow: hidden; background: var(--bg); }
 .og-card { box-sizing: border-box; width: 100%; height: 100%; display: grid; grid-template-columns: 500px 600px;
   column-gap: 40px; padding: 64px 0 0 72px; }
-.og-text { display: flex; flex-direction: column; gap: 28px; }
-.og-text .brand { margin: 0 0 20px; font-size: 26px; gap: 14px; pointer-events: none; }
+.og-text { display: flex; flex-direction: column; gap: 22px; }
+.og-text .brand { margin: 0 0 14px; font-size: 26px; gap: 14px; pointer-events: none; }
 .og-text .brand svg { width: 38px; height: 38px; }
-.og-text h1 { font-size: 76px; line-height: 88px; text-align: left; text-wrap: balance; }
-:lang(zh) .og-text h1 { font-size: 80px; line-height: 96px; }
+.og-text .hero-for { margin: 0 0 -10px; font-size: 22px; line-height: 30px; text-align: left; }
+.og-text h1 { font-size: 66px; line-height: 76px; text-align: left; text-wrap: balance; }
+:lang(zh) .og-text h1 { font-size: 70px; line-height: 84px; }
 .og-text h1 .phrase { display: inline-block; }
-.og-text .lead { font-size: 27px; line-height: 1.5; max-width: 520px; text-align: left; }
+.og-text .lead { font-size: 21px; line-height: 1.5; max-width: 500px; text-align: left; text-wrap: pretty; }
 /* Chinese breaks at its punctuation, not inside a word (做/好). */
 :lang(zh) .og-text .lead { word-break: keep-all; }
 /* The app's parts at the page's size, scaled to fit the card with room around them (510px wide). */
@@ -126,6 +128,7 @@ const BUILD_CARD = `(() => {
   };
   const sprite = document.querySelector('svg defs')?.closest('svg')?.cloneNode(true);
   const brand = pick('.site-header .brand');
+  const reader = pick('.hero-for');
   const title = pick('#hero-title');
   title.removeAttribute('id');
   const lead = pick('.hero-story');
@@ -142,7 +145,7 @@ const BUILD_CARD = `(() => {
   card.className = 'og-card';
   const text = document.createElement('div');
   text.className = 'og-text';
-  text.append(brand, title, lead);
+  text.append(brand, reader, title, lead);
   const stage = document.createElement('div');
   stage.className = 'og-stage';
   stage.append(ask, result, decision);
@@ -151,7 +154,7 @@ const BUILD_CARD = `(() => {
   document.documentElement.setAttribute('data-theme', 'light');
   document.body.replaceChildren(...(sprite ? [sprite] : []), card);
   const words = (el) => el.textContent.replace(/\\s+/g, ' ').trim();
-  return { title: words(title), lead: words(lead), question, result: words(result), decision: words(decision) };
+  return { reader: words(reader), title: words(title), lead: words(lead), question, result: words(result), decision: words(decision) };
 })()`;
 
 export async function drawCards(

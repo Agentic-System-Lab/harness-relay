@@ -20,6 +20,7 @@ import { markupText, SITE, SITE_PAGES, unescapeHtml } from './site-pages';
 /** What a landing page says where its social card takes its words from (scripts/social-cards.ts). */
 function pageText(html: string): CardText {
   const words = (s: string) => markupText(s).replace(/\s+/g, ' ').trim();
+  const reader = /<p class="hero-for">([\s\S]*?)<\/p>/.exec(html)?.[1];
   const title = /<h1 id="hero-title">([\s\S]*?)<\/h1>/.exec(html)?.[1];
   const lead = /<p class="lead hero-story">([\s\S]*?)<\/p>/.exec(html)?.[1];
   const question = /<button class="ask-example"[^>]*data-ask-fill="([^"]*)"/.exec(html)?.[1];
@@ -27,8 +28,9 @@ function pageText(html: string): CardText {
   const replies = html.slice(html.indexOf('data-mock-replies'));
   const result = /<div class="result-card">([\s\S]*?)<div class="decision-card"/.exec(replies)?.[1];
   const decision = /(<div class="decision-card"[\s\S]*?)<\/article>/.exec(replies)?.[1];
-  if ([title, lead, question, result, decision].includes(undefined)) throw new Error('The landing page has not all the card shows');
+  if ([reader, title, lead, question, result, decision].includes(undefined)) throw new Error('The landing page has not all the card shows');
   return {
+    reader: words(reader!),
     title: words(title!),
     lead: words(lead!),
     question: unescapeHtml(question!),
@@ -57,10 +59,11 @@ describe('the social cards', () => {
         expect(origin).toContain('no generated imagery');
       });
 
-      it('says what its page says now: its headline, sentence, first example, and that example’s result and decision cards (draw it again when they change)', () => {
+      it('says what its page says now: who it is for, its headline, sentence, first example, and that example’s result and decision cards (draw it again when they change)', () => {
         const said = pageText(html);
         // The design language's words (7.1), which the headline names no member in.
-        expect(said.title).toBe(lang === 'en' ? 'Hand your work to an AI team' : '把事情交給一支 AI 團隊');
+        expect(said.reader).toBe(lang === 'en' ? 'For power users of agents' : '給已經在用 agent 的進階使用者');
+        expect(said.title).toBe(lang === 'en' ? 'Trust your work to an AI team' : '把事情放心交給一支 AI 團隊');
         expect(said.decision).toContain(lang === 'en' ? 'Needs your decision' : '需要你決定');
         expect(pngText(png, 'impeccable:prompt')).toContain(`Says: ${cardDigest(said)}\n`);
       });
@@ -85,7 +88,8 @@ describe('the social cards', () => {
 
   it('takes a digest of all it says: a change to any of it is another card', () => {
     const text = {
-      title: 'Hand your work to an AI team',
+      reader: 'For power users of agents',
+      title: 'Trust your work to an AI team',
       lead: 'Say the result you want.',
       question: 'Plan a trip',
       result: 'trip.pdf',

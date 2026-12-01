@@ -620,12 +620,17 @@ p {
   cursor: pointer;
 }
 
+/* The header's links, the same seven. On a short screen (a phone turned sideways) the list scrolls inside
+   itself rather than running past the screen's bottom. */
 .explore nav {
   position: absolute;
   top: 100%;
   left: 0;
   z-index: 1;
   min-width: max-content;
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -705,10 +710,23 @@ html:not(.js) .theme-toggle {
   white-space: nowrap;
 }
 
+/* Who the page is for, above the headline: one plain line, the small token's size with weight, no pill
+   (a pill on this page is a button). */
+.hero-for {
+  margin-bottom: -4px;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Its lines about as long as each other. Chinese keeps each clause whole in a .phrase (分工、先問你), not
+   with word-break: keep-all, which WebKit does not break after 、 or ， (one line, wider than the page). */
 .hero-story {
   max-width: 36em;
   font-size: 16px;
   line-height: 28px;
+  text-wrap: balance;
 }
 
 .hero .ask,
@@ -738,6 +756,51 @@ html:not(.js) .theme-toggle {
 
 .hero .cta-row {
   justify-content: center;
+}
+
+/* The hero's last thing: an arrow down to the use cases, so a first screen with room left under the buttons
+   still says the page goes on. It bobs, then rests, each cycle; with reduced motion it stays still. */
+.scroll-cue {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-top: clamp(8px, 2.5vw, 24px);
+  border-radius: 999px;
+  color: var(--muted);
+  transition:
+    color 0.15s,
+    background-color 0.15s;
+}
+
+.scroll-cue svg {
+  width: 24px;
+  height: 24px;
+}
+
+@media (hover: hover) {
+  .scroll-cue:hover {
+    color: var(--text);
+    background: var(--surface);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scroll-cue svg {
+    animation: scroll-cue 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes scroll-cue {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0);
+  }
+
+  25% {
+    transform: translateY(6px);
+  }
 }
 
 .install-link {
@@ -2191,6 +2254,39 @@ html:not(.js) .theme-toggle {
   font-weight: 650;
 }
 
+/* Common questions: the heading beside them on a wide screen, above them on a narrow one; each question a
+   heading of its own, its answer in a sentence or two under it, between the list's hairlines. */
+.faq-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+  gap: 0 clamp(36px, 5vw, 80px);
+  align-items: start;
+}
+
+.faq-grid .section-head {
+  margin-bottom: 0;
+}
+
+.faq {
+  display: grid;
+  border-top: 1px solid var(--border);
+}
+
+.faq > div {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.faq h3 {
+  margin-bottom: 4px;
+  font-size: 18px;
+  line-height: 28px;
+}
+
+.faq p {
+  color: var(--muted);
+}
+
 /* Safety */
 .safety-grid {
   display: grid;
@@ -2473,12 +2569,17 @@ html:not(.js) .theme-toggle {
   .open-grid,
   .teams-grid,
   .safety-grid,
+  .faq-grid,
   .usecase-body {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .safety-grid {
     grid-template-rows: none;
+  }
+
+  .faq-grid .section-head {
+    margin-bottom: clamp(28px, 4vw, 36px);
   }
 
   .screening-grid {

@@ -85,6 +85,18 @@ const systemsInWords = () => {
 /** A whole word or name in text, not a part of a longer one ("Pi", not "Pipeline"). */
 const word = (s: string) => new RegExp(`(?<![\\w-])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
 
+/** The page's common questions (#faq), each question with its answer as text, in order. */
+const faq = (html: string): Record<string, string> => {
+  const section = html.match(/<section class="section" id="faq"[\s\S]*?<\/section>/);
+  expect(section, 'the #faq section').not.toBeNull();
+  const text = (s: string) =>
+    s
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  return Object.fromEntries([...section![0].matchAll(/<h3>([\s\S]*?)<\/h3>\s*<p>([\s\S]*?)<\/p>/g)].map((m) => [text(m[1]), text(m[2])]));
+};
+
 /** Columns a line takes in a search result, a CJK or fullwidth character as two. */
 const columns = (s: string) => [...s].reduce((n, c) => n + (/[\u2E80-\u9FFF\u3000-\u303F\uFF00-\uFFEF]/.test(c) ? 2 : 1), 0);
 
@@ -127,8 +139,10 @@ describe("the landing page's structured data", () => {
         'downloadUrl',
         'image',
         'inLanguage',
+        'isAccessibleForFree',
         'license',
         'name',
+        'offers',
         'operatingSystem',
         'publisher',
         'sameAs',
@@ -221,16 +235,34 @@ describe("the landing page's structured data", () => {
     }
   });
 
-  it('claims nothing the page may not: no version, size, price, star or download count, rating or review', () => {
-    // The page reads the version and the stars from GitHub as it loads, shows no installer sizes, has no ratings
-    // (DESIGN-GUIDELINES.md, "Facts only") and names no price: it says nothing of one.
+  it('says the app is free as the page’s common questions do, under the license LICENSE has', () => {
+    // The page's answer to "Is Harness Relay free?" (#faq), which is what the offer and isAccessibleForFree say:
+    // free of charge for the uses the license allows (royalty-free), nothing else priced.
+    const license = read('LICENSE');
+    expect(license).toContain('royalty-free');
+    expect(license).toContain('only for your own internal business purposes or for non-commercial or\npersonal use');
+    const answers = {
+      en: 'Yes, for your own internal business purposes and for non-commercial or personal use',
+      'zh-TW': '免費，用在你自己的內部業務，或非商業、個人用途',
+    };
+    for (const { file, lang } of PAGES) {
+      const p = page(file);
+      expect(faq(p.html)[lang === 'en' ? 'Is Harness Relay free?' : 'Harness Relay 免費嗎？'], file).toMatch(
+        new RegExp(`^${answers[lang as 'en']}`),
+      );
+      const app = node(p.data, 'SoftwareApplication');
+      expect(app.isAccessibleForFree, file).toBe(true);
+      expect(app.offers, file).toEqual({ '@type': 'Offer', price: '0', priceCurrency: 'USD' });
+    }
+  });
+
+  it('claims nothing the page may not: no version, size, other price, star or download count, rating or review', () => {
+    // The page reads the version and the stars from GitHub as it loads, shows no installer sizes and has no ratings
+    // (DESIGN-GUIDELINES.md, "Facts only"); the one price is the free offer checked above.
     const never = [
       'softwareVersion',
       'version',
       'fileSize',
-      'offers',
-      'price',
-      'isAccessibleForFree',
       'aggregateRating',
       'review',
       'ratingValue',
@@ -243,6 +275,89 @@ describe("the landing page's structured data", () => {
     for (const { file } of PAGES) {
       const keys = [...entries(page(file).data)].map(([key]) => key);
       for (const key of never) expect(keys, `${file} ${key}`).not.toContain(key);
+      expect(
+        keys.filter((key) => key === 'price' || key === 'offers'),
+        file,
+      ).toEqual(['offers', 'price']);
+    }
+  });
+});
+
+describe("the landing page's definition and common questions", () => {
+  it('says what Harness Relay is in the sentence under the headline, after who it is for', () => {
+    const said = {
+      en: {
+        reader: 'For power users of agents',
+        lead: 'Harness Relay is a highly customizable task assistant built from your agents:',
+      },
+      'zh-TW': { reader: '給已經在用 agent 的進階使用者', lead: 'Harness Relay 是可以高度客製化 agent 的任務助理：' },
+    };
+    for (const { file, lang } of PAGES) {
+      const hero = read(file).match(/<section class="hero"[\s\S]*?<form class="ask"/)![0];
+      const text = (cls: string) =>
+        hero
+          .match(new RegExp(`<p class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)</p>`))![1]
+          .replace(/<[^>]+>/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      // In this order: who it is for, the headline, the sentence that defines it.
+      expect(hero.indexOf('hero-for'), file).toBeLessThan(hero.indexOf('<h1'));
+      expect(hero.indexOf('<h1'), file).toBeLessThan(hero.indexOf('hero-story'));
+      expect(text('hero-for'), file).toBe(said[lang as 'en'].reader);
+      expect(text('hero-story').startsWith(said[lang as 'en'].lead), file).toBe(true);
+      // The meta description defines it the same way.
+      expect(page(file).description, file).toMatch(
+        lang === 'en' ? /^Harness Relay is a highly customizable task assistant / : /^Harness Relay 是.*可以高度客製化的任務助理/,
+      );
+    }
+  });
+
+  it('answers the same six questions in both languages, right before the quick start', () => {
+    const [en, zh] = PAGES.map(({ file }) => read(file));
+    for (const html of [en, zh]) expect(html.indexOf('id="faq"')).toBeLessThan(html.indexOf('id="start"'));
+    expect(Object.keys(faq(en))).toEqual([
+      'Is Harness Relay free?',
+      'Is it open source?',
+      'Which agents does it work with?',
+      'Do I need API keys or a subscription?',
+      'Does my code leave my computer?',
+      'Which systems does it run on?',
+    ]);
+    expect(Object.keys(faq(zh))).toEqual([
+      'Harness Relay 免費嗎？',
+      '它是開源軟體嗎？',
+      '可以搭配哪些 agent？',
+      '需要 API key 或訂閱嗎？',
+      '我的程式碼會離開我的電腦嗎？',
+      '可以在哪些系統上執行？',
+    ]);
+  });
+
+  it('answers as the code and the license have it: every agent, not open source, where it listens, the systems with an installer', () => {
+    const [en, zh] = PAGES.map(({ file }) => Object.values(faq(read(file))));
+    for (const answers of [en, zh]) {
+      for (const label of Object.values(PROVIDER_LABEL)) expect(answers[2], label).toMatch(word(label));
+      expect(answers[1]).toContain('source-available');
+      expect(answers[4]).toContain(DEFAULT_HOST);
+      for (const system of ['macOS', 'Windows', 'Linux', 'Apple Silicon', 'x64', 'Arm64']) expect(answers[5], system).toContain(system);
+    }
+    expect(en[1]).toMatch(/^No, /);
+    expect(zh[1]).toMatch(/^不是，/);
+    expect(en[5]).toContain(`The desktop app runs on ${systemsInWords()}.`);
+    const node = (JSON.parse(read('package.json')) as { engines: { node: string } }).engines.node;
+    expect(en[5]).toContain(`Node.js ${node.slice(2)} or later`);
+    expect(zh[5]).toContain(`Node.js ${node.slice(2)} 以上`);
+  });
+});
+
+describe("the landing page's title", () => {
+  it('starts with the name and fits in a search result whole (60 columns, a Chinese character two), naming no member', () => {
+    // Google cuts a title at about 600px, some 55 to 60 columns (#72).
+    for (const { file } of PAGES) {
+      const { title } = page(file);
+      expect(title, file).toMatch(/^Harness Relay[:：]/);
+      expect(columns(title), file).toBeLessThanOrEqual(60);
+      for (const label of Object.values(PROVIDER_LABEL)) expect(title, label).not.toMatch(word(label));
     }
   });
 });
