@@ -37,7 +37,7 @@ const MEDIA = join(ROOT, 'site/assets/media');
 export const cardFile = (lang: CardLang, out = MEDIA): string => join(out, `og-${lang}.png`);
 
 /** Where the site is published: the cards' addresses are absolute, as social media needs them. */
-export const SITE = 'https://agentic-system-lab.github.io/harness-relay/';
+export const SITE = 'https://harnessrelay.app/';
 
 /** The card's version: a digest of the picture, so that a card drawn differently has a new address. */
 export const cardVersion = (png: Buffer): string => createHash('sha256').update(png).digest('hex').slice(0, 10);

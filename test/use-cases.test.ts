@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -8,8 +8,9 @@ import type { Timeline } from '../scripts/demo/common';
 import { retimeVideoData } from '../scripts/demo/publish';
 import { USE_CASES, useCase } from '../scripts/demo/use-cases/cases';
 import { posterTime, replaceLinks, useCaseLinks, useCaseRail } from '../scripts/demo/use-cases/publish';
-import { shareUpTo } from '../scripts/demo/use-cases/share';
+import { readShare, shareUpTo } from '../scripts/demo/use-cases/share';
 import { parseEvents } from '../src/server/connectors/caldav';
+import { SHARE_VIEWER_URL } from '../src/shared/share';
 import { PROVIDERS, type ChatMessage } from '../src/shared/types';
 import {
   BOOKS_OPENING,
@@ -234,9 +235,29 @@ describe('sharing a use case', () => {
     expect(shareUpTo({ messages: [user('u')] })).toBeUndefined();
   });
 
+  it('reads a share kept beside a recording on the viewer where it is now, one shared before the site moved included', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'use-case-share-'));
+    try {
+      expect(readShare(dir)).toBeUndefined();
+      const before = {
+        url: 'https://agentic-system-lab.github.io/harness-relay/share/#cyyeh/52e54de9aecd4da4f960e139c9722e12',
+        gist: 'https://gist.github.com/cyyeh/52e54de9aecd4da4f960e139c9722e12',
+        files: 1,
+        attachments: [],
+        sharedAt: '2026-11-29T00:00:00.000Z',
+      };
+      writeFileSync(join(dir, 'share.json'), JSON.stringify(before));
+      expect(readShare(dir)).toEqual({ ...before, url: `${SHARE_VIEWER_URL}#cyyeh/52e54de9aecd4da4f960e139c9722e12` });
+      writeFileSync(join(dir, 'share.json'), JSON.stringify({ ...before, url: `${SHARE_VIEWER_URL}#cyyeh/abc` }));
+      expect(readShare(dir)!.url).toBe(`${SHARE_VIEWER_URL}#cyyeh/abc`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('links the conversation as shared, with how many files went along, and the attached files as GitHub shows them', () => {
     const share = {
-      url: 'https://agentic-system-lab.github.io/harness-relay/share/#someone/abc123',
+      url: 'https://harnessrelay.app/share/#someone/abc123',
       files: 2,
       attachments: ['notes.md', '銀行對帳單 10月.csv'],
     };
@@ -244,14 +265,14 @@ describe('sharing a use case', () => {
     expect(en).toBe(
       [
         '<ul class="usecase-links">',
-        '                <li><a href="https://agentic-system-lab.github.io/harness-relay/share/#someone/abc123">Read the whole conversation</a>, as Harness Relay’s Share made it, with the 2 files its replies link to.</li>',
+        '                <li><a href="https://harnessrelay.app/share/#someone/abc123">Read the whole conversation</a>, as Harness Relay’s Share made it, with the 2 files its replies link to.</li>',
         '                <li>Attached to the question: <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/site/assets/media/use-cases/files/reconcile-accounts/en/notes.md">notes.md</a>, <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/site/assets/media/use-cases/files/reconcile-accounts/en/%E9%8A%80%E8%A1%8C%E5%B0%8D%E5%B8%B3%E5%96%AE%2010%E6%9C%88.csv">銀行對帳單 10月.csv</a>.</li>',
         '              </ul>',
       ].join('\n'),
     );
     const zh = useCaseLinks('fix-a-bug', 'zh-TW', { ...share, files: 1, attachments: [] }, 0);
     expect(zh).toBe(
-      '<ul class="usecase-links">\n  <li><a href="https://agentic-system-lab.github.io/harness-relay/share/#someone/abc123">看完整對話</a>：Harness Relay 的「分享」做出的頁面，附上回覆連到的 1 個檔案。</li>\n</ul>',
+      '<ul class="usecase-links">\n  <li><a href="https://harnessrelay.app/share/#someone/abc123">看完整對話</a>：Harness Relay 的「分享」做出的頁面，附上回覆連到的 1 個檔案。</li>\n</ul>',
     );
     expect(useCaseLinks('fix-a-bug', 'en', { ...share, files: 1, attachments: [] }, 0)).toContain('with the file its replies link to.');
     expect(useCaseLinks('fix-a-bug', 'en', { ...share, files: 0, attachments: [] }, 0)).toContain('as Harness Relay’s Share made it.</li>');

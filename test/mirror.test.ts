@@ -446,7 +446,7 @@ describe("the download mirror's codespaces count", () => {
   });
 
   it("refuses a browser's request, which names its page: a web page cannot have its visitors count", async () => {
-    for (const origin of ['https://example.com', 'null', 'https://agentic-system-lab.github.io']) {
+    for (const origin of ['https://example.com', 'null', 'https://harnessrelay.app']) {
       const c = counts();
       const { res } = await count(c, { method: 'POST', headers: { Origin: origin } });
       expect(res.status, origin).toBe(403);

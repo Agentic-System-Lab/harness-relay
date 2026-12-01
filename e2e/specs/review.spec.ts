@@ -35,7 +35,7 @@ async function shareOpenChat(page: Page, relay: RelayServer): Promise<{ html: st
   const dialog = page.getByRole('dialog', { name: 'Share this conversation' });
   await dialog.getByRole('button', { name: 'Create share link' }).click();
   const link = dialog.getByRole('textbox', { name: 'Public link' });
-  await expect(link).toHaveValue(/^https:\/\/agentic-system-lab\.github\.io\/harness-relay\/share\/#relay-e2e\/[0-9a-f]{32}$/);
+  await expect(link).toHaveValue(/^https:\/\/harnessrelay\.app\/share\/#relay-e2e\/[0-9a-f]{32}$/);
   const url = await link.inputValue();
   const gistId = url.split('/').pop()!;
   const html = readFileSync(join(relay.root, 'fake-github', 'gists', gistId, 'index.html'), 'utf8');

@@ -67,7 +67,7 @@ test('Settings keeps the keys, a static preview publishes in one click, and Sett
   await expect(card).not.toContainText(RENDER_KEY);
   await expect(card).toContainText('No app has been published yet.');
   // Each box links its setup guide on the website, in the page's language, in a new tab.
-  const docs = 'https://agentic-system-lab.github.io/harness-relay/docs/conversations/';
+  const docs = 'https://harnessrelay.app/docs/conversations/';
   for (const [box, name, anchor] of [
     [render, 'Set up Render step by step, with screenshots', 'render-setup'],
     [neon, 'Set up Neon step by step, with screenshots', 'neon-setup'],

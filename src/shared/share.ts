@@ -9,7 +9,7 @@
  * signed in ask only 60 times an hour (gistpreview.github.io, which shares were read on before, does):
  * the API only when the raw files cannot say where the gist is.
  */
-export const SHARE_VIEWER_URL = 'https://agentic-system-lab.github.io/harness-relay/share/';
+export const SHARE_VIEWER_URL = 'https://harnessrelay.app/share/';
 
 /**
  * The address of a gist's shared page on the viewer: its owner and id after the `#` (which the browser

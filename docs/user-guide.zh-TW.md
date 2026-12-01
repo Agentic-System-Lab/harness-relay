@@ -90,13 +90,13 @@ Harness Relay 啟動 CLI 時不給它終端機，而太舊的 CLI 會把它不�
 
 除了在終端機執行 `npm start`，也可以把 Harness Relay 安裝成桌面 app，支援 macOS（13 Ventura 以上，Apple Silicon）、Windows 10 以上（x64 或 Arm64），以及有桌面環境的 Linux（x64 或 Arm64）。它在背景執行同一個伺服器，並在它自己的視窗裡顯示已登入的對話，沒有網址列。關掉視窗後，伺服器會繼續執行，選單列或系統匣留著一個圖示，所以手機照常能用。跟 `npm start` 一樣，它需要 agent 的 CLI（可以[從設定頁安裝](#從設定頁安裝-cli)，Claude Code、Codex 與 Copilot 不需要 Node.js 也能裝），編輯與平行模式需要 Git，缺少時會提供安裝按鈕。但不需要 Node.js，只有開源 agent 在完全存取以外執行時例外：它們所在的 Harness Relay 自己的沙箱，需要登入 shell 的 `PATH` 上有 Node.js 22.12 以上，或[設定 → 進階 → 沙箱](#安裝沙箱需要的元件)裝進 app 資料夾的那一份（兩者都沒有的話，它們只能以完全存取執行）。
 
-**安裝。** 從[網站](https://agentic-system-lab.github.io/harness-relay/zh-TW/)（提供最新的正式版本，不提供候選版本：版本結尾是 `-rc` 的，見[版本](#版本)）或 [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases)（也有候選版本）下載你系統的安裝檔。安裝之後，app 會自己更新：正式版本只更新到下一個正式版本，候選版本則會更新到之後的候選版本或正式版本（見下方 **更新**）。
+**安裝。** 從[網站](https://harnessrelay.app/zh-TW/)（提供最新的正式版本，不提供候選版本：版本結尾是 `-rc` 的，見[版本](#版本)）或 [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases)（也有候選版本）下載你系統的安裝檔。安裝之後，app 會自己更新：正式版本只更新到下一個正式版本，候選版本則會更新到之後的候選版本或正式版本（見下方 **更新**）。
 
 - **macOS**：`Harness-Relay-<版本>-mac-arm64.dmg`，給 Apple Silicon 的 Mac。打開後把 Harness Relay 拖到「應用程式」。Intel Mac 沒有 app：請在那裡從原始碼執行 Harness Relay（`npm start`，見[快速開始](../README.zh-TW.md#快速開始)）。2026-11-11 與它的候選版本的 Mac app 是兩種 Mac 通用的，它們的選單找不到之後的版本：請從網站重新下載一次新版。
 - **Windows**：`Harness-Relay-<版本>-win-x64.exe`，Windows on Arm 用 `Harness-Relay-<版本>-win-arm64.exe`。只安裝給你的帳號，不需要系統管理員權限。Windows 11 on Arm 也能執行 x64 版（透過模擬），Windows 10 on Arm 則不行；Arm64 版在兩者上都是原生執行。
 - **Linux**：`Harness-Relay-<版本>-linux-x86_64.AppImage`，64 位元 Arm（aarch64）用 `Harness-Relay-<版本>-linux-arm64.AppImage`。加上執行權限（`chmod +x`）後執行。
 
-網站的下載按鈕會寫出你的系統；瀏覽器有提供處理器時也會分辨（Windows on Arm 上的 Chrome 與 Edge，以及 Linux on Arm 上的任何瀏覽器）。點[下載按鈕旁的安裝指南](https://agentic-system-lab.github.io/harness-relay/zh-TW/#start)即可查看各系統的安裝檔。[查看下載區畫面](media/home-download-zh-TW.webp)。
+網站的下載按鈕會寫出你的系統；瀏覽器有提供處理器時也會分辨（Windows on Arm 上的 Chrome 與 Edge，以及 Linux on Arm 上的任何瀏覽器）。點[下載按鈕旁的安裝指南](https://harnessrelay.app/zh-TW/#start)即可查看各系統的安裝檔。[查看下載區畫面](media/home-download-zh-TW.webp)。
 
 也可以在 clone 下來的資料夾執行 `npm install` 之後自己建置。建置所在系統的安裝檔會放在 `desktop/release/`；`npm run desktop` 則是不安裝、直接執行：
 
@@ -470,7 +470,7 @@ agent 從不使用它的 CLI 自己的提問表單（Claude Code、Codex、Grok�
 2. 按**登入 Microsoft Teams**，開啟 Microsoft 登入頁面，輸入 Relay 顯示的代碼，再用工作或學校帳號登入。讀取頻道訊息所需的委派權限 `ChannelMessage.Read.All` 必須由管理員同意。如果租用戶已授予 Microsoft Graph PowerShell 這項權限，即可沿用既有授權登入。[Microsoft Graph 權限參考](https://learn.microsoft.com/zh-tw/graph/permissions-reference#channelmessagereadall)。在**選擇成員以啟用工具**勾選可以列出團隊、頻道和讀取近期頻道訊息的助理。例如，可以請助理摘要某個頻道最新的討論。
 3. 若要發文，按**開啟發送權限**，在相同租用戶用同一帳號完成第二次裝置登入。在 Relay 聊天貼上 Teams 頻道、聊天或訊息連結，請助理擬稿。在待送出匣核對發送帳號、目的地與全文，再按**確認送出**或**先不要**。在頻道發文會開始新的對話。即使在「完全存取」或自動任務，每則訊息仍需你確認。
 
-Relay 重新啟動後需要再登入。在 Windows 上，Graph PowerShell 可能會記住你選的帳號。[Teams 設定圖解](https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/tools/#microsoft-teams)
+Relay 重新啟動後需要再登入。在 Windows 上，Graph PowerShell 可能會記住你選的帳號。[Teams 設定圖解](https://harnessrelay.app/zh-TW/docs/tools/#microsoft-teams)
 
 #### 從 Relay 發送 Slack 訊息
 
@@ -504,7 +504,7 @@ CLI 自己對這些工具的詢問，由 Harness Relay 直接回答、不顯示�
 
 **用 Google 或 Microsoft 登入（OAuth 2.0）。** 在**郵件**選 **Gmail** 或 **Outlook** 可授予郵件存取權。在**行事曆**選 **Google Calendar** 或 **Outlook** 可授予行事曆存取權。如果另一列已有登入進行中，請先完成或取消該次登入。
 
-**設定帳號登入。** 發行版未內建 Google 或 Microsoft 的 OAuth 用戶端。在**設定 → App 連線 → 登入設定（OAuth 2.0）** 可查看 Google 和 Microsoft 各自的狀態：**未設定**、**已設定**或**已停用**。你可以單獨停用其中一家，暫停該服務提供者的直接連線。Relay 會保留桌面用戶端設定與原有授權，方便之後重新啟用。選取 Gmail、Google Calendar 或 Outlook 後會顯示該服務的登入按鈕。若尚未完成設定或已停用該服務提供者，登入按鈕會停用，旁邊會說明原因並連到對應的圖解教學。初次設定時，按**設定 Google 登入**或**設定 Microsoft 登入**可直接開啟該服務的設定。[Google 設定圖解](https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/tools/#google-oauth-setup) · [Microsoft 設定圖解](https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/tools/#microsoft-oauth-setup) · [查看登入設定](../site/assets/media/docs/tools-oauth-settings-zh-TW.webp) [查看文件目錄展開至 Google 設定圖解的畫面](media/oauth-guide-contents-zh-TW.png)
+**設定帳號登入。** 發行版未內建 Google 或 Microsoft 的 OAuth 用戶端。在**設定 → App 連線 → 登入設定（OAuth 2.0）** 可查看 Google 和 Microsoft 各自的狀態：**未設定**、**已設定**或**已停用**。你可以單獨停用其中一家，暫停該服務提供者的直接連線。Relay 會保留桌面用戶端設定與原有授權，方便之後重新啟用。選取 Gmail、Google Calendar 或 Outlook 後會顯示該服務的登入按鈕。若尚未完成設定或已停用該服務提供者，登入按鈕會停用，旁邊會說明原因並連到對應的圖解教學。初次設定時，按**設定 Google 登入**或**設定 Microsoft 登入**可直接開啟該服務的設定。[Google 設定圖解](https://harnessrelay.app/zh-TW/docs/tools/#google-oauth-setup) · [Microsoft 設定圖解](https://harnessrelay.app/zh-TW/docs/tools/#microsoft-oauth-setup) · [查看登入設定](../site/assets/media/docs/tools-oauth-settings-zh-TW.webp) [查看文件目錄展開至 Google 設定圖解的畫面](media/oauth-guide-contents-zh-TW.png)
 
 - **Google**：在自己的 Google Cloud 專案建立「電腦版應用程式」類型的 OAuth 用戶端。要使用 Gmail，在 OAuth 同意畫面加入範圍 `https://mail.google.com/`。要使用 Google Calendar，啟用 Google Calendar API 與 CalDAV API，並加入範圍 `https://www.googleapis.com/auth/calendar`。若 app 還在「測試」階段，請將自己的帳號加入**測試使用者**。在這個階段，這些範圍的更新權杖會在七天後失效。在 Relay 輸入用戶端 ID 與用戶端密碼，按**儲存**。
 - **Microsoft**：在 Microsoft Entra 系統管理中心註冊支援「任何組織目錄中的帳戶及個人 Microsoft 帳戶」的 app。平台選「行動與桌面應用程式」，允許 Relay 顯示的重新導向網址（例如 `http://localhost/oauth/callback`，連接埠不限）。行事曆需要 Microsoft Graph 的 `Calendars.ReadWrite` 與 `offline_access` 權限，郵件則需加入 Office 365 Exchange Online 的 `IMAP.AccessAsUser.All` 與 `SMTP.Send`。Microsoft 365 信箱需開啟 SMTP AUTH 才能寄信。本機登入請以 `localhost` 或 `127.0.0.1` 開啟 Relay，若以 `[::1]` 開啟 Relay，Microsoft 登入會改用 `localhost` 回呼，因為 Microsoft Entra 不接受 IPv6 回送位址。若要在另一台裝置登入，請開啟「允許公用用戶端流程」。在 Relay 儲存用戶端 ID 與租用戶設定。
@@ -1029,7 +1029,7 @@ Relay 使用固定版本的 Node 映像，取得鎖定的相依套件時需要�
 - **Neon**：個人 API 金鑰（在 Neon 的帳號選單 → **Settings → Personal API keys** 建立；組織的金鑰無法列出你的組織），以及資料庫要放的組織，只有需要資料庫的應用程式會用到。資料庫會建立在離 Render 區域最近的 Neon 區域。
 - **GitHub**：執行 Relay 的電腦上登入的 GitHub CLI（`gh`），和[分享對話](#分享對話)相同。尚未登入時，對話框會帶你登入。
 
-網站上有兩者的圖文步驟說明：[Render](https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/conversations/#render-setup) 與 [Neon](https://agentic-system-lab.github.io/harness-relay/zh-TW/docs/conversations/#neon-setup)；卡片裡每一區也連到它的說明。
+網站上有兩者的圖文步驟說明：[Render](https://harnessrelay.app/zh-TW/docs/conversations/#render-setup) 與 [Neon](https://harnessrelay.app/zh-TW/docs/conversations/#neon-setup)；卡片裡每一區也連到它的說明。
 
 金鑰和其他金鑰一樣保存在憑證儲存區，不會交給 agent。
 

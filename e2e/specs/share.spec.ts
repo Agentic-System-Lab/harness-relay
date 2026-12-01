@@ -25,7 +25,7 @@ import { withClis } from '../support/clis';
 withClis('codex', 'grok');
 
 /** A share's link: the viewer on Harness Relay's website, naming the gist the fake gh made (its owner, relay-e2e, and id). */
-const VIEWER_LINK = /^https:\/\/agentic-system-lab\.github\.io\/harness-relay\/share\/#relay-e2e\/[0-9a-f]{32}$/;
+const VIEWER_LINK = /^https:\/\/harnessrelay\.app\/share\/#relay-e2e\/[0-9a-f]{32}$/;
 
 /** The gist a share's link names. */
 const gistOfLink = (link: string) => link.split('/').pop()!;

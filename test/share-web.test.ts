@@ -57,6 +57,7 @@ import {
 import { quoteElementId, scrollToCenter } from '../src/web/review';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
+import { SITE } from './site-pages';
 
 const msg = (id: string): ChatMessage =>
   ({ id, author: { kind: 'user' }, parts: [], status: 'done', createdAt: 0 }) as unknown as ChatMessage;
@@ -361,14 +362,14 @@ describe('the shared page', () => {
       ['share-brand-name', HARNESS_RELAY_URL],
       ['share-brand-site', HARNESS_RELAY_URL],
     ]);
-    expect(foot).not.toContain('>agentic-system-lab.github.io');
+    expect(foot).not.toContain('>harnessrelay.app');
     // The icon follows the time, and is named for screen readers.
     expect(foot).toContain(
       '<span class="share-brand-shared"><span class="share-brand-note">Shared &lt;today&gt;</span>' +
         `<a class="share-brand-site" href="${HARNESS_RELAY_URL}" target="_blank" rel="noopener noreferrer" ` +
         'aria-label="Harness Relay\'s &quot;website&quot;" title="Harness Relay\'s &quot;website&quot;"><svg class="share"></svg></a></span>',
     );
-    expect(HARNESS_RELAY_URL).toBe('https://agentic-system-lab.github.io/harness-relay/');
+    expect(HARNESS_RELAY_URL).toBe(SITE);
   });
 });
 

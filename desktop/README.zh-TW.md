@@ -2,7 +2,7 @@
 
 # 桌面 app
 
-Harness Relay 的桌面 app（Electron），適用於 macOS、Windows 與 Linux：在背景啟動和 `npm start` 相同的伺服器，在自己的視窗中顯示聊天，並有系統匣選單。使用者從[網站](https://agentic-system-lab.github.io/harness-relay/zh-TW/)或 [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases) 安裝；用法見[使用者說明](../docs/user-guide.zh-TW.md#桌面-app)。
+Harness Relay 的桌面 app（Electron），適用於 macOS、Windows 與 Linux：在背景啟動和 `npm start` 相同的伺服器，在自己的視窗中顯示聊天，並有系統匣選單。使用者從[網站](https://harnessrelay.app/zh-TW/)或 [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases) 安裝；用法見[使用者說明](../docs/user-guide.zh-TW.md#桌面-app)。
 
 這一頁寫給開發桌面 app 的人。細節在開發者說明的[桌面 app](../docs/developer-guide.zh-TW.md#桌面-app)，設計在架構文件的[桌面 app](../docs/architecture.zh-TW.md#桌面-app)。
 

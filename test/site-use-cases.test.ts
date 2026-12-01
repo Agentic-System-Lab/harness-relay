@@ -4,7 +4,7 @@ import { USE_CASES } from '../scripts/demo/use-cases/cases';
 import { USE_CASE_PAGES, useCaseFiles, useCaseMedia } from '../scripts/demo/use-cases/publish';
 import { SHARE_VIEWER_URL } from '../src/shared/share';
 import { gistOf } from '../site/assets/share.js';
-import { markupText, unescapeHtml } from './site-pages';
+import { SITE, markupText, unescapeHtml } from './site-pages';
 
 // The website's use cases: the use-cases page in each language (site/use-cases/, site/zh-TW/use-cases/), each
 // use case's section with its recording, chapters and what was asked, the home pages' list of them, the
@@ -12,7 +12,6 @@ import { markupText, unescapeHtml } from './site-pages';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const exists = (path: string) => existsSync(new URL(`../${path}`, import.meta.url));
-const SITE = 'https://agentic-system-lab.github.io/harness-relay/';
 const LANGS = ['en', 'zh-TW'] as const;
 const HOME = { en: 'site/index.html', 'zh-TW': 'site/zh-TW/index.html' } as const;
 const README = { en: 'README.md', 'zh-TW': 'README.zh-TW.md' } as const;
@@ -66,7 +65,7 @@ function page(lang: (typeof LANGS)[number]) {
 }
 
 /** The repository file a published address is served from. */
-const published = (url: string) => `site/${new URL(url).pathname.replace(/^\/harness-relay\//, '')}`;
+const published = (url: string) => `site/${new URL(url).pathname.replace(/^\//, '')}`;
 
 describe('the use-cases pages', () => {
   it("read a heading's text with no tag left, also one that dropping another would put together", () => {

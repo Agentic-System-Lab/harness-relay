@@ -21,7 +21,7 @@ import type { Messages } from './i18n';
 import { quoteElementId, replyElementId } from './review';
 
 /** Harness Relay's website: every shared page links to it. */
-export const HARNESS_RELAY_URL = 'https://agentic-system-lab.github.io/harness-relay/';
+export const HARNESS_RELAY_URL = 'https://harnessrelay.app/';
 
 /**
  * What a shared page leaves out: the agents' tool calls and thinking (and the to-do lists, permission

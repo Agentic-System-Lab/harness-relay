@@ -2,7 +2,7 @@
 
 # Desktop app
 
-The Harness Relay desktop app (Electron) for macOS, Windows and Linux: the same server `npm start` runs, started in the background, with the chat in a window of its own and a tray menu. People install it from the [website](https://agentic-system-lab.github.io/harness-relay/) or [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases); how to use it is in the [user guide](../docs/user-guide.md#desktop-app).
+The Harness Relay desktop app (Electron) for macOS, Windows and Linux: the same server `npm start` runs, started in the background, with the chat in a window of its own and a tray menu. People install it from the [website](https://harnessrelay.app/) or [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases); how to use it is in the [user guide](../docs/user-guide.md#desktop-app).
 
 This page is for working on it. The details are in the developer guide, [The desktop app](../docs/developer-guide.md#the-desktop-app), and the design in the architecture, [Desktop app](../docs/architecture.md#desktop-app).
 
