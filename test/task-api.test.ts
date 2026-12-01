@@ -161,7 +161,7 @@ describe('task groups API', () => {
     );
   });
 
-  it('gives a chat started in the project, and one moved in, a folder of its own in chats/; one moved out keeps it', async () => {
+  it('puts a chat started in the project, and one moved in, in the project’s folder, its old files in its team’s worktree; one moved out keeps it', async () => {
     const group = await taskGroup();
     const folder = join(root, 'proj-c');
     mkdirSync(folder);
@@ -169,17 +169,17 @@ describe('task groups API', () => {
     await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: folder }));
     const real = realpathSync(folder);
     const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
-    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root };
+    // Sent for other folders: started in the project's folder alone, no chats/ folder made in it.
+    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root, extraCwds: [folder] };
     const started = await json<Conversation>(
       await send('POST', '/api/conversations', { title: 'Write the rules', agents, settings, groupId: group.id }),
     );
-    expect(started.settings.cwd).toMatch(
-      new RegExp(`^${real.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]chats[\\\\/]write-the-rules-[0-9a-f]{4}$`),
-    );
-    expect(readFileSync(join(started.settings.cwd, 'README.md'), 'utf8')).toBe('game\n');
-    expect(store.taskBase(started.id)).toBeTruthy();
+    expect(started.settings.cwd).toBe(real);
+    expect(started.settings.extraCwds).toBeUndefined();
+    expect(existsSync(join(real, 'chats'))).toBe(false);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).threads[0]).toMatchObject({ folder: true });
 
-    // Moved in: a new folder with its old one's files; the old one as it was.
+    // Moved in: its old folder's files in its team's own worktree of the project; the old one as it was.
     const old = join(root, 'old-chat');
     mkdirSync(old);
     writeFileSync(join(old, 'notes.md'), 'mine\n');
@@ -188,21 +188,27 @@ describe('task groups API', () => {
     store.saveMeta(moving);
     await json(await send('PUT', `/api/conversations/mover/group`, { groupId: group.id, confirmTask: true }));
     const moved = store.get('mover')!;
-    expect(moved.settings.cwd.startsWith(join(real, 'chats'))).toBe(true);
-    expect(readFileSync(join(moved.settings.cwd, 'notes.md'), 'utf8')).toBe('mine\n');
-    expect(readFileSync(join(moved.settings.cwd, 'README.md'), 'utf8')).toBe('game\n');
+    expect(moved.settings.cwd).toBe(real);
+    const wt = moved.worktrees['@team']!.find((w) => w.root === real)!;
+    expect(readFileSync(join(wt.path, 'notes.md'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(wt.path, 'README.md'), 'utf8')).toBe('game\n');
+    expect(existsSync(join(real, 'notes.md'))).toBe(false);
     expect(existsSync(join(old, 'notes.md'))).toBe(true);
 
-    // Its working directory is its folder there: never changed to another.
+    // Its working directory is the project's folder alone: never changed to another, nor joined by one.
     await json(await send('PATCH', `/api/conversations/mover`, { settings: { ...moved.settings, cwd: old } }), 409);
+    await json(await send('PATCH', `/api/conversations/mover`, { settings: { ...moved.settings, extraCwds: [old] } }), 409);
+    // Its team's result is shared, not applied.
+    await json(await send('POST', `/api/conversations/mover/agents/@team/apply`, {}), 409);
     // The user shares it: its notes reach the project's folder.
-    expect(await json(await send('POST', `/api/conversations/mover/task-share`, {}))).toMatchObject({ status: 'shared' });
+    expect(await json(await send('POST', `/api/conversations/mover/task-share`, {}))).toMatchObject({
+      status: 'shared',
+      files: ['notes.md'],
+    });
     expect(readFileSync(join(real, 'notes.md'), 'utf8')).toBe('mine\n');
-    // Moved out: it keeps its folder, no longer the project's chat.
-    const kept = moved.settings.cwd;
+    // Moved out: it keeps working in that folder, no longer the project's chat.
     await json(await send('PUT', `/api/conversations/mover/group`, { groupId: null, confirmTask: true }));
-    expect(store.get('mover')!.settings.cwd).toBe(kept);
-    expect(store.taskBase('mover')).toBeUndefined();
+    expect(store.get('mover')!.settings.cwd).toBe(real);
     // Not a project's chat: nothing to share.
     await json(await send('POST', `/api/conversations/mover/task-share`, {}), 409);
   });

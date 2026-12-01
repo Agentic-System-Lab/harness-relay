@@ -666,13 +666,9 @@ const MIGRATIONS: string[] = [
   // it is being made, waits for the user's review or failed; cleared once its chats start or the user sets it
   // aside, and when the project becomes a plain group.
   `ALTER TABLE conversation_groups ADD COLUMN task_plan TEXT;`,
-  // 50: a project's folder (task_root, its root: docs/architecture.md, "Project folders"), and for a chat working in a
-  // folder of its own there (its settings' cwd), the project's snapshot that folder was made from (task_base),
-  // cleared when it leaves the project.
-  `
-  ALTER TABLE conversation_groups ADD COLUMN task_root TEXT;
-  ALTER TABLE conversations ADD COLUMN task_base TEXT;
-  `,
+  // 50: a project's folder (task_root, its root: docs/architecture.md, "Project folders"), its chats' working
+  // directory, which their teams share their own worktrees of back into.
+  `ALTER TABLE conversation_groups ADD COLUMN task_root TEXT;`,
 ];
 
 /**

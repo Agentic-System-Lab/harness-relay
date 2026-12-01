@@ -1098,11 +1098,8 @@ export async function unignoredFiles(dir: string): Promise<string[] | 'too-many'
   return [...new Set(r.stdout.split('\0').filter(Boolean))];
 }
 
-/**
- * Make sure `dir` is inside a git repository, running `git init` when it is not. `extraExcludes`: more
- * lines for the `info/exclude` of a repository made here (a project's `chats/`), never one there before.
- */
-export async function ensureRepo(dir: string, extraExcludes: readonly string[] = []): Promise<{ root: string; created: boolean }> {
+/** Make sure `dir` is inside a git repository, running `git init` when it is not. */
+export async function ensureRepo(dir: string): Promise<{ root: string; created: boolean }> {
   const existing = await repoRoot(dir);
   // e.g. a dotfiles repository in the home directory: every turn would snapshot all of it.
   if (existing && tooBroadRepo(existing)) throw new HttpError(400, t().repoTooBroad(existing));
@@ -1121,7 +1118,7 @@ export async function ensureRepo(dir: string, extraExcludes: readonly string[] =
   // Not through a link either (O_NOFOLLOW where the system has it).
   const fd = openSync(join(info, 'exclude'), constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0));
   try {
-    appendFileSync(fd, `\n# Added by Harness Relay\n${[...DEFAULT_EXCLUDES, ...extraExcludes].join('\n')}\n`);
+    appendFileSync(fd, `\n# Added by Harness Relay\n${DEFAULT_EXCLUDES.join('\n')}\n`);
   } finally {
     closeSync(fd);
   }
@@ -1851,8 +1848,8 @@ export async function applyToWorkingTree(root: string, base: string, head: strin
 }
 
 /**
- * Applies the changes base..head of `root`'s snapshots onto another folder's files (a project chat's folder,
- * a checkout of the project: docs/architecture.md, "Project folders"), checked first against that folder, so that a
+ * Applies the changes base..head of `root`'s snapshots onto another folder's files (a project chat's team's
+ * worktree of the project: docs/architecture.md, "Project folders"), checked first against that folder, so that a
  * conflicting patch changes nothing there. Only files are written, with Harness Relay's repository of `root`,
  * never that folder's `.git`. Null when base..head changes nothing; the conflict, with git's reason.
  */

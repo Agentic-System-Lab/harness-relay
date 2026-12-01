@@ -335,8 +335,8 @@ export const zhTW = {
 
   team: {
     fullInProject:
-      '完全存取沒有沙箱：這個對話的成員會讀得到其他對話的資料夾、能直接改專案資料夾，分享時的密鑰檢查也擋不住。確定要用完全存取嗎？',
-    cwdInProject: '這個對話在專案資料夾裡有自己的資料夾，由 Harness Relay 建立，這裡不能改。',
+      '完全存取沒有沙箱：這個對話的成員會讀得到其他對話的 worktree、能直接改專案資料夾，分享時的密鑰檢查也擋不住。確定要用完全存取嗎？',
+    cwdInProject: '這個對話在專案資料夾裡工作，這裡不能改。團隊在這個對話自己的 worktree 裡修改，再分享到專案。',
     members: '團隊成員',
     currentMembers: '目前的團隊',
     currentNote: '首席成員會為每個新問題重新組隊（也可能沿用這個團隊）。這裡的修改會套用到接下來的回覆。',
@@ -788,7 +788,7 @@ export const zhTW = {
     goalHelp: '一兩句話說明這件事要做到什麼，成員會照著它分工。',
     rootLabel: '專案資料夾',
     rootPlaceholder: '選一個資料夾',
-    rootHelp: '每個對話會在這裡的 chats/ 裡有自己的資料夾；成員讀得到專案資料夾，但只寫自己的。',
+    rootHelp: '專案裡的對話都在這個資料夾裡工作：成員讀得到它，但只改自己對話的 git worktree，再分享到這裡。',
     confirmCreateRoot: (path: string) => `這個資料夾還不存在，要建立嗎？\n\n${path}`,
     files: '檔案',
     filesTitle: (name: string) => `專案「${name}」的檔案`,
@@ -906,9 +906,10 @@ export const zhTW = {
       notShared: {
         secret: '沒有分享到專案：裡面有看起來像密鑰的東西。你可以在看板上看過後仍然分享。',
         conflict: '沒有分享到專案：專案在同樣的地方也改了，先把專案的最新內容帶進來再分享。',
-        nothing: '沒有要分享的：這個對話的資料夾和專案一樣。',
+        busy: '沒有分享到專案：另一個對話正在改專案資料夾，等它做完再分享。',
+        nothing: '沒有要分享的：這個對話的 worktree 和專案一樣。',
         'no-folder': '沒有分享：這個對話不在專案的資料夾裡工作。',
-      } as Record<'secret' | 'conflict' | 'nothing' | 'no-folder', string>,
+      } as Record<'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder', string>,
       purposeSkipped: {
         user: () => '沒有改：你已經寫了這個對話負責什麼',
         empty: () => '沒有改：說明是空的',
@@ -2165,6 +2166,10 @@ export const zhTW = {
     teamResult: '查看團隊的完整結果',
     applying: '套用中…',
     apply: '套用到資料夾',
+    confirmShare:
+      '把團隊在這個對話 worktree 裡的修改分享到專案資料夾？\nHarness Relay 會先檢查有沒有看起來像密鑰的東西、和專案的修改有沒有衝突，再寫進專案資料夾，並告訴專案的其他對話。',
+    sharing: '分享中…',
+    share: '分享到專案',
     stale: '資料夾已更新（已套用其中一份結果）',
     moreLines: (n: number) => `… 還有 ${n} 行未顯示`,
     binary: '二進位檔',

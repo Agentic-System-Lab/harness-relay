@@ -67,6 +67,7 @@ import {
   statusTail,
   type MemberState,
 } from '../chat';
+import { chatProjectFolder } from '../taskGroups';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
@@ -740,6 +741,10 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   convRef.current = state.conv;
   const tRef = useRef(t);
   tRef.current = t;
+  // A project's chat working in its folder: its team's result is shared with the project, not applied.
+  const projectFolder = chatProjectFolder(state.conv ?? undefined, conversations, groups);
+  const projectFolderRef = useRef(projectFolder);
+  projectFolderRef.current = projectFolder;
 
   const onDiff = useCallback((msg: ChatMessage, scope: 'turn' | 'agent') => {
     const c = convRef.current;
@@ -755,10 +760,18 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     }
   }, []);
 
-  const onApply = useCallback(async (agentId: string) => {
+  const onApply = useCallback(async (agentId: string): Promise<string | void> => {
     const c = convRef.current;
     if (!c) return;
     try {
+      if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
+        // Shared as the board's Share is: what looked like a secret shown first, and shared only if the user says so.
+        const k = tRef.current.taskGroup;
+        let r = await api.shareWithProject(c.id);
+        if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? '')))
+          r = await api.shareWithProject(c.id, true);
+        return r.status === 'shared' ? k.part.shared(r.files?.length ?? 0) : k.part.notShared[r.reason ?? 'nothing'];
+      }
       await api.applyAgent(c.id, agentId);
     } catch (e) {
       setError((e as Error).message);
@@ -878,7 +891,10 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   // Only each agent's (or the team's) latest result from its current worktree can be applied.
   const messages = state.conv?.messages;
   const worktrees = state.conv?.worktrees;
-  const applyStates = useMemo(() => findApplyStates(messages ?? [], worktrees ?? {}), [messages, worktrees]);
+  const applyStates = useMemo(
+    () => findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
+    [messages, worktrees, projectFolder],
+  );
   // A string, so that it changes only when a card saves a command: a proposed schedule reads the commands again then.
   const commandsKey = useMemo(() => savedCommandsKey(messages ?? []), [messages]);
 
@@ -1370,6 +1386,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
                 mentionNames={mentionNames}
                 showRound={conv.settings.mode !== 'relay' && conv.settings.rounds > 1}
                 applyState={running ? undefined : applyStates.get(m.id)}
+                sharesTeam={Boolean(projectFolder)}
                 running={running}
                 onPreview={openReplyPreview}
                 onDiff={onDiff}

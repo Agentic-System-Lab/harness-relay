@@ -312,7 +312,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
-const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL, task_base = NULL';
+const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL';
 
 interface TaskCardRow {
   id: string;
@@ -2276,24 +2276,6 @@ export class Store {
     this.db.prepare('UPDATE conversation_groups SET task_root = ? WHERE id = ?').run(root, id);
   }
 
-  /**
-   * The project's snapshot a chat's own folder in it was made from, or last brought up to (`null`: it works in
-   * no project folder).
-   */
-  setTaskBase(convId: string, base: string | null): void {
-    this.db.prepare('UPDATE conversations SET task_base = ? WHERE id = ?').run(base, convId);
-  }
-
-  taskBase(convId: string): string | undefined {
-    const row = this.db.prepare('SELECT task_base FROM conversations WHERE id = ?').get(convId) as { task_base: string | null } | undefined;
-    return row?.task_base ?? undefined;
-  }
-
-  /** Every chat working in a folder of its own in a project, with that folder (its working directory). */
-  projectFolders(): { id: string; cwd: string }[] {
-    return this.db.prepare('SELECT id, cwd FROM conversations WHERE task_base IS NOT NULL').all() as { id: string; cwd: string }[];
-  }
-
   /** The lead member's plan for a project's chats, while it is kept (`null` clears it). */
   setTaskPlan(id: string, plan: ProjectPlan | null): void {
     this.db.prepare('UPDATE conversation_groups SET task_plan = ? WHERE id = ?').run(plan ? JSON.stringify(plan) : null, id);
@@ -2325,14 +2307,18 @@ export class Store {
   /** A task group's threads, the oldest first: each one's title as it is now and its purpose in the task. */
   taskThreads(groupId: string): TaskThread[] {
     const rows = this.db
-      .prepare('SELECT id, title, task_purpose, task_purpose_by, task_base FROM conversations WHERE group_id = ? ORDER BY created_at, id')
+      .prepare('SELECT id, title, cwd, task_purpose, task_purpose_by FROM conversations WHERE group_id = ? ORDER BY created_at, id')
       .all(groupId) as {
       id: string;
       title: string;
+      cwd: string;
       task_purpose: string | null;
       task_purpose_by: string | null;
-      task_base: string | null;
     }[];
+    // Those working in the project's folder (docs/architecture.md, "Project folders"), which can share it.
+    const root = (
+      this.db.prepare('SELECT task_root FROM conversation_groups WHERE id = ?').get(groupId) as { task_root: string | null } | undefined
+    )?.task_root;
     return rows
       .filter((r) => !this.deleted.has(r.id))
       .map((r) => ({
@@ -2341,7 +2327,7 @@ export class Store {
         ...(r.task_purpose
           ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
           : {}),
-        ...(r.task_base ? { folder: true } : {}),
+        ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root ? { folder: true } : {}),
       }));
   }
 

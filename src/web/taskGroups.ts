@@ -7,6 +7,22 @@ import { familyIds } from './sidebar';
  * (`TaskBoard.tsx`).
  */
 
+/**
+ * The project's folder a chat works in (docs/architecture.md, "Project folders"): its project's root, when that is
+ * its working directory, as the sidebar's list and groups say (`undefined` until they have loaded). Its team then
+ * works in its own worktree of it, which it shares with the project rather than applies.
+ */
+export function chatProjectFolder(
+  conv: { id: string; settings: { cwd: string } } | undefined,
+  conversations: readonly Pick<ConversationSummary, 'id' | 'groupId'>[] | undefined,
+  groups: readonly ConversationGroup[] | undefined,
+): string | undefined {
+  if (!conv) return undefined;
+  const groupId = conversations?.find((c) => c.id === conv.id)?.groupId;
+  const root = groupId ? groups?.find((g) => g.id === groupId)?.task?.root : undefined;
+  return root && conv.settings.cwd === root ? root : undefined;
+}
+
 /** A move that takes a chat into or out of a task group: what its warning says (`TaskMoveDialog`). */
 export interface TaskMove {
   convId: string;

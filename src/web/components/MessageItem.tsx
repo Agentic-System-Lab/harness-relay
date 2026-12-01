@@ -943,11 +943,17 @@ interface Props {
   /** Label replies with their round (roundtable / parallel with more than one round). */
   showRound: boolean;
   applyState?: ApplyState;
+  /**
+   * A project's chat working in the project's folder: its team's result is shared with the project (checked
+   * first) rather than applied (docs/architecture.md, "Project folders").
+   */
+  sharesTeam?: boolean;
   /** The team is replying: messages cannot be edited until it stops. */
   running: boolean;
   onPreview?: (messageId: string, agentName: string, path: string) => void;
   onDiff: (msg: ChatMessage, scope: 'turn' | 'agent') => void;
-  onApply: (agentId: string) => Promise<void>;
+  /** Applies (or, `sharesTeam`, shares) a result; what became of it, to show on its card. */
+  onApply: (agentId: string) => Promise<string | void>;
   /** Opens the Files panel on a file a reply made (its result card's Open). */
   onOpenFile?: (place: FilePlace) => void;
   /** Replace a user message and run the team again from it; resolves true once sent. */
@@ -1735,6 +1741,7 @@ export const MessageItem = memo(function MessageItem({
   mentionNames,
   showRound,
   applyState,
+  sharesTeam,
   running,
   onDiff,
   onApply,
@@ -1853,6 +1860,7 @@ export const MessageItem = memo(function MessageItem({
       mentionNames={mentionNames}
       showRound={showRound}
       applyState={applyState}
+      sharesTeam={sharesTeam}
       running={running}
       onDiff={onDiff}
       onApply={onApply}
@@ -1883,6 +1891,7 @@ function AgentMessage({
   mentionNames,
   showRound,
   applyState,
+  sharesTeam,
   running,
   onDiff,
   onApply,
@@ -1909,6 +1918,7 @@ function AgentMessage({
   | 'mentionNames'
   | 'showRound'
   | 'applyState'
+  | 'sharesTeam'
   | 'running'
   | 'onDiff'
   | 'onApply'
@@ -2086,6 +2096,7 @@ function AgentMessage({
             changes={msg.changes}
             agentName={name}
             team={isTeamResult(msg.changes)}
+            shares={Boolean(sharesTeam) && isTeamResult(msg.changes)}
             applyState={applyState}
             onDiff={(scope) => onDiff(msg, scope)}
             onApply={() => onApply(resultOwner(msg) ?? agentId)}

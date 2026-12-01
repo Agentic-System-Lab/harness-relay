@@ -116,7 +116,7 @@ import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
 import { splitTask, type TaskOp } from '../shared/task';
-import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, taskNow } from './taskGroups';
+import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, taskNow } from './taskGroups';
 import { knownSecrets } from './projectSecrets';
 import {
   defaultFixedCommandDeps,
@@ -247,17 +247,7 @@ import {
 } from './checkCommands';
 import { privateRoots } from './agents/open';
 import { agentProtectedReads, protectedReads } from './protect';
-import {
-  chatsDir,
-  copyChatFiles,
-  makeChatFolder,
-  projectBranch,
-  projectBroughtNote,
-  projectConflictNote,
-  projectHead,
-  secretFilesIn,
-  secretsInChange,
-} from './projectFolders';
+import { copyChatFiles, projectBroughtNote, projectConflictNote, projectHead, secretFilesIn, secretsInChange } from './projectFolders';
 import { redactKeyFormats, redactValues } from './redact';
 import { DATA_DIR, OPEN_HOMES_DIR, type SettingsStore } from './settings';
 import type { Store, TaskRequest } from './store';
@@ -768,17 +758,26 @@ export function branchOrigin(
   return branchOfParts([...before, { ...from, afterId: copies[index]!.id }])!;
 }
 
+/** A folder's real path (links resolved), or the path as it is when it cannot be read. */
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** A chat that explores a suggestion (`startExploration`): its first message is the lead agent's prompt. */
+function exploresSuggestion(conv: Conversation): boolean {
+  return conv.messages.some((m) => m.author.kind === 'user' && m.suggested);
+}
+
 /**
  * Where a branch's copied messages end once the messages `dropped` were cut from its end (a retry or an
  * edit): each part that lost its last message ends with the last one left, and one left with nothing
  * goes, so with none of the conversation it was branched from left, it is a branch of the one further
  * up. Undefined once nothing copied is left: it is no longer a branch.
  */
-/** A chat that explores a suggestion (`startExploration`): its first message is the lead agent's prompt. */
-function exploresSuggestion(conv: Conversation): boolean {
-  return conv.messages.some((m) => m.author.kind === 'user' && m.suggested);
-}
-
 export function branchAfterCut(
   conv: Pick<Conversation, 'branch' | 'messages'>,
   dropped: ReadonlySet<string>,
@@ -3441,61 +3440,74 @@ export class Orchestrator {
   }
 
   /**
-   * Gives a chat of a project that has a folder a folder of its own there (`makeChatFolder()`: a checkout of
-   * the project as it is now, `chats/<name>`), as its working directory (its other ones stay), and keeps
-   * the project's snapshot it was made from (`task_base`). `copyFrom`: its old folder, whose files git does
-   * not ignore are copied over (a chat moving in; its old folder is not changed). Nothing when the chat
-   * already works in a folder of this project, or the project has no folder. Returns whether it got one.
+   * Puts a chat of a project that has a folder to work in it (docs/architecture.md, "Project folders"): the
+   * project's folder becomes its only working directory, where its team never writes: it works
+   * in its own worktree of it (`TEAM_WORKTREE`, made before its first turn that writes), which it shares back
+   * (`shareWork()`). `copyFrom`: a folder whose work it brings along (a chat moving in: its old folder, whose
+   * files git does not ignore are copied, the old folder not changed; a branch: the worktree of the chat it was
+   * branched from), copied into that worktree, made now from the project as it is (also for a branch that works
+   * in the project's folder already). Returns whether its working directory changed.
    */
   async giveProjectFolder(convId: string, root: string, copyFrom?: string): Promise<boolean> {
     const conv = this.store.get(convId);
     if (!conv) return false;
-    const chats = chatsDir(root);
-    if (this.store.taskBase(convId) && (conv.settings.cwd === chats || conv.settings.cwd.startsWith(chats + sep))) return false;
-    const { path, base } = await makeChatFolder(root, conv.title, convId);
-    try {
-      if (copyFrom && existsSync(copyFrom)) await copyChatFiles(copyFrom, path, [path, chats]);
-    } catch (err) {
-      await removeWorktree(root, path, projectBranch(convId)).catch(() => undefined);
-      throw err;
+    const moves = conv.settings.cwd !== root || Boolean(conv.settings.extraCwds?.length);
+    // The project's folder alone: its team's worktree of it is the one it shares back.
+    const { extraCwds: _extra, ...rest } = conv.settings;
+    const settings = { ...rest, cwd: root };
+    if (copyFrom && existsSync(copyFrom) && realOf(copyFrom) !== realOf(root)) {
+      const had = this.projectWorktree(conv, root);
+      const wt = await this.makeProjectWorktree(conv, root);
+      try {
+        await copyChatFiles(copyFrom, wt.path, [wt.path, root]);
+      } catch (err) {
+        if (!had) await this.dropProjectWorktree(conv, wt);
+        throw err;
+      }
     }
-    conv.settings = { ...conv.settings, cwd: path };
+    if (!moves) return false;
+    conv.settings = settings;
     this.store.saveMeta(conv);
-    this.store.setTaskBase(convId, base);
+    this.emitConversation(conv);
     return true;
   }
 
+  /** The team's own worktree of the project's folder a chat works in, when it has one not to be made again. */
+  private projectWorktree(conv: Conversation, root: string): AgentWorktree | undefined {
+    return conv.worktrees[TEAM_WORKTREE]?.find((w) => w.root === root && !w.needsReset && existsSync(w.path));
+  }
+
+  /** The team's own worktree of a project's folder, made now from the project as it is when it has none. */
+  private async makeProjectWorktree(conv: Conversation, root: string): Promise<AgentWorktree> {
+    const had = this.projectWorktree(conv, root);
+    if (had) return had;
+    const roots = [...new Set([...(conv.worktrees[TEAM_WORKTREE] ?? []).map((w) => w.root), root])];
+    await this.ownWorktrees(conv, TEAM_WORKTREE, roots, new Map(), (hash, r) => this.teamPlace(conv, hash, r));
+    this.emitConversation(conv);
+    const made = this.projectWorktree(conv, root);
+    if (!made) throw new Error(t().noTeamWorktree);
+    return made;
+  }
+
+  /** Removes one of the team's own worktrees (one made for a move that failed). */
+  private async dropProjectWorktree(conv: Conversation, wt: AgentWorktree): Promise<void> {
+    await removeWorktree(wt.root, wt.path, wt.branch).catch(() => undefined);
+    if (basename(dirname(wt.path)).startsWith(`${TEAM_WORKTREE}-`)) rmSync(dirname(wt.path), { recursive: true, force: true });
+    this.store.deleteWorktree(conv.id, TEAM_WORKTREE, wt.root);
+    conv.worktrees[TEAM_WORKTREE] = (conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => w !== wt);
+    if (!conv.worktrees[TEAM_WORKTREE]!.length) delete conv.worktrees[TEAM_WORKTREE];
+  }
+
   /**
-   * What a member's run may not read, beyond what every run may not (`agentProtectedReads()`): the folders
-   * other chats work in in a project (of any project), other chats' parallel worktrees, and in its own
-   * project's folder the files whose names say they hold secrets (`secretFilesIn()`).
+   * What a member's run may not read, beyond what every run may not (`agentProtectedReads()`): the other
+   * conversations' worktrees (the other chats of a project work in theirs), and in its own project's folder the
+   * files whose names say they hold secrets (`secretFilesIn()`).
    */
   private projectDenials(conv: Conversation): string[] {
-    const mine = cwdsOf(conv.settings);
     const own = Object.values(conv.worktrees ?? {})
       .flat()
       .map((w) => w.path);
     const holds = (dir: string, path: string) => path === dir || path.startsWith(dir + sep);
-    // Every chat's folder in a project's chats/ (one that left its project too), and every chat's working in one.
-    const roots = this.store.listGroups().flatMap((g) => g.task?.root ?? g.keptRoot ?? []);
-    const inChats = roots.flatMap((root) => {
-      try {
-        return readdirSync(chatsDir(root), { withFileTypes: true })
-          .filter((d) => d.isDirectory())
-          .map((d) => join(chatsDir(root), d.name));
-      } catch {
-        return [];
-      }
-    });
-    const others = [
-      ...new Set([
-        ...inChats,
-        ...this.store
-          .projectFolders()
-          .filter((f) => f.id !== conv.id)
-          .map((f) => f.cwd),
-      ]),
-    ].filter((dir) => !mine.some((m) => holds(dir, m) || holds(m, dir)));
     const worktrees = join(DATA_DIR, 'worktrees');
     let theirs: string[] = [];
     try {
@@ -3507,7 +3519,7 @@ export class Orchestrator {
       // No worktrees yet.
     }
     const root = this.store.taskGroupOf(conv.id)?.task?.root;
-    return [...others, ...theirs, ...(root ? secretFilesIn(root) : [])];
+    return [...theirs, ...(root ? secretFilesIn(root) : [])];
   }
 
   /** One share or bringing in at a time in each project's folder (by its root): their git commands and its files. */
@@ -3524,19 +3536,20 @@ export class Orchestrator {
   }
 
   /**
-   * Shares a chat's folder with its project's (docs/architecture.md, "Project folders"): its files recorded on its
-   * branch (`commitWorktree()`), the change since the project's snapshot its folder is based on checked (a file
-   * whose name says it holds secrets, a line holding a key in its maker's format or a value the chat knows is
-   * secret, unless the user said to share anyway: `force`; then the project's changes since, by `checkPatch()`),
-   * applied to the project's folder, which is then recorded; the other chats' changes come back into its folder
-   * (`applyOnto()`), after which it is based on the project as it is, and a project message tells the other chats.
-   * `by`: the agent that wrote `<task-share>`, or the user (the board). Never applies anything partly.
+   * Shares what a chat's team changed in its worktree of the project's folder (docs/architecture.md, "Project
+   * folders"): its files recorded on its branch (`commitWorktree()`), the change since the project's snapshot the
+   * worktree is based on checked (a file whose name says it holds secrets, a line holding a key in its maker's
+   * format or a value the chat knows is secret, unless the user said to share anyway: `force`; then the project's
+   * changes since, by `checkPatch()`), applied to the project's folder (with its lock: never while another
+   * conversation writes there), which is then recorded; the other chats' changes come back into the worktree
+   * (`applyOnto()`), after which it is based on the project as it is, and a project message tells the other
+   * chats. `by`: the agent that wrote `<task-share>`, or the user (the board, a reply's Apply). Never applies
+   * anything partly.
    */
   async shareWork(convId: string, summary: string, by?: AgentConfig, force = false): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const conv = this.store.get(convId);
     const group = this.store.taskGroupOf(convId);
-    const root = group?.task?.root;
-    const base = this.store.taskBase(convId);
+    const root = conv ? projectFolderOf(this.store, conv) : undefined;
     const known = conv ? this.threadSecrets(conv, by) : [];
     const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text.slice(0, TASK_LIMITS.messageChars);
     const result = (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => ({
@@ -3544,32 +3557,43 @@ export class Orchestrator {
       text: blanked,
       ...r,
     });
-    if (!conv || !group || !root || !base) return result({ status: 'skipped', reason: 'no-folder' });
+    if (!conv || !group || !root) return result({ status: 'skipped', reason: 'no-folder' });
     return this.inProject(root, async () => {
-      const branch = projectBranch(convId);
-      await commitWorktree(root, conv.settings.cwd, branch, blanked || 'Shared with the project');
-      const tip = await worktreeHead(root, branch);
-      const changed = await diffFiles(root, base, tip);
+      // Its team never wrote there (or its work was dropped): nothing of its own to share.
+      const wt = this.projectWorktree(conv, root);
+      if (!wt) return result({ status: 'skipped', reason: 'nothing' });
+      await commitWorktree(root, wt.path, wt.branch, blanked || 'Shared with the project');
+      const tip = await worktreeHead(root, wt.branch);
+      const changed = await diffFiles(root, wt.base, tip);
       const files = changed.map((f) => f.path);
       if (!changed.length) return result({ status: 'skipped', reason: 'nothing' });
       if (!force) {
-        const found = await secretsInChange(root, base, tip, changed, known);
+        const found = await secretsInChange(root, wt.base, tip, changed, known);
         if (found.length) return result({ status: 'refused', reason: 'secret', files, detail: found.join('\n') });
       }
-      let patch;
+      // The project's folder is written: never while something else writes in it (a conversation outside the project,
+      // or this one's own write there: an action approved in a read-only turn, a member's parallel result applied).
+      const taken = this.dirLocks.get(root) === conv.id ? { title: conv.title } : this.lockHolder([root], conv);
+      if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
+      this.lockDirs([root], conv);
       try {
-        patch = await checkPatch(root, base, tip);
-      } catch (err) {
-        if (err instanceof HttpError && err.status === 409)
-          return result({ status: 'refused', reason: 'conflict', files, detail: err.message });
-        throw err;
+        let patch;
+        try {
+          patch = await checkPatch(root, wt.base, tip);
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 409)
+            return result({ status: 'refused', reason: 'conflict', files, detail: err.message });
+          throw err;
+        }
+        if (!patch) return result({ status: 'skipped', reason: 'nothing' });
+        await applyPatch(patch);
+      } finally {
+        this.unlockDirs([root], conv.id);
       }
-      if (!patch) return result({ status: 'skipped', reason: 'nothing' });
-      await applyPatch(patch);
-      const head = await projectHead(root);
-      // The others' changes since its folder's base come back (the folder as recorded, `tip`, to the project now).
-      const back = await applyOnto(root, tip, head.commit, conv.settings.cwd).catch(() => ({ conflict: '' }));
-      if (!back || 'files' in back) this.store.setTaskBase(convId, head.commit);
+      const head = await projectHead(root, this.snapshotExcludes());
+      // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
+      const back = await applyOnto(root, tip, head.commit, wt.path).catch(() => ({ conflict: '' }));
+      if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in after sharing');
       this.store.addTaskMessage(
         group.id,
         {
@@ -3586,24 +3610,36 @@ export class Orchestrator {
   }
 
   /**
-   * Brings the project's changes since a chat's folder's base into its folder, at the start of its members'
-   * turns (`applyOnto()`): then its folder is based on the project as it is. Returns what its turn is told: the
-   * files brought in, or (the chat changed the same lines) that they could not be; nothing when nothing changed.
+   * The team's worktree of a project's folder, now holding the project at `head` (with its own work on it): based
+   * on it, and recorded on its branch, so that its result and the next turn's changes are its own work alone.
+   */
+  private async rebaseProjectWorktree(conv: Conversation, wt: AgentWorktree, head: string, message: string): Promise<void> {
+    await commitWorktree(wt.root, wt.path, wt.branch, message);
+    wt.base = head;
+    this.store.saveWorktree(conv.id, TEAM_WORKTREE, wt);
+  }
+
+  /**
+   * Brings the project's changes since a chat's team worktree's base into it, before a member's turn
+   * (`applyOnto()`): then it is based on the project as it is. Returns what its turn is told: the files brought
+   * in, or (the team changed the same lines) that they could not be; nothing when nothing changed, or the
+   * chat's team has no worktree of the project's folder (it is made from the project as it is).
    */
   private async bringProjectIn(conv: Conversation): Promise<string | undefined> {
-    const root = this.store.taskGroupOf(conv.id)?.task?.root;
-    const base = this.store.taskBase(conv.id);
-    if (!root || !base) return undefined;
+    const root = projectFolderOf(this.store, conv);
+    if (!root || !this.projectWorktree(conv, root)) return undefined;
     return this.inProject(root, async () => {
-      const head = await projectHead(root);
-      if (head.tree === (await treeOf(root, base))) return undefined;
-      const brought = await applyOnto(root, base, head.commit, conv.settings.cwd);
+      const wt = this.projectWorktree(conv, root);
+      if (!wt) return undefined;
+      const head = await projectHead(root, this.snapshotExcludes());
+      if (head.tree === (await treeOf(root, wt.base))) return undefined;
+      const brought = await applyOnto(root, wt.base, head.commit, wt.path);
       if (!brought) {
-        this.store.setTaskBase(conv.id, head.commit);
+        await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
         return undefined;
       }
       if ('files' in brought) {
-        this.store.setTaskBase(conv.id, head.commit);
+        await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
         return projectBroughtNote(brought.files.map((f) => f.path));
       }
       return projectConflictNote(brought.conflict);
@@ -3658,16 +3694,18 @@ export class Orchestrator {
 
   /**
    * Starts a project's planned chats: each a new chat in the project, named after its title, what it handles
-   * said as its agents', with auto team (the lead agent designs each one's team, used at once) on the settings
-   * New chat starts with (Approve for me in the default folders, read-only where edit mode is refused there;
-   * Settings' default team checks), its first message sent. `suggested`: the lead agent wrote it and the user
+   * said as its agents', with auto team (the lead agent designs each one's team, used at once) on Approve for me
+   * in the project's folder (its team in its own worktree of it; without one, the default folders, read-only where
+   * edit mode is refused there) with Settings' default team checks, its first message sent. `suggested`: the lead agent wrote it and the user
    * did not review it (the review of approvals never takes it for the user's words). A chat whose run could not
    * start is removed again. Returns their ids.
    */
   async startPlannedThreads(groupId: string, threads: readonly PlannedThread[], suggested: boolean): Promise<string[]> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (!this.store.getGroup(groupId)?.task) throw new HttpError(404, t().groupNotFound);
-    const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    // In the project's folder when it has one, its team in its own worktree of it; else the default folders.
+    const root = this.store.getGroup(groupId)?.task?.root;
+    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const checks = this.settings.checksDefault;
     const base = {
       mode: 'roundtable' as const,
@@ -3698,7 +3736,6 @@ export class Orchestrator {
       this.store.create(chat);
       try {
         this.store.moveToGroup(chat.id, groupId);
-        const root = this.store.getGroup(groupId)?.task?.root;
         if (root) await this.giveProjectFolder(chat.id, root);
         if (thread.purpose) this.store.setTaskPurpose(chat.id, thread.purpose, 'agent');
         if (suggested) this.suggestedNext.add(chat.id);
@@ -4237,10 +4274,12 @@ export class Orchestrator {
       throw err;
     }
     this.store.placeBranch(id, kind === 'topic' ? conv.id : id, kind === 'topic');
-    // A branch that joined a project with a folder works in a folder of its own there, with its source's files.
+    // A branch that joined a project with a folder works in it, its team's worktree of it with its source's work:
+    // its source's team's worktree when it worked there too, else its source's folder.
     const joined = this.store.taskGroupOf(id)?.task?.root;
     if (joined) {
-      await this.giveProjectFolder(id, joined, conv.settings.cwd).catch((err) =>
+      const from = conv.settings.cwd === joined ? this.projectWorktree(conv, joined)?.path : conv.settings.cwd;
+      await this.giveProjectFolder(id, joined, from).catch((err) =>
         console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
       );
       chat = this.store.get(id) ?? chat;
@@ -4415,13 +4454,16 @@ export class Orchestrator {
         dropTeamWorktrees = Boolean(conv.worktrees[TEAM_WORKTREE]?.length);
       };
       // A chat that explores a suggestion, which may run with no one watching, never takes the folders from the
-      // user's own chats: its team works in its own worktree, and what it changes reaches them once applied.
-      if (writes) decide(writes, pending || exploresSuggestion(conv));
+      // user's own chats: its team works in its own worktree, and what it changes reaches them once applied. A
+      // project's chat working in its folder never writes there either: its team works in its own worktree of
+      // it, which it shares back (`shareWork()`).
+      const ownWorktree = exploresSuggestion(conv) || projectFolderOf(this.store, conv) !== undefined;
+      if (writes) decide(writes, pending || ownWorktree);
       beforePost?.();
       // A rewind (a resend or a retry) dropped what the team's worktrees held, marking them for a reset:
-      // it writes in the folders again, unless another conversation does.
+      // it writes in the folders again, unless another conversation does (or it never writes there, above).
       if (writes && pending && !conv.worktrees[TEAM_WORKTREE]?.some((w) => !w.needsReset && writes.includes(w.root))) {
-        decide(writes, false);
+        decide(writes, ownWorktree);
       }
       // Continue and answers to a waiting member stay with the original question, including after reload.
       const previous = conv.messages.findLast((m) => m.usageQuestionId || (m.author.kind === 'user' && !m.queued));
@@ -4907,11 +4949,16 @@ export class Orchestrator {
    * goes by the name the user's has.
    */
   private async prepareTeamWorktrees(conv: Conversation, roots: string[]): Promise<void> {
-    await this.ownWorktrees(conv, TEAM_WORKTREE, roots, new Map(), (hash, root) => ({
+    await this.ownWorktrees(conv, TEAM_WORKTREE, roots, new Map(), (hash, root) => this.teamPlace(conv, hash, root));
+    this.emitConversation(conv);
+  }
+
+  /** Where the team's own worktree of a repository goes (by its root's short hash), named as the repository is, and its branch. */
+  private teamPlace(conv: Conversation, hash: string, root: string): { path: string; branch: string } {
+    return {
       path: join(DATA_DIR, 'worktrees', conv.id, `${TEAM_WORKTREE}-${hash}`, basename(root) || 'root'),
       branch: `relay/${conv.id.slice(0, 8)}/${TEAM_WORKTREE}`,
-    }));
-    this.emitConversation(conv);
+    };
   }
 
   /**
@@ -5004,6 +5051,8 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     const team = agentId === TEAM_WORKTREE;
+    // A project's chat puts its team's work into the project's folder by sharing it (`shareWork()`), checked first.
+    if (team && projectFolderOf(this.store, conv)) throw new HttpError(409, t().projectApplyShares);
     if (!conv.worktrees[agentId]?.length) throw new HttpError(404, team ? t().noTeamWorktree : t().noWorktree);
     if (conv.worktrees[agentId]!.some((w) => w.needsReset)) throw new HttpError(409, t().resultStale);
     const abort = new AbortController();
@@ -7262,6 +7311,14 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'message', message: msg });
       this.store.saveMessage(conv.id, msg, true);
     };
+    // The project's changes since its team's worktree's base, brought into it first (a project's chat), before
+    // the turn's starting point is taken: they are the project's, not this member's.
+    const brought = run.ws.team
+      ? await this.bringProjectIn(conv).catch((err: Error) => {
+          console.warn("[orchestrator] could not bring a project's changes into a chat's worktree:", err.message);
+          return undefined;
+        })
+      : undefined;
     try {
       // Settings from before the check (or changed since): edit mode in Harness Relay's own folder.
       const refusal = relayFolderRefusal(conv.settings, agentFolderOptions(this.settings));
@@ -7283,7 +7340,7 @@ export class Orchestrator {
         // The folder each repository is named by: the first working directory in it.
         const named = (root: string) => run.ws.folders!.find((f) => f.root === root)!.cwd;
         workspace = run.ws.team
-          ? { kind: 'team', folders }
+          ? { kind: 'team', folders, ...(projectFolderOf(this.store, conv) ? { project: true } : {}) }
           : {
               kind: 'isolated',
               folders,
@@ -7651,11 +7708,6 @@ export class Orchestrator {
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
         const tasked = taskNow(this.store, conv, seen);
         taskReadSeq = tasked?.readSeq;
-        // The project's changes since its folder's base, brought into this chat's folder first (a project's).
-        const brought = await this.bringProjectIn(conv).catch((err: Error) => {
-          console.warn("[orchestrator] could not bring a project's changes into a chat's folder:", err.message);
-          return undefined;
-        });
         prompt = buildTurnPrompt(
           conv,
           agent,

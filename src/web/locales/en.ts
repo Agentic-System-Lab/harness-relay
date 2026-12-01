@@ -317,8 +317,9 @@ export const en: Messages = {
 
   team: {
     fullInProject:
-      'Full access has no sandbox: this chat’s members can read the other chats’ folders and change the project’s folder directly, past the checks a share goes through. Use Full access anyway?',
-    cwdInProject: 'This chat works in a folder of its own in the project’s folder, made by Harness Relay: it isn’t changed here.',
+      'Full access has no sandbox: this chat’s members can read the other chats’ worktrees and change the project’s folder directly, past the checks a share goes through. Use Full access anyway?',
+    cwdInProject:
+      'This chat works in the project’s folder: it isn’t changed here. Its team makes changes in this chat’s own worktree, then shares them with the project.',
     members: 'Team members',
     currentMembers: 'Current team',
     currentNote:
@@ -753,7 +754,8 @@ export const en: Messages = {
     goalHelp: 'A sentence or two on what the work should achieve; members split the work by it.',
     rootLabel: 'Project folder',
     rootPlaceholder: 'Choose a folder',
-    rootHelp: 'Each chat gets a folder of its own in its chats/ folder; members read the project’s folder but write only in their own.',
+    rootHelp:
+      'The project’s chats all work in this folder: members read it, but change only their chat’s own git worktree, then share with it.',
     confirmCreateRoot: (path) => `This folder isn’t there yet. Create it?\n\n${path}`,
     files: 'Files',
     filesTitle: (name) => `Files of “${name}”`,
@@ -879,7 +881,8 @@ export const en: Messages = {
       notShared: {
         secret: 'Not shared with the project: something in it looks like a secret. You can look and share it anyway from the board.',
         conflict: 'Not shared with the project: the project changed the same places; bring its latest in first, then share again.',
-        nothing: 'Nothing to share: this chat’s folder is the same as the project’s.',
+        busy: 'Not shared with the project: another chat is changing the project’s folder. Share again once it’s done.',
+        nothing: 'Nothing to share: this chat’s worktree is the same as the project’s folder.',
         'no-folder': 'Not shared: this chat doesn’t work in the project’s folder.',
       },
       purposeSkipped: {
@@ -2146,6 +2149,10 @@ export const en: Messages = {
     teamResult: "View the team's full result",
     applying: 'Applying…',
     apply: 'Apply to folder',
+    confirmShare:
+      "Share the team's changes from this chat's worktree with the project?\nHarness Relay checks them first for what looks like a secret and for conflicts with the project's changes, then writes them into the project's folder and tells the project's other chats.",
+    sharing: 'Sharing…',
+    share: 'Share with the project',
     stale: 'Folder updated (one of the results was applied)',
     moreLines: (n) => `… ${n} more lines not shown`,
     binary: 'binary',

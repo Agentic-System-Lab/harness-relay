@@ -78,7 +78,7 @@ const DIRECTIVES = {
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
   plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
   share:
-    "in a project's chat working in a folder of its own, end the reply with a <task-share> block sharing it with the project's folder, saying what the user said",
+    "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
   planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
 };
 

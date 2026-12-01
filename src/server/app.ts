@@ -88,7 +88,7 @@ import {
   REVISE_REQUEST_MAX,
 } from '../shared/types';
 import { plannedThreads } from './projectPlan';
-import { chatsDir, projectRoot } from './projectFolders';
+import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
@@ -196,7 +196,7 @@ import { existingFolder, systemFolderPicker, type FolderPicker } from './folderP
 import { nextRun, validTimeZone, watchOf } from '../shared/schedule';
 import { proposalUpdate } from '../shared/scheduleProposal';
 import { checkReorganize } from './grouping';
-import { cardStatus, changesTask, taskText, threadOf } from './taskGroups';
+import { cardStatus, changesTask, projectFolderOf, taskText, threadOf } from './taskGroups';
 import { currentLang, parseLang, t, withLang } from './i18n';
 import { testPayload, type AlertWatcher } from './alerts';
 import type { PushService } from './push';
@@ -1887,8 +1887,8 @@ export function createApp({
     if (!resume) {
       store.create(conv, request);
       // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
-      // the project. No warning: a new chat holds nothing to share yet. In a project with a folder, it works
-      // in a folder of its own there.
+      // the project. No warning: a new chat holds nothing to share yet. In a project with a folder, it works in
+      // the project's folder, its team in its own worktree of it.
       if (groupId) {
         store.moveToGroup(conv.id, groupId);
         const root = store.getGroup(groupId)?.task?.root;
@@ -1945,8 +1945,11 @@ export function createApp({
       // Auto team: the lead agent designs the team for each question, starting with the first.
       // The agents first: creating a missing working directory is a side effect.
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, limits.maxTeamAgents);
-      refuseRelayFolderFirst(b.settings, defaultCwds());
-      const s = validateSettings(b.settings, defaultCwds(), b.createCwd === true);
+      // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
+      const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
+      const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
+      refuseRelayFolderFirst(asked, defaultCwds());
+      const s = validateSettings(asked, defaultCwds(), b.createCwd === true);
       const conv: Conversation = {
         id: randomUUID(),
         title: String(b.title ?? '').trim() || t().defaultTitle,
@@ -2062,8 +2065,10 @@ export function createApp({
       // After the agents: creating a missing working directory is a side effect.
       if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
       const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
-      // A project's chat works in its folder there (its share's source): never moved to another.
-      if (store.taskBase(conv.id) && next.cwd !== conv.settings.cwd) throw new HttpError(409, t().projectCwdFixed);
+      // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
+      if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
+        throw new HttpError(409, t().projectCwdFixed);
+      }
       refuseRelayFolder(next);
       // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
       // design (the next question is designed again).
@@ -2099,14 +2104,11 @@ export function createApp({
     const groupId = b.groupId === null || b.groupId === undefined || b.groupId === '' ? null : String(b.groupId);
     if (groupId !== null && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
     if (b.confirmTask !== true && changesTask(store, conv.id, groupId)) throw new HttpError(409, t().taskMoveUnconfirmed);
-    // Into a project with a folder: each chat of the family that moves gets a folder of its own there, with the
-    // files of its old one (which stays as it was); never while its agents are at work in the old one.
+    // Into a project with a folder: each chat of the family that moves works in the project's folder, its team in
+    // its own worktree of it, which gets the files of its old folder (that stays as it was); never while its
+    // agents are at work in the old one.
     const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
-    const inside = (id: string) => {
-      const cwd = store.get(id)?.settings.cwd ?? '';
-      return Boolean(store.taskBase(id)) && root !== undefined && cwd.startsWith(chatsDir(root) + sep);
-    };
-    const moving = root ? store.family(conv.id).filter((id) => !inside(id)) : [];
+    const moving = root ? store.family(conv.id).filter((id) => store.get(id)?.settings.cwd !== root) : [];
     if (moving.some((id) => orchestrator.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
     const before = store.familyGroupOf(conv.id);
     store.moveToGroup(conv.id, groupId);
@@ -2825,8 +2827,8 @@ export function createApp({
 
   /** The folder a files request names (`root`: a `FileRoot.id`, `cwd` when absent) and the path inside it. */
   /**
-   * The folders a files request may read: a conversation's (`fileRoots()`, a chat in a project's folder opened
-   * at its own there), or on a project's board (`/api/groups/:id/files…`) the project's folder alone.
+   * The folders a files request may read: a conversation's (`fileRoots()`), or on a project's board
+   * (`/api/groups/:id/files…`) the project's folder alone.
    */
   function scopeRoots(c: Context): ReturnType<typeof fileRoots> {
     const id = c.req.param('id') ?? '';
@@ -2836,7 +2838,7 @@ export function createApp({
       return [{ id: 'cwd', path: root }];
     }
     const conv = getConv(id);
-    return fileRoots(conv, store.taskGroupOf(conv.id)?.task?.root);
+    return fileRoots(conv);
   }
 
   /** A files read for a conversation and, the same, for a project's board. */
@@ -2945,7 +2947,7 @@ export function createApp({
   function writableRoot(convId: string, rootId: unknown): string {
     if (rootId !== undefined && typeof rootId !== 'string') throw new HttpError(400, t().invalidField('root'));
     const conv = getConv(convId);
-    const root = fileRoots(conv, store.taskGroupOf(conv.id)?.task?.root).find((r) => r.id === (rootId || 'cwd'));
+    const root = fileRoots(conv).find((r) => r.id === (rootId || 'cwd'));
     if (!root) throw new HttpError(404, t().fileRootNotFound);
     const readOnly = rootReadOnly(root, agentFolderOptions(settings));
     if (readOnly) throw new HttpError(403, readOnly);

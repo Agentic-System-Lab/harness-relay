@@ -34,6 +34,8 @@ export interface NewChatDraft {
   files: PendingFile[];
   question: string;
   team?: Team;
+  /** The project's folder the team was set for (New chat in a project), or none: it is used only there. */
+  teamFor?: string;
 }
 export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
@@ -69,7 +71,11 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
     onDraft(next);
   };
 
-  const team = draft.team ?? defaults;
+  // In a project with a folder: its folder, on Approve for me (edit mode is allowed there: it was checked when it
+  // was set), its team in its own worktree of it. A team set on another page (New chat's own, another project's)
+  // is not used here, nor one set here on those.
+  const root = project?.task?.root;
+  const team = draft.team && draft.teamFor === root ? draft.team : defaults;
   const appChoices = useDraftApps(appStatus, draft.apps ?? [], (apps) => onDraft({ ...draft, apps }), team?.settings.permission);
 
   useEffect(() => {
@@ -82,10 +88,10 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         setDefaults(
           autoTeam(
-            cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
+            root ? [root] : cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
             lastAutoConfirm(),
             settings.checksDefault,
-            settings.defaultEditRefused,
+            root ? false : settings.defaultEditRefused,
           ),
         );
       })
@@ -95,7 +101,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
     return () => {
       current = false;
     };
-  }, [lang]);
+  }, [lang, root]);
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
@@ -199,7 +205,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
         </summary>
         <CreationOptions
           team={team}
-          onTeam={(next) => update({ team: next })}
+          onTeam={(next) => update({ team: next, teamFor: root })}
           providers={providers}
           catalog={catalog}
           onDrafting={setDrafting}
@@ -207,11 +213,15 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
           inProject={Boolean(project?.task?.root)}
         />
         {/* How the team starts and its review, then its templates, then the team checks. */}
-        <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />
+        <CreationTeamOptions
+          team={team}
+          onTeam={(next) => onDraft({ ...draft, team: next, teamFor: root })}
+          automaticLabel={t.newChat.startImmediately}
+        />
         <TemplateLibrary providers={providers} catalog={catalog} />
         <CreationChecks
           team={team}
-          onTeam={(next) => update({ team: next })}
+          onTeam={(next) => update({ team: next, teamFor: root })}
           providers={providers}
           catalog={catalog}
           onDrafting={setDrafting}

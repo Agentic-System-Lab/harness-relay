@@ -201,6 +201,15 @@ export function applyTaskOps(
   return { groupId: group.id, name: group.name, actions };
 }
 
+/**
+ * The project's folder a chat works in (docs/architecture.md, "Project folders"): its project's root, when that is
+ * its working directory. Its team then never writes there: it works in its own worktree of it, which it shares.
+ */
+export function projectFolderOf(store: Store, conv: Pick<Conversation, 'id' | 'settings'>): string | undefined {
+  const root = store.taskGroupOf(conv.id)?.task?.root;
+  return root && conv.settings.cwd === root ? root : undefined;
+}
+
 /** How a member's `seen` keeps the task group it heard last (`task:<group>:<digest>`) and the task's messages it took (`task-read:<group>:<seq>`). */
 export const TASK_SEEN = 'task:';
 export const TASK_READ_SEEN = 'task-read:';
@@ -231,7 +240,7 @@ export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<stri
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   const root = group.task.root;
-  const folders = root ? { root, ...(store.taskBase(conv.id) ? { own: conv.settings.cwd } : {}) } : undefined;
+  const folders = root ? { root, ...(conv.settings.cwd === root ? { inIt: true } : {}) } : undefined;
   const context = taskContext({
     name: group.name,
     goal: group.task.goal,

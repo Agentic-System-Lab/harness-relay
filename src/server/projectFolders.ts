@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
@@ -13,49 +12,23 @@ import {
   writeSync,
   type Dirent,
 } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import type { FileChange } from '../shared/types';
 import { redactKeyFormats } from './redact';
-import { createWorktree, DEFAULT_EXCLUDES, diffText, ensureRepo, snapshot, unignoredFiles } from './workspace';
+import { DEFAULT_EXCLUDES, diffText, ensureRepo, snapshot, unignoredFiles } from './workspace';
 
 /*
- * Project folders (docs/architecture.md, "Project folders"): a project's folder, its root, is a git repository;
- * each chat of the project works in a folder of its own in it, `chats/<name>`, a checkout of the project
- * as it was (`createWorktree()`, from Harness Relay's snapshot of the root without `chats/`), whose files
- * Harness Relay records on the chat's branch in its own repository of the root (`projectBranch()`). The
- * other chats' folders, and files of the root whose names say they hold secrets, are kept from each run.
+ * Project folders (docs/architecture.md, "Project folders"): a project's folder, its root, is a git repository and
+ * the working directory of each of its chats, whose team never writes in it: it works in its own worktree of it
+ * (the orchestrator's team worktree, `TEAM_WORKTREE`, in Harness Relay's data folder), made from Harness Relay's
+ * snapshot of the root, and shares what it changed back into the root, checked first. The other chats'
+ * worktrees, and files of the root whose names say they hold secrets, are kept from each run.
  */
-
-/** The folder of a project's root its chats' folders are in. */
-export const CHATS_DIR = 'chats';
-
-export const chatsDir = (root: string): string => join(root, CHATS_DIR);
-
-/** A chat's branch in Harness Relay's repository of its project's root, where its folder's files are recorded. */
-export const projectBranch = (convId: string): string => `relay-project/${convId}`;
 
 /** How much a chat moving into a project brings from its old folder at most. */
 export const PROJECT_COPY_LIMITS = { files: 20_000, bytes: 512 * 1024 * 1024 } as const;
-
-/**
- * A chat's folder name: its title as letters and digits (any script) joined by `-`, cut to 40, and a short
- * random part, so that it is recognized in an editor and never the same as another's (`chat` for a title
- * with neither).
- */
-export function chatFolderName(title: string, random = randomBytes(3).toString('hex').slice(0, 4)): string {
-  const slug = [
-    ...title
-      .normalize('NFKC')
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, '-')
-      .replace(/^-+|-+$/g, ''),
-  ]
-    .slice(0, 40)
-    .join('');
-  return `${slug.replace(/-+$/, '') || 'chat'}-${random}`;
-}
 
 /** `.env` files of the folder's own (`.env`, `.env.local`…), not a template of one. */
 const ENV_NAME = /^\.env(\..+)?$/i;
@@ -79,36 +52,22 @@ export function secretFile(name: string): boolean {
 }
 
 /**
- * A folder made a project's root: a git repository's own top folder (one made here, with `chats/` left out of
- * git), never a folder inside another repository, which would take that repository's other files in.
- * Returns its real path.
+ * A folder made a project's root: a git repository's own top folder (one made here if it is none), never a
+ * folder inside another repository, which would take that repository's other files in. Returns its real path.
  */
 export async function projectRoot(dir: string): Promise<string> {
-  const { root } = await ensureRepo(dir, [`${CHATS_DIR}/`]);
+  const { root } = await ensureRepo(dir);
   const real = realpathSync(dir);
   if (root !== real) throw new HttpError(400, t().projectRootInRepo(root));
   return root;
 }
 
-/** The project as it is now: Harness Relay's snapshot of its root, its chats' folders left out. */
-export function projectHead(root: string): Promise<{ commit: string; tree: string }> {
-  return snapshot(root, [chatsDir(root)]);
-}
-
 /**
- * A new folder for a chat in the project, `chats/<name>`, a checkout of the project as it is now, its files
- * recorded on the chat's branch (`projectBranch()`). Returns where, and the snapshot it was made from.
+ * The project as it is now: Harness Relay's snapshot of its root, with what its runs' snapshots leave out
+ * (`exclude`), so that it is the snapshot a chat's team worktree is made from.
  */
-export async function makeChatFolder(root: string, title: string, convId: string): Promise<{ path: string; base: string }> {
-  const chats = chatsDir(root);
-  if (existsSync(chats) && !lstatSync(chats).isDirectory()) throw new HttpError(409, t().projectChatsNotFolder(chats));
-  mkdirSync(chats, { recursive: true });
-  let path = join(chats, chatFolderName(title));
-  for (let i = 0; existsSync(path) && i < 8; i++) path = join(chats, chatFolderName(title));
-  if (existsSync(path)) throw new HttpError(409, t().projectChatsNotFolder(path));
-  const head = await projectHead(root);
-  await createWorktree(root, path, projectBranch(convId), head.commit);
-  return { path, base: head.commit };
+export function projectHead(root: string, exclude: string[] = []): Promise<{ commit: string; tree: string }> {
+  return snapshot(root, exclude);
 }
 
 const SKIPPED_DIRS = new Set(DEFAULT_EXCLUDES.filter((e) => e.endsWith('/')).map((e) => e.slice(0, -1)));
@@ -120,7 +79,7 @@ const within = (path: string, dir: string) => path === dir || path.startsWith(di
  * The files of a chat's old folder, copied into its new one when it moves into a project: what git does not
  * ignore there (tracked, or untracked and not ignored), or, in a folder that is no repository, everything but
  * `.git`, the folders of packages and builds Harness Relay leaves out of repositories, and `.env` files.
- * Never through a link, nor from inside `skip` (the new folder, the project's chats). The old folder is not
+ * Never through a link, nor from inside `skip` (the worktree, the project's folder). The old folder is not
  * changed. Returns how many files were copied; a folder holding more than `PROJECT_COPY_LIMITS` is refused.
  */
 export async function copyChatFiles(from: string, to: string, skip: readonly string[] = []): Promise<number> {
@@ -209,7 +168,7 @@ const SECRET_WALK = { depth: 4, entries: 5000 } as const;
 
 /**
  * The files (and folders) of a project's root whose names say they hold secrets (`secretFile()`), which its
- * chats' runs may not read: not in `chats/`, `.git` or the folders of packages and builds, to a few levels.
+ * chats' runs may not read: not in `.git` or the folders of packages and builds, to a few levels.
  */
 export function secretFilesIn(root: string): string[] {
   const out: string[] = [];
@@ -229,19 +188,11 @@ export function secretFilesIn(root: string): string[] {
         continue;
       }
       if (!e.isDirectory() || depth >= SECRET_WALK.depth || e.name === '.git' || SKIPPED_DIRS.has(e.name)) continue;
-      if (dir === root && e.name === CHATS_DIR) continue;
       go(path, depth + 1);
     }
   };
   go(root, 1);
   return out;
-}
-
-/** A path's place under a folder, with `/` (for the Files panel's start), or undefined when it is not inside. */
-export function placeIn(root: string, path: string): string | undefined {
-  const rel = relative(root, path);
-  if (!rel || rel.startsWith('..') || rel.includes(`..${sep}`)) return undefined;
-  return rel.split(sep).join('/');
 }
 
 /**
@@ -275,13 +226,13 @@ export async function secretsInChange(
   return [...found.values()];
 }
 
-/** What a chat's turn is told when the project's changes were brought into its folder. */
+/** What a chat's turn is told when the project's changes were brought into its team's worktree. */
 export function projectBroughtNote(files: readonly string[]): string {
   const shown = files.slice(0, 20).join(', ') + (files.length > 20 ? ` and ${files.length - 20} more` : '');
-  return `The project's folder changed since this chat's folder was last brought up to date (another chat shared its work, or the user changed it): its changes were brought into your folder: ${shown}.`;
+  return `The project's folder changed since your team's worktree was last brought up to date (another chat shared its work, or the user changed it): its changes were brought into your worktree: ${shown}.`;
 }
 
-/** What a chat's turn is told when the project's changes could not be brought into its folder. */
+/** What a chat's turn is told when the project's changes could not be brought into its team's worktree. */
 export function projectConflictNote(reason: string): string {
-  return `The project's folder changed since this chat's folder was last brought up to date, but its changes could not be brought into your folder, which changed the same lines (git: ${reason.replace(/\s+/g, ' ').slice(0, 300)}). Read the project's version in its folder, bring what you need into your files, and share again with <task-share>.`;
+  return `The project's folder changed since your team's worktree was last brought up to date, but its changes could not be brought into your worktree, which changed the same lines (git: ${reason.replace(/\s+/g, ' ').slice(0, 300)}). Read the project's version in its folder, bring what you need into your files, and share again with <task-share>.`;
 }

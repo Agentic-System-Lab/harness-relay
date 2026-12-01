@@ -71,8 +71,6 @@ export function FileBrowser({
   useDialog(dialog, () => leaving(onClose));
   const last = lastPlace.get(conv.id);
   const start = last ?? { root: 'cwd', dir: '' };
-  /** Not yet where its root says it opens (a chat in a project's folder opens at its own): once, at the first listing. */
-  const atStart = useRef(!last);
   const [root, setRoot] = useState(start.root);
   /** The root on screen now, for what ends after it may have changed. */
   const rootNow = useRef(root);
@@ -101,11 +99,7 @@ export function FileBrowser({
     setListError('');
     api.listFiles(conv.id, root, dir).then(
       (l) => {
-        if (!live) return;
-        const opensAt = atStart.current ? l.roots.find((r) => r.id === root)?.start : undefined;
-        atStart.current = false;
-        if (opensAt && !dir) setDir(opensAt);
-        else setListing(l);
+        if (live) setListing(l);
       },
       (e: Error) => {
         if (!live) return;

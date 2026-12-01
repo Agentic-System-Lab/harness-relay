@@ -146,14 +146,15 @@ describe('snapshot', () => {
   });
 
   it('leaves out a folder the repository’s own rules ignore already, with everything else taken', async () => {
-    await ensureRepo(repo, ['chats/']);
-    mkdirSync(join(repo, 'chats', 'a-1234'), { recursive: true });
-    writeFileSync(join(repo, 'chats', 'a-1234', 'notes.md'), 'x\n');
+    await ensureRepo(repo);
+    writeFileSync(join(repo, '.gitignore'), 'scratch/\n');
+    mkdirSync(join(repo, 'scratch', 'a-1234'), { recursive: true });
+    writeFileSync(join(repo, 'scratch', 'a-1234', 'notes.md'), 'x\n');
     writeFileSync(join(repo, 'new.ts'), 'export {};\n');
-    const shot = await snapshot(repo, [join(repo, 'chats')]);
+    const shot = await snapshot(repo, [join(repo, 'scratch')]);
     const paths = await treePaths(repo, shot.commit);
     expect(paths.has('new.ts')).toBe(true);
-    expect([...paths].some((p) => p.startsWith('chats'))).toBe(false);
+    expect([...paths].some((p) => p.startsWith('scratch'))).toBe(false);
   });
 
   it('captures tracked and untracked files without touching HEAD, index or files', async () => {

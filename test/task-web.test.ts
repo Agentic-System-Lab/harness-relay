@@ -1,11 +1,11 @@
 /*
  * Task groups in the page (src/web/taskGroups.ts, src/web/route.ts): which moves warn and what about,
- * the board's columns and threads, and the board's own route.
+ * the board's columns and threads, the board's own route, and which chat works in its project's folder.
  */
 import { describe, expect, it } from 'vitest';
 import type { ConversationGroup, ConversationSummary, TaskCard } from '../src/shared/types';
 import { hashFor, routeFromHash } from '../src/web/route';
-import { boardColumns, boardProgress, taskGroupName, taskMove, taskThreads } from '../src/web/taskGroups';
+import { boardColumns, boardProgress, chatProjectFolder, taskGroupName, taskMove, taskThreads } from '../src/web/taskGroups';
 import { segments, shownSegments } from '../src/web/chat';
 
 const conv = (id: string, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
@@ -116,5 +116,21 @@ describe('the board', () => {
     expect(hashFor({ page: 'new' })).toBe('#/new');
     expect(routeFromHash('#/new/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/new/%E0%A4%A')).toEqual({ page: 'new' });
+  });
+});
+
+describe('a chat in its project’s folder', () => {
+  const withRoot: ConversationGroup[] = [{ id: 'p', name: 'Game', task: { goal: 'Ship', since: 1, root: '/work/game' } }, ...groups];
+  const list = [conv('c1', { groupId: 'p' }), conv('c2', { groupId: 'task' }), conv('c3')];
+
+  it('works there when its project’s folder is its working directory, as the sidebar’s list says', () => {
+    expect(chatProjectFolder({ id: 'c1', settings: { cwd: '/work/game' } }, list, withRoot)).toBe('/work/game');
+    // Its own folder (a chat from before the project had one), a project without a folder, no project.
+    expect(chatProjectFolder({ id: 'c1', settings: { cwd: '/work/other' } }, list, withRoot)).toBeUndefined();
+    expect(chatProjectFolder({ id: 'c2', settings: { cwd: '/work/game' } }, list, withRoot)).toBeUndefined();
+    expect(chatProjectFolder({ id: 'c3', settings: { cwd: '/work/game' } }, list, withRoot)).toBeUndefined();
+    // Until the list and groups have loaded.
+    expect(chatProjectFolder({ id: 'c1', settings: { cwd: '/work/game' } }, undefined, withRoot)).toBeUndefined();
+    expect(chatProjectFolder(undefined, list, withRoot)).toBeUndefined();
   });
 });

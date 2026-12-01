@@ -113,9 +113,15 @@ export function resultOwner(m: ChatMessage): string | undefined {
  * recreated from new snapshots (`base`) under the same branch name; the first result made in one starts
  * from its base, so an agent with no result starting there has nothing in its current worktrees yet.
  * A result changes one or more repositories (one worktree of the agent's each): each must be current.
- * Applying applies all of the agent's worktrees; it is stale once any of them needs a reset.
+ * Applying applies all of the agent's worktrees; it is stale once any of them needs a reset. `rebased`: the owner
+ * whose worktrees are brought up to date in place (a project's chat's team, whose worktree's base moves each time
+ * it shares or the project's changes come in): its latest result is in its current worktrees until they need a reset.
  */
-export function applyStates(messages: ChatMessage[], worktrees: Record<string, AgentWorktree[]>): Map<string, ApplyState> {
+export function applyStates(
+  messages: ChatMessage[],
+  worktrees: Record<string, AgentWorktree[]>,
+  rebased?: string,
+): Map<string, ApplyState> {
   const latest = new Map<string, string>(); // owner (agent id, or the team's) → message id
   const current = new Set<string>(); // owners with a result made in their current worktrees
   for (const m of messages) {
@@ -125,7 +131,7 @@ export function applyStates(messages: ChatMessage[], worktrees: Record<string, A
     const wts = worktrees[owner] ?? [];
     if (!wts.length) continue;
     latest.set(owner, m.id);
-    if (sets.every((c) => wts.some((w) => w.root === c.root && w.base === c.base))) current.add(owner);
+    if (owner === rebased || sets.every((c) => wts.some((w) => w.root === c.root && w.base === c.base))) current.add(owner);
   }
   const out = new Map<string, ApplyState>();
   for (const [owner, messageId] of latest) {

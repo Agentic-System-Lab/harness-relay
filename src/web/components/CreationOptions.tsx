@@ -17,7 +17,7 @@ export function CreationOptions({
   checksApart,
   inProject,
 }: {
-  /** New chat in a project with a folder: it works in a folder of its own there (Full access asks first). */
+  /** New chat in a project with a folder: it works in that folder, its team in its own worktree of it (Full access asks first). */
   inProject?: boolean;
   team: Team;
   onTeam: (team: Team) => void;

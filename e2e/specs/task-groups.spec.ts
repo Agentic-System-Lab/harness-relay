@@ -1,4 +1,5 @@
 import { devices } from '@playwright/test';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Conversation, ConversationGroup, ConversationSummary } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
@@ -311,7 +312,7 @@ test.describe('projects', () => {
     await expect(plan).toHaveCount(0);
   });
 
-  test("a project's folder: New project suggests one, the board shows it with its Files, and a chat started in it works in a folder of its own, where its Files panel opens, up to the project's, and shares its work with it", async ({
+  test("a project's folder: New project suggests one, the board shows it with its Files, and a chat started in it works in it on Approve for me, its team in its own worktree, which its Files panel lists, and shares its work from a reply or its card", async ({
     page,
     relay,
   }) => {
@@ -335,26 +336,24 @@ test.describe('projects', () => {
     await page.keyboard.press('Escape');
     await expect(files).toHaveCount(0);
 
-    // A chat started from the board works in a folder of its own in chats/.
+    // A chat started from the board works in the project's folder, on Approve for me, its team in its own worktree.
     await page.getByRole('link', { name: 'New chat in the project “Minesweeper”' }).click();
     await submitFirstQuestion(page, 'Write the rules e2e:team=claude');
     await finishedReply(page, 'Claude');
-    const cwd = (await relay.api<Conversation>(`/api/conversations/${chatId(page)}`)).settings.cwd;
-    expect(cwd.startsWith(join(root, 'chats'))).toBe(true);
-    // Its Files panel opens there; up goes to the project's folder, and no further.
+    const chat = await relay.api<Conversation>(`/api/conversations/${chatId(page)}`);
+    expect(chat.settings).toMatchObject({ cwd: root, permission: 'edit', approvals: 'auto' });
+    expect(existsSync(join(root, 'chats'))).toBe(false);
+    // Its Files panel opens at the project's folder, and lists the chat's worktree beside it.
     await chooseChatAction(page, 'Files');
-    const own = cwd.split(/[\\/]/).pop()!;
-    await expect(files.locator('.file-crumbs')).toHaveText(`Minesweeper›chats›${own}`);
-    await files.getByRole('button', { name: 'Up one level' }).click();
-    await files.getByRole('button', { name: 'Up one level' }).click();
     await expect(files.locator('.file-crumbs')).toHaveText('Minesweeper');
-    await expect(files.getByRole('button', { name: 'Up one level' })).toBeDisabled();
+    await expect(files.getByRole('combobox', { name: 'Folder' })).toContainText("This chat's worktree");
     await page.keyboard.press('Escape');
 
-    // Its team settings: its working directory is its folder there, and Full access asks first (declined: unchanged).
+    // Its team settings: its working directory is the project's folder, and Full access asks first (declined: unchanged).
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    await expect(drawer).toContainText('This chat works in a folder of its own in the project’s folder');
+    await expect(drawer).toContainText('This chat works in the project’s folder');
+    await expect(drawer.getByRole('button', { name: 'Approve for me', exact: true })).toHaveAttribute('aria-pressed', 'true');
     page.once('dialog', (d) => {
       expect(d.message()).toContain('Full access has no sandbox');
       void d.dismiss();
@@ -364,17 +363,34 @@ test.describe('projects', () => {
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
 
-    // Its member shares its work: checked, then in the project's folder, said on its card and to the other chats.
+    // Its member writes in the team's worktree, not the project's folder, and shares it: checked, then in the project's
+    // folder, said on its card and to the other chats.
     await send(page, 'Wrote the rules e2e:write=rules.md e2e:share');
     const reply = await finishedReply(page, 'Claude');
     await expect(reply.locator('.task-part')).toContainText('Shared with the project’s folder');
     await expect(reply.locator('.task-part')).toContainText('rules.md');
+    expect(existsSync(join(root, 'rules.md'))).toBe(true);
+
+    // A reply that only writes: its card shares the team's work with the project (asked first), not applies it.
+    await send(page, 'Took notes e2e:write=notes.md');
+    const notes = await finishedReply(page, 'Claude');
+    expect(existsSync(join(root, 'notes.md'))).toBe(false);
+    await expect(notes.getByRole('button', { name: 'Apply to folder' })).toHaveCount(0);
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('checks them first');
+      void d.accept();
+    });
+    await notes.getByRole('button', { name: 'Share with the project' }).click();
+    await expect(notes.locator('.changes-card [role="status"]')).toContainText('Shared with the project’s folder: 1 file');
+    expect(existsSync(join(root, 'notes.md'))).toBe(true);
+
     await page.goto(
       `${relay.base}/#/task/${(await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id}`,
     );
-    await expect(page.locator('.task-message').last()).toContainText('Wrote the rules');
+    await expect(page.locator('.task-message').filter({ hasText: 'Wrote the rules' })).toHaveCount(1);
     await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
     await expect(files.locator('.file-row').filter({ hasText: 'rules.md' })).toHaveCount(1);
+    await expect(files.locator('.file-row').filter({ hasText: 'notes.md' })).toHaveCount(1);
   });
 
   test("a new project is listed first and the sidebar's list goes back to its top to show it; a scroll hint at the list's foot says more is below", async ({

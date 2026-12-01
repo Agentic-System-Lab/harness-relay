@@ -1328,11 +1328,6 @@ export interface FileRoot {
   agentId?: string;
   /** Which working directory it is, or is a worktree of: its place in `cwdsOf()` (absent: 0). */
   cwd?: number;
-  /**
-   * Where the panel opens in it (with `/`): a chat working in a project's folder has the project's folder as
-   * its root, opened at its own folder (`chats/<name>`), so that ↑ goes up to the project's.
-   */
-  start?: string;
 }
 
 /** Whether Grok trusts a folder (`POST /api/providers/grok/folder-trust`). */
@@ -3850,8 +3845,8 @@ export interface TaskGroupInfo {
   /** Its board's cards, done and in all, when it has any (the sidebar's "1/5"). */
   progress?: { done: number; total: number };
   /**
-   * The project's folder (its root: docs/architecture.md, "Project folders"): each of its chats works in a folder of
-   * its own in it (`chats/<name>`). Absent for a project made before folders, until the user sets one.
+   * The project's folder (its root: docs/architecture.md, "Project folders"): each of its chats works in it, its team in
+   * its own worktree of it. Absent for a project made before folders, until the user sets one.
    */
   root?: string;
 }
@@ -3864,7 +3859,7 @@ export interface TaskThread {
   /** What it is for in the task, and who said so (an agent's never replaces the user's). */
   purpose?: string;
   purposeBy?: 'user' | 'agent';
-  /** It works in a folder of its own in the project's (docs/architecture.md, "Project folders"): it can share it. */
+  /** It works in the project's folder (docs/architecture.md, "Project folders"): its team's worktree of it can be shared. */
   folder?: boolean;
 }
 
@@ -3994,7 +3989,10 @@ export type TaskPartAction =
       hidden?: number;
     }
   | {
-      /** The chat's folder shared with the project's (docs/architecture.md, "Project folders"): `<task-share>`, or the user's. */
+      /**
+       * What the chat's team changed in its worktree of the project's folder, shared with it (docs/architecture.md,
+       * "Project folders"): `<task-share>`, or the user's.
+       */
       kind: 'share';
       /** What changed and why, as the agent (or nobody, for the user's) wrote it. */
       text: string;
@@ -4002,9 +4000,12 @@ export type TaskPartAction =
       status: 'shared' | 'refused' | 'skipped';
       /** The files it changed (a project's path, with `/`). */
       files?: string[];
-      /** `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `nothing`; `no-folder`. */
-      reason?: 'secret' | 'conflict' | 'nothing' | 'no-folder';
-      /** What was found, a line each (`secret`), or git's reason (`conflict`). */
+      /**
+       * `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `busy`: another
+       * conversation (one outside the project) was writing in the project's folder; `nothing`; `no-folder`.
+       */
+      reason?: 'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder';
+      /** What was found, a line each (`secret`), git's reason (`conflict`), or the conversation writing there (`busy`). */
       detail?: string;
     };
 

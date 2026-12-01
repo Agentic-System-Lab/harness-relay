@@ -5,12 +5,15 @@
  *
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// The harness first: it sets the data folder (where team worktrees go) before any server module reads it.
+import { agentMessages, calls, conversation, fake, finish, orchestrator, project, settings, store, textOf } from './orchestrator-harness';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentRunError } from '../src/server/agents';
+import { withLang } from '../src/server/i18n';
 import { projectRoot } from '../src/server/projectFolders';
-import { agentMessages, calls, conversation, fake, finish, orchestrator, project, settings, store, textOf } from './orchestrator-harness';
+import { TEAM_WORKTREE } from '../src/shared/types';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
 const PLAN = {
@@ -273,6 +276,28 @@ describe('the lead agent plans a new project’s chats', () => {
     }
   });
 
+  it('starts them in the project’s folder on Approve for me, whatever the default folder allows, each team in its own worktree', async () => {
+    // The default folder holds Harness Relay's data, where edit mode is refused: the project's folder is not.
+    settings.setDefaultCwd(process.env.RELAY_DATA_DIR!);
+    const g = taskGroup();
+    const root = join(project, 'planned-game');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'game\n');
+    store.setTaskRoot(g, await projectRoot(root));
+    fake.draftReply = json(PLAN);
+    orchestrator.planProject(g, 'auto');
+    await vi.waitFor(() => expect(store.taskThreads(g)).toHaveLength(2));
+    await vi.waitFor(() => expect(store.taskPlan(g)).toBeUndefined());
+    for (const th of store.taskThreads(g)) await finish(th.id);
+    for (const th of store.taskThreads(g)) {
+      expect(th.folder).toBe(true);
+      const chat = store.get(th.id)!;
+      expect(chat.settings).toMatchObject({ cwd: root, permission: 'edit', approvals: 'auto' });
+      expect(chat.worktrees[TEAM_WORKTREE]?.[0]?.root).toBe(root);
+    }
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
+  });
+
   it('keeps why it could not plan, and a plan set aside stops the lead agent and is forgotten', async () => {
     const g = taskGroup();
     fake.draftFail = 'the model is busy';
@@ -294,45 +319,80 @@ describe('the lead agent plans a new project’s chats', () => {
   });
 });
 
+/** The team's worktree of the project's folder a chat works in (docs/architecture.md, "Project folders"). */
+const teamWorktree = (convId: string, root: string) => store.get(convId)!.worktrees[TEAM_WORKTREE]?.find((w) => w.root === root);
+
 describe('a project’s folder in team runs', () => {
-  it('runs each chat in its own folder, told of the project’s, and keeps the other chats’ folders and the project’s secret files from it', async () => {
+  it('runs each chat’s team in its own worktree of the project’s folder, told of the project’s, and keeps the other chats’ worktrees and the project’s secret files from it', async () => {
     const g = taskGroup();
     const root = join(project, 'game');
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, 'README.md'), 'game\n');
     writeFileSync(join(root, '.env'), 'API_TOKEN=x\n');
     store.setTaskRoot(g, await projectRoot(root));
-    const rules = conversation({ mode: 'relay', permission: 'edit' });
+    const rules = conversation({ mode: 'relay', permission: 'edit', extraCwds: [join(project, 'elsewhere')] });
     const page = conversation({ mode: 'relay', permission: 'edit' });
+    page.agents = [{ id: 'b', name: 'Bob', provider: 'claude', role: 'You are Bob.' }];
+    store.saveMeta(page);
     for (const c of [rules, page]) {
       store.moveToGroup(c.id, g);
       expect(await orchestrator.giveProjectFolder(c.id, root)).toBe(true);
+      // The project's folder alone, and no worktree made yet: nothing of its own to bring.
+      expect(store.get(c.id)!.settings).toMatchObject({ cwd: root });
+      expect(store.get(c.id)!.settings.extraCwds).toBeUndefined();
+      expect(teamWorktree(c.id, root)).toBeUndefined();
     }
-    // Asked again, nothing changes: it works in a folder of the project already.
+    // Asked again, nothing changes: it works in the project's folder already.
     expect(await orchestrator.giveProjectFolder(rules.id, root)).toBe(false);
-    const own = store.get(rules.id)!.settings.cwd;
-    const theirs = store.get(page.id)!.settings.cwd;
-    expect(readFileSync(join(own, 'README.md'), 'utf8')).toBe('game\n');
 
+    await orchestrator.send(page.id, '@Bob build the page');
+    await finish(page.id);
     await orchestrator.send(rules.id, '@Alice write the rules');
     await finish(rules.id);
     const turn = calls.find((c) => c.name === 'Alice')!;
-    expect(turn.cwd).toBe(own);
+    const own = teamWorktree(rules.id, root)!;
+    expect(turn.cwd).toBe(own.path);
+    expect(readFileSync(join(own.path, 'README.md'), 'utf8')).toBe('game\n');
+    // What its members wrote is in its worktree, not the project's folder, until it is shared.
+    expect(existsSync(join(own.path, 'Alice.txt'))).toBe(true);
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
+    const theirs = join(process.env.RELAY_DATA_DIR!, 'worktrees', page.id);
     expect(turn.protectedPaths).toEqual(expect.arrayContaining([theirs, join(root, '.env')]));
-    expect(turn.protectedPaths).not.toContain(own);
+    expect(turn.protectedPaths!.some((p) => own.path.startsWith(p))).toBe(false);
     expect(turn.prompt).toContain(`Files: the project's folder is "${root}"`);
-    expect(turn.prompt).toContain(`This chat works in a folder of its own, "${own}"`);
-    // Moved out of the project, the other chat keeps its folder there: still kept from this one's runs.
-    store.moveToGroup(page.id, null);
-    calls.length = 0;
-    await orchestrator.send(rules.id, '@Alice and the page?');
-    await finish(rules.id);
-    expect(calls.find((c) => c.name === 'Alice')!.protectedPaths).toContain(theirs);
+    expect(turn.prompt).toContain("It is this chat's working directory, but your team works in its own git worktree of it");
+    expect(turn.systemPrompt).toContain("This chat is one of a project's chats, which never write in the project's folder");
+    // Its working directory stays the project's folder: nor changed, nor joined by another.
+    await expect(withLang('en', () => orchestrator.applyAgentWork(rules.id, TEAM_WORKTREE))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('brings a chat’s old folder into its team’s worktree when it moves in, leaving the old folder and the project’s as they were', async () => {
+    const g = taskGroup();
+    const root = join(project, 'moving-game');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'game\n');
+    store.setTaskRoot(g, await projectRoot(root));
+    const old = join(project, 'old-notes');
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, 'notes.md'), 'ideas\n');
+    const chat = conversation({ mode: 'relay', permission: 'edit', cwd: old });
+    store.moveToGroup(chat.id, g);
+    expect(await orchestrator.giveProjectFolder(chat.id, root, old)).toBe(true);
+    const wt = teamWorktree(chat.id, root)!;
+    expect(readFileSync(join(wt.path, 'notes.md'), 'utf8')).toBe('ideas\n');
+    expect(readFileSync(join(wt.path, 'README.md'), 'utf8')).toBe('game\n');
+    expect(existsSync(join(root, 'notes.md'))).toBe(false);
+    expect(existsSync(join(old, 'notes.md'))).toBe(true);
+    // Shared by the user: it reaches the project's folder.
+    expect(await orchestrator.shareWork(chat.id, '')).toMatchObject({ status: 'shared', files: ['notes.md'] });
+    expect(readFileSync(join(root, 'notes.md'), 'utf8')).toBe('ideas\n');
+    // Shared again, nothing is new.
+    expect(await orchestrator.shareWork(chat.id, '')).toMatchObject({ status: 'skipped', reason: 'nothing' });
   });
 });
 
-describe('sharing a chat’s folder with its project', () => {
-  /** A project with a folder and two chats working in folders of their own there, Alice in the first, Bob in the second. */
+describe('sharing a chat’s team worktree with its project', () => {
+  /** A project with a folder and two chats working in it, Alice in the first, Bob in the second. */
   async function twoChats() {
     const g = taskGroup();
     const root = join(project, 'shared-game');
@@ -347,11 +407,17 @@ describe('sharing a chat’s folder with its project', () => {
       store.moveToGroup(c.id, g);
       await orchestrator.giveProjectFolder(c.id, root);
     }
-    return { g, root, rules, page, folder: (id: string) => store.get(id)!.settings.cwd };
+    return { g, root, rules, page, worktree: (id: string) => teamWorktree(id, root)!.path };
   }
 
-  it('applies what a reply shares to the project’s folder, tells the other chats, and brings it into theirs at their next turn', async () => {
-    const { g, root, rules, page, folder } = await twoChats();
+  it('applies what a reply shares to the project’s folder, tells the other chats, and brings it into their worktrees at their next turn', async () => {
+    const { g, root, rules, page, worktree } = await twoChats();
+    // Bob's team has a worktree of the project already (made as for a chat moving in, from an empty folder:
+    // a turn of the fake writes the same shared.txt Alice's does).
+    const empty = join(project, 'empty');
+    mkdirSync(empty, { recursive: true });
+    await orchestrator.giveProjectFolder(page.id, root, empty);
+    expect(teamWorktree(page.id, root)).toBeDefined();
     fake.during = (name, cwd) => {
       if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
     };
@@ -364,14 +430,18 @@ describe('sharing a chat’s folder with its project', () => {
     expect((card as { actions: { files?: string[] }[] }).actions[0]!.files).toContain('rules.md');
     // The other chats hear of it as a project message.
     expect(store.taskMessages(g).at(-1)!.text).toContain('Wrote the rules');
-    // Bob's next turn: the change came into his folder first, and his turn is told so.
+    // Alice's worktree is based on the project as it is now: nothing of hers left to share.
+    expect(await orchestrator.shareWork(rules.id, '')).toMatchObject({ status: 'skipped', reason: 'nothing' });
+    // Bob's next turn: the change came into his worktree first, his turn is told so, and his reply's changes are his own.
     fake.during = undefined;
     fake.reply = undefined;
     calls.length = 0;
     await orchestrator.send(page.id, '@Bob build the page');
     await finish(page.id);
-    expect(readFileSync(join(folder(page.id), 'rules.md'), 'utf8')).toBe('Click a square.\n');
-    expect(calls.find((c) => c.name === 'Bob')!.prompt).toContain('its changes were brought into your folder: ');
+    expect(readFileSync(join(worktree(page.id), 'rules.md'), 'utf8')).toBe('Click a square.\n');
+    expect(calls.find((c) => c.name === 'Bob')!.prompt).toMatch(/its changes were brought into your worktree: [^\n]*rules\.md/);
+    const bobs = agentMessages(store.get(page.id)!).at(-1)!;
+    expect(bobs.changes?.flatMap((c) => c.files.map((f) => f.path))).not.toContain('rules.md');
   });
 
   it('refuses a share holding what looks like a secret, applying nothing, and the user may share it anyway', async () => {
@@ -399,16 +469,44 @@ describe('sharing a chat’s folder with its project', () => {
   });
 
   it('refuses a share that conflicts with what the project changed in the same place, changing nothing; the next turn is told', async () => {
-    const { root, page, folder } = await twoChats();
-    // The project's README changed (another chat's share, or the user), and Bob's the same line.
+    const { root, page, worktree } = await twoChats();
+    // Bob renames the game in his worktree, and the project's README changes on the same line meanwhile.
+    fake.during = (name, cwd) => {
+      if (name === 'Bob') writeFileSync(join(cwd, 'README.md'), 'snake\n');
+    };
+    await orchestrator.send(page.id, '@Bob rename it');
+    await finish(page.id);
+    fake.during = undefined;
     writeFileSync(join(root, 'README.md'), 'minesweeper\n');
-    writeFileSync(join(folder(page.id), 'README.md'), 'snake\n');
     expect(await orchestrator.shareWork(page.id, 'Renamed it')).toMatchObject({ status: 'refused', reason: 'conflict' });
     expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe('minesweeper\n');
     calls.length = 0;
     await orchestrator.send(page.id, '@Bob go on');
     await finish(page.id);
-    expect(readFileSync(join(folder(page.id), 'README.md'), 'utf8')).toBe('snake\n');
-    expect(calls.find((c) => c.name === 'Bob')!.prompt).toContain('could not be brought into your folder');
+    expect(readFileSync(join(worktree(page.id), 'README.md'), 'utf8')).toBe('snake\n');
+    expect(calls.find((c) => c.name === 'Bob')!.prompt).toContain('could not be brought into your worktree');
+  });
+
+  it('refuses a share while another conversation writes in the project’s folder, applying nothing', async () => {
+    const { root, rules } = await twoChats();
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    await finish(rules.id);
+    // A chat outside the project, working in its folder itself: it holds the folder while its member works.
+    const outside = conversation({ mode: 'relay', permission: 'edit', cwd: root });
+    outside.agents = [{ id: 'c', name: 'Carol', provider: 'claude', role: 'You are Carol.' }];
+    store.saveMeta(outside);
+    let shared: unknown;
+    fake.inTurn = async (name) => {
+      if (name === 'Carol') shared = await orchestrator.shareWork(rules.id, '');
+    };
+    await orchestrator.send(outside.id, '@Carol tidy up');
+    await finish(outside.id);
+    fake.inTurn = undefined;
+    expect(shared).toMatchObject({ status: 'refused', reason: 'busy', detail: outside.title });
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
+    // Once it is done: shared (but for the file both wrote, which the user settles here by removing Carol's).
+    rmSync(join(root, 'shared.txt'));
+    expect(await orchestrator.shareWork(rules.id, '')).toMatchObject({ status: 'shared' });
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(true);
   });
 });

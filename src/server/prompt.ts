@@ -105,6 +105,11 @@ export type BriefingWorkspace =
        */
       kind: 'team';
       folders: { cwd: string; userCwd: string; branch: string; base: string }[];
+      /**
+       * A project's chat working in the project's folder (docs/architecture.md, "Project folders"), whose team
+       * always works in its own worktree and shares it back, rather than another conversation writing there.
+       */
+      project?: boolean;
     };
 
 /**
@@ -201,16 +206,22 @@ ${access}
   const short = (c: string) => c.slice(0, 12);
   const one = ws.folders.length === 1;
   if (ws.kind === 'team') {
+    const why = ws.project
+      ? "This chat is one of a project's chats, which never write in the project's folder"
+      : `Another conversation was changing the user's working director${one ? 'y' : 'ies'}`;
     const own = one
-      ? `- Another conversation was changing the user's working directory, so this conversation's team works in its OWN git worktree, a copy of it: ${ws.folders[0]!.cwd} (branch ${ws.folders[0]!.branch}), from a snapshot (${short(ws.folders[0]!.base)}) of the user's working directory ${ws.folders[0]!.userCwd}, which you must not modify.`
-      : `- Another conversation was changing the user's working directories, so this conversation's team works in its OWN git worktrees, copies of them, which you must not modify:
+      ? `- ${why}, so this conversation's team works in its OWN git worktree, a copy of it: ${ws.folders[0]!.cwd} (branch ${ws.folders[0]!.branch}), from a snapshot (${short(ws.folders[0]!.base)}) of the user's working directory ${ws.folders[0]!.userCwd}, which you must not modify.`
+      : `- ${why}, so this conversation's team works in its OWN git worktrees, copies of them, which you must not modify:
 ${ws.folders.map((f) => `  - ${f.cwd} (branch ${f.branch}), from a snapshot (${short(f.base)}) of ${f.userCwd}`).join('\n')}
   You start in ${ws.folders[0]!.cwd}; use full paths for the others.`;
+    const reaches = ws.project
+      ? "what is in the project's folder reaches it when shared (see the project's Files line); the user may also apply the team's result"
+      : `the user reviews them and applies the team's result to the working director${one ? 'y' : 'ies'} when ready`;
     return `${own}
 - All agents of this conversation share ${one ? 'this worktree' : 'these worktrees'} and take turns in ${one ? 'it' : 'them'}. Teammates may be changing the same files. Name the files you changed in your reply so others can review them.
 - Files git ignores (installed dependencies, build output) are not in the copy: install or build them there if you need them.
 ${access}
-- Your changes are committed to the branch${one ? '' : 'es'} automatically after each turn; the user reviews them and applies the team's result to the working director${one ? 'y' : 'ies'} when ready. Do not commit, merge, rebase or switch branches yourself.`;
+- Your changes are committed to the branch${one ? '' : 'es'} automatically after each turn; ${reaches}. Do not commit, merge, rebase or switch branches yourself.`;
   }
   const mates = ws.teammates.length
     ? ws.teammates
@@ -786,14 +797,14 @@ export function taskContext(o: {
   self: TaskThread;
   threads: readonly TaskThread[];
   cards: readonly TaskCard[];
-  /** The project's folder, and this chat's own folder in it when it works in one (docs/architecture.md, "Project folders"). */
-  folders?: { root: string; own?: string };
+  /** The project's folder, and whether this chat works in it (docs/architecture.md, "Project folders"). */
+  folders?: { root: string; inIt?: boolean };
 }): string {
   const others = o.threads.filter((t) => t.id !== o.self.id);
   const files = o.folders
     ? `\nFiles: the project's folder is "${dataAttr(o.folders.root)}": read what the project holds there, but never write in it. ${
-        o.folders.own
-          ? `This chat works in a folder of its own, "${dataAttr(o.folders.own)}" (its working directory): a copy of the project's folder, yours to change; the project's changes are brought into it at the start of your turns. The other chats of the project work in folders of their own, which you cannot read: what they share reaches the project's folder. To put your folder's changes into the project's folder, end your reply with <task-share>what changed and why</task-share> (a block like the others below): Harness Relay records your folder, refuses a change that holds a secret (a .env or key file, a key or a secret value in a line) or that conflicts with what the project changed in the same places, applies the rest to the project's folder and tells the other chats; your reply's card says what became of it. Share when your part is in a state the others can build on.`
+        o.folders.inIt
+          ? `It is this chat's working directory, but your team works in its own git worktree of it (your briefing names it), yours to change; the project's changes are brought into it at the start of your turns. The other chats of the project work in worktrees of their own, which you cannot read: what they share reaches the project's folder. To put your worktree's changes into the project's folder, end your reply with <task-share>what changed and why</task-share> (a block like the others below): Harness Relay records your worktree, refuses a change that holds a secret (a .env or key file, a key or a secret value in a line) or that conflicts with what the project changed in the same places, applies the rest to the project's folder and tells the other chats; your reply's card says what became of it. Share when your part is in a state the others can build on.`
           : "This chat works in its own working directories, outside the project's folder."
       }`
     : '';
