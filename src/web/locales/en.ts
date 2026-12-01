@@ -754,7 +754,7 @@ export const en: Messages = {
       'A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own team and context; they share one goal and one board, and can send each other messages.',
     makeEffects: [
       'From their next turn, the members of each chat in the group see the project’s goal, its board, and the other chats’ titles and what each one handles.',
-      'Members can add and move cards on the board and send messages to the other chats. A message waits for that chat’s next turn: it never starts another chat by itself.',
+      'Members can add and move cards on the board and send messages to the other chats. One sent to a chat by name starts it when it isn’t at work (three times in a row at most without you); one sent to all chats waits for each one’s next turn.',
       'You see every message and card, and can change them yourself.',
     ],
     makeRisk:
