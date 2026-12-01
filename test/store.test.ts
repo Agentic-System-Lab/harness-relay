@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, Conversation, ConversationSchedule, TeamPreset } from '../src/shared/types';
+import type { ChatMessage, Conversation, ConversationSchedule, JobPart, TeamPreset } from '../src/shared/types';
 import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } from '../src/server/db';
 import type { SecretStore } from '../src/server/secrets';
+import { withLang } from '../src/server/i18n';
 import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
 
@@ -521,6 +522,56 @@ describe('Store (SQLite)', () => {
       session: { ...session, state: 'stopped', asking: undefined },
     });
     expect(proposed).toMatchObject({ id: 'i2', blocked: 'automation', status: 'proposed', configFiles: [] });
+  });
+
+  it("keeps a background job's card, says one a stopped server left running stopped, and keeps a job's wake message", () => {
+    const store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const job = (id: string, o: Partial<JobPart> = {}): JobPart => ({
+      type: 'job',
+      id,
+      name: 'train',
+      command: 'python train.py',
+      cwd: '/w',
+      outDir: `/d/jobs/c/${id}/out`,
+      logFile: `/d/jobs/c/${id}/output.log`,
+      sandboxed: true,
+      status: 'running',
+      startedAt: 1,
+      timeoutMin: 60,
+      tail: 'epoch 1',
+      wake: true,
+      ...o,
+    });
+    const ended = job('job-2', { status: 'succeeded', endedAt: 9, exitCode: 0, metrics: { cv: 0.8, best: true, note: 'x' }, woke: 'woke' });
+    const msg: ChatMessage = { ...agentMsg, id: 'm9', status: 'done', parts: [job('job-1'), ended] };
+    const wake: ChatMessage = {
+      id: 'w1',
+      author: { kind: 'user' },
+      createdAt: 2,
+      parts: [{ type: 'text', text: '@A ended' }],
+      status: 'done',
+      event: 'The background job ended.',
+      eventSource: 'job',
+    };
+    const command: ChatMessage = { ...wake, id: 'w2', scheduled: true, event: 'found', eventSource: 'command' };
+    conv.messages.push(msg, wake, command);
+    for (const m of [msg, wake, command]) store.saveMessage(conv.id, m, true);
+    // Said in the language the server starts in (here English).
+    const after = withLang('en', () => new Store(reopen())).get(conv.id)!.messages;
+    const [running, done] = after.find((m) => m.id === 'm9')!.parts as JobPart[];
+    expect(running).toEqual({
+      ...job('job-1'),
+      status: 'stopped',
+      reason: 'Harness Relay stopped while it ran.',
+      woke: 'none',
+      endedAt: expect.any(Number),
+    });
+    expect(done).toEqual(ended);
+    expect(after.find((m) => m.id === 'w1')).toMatchObject({ event: 'The background job ended.', eventSource: 'job' });
+    // A schedule's fixed command's finding keeps where it came from too.
+    expect(after.find((m) => m.id === 'w2')).toMatchObject({ event: 'found', eventSource: 'command' });
   });
 
   it("keeps a note's card of a fixed command whose code changed, and whether it was approved since", () => {

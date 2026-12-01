@@ -53,11 +53,17 @@ import type {
   Suggestion,
   SuggestionSource,
   SuggestionState,
+  EventSource,
+  JobMetric,
+  JobPart,
+  JobStatus,
+  JobWake,
 } from '../shared/types';
 import {
   ALERT_KINDS,
   ATTACHMENT_LIMITS,
   FOLDER_MIME_TYPE,
+  JOB_STATUSES,
   MEMORY_BASES,
   MEMORY_STATES,
   PERMISSION_ORDER,
@@ -411,6 +417,8 @@ function toPart(r: PartRow): MessagePart {
         type: 'handover',
         ...parseJson(r.data, { id: '', reason: '', modes: ['screencast' as const], status: 'expired' as const }),
       };
+    case 'job':
+      return { type: 'job', ...jobData(r.data) };
     case 'command-changed': {
       const d = parseJson<Record<string, unknown>>(r.data, {});
       return {
@@ -498,6 +506,7 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'command':
     case 'command-changed':
     case 'handover':
+    case 'job':
     case 'interactive': {
       const { type: _type, ...data } = p;
       return [null, null, null, null, null, null, null, JSON.stringify(data)];
@@ -539,9 +548,48 @@ function extraCwdsOf(json: string | null): string[] {
   return Array.isArray(list) ? list.filter((d): d is string => typeof d === 'string' && d.length > 0) : [];
 }
 
-/** Whether a message's `event_source` names what a trigger found (absent, or anything else: the webhook). */
-function isTriggerSource(v: string | null): v is ScheduleTrigger['source'] {
-  return (TRIGGER_SOURCES as (string | null)[]).includes(v);
+/**
+ * Whether a message's `event_source` names where its event came from other than the webhook: what a
+ * trigger found, a schedule's fixed command, or a background job that ended (absent, or anything else: the webhook).
+ */
+function isEventSource(v: string | null): v is Exclude<EventSource, 'webhook'> {
+  return v === 'command' || v === 'job' || (TRIGGER_SOURCES as (string | null)[]).includes(v);
+}
+
+/** A job card as kept (`MessagePart` `job`), read back whole, with what cannot be read made harmless. */
+function jobData(json: string | null): Omit<JobPart, 'type'> {
+  const d = parseJson<Record<string, unknown>>(json, {});
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const status = (JOB_STATUSES as readonly unknown[]).includes(d.status) ? (d.status as JobStatus) : 'error';
+  const metrics =
+    d.metrics && typeof d.metrics === 'object' && !Array.isArray(d.metrics)
+      ? Object.fromEntries(
+          Object.entries(d.metrics as Record<string, unknown>).filter((e): e is [string, JobMetric] =>
+            ['number', 'string', 'boolean'].includes(typeof e[1]),
+          ),
+        )
+      : undefined;
+  const woke = ['woke', 'queued', 'off', 'limit', 'none'].includes(d.woke as string) ? (d.woke as JobWake) : undefined;
+  return {
+    id: str(d.id),
+    name: str(d.name),
+    command: str(d.command),
+    cwd: str(d.cwd),
+    outDir: str(d.outDir),
+    logFile: str(d.logFile),
+    sandboxed: d.sandboxed !== false,
+    status,
+    startedAt: num(d.startedAt) ?? 0,
+    ...(num(d.endedAt) !== undefined ? { endedAt: num(d.endedAt)! } : {}),
+    timeoutMin: num(d.timeoutMin) ?? 0,
+    ...(num(d.exitCode) !== undefined ? { exitCode: num(d.exitCode)! } : {}),
+    ...(typeof d.reason === 'string' ? { reason: d.reason } : {}),
+    ...(typeof d.tail === 'string' ? { tail: d.tail } : {}),
+    ...(metrics && Object.keys(metrics).length ? { metrics } : {}),
+    wake: d.wake !== false,
+    ...(woke ? { woke } : {}),
+  };
 }
 
 function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): ChatMessage {
@@ -575,7 +623,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     asked: r.asked ? true : undefined,
     scheduled: r.scheduled ? true : undefined,
     ...(r.event ? { event: r.event } : {}),
-    ...(r.event && isTriggerSource(r.event_source) ? { eventSource: r.event_source } : {}),
+    ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
   };
 }
@@ -1014,6 +1062,19 @@ export class Store {
         if (data.run?.status !== 'running') continue;
         const { endsAt: _endsAt, ...run } = data.run;
         expire.run(JSON.stringify({ ...data, run: { ...run, status: 'error', stopped: true } }), r.message_id, r.idx);
+      }
+      // A background job never outlives the server that ran it: its card says it was stopped, and nobody is woken.
+      const jobs = db
+        .prepare(`SELECT message_id, idx, data FROM message_parts WHERE type = 'job' AND data LIKE '%"status":"running"%'`)
+        .all() as { message_id: string; idx: number; data: string | null }[];
+      for (const r of jobs) {
+        const data = parseJson<Record<string, unknown>>(r.data, {});
+        if (data.status !== 'running') continue;
+        expire.run(
+          JSON.stringify({ ...data, status: 'stopped', reason: t().jobs.serverStopped, woke: 'none', endedAt: Date.now() }),
+          r.message_id,
+          r.idx,
+        );
       }
     });
   }

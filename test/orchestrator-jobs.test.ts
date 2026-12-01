@@ -1,0 +1,326 @@
+/*
+ * Background jobs in a conversation (`src/server/jobs.ts`, the orchestrator's part): the job tools given
+ * to a turn only while Settings → Advanced → Labs has them on and the chat may edit files; a job's card in
+ * the reply of the turn that started it; the member woken with its end (at once, or from the queue once
+ * the team is free), not when it asked not to be, past the limit of wakes in a row, or when someone
+ * stopped it; Stop on its card; each turn told which still run; and its jobs stopped and their folders
+ * removed with the chat, or when the server stops.
+ *
+ * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
+ */
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { JOB_LIMITS, type ChatMessage, type GatewayGroup, type JobPart } from '../src/shared/types';
+import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
+import { JobManager, defaultJobDeps, jobFolder, type JobDeps } from '../src/server/jobs';
+import { Outbox } from '../src/server/outbox';
+import type { SpawnResult } from '../src/server/process';
+import {
+  agents,
+  calls,
+  conversation,
+  db,
+  fake,
+  finish,
+  orchestrator,
+  root,
+  settings,
+  store,
+  textOf,
+  withLang,
+} from './orchestrator-harness';
+
+/** A stand-in gateway: it records each grant. */
+function fakeGateway() {
+  const grants: { ctx: GatewayContext; groups: readonly GatewayGroup[]; o?: GrantOptions }[] = [];
+  orchestrator.gateway = {
+    grant(ctx: GatewayContext, groups: readonly GatewayGroup[], o?: GrantOptions) {
+      grants.push({ ctx, groups, o });
+      return {
+        spec: { name: 'relay', transport: 'stdio' as const, command: 'node', args: ['relay-mcp.mjs'], url: '', env: {}, headers: {} },
+        revoke: () => undefined,
+      };
+    },
+    toolNames: () => ['job_start'],
+    tool: () => undefined,
+  } as unknown as ToolGateway;
+  orchestrator.outbox = new Outbox(db);
+  return grants;
+}
+
+const result = (o: Partial<SpawnResult> = {}): SpawnResult => ({
+  code: 0,
+  signal: null,
+  stdout: '',
+  stdoutBytes: Buffer.alloc(0),
+  stdoutTruncated: false,
+  stdoutSize: 0,
+  stderr: '',
+  aborted: false,
+  timedOut: false,
+  ...o,
+});
+
+/** The orchestrator's jobs on stand-ins: each one runs until the test ends it (`runs[i].end`), or it is stopped. */
+function standInJobs() {
+  const runs: { onStdout?: (b: Buffer) => void; end: (r?: Partial<SpawnResult>) => void }[] = [];
+  const run = (o: { signal?: AbortSignal; onStdout?: (b: Buffer) => void }) =>
+    new Promise<SpawnResult>((resolve) => {
+      o.signal?.addEventListener('abort', () => resolve(result({ code: null, aborted: true })));
+      runs.push({ onStdout: o.onStdout, end: (r = {}) => resolve(result(r)) });
+    });
+  const deps: JobDeps = {
+    ...defaultJobDeps(),
+    dataDir: join(root, 'data'),
+    platform: 'linux',
+    runShellScript: (_shell, _flags, _script, o) => run(o),
+    runProcess: (o) => run(o),
+    sandboxCommand: async () =>
+      ({ bin: 'sandboxed', args: [], env: {}, failure: () => undefined, dispose: async () => undefined }) as never,
+    makeRunDirs: () => {
+      mkdirSync(join(root, 'tmp'), { recursive: true });
+      const tmp = mkdtempSync(join(root, 'tmp', 'run-'));
+      return { tmp, hostTmp: tmp };
+    },
+    removeRunDirs: () => undefined,
+  };
+  const manager = new JobManager(deps);
+  orchestrator.useJobs(manager);
+  return { manager, runs };
+}
+
+const solo = (permission: 'edit' | 'full' | 'read-only' = 'edit') => {
+  const conv = conversation({ mode: 'roundtable', permission });
+  conv.agents = [agents[0]!];
+  store.saveMeta(conv);
+  return conv;
+};
+
+/** The first turn starts a job (`req`), the later ones do nothing of the kind. */
+function startsJob(
+  grants: ReturnType<typeof fakeGateway>,
+  req: Partial<{ name: string; command: string; timeoutMin: number; wake: boolean }> = {},
+) {
+  const started: JobPart[] = [];
+  fake.inTurn = async () => {
+    if (started.length) return;
+    started.push(await grants.at(-1)!.ctx.jobs!.start({ name: 'train', command: 'python train.py', timeoutMin: 30, wake: true, ...req }));
+  };
+  return started;
+}
+
+const cardOf = (msg: ChatMessage | undefined) => msg?.parts.find((p): p is JobPart => p.type === 'job');
+
+describe('background jobs in a conversation', () => {
+  it('gives the job tools only while Labs has them on, in a chat that may edit files', async () => {
+    const grants = fakeGateway();
+    standInJobs();
+    const conv = solo();
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    expect(grants).toEqual([]);
+
+    settings.setJobs(true);
+    await orchestrator.send(conv.id, 'second');
+    await finish(conv.id);
+    expect(grants).toHaveLength(1);
+    expect(grants[0]!.groups).toEqual(['jobs']);
+    expect(grants[0]!.ctx.jobs).toBeDefined();
+    expect(calls.at(-1)!.mcpServers).toEqual(['relay']);
+    expect(calls.at(-1)!.systemPrompt).toContain('start a background job with the Relay tool job_start');
+    expect(calls.at(-1)!.systemPrompt).toContain("in Harness Relay's sandbox");
+
+    // With the user's own groups, beside them; with full access, said to run as the member does.
+    settings.tools.update({ relayTools: { browser: ['claude'] } });
+    const full = solo('full');
+    await orchestrator.send(full.id, 'third');
+    await finish(full.id);
+    expect(grants.at(-1)!.groups).toEqual(['browser', 'jobs']);
+    expect(calls.at(-1)!.systemPrompt).toContain('with full access, as you do');
+
+    // A read-only chat runs no code of its own: its turns get the user's groups alone.
+    const readOnly = solo('read-only');
+    await orchestrator.send(readOnly.id, 'fourth');
+    await finish(readOnly.id);
+    expect(grants.at(-1)!.groups).toEqual(['browser']);
+    expect(grants.at(-1)!.ctx.jobs).toBeUndefined();
+  });
+
+  it("puts a job's card in the reply, and wakes the member that started it with its end", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      expect(cardOf(reply)).toMatchObject({
+        id: started[0]!.id,
+        name: 'train',
+        status: 'running',
+        sandboxed: true,
+        timeoutMin: 30,
+        cwd: conv.settings.cwd,
+      });
+      expect(orchestrator.busy()).toBe(1);
+
+      runs[0]!.onStdout!(Buffer.from('epoch 1: loss 0.3\n'));
+      expect(cardOf(reply)!.tail).toBe('epoch 1: loss 0.3');
+      runs[0]!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await finish(conv.id);
+
+      expect(cardOf(reply)).toMatchObject({ status: 'succeeded', exitCode: 0, woke: 'woke' });
+      const wake = conv.messages.find((m) => m.eventSource === 'job')!;
+      expect(wake.author.kind).toBe('user');
+      expect(textOf(wake)).toBe('@Alice The background job "train" ended: succeeded.');
+      expect(wake.event).toContain('The background job "train" (' + started[0]!.id + ') that @Alice started succeeded (exit code 0)');
+      expect(wake.event).toContain('epoch 1: loss 0.3');
+      // The member reads it as Harness Relay's, not the user's words.
+      expect(calls[1]!.prompt).toContain('<message from="user" via="job">');
+      expect(calls[1]!.prompt).toContain('<event source="job">');
+      expect(orchestrator.busy()).toBe(0);
+      // Kept as it was across a restart of the store.
+      const kept = store.get(conv.id)!.messages.find((m) => m.id === wake.id)!;
+      expect(kept).toMatchObject({ eventSource: 'job' });
+    }));
+
+  it('keeps the wake in the queue while the team works, and sends it once the team is free', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      await orchestrator.send(conv.id, 'meanwhile, tidy the README');
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      // Each turn is told which jobs still run.
+      expect(calls[1]!.prompt).toContain("This chat's background jobs still running");
+      expect(calls[1]!.prompt).toContain('"train": running for');
+      runs[0]!.end({ code: 1 });
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
+      expect(conv.queue?.some((m) => m.eventSource === 'job')).toBe(true);
+      release();
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      await finish(conv.id);
+      expect(calls[2]!.prompt).toContain('<event source="job">');
+      expect(calls[2]!.prompt).toContain('failed (exit code 1)');
+      expect(calls[2]!.prompt).not.toContain("This chat's background jobs still running");
+    }));
+
+  it('wakes nobody when the member asked not to be woken, when someone stopped it, or past the wakes in a row', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+
+      const quiet = solo();
+      startsJob(grants, { wake: false });
+      await orchestrator.send(quiet.id, 'go');
+      await finish(quiet.id);
+      runs[0]!.end({ code: 0 });
+      await vi.waitFor(() => expect(cardOf(quiet.messages.at(-1))!.woke).toBe('off'));
+      expect(calls).toHaveLength(1);
+
+      // Stop on its card: stopped, said why, nobody woken; a second Stop finds nothing running.
+      const stopped = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(stopped.id, 'go');
+      await finish(stopped.id);
+      expect(() => orchestrator.stopJob(stopped.id, 'job-missing')).toThrow(expect.objectContaining({ status: 404 }));
+      const job = started[0]!;
+      expect(() => orchestrator.stopJob(quiet.id, job.id)).toThrow(expect.objectContaining({ status: 404 }));
+      orchestrator.stopJob(stopped.id, job.id);
+      await vi.waitFor(() => expect(cardOf(stopped.messages.at(-1))!.status).toBe('stopped'));
+      expect(cardOf(stopped.messages.at(-1))).toMatchObject({ reason: 'You pressed Stop on its card.', woke: 'off' });
+      expect(() => orchestrator.stopJob(stopped.id, job.id)).toThrow(expect.objectContaining({ status: 409 }));
+      expect(calls).toHaveLength(2);
+
+      // Jobs woke the team too many times in a row without the user: a note, and no wake.
+      const busy = solo();
+      startsJob(grants);
+      await orchestrator.send(busy.id, 'go');
+      await finish(busy.id);
+      for (let i = 0; i < JOB_LIMITS.wakesInARow; i++) {
+        const m: ChatMessage = {
+          id: `wake-${i}`,
+          author: { kind: 'user' },
+          createdAt: Date.now(),
+          parts: [{ type: 'text', text: 'ended' }],
+          status: 'done',
+          event: 'x',
+          eventSource: 'job',
+        };
+        busy.messages.push(m);
+        store.saveMessage(busy.id, m, true);
+      }
+      const card = cardOf(busy.messages.find((m) => cardOf(m)));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(card!.woke).toBe('limit'));
+      expect(textOf(busy.messages.at(-1)!)).toContain(`background jobs woke it ${JOB_LIMITS.wakesInARow} times in a row`);
+      expect(calls).toHaveLength(3);
+    }));
+
+  it("stops a deleted chat's jobs and removes their folders, and every job when the server stops", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { manager } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const first = startsJob(grants);
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      const job = first[0]!;
+      const folder = jobFolder(conv.id, job.id, join(root, 'data'));
+      expect(existsSync(folder)).toBe(true);
+      await orchestrator.deleteConversation(conv.id);
+      expect(job).toMatchObject({ status: 'stopped', reason: 'The chat was deleted.' });
+      expect(existsSync(folder)).toBe(false);
+      expect(calls).toHaveLength(1);
+
+      const other = solo();
+      const next = startsJob(grants);
+      await orchestrator.send(other.id, 'go');
+      await finish(other.id);
+      const second = next[0];
+      orchestrator.stopAll();
+      await manager.settled();
+      expect(cardOf(other.messages.at(-1))).toMatchObject({
+        id: second!.id,
+        status: 'stopped',
+        reason: 'Harness Relay stopped while it ran.',
+        woke: 'none',
+      });
+    }));
+
+  it('refuses a job past the limits, in the agent’s words', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const refused: string[] = [];
+      fake.inTurn = async () => {
+        const jobs = grants.at(-1)!.ctx.jobs!;
+        for (let i = 0; i < 3; i++)
+          await jobs.start({ name: `j${i}`, command: 'x', timeoutMin: 5, wake: true }).catch((e: Error) => refused.push(e.message));
+      };
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      expect(refused).toEqual([expect.stringContaining('already runs 2 background jobs')]);
+      expect(conv.messages.at(-1)!.parts.filter((p) => p.type === 'job')).toHaveLength(2);
+      // The tools reach this chat's jobs only.
+      const jobs = grants.at(-1)!.ctx.jobs!;
+      expect(jobs.list().map((j) => j.name)).toEqual(['j0', 'j1']);
+      expect(() => jobs.stop('job-nope')).toThrow(/no background job job-nope in this chat/);
+      expect(jobs.stop(jobs.list()[0]!.id)).toMatch(/^Stopping the background job "j0"/);
+    }));
+});

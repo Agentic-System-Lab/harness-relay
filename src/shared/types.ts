@@ -265,6 +265,12 @@ export type ToolKind = 'mcp' | 'skill' | 'memory' | 'relay';
 export const RELAY_TOOL_GROUPS = ['browser', 'computer', 'mail', 'calendar', 'drive', 'obsidian', 'github', 'teams', 'slack'] as const;
 export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
+/**
+ * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
+ * which a turn gets while Settings → Advanced → Labs has them on and its chat may edit files.
+ */
+export type GatewayGroup = RelayToolGroup | 'jobs';
+
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
 
@@ -2855,6 +2861,39 @@ export type MessagePart =
       ended?: HandoverEnded;
     }
   /**
+   * A background job the turn started (`job_start`, Settings → Advanced → Labs): its command, run apart
+   * from the turn by Harness Relay (`src/server/jobs.ts`), and where it stands. Updated as it runs and
+   * once it ended; Stop on its card ends it. `woke`: what became of the team once it ended.
+   */
+  | {
+      type: 'job';
+      id: string;
+      /** A short name the agent gave it. */
+      name: string;
+      command: string;
+      /** Where it runs: the turn's working directory (read-only for it below full access). */
+      cwd: string;
+      /** The folder it writes its results in (`RELAY_JOB_OUT`), and the file its output is kept in. */
+      outDir: string;
+      logFile: string;
+      /** Below full access: in Harness Relay's own sandbox, with no network. */
+      sandboxed: boolean;
+      status: JobStatus;
+      startedAt: number;
+      endedAt?: number;
+      timeoutMin: number;
+      exitCode?: number;
+      /** Why it ended as it did, when that is not its exit code alone (in the user's language). */
+      reason?: string;
+      /** The end of its output, kept up to date while it runs (`JOB_LIMITS.tailChars`). */
+      tail?: string;
+      /** What its `metrics.json` held, once it ended (scalar values only). */
+      metrics?: Record<string, JobMetric>;
+      /** Whether the agent asked to be woken when it ends. */
+      wake: boolean;
+      woke?: JobWake;
+    }
+  /**
    * What Harness Relay noted about the turn, not the agent's words (never forwarded as them): a tool
    * library MCP server left out of it, its sign-in needing renewal, cards left out of the reply.
    * `forAgent`: what the agent is told about it on its next turn, in English (`TurnInfo.notes`).
@@ -3137,6 +3176,7 @@ export interface FolderHandoffs {
 
 /** A hand-over's card in a reply (`browser_hand_over`). */
 export type HandoverPart = Extract<MessagePart, { type: 'handover' }>;
+export type JobPart = Extract<MessagePart, { type: 'job' }>;
 
 /**
  * Limits for what one message attaches (an automation's message too): `maxFiles` files and folders,
@@ -3366,7 +3406,7 @@ export const TRIGGER_SOURCES: ScheduleTrigger['source'][] = ['mail', 'calendar',
 
 /** Where a scheduled message's `<event>` block came from: the schedule's webhook, or what a trigger found. */
 /** `command`: what a schedule's fixed command found (its output), sent to the team. */
-export type EventSource = 'webhook' | 'command' | ScheduleTrigger['source'];
+export type EventSource = 'webhook' | 'command' | 'job' | ScheduleTrigger['source'];
 
 /**
  * What an automation that starts when something happens keeps of one trigger's source between checks,
@@ -4602,13 +4642,64 @@ export interface LabSettings {
   mode: LabMode;
   /** With `rlm`: the sub-model, as `<backend>/<model>` or `cli:<provider>[:<account>][/<model>]`. */
   rlmModel?: string;
+  /**
+   * Background jobs (`src/server/jobs.ts`), apart from the modes and saved on their own (`PUT /api/labs/jobs`):
+   * members of a chat that may edit files can start a long command that goes on after their turn, and are
+   * woken when it ends. Off unless turned on.
+   */
+  jobs?: boolean;
 }
+
+// --- Background jobs ------------------------------------------------------------------------
+
+/** Where a background job stands: running, or how it ended. */
+export const JOB_STATUSES = ['running', 'succeeded', 'failed', 'timed-out', 'stopped', 'error'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+
+/**
+ * What became of the team once a job ended: woken (`woke`); its message waiting in the queue for the
+ * team to be free (`queued`); not woken, as the agent asked (`off`), after `JOB_LIMITS.wakesInARow`
+ * wakes without the user (`limit`), or because the chat could not take it (`none`: stopping, deleted).
+ */
+export type JobWake = 'woke' | 'queued' | 'off' | 'limit' | 'none';
+
+/** One value of a job's `metrics.json`: a number, a short text or a yes/no. */
+export type JobMetric = number | string | boolean;
+
+/** Background jobs' limits. */
+export const JOB_LIMITS = {
+  /** Jobs running at once in one conversation, and on this server. */
+  perConversation: 2,
+  running: 4,
+  /** A job's time limit, in minutes: when the agent names none, and the most it may name. */
+  timeoutMin: 60,
+  maxTimeoutMin: 24 * 60,
+  nameChars: 80,
+  commandChars: 4000,
+  /** How much of a job's output its log file keeps (the rest is dropped, and the log says so). */
+  logBytes: 10 * 1024 * 1024,
+  /** The end of its output on its card, and in the message that wakes the team. */
+  tailChars: 4000,
+  eventTailChars: 6000,
+  /** The most `job_output` gives at once. */
+  readChars: 20_000,
+  /** Its `metrics.json`: the most bytes read, keys kept, and characters of a text value. */
+  metricsBytes: 16 * 1024,
+  metricsKeys: 50,
+  metricChars: 200,
+  /** Wakes in a row without a message of the user's in between: past it, a job's end only updates its card. */
+  wakesInARow: 10,
+  /** How often a running job's card is brought up to date. */
+  cardEveryMs: 3000,
+};
 /** `GET /api/labs`: the mode on now, and where it comes from. */
 export interface LabsView extends LabSettings {
   /** Saved in Settings; the environment's (`RELAY_RUN_CODE`, `RELAY_RLM`) until changed there; or neither (off). */
   source: 'saved' | 'env' | 'default';
   /** Why the modes cannot run on this computer (no sandbox for the code), in the request's language; undefined when they can. */
   unavailable?: string;
+  /** Why background jobs cannot run on this computer (native Windows), in the request's language; undefined when they can. */
+  jobsUnavailable?: string;
 }
 
 /** `<backend>/<model>`. */

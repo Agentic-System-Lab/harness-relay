@@ -14,6 +14,7 @@ import {
   labEnvName,
   labMissingAccount,
   labModelSuggestions,
+  labSaves,
   labSourceKey,
   labSourceOf,
 } from '../src/web/labs';
@@ -64,9 +65,21 @@ describe('Settings → Advanced → Labs, as the server keeps it', () => {
     settings.setLabs({ mode: 'code', rlmModel: 'homelab/qwen' });
     expect(settings.labs({ runCode: false })).toEqual({ mode: 'code', source: 'saved' });
   });
+
+  it('keeps background jobs off unless turned on, whatever the mode and wherever it comes from', () => {
+    expect(settings.jobsOn()).toBe(false);
+    settings.setJobs(true);
+    expect(settings.labs({ runCode: true })).toEqual({ mode: 'code', jobs: true, source: 'env' });
+    settings.setLabs({ mode: 'off' });
+    expect(settings.labs({ runCode: true })).toEqual({ mode: 'off', jobs: true, source: 'saved' });
+    settings.setJobs(false);
+    expect(settings.labs({ runCode: false })).toEqual({ mode: 'off', source: 'saved' });
+  });
 });
 
 describe('Settings → Advanced → Labs, over the HTTP API', () => {
+  /** What every view says on native Windows besides: background jobs do not run there. */
+  const onThisSystem = process.platform === 'win32' ? { jobsUnavailable: expect.any(String) } : {};
   let settings: InstanceType<typeof SettingsStore>;
   let unavailable: string | undefined;
   let app: ReturnType<typeof createApp>;
@@ -94,9 +107,9 @@ describe('Settings → Advanced → Labs, over the HTTP API', () => {
   it('gives the mode on now and where it comes from, and keeps one mode at a time', async () => {
     const view = await app.request('/api/labs', { headers: HOST });
     expect(view.status).toBe(200);
-    expect(await view.json()).toEqual({ mode: 'off', source: 'default' });
+    expect(await view.json()).toEqual({ mode: 'off', source: 'default', ...onThisSystem });
     const code = await put({ mode: 'code', rlmModel: 'anthropic/claude-haiku-5-5' });
-    expect(await code.json()).toEqual({ mode: 'code', source: 'saved' });
+    expect(await code.json()).toEqual({ mode: 'code', source: 'saved', ...onThisSystem });
     expect(settings.labs()).toMatchObject({ mode: 'code' });
   });
 
@@ -115,7 +128,7 @@ describe('Settings → Advanced → Labs, over the HTTP API', () => {
     settings.backends.setApiKey('anthropic', 'sk-ant-test');
     const ok = await put({ mode: 'rlm', rlmModel: ' anthropic/claude-haiku-5-5 ' });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ mode: 'rlm', rlmModel: 'anthropic/claude-haiku-5-5', source: 'saved' });
+    expect(await ok.json()).toEqual({ mode: 'rlm', rlmModel: 'anthropic/claude-haiku-5-5', source: 'saved', ...onThisSystem });
     // One of the user's own endpoints, whose model's name holds a `/`.
     settings.backends.putEndpoint('homelab', { name: 'Home lab', baseUrl: 'http://10.0.0.5:8000/v1', models: ['Qwen/Qwen3-30B-A3B'] });
     expect((await put({ mode: 'rlm', rlmModel: 'homelab/Qwen/Qwen3-30B-A3B' })).status).toBe(200);
@@ -130,7 +143,7 @@ describe('Settings → Advanced → Labs, over the HTTP API', () => {
     // The default account is always there; another only while the CLI has it.
     const ok = await put({ mode: 'rlm', rlmModel: ' cli:claude/haiku ' });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ mode: 'rlm', rlmModel: 'cli:claude/haiku', source: 'saved' });
+    expect(await ok.json()).toEqual({ mode: 'rlm', rlmModel: 'cli:claude/haiku', source: 'saved', ...onThisSystem });
     expect((await put({ mode: 'rlm', rlmModel: 'cli:copilot' })).status).toBe(200);
     expect(await refused({ mode: 'rlm', rlmModel: 'cli:muse:nope/muse-spark-1.3' })).toContain('nope');
     // A CLI whose runs keep a tool reads as no sub-model at all.
@@ -146,7 +159,28 @@ describe('Settings → Advanced → Labs, over the HTTP API', () => {
       mode: 'off',
       source: 'default',
       unavailable: 'bubblewrap is not installed',
+      ...onThisSystem,
     });
+  });
+
+  it('turns background jobs on and off apart from the mode, which stays where it comes from', async () => {
+    const jobs = (body: unknown) =>
+      app.request('/api/labs/jobs', {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    expect((await jobs({ on: 'yes' })).status).toBe(400);
+    expect((await jobs({})).status).toBe(400);
+    const on = await jobs({ on: true });
+    expect(on.status).toBe(200);
+    expect(await on.json()).toEqual({ mode: 'off', jobs: true, source: 'default', ...onThisSystem });
+    expect(settings.jobsOn()).toBe(true);
+    // Saving a mode keeps them on; turning them off keeps the mode.
+    await put({ mode: 'code' });
+    expect(settings.labs()).toMatchObject({ mode: 'code', jobs: true, source: 'saved' });
+    expect(await (await jobs({ on: false })).json()).toEqual({ mode: 'code', source: 'saved', ...onThisSystem });
+    expect(settings.jobsOn()).toBe(false);
   });
 });
 
@@ -184,6 +218,20 @@ describe('Settings → Advanced → Labs, on the page', () => {
     expect(labDraft('rlm', 'qwen', on)).toEqual({ problem: 'model' });
     expect(labDraft('rlm', 'openai/gpt-5.4-nano', on)).toEqual({ problem: 'connection' });
     expect(labDraft('rlm', ' homelab/qwen ', on)).toEqual({ settings: { mode: 'rlm', rlmModel: 'homelab/qwen' } });
+  });
+
+  it('saves with its one Save the mode only when it changed, and the jobs’ switch only when it changed', () => {
+    const env: LabsView = { mode: 'code', source: 'env' };
+    // The switch alone: the mode from the environment is not kept here by it.
+    expect(labSaves(env, { settings: { mode: 'code' } }, false, true)).toEqual({ jobs: true });
+    expect(labSaves({ ...env, jobs: true }, { settings: { mode: 'code' } }, false, true)).toBeUndefined();
+    expect(labSaves({ mode: 'off', source: 'saved', jobs: true }, { settings: { mode: 'code' } }, true, false)).toEqual({
+      mode: { mode: 'code' },
+      jobs: false,
+    });
+    // A mode that changed and cannot be saved yet holds the switch back too.
+    expect(labSaves({ mode: 'off', source: 'saved' }, {}, true, true)).toBeUndefined();
+    expect(labSaves(undefined, { settings: { mode: 'off' } }, false, true)).toBeUndefined();
   });
 
   it('has something to save when the draft differs, or the mode comes from the environment', () => {

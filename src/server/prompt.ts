@@ -2,6 +2,7 @@ import { topicCutoff } from '../shared/followUp';
 import {
   CHECK_LIMITS,
   CHECK_RESULT_LIMITS,
+  JOB_LIMITS,
   FIXED_COMMAND_NEWS,
   HANDOFF_LIMITS,
   HOOK_PROVIDERS,
@@ -240,6 +241,8 @@ export function canReadFiles(provider: Provider, off: readonly NativePart[] = []
 type BriefingTools = Pick<AgentTools, 'memory' | 'skills' | 'leftOut'> & {
   /** Groups actually granted to this turn after applying the CLI's sandbox restrictions. */
   grantedGroups?: AgentTools['relayGroups'];
+  /** The background job tools, granted to this turn: whether its jobs run in Harness Relay's sandbox (below full access). */
+  jobs?: { sandboxed: boolean };
   /**
    * Long-term memory, when it is on: the pinned notes, loaded with every conversation they hold in,
    * and whether the user keeps agents' new notes before agents get them (`MemorySettings.review`).
@@ -370,6 +373,12 @@ function scheduleTurnSection(now: string | undefined): string {
   }`;
 }
 
+/** The turn prompt's section of the chat's background jobs still running ('' when none is). */
+function jobsTurnSection(jobs: string | undefined): string {
+  if (!jobs) return '';
+  return `\n\nThis chat's background jobs still running (each one's end comes as a message via="job"; do not wait for them):\n${jobs}`;
+}
+
 /** The turn prompt's section of what `handoffsNow()` says ('' for none: the working directory has nothing left). */
 function handoffsTurnSection(now: string | undefined): string {
   if (now === undefined) return '';
@@ -425,6 +434,14 @@ function toolSections(tools: BriefingTools, ownSkills: boolean, reads = true, cw
   if (tools.grantedGroups?.includes('computer'))
     out.push(
       `- This conversation's working directory has a computer: a Linux desktop (Cua) that you, the other agents, the user and the other chats in that folder share, not the computer Harness Relay runs on. Use it with the Relay tools computer_screenshot, computer_click, computer_type, computer_key, computer_scroll, computer_drag, computer_open and computer_shell, taking a screenshot before you act and after, and move files with computer_upload and computer_download. The user watches it in the chat and may take control at any time; then the computer tools wait until they hand it back. For a sign-in, a password, a two-factor code or a CAPTCHA, ask the user with computer_hand_over; never ask them for a password. For a plain web page, the browser tools are quicker.`,
+    );
+  if (tools.jobs)
+    out.push(
+      `- For work that takes long (training a model, a long test suite, a benchmark), start a background job with the Relay tool job_start rather than waiting in your turn: Harness Relay runs it apart from your turn, and when it ends sends a message marked via="job" with how it ended, its metrics and the end of its output, which wakes you. Do not wait for it, sleep or poll: end your turn once it started. It runs in the working directory, ${
+        tools.jobs.sandboxed
+          ? "in Harness Relay's sandbox: it reads the working directory but may not write there, writes only in the folder $RELAY_JOB_OUT names and its temporary folder, and has no network, so install what it needs in your own turn first"
+          : 'with full access, as you do; still write its results in the folder $RELAY_JOB_OUT names, not in the working directory'
+      }. A metrics.json there (an object of numbers) is read and reported with its end. See where jobs stand with job_status, read their output and results with job_output, and stop one with job_stop. A chat runs ${JOB_LIMITS.perConversation} jobs at once at most.`,
     );
   if (tools.grantedGroups?.includes('teams'))
     out.push(
@@ -788,7 +805,7 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
   const from = senderName(conv, m);
   if (m.author.kind === 'user') {
     // Sent by the schedule, or by Relay itself to fix the team checks: not typed by the user.
-    const via = m.scheduled ? ' via="schedule"' : m.autoFix ? ' via="team-checks"' : '';
+    const via = m.scheduled ? ' via="schedule"' : m.autoFix ? ' via="team-checks"' : m.eventSource === 'job' ? ' via="job"' : '';
     const event = m.event !== undefined ? `<event source="${m.eventSource ?? 'webhook'}">\n${m.event}\n</event>` : '';
     return `<message from="user"${via}>\n${[forwardText(m), attachmentList(conv, m), event].filter(Boolean).join('\n\n')}\n</message>`;
   }
@@ -896,6 +913,8 @@ export interface TurnInfo {
   handoffs?: string;
   /** This chat's automation (`scheduleNow()`), when it changed since this member's session last heard it ('' for none now). */
   schedule?: string;
+  /** This chat's background jobs still running, a line each (`jobLine()`), told each turn while there are any. */
+  jobs?: string;
 }
 
 function topicMessages(conv: Conversation): ChatMessage[] {
@@ -931,8 +950,12 @@ export function buildTurnPrompt(
     (local.length ? `\n<chat>\n${local.join('\n')}\n</chat>` : '');
 
   let cue: string;
+  const notTheirs = [
+    ...(ownSchedule(conv) || delta.some((m) => m.scheduled) ? ['via="schedule"'] : []),
+    ...(delta.some((m) => m.eventSource === 'job') ? ['via="job"'] : []),
+  ];
   const answered = `You asked the user a question and their reply is among the messages above${
-    ownSchedule(conv) || delta.some((m) => m.scheduled) ? ' (one marked via="schedule" is not their reply)' : ''
+    notTheirs.length ? ` (one marked ${notTheirs.join(' or ')} is not their reply)` : ''
   }: now give your full answer, adjusted to it.`;
   if (turn.followUp !== undefined) {
     cue = `It's your turn, @${agent.name}. The user is following up on your reply. Answer directly.`;
@@ -952,7 +975,7 @@ export function buildTurnPrompt(
     if (turn.round > 1) cue += ` Reply with ${PASS_TOKEN} if you have nothing new to add.`;
   }
   const notes = turn.notes?.length ? `\n\n${turn.notes.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';
-  return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${notes}\n\n${cue}`;
+  return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${notes}\n\n${cue}`;
 }
 
 /**

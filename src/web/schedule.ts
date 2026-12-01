@@ -574,7 +574,7 @@ export function forgetHandedHook(convId: string): void {
  * is shown as it came.
  */
 export function shownEvent(event: string, source?: EventSource): string {
-  if (!source || source === 'webhook' || source === 'command') return event;
+  if (!source || source === 'webhook' || source === 'command' || source === 'job') return event;
   try {
     return JSON.stringify(JSON.parse(event), null, 2);
   } catch {

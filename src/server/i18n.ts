@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem } from '../shared/types';
+import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, JobStatus } from '../shared/types';
 import { FIXED_COMMAND_NEWS, INTERACTIVE_LIMITS, LANGS, type FixedCommandRun, type InteractiveSession, type Lang } from '../shared/types';
 import { refusedHostsToTell } from '../shared/handoffs';
 
@@ -172,6 +172,40 @@ export function runForAgent(name: string, run: FixedCommandRun, how: 'tried' | '
 }
 
 const zhTW = {
+  jobs: {
+    stopped: '在結束前被停止。',
+    stoppedByUser: '你在卡片上按了停止。',
+    stoppedByAgent: (name: string) => `@${name} 停止了它。`,
+    stoppedDeleted: '對話已刪除。',
+    inOriginal: '它在原本的對話裡繼續執行，只會叫醒那個對話的成員。',
+    serverStopped: 'Harness Relay 在它執行時停止了。',
+    timedOut: (min: number) => `超過時間上限 ${min} 分鐘，已停止。`,
+    sandboxDenied: (kind: string): string =>
+      kind === 'network'
+        ? '低於完全存取時，背景工作在 Harness Relay 的沙箱裡執行，沒有網路：它需要的連線被拒絕了。'
+        : kind === 'readOnly' || kind === 'denied'
+          ? '低於完全存取時，背景工作只能寫入自己的結果資料夾（$RELAY_JOB_OUT）和暫存資料夾：寫到別處被拒絕了。'
+          : 'Harness Relay 的沙箱拒絕了它需要的東西。',
+    approvalTitle: (name: string) => `啟動背景工作「${name}」`,
+    approvalDetail: (command: string, min: number) =>
+      `指令：${command}\n它會在這一輪結束後繼續執行（最多 ${min} 分鐘），結束時叫醒成員。低於完全存取時在 Harness Relay 的沙箱裡執行：讀得到工作目錄，只寫入自己的結果資料夾，沒有網路。`,
+    stopTitle: (name: string) => `停止背景工作「${name}」`,
+    status: {
+      running: '執行中',
+      succeeded: '成功',
+      failed: '失敗',
+      'timed-out': '超過時間上限',
+      stopped: '已停止',
+      error: '無法執行',
+    } as Record<JobStatus, string>,
+    wakeMessage: (agent: string | undefined, job: string, status: JobStatus) =>
+      `${agent ? `@${agent} ` : ''}背景工作「${job}」已結束：${zhTW.jobs.status[status]}。`,
+    wakeLimit: (job: string, n: number) =>
+      `背景工作「${job}」已結束，但沒有叫醒團隊：已經連續 ${n} 次由背景工作叫醒，中間沒有你的訊息。傳一則訊息讓團隊繼續。`,
+    notFound: '這個對話沒有這個背景工作。',
+    notRunning: '這個背景工作已經結束了。',
+    windows: '原生 Windows 上還不能用：背景工作需要 /bin/sh。',
+  },
   handoffs: {
     storage: '這台電腦沒有可用的憑證儲存區，無法保存密鑰。',
     storeFailed: (why: string) =>
@@ -1761,6 +1795,39 @@ const zhTW = {
 export type ServerMessages = typeof zhTW;
 
 const en: ServerMessages = {
+  jobs: {
+    stopped: 'It was stopped before it finished.',
+    stoppedByUser: 'You pressed Stop on its card.',
+    stoppedByAgent: (name) => `@${name} stopped it.`,
+    stoppedDeleted: 'The chat was deleted.',
+    inOriginal: 'It goes on in the chat it was started in, whose member alone it wakes.',
+    serverStopped: 'Harness Relay stopped while it ran.',
+    timedOut: (min) => `It ran past its time limit of ${min} minutes and was stopped.`,
+    sandboxDenied: (kind) =>
+      kind === 'network'
+        ? "Below full access a background job runs in Harness Relay's sandbox with no network: a connection it needed was refused."
+        : kind === 'readOnly' || kind === 'denied'
+          ? 'Below full access a background job may write only in its results folder ($RELAY_JOB_OUT) and its temporary folder: a write elsewhere was refused.'
+          : "Harness Relay's sandbox refused something it needed.",
+    approvalTitle: (name) => `Start the background job "${name}"`,
+    approvalDetail: (command, min) =>
+      `Command: ${command}\nIt goes on after this turn (for at most ${min} minutes) and wakes the member when it ends. Below full access it runs in Harness Relay's sandbox: it reads the working directory, writes only in its own results folder, and has no network.`,
+    stopTitle: (name) => `Stop the background job "${name}"`,
+    status: {
+      running: 'running',
+      succeeded: 'succeeded',
+      failed: 'failed',
+      'timed-out': 'past its time limit',
+      stopped: 'stopped',
+      error: 'could not run',
+    },
+    wakeMessage: (agent, job, status) => `${agent ? `@${agent} ` : ''}The background job "${job}" ended: ${en.jobs.status[status]}.`,
+    wakeLimit: (job, n) =>
+      `The background job "${job}" ended, but the team was not woken: background jobs woke it ${n} times in a row without a message from you. Send a message to let it go on.`,
+    notFound: 'This chat has no such background job.',
+    notRunning: 'This background job has ended already.',
+    windows: 'Not on native Windows yet: background jobs need /bin/sh.',
+  },
   handoffs: {
     storage: 'There is no credential store on this computer to keep secrets in.',
     storeFailed: (why) =>

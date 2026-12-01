@@ -733,7 +733,11 @@ export function createApp({
   /** Settings → Advanced → Labs as the page shows it: the mode on now, where it comes from, and whether it can run here. */
   const labsView = async (): Promise<LabsView> => {
     const unavailable = await labsUnavailable();
-    return { ...settings.labs(), ...(unavailable ? { unavailable } : {}) };
+    return {
+      ...settings.labs(),
+      ...(unavailable ? { unavailable } : {}),
+      ...(orchestrator.jobs.available() ? {} : { jobsUnavailable: t().jobs.windows }),
+    };
   };
   app.get('/api/labs', async (c) => c.json(await labsView()));
   app.put('/api/labs', async (c) => {
@@ -741,6 +745,14 @@ export function createApp({
     // one of the CLIs it can be asked through.
     const configured = settings.backends.configured();
     settings.setLabs(validLabs(await body<unknown>(c), configured, (p, account) => settings.hasAccount(p, account)));
+    return c.json(await labsView());
+  });
+
+  // Background jobs on or off (Settings → Advanced → Labs), apart from the mode.
+  app.put('/api/labs/jobs', async (c) => {
+    const b = await body<{ on?: unknown }>(c);
+    if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
+    settings.setJobs(b.on);
     return c.json(await labsView());
   });
 
@@ -2895,6 +2907,12 @@ export function createApp({
   // Stop a fixed command's run that this chat's card follows (Try it, the outbox, its schedule): its card says it stopped.
   app.post('/api/conversations/:id/commands/:commandId/stop', (c) => {
     orchestrator.stopCommand(c.req.param('id'), c.req.param('commandId'));
+    return c.json({ ok: true });
+  });
+
+  // Stop a background job of this chat (its card's Stop): it ends as stopped, and nobody is woken for it.
+  app.post('/api/conversations/:id/jobs/:jobId/stop', (c) => {
+    orchestrator.stopJob(c.req.param('id'), c.req.param('jobId'));
     return c.json({ ok: true });
   });
 

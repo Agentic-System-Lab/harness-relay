@@ -52,7 +52,9 @@ import type {
   StepsPart,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
-import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
+import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, JOB_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
+import type { GatewayGroup, JobPart, JobWake } from '../shared/types';
+import { JobManager, JobRefused, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -99,6 +101,7 @@ import {
   GATEWAY_SANDBOXED_MCP,
   gatewayToolNamed,
   reservedMcpName,
+  type GatewayJobs,
   type GatewayTool,
   type ToolGateway,
 } from './gateway';
@@ -561,6 +564,12 @@ function copyMessages(messages: readonly ChatMessage[]): ChatMessage[] {
       if (p.type === 'command' && p.run?.status === 'running') {
         const { endsAt: _endsAt, ...run } = p.run;
         p.run = { ...run, status: 'error', stopped: true };
+      }
+      // A background job goes on for the conversation it was started in, which alone is woken by it.
+      if (p.type === 'job' && p.status === 'running') {
+        p.status = 'stopped';
+        p.reason = t().jobs.inOriginal;
+        p.woke = 'none';
       }
       if (p.type !== 'interactive' || p.session?.state !== 'running') continue;
       const { asking: _asking, ...session } = p.session;
@@ -1120,6 +1129,13 @@ export class Orchestrator {
    * order they were sent (each waits for the one before it to go into running turns or into the queue).
    */
   private steering = new Map<string, Promise<void>>();
+  /**
+   * Background jobs (Settings → Advanced → Labs, `jobs.ts`): the members' long commands that go on after
+   * their turns; their cards are kept up to date and the member that started one is woken when it ends.
+   */
+  jobs!: JobManager;
+  /** Conversations whose job wake waits in the queue while something holds them: tried again a little later. */
+  private jobWakeRetries = new Map<string, NodeJS.Timeout>();
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
@@ -1157,6 +1173,14 @@ export class Orchestrator {
       announce: (made) => this.onSuggestions?.(made),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
     });
+    this.useJobs(new JobManager());
+  }
+
+  /** The background jobs' manager (one with stand-ins, in tests): its cards and ends come here. */
+  useJobs(jobs: JobManager): void {
+    jobs.onUpdate = (job) => this.jobCard(job);
+    jobs.onEnd = (job) => this.jobEnded(job);
+    this.jobs = jobs;
   }
 
   /**
@@ -1214,6 +1238,8 @@ export class Orchestrator {
       ...(this.suggestions.asking ? ['suggestions'] : []),
       // A fixed command's run (Try it, the outbox, a schedule): an update would stop it halfway, a post half sent.
       ...[...this.commandRuns.entries()].map(([id, r]) => r.convId ?? `command:${id}`),
+      // A background job: an update would stop it, and its work with it.
+      ...this.jobs.running().map((j) => j.convId),
     ]).size;
   }
 
@@ -1297,6 +1323,9 @@ export class Orchestrator {
       // A command the user runs from one of its cards stops with it, and so does a fixed command's run its card follows.
       this.stopInteractive(convId);
       for (const r of this.commandRuns.values()) if (r.convId === convId) r.abort.abort();
+      // Its background jobs stop, nobody woken.
+      const jobsStopped = this.jobs.stopConversation(convId, t().jobs.stoppedDeleted);
+      this.clearJobWake(convId);
       // A team checks' command running by itself is stopped: its reservation then ends at once.
       this.checking.get(convId)?.abort();
       // A run being set up gives up when it sees the delete; a settings change or an apply finishes.
@@ -1311,6 +1340,9 @@ export class Orchestrator {
       const revisions = [...(this.revisions.get(convId) ?? [])];
       for (const r of revisions) r.abort.abort();
       await Promise.all(revisions.map((r) => r.done.catch(() => undefined)));
+      // Their folders go once they ended (results and logs alike).
+      await jobsStopped;
+      this.jobs.remove(convId);
       const conv = this.store.get(convId);
       if (conv) {
         await this.cleanupWorktrees(conv);
@@ -1346,6 +1378,7 @@ export class Orchestrator {
       ...[...this.branching.values()].flatMap((set) => [...set]),
       ...this.checkWork,
       ...this.commandWork,
+      this.jobs.settled(),
       this.grouper.settled(),
       this.drafts.settled(),
       this.memory.settled(),
@@ -1980,6 +2013,156 @@ export class Orchestrator {
     if (run && run.convId === convId) return run.abort.abort();
     this.ownCommand(convId, commandId);
     throw new HttpError(409, t().handoffs.commandNotRunning);
+  }
+
+  // Background jobs ---------------------------------------------------------------------------
+
+  /**
+   * Whether this conversation's turns may start background jobs: Settings → Advanced → Labs has them on,
+   * on a system that runs them, in a chat that may edit files (a read-only one runs no code of its own).
+   */
+  private jobsOn(conv: Conversation): boolean {
+    return this.jobs.available() && this.settings.jobsOn() && conv.settings.permission !== 'read-only';
+  }
+
+  /** A conversation's job cards, the oldest first. */
+  private jobParts(conv: Conversation): JobPart[] {
+    return conv.messages.flatMap((m) => m.parts.filter((p): p is JobPart => p.type === 'job'));
+  }
+
+  /**
+   * What a turn's job tools reach (`GatewayContext.jobs`): its own conversation's jobs. A job it starts
+   * runs where the turn works (its worktrees in parallel mode), and its card goes in the turn's reply.
+   */
+  private turnJobs(
+    conv: Conversation,
+    agent: AgentConfig,
+    msg: ChatMessage,
+    place: { cwd: string; addDirs: string[] },
+    unattended: boolean,
+    beforeCard: () => void,
+  ): GatewayJobs {
+    const own = (id: string): JobPart => {
+      const part = this.jobParts(conv).find((p) => p.id === id);
+      if (!part) throw new Error(`There is no background job ${id} in this chat: job_status lists them.`);
+      return part;
+    };
+    return {
+      start: async (req) => {
+        if (this.closing) throw new JobRefused('Harness Relay is stopping: no background job can start now.');
+        const job = this.jobs.start(
+          { convId: conv.id, agentId: agent.id, agentName: agent.name, messageId: msg.id, unattended },
+          req,
+          this.jobPlace(conv, place.cwd, place.addDirs),
+        );
+        beforeCard();
+        msg.parts.push(job.part);
+        this.saveCard(conv, msg);
+        return job.part;
+      },
+      list: () => this.jobParts(conv),
+      output: (id, o) => this.jobs.output(own(id), o),
+      stop: (id) => {
+        const part = own(id);
+        if (!this.jobs.stop(part.id, t().jobs.stoppedByAgent(agent.name)))
+          return `The background job "${part.name}" (${part.id}) is not running: it ${part.status}.`;
+        return `Stopping the background job "${part.name}" (${part.id}). Its card says once it stopped; you are not woken for it.`;
+      },
+    };
+  }
+
+  /** Where a job runs and what it may not reach: as the team checks' commands, in the turn's own folders. */
+  private jobPlace(conv: Conversation, cwd: string, addDirs: string[]): JobPlace {
+    const unsandboxed = conv.settings.permission === 'full';
+    return {
+      cwd,
+      extraCwds: addDirs,
+      unsandboxed,
+      protectedPaths: unsandboxed ? [] : protectedReads(),
+      privateRoots: unsandboxed ? [] : privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()),
+    };
+  }
+
+  /** Stop, on a job's card: the job ends as stopped, and nobody is woken for it. */
+  stopJob(convId: string, jobId: string): void {
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const part = this.jobParts(conv).find((p) => p.id === jobId);
+    if (!part) throw new HttpError(404, t().jobs.notFound);
+    const job = this.jobs.get(jobId);
+    if (!job || job.convId !== convId || !this.jobs.stop(jobId, t().jobs.stoppedByUser)) throw new HttpError(409, t().jobs.notRunning);
+  }
+
+  /** A job's card changed: copied into its reply (found again, in case the reply was read anew), and shown. */
+  private jobCard(job: Job): void {
+    // A conversation being deleted is written no more: its rows are going.
+    if (this.deleting.has(job.convId)) return;
+    const conv = this.store.get(job.convId);
+    const msg = conv?.messages.find((m) => m.id === job.messageId);
+    const part = msg?.parts.find((p): p is JobPart => p.type === 'job' && p.id === job.part.id);
+    if (!conv || !msg || !part) return;
+    if (part !== job.part) Object.assign(part, job.part);
+    this.saveCard(conv, msg);
+  }
+
+  /**
+   * A job ended (its card final): the member that started it is woken with a message of Harness
+   * Relay's (`@` it, the job's end as the message's event), unless it asked not to be, the conversation is
+   * going, or jobs woke the team `JOB_LIMITS.wakesInARow` times in a row without the user (a note says
+   * so). A team at work, waiting for the user, held by failed team checks or by something else, gets the
+   * message in its queue, as a message the user sends meanwhile would wait.
+   */
+  private jobEnded(job: Job): void {
+    const woke = (w: JobWake) => {
+      job.part.woke = w;
+      this.jobCard(job);
+    };
+    if (this.closing || this.deleting.has(job.convId)) return woke('none');
+    const conv = this.store.get(job.convId);
+    if (!conv) return;
+    // Stopped by the user or by a member: whoever stopped it knows.
+    if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
+    if (jobWakesInARow(conv.messages, conv.queue) >= JOB_LIMITS.wakesInARow) {
+      woke('limit');
+      this.systemNote(conv, t().jobs.wakeLimit(job.part.name, JOB_LIMITS.wakesInARow));
+      return;
+    }
+    const agent = conv.agents.find((a) => a.id === job.agentId);
+    const text = t().jobs.wakeMessage(agent?.name, job.part.name, job.part.status);
+    const event = jobEventText(job.part, job.agentName);
+    const replying = this.runs.has(conv.id) || this.starting.has(conv.id);
+    if (replying || conv.pause || checksHold(conv.messages) || !this.mayStart(conv)) {
+      if ((conv.queue?.length ?? 0) >= MAX_QUEUE) return woke('none');
+      this.enqueue(conv, text, undefined, { job: event });
+      // Held by something that lets go by itself (a settings change, an apply, a fixed command): looked at again.
+      if (!replying && !conv.pause && !checksHold(conv.messages)) this.retryJobWake(conv.id);
+      return woke('queued');
+    }
+    woke('woke');
+    this.start(conv, text, { keepTeam: true, queue: true, event, eventSource: 'job', refuseApprovals: job.unattended }).catch((err) => {
+      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
+      this.emitStatus(conv.id);
+    });
+  }
+
+  /** A job's wake waits in the queue of a conversation held for a moment: it goes once the hold ends (tried for a while). */
+  private retryJobWake(convId: string, tries = 0): void {
+    this.clearJobWake(convId);
+    const timer = setTimeout(() => {
+      this.jobWakeRetries.delete(convId);
+      const conv = this.store.get(convId);
+      if (!conv || this.closing || this.deleting.has(convId) || !conv.queue?.some((m) => m.eventSource === 'job')) return;
+      if (this.mayStart(conv)) this.startQueued(conv);
+      else if (tries < 60) this.retryJobWake(convId, tries + 1);
+    }, 30_000);
+    timer.unref();
+    this.jobWakeRetries.set(convId, timer);
+  }
+
+  private clearJobWake(convId: string): void {
+    const timer = this.jobWakeRetries.get(convId);
+    if (timer) clearTimeout(timer);
+    this.jobWakeRetries.delete(convId);
   }
 
   /**
@@ -3579,7 +3762,13 @@ export class Orchestrator {
     conv: Conversation,
     text: string,
     uploads: AttachmentUpload[] | undefined,
-    { scheduled, event, tracked, request }: { scheduled?: boolean; event?: ScheduledEvent; tracked?: TrackedRun; request?: TaskRequest },
+    {
+      scheduled,
+      event,
+      tracked,
+      request,
+      job,
+    }: { scheduled?: boolean; event?: ScheduledEvent; tracked?: TrackedRun; request?: TaskRequest; job?: string },
   ): void {
     const queue = (conv.queue ??= []);
     if (queue.length >= MAX_QUEUE) throw new HttpError(409, t().queueFull(MAX_QUEUE));
@@ -3596,6 +3785,8 @@ export class Orchestrator {
       ...(midReply ? { queued: true } : {}),
       ...(scheduled ? { scheduled: true } : {}),
       ...(scheduled ? event : {}),
+      // A background job's end, which Harness Relay sends (`jobEnded()`).
+      ...(job !== undefined ? { event: job, eventSource: 'job' as const } : {}),
       // A tracking schedule's message: the run that sends it is that time's run (`carriedTracking`).
       ...(scheduled && tracked ? { tracked } : {}),
     });
@@ -4208,7 +4399,8 @@ export class Orchestrator {
         ],
         status: 'done',
         ...(scheduled ? { scheduled: true } : {}),
-        ...(scheduled ? event : {}),
+        // What the schedule's webhook, trigger or fixed command found; or a background job's end, which Harness Relay sends.
+        ...(scheduled || event.eventSource === 'job' ? event : {}),
         ...(autoFix ? { autoFix } : {}),
         ...(this.suggestedNext.delete(conv.id) ? { suggested: true } : {}),
       };
@@ -4285,6 +4477,9 @@ export class Orchestrator {
     this.suggestions.stopAll();
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
+    // Background jobs never outlive the server: their cards say so, and nobody is woken.
+    this.jobs.stopAll(t().jobs.serverStopped);
+    for (const id of [...this.jobWakeRetries.keys()]) this.clearJobWake(id);
   }
 
   emitConversation(conv: Conversation): void {
@@ -7268,6 +7463,8 @@ export class Orchestrator {
         const handoffs = this.handoffsNow(conv, seen);
         // This chat's automation, told when it changed since this session last heard it (`schedule:<digest>`).
         const scheduled = this.scheduleNow(conv, seen);
+        // Its background jobs still running, told each turn: their ends come as messages of their own.
+        const jobsRunning = this.jobs.running(conv.id);
         prompt = buildTurnPrompt(
           conv,
           agent,
@@ -7278,6 +7475,7 @@ export class Orchestrator {
             notes: [...noted.notes, ...outcomes.notes, ...tried.notes],
             ...(handoffs ? { handoffs: handoffs.text } : {}),
             ...(scheduled ? { schedule: scheduled.text } : {}),
+            ...(jobsRunning.length ? { jobs: jobsRunning.map((j) => jobLine(j.part, Date.now())).join('\n') } : {}),
           },
           recalled,
         );
@@ -7338,8 +7536,11 @@ export class Orchestrator {
           : undefined;
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
       const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
+      // The background job tools, with the user's groups, while Labs has them on and the chat may edit files.
+      const jobsOn = this.jobsOn(conv);
+      const groups: GatewayGroup[] = [...tools.relayGroups, ...(jobsOn ? (['jobs'] as const) : [])];
       const relay =
-        this.gateway && this.outbox && tools.relayGroups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
+        this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
           ? this.gateway.grant(
               {
                 convId: conv.id,
@@ -7358,9 +7559,16 @@ export class Orchestrator {
                   subModel.outputTokens += u.outputTokens;
                   if (u.costUsd) subModel.costUsd = (subModel.costUsd ?? 0) + u.costUsd;
                 },
+                ...(jobsOn
+                  ? {
+                      jobs: this.turnJobs(conv, agent, msg, { cwd, addDirs }, Boolean(run.refuseApprovals), () => {
+                        textOpen = false;
+                      }),
+                    }
+                  : {}),
                 signal: turnSignal,
               },
-              tools.relayGroups,
+              groups,
               { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
             )
           : undefined;
@@ -7381,6 +7589,7 @@ export class Orchestrator {
             {
               ...tools,
               grantedGroups: relay ? tools.relayGroups : undefined,
+              ...(relay && jobsOn ? { jobs: { sandboxed: !full } } : {}),
               longTerm: this.memory.forBriefing(conv),
             },
             nativeOff,

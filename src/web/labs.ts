@@ -133,3 +133,23 @@ export function labChanged(view: LabsView | undefined, draft: LabSettings): bool
 
 /** The environment variable a setting from the environment came from. */
 export const labEnvName = (view: LabsView): string => (view.mode === 'rlm' ? 'RELAY_RLM' : 'RELAY_RUN_CODE');
+
+/**
+ * What the card's one Save sends, or undefined when it has nothing to send (or the mode's draft cannot be
+ * saved yet): the mode only when it changed (`PUT /api/labs`), so that one from the environment is not kept
+ * here by a change of the jobs' switch alone; the jobs' switch only when it changed (`PUT /api/labs/jobs`).
+ */
+export function labSaves(
+  view: LabsView | undefined,
+  draft: { settings?: LabSettings },
+  modeChanged: boolean,
+  jobs: boolean,
+): { mode?: LabSettings; jobs?: boolean } | undefined {
+  if (!view) return undefined;
+  if (modeChanged && !draft.settings) return undefined;
+  const out = {
+    ...(modeChanged && draft.settings ? { mode: draft.settings } : {}),
+    ...(jobs !== Boolean(view.jobs) ? { jobs } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
