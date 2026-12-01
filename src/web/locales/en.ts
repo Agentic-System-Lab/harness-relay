@@ -826,6 +826,9 @@ export const en: Messages = {
     waiting: (n) => `${n} ${n === 1 ? 'message waits' : 'messages wait'} for it`,
     readNow: 'Have it read now',
     readNowMessage: 'Read the new messages the project sent you first, then carry on.',
+    wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
+    wakeTagTitle: 'Sent by Relay itself because another chat of the project messaged this one. After a few in a row, it waits for you.',
+    wakeByUserTag: 'Relay, for your message on the board',
     board: 'Board',
     columns: { todo: 'To do', doing: 'In progress', blocked: 'Blocked', done: 'Done' },
     addCard: 'Add a card',
@@ -841,7 +844,8 @@ export const en: Messages = {
     confirmDeleteCard: (title) => `Delete the card "${title}"? This cannot be undone.`,
     byAgent: (name) => `Added by @${name}`,
     messages: 'Project messages',
-    messagesHelp: 'The messages the chats send each other. Each one waits for the receiving chat’s next turn.',
+    messagesHelp:
+      'The messages the chats send each other. One sent to a chat starts it reading and carrying on when it isn’t at work; one sent to all chats waits for each one’s next turn.',
     noMessages: 'No messages yet. Members send one when another chat’s work depends on theirs; you can send one from here too.',
     fromUser: 'You',
     toAll: 'All chats',
@@ -869,6 +873,7 @@ export const en: Messages = {
       cardCreated: (title, column) => `Added the card "${title}" to ${column}`,
       cardUpdated: (title, column) => `The card "${title}" is in ${column}`,
       cardOn: (thread) => `handled by "${thread}"`,
+      notesKept: 'Notes not changed: only you change notes you wrote',
       cardSkipped: {
         'unknown-card': (title) => `Not changed: the board has no card "${title}"`,
         'unknown-thread': (title) => `"${title}" not changed: the project has no chat by the name given`,

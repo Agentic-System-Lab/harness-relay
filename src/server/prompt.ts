@@ -31,6 +31,7 @@ import {
   type TaskCardStatus,
   type TaskMessage,
   type TaskThread,
+  TASK_LIMITS,
   cwdsOf,
   isFolderAttachment,
 } from '../shared/types';
@@ -811,7 +812,9 @@ export function taskContext(o: {
   const titleOf = (id: string | undefined) => (id ? (o.threads.find((t) => t.id === id)?.title ?? 'a thread no longer here') : undefined);
   const cards = o.cards.map((c) => {
     const on = titleOf(c.threadId);
-    const notes = c.notes ? ` — notes: ${c.notes.length > 300 ? `${c.notes.slice(0, 300)}…` : c.notes}` : '';
+    const notes = c.notes
+      ? ` — ${c.notesBy === 'agent' ? 'notes' : "the user's notes"}: ${c.notes.length > 300 ? `${c.notes.slice(0, 300)}…` : c.notes}`
+      : '';
     return dataBody(
       dataLine(`- [${c.id}] ${CARD_COLUMN[c.status]}: ${c.title}${on ? ` (on "${on}")` : ' (nobody on it)'}${notes}`),
       TASK_TAGS,
@@ -826,8 +829,8 @@ ${others.length ? others.map(threadLine).join('\n') : '- none yet'}
 Board:
 ${cards.length ? cards.join('\n') : '- no cards yet'}
 To work with the task, write blocks on lines of their own in your reply, never in code:
-- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). It waits for that thread's next turn: nothing starts a thread but the user, so don't wait for an answer in this turn. Make it self-contained: what you need from them, or what you found, decided or changed and where.
-- <task-card status="todo">title</task-card> adds a card to the board, on this thread (thread="Thread title" for another one, thread="none" for nobody); status is todo, doing, blocked or done. <task-card id="c_…" status="done"/> moves a card; a title between the tags renames it.
+- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where.
+- <task-card status="todo" notes="what it involves, where to look, what it waits for">title</task-card> adds a card to the board, on this thread (thread="Thread title" for another one, thread="none" for nobody); status is todo, doing, blocked or done. Give it notes (one line) when the title alone does not say what the work is. <task-card id="c_…" status="done"/> moves a card; a title between the tags renames it, and notes="…" replaces its notes, but never the user's notes, which only the user changes.
 - <task-purpose>one line</task-purpose> says what this thread is for in the task, while the user has not said it themselves.
 Use them when they help the task: keep the board true to the work (add the parts this thread takes on, move its cards as you go), and send a message when another thread's work depends on yours. The user sees every block on the board.
 Never put a secret (an API key, a token, a password, a private key) in these blocks: keys in their makers' formats, and the values of this chat's .env files, of your environment and of the secrets the user saved for its folder, are blanked as [redacted] before the other threads see them. When another thread needs a credential, tell the user, who can pass it on from the board.

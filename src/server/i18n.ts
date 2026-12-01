@@ -978,6 +978,7 @@ const zhTW = {
   checksFixMessage: (name: string) => `@${name} 請修正上一份團隊檢查未通過的項目（整份結果都要通過）。`,
   checksAutoFixMessage: (name: string, attempt: number, of: number) =>
     `@${name} 團隊檢查沒有通過：請修正（Relay 自動送出，第 ${attempt} 次，共 ${of} 次）。`,
+  taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
   checksScheduleFailed: '團隊檢查未通過',
   checksScheduleError: '團隊檢查無法執行',
@@ -2630,6 +2631,7 @@ const en: ServerMessages = {
   checksFixMessage: (name) => `@${name} please fix what failed in the latest team checks (the whole result has to pass).`,
   checksAutoFixMessage: (name, attempt, of) =>
     `@${name} the team checks did not pass: please fix them (sent by Relay automatically, attempt ${attempt} of ${of}).`,
+  taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   checksPreviewNoApp: 'No turn of this run made or changed an app.',
   checksScheduleFailed: 'The team checks did not pass',
   checksScheduleError: 'The team checks could not run',

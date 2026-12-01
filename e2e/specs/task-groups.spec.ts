@@ -1,7 +1,7 @@
-import { devices } from '@playwright/test';
+import { devices, type Page } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Conversation, ConversationGroup, ConversationSummary } from '../../src/shared/types';
+import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import {
   chatId,
@@ -22,6 +22,31 @@ import type { RelayServer } from '../support/relay';
 /** A conversation's row in a part of the sidebar, by its whole title. */
 const row = sidebarRow;
 
+/**
+ * A board column's cards show `visible` of them (two and a half on a desktop, one and a half on a phone):
+ * down to the middle of the card shown in half, the rest scrolling inside the column, its last card reached so.
+ */
+async function expectCardsShown(page: Page, column: string, visible: number) {
+  const list = page.getByRole('region', { name: column, exact: true }).locator('.task-column-cards');
+  const shown = await list.evaluate((el, visible) => {
+    const whole = Math.floor(visible);
+    const half = el.children[whole]!.getBoundingClientRect();
+    return {
+      cut: el.getBoundingClientRect().bottom - half.top,
+      half: half.height * (visible - whole),
+      scrolls: el.scrollHeight > el.clientHeight,
+    };
+  }, visible);
+  expect(shown.scrolls).toBe(true);
+  expect(Math.abs(shown.cut - shown.half)).toBeLessThanOrEqual(1);
+  await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+  const last = list.locator('.task-card').last();
+  await last.evaluate((el) => el.closest('.task-column')!.scrollIntoView({ block: 'nearest', inline: 'start', behavior: 'instant' }));
+  // Whole, but for a scroll position's rounding on a phone's screen (2.625 pixels to a CSS pixel).
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await list.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+}
+
 /*
  * Projects, task groups inside (docs/architecture.md, "Task groups"): a new project, or a sidebar group made
  * one, a chat moved in or out only once its warning was confirmed, an agent's task blocks (a message to
@@ -37,7 +62,7 @@ const groupId = async (relay: RelayServer, name: string) =>
   (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === name)!.id;
 
 test.describe('projects', () => {
-  test('a group made a project: chats move in only after its warning, agents message each other, and the board shows it all', async ({
+  test('a group made a project: chats move in only after its warning, agents message each other (one sent a chat by name starts it), and the board shows it all', async ({
     page,
     relay,
   }) => {
@@ -94,21 +119,22 @@ test.describe('projects', () => {
       .click();
     await expect.poll(() => groupOf(relay, apiChat)).toBe(launchId);
 
-    // An agent of Schema sends API a message and adds a card: its reply shows what it did.
+    // An agent of Schema sends every chat a message and adds a card: its reply shows what it did.
     await row(page, launch, 'Schema').locator('.conv-link').click();
     // Schema's chat open first: typed sooner, the words would go into the message box of API, still on screen.
     await expect(page).toHaveURL(new RegExp(`#/c/${schema}$`));
     await expect(page.locator('.chat-title')).toHaveText('Schema');
-    await send(page, 'The users table has an email column e2e:taskmsg=API e2e:taskcard');
+    await send(page, 'The users table has an email column e2e:taskmsg e2e:taskcard');
     const reply = await finishedReply(page, 'Claude');
     await expect(reply).not.toContainText('<task-message');
     const card = reply.locator('.task-part');
     await expect(card).toContainText('Project "Launch"');
-    await expect(card).toContainText('Sent to "API"');
+    await expect(card).toContainText('Sent to all chats');
     await expect(card).toContainText('Added the card "The users table has an email column" to In progress');
     await expect(page.locator('.chat-head .task-badge')).toContainText('Launch');
 
-    // The board: the goal, both threads, the card in its column and the message waiting for API.
+    // The board: the goal, both threads, the card in its column and the message waiting for API (one to
+    // every chat starts none: it waits for each one's next turn).
     await card.getByRole('link', { name: 'Board' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Launch' })).toBeVisible();
     await expect(page.locator('.task-goal')).toContainText('Ship the v2 API');
@@ -156,7 +182,20 @@ test.describe('projects', () => {
     await page.goto(`${relay.base}/#/task/${launchId}`);
     await expect(page.locator('.task-thread').filter({ hasText: 'API' })).not.toContainText('waits for it');
 
+    // A message to API by name starts API's turn by itself, once Schema's reply is done: Relay's message,
+    // tagged, then API's reply; nothing waits for API after it.
+    await page.goto(`${relay.base}/#/c/${schema}`);
+    await expect(page.locator('.chat-title')).toHaveText('Schema');
+    await send(page, 'The endpoints can start e2e:taskmsg=API');
+    await expect((await finishedReply(page, 'Claude')).locator('.task-part')).toContainText('Sent to "API"');
+    await page.goto(`${relay.base}/#/c/${apiChat}`);
+    await expect(page.getByText('Relay, for project messages 1/3')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('The project "Launch" has new messages for this chat: read them first, then carry on.')).toBeVisible();
+    await expect.poll(async () => (await relay.api<TaskBoard>(`/api/groups/${launchId}/task`)).waiting, { timeout: 15_000 }).toEqual({});
+
     // Moving a chat out warns of what it leaves behind.
+    await page.goto(`${relay.base}/#/task/${launchId}`);
+    await expect(page.locator('.task-thread')).toHaveCount(2);
     await moveWithMenu(page, row(page, launch, 'Schema'), 'Chats');
     const out = page.getByRole('dialog', { name: 'Move "Schema" out of the project "Launch"?' });
     await expect(out).toContainText('Cards it handles are left to nobody');
@@ -220,6 +259,15 @@ test.describe('projects', () => {
     await page.reload();
     await expect(board.locator('.group-count')).toHaveText('1/2');
     await expect(row(page, launch, 'Schema')).toBeVisible();
+
+    // On a desktop a column shows two and a half cards, the rest scrolling inside it; one with fewer, all of them.
+    for (const title of ['Write the schema', 'Write the endpoints, their unit tests and a Dockerfile at the root', 'Review the API'])
+      await relay.api(`/api/groups/${id}/task/cards`, { body: { title, status: 'doing' } });
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await expect(page.getByRole('region', { name: 'In progress', exact: true }).locator('.task-card')).toHaveCount(4);
+    await expectCardsShown(page, 'In progress', 2.5);
+    const done = page.getByRole('region', { name: 'Done', exact: true }).locator('.task-column-cards');
+    expect(await done.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
 
     // Its ⋯ makes it a plain group, after the board's own warning: under Groups then, its chat still in it.
     const menu = await rowMenu(page, launch);
@@ -510,6 +558,11 @@ test.describe('projects', () => {
       // A card moved to Done by touch.
       await page.getByRole('combobox', { name: '「收齊週一到週五的筆記」在哪一欄' }).selectOption('done');
       await expect(page.getByRole('region', { name: '完成' })).toContainText('收齊週一到週五的筆記');
+      // On a phone a column shows one and a half cards, the rest scrolling inside it.
+      for (const title of ['寫出摘要的大綱', '請每個人確認自己的部分', '寄給團隊'])
+        await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title, status: 'todo' } });
+      await expect(page.getByRole('region', { name: '待辦', exact: true }).locator('.task-card')).toHaveCount(3, { timeout: 10_000 });
+      await expectCardsShown(page, '待辦', 1.5);
 
       // Scrolled, nothing passes beneath the menu button: a band of the page's colour is under it, and
       // once the title has gone, the task's name is in it, in the middle of the button's height.

@@ -669,6 +669,12 @@ const MIGRATIONS: string[] = [
   // 50: a project's folder (task_root, its root: docs/architecture.md, "Project folders"), its chats' working
   // directory, which their teams share their own worktrees of back into.
   `ALTER TABLE conversation_groups ADD COLUMN task_root TEXT;`,
+  // 51: who wrote a card's notes (notes_by: user or agent; none with notes, as before it: the user's), so that
+  // an agent's notes never replace the user's.
+  `ALTER TABLE task_cards ADD COLUMN notes_by TEXT;`,
+  // 52: a message Relay sent by itself for the project messages a chat was sent by name (task_wake, JSON:
+  // ChatMessage.taskWake).
+  `ALTER TABLE messages ADD COLUMN task_wake TEXT;`,
 ];
 
 /**

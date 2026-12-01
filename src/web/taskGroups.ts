@@ -76,6 +76,26 @@ export function boardColumns(cards: readonly TaskCard[]): { status: TaskCardStat
   return TASK_CARD_STATUSES.map((status) => ({ status, cards: cards.filter((c) => c.status === status) }));
 }
 
+/**
+ * How many cards a board column shows before the rest scroll inside it (design §10.8): two and a half on a
+ * desktop (`DESKTOP`), one and a half on phones and tablets; the half card says there are more.
+ */
+export const COLUMN_CARDS = { desktop: 2.5, other: 1.5 } as const;
+
+/** A desktop, for the board's columns: a mouse that hovers, and wider than where the sidebar becomes a drawer (820). */
+export const DESKTOP = '(hover: hover) and (pointer: fine) and (min-width: 821px)';
+
+/**
+ * The height a column's cards show before the rest scroll: down to the middle of the card shown in half, from
+ * each card's top and height in the list. Undefined when they all fit.
+ */
+export function columnCardsHeight(cards: readonly { top: number; height: number }[], visible: number): number | undefined {
+  const whole = Math.floor(visible);
+  const half = cards[whole];
+  if (!half) return undefined;
+  return Math.ceil(half.top + half.height * (visible - whole));
+}
+
 /** How many cards are done, of all, for the board's head ("3 / 7 done"). */
 export function boardProgress(cards: readonly TaskCard[]): { done: number; total: number } {
   return { done: cards.filter((c) => c.status === 'done').length, total: cards.length };

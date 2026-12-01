@@ -205,6 +205,7 @@ interface MessageRow {
   steered: string | null;
   usage_question_id: string | null;
   auto_fix: string | null;
+  task_wake: string | null;
   asked: number | null;
   scheduled: number | null;
   tracked: string | null;
@@ -318,11 +319,17 @@ interface TaskCardRow {
   id: string;
   title: string;
   notes: string | null;
+  notes_by: string | null;
   status: string;
   conversation_id: string | null;
   author: string;
   created_at: number;
   updated_at: number;
+}
+
+/** Whether a card keeps its notes when `by` writes it new ones: an agent's never replace the user's. */
+export function notesKept(card: Pick<TaskCard, 'notes' | 'notesBy'>, by: 'user' | 'agent'): boolean {
+  return by === 'agent' && Boolean(card.notes) && card.notesBy !== 'agent';
 }
 
 /** A card as the board shows it: on a thread only while that thread is in the task (`threads`). */
@@ -332,7 +339,7 @@ function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
   return {
     id: r.id,
     title: r.title,
-    ...(r.notes ? { notes: r.notes } : {}),
+    ...(r.notes ? { notes: r.notes, notesBy: r.notes_by === 'agent' ? 'agent' : 'user' } : {}),
     status,
     ...(r.conversation_id && threads.has(r.conversation_id) ? { threadId: r.conversation_id } : {}),
     author: author.kind === 'agent' && typeof author.name === 'string' ? author : { kind: 'user' },
@@ -670,6 +677,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     queued: r.queued ? true : undefined,
     ...steeredOf(r.steered),
     ...autoFixOf(r.auto_fix),
+    ...taskWakeOf(r.task_wake),
     ...(r.usage_question_id ? { usageQuestionId: r.usage_question_id } : {}),
     asked: r.asked ? true : undefined,
     scheduled: r.scheduled ? true : undefined,
@@ -953,6 +961,15 @@ function autoFixOf(json: string | null): Pick<ChatMessage, 'autoFix'> {
     : {};
 }
 
+/** A message Relay sent by itself for a chat's project messages (`ChatMessage.taskWake`). */
+function taskWakeOf(json: string | null): Pick<ChatMessage, 'taskWake'> {
+  const wake = parseJson<{ attempt?: unknown; of?: unknown; byUser?: unknown } | null>(json, null);
+  if (!wake || typeof wake !== 'object') return {};
+  if (wake.byUser === true) return { taskWake: { byUser: true } };
+  const n = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v > 0;
+  return n(wake.attempt) && n(wake.of) ? { taskWake: { attempt: wake.attempt as number, of: wake.of as number } } : {};
+}
+
 /** A system message's team checks result (`ChatMessage.checks`). */
 function checksOf(json: string | null): Pick<ChatMessage, 'checks'> {
   const checks = parseJson<ChecksResult | null>(json, null);
@@ -968,8 +985,8 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, usage_question_id)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -979,7 +996,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    more_changes = excluded.more_changes, plan = excluded.plan, review = excluded.review,
    queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
-   auto_fix = excluded.auto_fix, usage_question_id = excluded.usage_question_id`;
+   auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -1836,6 +1853,7 @@ export class Store {
         m.checks ? JSON.stringify(m.checks) : null,
         m.steered?.length ? JSON.stringify(m.steered) : null,
         m.autoFix ? JSON.stringify(m.autoFix) : null,
+        m.taskWake ? JSON.stringify(m.taskWake) : null,
         nul(m.usageQuestionId),
       );
       clearChanges.run(m.id);
@@ -2373,14 +2391,15 @@ export class Store {
       const id = this.newCardId();
       this.db
         .prepare(
-          `INSERT INTO task_cards (id, group_id, title, notes, status, conversation_id, author, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
+          `INSERT INTO task_cards (id, group_id, title, notes, notes_by, status, conversation_id, author, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
         )
         .run(
           id,
           groupId,
           card.title,
           nul(card.notes || undefined),
+          nul(card.notes ? card.author.kind : undefined),
           card.status,
           nul(card.threadId),
           JSON.stringify(card.author),
@@ -2394,27 +2413,31 @@ export class Store {
 
   /**
    * Changes a card: its title, notes, column (it goes to the end of its new one) or thread (`null`:
-   * nobody). Undefined when the board has no such card.
+   * nobody). Undefined when the board has no such card. Notes `by` an agent never replace the user's
+   * (`notesKept()`): the rest of the change is made, the notes left.
    */
   updateTaskCard(
     groupId: string,
     id: string,
     change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null },
     now = Date.now(),
+    by: 'user' | 'agent' = 'user',
   ): TaskCard | undefined {
     return transaction(this.db, () => {
       const card = this.taskCard(groupId, id);
       if (!card) return undefined;
       const moved = change.status !== undefined && change.status !== card.status;
+      const notes = change.notes === undefined || notesKept(card, by) ? card.notes : change.notes;
       this.db
         .prepare(
-          `UPDATE task_cards SET title = ?, notes = ?, status = ?, conversation_id = ?, updated_at = ?,
+          `UPDATE task_cards SET title = ?, notes = ?, notes_by = ?, status = ?, conversation_id = ?, updated_at = ?,
              position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?) ELSE position END
            WHERE group_id = ? AND id = ?`,
         )
         .run(
           change.title ?? card.title,
-          nul((change.notes ?? card.notes) || undefined),
+          nul(notes || undefined),
+          nul(notes ? (notes === card.notes ? card.notesBy : by) : undefined),
           change.status ?? card.status,
           change.threadId === undefined ? nul(card.threadId) : change.threadId,
           now,
@@ -2513,6 +2536,21 @@ export class Store {
       )
       .all(groupId) as { id: string; n: number }[];
     return Object.fromEntries(rows.filter((r) => r.n > 0 && !this.deleted.has(r.id)).map((r) => [r.id, r.n]));
+  }
+
+  /**
+   * Whether a project message sent to this thread by name (not to every thread) waits for it: one its agents
+   * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`).
+   */
+  taskWaitingByName(convId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM task_messages m JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
+           WHERE m.to_conversation_id = c.id AND m.seq > COALESCE(c.task_read_seq, 0) LIMIT 1`,
+        )
+        .get(convId),
+    );
   }
 
   /** A task group's board as the user sees it. */

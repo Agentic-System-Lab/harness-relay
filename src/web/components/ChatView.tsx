@@ -71,6 +71,7 @@ import { chatProjectFolder } from '../taskGroups';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
+import { worktreesKey } from '../results';
 import {
   describeRepeat,
   handedHook,
@@ -897,6 +898,8 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   );
   // A string, so that it changes only when a card saves a command: a proposed schedule reads the commands again then.
   const commandsKey = useMemo(() => savedCommandsKey(messages ?? []), [messages]);
+  // A string, so that it changes only when a worktree comes or goes: result cards look for their files again then.
+  const resultWorktrees = useMemo(() => worktreesKey(worktrees), [worktrees]);
 
   // Stable while messages stream, so MessageItem (memoised) only re-renders the message that changed.
   const agents = state.conv?.agents;
@@ -1392,6 +1395,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
                 onDiff={onDiff}
                 onApply={onApply}
                 onOpenFile={openFileInPanel}
+                worktreesKey={resultWorktrees}
                 onResend={onResend}
                 onConfirmPlan={onConfirmPlan}
                 onDeclinePlan={onDeclinePlan}

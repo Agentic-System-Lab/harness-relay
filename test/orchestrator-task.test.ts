@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AgentRunError } from '../src/server/agents';
 import { withLang } from '../src/server/i18n';
 import { projectRoot } from '../src/server/projectFolders';
-import { TEAM_WORKTREE } from '../src/shared/types';
+import { TASK_LIMITS, TEAM_WORKTREE } from '../src/shared/types';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
 const PLAN = {
@@ -31,7 +31,7 @@ function taskGroup(): string {
 }
 
 describe('task groups in team runs', () => {
-  it('does what a reply’s task blocks say, and the other thread’s members get the task and the message at their next turn', async () => {
+  it('does what a reply’s task blocks say; the thread it messaged by name starts a turn for it by itself, its members given the task and the message', async () => {
     const g = taskGroup();
     const schema = conversation({ mode: 'relay', permission: 'read-only' });
     const api = conversation({ mode: 'relay', permission: 'read-only' });
@@ -45,10 +45,12 @@ describe('task groups in team runs', () => {
     store.moveToGroup(schema.id, g);
     store.moveToGroup(api.id, g);
 
-    fake.reply = (name) =>
-      name === 'Alice'
-        ? 'Schema done.\n\n<task-message to="API">The users table has an email column.</task-message>\n<task-card status="done">Design the schema</task-card>\n<task-purpose>Designs the database</task-purpose>'
-        : undefined;
+    let replied = false;
+    fake.reply = (name) => {
+      if (name !== 'Alice' || replied) return undefined;
+      replied = true;
+      return 'Schema done.\n\n<task-message to="API">The users table has an email column.</task-message>\n<task-card status="done">Design the schema</task-card>\n<task-purpose>Designs the database</task-purpose>';
+    };
     await orchestrator.send(schema.id, '@Alice design the schema');
     await finish(schema.id);
 
@@ -68,13 +70,15 @@ describe('task groups in team runs', () => {
     // Its first turn in the task told it the task.
     const first = calls.find((c) => c.name === 'Alice')!;
     expect(first.prompt).toContain('This chat is one thread of the user\'s task group "Launch"');
-    expect(store.taskWaiting(g)).toEqual({ [api.id]: 1 });
+    // Told that a message by name starts the other thread's turn.
+    expect(first.prompt).toContain("Sent to a thread by name, it starts that thread's turn once your reply is done");
 
-    calls.length = 0;
-    fake.reply = undefined;
-    await orchestrator.send(api.id, '@Alice what changed?');
+    // Sent to API by name while its team was not at work: API starts a turn for it by itself, as Relay.
     await finish(api.id);
-    const turn = calls.find((c) => c.name === 'Alice')!;
+    const wake = store.get(api.id)!.messages.find((m) => m.author.kind === 'user')!;
+    expect(wake.taskWake).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
+    expect(textOf(wake)).toContain('Launch');
+    const turn = calls.find((c) => c.name === 'Alice' && c.prompt.includes('The users table has an email column.'))!;
     expect(turn.prompt).toContain('- "Schema" (id ' + schema.id + '): Designs the database (said by its agents)');
     expect(turn.prompt).toContain('done: Design the schema (on "Schema")');
     expect(turn.prompt).toContain('<task_messages>');
@@ -228,6 +232,80 @@ describe('task groups in team runs', () => {
     await orchestrator.send(conv.id, '@Alice and now?');
     await finish(conv.id);
     expect(calls.find((c) => c.name === 'Alice')!.prompt).not.toContain('task group');
+  });
+});
+
+describe('a project message sent to a chat by name', () => {
+  /** Two chats of a project, A and B, each with Alice alone. */
+  function twoThreads() {
+    const g = taskGroup();
+    const [a, b] = [conversation({ mode: 'relay', permission: 'read-only' }), conversation({ mode: 'relay', permission: 'read-only' })];
+    for (const [conv, title] of [
+      [a, 'A'],
+      [b, 'B'],
+    ] as const) {
+      conv.title = title;
+      conv.agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: 'You are Alice.' }];
+      store.saveMeta(conv);
+      store.moveToGroup(conv.id, g);
+    }
+    return { g, a, b };
+  }
+  const wakes = (convId: string) => store.get(convId)!.messages.flatMap((m) => (m.taskWake ? [m.taskWake] : []));
+
+  it('starts no turn for a message to every chat; one the user sends a chat from the board always starts it', async () => {
+    const { g, a, b } = twoThreads();
+    store.addTaskMessage(g, { text: 'For everyone' });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
+    expect(orchestrator.wakeThread(a.id, true)).toBe(true);
+    // Not twice: it is at work now.
+    expect(orchestrator.wakeThread(a.id, true)).toBe(false);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([{ byUser: true }]);
+    const turn = calls.find((c) => c.prompt.includes('For A'))!;
+    expect(turn.prompt).toContain('For everyone');
+    expect(turn.prompt).toContain('For A');
+    // Taken by A; the message to every chat still waits for B.
+    expect(store.taskWaiting(g)).toEqual({ [b.id]: 1 });
+  });
+
+  it('goes on by itself at most TASK_LIMITS.wakes turns in a row, then waits for the user, whose message starts the count again', async () => {
+    const { g, a, b } = twoThreads();
+    // Each of its turns, B sends it another message by name: unread when the turn ends, so it goes on.
+    fake.during = () =>
+      void store.addTaskMessage(g, {
+        from: { threadId: b.id, title: 'B', name: 'Alice' },
+        to: { threadId: a.id, title: 'A' },
+        text: 'More',
+      });
+    store.addTaskMessage(g, { from: { threadId: b.id, title: 'B', name: 'Alice' }, to: { threadId: a.id, title: 'A' }, text: 'Start' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([1, 2, 3].map((attempt) => ({ attempt, of: TASK_LIMITS.wakes })));
+    expect(store.taskWaiting(g)).toEqual({ [a.id]: 1 });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    // The user writes: the message is read, and a message by name starts it again from the first.
+    fake.during = undefined;
+    await orchestrator.send(a.id, 'Go on');
+    await finish(a.id);
+    expect(store.taskWaiting(g)).toEqual({});
+    store.addTaskMessage(g, { from: { threadId: b.id, title: 'B', name: 'Alice' }, to: { threadId: a.id, title: 'A' }, text: 'Again' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id).at(-1)).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
+  });
+
+  it('waits for the user when they stopped the chat’s latest reply', async () => {
+    const { g, a } = twoThreads();
+    fake.gate = new Promise(() => {});
+    await orchestrator.send(a.id, 'Start');
+    await vi.waitFor(() => expect(calls.length).toBe(1));
+    orchestrator.stop(a.id);
+    await finish(a.id);
+    expect(agentMessages(store.get(a.id)!).at(-1)!.status).toBe('aborted');
+    store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
   });
 });
 
@@ -447,6 +525,27 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(calls.find((c) => c.name === 'Bob')!.prompt).toMatch(/its changes were brought into your worktree: [^\n]*rules\.md/);
     const bobs = agentMessages(store.get(page.id)!).at(-1)!;
     expect(bobs.changes?.flatMap((c) => c.files.map((f) => f.path))).not.toContain('rules.md');
+  });
+
+  it('starts the chat a reply messaged by name once its share is applied, the shared files in its worktree', async () => {
+    const { root, rules, page } = await twoChats();
+    page.title = 'Page';
+    store.saveMeta(page);
+    let seen = '';
+    fake.during = (name, cwd) => {
+      if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
+      if (name === 'Bob') seen = existsSync(join(cwd, 'rules.md')) ? readFileSync(join(cwd, 'rules.md'), 'utf8') : 'missing';
+    };
+    fake.reply = (name) =>
+      name === 'Alice'
+        ? 'Rules written.\n\n<task-message to="Page">The rules are in rules.md: build the page.</task-message>\n<task-share>Wrote the rules</task-share>'
+        : undefined;
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    await finish(rules.id);
+    await finish(page.id);
+    expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
+    expect(seen).toBe('Click a square.\n');
+    expect(store.get(page.id)!.messages.find((m) => m.author.kind === 'user')!.taskWake).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
   });
 
   it('refuses a share holding what looks like a secret, applying nothing, and the user may share it anyway', async () => {

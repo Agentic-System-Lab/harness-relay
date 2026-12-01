@@ -3295,6 +3295,12 @@ export interface ChatMessage {
   /** A user message Relay sent by itself to fix the team checks (`CheckList.autoFix`): which attempt, of how many. */
   autoFix?: { attempt: number; of: number };
   /**
+   * A user message Relay sent by itself because a project message came for this chat by name while its team
+   * was not at work (docs/architecture.md, "Projects"): which in a row (`attempt`, of `TASK_LIMITS.wakes`),
+   * or, for one the user sent this chat from the board, `byUser`, which the limit never holds back.
+   */
+  taskWake?: { attempt: number; of: number } | { byUser: true };
+  /**
    * A scheduled message a program sent through the schedule's webhook: the JSON body it posted (at most
    * `TRACKING_LIMITS.eventBytes`), which the agents get as data in an `<event>` block, never as instructions.
    */
@@ -3875,6 +3881,8 @@ export interface TaskCard {
   id: string;
   title: string;
   notes?: string;
+  /** Who wrote its notes (with them): an agent's never replace the user's, which only the user changes. */
+  notesBy?: 'user' | 'agent';
   status: TaskCardStatus;
   /** The thread (a conversation of the task group) working on it; absent: nobody yet. */
   threadId?: string;
@@ -3885,7 +3893,8 @@ export interface TaskCard {
 
 /**
  * A message one of a task's threads (or the user) sent to another thread, or to all of them. It waits
- * for each receiving thread's next turn: nothing starts a thread but the user.
+ * for each receiving thread's next turn; one sent to a thread by name starts that turn when its team is
+ * not at work (`Orchestrator.wakeThread()`).
  */
 export interface TaskMessage {
   id: string;
@@ -3975,9 +3984,13 @@ export type TaskPartAction =
       status: TaskCardStatus;
       /** The thread it is on now (its title); absent: nobody. */
       thread?: string;
+      /** The notes the block gave it. */
+      notes?: string;
+      /** Its notes left as they were: the user wrote them, and only the user changes them. */
+      notesKept?: boolean;
       /** Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board holds `TASK_LIMITS.cards`. */
       skipped?: 'unknown-card' | 'unknown-thread' | 'empty' | 'full';
-      /** How many secrets were blanked in its title. */
+      /** How many secrets were blanked in its title and notes. */
       hidden?: number;
     }
   | {
@@ -4026,6 +4039,11 @@ export const TASK_LIMITS = {
   messagesPerTurn: 20,
   /** The most task blocks taken from a reply: those past it are taken out of its text too, and dropped. */
   blocksPerReply: 10,
+  /**
+   * The most turns in a row a chat starts by itself for the project messages other chats sent it by name
+   * (`ChatMessage.taskWake`), with no message of the user's between them; then it waits for the user.
+   */
+  wakes: 3,
 } as const;
 
 /** A conversation that matches a search (`GET /api/search`). */

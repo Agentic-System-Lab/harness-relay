@@ -344,6 +344,21 @@ a.task-new-chat:hover {
   margin: 0;
 }
 
+/* A column's cards: two and a half shown on a desktop, one and a half on phones and tablets (the height set
+   by ColumnCards from the cards themselves), the rest scrolling inside the column, the half card showing
+   that there are more. At its end a scroll goes on to the page. As wide as the column, through its padding,
+   so that what reaches past a card (Delete's 44 to tap, by touch) is not cut where the list scrolls. */
+.task-column-cards {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin-inline: -12px;
+  padding-inline: 12px;
+  overflow-y: auto;
+}
+
 .task-card {
   background: var(--bg);
   border: 1px solid var(--border);

@@ -116,7 +116,7 @@ import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
 import { splitTask, type TaskOp } from '../shared/task';
-import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, taskNow } from './taskGroups';
+import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, stoppedLast, taskNow, wakesInARow } from './taskGroups';
 import { knownSecrets } from './projectSecrets';
 import {
   defaultFixedCommandDeps,
@@ -520,6 +520,8 @@ interface StartOptions {
   fixChecks?: string;
   /** Relay itself asked (`CheckList.autoFix`): which automatic fix in a row this is. */
   autoFix?: number;
+  /** Relay itself sent it, for the project messages the chat was sent by name (`wakeThread()`). */
+  taskWake?: ChatMessage['taskWake'];
   /** The lead agent designs the team for the conversation's schedule, and nobody answers (`designForSchedule`). */
   designSchedule?: boolean;
   checkPlan?: ChatMessage;
@@ -4479,7 +4481,10 @@ export class Orchestrator {
           ...(opts.event !== undefined && opts.eventSource ? { eventSource: opts.eventSource } : {}),
         },
         opts.request,
-        opts.autoFix ? { attempt: opts.autoFix, of: CHECK_LIMITS.autoFixes } : undefined,
+        {
+          ...(opts.autoFix ? { autoFix: { attempt: opts.autoFix, of: CHECK_LIMITS.autoFixes } } : {}),
+          ...(opts.taskWake ? { taskWake: opts.taskWake } : {}),
+        },
         opts.followUp,
       );
       if (own) posted.push(own);
@@ -4561,7 +4566,7 @@ export class Orchestrator {
               ? this.startConfirmed(conv, run.refuseApprovals)
               : run.autoFixNext
                 ? this.startAutoFix(conv, run.autoFixNext)
-                : this.startQueued(conv));
+                : this.startQueued(conv) || this.wakeThread(conv.id));
           if (!next) this.emitStatus(conv.id);
           this.trace(conv);
         }
@@ -4608,7 +4613,7 @@ export class Orchestrator {
     scheduled = false,
     event: ScheduledEvent = {},
     request?: TaskRequest,
-    autoFix?: ChatMessage['autoFix'],
+    marks: Pick<ChatMessage, 'autoFix' | 'taskWake'> = {},
     source?: FollowUpSource,
   ): ChatMessage | undefined {
     let msg: ChatMessage | undefined;
@@ -4626,7 +4631,8 @@ export class Orchestrator {
         status: 'done',
         ...(scheduled ? { scheduled: true } : {}),
         ...(scheduled ? event : {}),
-        ...(autoFix ? { autoFix } : {}),
+        ...(marks.autoFix ? { autoFix: marks.autoFix } : {}),
+        ...(marks.taskWake ? { taskWake: marks.taskWake } : {}),
         ...(this.suggestedNext.delete(conv.id) ? { suggested: true } : {}),
       };
       conv.messages.push(msg);
@@ -6296,6 +6302,41 @@ export class Orchestrator {
   }
 
   /**
+   * A project's chat whose team is not at work, sent a project message by name (by another chat's member,
+   * or by the user from the board: `byUser`), starts a turn for it by itself (docs/architecture.md,
+   * "Projects"), as the board's Read now does: Relay's message, marked `taskWake`, the current team
+   * answering, the project's messages in each member's turn prompt. Not while anything else holds the chat:
+   * a run, a question or a team design waiting for the user, the user's messages in the queue, a run the
+   * user stopped last; and at most `TASK_LIMITS.wakes` in a row with no message of the user's between them
+   * (one the user sends from the board always starts it). Messages to every chat never start one: they
+   * wait for each chat's next turn. Whether it started.
+   */
+  wakeThread(convId: string, byUser = false): boolean {
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId) || this.isRunning(convId)) return false;
+    const group = this.store.taskGroupOf(convId);
+    if (!group || !this.store.taskWaitingByName(convId)) return false;
+    if (conv.pause || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stoppedLast(conv.messages)) return false;
+    const attempt = wakesInARow(conv.messages) + 1;
+    if (!byUser && attempt > TASK_LIMITS.wakes) return false;
+    void this.start(conv, t().taskWakeMessage(group.name), {
+      keepTeam: true,
+      taskWake: byUser ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
+    }).catch((err: unknown) => {
+      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
+      this.emitStatus(conv.id);
+    });
+    return true;
+  }
+
+  /** The chats a finished reply sent project messages to by name take them up now (`wakeThread()`). */
+  private wakeRecipients(conv: Conversation, msg: ChatMessage): void {
+    const part = msg.parts.find((p) => p.type === 'task');
+    if (part?.type !== 'task' || !part.actions.some((a) => a.kind === 'message' && a.status === 'sent' && a.to)) return;
+    for (const thread of this.store.taskThreads(part.groupId)) if (thread.id !== conv.id) this.wakeThread(thread.id);
+  }
+
+  /**
    * The team checks did not pass, and fix themselves (`CheckList.autoFix`): the member is asked as the
    * card's button asks, its message marked as Relay's. Not when the result is no longer the latest, was
    * skipped or passes now, or a design waits: what waits in the queue starts instead.
@@ -7907,6 +7948,8 @@ export class Orchestrator {
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder.
       await this.shareFromReply(conv, msg, agent, this.takeTask(conv, msg, agent, true));
+      // Its share done, the chats it sent messages to by name take them up.
+      this.wakeRecipients(conv, msg);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does.
       const handedOff = this.takeHandoffs(conv, msg, agent, { automation: Boolean(run.unattended) });
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
@@ -7946,7 +7989,10 @@ export class Orchestrator {
         this.takeMemory(conv, msg, agent);
         takeSchedule(msg);
         const repairShares = this.takeTask(conv, msg, agent, !failed);
-        if (!failed) await this.shareFromReply(conv, msg, agent, repairShares);
+        if (!failed) {
+          await this.shareFromReply(conv, msg, agent, repairShares);
+          this.wakeRecipients(conv, msg);
+        }
         if (!failed) {
           if (this.takeHandoffs(conv, msg, agent, { again: true })) asks = true;
           if (takeAsk(msg)) asks = true;

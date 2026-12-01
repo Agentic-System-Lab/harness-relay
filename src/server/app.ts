@@ -1689,7 +1689,11 @@ export function createApp({
     const text = taskText(b.text, 'text', TASK_LIMITS.messageChars, true);
     const to = threadOf(store, group.id, b.to, 'to');
     const title = to ? store.taskThreads(group.id).find((th) => th.id === to)!.title : undefined;
-    return c.json(store.addTaskMessage(group.id, { text, ...(to ? { to: { threadId: to, title: title! } } : {}) }));
+    const sent = store.addTaskMessage(group.id, { text, ...(to ? { to: { threadId: to, title: title! } } : {}) });
+    // Sent to a chat by name, it starts that chat's turn when its team is not at work; to every chat, it
+    // waits for each one's next turn.
+    if (to) orchestrator.wakeThread(to, true);
+    return c.json(sent);
   });
 
   // --- Notifications ---------------------------------------------------------------

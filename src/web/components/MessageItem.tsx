@@ -582,6 +582,8 @@ function TaskPartCard({ part }: { part: TaskPart }) {
             return (
               <li key={i}>
                 {a.thread ? `${line} · ${p.cardOn(a.thread)}` : line}
+                {a.notes && <span className="task-part-quote">{a.notes}</span>}
+                {a.notesKept && <span className="task-part-hidden">{p.notesKept}</span>}
                 {hidden}
               </li>
             );
@@ -956,6 +958,8 @@ interface Props {
   onApply: (agentId: string) => Promise<string | void>;
   /** Opens the Files panel on a file a reply made (its result card's Open). */
   onOpenFile?: (place: FilePlace) => void;
+  /** The conversation's worktrees, as one string (`worktreesKey()`): where a result card looks for its file. */
+  worktreesKey?: string;
   /** Replace a user message and run the team again from it; resolves true once sent. */
   onResend: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
@@ -1664,6 +1668,10 @@ function UserMessage({
             <span className="queued-tag" title={t.checks.autoFixTagTitle}>
               {t.checks.autoFixTag(msg.autoFix.attempt, msg.autoFix.of)}
             </span>
+          ) : msg.taskWake ? (
+            <span className="queued-tag" title={t.taskGroup.wakeTagTitle}>
+              {'byUser' in msg.taskWake ? t.taskGroup.wakeByUserTag : t.taskGroup.wakeTag(msg.taskWake.attempt, msg.taskWake.of)}
+            </span>
           ) : msg.steered?.length ? (
             <span className="queued-tag steered-tag" title={t.message.steeredTitle}>
               {t.message.steeredTag(steeredNames(msg, agents))}
@@ -1746,6 +1754,7 @@ export const MessageItem = memo(function MessageItem({
   onDiff,
   onApply,
   onOpenFile,
+  worktreesKey,
   onResend,
   onConfirmPlan,
   onDeclinePlan,
@@ -1865,6 +1874,7 @@ export const MessageItem = memo(function MessageItem({
       onDiff={onDiff}
       onApply={onApply}
       onOpenFile={onOpenFile}
+      worktreesKey={worktreesKey}
       onApproval={onApproval}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
@@ -1910,6 +1920,7 @@ function AgentMessage({
   hasSchedule,
   commandsKey,
   onOpenFile,
+  worktreesKey,
 }: Pick<
   Props,
   | 'msg'
@@ -1923,6 +1934,7 @@ function AgentMessage({
   | 'onDiff'
   | 'onApply'
   | 'onOpenFile'
+  | 'worktreesKey'
   | 'onApproval'
   | 'onRetry'
   | 'waitingAnswer'
@@ -2090,7 +2102,9 @@ function AgentMessage({
           </div>
         )}
         {/* What the reply made: a card for each document its turn added or changed (not while it streams). */}
-        {msg.status === 'done' && onOpenFile && <ResultCards convId={convId} changes={msg.changes} onOpen={onOpenFile} />}
+        {msg.status === 'done' && onOpenFile && (
+          <ResultCards convId={convId} changes={msg.changes} owner={resultOwner(msg)} worktrees={worktreesKey ?? ''} onOpen={onOpenFile} />
+        )}
         {msg.changes?.some((c) => c.files.length > 0) && (
           <ChangesCard
             changes={msg.changes}

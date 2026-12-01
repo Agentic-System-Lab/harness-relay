@@ -3,6 +3,7 @@ import {
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   type AgentConfig,
+  type ChatMessage,
   type Conversation,
   type TaskCardStatus,
   type TaskPartAction,
@@ -12,13 +13,14 @@ import { HttpError } from './errors';
 import { t } from './i18n';
 import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
 import { redactKeyFormats, redactValues } from './redact';
-import type { Store } from './store';
+import { notesKept, type Store } from './store';
 
 /*
  * Task groups (docs/architecture.md, "Task groups"): a sidebar group the user made a task group. Its
  * conversations are the task's threads: their agents are told the task's goal, its other threads and its
  * board, and write to it with blocks in their replies (`src/shared/task.ts`); messages between threads
- * wait for each receiving thread's next turn. Here: what the HTTP API takes, what a reply's blocks do,
+ * wait for each receiving thread's next turn, one sent to a thread by name starting it (`Orchestrator.wakeThread()`).
+ * Here: what the HTTP API takes, what a reply's blocks do,
  * and what a member's turn is told.
  */
 
@@ -47,6 +49,27 @@ export function threadOf(store: Store, groupId: string, value: unknown, field: s
     throw new HttpError(400, t().invalidField(field));
   }
   return value;
+}
+
+/**
+ * How many turns in a row the chat started by itself for its project messages (`ChatMessage.taskWake`): its
+ * latest user messages that Relay sent so, back to one of the user's own (or one they sent from the board).
+ */
+export function wakesInARow(messages: readonly ChatMessage[]): number {
+  let n = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind !== 'user') continue;
+    if (!m.taskWake || 'byUser' in m.taskWake) break;
+    n++;
+  }
+  return n;
+}
+
+/** Whether the user stopped the chat's latest reply (and has written nothing since): its project messages then wait for them. */
+export function stoppedLast(messages: readonly ChatMessage[]): boolean {
+  const last = messages.findLast((m) => m.author.kind !== 'system');
+  return last?.author.kind === 'agent' && last.status === 'aborted';
 }
 
 /** Whether moving a conversation to `to` (`null`: "Other") takes it into or out of a task group. */
@@ -124,7 +147,9 @@ export function applyTaskOps(
     // A card: its thread as the block names it (this one by default for a new card).
     const blankedTitle = blank(op.title);
     const title = blankedTitle.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.cardTitleChars);
-    const titleHidden = hiddenOf(blankedTitle.hidden);
+    const blankedNotes = blank(op.notes ?? '');
+    const notes = blankedNotes.text.replace(/\s+/g, ' ').trim().slice(0, TASK_LIMITS.cardNotesChars);
+    const hidden = (named: boolean) => hiddenOf((named ? blankedTitle.hidden : 0) + (notes ? blankedNotes.hidden : 0));
     let threadId: string | null | undefined;
     if (op.thread !== undefined) {
       if (toNobody(op.thread)) threadId = null;
@@ -151,11 +176,19 @@ export function applyTaskOps(
         actions.push({ kind: 'card', title: title || op.id, op: 'updated', status: op.status ?? 'todo', skipped: 'unknown-card' });
         continue;
       }
+      // The user's notes stay: only the user changes them.
+      const kept = Boolean(notes) && notesKept(card, 'agent');
       const changed = store.updateTaskCard(
         group.id,
         card.id,
-        { ...(title ? { title } : {}), ...(op.status ? { status: op.status } : {}), ...(threadId !== undefined ? { threadId } : {}) },
+        {
+          ...(title ? { title } : {}),
+          ...(notes && !kept ? { notes } : {}),
+          ...(op.status ? { status: op.status } : {}),
+          ...(threadId !== undefined ? { threadId } : {}),
+        },
         now,
+        'agent',
       )!;
       const on = titleOf(changed.threadId);
       actions.push({
@@ -165,7 +198,9 @@ export function applyTaskOps(
         op: 'updated',
         status: changed.status,
         ...(on ? { thread: on } : {}),
-        ...(title ? titleHidden : {}),
+        ...(notes && !kept ? { notes } : {}),
+        ...(kept ? { notesKept: true } : {}),
+        ...hidden(Boolean(title)),
       });
       continue;
     }
@@ -177,6 +212,7 @@ export function applyTaskOps(
       group.id,
       {
         title,
+        ...(notes ? { notes } : {}),
         status: op.status ?? 'todo',
         ...(threadId === undefined ? { threadId: conv.id } : threadId ? { threadId } : {}),
         author: { kind: 'agent', name: agent.name, threadId: conv.id },
@@ -195,7 +231,8 @@ export function applyTaskOps(
       op: 'created',
       status: made.status,
       ...(on ? { thread: on } : {}),
-      ...titleHidden,
+      ...(notes ? { notes } : {}),
+      ...hidden(true),
     });
   }
   return { groupId: group.id, name: group.name, actions };

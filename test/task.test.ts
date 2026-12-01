@@ -34,6 +34,22 @@ describe('task blocks in a reply', () => {
     ]);
   });
 
+  it("takes a card's notes, a > in them too, and never an attribute written inside a quoted value", () => {
+    const split = splitTask(
+      [
+        '<task-card status="todo" notes="Endpoints per docs/spec.md §5 -> tests in server/test">Write the API</task-card>',
+        `<task-card notes='when status=done, ship it' status="doing">Ship</task-card>`,
+        '<task-card id="c_0123456789" notes="Waits for the spec"/>',
+      ].join('\n'),
+    );
+    expect(split.text).toBe('');
+    expect(split.ops).toEqual([
+      { kind: 'card', title: 'Write the API', status: 'todo', notes: 'Endpoints per docs/spec.md §5 -> tests in server/test' },
+      { kind: 'card', title: 'Ship', status: 'doing', notes: 'when status=done, ship it' },
+      { kind: 'card', id: 'c_0123456789', title: '', notes: 'Waits for the spec' },
+    ]);
+  });
+
   it('takes a share of the chat’s folder out of the text, hidden while it streams', () => {
     const split = splitTask('Rules are in rules.md.\n\n<task-share>Wrote the rules</task-share>');
     expect(split).toEqual({ text: 'Rules are in rules.md.', ops: [{ kind: 'share', text: 'Wrote the rules' }] });
@@ -163,6 +179,31 @@ describe('task groups in the store', () => {
     expect(store.deleteTaskCard('g', c.id)).toBe(true);
     expect(store.deleteTaskCard('g', c.id)).toBe(false);
     expect(store.taskCards('g').map((x) => x.id)).toEqual([b.id, a.id]);
+  });
+
+  it("keeps who wrote a card's notes: an agent's never replace the user's, the rest of its change made", () => {
+    store.createGroup({ id: 'g', name: 'Launch' });
+    store.setTaskGroup('g', true);
+    const agent = { kind: 'agent' as const, name: 'Alice', threadId: 'c1' };
+    const mine = store.addTaskCard('g', { title: 'A', notes: 'Mine', status: 'todo', author: { kind: 'user' } })!;
+    const theirs = store.addTaskCard('g', { title: 'B', notes: 'Theirs', status: 'todo', author: agent })!;
+    const bare = store.addTaskCard('g', { title: 'C', status: 'todo', author: agent })!;
+    expect([mine.notesBy, theirs.notesBy, bare.notesBy]).toEqual(['user', 'agent', undefined]);
+    // An agent's notes: not over the user's (its column still moves), over an agent's or none.
+    expect(store.updateTaskCard('g', mine.id, { notes: 'Changed', status: 'doing' }, 1, 'agent')).toMatchObject({
+      notes: 'Mine',
+      notesBy: 'user',
+      status: 'doing',
+    });
+    expect(store.updateTaskCard('g', theirs.id, { notes: 'Again' }, 1, 'agent')).toMatchObject({ notes: 'Again', notesBy: 'agent' });
+    expect(store.updateTaskCard('g', bare.id, { notes: 'New' }, 1, 'agent')).toMatchObject({ notes: 'New', notesBy: 'agent' });
+    // The user's: over an agent's, which become theirs; a change of title alone leaves who wrote them.
+    expect(store.updateTaskCard('g', theirs.id, { title: 'B2' })).toMatchObject({ notes: 'Again', notesBy: 'agent' });
+    expect(store.updateTaskCard('g', theirs.id, { notes: 'Fixed' })).toMatchObject({ notes: 'Fixed', notesBy: 'user' });
+    // Cleared: no notes, nobody's.
+    const cleared = store.updateTaskCard('g', mine.id, { notes: '' })!;
+    expect(cleared.notes).toBeUndefined();
+    expect(cleared.notesBy).toBeUndefined();
   });
 
   it('made a plain group again, deletes its cards and messages and takes its chats out of the task, keeping its goal', () => {
@@ -464,6 +505,37 @@ describe('what a reply’s task blocks do', () => {
     ]);
     expect(store.taskCards('g')[0]!.title).toBe('Rotate [redacted]');
     expect(store.taskThreads('g')[0]!.purpose).toBe('Calls the API with Bearer [redacted]');
+  });
+
+  it("gives a card the notes a block wrote, its secrets blanked, but never over the user's notes", () => {
+    const c1 = conv('c1', 'Schema');
+    store.moveToGroup('c1', 'g');
+    const mine = store.addTaskCard('g', { title: 'Mine', notes: 'Use the old schema', status: 'todo', author: { kind: 'user' } })!;
+    const done = applyTaskOps(
+      store,
+      c1,
+      alice,
+      [
+        { kind: 'card', title: 'Write the API', notes: 'Per docs/spec.md §5, with Xy9-real-db-pass' },
+        { kind: 'card', id: mine.id, title: '', status: 'doing', notes: 'Use the new schema' },
+      ],
+      5000,
+      ['Xy9-real-db-pass'],
+    )!;
+    expect(done.actions).toEqual([
+      expect.objectContaining({ title: 'Write the API', op: 'created', notes: 'Per docs/spec.md §5, with [redacted]', hidden: 1 }),
+      { kind: 'card', id: mine.id, title: 'Mine', op: 'updated', status: 'doing', notesKept: true },
+    ]);
+    const cards = store.taskCards('g');
+    expect(cards.find((c) => c.title === 'Write the API')).toMatchObject({
+      notes: 'Per docs/spec.md §5, with [redacted]',
+      notesBy: 'agent',
+    });
+    expect(cards.find((c) => c.id === mine.id)).toMatchObject({ notes: 'Use the old schema', notesBy: 'user', status: 'doing' });
+    // What the members are told marks the user's notes as theirs.
+    const told = taskContext({ name: 'Launch', goal: '', self: { id: 'c1', title: 'Schema' }, threads: store.taskThreads('g'), cards });
+    expect(told).toContain("Mine (nobody on it) — the user's notes: Use the old schema");
+    expect(told).toContain('Write the API (on "Schema") — notes: Per docs/spec.md §5, with [redacted]');
   });
 
   it('does nothing outside a task group', () => {

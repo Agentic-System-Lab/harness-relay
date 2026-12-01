@@ -5,8 +5,8 @@ import { TASK_CARD_STATUSES, TASK_LIMITS, type TaskCardStatus } from './types';
  * blocks on lines of their own in their replies,
  *
  *   <task-message to="Thread title">a message for that thread (or to="all", every other thread)</task-message>
- *   <task-card status="doing">a new card on the board, on this thread</task-card>
- *   <task-card id="c_…" status="done"/>            (or with a new title between the tags)
+ *   <task-card status="doing" notes="what it involves">a new card on the board, on this thread</task-card>
+ *   <task-card id="c_…" status="done"/>            (or with a new title between the tags, or new notes="…")
  *   <task-purpose>what this thread is for in the task</task-purpose>
  *
  * The blocks are taken out of the reply's text, the chat shows what they did as a card instead, and the
@@ -19,7 +19,7 @@ import { TASK_CARD_STATUSES, TASK_LIMITS, type TaskCardStatus } from './types';
 /** What one block asks. `to`, `thread`: a thread's title or id as the agent wrote it (`all`: every thread; `none`: nobody). */
 export type TaskOp =
   | { kind: 'message'; text: string; to?: string }
-  | { kind: 'card'; id?: string; title: string; status?: TaskCardStatus; thread?: string }
+  | { kind: 'card'; id?: string; title: string; status?: TaskCardStatus; thread?: string; notes?: string }
   | { kind: 'purpose'; text: string }
   /** `<task-share>`: the chat's folder shared with the project's (docs/architecture.md, "Project folders"), what changed and why. */
   | { kind: 'share'; text: string };
@@ -31,16 +31,21 @@ type Tag = (typeof TAGS)[number];
 const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 /** A fence line anywhere in a text (one a block must not run across). */
 const FENCE_LINE = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})/;
-/** A block's opening tag, its attributes in group 2. */
-const OPEN = /<(task-message|task-card|task-purpose|task-share)\b([^>\n]*)>/iy;
+/** A block's opening tag, its attributes in group 2 (a quoted value may hold a `>`: a card's notes). */
+const OPEN = /<(task-message|task-card|task-purpose|task-share)\b((?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*)>/iy;
 /** The longest a block may be: past it, it is not one an agent wrote for the task. */
 const MAX_BLOCK = 2 * TASK_LIMITS.messageChars;
 
-/** A value of the attributes of an opening tag, quoted or not. */
-function attr(attrs: string, name: 'to' | 'id' | 'status' | 'thread'): string | undefined {
-  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`/]+))`, 'i').exec(attrs);
-  const value = m ? (m[1] ?? m[2] ?? m[3] ?? '').trim() : '';
-  return value || undefined;
+/**
+ * A value of the attributes of an opening tag, quoted or not, read in order so that what a quoted value
+ * says (`notes="… status=done …"`) is never taken for an attribute of its own.
+ */
+function attr(attrs: string, name: 'to' | 'id' | 'status' | 'thread' | 'notes'): string | undefined {
+  for (const m of attrs.matchAll(/([A-Za-z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/g)) {
+    if (m[1]!.toLowerCase() !== name) continue;
+    return (m[2] ?? m[3] ?? m[4] ?? '').trim() || undefined;
+  }
+  return undefined;
 }
 
 /** A card's column as an agent may write it. */
@@ -75,7 +80,15 @@ function blockAt(text: string, pos: number): { op: TaskOp; end: number } | undef
     const id = attr(attrs, 'id');
     const status = cardStatusOf(attr(attrs, 'status'));
     const thread = attr(attrs, 'thread');
-    return { kind: 'card', title, ...(id ? { id } : {}), ...(status ? { status } : {}), ...(thread ? { thread } : {}) };
+    const notes = attr(attrs, 'notes');
+    return {
+      kind: 'card',
+      title,
+      ...(id ? { id } : {}),
+      ...(status ? { status } : {}),
+      ...(thread ? { thread } : {}),
+      ...(notes ? { notes } : {}),
+    };
   };
   // Only a card's change can close itself (`<task-card id="c_…" status="done"/>`).
   if (selfClosed) return tag === 'task-card' && attr(attrs, 'id') ? { op: card(''), end: afterOpen } : undefined;

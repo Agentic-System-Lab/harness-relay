@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageChanges } from '../src/shared/types';
-import { extensionOf, locateFile, previewLines, resultFiles, withoutComments } from '../src/web/results';
+import { extensionOf, locateFile, locateResult, previewLines, resultFiles, withoutComments, worktreesKey } from '../src/web/results';
 
 const set = (root: string, files: [string, 'A' | 'M' | 'D'][]): MessageChanges => ({
   root,
@@ -68,6 +68,56 @@ describe('where the Files panel finds a result', () => {
 
   it("ignores a Windows drive's case and its separators", () => {
     expect(locateFile([{ id: 'cwd', path: 'C:\\Work\\App' }], 'c:\\Work\\App\\Notes\\a.md')).toEqual({ root: 'cwd', path: 'Notes/a.md' });
+  });
+});
+
+describe('where the Files panel finds a result a turn wrote in a worktree', () => {
+  const isolated = (root: string, files: [string, 'A' | 'M' | 'D'][]): MessageChanges => ({
+    ...set(root, files),
+    isolated: true,
+    branch: 'relay/a955ebd5/@team',
+  });
+  const roots = [
+    { id: 'cwd', path: '/work/app' },
+    { id: 'cwd:1', path: '/work/app/packages/site', cwd: 1 },
+    { id: '@team', path: '/data/worktrees/c/@team-1/app', agentId: '@team' },
+    { id: '@team:1', path: '/data/worktrees/c/@team-1/app/packages/site', agentId: '@team', cwd: 1 },
+  ];
+
+  it("names whose worktrees an isolated change is in, and nobody's for one in the working directory", () => {
+    expect(resultFiles([isolated('/work/app', [['docs/spec.md', 'A']])], '@team')[0]).toMatchObject({
+      path: '/work/app/docs/spec.md',
+      worktree: '@team',
+    });
+    expect(resultFiles([set('/work/app', [['docs/spec.md', 'A']])], '@team')[0]!.worktree).toBeUndefined();
+  });
+
+  it('is in the worktree while it is there, at the working directory’s place in it', () => {
+    expect(locateResult(roots, { path: '/work/app/docs/spec.md', worktree: '@team' })).toEqual({ root: '@team', path: 'docs/spec.md' });
+    expect(locateResult(roots, { path: '/work/app/packages/site/b.md', worktree: '@team' })).toEqual({ root: '@team:1', path: 'b.md' });
+  });
+
+  it('is in the working directory once the worktree is gone (its result applied), or for a change made there', () => {
+    const applied = roots.filter((r) => !('agentId' in r));
+    expect(locateResult(applied, { path: '/work/app/docs/spec.md', worktree: '@team' })).toEqual({ root: 'cwd', path: 'docs/spec.md' });
+    expect(locateResult(roots, { path: '/work/app/docs/spec.md' })).toEqual({ root: 'cwd', path: 'docs/spec.md' });
+  });
+
+  it('is in no one else’s worktree', () => {
+    const others = [
+      { id: 'cwd', path: '/work/app' },
+      { id: 'agent-1', path: '/data/worktrees/c/agent-1/app', agentId: 'agent-1' },
+    ];
+    expect(locateResult(others, { path: '/work/app/docs/spec.md', worktree: '@team' })).toEqual({ root: 'cwd', path: 'docs/spec.md' });
+  });
+
+  it('keys the worktrees so that the key changes only when one comes or goes', () => {
+    const wt = (path: string) => ({ root: '/work/app', path, branch: 'relay/a955ebd5/@team', base: 'a', needsReset: false });
+    expect(worktreesKey(undefined)).toBe('');
+    expect(worktreesKey({ '@team': [wt('/data/1')], b: [wt('/data/2')] })).toBe(
+      worktreesKey({ b: [wt('/data/2')], '@team': [wt('/data/1')] }),
+    );
+    expect(worktreesKey({ '@team': [wt('/data/1')] })).not.toBe(worktreesKey({ '@team': [wt('/data/3')] }));
   });
 });
 

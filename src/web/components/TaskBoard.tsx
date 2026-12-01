@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   TASK_CARD_STATUSES,
   TASK_LIMITS,
@@ -15,7 +15,7 @@ import {
 import { api, projectFilesId } from '../api';
 import { useI18n, useT } from '../i18n';
 import { hashFor } from '../route';
-import { boardColumns, boardProgress, taskThreads } from '../taskGroups';
+import { COLUMN_CARDS, DESKTOP, boardColumns, boardProgress, columnCardsHeight, taskThreads } from '../taskGroups';
 import { convStatus, relativeTime } from '../util';
 import '../taskBoard.css';
 import { BoardIcon, FolderIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
@@ -257,18 +257,20 @@ export function TaskBoard({ id, conversations, seen }: Props) {
                   <span className="group-count">{column.cards.length}</span>
                 </h3>
                 {column.cards.length ? (
-                  column.cards.map((card) => (
-                    <CardItem
-                      key={card.id}
-                      card={card}
-                      threads={threads}
-                      threadTitle={titleOf(card.threadId)}
-                      onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
-                      onDelete={() => {
-                        if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
-                      }}
-                    />
-                  ))
+                  <ColumnCards cards={column.cards.map((card) => card.id).join(' ')}>
+                    {column.cards.map((card) => (
+                      <CardItem
+                        key={card.id}
+                        card={card}
+                        threads={threads}
+                        threadTitle={titleOf(card.threadId)}
+                        onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
+                        onDelete={() => {
+                          if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
+                        }}
+                      />
+                    ))}
+                  </ColumnCards>
                 ) : (
                   <p className="task-column-empty muted small">{k.emptyColumn}</p>
                 )}
@@ -638,6 +640,38 @@ function ThreadRow({
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * A column's cards: two and a half shown on a desktop, one and a half on phones and tablets (`COLUMN_CARDS`),
+ * the rest scrolling inside the column. The height follows the cards' own (a long title, a card being
+ * edited), measured again whenever one changes size. `cards`: their ids, to observe the cards there now.
+ */
+function ColumnCards({ cards, children }: { cards: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    const desktop = matchMedia(DESKTOP);
+    const fit = () => {
+      const items = [...list.children].map((c) => ({ top: (c as HTMLElement).offsetTop, height: (c as HTMLElement).offsetHeight }));
+      const height = columnCardsHeight(items, desktop.matches ? COLUMN_CARDS.desktop : COLUMN_CARDS.other);
+      list.style.maxHeight = height === undefined ? '' : `${height}px`;
+    };
+    fit();
+    const sizes = new ResizeObserver(fit);
+    for (const card of list.children) sizes.observe(card);
+    desktop.addEventListener('change', fit);
+    return () => {
+      sizes.disconnect();
+      desktop.removeEventListener('change', fit);
+    };
+  }, [cards]);
+  return (
+    <div ref={ref} className="task-column-cards">
+      {children}
+    </div>
   );
 }
 
