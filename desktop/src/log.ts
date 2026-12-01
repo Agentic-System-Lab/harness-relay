@@ -13,6 +13,8 @@ export const LOG_LIMIT = 5 * 1024 * 1024;
 export class ServerLog {
   private fd?: number;
   private size = 0;
+  /** Whether what was written last ended a line (the server's output comes in chunks that need not). */
+  private lineEnded = true;
 
   constructor(
     readonly file: string,
@@ -45,9 +47,15 @@ export class ServerLog {
       if (this.fd === undefined) return;
       writeSync(this.fd, bytes);
       this.size += bytes.length;
+      if (bytes.length) this.lineEnded = chunk.endsWith('\n');
     } catch {
       this.close();
     }
+  }
+
+  /** A line of the app's own (why an update check failed), on a line of its own between the server's output. */
+  line(text: string): void {
+    this.write(`${this.lineEnded ? '' : '\n'}${text}\n`);
   }
 
   close(): void {

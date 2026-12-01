@@ -294,7 +294,7 @@ async function askGitHub(
     if (res?.ok) return { res };
     // GitHub's limit on requests (every installed app shares the read token's), its secondary limit too:
     // waited out while all the waits together come within COPIES_LIMIT_WAIT_MS.
-    const wait = res ? await limitedFor(res, (o.now ?? new Date()).getTime()) : undefined;
+    const wait = res ? await rateLimitWait(res, (o.now ?? new Date()).getTime()) : undefined;
     if (wait !== undefined) {
       if (attempt < COPIES_TRIES && waited + wait <= COPIES_LIMIT_WAIT_MS) {
         waited += wait;
@@ -327,17 +327,22 @@ export const COPIES_RETRY_MS = 10_000;
 /** The longest `copiesReadable` waits for GitHub's limit on requests to end, all its waits together, within the release job's time. */
 export const COPIES_LIMIT_WAIT_MS = 5 * 60_000;
 
+/** The longest GitHub's limit on requests is waited for: its window, an hour, so a header gone wrong holds nothing back for longer. */
+export const RATE_LIMIT_MAX_MS = 60 * 60_000;
+
 /**
- * How long until GitHub takes requests again, when `res` says its limit was reached (429, or 403 with
- * none left, one asking to retry after a while, or its secondary limit, which it names in the answer),
- * from `retry-after` or `x-ratelimit-reset`; else undefined. A limit whose end is not said counts as
- * one minute.
+ * How long until GitHub takes requests again (ms), when `res` says its limit on requests was reached;
+ * else undefined. As GitHub's documentation says: a 429, or a 403 with no request left
+ * (`x-ratelimit-remaining: 0`), with `retry-after`, or naming its secondary limit in the answer, is one;
+ * it waits `retry-after`'s seconds, else until `x-ratelimit-reset` (seconds since the epoch by GitHub's
+ * clock: counted from its `date` when it gives one, so that a wrong clock here waits as long) and a
+ * second more, else a minute. Never longer than an hour (`RATE_LIMIT_MAX_MS`). The app's update check
+ * (`checkLatest`) and the Release workflow's checks (`copiesReadable`) both read it here.
  */
-async function limitedFor(res: Response, now: number): Promise<number | undefined> {
-  const retryAfter = Number(res.headers.get('retry-after'));
-  const reset = Number(res.headers.get('x-ratelimit-reset'));
+export async function rateLimitWait(res: Response, now: number): Promise<number | undefined> {
   let limited =
-    res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.has('retry-after')));
+    res.status === 429 ||
+    (res.status === 403 && (res.headers.get('x-ratelimit-remaining')?.trim() === '0' || res.headers.has('retry-after')));
   if (!limited && res.status === 403)
     limited = /secondary rate limit/i.test(
       await res
@@ -346,8 +351,14 @@ async function limitedFor(res: Response, now: number): Promise<number | undefine
         .catch(() => ''),
     );
   if (!limited) return undefined;
-  if (Number.isFinite(retryAfter) && retryAfter > 0) return retryAfter * 1000;
-  if (Number.isFinite(reset) && reset > 0) return Math.max(0, reset * 1000 - now) + 1000;
+  const wait = (ms: number) => Math.min(Math.max(ms, 0), RATE_LIMIT_MAX_MS);
+  const retryAfter = res.headers.get('retry-after')?.trim();
+  if (retryAfter && /^\d+$/.test(retryAfter)) return wait(Number(retryAfter) * 1000);
+  const reset = res.headers.get('x-ratelimit-reset')?.trim();
+  if (reset && /^\d+$/.test(reset) && Number(reset) > 0) {
+    const github = Date.parse(res.headers.get('date') ?? '');
+    return wait(Number(reset) * 1000 - (Number.isFinite(github) ? github : now) + 1000);
+  }
   return 60_000;
 }
 

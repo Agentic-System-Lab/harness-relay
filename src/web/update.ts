@@ -82,8 +82,17 @@ export function pollDelay(status: UpdateStatus | undefined, now = 0, fastUntil =
   return moving || now < fastUntil ? 2000 : 60_000;
 }
 
-/** What Settings' Version card says of updates, and whether it is good news, news, or trouble. */
-export function updateLine(s: UpdateStatus, t: Messages, lang: string): { text: string; tone: 'ok' | 'news' | 'muted' | 'warn' } {
+/**
+ * What Settings' Version card says of updates, and whether it is good news, news, or trouble. A check
+ * GitHub refused for its rate limit says when the app checks again, or that it will shortly once that
+ * time passed (`now`) and the app has not said more yet.
+ */
+export function updateLine(
+  s: UpdateStatus,
+  t: Messages,
+  lang: string,
+  now = Date.now(),
+): { text: string; tone: 'ok' | 'news' | 'muted' | 'warn' } {
   const v = t.settings.version;
   if (!s.updates) return { text: v.noUpdates, tone: 'muted' };
   const p = s.progress;
@@ -91,6 +100,13 @@ export function updateLine(s: UpdateStatus, t: Messages, lang: string): { text: 
     return { text: p.kind === 'downloading' ? v.downloading(p.percent) : p.kind === 'waiting' ? v.waiting : v.installing, tone: 'news' };
   if (s.checking) return { text: v.checking, tone: 'muted' };
   if (s.available) return { text: v.available(s.available.version), tone: 'news' };
+  // Refused for GitHub's limit: nothing for the user to do, the app asks again by itself, at a time it says.
+  if (s.checkFailed && s.limitedUntil !== undefined) {
+    // The time on one line: "10:07 AM" not broken before "AM" (WebKit's space there is a plain one).
+    const at =
+      s.limitedUntil > now ? new Date(s.limitedUntil).toLocaleTimeString(lang, { timeStyle: 'short' }).replace(/\s/g, '\u00a0') : undefined;
+    return { text: v.checkLimited(at), tone: 'muted' };
+  }
   if (s.checkFailed) return { text: v.checkFailed, tone: 'warn' };
   if (s.checkedAt === undefined) return { text: v.notChecked, tone: 'muted' };
   const at = new Date(s.checkedAt).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });

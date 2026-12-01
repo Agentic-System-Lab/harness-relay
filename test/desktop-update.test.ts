@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { mirrorCopyUrl, UPDATES_REPO } from '../site/assets/downloads.js';
 import {
+  AFTER_LIMIT_MS,
   appImageDownload,
   appImageTarget,
   busyWithoutAsking,
@@ -14,6 +15,7 @@ import {
   COMPARE_PAGE,
   CHECK_EVERY_MS,
   CHECK_TIMEOUT_MS,
+  CheckLimited,
   checkLatest,
   checkNow,
   copyToDownload,
@@ -26,6 +28,7 @@ import {
   installPlan,
   isNewer,
   LATEST_RELEASE_API,
+  LimitWait,
   macAppOf,
   macStaging,
   mirrorAsset,
@@ -45,6 +48,7 @@ import {
   RELEASES_API,
   removeAppImageLeftovers,
   removeMacLeftovers,
+  retryAfterLimit,
   stageMacApp,
   swapMacApp,
   UpdateError,
@@ -66,6 +70,8 @@ import {
   encodeUpdateSource,
   EXPIRY_WARNING_DAYS,
   expiryWarning,
+  RATE_LIMIT_MAX_MS,
+  rateLimitWait,
   repositoryReadable,
   sameUpdateSource,
   updateSourceFingerprint,
@@ -1177,6 +1183,48 @@ describe("GitHub's newest release", () => {
     await expect(checkLatest(answer(403, { message: 'rate limited' }), { source: SOURCE })).rejects.toThrow('403');
   });
 
+  it("says until when GitHub refused it for its rate limit, by GitHub's clock however wrong this computer's is", async () => {
+    // GitHub's own answer, as it came (2026-12-01): no request left for this address until x-ratelimit-reset.
+    const limited: Fetch = async () =>
+      new Response(JSON.stringify({ message: 'API rate limit exceeded for 203.0.113.7.' }), {
+        status: 403,
+        headers: {
+          date: 'Tue, 01 Dec 2026 01:06:00 GMT',
+          'x-ratelimit-limit': '60',
+          'x-ratelimit-remaining': '0',
+          'x-ratelimit-reset': String(Date.UTC(2026, 11, 1, 1, 35, 53) / 1000),
+        },
+      });
+    // This computer's clock two minutes fast: the wait is GitHub's 29 min 53 s all the same.
+    const now = Date.UTC(2026, 11, 1, 1, 8, 0);
+    const err = await checkLatest(limited, { source: SOURCE, now: () => now }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CheckLimited);
+    expect((err as CheckLimited).status).toBe(403);
+    // A second after GitHub's reset (rateLimitWait's margin).
+    expect((err as CheckLimited).resetAt).toBe(now + (29 * 60 + 53) * 1000 + 1000);
+    expect((err as CheckLimited).message).toMatch(
+      /^GitHub answered 403: its rate limit for this address, until 2026-12-01T01:37:54\.000Z$/,
+    );
+    // Its secondary limit, named only in the answer: a minute.
+    const secondary: Fetch = async () =>
+      new Response(
+        JSON.stringify({ message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' }),
+        {
+          status: 403,
+        },
+      );
+    const second = await checkLatest(secondary, { source: SOURCE, now: () => now }).catch((e: unknown) => e);
+    expect(second).toBeInstanceOf(CheckLimited);
+    expect((second as CheckLimited).resetAt).toBe(now + 60_000);
+    // Any other failure is no limit: the chat says GitHub could not be reached.
+    for (const status of [403, 502]) {
+      const broken: Fetch = async () => new Response(JSON.stringify({ message: 'Forbidden' }), { status });
+      const other = await checkLatest(broken, { source: SOURCE }).catch((e: unknown) => e);
+      expect(other).not.toBeInstanceOf(CheckLimited);
+      expect((other as Error).message).toBe(`GitHub answered ${status}`);
+    }
+  });
+
   it("never sends a private copies' repository's token with a check: the releases asked for are this repository's", async () => {
     const asked: { url: string; headers?: Record<string, string> }[] = [];
     const fetch: Fetch = async (url, init) => {
@@ -1269,6 +1317,115 @@ describe('how often GitHub is asked', () => {
     expect(checkNow({ ...ok, askedAt: now - MIN_CHECK_GAP_MS })).toBe(true);
   });
 
+  it('for the hourly check, not before the time a check GitHub refused for its rate limit set', () => {
+    const now = 10_000_000;
+    const ok = { updates: true, updating: false, checking: false, askedAt: undefined, now };
+    expect(checkNow({ ...ok, limitedUntil: now + 1 })).toBe(false);
+    expect(checkNow({ ...ok, limitedUntil: now })).toBe(true);
+    expect(checkNow({ ...ok, limitedUntil: undefined })).toBe(true);
+    // The limit's end does not lift the rest: an update under way, or a question too recent.
+    expect(checkNow({ ...ok, limitedUntil: now, updating: true })).toBe(false);
+    expect(checkNow({ ...ok, limitedUntil: now, askedAt: now - 1000 })).toBe(false);
+  });
+
+  it('after a refusal for its rate limit, asks again a little after the limit ends, not sooner than any other question, and later each time in a row', () => {
+    const askedAt = 1_000_000;
+    // The limit ends in half an hour: a little after it.
+    expect(retryAfterLimit(askedAt + 30 * 60_000, askedAt)).toBe(askedAt + 30 * 60_000 + AFTER_LIMIT_MS);
+    // It ends in a minute: once five minutes passed since the question, so the check it makes then is not too soon.
+    expect(retryAfterLimit(askedAt + 60_000, askedAt)).toBe(askedAt + MIN_CHECK_GAP_MS + AFTER_LIMIT_MS);
+    expect(AFTER_LIMIT_MS).toBe(5_000);
+    // Refused again and again (a secondary limit with a short retry-after): 5, 10, 20, 40 minutes, then an hour at most.
+    const gaps = [1, 2, 3, 4, 5, 9].map((n) => retryAfterLimit(askedAt + 60_000, askedAt, n) - askedAt - AFTER_LIMIT_MS);
+    expect(gaps).toEqual([5, 10, 20, 40, 60, 60].map((m) => m * 60_000));
+    // A longer limit still wins.
+    expect(retryAfterLimit(askedAt + 50 * 60_000, askedAt, 3)).toBe(askedAt + 50 * 60_000 + AFTER_LIMIT_MS);
+  });
+
+  it('waits by the clock, checks once it ends, is set again when the computer wakes, and ends with a check GitHub answers', () => {
+    const set: { fn: () => void; ms: number; cleared: boolean }[] = [];
+    const timers = {
+      set: (fn: () => void, ms: number) => {
+        const t = { fn, ms, cleared: false };
+        set.push(t);
+        return t;
+      },
+      clear: (t: unknown) => void ((t as { cleared: boolean }).cleared = true),
+    };
+    let checks = 0;
+    const wait = new LimitWait(() => checks++, timers);
+    const askedAt = 1_000_000;
+    // Nothing to wait for yet: waking sets nothing.
+    wait.arm(askedAt);
+    expect(set).toHaveLength(0);
+    expect(wait.until).toBeUndefined();
+    // Refused until half an hour from now: a timer for then.
+    wait.refused(askedAt + 30 * 60_000, askedAt, askedAt + 1000);
+    expect(wait.until).toBe(askedAt + 30 * 60_000 + AFTER_LIMIT_MS);
+    expect(set[0]!.ms).toBe(30 * 60_000 + AFTER_LIMIT_MS - 1000);
+    // The computer slept past it: woken, the timer is set again from the clock, to fire at once.
+    wait.arm(askedAt + 10 * 60 * 60_000);
+    expect(set[0]!.cleared).toBe(true);
+    expect(set[1]!.ms).toBe(0);
+    // Woken before it: what is left of the wait.
+    wait.arm(askedAt + 20 * 60_000);
+    expect(set[1]!.cleared).toBe(true);
+    expect(set[2]!.ms).toBe(10 * 60_000 + AFTER_LIMIT_MS);
+    set[2]!.fn();
+    expect(checks).toBe(1);
+    // A check under way: no timer meanwhile, the time kept for the chat.
+    wait.arm(askedAt + 20 * 60_000);
+    wait.stop();
+    expect(set[3]!.cleared).toBe(true);
+    expect(wait.until).toBe(askedAt + 30 * 60_000 + AFTER_LIMIT_MS);
+    // Refused again: waits longer (ten minutes at least).
+    const again = askedAt + 31 * 60_000;
+    wait.refused(again + 60_000, again, again);
+    expect(wait.until).toBe(again + 10 * 60_000 + AFTER_LIMIT_MS);
+    // Answered: no wait, no timer, and the next refusal starts from five minutes again.
+    wait.over();
+    expect(wait.until).toBeUndefined();
+    expect(set.at(-1)!.cleared).toBe(true);
+    const later = askedAt + 3 * 60 * 60_000;
+    wait.refused(later + 60_000, later, later);
+    expect(wait.until).toBe(later + MIN_CHECK_GAP_MS + AFTER_LIMIT_MS);
+  });
+
+  it("reads GitHub's rate limit as its documentation says, for the app's check and the Release workflow's alike", async () => {
+    const now = Date.UTC(2026, 11, 1, 1, 6, 0);
+    const answer = (status: number, headers: Record<string, string>, body = '{"message":"API rate limit exceeded"}') =>
+      new Response(body, { status, headers });
+    const limit = (reset: number, date?: number) => ({
+      'x-ratelimit-remaining': '0',
+      'x-ratelimit-reset': String(reset / 1000),
+      ...(date !== undefined ? { date: new Date(date).toUTCString() } : {}),
+    });
+    // retry-after, in seconds, before anything else.
+    expect(await rateLimitWait(answer(403, { 'retry-after': '90', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' }), now)).toBe(
+      90_000,
+    );
+    expect(await rateLimitWait(answer(429, { 'retry-after': '0' }), now)).toBe(0);
+    // No request left: until the reset and a second, counted from GitHub's date (here 10 minutes behind this computer's clock)...
+    expect(await rateLimitWait(answer(403, limit(now + 20 * 60_000, now - 10 * 60_000)), now)).toBe(30 * 60_000 + 1000);
+    expect(await rateLimitWait(answer(429, limit(now + 20 * 60_000)), now)).toBe(20 * 60_000 + 1000);
+    // ...never longer than GitHub's hour, and never in the past.
+    expect(await rateLimitWait(answer(403, limit(now + 5 * 60 * 60_000)), now)).toBe(RATE_LIMIT_MAX_MS);
+    expect(RATE_LIMIT_MAX_MS).toBe(60 * 60_000);
+    expect(await rateLimitWait(answer(403, limit(now - 60_000)), now)).toBe(0);
+    // A 429 that says no more, its secondary limit named only in the answer, or a retry-after that is no number: a minute.
+    expect(await rateLimitWait(answer(429, {}), now)).toBe(60_000);
+    expect(await rateLimitWait(answer(403, {}, '{"message":"You have exceeded a secondary rate limit."}'), now)).toBe(60_000);
+    expect(await rateLimitWait(answer(403, { 'retry-after': 'Tue, 01 Dec 2026 01:35:53 GMT' }), now)).toBe(60_000);
+    // A 403 that says nothing of a limit is none (a repository gone private, a token refused); nor is any other status.
+    expect(await rateLimitWait(answer(403, {}, '{"message":"Forbidden"}'), now)).toBeUndefined();
+    expect(await rateLimitWait(answer(403, { 'x-ratelimit-remaining': '12', 'x-ratelimit-reset': '1796088953' }), now)).toBeUndefined();
+    expect(await rateLimitWait(answer(500, { 'retry-after': '90' }), now)).toBeUndefined();
+    // The answer is still there to read after.
+    const res = answer(403, {}, '{"message":"Forbidden"}');
+    await rateLimitWait(res, now);
+    expect(await res.json()).toEqual({ message: 'Forbidden' });
+  });
+
   it('at most every five minutes, also when the chat asks again sooner: at most 12 of the 60 an hour', () => {
     const at = 1_000_000;
     expect(mayAskGitHub(undefined, at)).toBe(true);
@@ -1299,8 +1456,21 @@ describe('what the chat is told of updates', () => {
         checking: true,
         checkedAt: 1,
         checkFailed: true,
+        limitedUntil: 2,
       }),
     ).toEqual({ updates: false });
+  });
+
+  it('says until when the app waits for GitHub’s rate limit, only while the last check failed', () => {
+    const base = { updates: true, current: '2026-11-11', checking: false, checkedAt: 5 };
+    expect(chatUpdate({ ...base, checkFailed: true, limitedUntil: 9 })).toEqual({
+      updates: true,
+      checkedAt: 5,
+      checkFailed: true,
+      limitedUntil: 9,
+    });
+    expect(chatUpdate({ ...base, checkFailed: false, limitedUntil: 9 })).toEqual({ updates: true, checkedAt: 5 });
+    expect(chatUpdate({ ...base, checkFailed: true })).toEqual({ updates: true, checkedAt: 5, checkFailed: true });
   });
 
   it('is the newer version and where its changes since this one are read, the update under way in whole percent, a check, when it last answered and whether the last one failed', () => {

@@ -255,6 +255,20 @@ describe("the server's log", () => {
     expect(readFileSync(file, 'utf8')).toBe('--- one ---\n--- two ---\n');
   });
 
+  it("puts a line of the app's own on a line of its own, whatever the server's output was cut at", async () => {
+    const file = join(dir, 'logs3', 'server.log');
+    const log = new ServerLog(file);
+    log.open('--- start ---\n');
+    log.line('one');
+    log.write('Harness Relay API listen');
+    log.line('two');
+    log.write('ing\n');
+    log.line('three');
+    log.close();
+    await settle();
+    expect(readFileSync(file, 'utf8')).toBe('--- start ---\none\nHarness Relay API listen\ntwo\ning\nthree\n');
+  });
+
   it('gives up quietly when it cannot be written, instead of failing the app', async () => {
     const blocked = join(dir, 'not-a-folder');
     writeFileSync(blocked, '');
