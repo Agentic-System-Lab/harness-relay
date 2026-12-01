@@ -710,11 +710,11 @@ html:not(.js) .theme-toggle {
   white-space: nowrap;
 }
 
-/* Who the page is for, above the headline: one plain line, the small token's size with weight, no pill
+/* Who the page is for, above the headline: one plain line, the small token (14/22) at weight 600, no pill
    (a pill on this page is a button). */
 .hero-for {
   margin-bottom: -4px;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 22px;
   font-weight: 600;
   color: var(--text);
@@ -759,7 +759,8 @@ html:not(.js) .theme-toggle {
 }
 
 /* The hero's last thing: an arrow down to the use cases, so a first screen with room left under the buttons
-   still says the page goes on. It bobs, then rests, each cycle; with reduced motion it stays still. */
+   still says the page goes on. It bobs three times, then rests (motion that stops within 5 seconds or so,
+   WCAG 2.2.2); with reduced motion it stays still. */
 .scroll-cue {
   display: inline-grid;
   place-items: center;
@@ -787,7 +788,7 @@ html:not(.js) .theme-toggle {
 
 @media (prefers-reduced-motion: no-preference) {
   .scroll-cue svg {
-    animation: scroll-cue 2.4s ease-in-out infinite;
+    animation: scroll-cue 2.4s ease-in-out 3;
   }
 }
 
@@ -849,6 +850,30 @@ html:not(.js) .theme-toggle {
   h1 {
     font-size: 32px;
     line-height: 42px;
+  }
+
+  /* On a phone the hero sits closer together, its sentence a size down, so that Download free stays on the
+     first screen of a 360×640 one, in both languages (measured in Chromium and WebKit). */
+  .hero {
+    padding-top: 16px;
+  }
+
+  .hero-stack {
+    gap: 12px;
+  }
+
+  .hero .ask,
+  .hero-preview {
+    margin-top: 0;
+  }
+
+  .hero .download {
+    margin-top: 8px;
+  }
+
+  .hero-story {
+    font-size: 15px;
+    line-height: 24px;
   }
 }
 
@@ -2534,8 +2559,8 @@ html:not(.js) .theme-toggle {
     grid-template-columns: minmax(0, 1fr) 300px;
   }
 
-  /* Seven section links still fit beside the switch and the buttons, a long star count (12.3K) included, down
-     to 981px, where they go (the next block). */
+  /* The section links draw closer, so that they fit beside the switch and the buttons down to 981px, where
+     they go (the 980px block). */
   .header-row {
     gap: 16px;
   }
@@ -2543,6 +2568,26 @@ html:not(.js) .theme-toggle {
   .site-nav {
     gap: 12px;
     font-size: 13.5px;
+  }
+}
+
+/* English's eight section links are wider than Chinese's: they draw closer from 1160px already, and from
+   1040px the header's star count goes (the hero's GitHub button keeps it), so that they stay on one line down
+   to 981px, a long star count (12.3K) included (measured in Chromium and WebKit at every width). */
+@media (max-width: 1160px) {
+  :lang(en) .site-header .header-row {
+    gap: 16px;
+  }
+
+  :lang(en) .site-nav {
+    gap: 12px;
+    font-size: 13.5px;
+  }
+}
+
+@media (max-width: 1040px) {
+  :lang(en) .site-header .header-tools .stars {
+    display: none;
   }
 }
 
@@ -3526,6 +3571,8 @@ button.ask-example:hover {
 /* The landing page's preview: a small copy of the app's chat (site.js plays it). */
 .app-mock {
   display: grid;
+  /* Its columns never wider than the box: content wraps instead of being cut at the edge (on a phone). */
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -3566,6 +3613,7 @@ button.ask-example:hover {
 
 .app-mock-thread {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   padding: 16px;
 }
@@ -3581,11 +3629,217 @@ button.ask-example:hover {
 .app-mock-replies,
 .app-mock-reply {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
 .app-mock-replies:empty {
   display: none;
+}
+
+/* The lead member's team design, as the app's chat shows it (MessageItem's PlanCard): while it chooses, a
+   line with the mark turning; then the card, open, with the team, how it takes turns, why, and each member's
+   role. Hide folds it into the app's one line, and View team opens it again. Without JavaScript it shows
+   open, without the two buttons. Its "used without asking" keeps the green to its icon (small text). On the
+   page's background, not the app's surface: the members' pills keep 4.5:1 only there (test/site-theme.test.ts). */
+.app-mock-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.app-mock-plan-status,
+.app-mock-plan-folded {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.app-mock-plan-status,
+.app-mock-plan-folded,
+.app-mock-plan.is-planning .app-mock-plan-card,
+.app-mock-plan.is-folded .app-mock-plan-card,
+.app-mock-plan:not(.is-answered) [data-plan-line='answered'],
+.app-mock-plan.is-answered [data-plan-line='answering'] {
+  display: none;
+}
+
+.app-mock-plan.is-planning .app-mock-plan-status,
+.app-mock-plan.is-folded .app-mock-plan-folded {
+  display: flex;
+}
+
+.app-mock-plan-status {
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.app-mock-plan svg:not(.mock-icon) {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.app-mock-plan-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.app-mock-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.app-mock-plan-by,
+.app-mock-plan-headline span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.app-mock-plan-toggle {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--text) 35%, transparent);
+  cursor: pointer;
+}
+
+.app-mock-plan-toggle:hover {
+  text-decoration-color: currentColor;
+}
+
+.app-mock-plan-head .app-mock-plan-toggle {
+  margin-left: auto;
+}
+
+html:not(.js) .app-mock-plan-toggle {
+  display: none;
+}
+
+.app-mock-plan-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.app-mock-plan-reason,
+.app-mock-plan-members {
+  font-size: 13.5px;
+  line-height: 21px;
+}
+
+.app-mock-plan-members {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-mock-plan-members li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.app-mock-plan-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-mock-plan-member .app-mock-face {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+
+/* Under the name: the avatar (20px) and the gap (8px). */
+.app-mock-plan-role {
+  padding-left: 28px;
+}
+
+.app-mock-plan-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.app-mock-plan-done .mock-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--ok);
+}
+
+/* One line: only the names give way, cut with an ellipsis. */
+.app-mock-plan-folded {
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.app-mock-plan-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+@media (pointer: coarse) {
+  .app-mock-plan-toggle {
+    min-height: 44px;
+  }
+
+  .app-mock-plan-folded {
+    padding-block: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-mock-plan-card,
+  .app-mock-plan-folded {
+    animation: preview-in 0.35s var(--ease);
+  }
+
+  .app-mock-plan-logo {
+    animation: plan-turn 1.6s linear infinite;
+  }
+}
+
+@keyframes plan-turn {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .app-mock-who {
@@ -3630,6 +3884,7 @@ button.ask-example:hover {
 
 .app-mock-dock {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 8px 12px 12px;
 }
@@ -3761,6 +4016,17 @@ button.ask-example:hover {
   font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* The narrowest phones: the message box's microphone goes, so that "Let the team continue" still fits. */
+@media (max-width: 300px) {
+  .app-mock-composer {
+    gap: 8px;
+  }
+
+  .app-mock-composer .mock-icon:last-of-type {
+    display: none;
+  }
 }
 
 /* In the docs, the same components as pictures: nothing in them is a control. */

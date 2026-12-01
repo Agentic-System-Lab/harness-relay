@@ -189,8 +189,8 @@ describe('the docs', () => {
 
   it("have the site's header and footer, which lead to the docs from every page of the site", () => {
     const words = {
-      en: ['Use cases', 'Members', 'Teams', 'Safety', 'FAQ', 'Quick start', 'Docs'],
-      'zh-TW': ['使用情境', '成員', '團隊', '安全', '常見問題', '快速開始', '文件'],
+      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs'],
+      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '文件'],
     };
     for (const page of SITE_PAGES) {
       const html = read(page.file);
@@ -205,6 +205,7 @@ describe('the docs', () => {
         page.path === '' ? '#use-cases' : 'use-cases/',
         '#agents',
         '#teams',
+        '#more',
         '#safety',
         '#faq',
         '#start',

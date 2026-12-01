@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { INSTALLERS } from '../site/assets/downloads.js';
 import { opencodeSandboxUnsupported } from '../src/server/agents/opencode';
 import { DEFAULT_HOST } from '../src/server/ports';
-import { PROVIDER_LABEL } from '../src/shared/types';
+import { API_BACKEND_LABEL, PROVIDER_LABEL } from '../src/shared/types';
+import { markupText } from './site-pages';
 
 // What search and answer engines (Google, Bing, ChatGPT search, Perplexity, the coding agents that read
 // llms.txt) are told about the landing page beyond its text: each page's JSON-LD, its meta description, and
@@ -89,11 +90,7 @@ const word = (s: string) => new RegExp(`(?<![\\w-])${s.replace(/[.*+?^${}()|[\]\
 const faq = (html: string): Record<string, string> => {
   const section = html.match(/<section class="section" id="faq"[\s\S]*?<\/section>/);
   expect(section, 'the #faq section').not.toBeNull();
-  const text = (s: string) =>
-    s
-      .replace(/<[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+  const text = (s: string) => markupText(s).replace(/\s+/g, ' ').trim();
   return Object.fromEntries([...section![0].matchAll(/<h3>([\s\S]*?)<\/h3>\s*<p>([\s\S]*?)<\/p>/g)].map((m) => [text(m[1]), text(m[2])]));
 };
 
@@ -295,9 +292,7 @@ describe("the landing page's definition and common questions", () => {
     for (const { file, lang } of PAGES) {
       const hero = read(file).match(/<section class="hero"[\s\S]*?<form class="ask"/)![0];
       const text = (cls: string) =>
-        hero
-          .match(new RegExp(`<p class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)</p>`))![1]
-          .replace(/<[^>]+>/g, '')
+        markupText(hero.match(new RegExp(`<p class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)</p>`))![1])
           .replace(/\s+/g, ' ')
           .trim();
       // In this order: who it is for, the headline, the sentence that defines it.
@@ -344,6 +339,22 @@ describe("the landing page's definition and common questions", () => {
     expect(en[1]).toMatch(/^No, /);
     expect(zh[1]).toMatch(/^不是，/);
     expect(en[5]).toContain(`The desktop app runs on ${systemsInWords()}.`);
+    // The same systems in Chinese: 「macOS（Apple Silicon）、Windows（x64 與 Arm64）和 Linux（x64 與 Arm64）」.
+    const zhSystems = systemsInWords()
+      .replaceAll(' (', '（')
+      .replaceAll(')', '）')
+      .replaceAll(' and ', ' 與 ')
+      .replace(/）, /g, '）、')
+      .replace(/） 與 /, '）和 ');
+    expect(zh[5]).toContain(`桌面 App 支援 ${zhSystems}。`);
+    // How many agents, in words, is how many there are.
+    expect(Object.keys(PROVIDER_LABEL)).toHaveLength(12);
+    expect(en[2]).toMatch(/^Twelve: /);
+    expect(zh[2]).toMatch(/^十二種：/);
+    // The open-source members' API keys are the backends Settings takes, every one of them.
+    const backends = Object.values(API_BACKEND_LABEL);
+    expect(en[3]).toContain(`${backends.slice(0, -1).join(', ')} or ${backends.at(-1)} API key`);
+    expect(zh[3]).toContain(`${backends.slice(0, -1).join('、')} 或 ${backends.at(-1)} 的 API key`);
     const node = (JSON.parse(read('package.json')) as { engines: { node: string } }).engines.node;
     expect(en[5]).toContain(`Node.js ${node.slice(2)} or later`);
     expect(zh[5]).toContain(`Node.js ${node.slice(2)} 以上`);

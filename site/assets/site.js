@@ -80,9 +80,11 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 // ---------- The hero's ask box: a preview of the app's chat, the team handing over the example ----------
 // An example fills the box with its whole sentence and picks its scenario (the meeting notes, the three quotes,
 // the weekly report); a question of the visitor's own gets a reply saying it is a preview. Send question,
-// enabled once the box has words, opens a small copy of the app's chat under it: the question, the team's
-// status row (Working… then Done, a member at a time), each reply with its result card, and the card that
-// waits for the visitor's decision, which the reminder above the box goes back to. Nothing is sent: the
+// enabled once the box has words, opens a small copy of the app's chat under it: the question, the lead
+// member's team design (choosing, then the team it chose with each member's role, open until the visitor
+// hides it), the team's status row (Working… then Done, a member at a time), each reply with its result
+// card, and the card that waits for the visitor's decision, which the reminder above the box goes back to.
+// Nothing is sent: the
 // page says it is a preview. The scenarios are templates in the page, in its language. With reduced motion
 // everything shows at once; without JavaScript the meeting notes' preview shows as it is.
 
@@ -134,7 +136,10 @@ if (ask && askPreview) {
   };
   const scenarioOf = (text) => examples.find((e) => e.dataset.askFill === text.trim())?.dataset.askScenario ?? 'own';
 
-  /** Plays a scenario: each member working, then its reply in turn, then the decision waiting. */
+  /**
+   * Plays a scenario: the lead member choosing a team, its team design (open, as the app shows it until
+   * the visitor hides it), then each member working and its reply in turn, then the decision waiting.
+   */
   const play = (key, text) => {
     for (const t of timers) window.clearTimeout(t);
     timers = [];
@@ -145,6 +150,13 @@ if (ask && askPreview) {
     route.innerHTML = s.route;
     reminder.hidden = true;
     route.hidden = false;
+    const design = s.nodes.find((node) => node.matches('[data-plan]'))?.cloneNode(true);
+    const answers = s.nodes.filter((node) => !node.matches('[data-plan]'));
+    if (design) {
+      design.classList.remove('is-answered', 'is-folded');
+      design.classList.add('is-planning');
+      replies.append(design);
+    }
     statusRow.replaceChildren(
       ...s.members.map((agent) => {
         const row = memberRow.cloneNode(true);
@@ -158,9 +170,15 @@ if (ask && askPreview) {
         return row;
       }),
     );
-    statusRow.hidden = false;
-    s.nodes.forEach((node, i) => {
-      later(900 + i * 900, () => {
+    // The members start once the team is designed.
+    statusRow.hidden = Boolean(design);
+    const start = design ? 900 : 0;
+    later(start, () => {
+      design?.classList.remove('is-planning');
+      statusRow.hidden = false;
+    });
+    answers.forEach((node, i) => {
+      later(start + 900 + i * 900, () => {
         const reply = node.cloneNode(true);
         replies.append(reply);
         const row = statusRow.querySelector(`[data-member="${reply.dataset.by}"]`);
@@ -168,7 +186,8 @@ if (ask && askPreview) {
           row.className = `app-mock-member t-${reply.dataset.by} is-done`;
           row.querySelector('.app-mock-state').textContent = askPreview.dataset.done;
         }
-        if (i === s.nodes.length - 1) {
+        if (i === answers.length - 1) {
+          design?.classList.add('is-answered');
           const card = reply.querySelector('[data-decision]');
           reminder.hidden = !card;
           route.hidden = Boolean(card);
@@ -215,8 +234,17 @@ if (ask && askPreview) {
       reduceMotion.matches ? 0 : 600,
     );
   });
-  // The decision card's buttons, in whichever reply holds it; the reminder goes back to the card.
+  // The decision card's buttons, in whichever reply holds it; the reminder goes back to the card. The team
+  // design folds into one line (Hide) and opens again (View team), the focus kept on the button that stays.
   replies.addEventListener('click', (event) => {
+    const toggle = event.target.closest('[data-plan-fold], [data-plan-unfold]');
+    const design = toggle?.closest('[data-plan]');
+    if (design) {
+      const fold = toggle.matches('[data-plan-fold]');
+      design.classList.toggle('is-folded', fold);
+      design.querySelector(fold ? '[data-plan-unfold]' : '[data-plan-fold]').focus();
+      return;
+    }
     const button = event.target.closest('[data-decide]');
     const card = button?.closest('[data-decision]');
     if (button && card && !card.classList.contains('is-settled')) settle(card, button.dataset.decide);
