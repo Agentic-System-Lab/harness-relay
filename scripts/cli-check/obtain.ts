@@ -22,7 +22,7 @@ export type Artifact =
   /** An npm package, installed into the folder; `bin` is the program's path from the folder. */
   | { kind: 'npm'; spec: string; bin: string }
   /** A uv tool, installed into the folder (its tools, links and the Python it runs on there). */
-  | { kind: 'uv'; spec: string; command: string; python: string }
+  | { kind: 'uv'; spec: string; command: string; python: string; with?: readonly string[] }
   /** A file to download: a gzipped program, or an archive (gzip or bzip2 tar) holding it at `bin`. */
   | { kind: 'download'; url: string; format: 'gz' | 'raw' | 'tar.gz' | 'tar.bz2'; bin: string; strip?: number }
   /** A download its maker's manifest names, with its checksum: read when it is obtained. */
@@ -50,7 +50,9 @@ export function artifactFor(p: Provider, v: string, os: Os, arch: Arch): Artifac
       return { kind: 'npm', spec: `@earendil-works/pi-coding-agent@${v}`, bin: 'node_modules/.bin/pi' };
     case 'openhands':
       // On Python 3.12, as Settings installs it: on a newer one uv may build its packages from source.
-      return { kind: 'uv', spec: `openhands==${v}`, command: 'openhands', python: '3.12' };
+      // With what Settings installs it with besides (`CLI_RECIPES.openhands.with` in src/server/cliInstall.ts,
+      // not imported: the server's modules read the environment as they load, before `isolate()`).
+      return { kind: 'uv', spec: `openhands==${v}`, command: 'openhands', python: '3.12', with: ['authlib'] };
     case 'goose':
       return {
         kind: 'download',
@@ -157,7 +159,7 @@ export async function obtain(p: Provider, v: string, dir: string, sys = thisSyst
       UV_CACHE_DIR: join(dir, 'cache'),
       UV_PYTHON_INSTALL_DIR: join(dir, 'python'),
     };
-    await run('uv', ['tool', 'install', '--python', a.python, a.spec], env);
+    await run('uv', ['tool', 'install', '--python', a.python, ...(a.with ?? []).flatMap((w) => ['--with', w]), a.spec], env);
     return program(join(dir, 'bin', a.command));
   }
   const res = await fetchImpl(a.url, {

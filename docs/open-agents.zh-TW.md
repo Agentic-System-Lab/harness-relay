@@ -321,7 +321,7 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 ## OpenHands
 
-`openhands acp`（PyPI 套件 `openhands`，用 `uv tool install openhands` 安裝；以 1.16.0 開發與檢查，它帶 openhands-sdk 1.21.0 與 LiteLLM 1.108.4），轉接器在 `src/server/agents/openhands.ts`。每一輪一個程序，走共用的 ACP 回合。OpenHands 在 stdin 關閉後不會自己結束，所以一輪結束就停掉它（`exitGraceMs: 0`）；它啟動並回應 `initialize` 約需 2.5 秒。
+`openhands acp`（PyPI 套件 `openhands`，用 `uv tool install openhands` 安裝；以 1.16.0 開發與檢查，它帶 openhands-sdk 1.21.0 與 LiteLLM 1.108.4；設定頁安裝時加上 `--with authlib`，因為 fastmcp 從 4.2 起不再帶進 authlib，而 openhands-sdk 1.21.0 會 import 它卻沒有宣告需要，2026 年 12 月 2 日發現），轉接器在 `src/server/agents/openhands.ts`。每一輪一個程序，走共用的 ACP 回合。OpenHands 在 stdin 關閉後不會自己結束，所以一輪結束就停掉它（`exitGraceMs: 0`）；它啟動並回應 `initialize` 約需 2.5 秒。
 
 **家目錄。** OpenHands 的設定是一整個序列化的 agent（`agent_settings.json`），而 `OPENHANDS_PERSISTENCE_DIR` 只搬動它、`mcp.json` 與 session；skill、hook、subagent 與快取都跟著 `HOME`。因此每次執行都在這次執行的暫存資料夾（完全存取時是 `data/run-tmp/openhands-<亂數>`，完全存取以外是 relay 沙箱的 `data/relay-sandbox/<id>`）裡有一個自己的家目錄（`HOME`、`OPENHANDS_PERSISTENCE_DIR`，以及它的 `cli_config.json` 讀的 `PERSISTENCE_DIR`；在 Windows 上還有 `USERPROFILE`，Python 在那裡靠它找到 `~`：少了它，OpenHands 會用使用者自己的 `~\.openhands`，在那裡從 GitHub 抓公開 skill，並在每個新 session 卡在那次 `git fetch`），執行前寫好、執行後刪除；只保存 session，放在成員自己的狀態資料夾（`OPENHANDS_CONVERSATIONS_DIR` = `<agent 家目錄>/openhands/private/<key>/conversations`，即它的 `statePaths`）。用不同模型的成員可以同時執行，不會改到彼此的設定。Harness Relay 在這次執行的家目錄寫入下列檔案，在 relay 沙箱內唯讀（`configPaths`）：`agent_settings.json`、`mcp.json`、寫成 skill 的角色說明、關掉公開 skill 的佔位檔，以及 `.bashrc`（見下），只有它的終端機會讀（互動式的 `bash -i`）：Harness Relay 的沙箱用 `sh` 啟動 OpenHands，`sh` 不讀任何啟動檔，所以 OpenHands 本身保有這一輪的家目錄（[#117](https://github.com/Agentic-System-Lab/harness-relay/issues/117)）。
 

@@ -37,7 +37,7 @@ import { cliFolder } from './protect';
 import { parseVersion } from './providers';
 import type { SettingsStore } from './settings';
 import { windowsGitRoots } from './gitProcess';
-import { BREW_DIRS, findOnPath, sha256Of } from './executable';
+import { BREW_DIRS, findOnPath, searchDirs, sha256Of } from './executable';
 
 /*
  * Installing a CLI from Settings, for anyone who does not have it yet (a GitHub codespace has the
@@ -148,6 +148,8 @@ export interface ScriptInstaller {
   env?: (dir: string) => Record<string, string>;
   /** Variables of the server's environment the script is not given: they would send it outside the folder. */
   clear?: readonly string[];
+  /** On macOS and Linux, the programs the script runs besides curl and bash, which a system may lack (a fresh WSL Ubuntu has no bzip2). */
+  programs?: readonly 'bzip2'[];
 }
 
 /** How one CLI is installed. */
@@ -160,9 +162,9 @@ export type CliRecipe =
   | { method: 'npm'; package: string; command: string; withNode?: true }
   /**
    * `command`: the program `uv tool install` links in its bin folder; `windowsPython`: the Python it
-   * runs on, on Windows (`uvInstallArgs`).
+   * runs on, on Windows; `with`: packages it needs that its own do not ask for (`uvInstallArgs`).
    */
-  | { method: 'uv'; package: string; command: string; windowsPython?: string }
+  | { method: 'uv'; package: string; command: string; windowsPython?: string; with?: readonly string[] }
   /** Its maker's script on macOS and Linux (`posix`) and on Windows (`windows`). */
   | { method: 'script'; posix: ScriptInstaller; windows: ScriptInstaller };
 
@@ -254,7 +256,8 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
   // on Windows the same script, which supports Git for Windows' bash, makes `goose.exe`.
   goose: {
     method: 'script',
-    posix: { url: GOOSE_SCRIPT, shell: 'bash', bin: ['bin', 'goose'], env: gooseEnv },
+    // Its download is a `.tar.bz2`, which its script unpacks with tar's bzip2.
+    posix: { url: GOOSE_SCRIPT, shell: 'bash', bin: ['bin', 'goose'], env: gooseEnv, programs: ['bzip2'] },
     windows: { url: GOOSE_SCRIPT, shell: 'bash', bin: ['bin', 'goose.exe'], env: gooseEnv },
   },
   cline: { method: 'npm', package: `cline@${CHECKED_VERSIONS.cline}`, command: 'cline' },
@@ -266,6 +269,10 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
     package: `openhands==${CHECKED_VERSIONS.openhands}`,
     command: 'openhands',
     windowsPython: 'cpython-3.12-windows-x86_64-none',
+    // openhands 1.16.0 takes openhands-sdk 1.21.0, which imports authlib without asking for it: fastmcp
+    // brought it until 4.2 (fastmcp-slim), and without it openhands stops at start (seen on 2 December
+    // 2026, with every scenario of scripts/cli-check.ts passing once it was added).
+    with: ['authlib'],
   },
   pi: { method: 'npm', package: `@earendil-works/pi-coding-agent@${CHECKED_VERSIONS.pi}`, command: 'pi' },
 };
@@ -305,7 +312,13 @@ export function uvInstallerFor(platform: NodeJS.Platform): ScriptInstaller | und
 
 /** `uv`'s arguments for installing a uv recipe on `platform`. */
 export function uvInstallArgs(r: Extract<CliRecipe, { method: 'uv' }>, platform: NodeJS.Platform): string[] {
-  return ['tool', 'install', ...(platform === 'win32' && r.windowsPython ? ['--python', r.windowsPython] : []), r.package];
+  return [
+    'tool',
+    'install',
+    ...(platform === 'win32' && r.windowsPython ? ['--python', r.windowsPython] : []),
+    ...(r.with ?? []).flatMap((p) => ['--with', p]),
+    r.package,
+  ];
 }
 
 /**
@@ -611,7 +624,7 @@ export function cleanLog(text: string): string {
  * PATH, and `~/.local/bin`, `/usr/local/bin` and `/opt/homebrew/bin`.
  */
 export function linkFolders(env: NodeJS.ProcessEnv, home: string): string[] {
-  const path = (env[pathKey(env)] ?? '').split(':').filter((d) => posix.isAbsolute(d));
+  const path = searchDirs(env[pathKey(env)] ?? '').filter((d) => posix.isAbsolute(d));
   return [...new Set([...path, posix.join(home, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'])];
 }
 
@@ -997,7 +1010,8 @@ export class CliInstaller {
 
   /**
    * What downloads and runs a maker's script here: curl (on Windows the one in System32), and bash (on
-   * Windows Git for Windows' bash) or Windows PowerShell; else what is missing.
+   * Windows Git for Windows' bash) or Windows PowerShell, and on macOS and Linux the other programs it
+   * runs (`programs`); else what is missing.
    */
   private scriptRunner(script: ScriptInstaller): { curl: string; shell: string } | CliInstallBlock {
     const { env, platform, isFile } = this.host;
@@ -1011,7 +1025,9 @@ export class CliInstaller {
     const curl = this.curl();
     if (!curl) return 'curl';
     const bash = findOnPath('bash', env, platform, SYSTEM_DIRS, isFile);
-    return bash ? { curl, shell: bash } : 'bash';
+    if (!bash) return 'bash';
+    const lacking = script.programs?.find((p) => !findOnPath(p, env, platform, SYSTEM_DIRS, isFile));
+    return lacking ?? { curl, shell: bash };
   }
 
   private curl(): string | undefined {

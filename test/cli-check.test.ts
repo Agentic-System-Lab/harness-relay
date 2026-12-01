@@ -1553,7 +1553,9 @@ describe('getting a version apart (scripts/cli-check/obtain.ts)', () => {
       spec: 'openhands==1.16.0',
       command: 'openhands',
       python: '3.12',
+      with: CLI_RECIPES.openhands.method === 'uv' ? CLI_RECIPES.openhands.with : undefined,
     });
+    expect(CLI_RECIPES.openhands).toMatchObject({ with: ['authlib'] });
     expect(artifactFor('cline', '3.0.74', 'linux', 'x64')).toMatchObject({ bin: 'node_modules/@cline/cli-linux-x64/bin/cline' });
     expect(artifactFor('goose', '1.60.1', 'linux', 'x64')).toMatchObject({
       url: 'https://github.com/aaif-goose/goose/releases/download/v1.60.1/goose-x86_64-unknown-linux-gnu.tar.bz2',

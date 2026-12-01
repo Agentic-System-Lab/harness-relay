@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime';
 import type { ApprovalAnswer } from '../shared/types';
 import { AgentRunError, type ApprovalRequest } from './agents/types';
+import { searchDirs } from './executable';
 import { currentLang, t, withLang } from './i18n';
 import { DEFAULT_PORT, DEV_API_PORT, DEV_WEB_PORT, apiPort, devWebPort } from './ports';
 import { CONTROL_CHANNEL, CommandNotFoundError, type ControlChannel, runProcess, runSync, sleepSync } from './process';
@@ -367,6 +368,9 @@ export function findProgram(name: string, dirs: readonly string[]): string | und
   return undefined;
 }
 
+/** The absolute folders of a PATH to look for a program in (in WSL, not those on Windows' drives: `searchDirs`). */
+const pathDirs = (path: string) => (delimiter === ':' ? searchDirs(path) : path.split(delimiter)).filter((d) => isAbsolute(d));
+
 /**
  * The programs sandbox-runtime needs, as this server finds them: in the system's folders first, then
  * on the server's own PATH (the absolute folders on it). Never on the agent's PATH. In the desktop app
@@ -378,7 +382,7 @@ export function relaySandboxTools(
   path = process.env.PATH ?? '',
   o: { electron?: boolean; dataDir?: string; systemDirs?: readonly string[] } = {},
 ): RelaySandboxTools {
-  const dirs = [...(o.systemDirs ?? SYSTEM_PATH), ...path.split(delimiter).filter((d) => isAbsolute(d))];
+  const dirs = [...(o.systemDirs ?? SYSTEM_PATH), ...pathDirs(path)];
   const find = (name: string) => findProgram(name, dirs);
   return {
     sh: find('sh') ?? '/bin/sh',
@@ -403,7 +407,7 @@ export function sandboxNode(dataDir = DATA_DIR): string | null {
 
 /** A Node.js on `path` (or in the system's folders) new enough for the host, or null: what the desktop app runs the host on. */
 export function pathHostNode(path = process.env.PATH ?? ''): string | null {
-  const dirs = [...SYSTEM_PATH, ...path.split(delimiter).filter((d) => isAbsolute(d))];
+  const dirs = [...SYSTEM_PATH, ...pathDirs(path)];
   return hostNodeOnPath((name) => findProgram(name, dirs));
 }
 

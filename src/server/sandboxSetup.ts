@@ -16,7 +16,7 @@ import {
 } from './cliInstall';
 import { HttpError } from './errors';
 import { portableInstallEnv } from './portableInstall';
-import { isProgram } from './executable';
+import { isProgram, searchDirs } from './executable';
 import { t } from './i18n';
 import { runProcess, runShellScript, runSync } from './process';
 import { pathHostNode, sandboxNode, sandboxNodeFolder } from './relaySandbox';
@@ -248,7 +248,7 @@ export class LinuxPackages {
   constructor(private host: LinuxPackageHost) {}
 
   find(name: string): string | undefined {
-    const path = (this.host.env.PATH ?? '').split(':').filter((d) => posix.isAbsolute(d));
+    const path = searchDirs(this.host.env.PATH ?? '').filter((d) => posix.isAbsolute(d));
     for (const dir of [...SYSTEM_DIRS, ...path]) {
       const p = posix.join(dir, name);
       if (this.host.isProgram(p)) return p;

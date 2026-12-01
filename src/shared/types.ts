@@ -3927,7 +3927,7 @@ export type CliInstallMethod = 'npm' | 'script' | 'uv';
  * for Node.js's build), or Harness Relay runs no installer of it on this system (`system`: neither
  * macOS, Linux nor Windows).
  */
-export type CliInstallBlock = 'npm' | 'curl' | 'tar' | 'bash' | 'gitBash' | 'powershell' | 'system';
+export type CliInstallBlock = 'npm' | 'curl' | 'tar' | 'bash' | 'bzip2' | 'gitBash' | 'powershell' | 'system';
 
 /** An install under way or done: what its installer printed (the end of it), and how it ended. */
 export interface CliInstallJobView {

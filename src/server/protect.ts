@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolv
 import { fileURLToPath } from 'node:url';
 import { PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
+import { searchDirs } from './executable';
 import { t } from './i18n';
 import { secretsKeyFile } from './secrets';
 import { ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
@@ -367,10 +368,7 @@ export function commandPaths(bin: string, env: NodeJS.ProcessEnv = process.env, 
   const found = (
     /[\\/]/.test(bin)
       ? [bin]
-      : (env.PATH ?? '')
-          .split(delimiter)
-          .filter(Boolean)
-          .map((dir) => join(dir, bin))
+      : (platform === 'win32' ? (env.PATH ?? '').split(delimiter).filter(Boolean) : searchDirs(env.PATH ?? '')).map((dir) => join(dir, bin))
   ).flatMap((p) => exts.map((ext) => p + ext));
   const at = found.find((p) => existsSync(p) && statSync(p).isFile());
   return at ? [...new Set([resolve(at), real(at)])] : [];

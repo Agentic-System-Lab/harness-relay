@@ -16,6 +16,8 @@ npm start
 
 手邊沒有能安裝它的電腦？可以[在 GitHub Codespaces 試用](codespaces.zh-TW.md)：GitHub 雲端上一台屬於你的 Linux 機器，已經裝好七個非開源的 agent 並啟動 Harness Relay。
 
+**在 Windows 上，請用 WSL2。** 在原生 Windows 上，Claude Code 與開源 agent 都沒有沙箱：請改在 WSL2 裡執行 Harness Relay（試過 Ubuntu 24.04）。照上面的步驟在 WSL 裡安裝 Node.js、git 與 Harness Relay，再用 Windows 上的瀏覽器打開登入連結：WSL 會把 `127.0.0.1` 與 `localhost` 轉過去。在 WSL 裡，Harness Relay 執行的是 Linux 版的 CLI，設定頁會把它們裝在 WSL 裡，沙箱也和在 Linux 上一樣設定（[安裝沙箱需要的元件](#安裝沙箱需要的元件)）；你裝在 Windows 上的 CLI 不會被拿來用。詳情見[各平台的作業系統沙箱 → 在 WSL2 上](sandboxing.zh-TW.md#在-wsl2-上)。
+
 打開 `npm start` 在終端機印出的登入連結（`http://127.0.0.1:8787/#code=…`）：Harness Relay 只接受登入過的瀏覽器，所以你電腦上的其他程式，包括 agent 執行的程式碼，都無法操作它。這個連結只能用一次，一小時內有效；之後要讓另一個瀏覽器登入，請執行 `npm run login`，或使用「**設定 → 通知 → 在其他裝置打開 → 讓另一個裝置登入**」。如要查看或登出瀏覽器，請到「**設定 → 進階 → 已登入的瀏覽器**」。還沒登入的瀏覽器會顯示「**在這台裝置繼續**」和怎麼取得連結：把連結（或它的代碼）貼進「**貼上連結或代碼**」，按「**繼續**」。連結已經用過或過期時會這樣說明，並告訴你怎麼取得新的；連不上 Harness Relay 時則說明連不上。`git pull` 之後，請重新執行 `npm install` 和 `npm run build`，再執行 `npm start`。（要開發 Harness Relay 本身，改用 `npm run dev` 並打開 <http://localhost:5173>；詳見[開發者說明](developer-guide.zh-TW.md)。）
 
 側邊欄底部的圓點代表各 agent 的狀態：綠色＝可以使用、橘色＝尚未登入（開源 agent 則是還沒有模型來源）、紅色＝找不到 CLI。開源 agent 要等它的 CLI 安裝好才會出現圓點。這些圓點排成一行，後面是可用的數目（*4/11 可用*）；把滑鼠移到圓點上可以看到它的名稱與狀態，點它會打開那個 agent 的設定。圓點後面的虛線 **＋**（**加入成員**）會打開設定裡的成員清單，列出還不能用的成員和各自還缺什麼。旁邊的箭頭可以顯示名稱，再按一次就收起來；這個瀏覽器會記住你的選擇。
@@ -45,7 +47,7 @@ Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh 
 | [OpenCode](https://www.npmjs.com/package/opencode-ai)（`opencode`） | `npm install -g opencode-ai@1.19.5` | 1.19.5 | 1.4.8 |
 | [Goose](https://formulae.brew.sh/formula/block-goose-cli)（`goose`） | `brew install block-goose-cli` | 1.61.1 | 1.38.0 |
 | [Cline](https://www.npmjs.com/package/cline)（`cline`） | `npm install -g cline@3.0.74` | 3.0.74 | 3.0.0 |
-| [OpenHands](https://pypi.org/project/openhands/)（`openhands`） | `uv tool install openhands==1.16.0`（需要 [uv](https://docs.astral.sh/uv/)） | 1.16.0 | 1.12.0 |
+| [OpenHands](https://pypi.org/project/openhands/)（`openhands`） | `uv tool install --with authlib openhands==1.16.0`（需要 [uv](https://docs.astral.sh/uv/)） | 1.16.0 | 1.12.0 |
 | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`pi`） | `npm install -g @earendil-works/pi-coding-agent@1.5.1`（需要 Node.js 22.19 以上） | 1.5.1 | 1.0.4 |
 
 #### 從設定頁安裝 CLI
@@ -60,7 +62,7 @@ Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh 
 
 **退回先前的版本。** 新版能執行後，被換下的那份會留在旁邊（`<cli>.previous`），新版有問題時可以退回去：卡片會寫出留著的是哪個版本，並提供「**退回 v…**」。會先問你，再立刻把那份放回來，不用下載，並刪除較新的那份；之後卡片和那位成員的那一列會再提供「**更新到 v…**」，想再用時就會裝回來。一次只留一份（每次更新都留下被換下的那份，取代先前留的），只留較早的版本，太舊而不能執行的不留；「**移除**」會連它一起刪掉。有 agent 在工作時，退回也會被拒絕。Grok、Cursor、Antigravity 與 Muse Code 裝的是它們官方安裝程式給的最新版（它們的安裝程式不能指定版本），所以卡片上不會出現這種更新；你自己安裝的那份由你自己更新。
 
-找不到安裝需要的程式（開源 agent 需要的、隨 Node.js 一起安裝的 npm；`curl`；解開 Node.js 下載檔用的 `tar`（在 Windows 上是 System32 裡的那個）；`bash`，或在 Windows 上的 Git for Windows bash 或 Windows PowerShell）時，卡片會說明缺了什麼。在 Windows 上缺少 Git Bash 時，卡片會提供「**安裝 Git**」。安裝失敗或取消都不會留下任何檔案；失敗的原因與輸出會留在卡片上，直到你再試一次。有 agent 在工作時不能移除，桌面 app 的更新也會等到沒有 CLI 正在安裝。會自行更新的 CLI（Claude Code、Cursor、Muse Code 的啟動器、Grok）照它官方更新程式的方式更新，可能寫到那個更新程式會寫的地方；在 Windows 上，Grok 會到你自己的 `%LOCALAPPDATA%` 找它安裝程式下載的那份 Git，而不是到資料夾裡找，所以請讓你的 `PATH` 上有 Git for Windows 給它用。（設定頁顯示的版本是程式自己說的，所以自己更新到比測試過的版本還新的 CLI，不會被要求換回舊版。）[GitHub codespace](codespaces.zh-TW.md) 裡已經裝好七個非開源的 CLI；開源的那幾個在那裡也一樣從設定頁安裝。Node.js 不會替你裝到 `PATH` 上：從原始碼執行時你已經有了（`npm start` 就是用它跑的），[桌面 app](#桌面-app) 則從你登入 shell 的 `PATH` 找它；沒有的話，只有上面說的、放在 CLI 資料夾裡的那一份。
+找不到安裝需要的程式（開源 agent 需要的、隨 Node.js 一起安裝的 npm；`curl`；解開 Node.js 下載檔用的 `tar`（在 Windows 上是 System32 裡的那個）；`bash`，或在 Windows 上的 Git for Windows bash 或 Windows PowerShell；在 macOS 與 Linux 上，解開 Goose 下載檔用的 `bzip2`，WSL 裡剛裝好的 Ubuntu 就沒有）時，卡片會說明缺了什麼。在 Windows 上缺少 Git Bash 時，卡片會提供「**安裝 Git**」。安裝失敗或取消都不會留下任何檔案；失敗的原因與輸出會留在卡片上，直到你再試一次。有 agent 在工作時不能移除，桌面 app 的更新也會等到沒有 CLI 正在安裝。會自行更新的 CLI（Claude Code、Cursor、Muse Code 的啟動器、Grok）照它官方更新程式的方式更新，可能寫到那個更新程式會寫的地方；在 Windows 上，Grok 會到你自己的 `%LOCALAPPDATA%` 找它安裝程式下載的那份 Git，而不是到資料夾裡找，所以請讓你的 `PATH` 上有 Git for Windows 給它用。（設定頁顯示的版本是程式自己說的，所以自己更新到比測試過的版本還新的 CLI，不會被要求換回舊版。）[GitHub codespace](codespaces.zh-TW.md) 裡已經裝好七個非開源的 CLI；開源的那幾個在那裡也一樣從設定頁安裝。Node.js 不會替你裝到 `PATH` 上：從原始碼執行時你已經有了（`npm start` 就是用它跑的），[桌面 app](#桌面-app) 則從你登入 shell 的 `PATH` 找它；沒有的話，只有上面說的、放在 CLI 資料夾裡的那一份。
 
 完全存取以外，它們在 Harness Relay 自己的沙箱中執行（[開源 agent → Harness Relay 的沙箱](open-agents.zh-TW.md#harness-relay-的沙箱)）。macOS 上不需要另外安裝（在[桌面 app](#桌面-app) 裡則需要 `PATH` 上有 Node.js 22.12 以上，或設定頁裝的那一份）；Linux 上請安裝 `bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`），Ubuntu 23.10 以上還要加上[各平台的作業系統沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)裡 `/usr/bin/bwrap` 的 AppArmor 設定檔。這些 Harness Relay 都能替你安裝：見[安裝沙箱需要的元件](#安裝沙箱需要的元件)。在原生 Windows 上它們只能以完全存取執行（要有沙箱請用 WSL2），Linux 上的 OpenCode 也一樣（Harness Relay 在那裡無法監看它的伺服器）。
 
@@ -80,7 +82,7 @@ Harness Relay 啟動 CLI 時不給它終端機，而太舊的 CLI 會把它不�
 - **macOS 與 Linux 上的桌面 app**，登入 shell 的 `PATH` 上沒有 Node.js 22.12 以上時：給 Harness Relay 自己的沙箱（開源 agent 的）用的 Node.js 26.13.1 官方版本，跟[安裝 CLI](#從設定頁安裝-cli) 時一樣核對檢查碼，放進 app 資料夾裡的 `clis/sandbox-node`，不需要系統管理員權限。它用 curl 下載，在 Linux 上要有 libatomic 才能執行：缺少其中之一時（Ubuntu 桌面版預設沒有 curl），它會先跟套件一起安裝，再放進 Node.js。
 
 這裡裝不了的東西（例如沒有系統管理員權限）不會擋住其他東西的安裝：裝完後，清單留下剩下的部分與它們的指令。
-- **Windows**：沒有要裝的。Codex 與 Copilot 的沙箱不需要另外安裝，其他 CLI 在那裡沒有沙箱（見[各平台的作業系統沙箱](sandboxing.zh-TW.md#windows)）。
+- **Windows**：沒有要裝的。Codex 與 Copilot 的沙箱不需要另外安裝，其他 CLI 在那裡沒有沙箱（見[各平台的作業系統沙箱](sandboxing.zh-TW.md#windows)）。在 WSL2 裡則和 Linux 一樣：WSL 裡剛裝好的 Ubuntu 24.04 沒有 bubblewrap、socat、ripgrep、slirp4netns 與 iptables，不需要 AppArmor 設定檔，而且 `sudo` 會要你的密碼，所以清單會列出要在 WSL 的終端機裡執行的指令（試過；[在 WSL2 上](sandboxing.zh-TW.md#在-wsl2-上)）。
 
 安裝這些元件時，不會替所有程式解除 user namespace 的限制（`kernel.apparmor_restrict_unprivileged_userns=0`），那會削弱整個系統的保護：有了 AppArmor 設定檔，Copilot 的沙箱就不需要這樣做（以 Copilot 1.0.117 試過；[各平台的作業系統沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)）。
 
@@ -1220,6 +1222,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 | 「模型來源…在這台電腦上，卻沒有寫連接埠」 | 在端點的網址加上伺服器的埠號（例如 `http://localhost:11434/v1`）。 |
 | 「Harness Relay 自己的沙箱無法啟動」或「需要…」 | 在 Linux 上安裝 `bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`），Ubuntu 23.10 以上再加上[各平台的作業系統沙箱](sandboxing.zh-TW.md#在-linux-上)裡的 AppArmor 設定檔。在 macOS 上，請從一般的終端機啟動 Harness Relay，而不是從另一個沙箱裡。或改用完全存取。 |
 | 開源 agent 在 Windows 上無法執行 | 它的沙箱在原生 Windows 上無法使用：請在 WSL2 中執行 Harness Relay，或改用完全存取。 |
+| 在 WSL2 裡，你裝在 Windows 上的 CLI 顯示「未安裝」 | WSL 裡的 Harness Relay 執行 Linux 版的 CLI，而且只在 PATH 的 Linux 資料夾裡找它們：請把它裝在 WSL 裡，從設定頁它的卡片安裝，或照上面的表格安裝。 |
 | 在 Windows 上，CLI 說它是 Harness Relay 無法啟動的腳本 | Harness Relay 只啟動程式，從不經過 shell。它會讀 npm 的 `.cmd` 包裝檔（包括 Copilot 的 `copilot.cmd`，試過）、Cursor 的啟動檔與 Muse Code 的啟動檔，找出它們執行的程式；其他 `.cmd` 或 `.bat`，請在「設定」中把這個 CLI 的路徑改成它執行的程式（`.exe`）。 |
 | 在 Windows 上，Pi 的指令失敗並顯示「No bash shell found」 | Pi 在 bash 中執行指令：請安裝 [Git for Windows](https://git-scm.com/download/win)（MinGit 沒有 bash），或把其他的 bash 放上 PATH（MSYS2、Cygwin），或在 Pi 的 `settings.json` 設定 `shellPath`。 |
 | 開源 agent 詢問要連到 github.com 之類的主機 | 它的沙箱會詢問模型來源以外的主機。例如 OpenCode 在沒有安裝 `rg` 時，會從 GitHub 下載 ripgrep：請安裝 ripgrep，或允許它。 |
