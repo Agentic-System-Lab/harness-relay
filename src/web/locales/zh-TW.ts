@@ -147,7 +147,7 @@ export const zhTW = {
     newScheduleHint: '在設定的時間，或有新郵件、檔案時，交給團隊做',
     newProject: '新專案',
     newProjectHint: '一件事拆給幾個對話，共用目標和看板',
-    newGroupHint: '只是整理側邊欄，對話之間不分享任何東西',
+    newGroupHint: '整理不在專案裡的對話，對話之間不分享任何東西',
     organizeHint: '首席成員看過對話標題，建議怎麼分組',
     /** The sidebar's sections, and an empty group's or project's one line. */
     projects: '專案',

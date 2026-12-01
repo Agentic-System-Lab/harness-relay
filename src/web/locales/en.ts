@@ -129,7 +129,7 @@ export const en: Messages = {
     newScheduleHint: 'Hand it to the team at set times, or when a mail or file comes in',
     newProject: 'New project',
     newProjectHint: 'One job split across chats, with a shared goal and board',
-    newGroupHint: 'Only sorts the sidebar: its chats share nothing',
+    newGroupHint: 'Sorts chats that aren’t in a project: they share nothing',
     organizeHint: 'The lead member reads your chats’ titles and suggests groups',
     projects: 'Projects',
     groups: 'Groups',
