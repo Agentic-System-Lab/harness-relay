@@ -70,6 +70,7 @@ import {
   FIRST_CHECK_MS,
   installPlan,
   isNewer,
+  LimitWait,
   macAppOf,
   oneAtATime,
   placeAppImage,
@@ -77,7 +78,6 @@ import {
   relaunchEnv,
   removeAppImageLeftovers,
   removeMacLeftovers,
-  retryAfterLimit,
   stageMacApp,
   type StartCommand,
   takesCandidates,
@@ -333,11 +333,11 @@ function run(): void {
   /** The last question could not reach GitHub (offline, or its hourly limit). */
   let checkFailed = false;
   /**
-   * The last question was refused for GitHub's rate limit: when the app asks again (`retryAfterLimit()`),
-   * by itself (`afterLimit`), and not sooner, however often the chat asks.
+   * After a question GitHub refused for its rate limit: when the app asks again by itself, which the chat
+   * is told and the hourly check waits for (the chat's own checks ask, five minutes apart, as from
+   * another network GitHub may answer).
    */
-  let limitedUntil: number | undefined;
-  let afterLimit: ReturnType<typeof setTimeout> | undefined;
+  const limitWait = new LimitWait(() => void checkForUpdate());
   /** Updating, from asking the user to the switch: asked for again meanwhile (the menu, the chat), it does nothing. */
   const updateOnce = oneAtATime(() => runUpdate());
   /** The chat's checks the app owes an answer to. */
@@ -727,18 +727,20 @@ function run(): void {
   /**
    * Asks GitHub for the newest release (a release candidate too); the menu, and the chat, offer it when
    * it is newer. A failure waits for the next time, written in the log; one GitHub refused for its rate
-   * limit, for the limit's end (`limitedUntil`), when the app asks again by itself. GitHub is asked at
-   * most every five minutes (`mayAskGitHub`): a check asked for sooner from the chat gives what is known.
+   * limit, for the limit's end (`limitWait`), when the app asks again by itself, the hourly check
+   * (`waitForLimit`) not before then. GitHub is asked at most every five minutes (`mayAskGitHub`): a
+   * check asked for sooner from the chat gives what is known.
    */
-  async function checkForUpdate(): Promise<void> {
+  async function checkForUpdate(waitForLimit = false): Promise<void> {
+    const limitedUntil = waitForLimit ? limitWait.until : undefined;
     if (!checkNow({ updates: checksUpdates(), updating: !!updating, checking, askedAt, limitedUntil, now: Date.now() })) {
       tellServer();
       return;
     }
     checking = true;
-    askedAt = Date.now();
-    clearTimeout(afterLimit);
-    afterLimit = undefined;
+    const asked = Date.now();
+    askedAt = asked;
+    limitWait.stop();
     tellServer();
     try {
       // A release candidate is offered only to an app that is one (or a build of your own): a release, only releases.
@@ -751,21 +753,14 @@ function run(): void {
       update = isNewer(latest, app.getVersion()) && system && latest.assets[system] ? latest : undefined;
       checkedAt = Date.now();
       checkFailed = false;
-      limitedUntil = undefined;
+      limitWait.over();
     } catch (err) {
       // Offline, or GitHub's limit: the menu stays as it is. Refused for its limit, the app asks again as
       // soon as it ended rather than at the next hourly check, and the chat says when.
       checkFailed = true;
-      limitedUntil = err instanceof CheckLimited ? retryAfterLimit(err.resetAt, askedAt) : undefined;
-      if (limitedUntil !== undefined) {
-        // The wait ends then whatever the clock says meanwhile (set back, or adjusted).
-        afterLimit = setTimeout(() => {
-          limitedUntil = undefined;
-          void checkForUpdate();
-        }, limitedUntil - Date.now());
-        afterLimit.unref?.();
-      }
-      log.write(`${new Date().toISOString()} Harness Relay could not check GitHub for updates: ${checkProblem(err)}\n`);
+      if (err instanceof CheckLimited) limitWait.refused(err.resetAt, asked, Date.now());
+      else limitWait.over();
+      log.line(`${new Date().toISOString()} Harness Relay could not check GitHub for updates: ${checkProblem(err)}`);
     } finally {
       checking = false;
     }
@@ -790,7 +785,7 @@ function run(): void {
       checking,
       checkedAt,
       checkFailed,
-      limitedUntil,
+      limitedUntil: limitWait.until,
     });
   }
 
@@ -812,7 +807,9 @@ function run(): void {
 
   function scheduleUpdateChecks(): void {
     setTimeout(() => void checkForUpdate(), FIRST_CHECK_MS).unref?.();
-    setInterval(() => void checkForUpdate(), CHECK_EVERY_MS).unref?.();
+    setInterval(() => void checkForUpdate(true), CHECK_EVERY_MS).unref?.();
+    // A timer stops while the computer sleeps: the check after GitHub's limit is set again from the clock.
+    powerMonitor.on('resume', () => limitWait.arm(Date.now()));
   }
 
   /**

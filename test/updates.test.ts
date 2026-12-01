@@ -191,14 +191,33 @@ describe('the update in the chat', () => {
     expect(updateLine(status({ available }), en, 'en')).toEqual({ text: v.available('2026-11-12'), tone: 'news' });
     expect(updateLine(status({ checkFailed: true }), en, 'en')).toEqual({ text: v.checkFailed, tone: 'warn' });
     // Refused for GitHub's rate limit: not that GitHub could not be reached, nothing for the user to do,
-    // and when the app checks again, in the page's language.
+    // and when the app checks again, in the page's language; shortly, once that time has passed.
     const at = Date.UTC(2026, 11, 1, 1, 35, 58);
-    const limited = updateLine(status({ checkFailed: true, limitedUntil: at, checkedAt: 1 }), en, 'en');
-    expect(limited).toEqual({ text: v.checkLimited(new Date(at).toLocaleTimeString('en', { timeStyle: 'short' })), tone: 'muted' });
-    expect(limited.text).toMatch(/^GitHub's hourly limit .* checking again at \d{1,2}:\d{2}\s?[AP]M\.$/);
-    const zh = updateLine(status({ checkFailed: true, limitedUntil: at }), zhTW, 'zh-TW');
-    expect(zh.text).toBe(zhTW.settings.version.checkLimited(new Date(at).toLocaleTimeString('zh-TW', { timeStyle: 'short' })));
-    expect(zh.text).toContain('會自動再檢查');
+    const before = at - 20 * 60_000;
+    const limited = updateLine(status({ checkFailed: true, limitedUntil: at, checkedAt: 1 }), en, 'en', before);
+    expect(limited).toEqual({
+      text: v.checkLimited(new Date(at).toLocaleTimeString('en', { timeStyle: 'short' }).replace(/\s/g, '\u00a0')),
+      tone: 'muted',
+    });
+    expect(limited.text).toMatch(
+      /^Checking for a new version again at \d{1,2}:\d{2}\s?[AP]M\. GitHub's hourly limit for your network is used up\./,
+    );
+    expect(updateLine(status({ checkFailed: true, limitedUntil: at }), en, 'en', at)).toEqual({
+      text: v.checkLimited(undefined),
+      tone: 'muted',
+    });
+    expect(v.checkLimited(undefined)).toMatch(/^Checking for a new version again shortly\. /);
+    const zh = updateLine(status({ checkFailed: true, limitedUntil: at }), zhTW, 'zh-TW', before);
+    expect(zh.text).toBe(
+      zhTW.settings.version.checkLimited(new Date(at).toLocaleTimeString('zh-TW', { timeStyle: 'short' }).replace(/\s/g, '\u00a0')),
+    );
+    expect(zh.text).toMatch(/會自動再檢查新版本。GitHub 給你這個網路每小時的查詢次數已經用完。/);
+    expect(updateLine(status({ checkFailed: true, limitedUntil: at }), zhTW, 'zh-TW', at + 1).text).toMatch(/^很快會自動再檢查新版本。/);
+    // An update under way, a check, or a newer version still come first.
+    expect(updateLine(status({ checkFailed: true, limitedUntil: at, checking: true }), en, 'en', before).text).toBe(v.checking);
+    expect(updateLine(status({ checkFailed: true, limitedUntil: at, available }), en, 'en', before).tone).toBe('news');
+    // A time with no failure says nothing of it.
+    expect(updateLine(status({ limitedUntil: at }), en, 'en', before).text).toBe(v.notChecked);
     expect(updateLine(status(), en, 'en')).toEqual({ text: v.notChecked, tone: 'muted' });
     const up = updateLine(status({ checkedAt: Date.UTC(2026, 10, 11, 8, 30) }), en, 'en');
     expect(up.tone).toBe('ok');

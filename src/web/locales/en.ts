@@ -3445,7 +3445,7 @@ export const en: Messages = {
       notChecked: 'Not checked for a new version yet.',
       checkFailed: 'Could not reach GitHub to check for a new version: it tries again later.',
       checkLimited: (at) =>
-        `GitHub's hourly limit of checks from your network is used up (other apps on the same network count too): checking again at ${at}.`,
+        `Checking for a new version again ${at ? `at ${at}` : 'shortly'}. GitHub's hourly limit for your network is used up. Every device and app on the same network shares it.`,
       noUpdates:
         'This Harness Relay does not update itself: only an installed desktop app checks for new versions (and not with RELAY_UPDATES=off).',
       downloading: (percent) => `Downloading the update… (${percent}%)`,
