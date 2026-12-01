@@ -6,21 +6,20 @@ import type { RelayServer } from '../support/relay';
 import { fakeGithub, openShared } from '../support/share';
 import {
   chooseChatAction,
-  LEAD_REVIEW,
-  awaitingPlan,
   composer,
-  DESIGN_MS,
   finishedReply,
+  flowNext,
+  LEAD_REVIEW,
+  openMoreSettings,
   openNewChat,
   openTeamChat,
+  proposedTeam,
   replies,
   reviewCards,
   send,
+  sendToTeam,
   settled,
   startChat,
-  openMoreSettings,
-  flowNext,
-  sendToTeam,
   unfoldPlan,
   openNewAutomation,
 } from '../support/app';
@@ -268,8 +267,7 @@ test.describe('lead review', () => {
     relay,
   }) => {
     const id = await startChat(page, 'Build and check it', { leadReview: false });
-    const card = awaitingPlan(page);
-    await expect(card).toBeVisible({ timeout: DESIGN_MS });
+    const card = await proposedTeam(page);
     const box = card.getByRole('checkbox', { name: LEAD_REVIEW });
     await expect(box).not.toBeChecked();
     await expect(card).toContainText("The team's answer is the end of it");
@@ -291,7 +289,7 @@ test.describe('lead review', () => {
     // The next question, asked of the whole team, gets a design of its own: the box is still ticked
     // there (the first card has none now), and its answer is reviewed too.
     await sendToTeam(page, 'Now the next part');
-    const next = awaitingPlan(page);
+    const next = await proposedTeam(page);
     await expect(next.getByRole('checkbox', { name: LEAD_REVIEW })).toBeChecked();
     await expect(page.locator('.plan-card').first().getByRole('checkbox', { name: LEAD_REVIEW })).toHaveCount(0);
     await next.getByRole('button', { name: 'Confirm team' }).click();
@@ -465,7 +463,7 @@ test.describe('lead review', () => {
 
   test("the design card's box goes back when the server refuses the change, and says why", async ({ page }) => {
     await startChat(page, 'Build it');
-    const box = awaitingPlan(page).getByRole('checkbox', { name: LEAD_REVIEW });
+    const box = (await proposedTeam(page)).getByRole('checkbox', { name: LEAD_REVIEW });
     await expect(box).not.toBeChecked();
     await page.route('**/lead-review', (route) =>
       route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Refused for the test' }) }),

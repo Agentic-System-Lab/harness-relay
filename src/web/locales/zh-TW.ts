@@ -129,7 +129,7 @@ export const zhTW = {
 
   /** The home page (#/): the logo and this tagline under it (`\n` starts a new line). */
   home: {
-    tagline: '把事情交給一支 AI 團隊',
+    tagline: '把任務交給一支 AI 團隊',
     start: '開始新對話',
     addMember: '加入第一位成員',
     tryQuestion: '試問一題',

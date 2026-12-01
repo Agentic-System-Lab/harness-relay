@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { Provider } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { acceptNextDialog, awaitingPlan, finishedReply, openTeamChat, replies, send, settled, startChat } from '../support/app';
+import { acceptNextDialog, finishedReply, openTeamChat, proposedTeam, replies, send, settled, startChat } from '../support/app';
 import type { RelayServer } from '../support/relay';
 import { withClis } from '../support/clis';
 
@@ -224,7 +224,7 @@ test.describe("Grok's trust in a folder", () => {
   }) => {
     ownRepository(relay);
     await startChat(page, 'Look at this project e2e:team=grok');
-    const card = awaitingPlan(page);
+    const card = await proposedTeam(page);
     await expect(card.locator('.grok-trust')).toContainText(`Grok does not trust ${relay.workDir}`);
     acceptNextDialog(page);
     await card.getByRole('button', { name: 'Trust this folder' }).click();
@@ -240,7 +240,7 @@ test.describe("Grok's trust in a folder", () => {
   test('the team starts without trusting the folder when the user declines, and nothing is recorded', async ({ page, relay }) => {
     ownRepository(relay);
     await startChat(page, 'Look at this project e2e:team=grok');
-    const card = awaitingPlan(page);
+    const card = await proposedTeam(page);
     await expect(card.locator('.grok-trust')).toContainText('Grok does not trust');
     // The confirmation dismissed: nothing is written, and the note stays.
     page.once('dialog', (d) => void d.dismiss());

@@ -1,14 +1,14 @@
 import { expect, test } from '../fixtures';
 import {
   chooseChatAction,
-  awaitingPlan,
   flowNext,
+  openMoreSettings,
   openNewChat,
   openTeamChat,
+  proposedTeam,
   replies,
   settled,
   startChat,
-  openMoreSettings,
   openNewAutomation,
 } from '../support/app';
 import { withClis } from '../support/clis';
@@ -46,7 +46,7 @@ test.describe('limits the environment sets', () => {
     await page.keyboard.press('Escape');
 
     const id = await startChat(page, 'Should we rewrite it? e2e:template=builtin-debate');
-    const card = awaitingPlan(page);
+    const card = await proposedTeam(page);
     await expect(card).toContainText('Default team for this task · General-question panel');
     await expect(card).toContainText('the template "Three-way debate" has more members than a team may have (2)');
     await card.getByRole('button', { name: 'Confirm team' }).click();

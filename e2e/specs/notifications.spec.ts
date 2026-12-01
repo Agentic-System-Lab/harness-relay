@@ -3,11 +3,11 @@ import { expect, test } from '../fixtures';
 import type { InboxItem } from '../../src/shared/types';
 import {
   acceptNextDialog,
-  awaitingPlan,
   confirmTeam,
   finishedReply,
   homePage,
   openTeamChat,
+  proposedTeam,
   send,
   settled,
   startChat,
@@ -141,7 +141,7 @@ test.describe('notifications and sound', () => {
     await setFocused(page, false);
 
     const id = await startChat(page, 'Tell me when you are done');
-    await expect(awaitingPlan(page)).toBeVisible();
+    await proposedTeam(page);
     await expect.poll(() => bodies(page), { timeout: 15_000 }).toContain("The lead member's team is ready for you to confirm");
     await confirmTeam(page);
     await finishedReply(page, 'Claude');
@@ -224,7 +224,7 @@ test.describe('the notification inbox', () => {
     expect((await bell(page).boundingBox())!.x).toBeLessThan((await collapse.boundingBox())!.x);
 
     await send(page, 'Tell me when you are done');
-    await expect(awaitingPlan(page)).toBeVisible();
+    await proposedTeam(page);
     // The server reads the states every 1.5 s, as for push: the team to confirm is kept once it has looked.
     await expect(bell(page)).toHaveAccessibleName('Notifications (1 unread)', { timeout: 15_000 });
     await confirmTeam(page);

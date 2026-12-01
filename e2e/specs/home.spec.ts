@@ -11,6 +11,7 @@ import {
   openMoreSettings,
   openNewChat,
   openTeamChat,
+  proposedTeam,
   send,
 } from '../support/app';
 
@@ -155,7 +156,7 @@ test.describe('the home page', () => {
     await wait.check();
     await expect(page.locator('.page-head')).toContainText('wait for your confirmation');
     await submit.click();
-    await expect(page.locator('.plan-card.awaiting')).toBeVisible();
+    await proposedTeam(page);
     await expect(page.locator('.msg-user')).toHaveCount(1);
     await expect(page.locator('.msg-user .msg-attachments')).toContainText('agenda.txt');
     await expect(page.locator('.msg-user')).toContainText('Prepare a release summary');

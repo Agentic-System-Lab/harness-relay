@@ -63,7 +63,7 @@ describe('the social cards', () => {
         const said = pageText(html);
         // The design language's words (7.1), which the headline names no member in.
         expect(said.reader).toBe(lang === 'en' ? 'For power users of agents' : '給已經在用 agent 的進階使用者');
-        expect(said.title).toBe(lang === 'en' ? 'Trust your work to an AI team' : '把事情放心交給一支 AI 團隊');
+        expect(said.title).toBe(lang === 'en' ? 'Trust your work to an AI team' : '把任務放心交給一支 AI 團隊');
         expect(said.decision).toContain(lang === 'en' ? 'Needs your decision' : '需要你決定');
         expect(pngText(png, 'impeccable:prompt')).toContain(`Says: ${cardDigest(said)}\n`);
       });

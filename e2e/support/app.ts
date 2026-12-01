@@ -278,10 +278,20 @@ export const awaitingPlan = (page: Page) => page.locator('.plan-card.awaiting');
  */
 export const DESIGN_MS = 30_000;
 
-/** Confirms the team the lead agent proposed, once its card waits (within `timeoutMs`, a design's time by default). */
-export async function confirmTeam(page: Page, timeoutMs = DESIGN_MS): Promise<void> {
+/**
+ * The lead agent's team card once it waits for the user, within a design's time (`DESIGN_MS`) by default:
+ * never an expectation's 15 s, which a busy Windows runner can spend before the lead agent's turn even
+ * starts (12.5 s once, on a release candidate's run). Wait for a proposed team through this.
+ */
+export async function proposedTeam(page: Page, timeoutMs = DESIGN_MS): Promise<Locator> {
   const card = awaitingPlan(page).last();
   await expect(card).toBeVisible({ timeout: timeoutMs });
+  return card;
+}
+
+/** Confirms the team the lead agent proposed, once its card waits (within `timeoutMs`, a design's time by default). */
+export async function confirmTeam(page: Page, timeoutMs = DESIGN_MS): Promise<void> {
+  const card = await proposedTeam(page, timeoutMs);
   await card.getByRole('button', { name: 'Confirm team' }).click();
   await expect(awaitingPlan(page)).toHaveCount(0);
 }
