@@ -255,12 +255,18 @@ a.group-board {
   min-width: 0;
 }
 
-/* The columns: side by side on a wide screen, one under another on a narrow one. */
+/*
+ * The columns: always side by side in one row. Where the four do not fit (each at least 220 wide), the
+ * row scrolls sideways on its own, a column at a time by touch; the page itself never does.
+ */
 .task-columns {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(220px, 1fr));
   gap: 12px;
   align-items: start;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
 }
 
 .task-column {
@@ -271,6 +277,7 @@ a.group-board {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  scroll-snap-align: start;
 }
 
 .task-column h3 {
@@ -479,17 +486,7 @@ a.task-badge span {
   white-space: nowrap;
 }
 
-@media (max-width: 900px) {
-  .task-columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 560px) {
-  .task-columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .task-thread {
     padding: 12px;
   }

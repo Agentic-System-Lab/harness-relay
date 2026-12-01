@@ -92,6 +92,9 @@ test.describe('task groups', () => {
 
     // An agent of Schema sends API a message and adds a card: its reply shows what it did.
     await row(page, launch, 'Schema').locator('.conv-link').click();
+    // Schema's chat open first: typed sooner, the words would go into the message box of API, still on screen.
+    await expect(page).toHaveURL(new RegExp(`#/c/${schema}$`));
+    await expect(page.locator('.chat-title')).toHaveText('Schema');
     await send(page, 'The users table has an email column e2e:taskmsg=API e2e:taskcard');
     const reply = await finishedReply(page, 'Claude');
     await expect(reply).not.toContainText('<task-message');
@@ -155,7 +158,7 @@ test.describe('task groups', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
 
-    test('the board fits the screen in one column, its controls 44 to tap, and a move from the folder menu warns first', async ({
+    test('the board keeps its columns in one row that scrolls sideways, its controls 44 to tap, and a move from the folder menu warns first', async ({
       page,
       relay,
     }) => {
@@ -177,12 +180,19 @@ test.describe('task groups', () => {
       await expect(page.locator('.task-thread')).toHaveCount(1);
       const scroller = page.locator('.task-page');
       expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-      // One column: the four columns one under another, each as wide as the board.
+      // One row: the four columns side by side, at least 220 wide each; the row scrolls sideways by itself.
       const columns = page.locator('.task-column');
       await expect(columns).toHaveCount(4);
       const [first, second] = await Promise.all([columns.nth(0).boundingBox(), columns.nth(1).boundingBox()]);
-      expect(Math.abs(first!.x - second!.x)).toBeLessThan(1);
-      expect(second!.y).toBeGreaterThan(first!.y + first!.height - 1);
+      expect(Math.abs(first!.y - second!.y)).toBeLessThan(1);
+      expect(second!.x).toBeGreaterThan(first!.x + first!.width - 1);
+      expect(first!.width).toBeGreaterThanOrEqual(220);
+      const row = page.locator('.task-columns');
+      expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+      await row.evaluate((el) => el.scrollTo({ left: el.scrollWidth, behavior: 'instant' }));
+      await expect(page.getByRole('region', { name: '完成' })).toBeInViewport();
+      expect(await scroller.evaluate((el) => el.scrollLeft)).toBe(0);
+      await row.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
       // Every control of the board is 44 to tap.
       for (const control of [
         page.getByRole('textbox', { name: '卡片標題' }),
