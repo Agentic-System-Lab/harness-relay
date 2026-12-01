@@ -89,7 +89,7 @@ C App 對話：使用者訊息 → 成員狀態列（Claude 工作中→完成�
 
 「免費下載」連到該系統的安裝檔。手機改連文件「安裝」，並加一行 small：Harness Relay 在電腦上執行，請在電腦上打開這個頁面。
 
-頁面標題（`<title>`）：「Harness Relay：你手上的 agent，一起穩定交付任務」（英文 *Harness Relay: your agents deliver tasks together, reliably*），60 欄以內（中文字算兩欄），搜尋結果才能完整顯示。快速開始之前有一段「常見問題」（免費嗎、開源嗎、搭配哪些 agent、要不要 API key 或訂閱、程式碼會不會離開電腦、在哪些系統執行），每題一兩句，只寫程式碼與授權條款裡的事實；細節見 `site/DESIGN-GUIDELINES.md`。
+頁面標題（`<title>`）：「Harness Relay：你手上的 agent，一起穩定交付任務」（英文 *Harness Relay: your agents get tasks done together, reliably*），60 欄以內（中文字算兩欄），搜尋結果才能完整顯示。快速開始之前有一段「常見問題」（免費嗎、開源嗎、搭配哪些 agent、要不要 API key 或訂閱、程式碼會不會離開電腦、在哪些系統執行），每題一兩句，只寫程式碼與授權條款裡的事實；細節見 `site/DESIGN-GUIDELINES.md`。
 
 點膠囊把全文放進提問框，不另開頁。第一顆是主線。
 

@@ -6,7 +6,7 @@ test.describe('in Traditional Chinese', () => {
   test.use({ lang: 'zh-TW' });
 
   test('the app, its templates and the lead agent’s card are in Chinese; the agents get English prompts', async ({ page, relay }) => {
-    await expect(page.getByRole('heading', { name: '把事情交給一支 AI 團隊' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '把任務交給一支 AI 團隊' })).toBeVisible();
     await page.getByRole('button', { name: '新對話' }).first().click();
     await expect(page.getByRole('heading', { name: '新對話' })).toBeVisible();
     await page.getByRole('link', { name: '更換首席成員 →' }).click();
