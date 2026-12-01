@@ -207,6 +207,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 54, fingerprint: 'df0ba1bc66ff' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 54, fingerprint: '4e9279985d09' });
   });
 });

@@ -128,7 +128,7 @@ export const en: Messages = {
     scrollDown: 'Scroll the list down',
     newScheduleHint: 'Hand it to the team at set times, or when a mail or file comes in',
     newProject: 'New project',
-    newProjectHint: 'One job split across chats, with a shared goal and board',
+    newProjectHint: 'A complex task split into subtasks (chats), with a shared goal and board',
     newGroupHint: 'Sorts chats that aren’t in a project: they share nothing',
     organizeHint: 'The lead member reads your chats’ titles and suggests groups',
     projects: 'Projects',
@@ -742,7 +742,7 @@ export const en: Messages = {
     nameLabel: 'Project name',
     makeTitle: (name) => `Make "${name}" a project`,
     makeIntro:
-      'A project splits one piece of work across several chats. Each chat is one thread of the project, with its own team and context; they share one goal and one board, and can send each other messages.',
+      'A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own team and context; they share one goal and one board, and can send each other messages.',
     makeEffects: [
       'From their next turn, the members of each chat in the group see the project’s goal, its board, and the other chats’ titles and what each one handles.',
       'Members can add and move cards on the board and send messages to the other chats. A message waits for that chat’s next turn: it never starts another chat by itself.',
@@ -4143,7 +4143,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Split a big job across chats: New project in the menu by New chat, or Make it a project in a group’s ⋯. Its chats share a goal and board and message each other; moves warn first.',
+        body: 'Split a complex task into subtasks (chats): New project in New chat’s menu, or Make it a project in a group’s ⋯. Its chats share a goal and board and message each other; moves warn first.',
       },
       {
         title: 'Open on another device',

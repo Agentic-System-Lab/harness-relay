@@ -51,7 +51,7 @@ test.describe('projects', () => {
     // Made a project from its ⋯: the dialog says what changes, and takes the goal.
     await (await rowMenu(page, launch)).getByRole('menuitem', { name: 'Make it a project' }).click();
     const make = page.getByRole('dialog', { name: 'Make "Launch" a project' });
-    await expect(make).toContainText('A project splits one piece of work across several chats');
+    await expect(make).toContainText('A project splits a complex task into several subtasks (chats)');
     // It needs a goal: the field first, and nothing to confirm until one is written.
     await expect(make.getByRole('textbox')).toBeFocused();
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
