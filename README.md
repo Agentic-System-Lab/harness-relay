@@ -2,7 +2,7 @@
 
 # Harness Relay
 
-**Website:** https://agentic-system-lab.github.io/harness-relay/
+**Website:** https://harnessrelay.app/
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Agentic-System-Lab/harness-relay/tree/latest-release?quickstart=1)
 
@@ -34,20 +34,20 @@ For each question, a lead agent picks the team from your templates (or adapts on
 
 ## Use cases
 
-These twelve examples are just a starting point. Bring your curiosity and a task of your own, and see what else your team can do. Each example has a recording of the real run, with chapters, on the [website](https://agentic-system-lab.github.io/harness-relay/use-cases/).
+These twelve examples are just a starting point. Bring your curiosity and a task of your own, and see what else your team can do. Each example has a recording of the real run, with chapters, on the [website](https://harnessrelay.app/use-cases/).
 
-- **[Fix a bug three ways, keep the best one](https://agentic-system-lab.github.io/harness-relay/use-cases/#fix-a-bug)**: in parallel mode, Claude Code, Codex and Grok each fix a failing test in a git worktree of its own; you read the diffs and apply one to your working directory.
-- **[Turn customer interviews into a spec](https://agentic-system-lab.github.io/harness-relay/use-cases/#product-spec)**: attach five customer interviews; in relay mode one agent pulls out the pain points, the next writes the PRD, the last challenges it, and before the PRD is written they ask you which customers come first.
-- **[Read the competition, then write the launch](https://agentic-system-lab.github.io/harness-relay/use-cases/#launch-copy)**: read-only, the agents read three competitors’ pricing pages in Harness Relay’s own browser and write taglines and a launch post in turn; a branch of the conversation tries another voice.
-- **[Close the month: three reconciliations, compared](https://agentic-system-lab.github.io/harness-relay/use-cases/#reconcile-accounts)**: attach a bank statement and a cash ledger; in parallel mode three agents reconcile them on their own, read-only, and lead review compares what each found and marks what to confirm yourself.
-- **[Chase overdue invoices until they are settled](https://agentic-system-lab.github.io/harness-relay/use-cases/#collect-payments)**: an automation every weekday at 09:00, with a goal to track, reads your mail with Harness Relay’s own tools and writes the reminders, which wait in the outbox until you press Send; it stops once every invoice is settled.
-- **[Walk into every customer call prepared](https://agentic-system-lab.github.io/harness-relay/use-cases/#call-brief)**: half an hour before each customer call on your calendar, an automation opens a new chat with the event as data; read-only, the agents read the last meeting’s notes and the customer’s mail with Harness Relay’s own tools, work out the usage numbers, and one plays the customer’s CFO.
-- **[What the research says, with every source](https://agentic-system-lab.github.io/harness-relay/use-cases/#literature-review)**: three agents research the studies independently in a read-only workspace, then compare evidence and write a summary with links to the sources. The lead agent flags claims to verify.
-- **[Write a quiz, and try it on a student first](https://agentic-system-lab.github.io/harness-relay/use-cases/#write-a-quiz)**: attach a chapter; in relay mode one agent writes the quiz and its key, the next takes it as a student would, the last marks it, ready to send any unclear question back to be rewritten.
-- **[Redline a contract, on your own model server](https://agentic-system-lab.github.io/harness-relay/use-cases/#contract-review)**: every agent, the lead agent included, runs on Qwen3.8 27B served by your own vLLM; in relay mode one edits each clause of a vendor’s draft that departs from your playbook, the next checks every edit, the last writes the memo, and the reply’s diff is the redline.
-- **[Triage an alert the moment it fires](https://agentic-system-lab.github.io/harness-relay/use-cases/#triage-an-alert)**: an automation with a webhook opens a new chat each time your monitoring calls it; read-only, the agents read the alert, the logs and the deploys and name the likely cause, and the bell tells you when they are done.
-- **[Review the screens before the usability test](https://agentic-system-lab.github.io/harness-relay/use-cases/#design-review)**: attach three screenshots; in parallel mode each agent reviews them from its own angle (accessibility, layout, the words), read-only, and lists the issues to fix first.
-- **[Translate the moment the English changes](https://agentic-system-lab.github.io/harness-relay/use-cases/#translate-strings)**: an automation waits for `locales/en.json` to change; in relay mode Cursor translates the new strings into Traditional Chinese and Japanese, Copilot translates them back without the English, and Claude Code checks them, while a note you send mid-reply reaches them.
+- **[Fix a bug three ways, keep the best one](https://harnessrelay.app/use-cases/#fix-a-bug)**: in parallel mode, Claude Code, Codex and Grok each fix a failing test in a git worktree of its own; you read the diffs and apply one to your working directory.
+- **[Turn customer interviews into a spec](https://harnessrelay.app/use-cases/#product-spec)**: attach five customer interviews; in relay mode one agent pulls out the pain points, the next writes the PRD, the last challenges it, and before the PRD is written they ask you which customers come first.
+- **[Read the competition, then write the launch](https://harnessrelay.app/use-cases/#launch-copy)**: read-only, the agents read three competitors’ pricing pages in Harness Relay’s own browser and write taglines and a launch post in turn; a branch of the conversation tries another voice.
+- **[Close the month: three reconciliations, compared](https://harnessrelay.app/use-cases/#reconcile-accounts)**: attach a bank statement and a cash ledger; in parallel mode three agents reconcile them on their own, read-only, and lead review compares what each found and marks what to confirm yourself.
+- **[Chase overdue invoices until they are settled](https://harnessrelay.app/use-cases/#collect-payments)**: an automation every weekday at 09:00, with a goal to track, reads your mail with Harness Relay’s own tools and writes the reminders, which wait in the outbox until you press Send; it stops once every invoice is settled.
+- **[Walk into every customer call prepared](https://harnessrelay.app/use-cases/#call-brief)**: half an hour before each customer call on your calendar, an automation opens a new chat with the event as data; read-only, the agents read the last meeting’s notes and the customer’s mail with Harness Relay’s own tools, work out the usage numbers, and one plays the customer’s CFO.
+- **[What the research says, with every source](https://harnessrelay.app/use-cases/#literature-review)**: three agents research the studies independently in a read-only workspace, then compare evidence and write a summary with links to the sources. The lead agent flags claims to verify.
+- **[Write a quiz, and try it on a student first](https://harnessrelay.app/use-cases/#write-a-quiz)**: attach a chapter; in relay mode one agent writes the quiz and its key, the next takes it as a student would, the last marks it, ready to send any unclear question back to be rewritten.
+- **[Redline a contract, on your own model server](https://harnessrelay.app/use-cases/#contract-review)**: every agent, the lead agent included, runs on Qwen3.8 27B served by your own vLLM; in relay mode one edits each clause of a vendor’s draft that departs from your playbook, the next checks every edit, the last writes the memo, and the reply’s diff is the redline.
+- **[Triage an alert the moment it fires](https://harnessrelay.app/use-cases/#triage-an-alert)**: an automation with a webhook opens a new chat each time your monitoring calls it; read-only, the agents read the alert, the logs and the deploys and name the likely cause, and the bell tells you when they are done.
+- **[Review the screens before the usability test](https://harnessrelay.app/use-cases/#design-review)**: attach three screenshots; in parallel mode each agent reviews them from its own angle (accessibility, layout, the words), read-only, and lists the issues to fix first.
+- **[Translate the moment the English changes](https://harnessrelay.app/use-cases/#translate-strings)**: an automation waits for `locales/en.json` to change; in relay mode Cursor translates the new strings into Traditional Chinese and Japanese, Copilot translates them back without the English, and Claude Code checks them, while a note you send mid-reply reaches them.
 
 ## Features
 
@@ -113,7 +113,7 @@ How to set them up, and what to expect from each agent: [Model connections](docs
 
 Rather not keep a terminal open? The desktop app for macOS (Apple Silicon), Windows and Linux runs the same server in the background and shows the chat in a window of its own. Closing the window leaves the server running behind an icon in the menu bar or system tray, so your phone keeps working. It can open at login, keep the computer awake, share with your phone in one click, and updates itself. The app can install the agent CLIs from Settings and offers to [install Git when needed](docs/user-guide.md#conversation-rules). The open-source agents’ sandbox may need Node.js.
 
-Download it from the [website](https://agentic-system-lab.github.io/harness-relay/) or [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases). The installers are not signed yet, so the system warns the first time: [Desktop app](docs/user-guide.md#desktop-app) in the user guide says what to do, how updates work and how to build one yourself.
+Download it from the [website](https://harnessrelay.app/) or [Releases](https://github.com/Agentic-System-Lab/harness-relay/releases). The installers are not signed yet, so the system warns the first time: [Desktop app](docs/user-guide.md#desktop-app) in the user guide says what to do, how updates work and how to build one yourself.
 
 ## Safety
 
@@ -139,7 +139,7 @@ The other commands (end-to-end tests, the desktop app, the website, the demo, [c
 
 ## Documentation
 
-To learn to use Harness Relay, start with the [docs on the website](https://agentic-system-lab.github.io/harness-relay/docs/), a page per task. The documents below go into every detail, and into how it works.
+To learn to use Harness Relay, start with the [docs on the website](https://harnessrelay.app/docs/), a page per task. The documents below go into every detail, and into how it works.
 
 | | English | 繁體中文 |
 | --- | --- | --- |

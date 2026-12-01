@@ -93,7 +93,7 @@ describe('the gist a shared conversation goes into', () => {
   it("gives the viewer's link for a github.com gist, by its owner and id, as gh prints them", () => {
     expect(parseGistUrl(`- Creating gist index.html\n✓ Created secret gist index.html\nhttps://gist.github.com/some-one/${ID}\n`)).toEqual({
       id: ID,
-      url: `https://agentic-system-lab.github.io/harness-relay/share/#some-one/${ID}`,
+      url: `https://harnessrelay.app/share/#some-one/${ID}`,
       gistUrl: `https://gist.github.com/some-one/${ID}`,
     });
     expect(parseGistUrl(`https://gist.github.com/me/${ID}`)?.url).toBe(shareViewerUrl('me', ID));
@@ -102,7 +102,7 @@ describe('the gist a shared conversation goes into', () => {
   it("gives the viewer's link by the id alone for an address without its owner (the viewer asks GitHub for it)", () => {
     expect(parseGistUrl(`- Creating gist index.html\n✓ Created secret gist index.html\nhttps://gist.github.com/${ID}`)).toEqual({
       id: ID,
-      url: `https://agentic-system-lab.github.io/harness-relay/share/#${ID}`,
+      url: `https://harnessrelay.app/share/#${ID}`,
       gistUrl: `https://gist.github.com/${ID}`,
     });
   });

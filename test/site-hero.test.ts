@@ -166,7 +166,7 @@ describe("the landing page's team design in its preview", () => {
 
 describe("the landing pages' links", () => {
   it('lead only to what is there: their sections, the site’s pages and sections, and the repository’s files', () => {
-    const SITE = 'https://agentic-system-lab.github.io/harness-relay/';
+    const SITE = 'https://harnessrelay.app/';
     const BLOB = 'https://github.com/Agentic-System-Lab/harness-relay/blob/main/';
     const ids = (html: string) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
     for (const { file } of PAGES) {

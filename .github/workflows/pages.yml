@@ -29,7 +29,7 @@ defaults:
 
 env:
   # The landing page's address, where each page's canonical address starts.
-  SITE: https://agentic-system-lab.github.io/harness-relay/
+  SITE: https://harnessrelay.app/
   # IndexNow's key, which proves the pages ours to the search engines told of their changes. Not a
   # secret: site/<key>.txt serves it, and a new key needs that file renamed with it
   # (docs/developer-guide.md, "Website" → "Search engines").
@@ -169,8 +169,8 @@ jobs:
         uses: actions/deploy-pages@v5
 
       # api.indexnow.org passes the pages on to every search engine that takes part (Bing among them;
-      # Google takes no part). The key file is at the top of the site, below the domain's root, which
-      # makes the key good for the pages under it: all of the site's. The site is out by now, so a
+      # Google takes no part). The key file is at the site's top, the root of its own domain, which
+      # makes the key good for every page there: all of the site's. The site is out by now, so a
       # failure only warns: the engines find the change when they next read the sitemap, which dates it. 202 is
       # IndexNow's answer while it has yet to check the key file, as at first.
       - name: Tell IndexNow which pages changed

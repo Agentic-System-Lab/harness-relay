@@ -4,15 +4,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { slow } from './timeouts';
-import { PAGE_FILES, SITE_PAGES } from './site-pages';
+import { PAGE_FILES, SITE as ROOT, SITE_PAGES } from './site-pages';
 import { pagesStep, pagesWorkflow } from './workflow-steps';
 
-// What search engines are told about the landing page: the sitemap (named by the robots.txt at the domain's root,
-// which the org's homepage repository publishes, submitted in Search Console and imported from there into Bing
-// Webmaster Tools) lists each page at its canonical address with the same language alternates as the page's own
-// <head>, and the Pages workflow dates each page in it (<lastmod>) by the last commit that changed it; and the
-// file that proves the site ours in Search Console, and so in Bing, which checks through it, is served as Google
-// wrote it.
+// What search engines are told about the landing page: the sitemap (named by the site's robots.txt, at its domain's
+// root, submitted in Search Console and imported from there into Bing Webmaster Tools) lists each page at its
+// canonical address with the same language alternates as the page's own <head>, and the Pages workflow dates each
+// page in it (<lastmod>) by the last commit that changed it; and the file that proves the site ours in Search
+// Console, and so in Bing, which checks through it, is served as Google wrote it.
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const PAGES = PAGE_FILES;
@@ -40,7 +39,7 @@ describe("the landing page's sitemap", () => {
     expect(pages).toHaveLength(PAGES.length);
     for (const page of PAGES) {
       const { canonical, alternates } = head(page);
-      expect(canonical, page).toMatch(/^https:\/\/agentic-system-lab\.github\.io\/harness-relay\//);
+      expect(canonical, page).toMatch(/^https:\/\/harnessrelay\.app\//);
       expect(alternates.length, page).toBeGreaterThan(0);
       const entry = pages.find((e) => e.loc === canonical);
       expect(entry, page).toBeDefined();
@@ -61,6 +60,12 @@ describe("the landing page's sitemap", () => {
   it('leaves the dates to the Pages workflow: no <lastmod> of its own, one page to a line', () => {
     expect(sitemap).not.toContain('<lastmod>');
     expect(sitemap.split('\n').filter((line) => line.includes('<loc>'))).toEqual(entries(sitemap).map((e) => `    <loc>${e.loc}</loc>`));
+  });
+
+  it("is named by the site's robots.txt, at the domain's root, which lets every crawler read every page", () => {
+    // Crawlers read a robots.txt only at a host's root: the site has to be at its domain's, as it is on its own domain.
+    expect(new URL(ROOT).pathname).toBe('/');
+    expect(read('site/robots.txt')).toBe(`User-agent: *\nAllow: /\n\nSitemap: ${ROOT}sitemap.xml\n`);
   });
 
   it("keeps Search Console's verification file as Google wrote it (removing it unverifies the site, in Bing too)", () => {
@@ -108,8 +113,8 @@ const git = (cwd: string, args: string[], date?: string) =>
     },
   });
 
-const EN = 'https://agentic-system-lab.github.io/harness-relay/';
-const ZH = 'https://agentic-system-lab.github.io/harness-relay/zh-TW/';
+const EN = 'https://harnessrelay.app/';
+const ZH = 'https://harnessrelay.app/zh-TW/';
 /** The date of the checkout's first commit, in UTC: every page's but the Chinese home page's. */
 const FIRST = '2026-01-01T19:04:05Z';
 /** Each page's address and the date the step gives it, in the sitemap's order. */

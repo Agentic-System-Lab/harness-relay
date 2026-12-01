@@ -18,7 +18,7 @@ import { t } from './i18n';
  */
 
 /** Whom push services may contact about this sender (VAPID's `sub`): the project, never the user. */
-export const VAPID_SUBJECT = 'https://agentic-system-lab.github.io/harness-relay/';
+export const VAPID_SUBJECT = 'https://harnessrelay.app/';
 
 /**
  * The push services a subscription may point at (a host or one under it). The server only ever sends

@@ -18,8 +18,8 @@ const KEY = /^ {2}INDEXNOW_KEY: (\S+)$/m.exec(workflow)?.[1];
 const FIND = 'Find the pages the deployment changes';
 const TELL = 'Tell IndexNow which pages changed';
 const PAGES = PAGE_FILES;
-const EN = 'https://agentic-system-lab.github.io/harness-relay/';
-const ZH = 'https://agentic-system-lab.github.io/harness-relay/zh-TW/';
+const EN = 'https://harnessrelay.app/';
+const ZH = 'https://harnessrelay.app/zh-TW/';
 /** Every page of the sitemap, in its order. */
 const ALL = SITE_PAGES.map((p) => p.url);
 /** The Chinese pages, all under zh-TW/, in the sitemap's order. */
@@ -316,7 +316,7 @@ describe.skipIf(process.platform === 'win32')('telling IndexNow', { timeout: slo
     expect(r.calls[0]).toMatch(
       new RegExp(`^${POST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\S+indexnow\\.json https://api\\.indexnow\\.org/indexnow$`),
     );
-    expect(r.body).toEqual({ host: 'agentic-system-lab.github.io', key: KEY, keyLocation: `${SITE}${KEY}.txt`, urlList: [EN, ZH] });
+    expect(r.body).toEqual({ host: 'harnessrelay.app', key: KEY, keyLocation: `${SITE}${KEY}.txt`, urlList: [EN, ZH] });
     expect(r.out).toBe('IndexNow was told of 2 changed page(s) (HTTP 200).\n');
     expect(r.summary).toBe('');
   });

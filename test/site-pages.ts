@@ -4,7 +4,7 @@
 // sitemap that it lists them all in this order.
 
 /** The site's address, where each page's canonical address starts. */
-export const SITE = 'https://agentic-system-lab.github.io/harness-relay/';
+export const SITE = 'https://harnessrelay.app/';
 
 /** The docs' pages, in their order (the docs' menu, and each page's previous and next): the overview first. */
 export const DOC_SLUGS = [

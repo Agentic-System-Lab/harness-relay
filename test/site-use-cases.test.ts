@@ -12,7 +12,7 @@ import { markupText, unescapeHtml } from './site-pages';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const exists = (path: string) => existsSync(new URL(`../${path}`, import.meta.url));
-const SITE = 'https://agentic-system-lab.github.io/harness-relay/';
+const SITE = 'https://harnessrelay.app/';
 const LANGS = ['en', 'zh-TW'] as const;
 const HOME = { en: 'site/index.html', 'zh-TW': 'site/zh-TW/index.html' } as const;
 const README = { en: 'README.md', 'zh-TW': 'README.zh-TW.md' } as const;
@@ -66,7 +66,7 @@ function page(lang: (typeof LANGS)[number]) {
 }
 
 /** The repository file a published address is served from. */
-const published = (url: string) => `site/${new URL(url).pathname.replace(/^\/harness-relay\//, '')}`;
+const published = (url: string) => `site/${new URL(url).pathname.replace(/^\//, '')}`;
 
 describe('the use-cases pages', () => {
   it("read a heading's text with no tag left, also one that dropping another would put together", () => {
