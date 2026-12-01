@@ -796,6 +796,25 @@ export function statusMove(o: {
 }
 
 /**
+ * Where the status row steps at once before it scrolls to `left`, or undefined when it need not. Chromium
+ * drops a scroll to where the page last saw the row (`seen`), smooth or not, and with it stops the glide the
+ * row is already making (towards `glide`) wherever that has got to: a run that ends just as its last member
+ * starts work brings the row back to the first that failed before the page has seen it move, and the row
+ * stayed a few pixels on its way. A pixel aside, towards that glide where the row has room (`max`, the
+ * farthest it scrolls), the scroll to `left` is one the browser makes. A row the page has seen at the end of
+ * its glide is there.
+ */
+export function statusAside(o: { left: number; seen: number; glide: number | undefined; max: number }): number | undefined {
+  if (o.glide === undefined || Math.abs(o.seen - o.left) >= 1 || Math.abs(o.glide - o.left) < 1) return undefined;
+  const toward = o.glide > o.left ? 1 : -1;
+  for (const step of [toward, -toward]) {
+    const aside = o.left + step;
+    if (aside >= 0 && aside <= o.max) return aside;
+  }
+  return undefined;
+}
+
+/**
  * Which edges of the status row hide members, and fade: `start` while it is scrolled from its start, `end`
  * while members go on past its right edge (`end` is where the last one ends, not the room after it).
  */

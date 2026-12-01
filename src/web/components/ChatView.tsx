@@ -58,6 +58,7 @@ import {
   answeredAfter,
   failedRound,
   memberStates,
+  statusAside,
   statusEdges,
   statusLead,
   statusMove,
@@ -241,6 +242,19 @@ function markStatusEdges(row: HTMLElement, scroll: number, width: number, end: n
 }
 
 /**
+ * Scrolls the status row to `left`, gliding or at once. While its own glide may still be on its way, a scroll
+ * to where the page last saw it, which Chromium would drop, steps a pixel aside first and glides that pixel
+ * back (`statusAside()`).
+ */
+function scrollStatus(row: HTMLElement, p: StatusPlace, left: number, how: 'smooth' | 'instant') {
+  const aside = statusAside({ left, seen: row.scrollLeft, glide: p.glide, max: row.scrollWidth - row.clientWidth });
+  if (aside !== undefined) row.scrollTo({ left: aside, behavior: 'instant' });
+  const behavior = aside === undefined ? how : 'smooth';
+  row.scrollTo({ left, behavior });
+  p.glide = behavior === 'smooth' ? left : undefined;
+}
+
+/**
  * Brings the status row's member at `lead` to its start (`statusScroll()`) as `how` says (`statusMove()`), or
  * keeps the row where it was. Members whose widths just changed may have had the browser move the row back
  * already, for want of room after the last one: before the screen shows it, the row goes back to where it was
@@ -258,15 +272,11 @@ function placeStatus(row: HTMLElement, p: StatusPlace, lead: number, leadId: str
     p.need = place.tail;
     if (how === 'instant') {
       writeTail(row, p, place.tail);
-      row.scrollTo({ left: place.scroll, behavior: 'instant' });
-      p.glide = undefined;
+      scrollStatus(row, p, place.scroll, 'instant');
     } else {
       writeTail(row, p, statusTail(place.tail, p.at, width, end));
       if (moved) row.scrollTo({ left: p.at, behavior: 'instant' });
-      if (how === 'smooth') {
-        row.scrollTo({ left: place.scroll, behavior: 'smooth' });
-        p.glide = place.scroll;
-      }
+      if (how === 'smooth') scrollStatus(row, p, place.scroll, 'smooth');
     }
     if (how !== 'keep') {
       p.placed = leadId;

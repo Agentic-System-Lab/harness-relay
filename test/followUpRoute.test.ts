@@ -5,6 +5,7 @@ import {
   answeredAfter,
   failedRound,
   memberStates,
+  statusAside,
   statusEdges,
   statusLead,
   statusMove,
@@ -224,6 +225,22 @@ describe("the team status row's members", () => {
     expect(move({ placed: 'b', gliding: true, scrolled: true })).toBe('keep');
     // Nobody at work (between two turns): the row stays.
     expect(move({ lead: undefined })).toBe('keep');
+  });
+
+  it('steps a pixel aside before a scroll Chromium would drop: back to where the page saw the row while it glides', () => {
+    // Gliding from 0 towards 165, asked back to 0 before the page saw it move: one pixel towards the glide.
+    expect(statusAside({ left: 0, seen: 0, glide: 165, max: 179 })).toBe(1);
+    // Gliding back towards the start, asked for where it began: towards the glide, or the other way at its end.
+    expect(statusAside({ left: 120, seen: 120, glide: 0, max: 179 })).toBe(119);
+    expect(statusAside({ left: 179, seen: 179, glide: 300, max: 179 })).toBe(178);
+    // No room either way: the row cannot scroll, and the browser has stopped any glide.
+    expect(statusAside({ left: 0, seen: 0, glide: 40, max: 0 })).toBeUndefined();
+    // No glide of its own, somewhere else than the page saw it, or seen at the end of its glide: the scroll as it is.
+    expect(statusAside({ left: 0, seen: 0, glide: undefined, max: 179 })).toBeUndefined();
+    expect(statusAside({ left: 0, seen: 17, glide: 165, max: 179 })).toBeUndefined();
+    expect(statusAside({ left: 165, seen: 165, glide: 165, max: 179 })).toBeUndefined();
+    // Within a pixel (fractional scroll positions) counts as the same place.
+    expect(statusAside({ left: 0, seen: 0.4, glide: 165, max: 179 })).toBe(1);
   });
 
   it('fades the edges that hide members, not the room after the last one', () => {

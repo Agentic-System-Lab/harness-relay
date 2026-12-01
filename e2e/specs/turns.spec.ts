@@ -313,7 +313,9 @@ test('a reply picked, or the whole team, does not outlive a run started another 
   relay,
 }) => {
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
-  await send(page, 'Hi');
+  // A reply of three seconds, its retry too: long enough for the line to be seen gone while the run goes,
+  // which a reply at once ended before a busy runner looked (macOS CI).
+  await send(page, 'Hi e2e:slow=3');
   const reply = await finishedReply(page, 'Claude');
   const route = page.locator('.composer-context .follow-up-route');
   await expect(route).toContainText('@Claude answers next');
