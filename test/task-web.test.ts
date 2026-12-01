@@ -5,7 +5,16 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationGroup, ConversationSummary, TaskCard } from '../src/shared/types';
 import { hashFor, routeFromHash } from '../src/web/route';
-import { boardColumns, boardProgress, chatProjectFolder, taskGroupName, taskMove, taskThreads } from '../src/web/taskGroups';
+import {
+  boardCardsHeight,
+  boardColumns,
+  boardProgress,
+  chatProjectFolder,
+  columnCardsHeight,
+  taskGroupName,
+  taskMove,
+  taskThreads,
+} from '../src/web/taskGroups';
 import { segments, shownSegments } from '../src/web/chat';
 
 const conv = (id: string, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
@@ -116,6 +125,34 @@ describe('the board', () => {
     expect(hashFor({ page: 'new' })).toBe('#/new');
     expect(routeFromHash('#/new/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/new/%E0%A4%A')).toEqual({ page: 'new' });
+  });
+});
+
+describe("the board's column heights", () => {
+  /** Cards of these heights, 8 apart, from the list's top. */
+  const cards = (...heights: number[]) => {
+    let top = 0;
+    return heights.map((height) => {
+      const card = { top, height };
+      top += height + 8;
+      return card;
+    });
+  };
+
+  it('shows a column down to the middle of the card shown in half, and all of a column with no more', () => {
+    expect(columnCardsHeight(cards(100, 200, 80, 90), 2.5)).toBe(100 + 8 + 200 + 8 + 40);
+    expect(columnCardsHeight(cards(100, 200, 81), 2.5)).toBe(357); // rounded up, never cut short
+    expect(columnCardsHeight(cards(100, 200), 2.5)).toBeUndefined();
+    expect(columnCardsHeight(cards(100, 60), 1.5)).toBe(100 + 8 + 30);
+    expect(columnCardsHeight(cards(100), 1.5)).toBeUndefined();
+  });
+
+  it('gives every column one height, the lowest of theirs, so the ones that scroll end on one line and none shows more than its share', () => {
+    const tall = cards(200, 220, 180);
+    const short = cards(120, 120, 120, 120);
+    expect(boardCardsHeight([tall, short, cards(90)], 2.5)).toBe(columnCardsHeight(short, 2.5));
+    expect(boardCardsHeight([tall, [], cards(90)], 2.5)).toBe(columnCardsHeight(tall, 2.5));
+    expect(boardCardsHeight([cards(100, 100), []], 2.5)).toBeUndefined();
   });
 });
 

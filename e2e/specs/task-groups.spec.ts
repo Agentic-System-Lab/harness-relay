@@ -261,11 +261,24 @@ test.describe('projects', () => {
     await expect(row(page, launch, 'Schema')).toBeVisible();
 
     // On a desktop a column shows two and a half cards, the rest scrolling inside it; one with fewer, all of them.
+    // Every column that scrolls has one height, the lowest of theirs: To do's taller cards show fewer.
     for (const title of ['Write the schema', 'Write the endpoints, their unit tests and a Dockerfile at the root', 'Review the API'])
       await relay.api(`/api/groups/${id}/task/cards`, { body: { title, status: 'doing' } });
+    for (const title of [
+      'Write the migration for the users table, with its rollback and a test that runs both',
+      'Document every endpoint with a request and a response example, and each error it returns',
+      'Check the API against the spec endpoint by endpoint, and list everything that differs',
+    ])
+      await relay.api(`/api/groups/${id}/task/cards`, { body: { title, status: 'todo' } });
     await page.goto(`${relay.base}/#/task/${id}`);
     await expect(page.getByRole('region', { name: 'In progress', exact: true }).locator('.task-card')).toHaveCount(4);
+    await expect(page.getByRole('region', { name: 'To do', exact: true }).locator('.task-card')).toHaveCount(3);
     await expectCardsShown(page, 'In progress', 2.5);
+    const heights = await page
+      .locator('.task-column-cards')
+      .evaluateAll((lists) => lists.flatMap((l) => (l.scrollHeight > l.clientHeight ? [l.getBoundingClientRect().height] : [])));
+    expect(heights).toHaveLength(2);
+    expect(Math.abs(heights[0]! - heights[1]!)).toBeLessThanOrEqual(1);
     const done = page.getByRole('region', { name: 'Done', exact: true }).locator('.task-column-cards');
     expect(await done.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
 
@@ -452,8 +465,18 @@ test.describe('projects', () => {
 
     // A reply that only writes: its card shares the team's work with the project (asked first), not applies it.
     await send(page, 'Took notes e2e:write=notes.md');
-    const notes = await finishedReply(page, 'Claude');
+    let notes = await finishedReply(page, 'Claude');
     expect(existsSync(join(root, 'notes.md'))).toBe(false);
+    // The board says so on the chat's row, with Share with the project; a chat with nothing to share has neither.
+    const chatUrl = page.url();
+    const minesweeper = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
+    await page.goto(`${relay.base}/#/task/${minesweeper}`);
+    const row = page.locator('.task-thread');
+    await expect(row).toHaveCount(1);
+    await expect(row.locator('.task-share-row')).toContainText('Has changes not shared yet');
+    await expect(row.getByRole('button', { name: 'Share with the project' })).toBeVisible();
+    await page.goto(chatUrl);
+    notes = await finishedReply(page, 'Claude');
     await expect(notes.getByRole('button', { name: 'Apply to folder' })).toHaveCount(0);
     page.once('dialog', (d) => {
       expect(d.message()).toContain('checks them first');
@@ -467,6 +490,9 @@ test.describe('projects', () => {
       `${relay.base}/#/task/${(await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id}`,
     );
     await expect(page.locator('.task-message').filter({ hasText: 'Wrote the rules' })).toHaveCount(1);
+    // Shared: nothing left, so the row offers no share.
+    await expect(page.locator('.task-thread')).toHaveCount(1);
+    await expect(page.locator('.task-thread .task-share-row')).toHaveCount(0);
     await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
     await expect(files.locator('.file-row').filter({ hasText: 'rules.md' })).toHaveCount(1);
     await expect(files.locator('.file-row').filter({ hasText: 'notes.md' })).toHaveCount(1);

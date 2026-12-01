@@ -675,6 +675,9 @@ const MIGRATIONS: string[] = [
   // 52: a message Relay sent by itself for the project messages a chat was sent by name (task_wake, JSON:
   // ChatMessage.taskWake).
   `ALTER TABLE messages ADD COLUMN task_wake TEXT;`,
+  // 53: whether a project's chat holds changes in its team's worktree it has not shared (task_unshared: 1, 0, or
+  // none: not known yet, as for the chats from before it), for the board's Share with the project.
+  `ALTER TABLE conversations ADD COLUMN task_unshared INTEGER;`,
 ];
 
 /**

@@ -3867,6 +3867,11 @@ export interface TaskThread {
   purposeBy?: 'user' | 'agent';
   /** It works in the project's folder (docs/architecture.md, "Project folders"): its team's worktree of it can be shared. */
   folder?: boolean;
+  /**
+   * Its team's worktree holds changes it has not shared (`true`), or none (`false`); absent: not known yet (a chat
+   * from before it was kept). The board offers Share with the project only while it is not `false`.
+   */
+  unshared?: boolean;
 }
 
 /** A task board card's column, in the board's order. */

@@ -161,6 +161,7 @@ import {
   REVISION_SCHEMA,
   teamSettings,
   type PlanConversation,
+  type PlanProject,
   type PlanDecision,
   type PlannerContext,
   type TeamDraft,
@@ -3457,16 +3458,19 @@ export class Orchestrator {
     // The project's folder alone: its team's worktree of it is the one it shares back.
     const { extraCwds: _extra, ...rest } = conv.settings;
     const settings = { ...rest, cwd: root };
+    // What it brings in waits to be shared; a chat given the folder with nothing of its own has nothing to share.
+    let copied = 0;
     if (copyFrom && existsSync(copyFrom) && realOf(copyFrom) !== realOf(root)) {
       const had = this.projectWorktree(conv, root);
       const wt = await this.makeProjectWorktree(conv, root);
       try {
-        await copyChatFiles(copyFrom, wt.path, [wt.path, root]);
+        copied = await copyChatFiles(copyFrom, wt.path, [wt.path, root]);
       } catch (err) {
         if (!had) await this.dropProjectWorktree(conv, wt);
         throw err;
       }
     }
+    if (copied || this.store.taskUnshared(convId) === undefined) this.store.setTaskUnshared(convId, copied > 0);
     if (!moves) return false;
     conv.settings = settings;
     this.store.saveMeta(conv);
@@ -3560,55 +3564,68 @@ export class Orchestrator {
       ...r,
     });
     if (!conv || !group || !root) return result({ status: 'skipped', reason: 'no-folder' });
-    return this.inProject(root, async () => {
-      // Its team never wrote there (or its work was dropped): nothing of its own to share.
-      const wt = this.projectWorktree(conv, root);
-      if (!wt) return result({ status: 'skipped', reason: 'nothing' });
-      await commitWorktree(root, wt.path, wt.branch, blanked || 'Shared with the project');
-      const tip = await worktreeHead(root, wt.branch);
-      const changed = await diffFiles(root, wt.base, tip);
-      const files = changed.map((f) => f.path);
-      if (!changed.length) return result({ status: 'skipped', reason: 'nothing' });
-      if (!force) {
-        const found = await secretsInChange(root, wt.base, tip, changed, known);
-        if (found.length) return result({ status: 'refused', reason: 'secret', files, detail: found.join('\n') });
-      }
-      // The project's folder is written: never while something else writes in it (a conversation outside the project,
-      // or this one's own write there: an action approved in a read-only turn, a member's parallel result applied).
-      const taken = this.dirLocks.get(root) === conv.id ? { title: conv.title } : this.lockHolder([root], conv);
-      if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
-      this.lockDirs([root], conv);
+    const done = await this.inProject(root, () => this.shareInProject(conv, group, root, blanked, known, result, by, force));
+    // Shared, or nothing of its own left to share: the board no longer offers it.
+    if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
+    return done;
+  }
+
+  /** `shareWork()` in the project's folder, its other writers held off. */
+  private async shareInProject(
+    conv: Conversation,
+    group: { id: string },
+    root: string,
+    blanked: string,
+    known: string[],
+    result: (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => Extract<TaskPartAction, { kind: 'share' }>,
+    by: AgentConfig | undefined,
+    force: boolean,
+  ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
+    const convId = conv.id;
+    // Its team never wrote there (or its work was dropped): nothing of its own to share.
+    const wt = this.projectWorktree(conv, root);
+    if (!wt) return result({ status: 'skipped', reason: 'nothing' });
+    await commitWorktree(root, wt.path, wt.branch, blanked || 'Shared with the project');
+    const tip = await worktreeHead(root, wt.branch);
+    const changed = await diffFiles(root, wt.base, tip);
+    const files = changed.map((f) => f.path);
+    if (!changed.length) return result({ status: 'skipped', reason: 'nothing' });
+    if (!force) {
+      const found = await secretsInChange(root, wt.base, tip, changed, known);
+      if (found.length) return result({ status: 'refused', reason: 'secret', files, detail: found.join('\n') });
+    }
+    // The project's folder is written: never while something else writes in it (a conversation outside the project,
+    // or this one's own write there: an action approved in a read-only turn, a member's parallel result applied).
+    const taken = this.dirLocks.get(root) === conv.id ? { title: conv.title } : this.lockHolder([root], conv);
+    if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
+    this.lockDirs([root], conv);
+    try {
+      let patch;
       try {
-        let patch;
-        try {
-          patch = await checkPatch(root, wt.base, tip);
-        } catch (err) {
-          if (err instanceof HttpError && err.status === 409)
-            return result({ status: 'refused', reason: 'conflict', files, detail: err.message });
-          throw err;
-        }
-        if (!patch) return result({ status: 'skipped', reason: 'nothing' });
-        await applyPatch(patch);
-      } finally {
-        this.unlockDirs([root], conv.id);
+        patch = await checkPatch(root, wt.base, tip);
+      } catch (err) {
+        if (err instanceof HttpError && err.status === 409)
+          return result({ status: 'refused', reason: 'conflict', files, detail: err.message });
+        throw err;
       }
-      const head = await projectHead(root, this.snapshotExcludes());
-      // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
-      const back = await applyOnto(root, tip, head.commit, wt.path).catch(() => ({ conflict: '' }));
-      if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in after sharing');
-      this.store.addTaskMessage(
-        group.id,
-        {
-          ...(by ? { from: { threadId: convId, title: conv.title, name: by.name } } : {}),
-          text: `${t().projectShared(files.length)}${blanked ? `: ${blanked}` : ''}\n${files.join(', ')}`.slice(
-            0,
-            TASK_LIMITS.messageChars,
-          ),
-        },
-        Date.now(),
-      );
-      return result({ status: 'shared', files });
-    });
+      if (!patch) return result({ status: 'skipped', reason: 'nothing' });
+      await applyPatch(patch);
+    } finally {
+      this.unlockDirs([root], conv.id);
+    }
+    const head = await projectHead(root, this.snapshotExcludes());
+    // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
+    const back = await applyOnto(root, tip, head.commit, wt.path).catch(() => ({ conflict: '' }));
+    if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in after sharing');
+    this.store.addTaskMessage(
+      group.id,
+      {
+        ...(by ? { from: { threadId: convId, title: conv.title, name: by.name } } : {}),
+        text: `${t().projectShared(files.length)}${blanked ? `: ${blanked}` : ''}\n${files.join(', ')}`.slice(0, TASK_LIMITS.messageChars),
+      },
+      Date.now(),
+    );
+    return result({ status: 'shared', files });
   }
 
   /**
@@ -3702,6 +3719,20 @@ export class Orchestrator {
    * did not review it (the review of approvals never takes it for the user's words). A chat whose run could not
    * start is removed again. Returns their ids.
    */
+  /** The project a chat is in, for the lead's team design (`PlanConversation.project`); undefined outside one. */
+  private projectForLead(conv: Conversation): PlanProject | undefined {
+    const group = this.store.taskGroupOf(conv.id);
+    if (!group) return undefined;
+    const threads = this.store.taskThreads(group.id);
+    const purpose = (p: string | undefined) => (p ? { purpose: p } : {});
+    return {
+      name: group.name,
+      goal: group.task.goal,
+      self: { title: conv.title, ...purpose(threads.find((th) => th.id === conv.id)?.purpose) },
+      others: threads.filter((th) => th.id !== conv.id).map((th) => ({ title: th.title, ...purpose(th.purpose) })),
+    };
+  }
+
   async startPlannedThreads(groupId: string, threads: readonly PlannedThread[], suggested: boolean): Promise<string[]> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (!this.store.getGroup(groupId)?.task) throw new HttpError(404, t().groupNotFound);
@@ -3722,33 +3753,42 @@ export class Orchestrator {
       settings = validateSettings({ ...base, permission: 'read-only' }, where);
     }
     const ids: string[] = [];
-    for (const thread of threads) {
-      const now = Date.now();
-      const chat: Conversation = {
-        id: randomUUID(),
-        title: thread.title,
-        createdAt: now,
-        updatedAt: now,
-        agents: [],
-        settings: structuredClone(settings),
-        messages: [],
-        agentState: {},
-        worktrees: {},
-      };
-      this.store.create(chat);
-      try {
+    const made: Conversation[] = [];
+    try {
+      // Every chat of the plan is in the project, with what it handles, before the first one starts: each
+      // one's team is designed knowing the others it shares the work with (`projectForLead()`).
+      for (const thread of threads) {
+        const now = Date.now();
+        const chat: Conversation = {
+          id: randomUUID(),
+          title: thread.title,
+          createdAt: now,
+          updatedAt: now,
+          agents: [],
+          settings: structuredClone(settings),
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        };
+        this.store.create(chat);
+        made.push(chat);
         this.store.moveToGroup(chat.id, groupId);
         if (root) await this.giveProjectFolder(chat.id, root);
         if (thread.purpose) this.store.setTaskPurpose(chat.id, thread.purpose, 'agent');
-        if (suggested) this.suggestedNext.add(chat.id);
-        await this.send(chat.id, thread.message);
-        ids.push(chat.id);
-      } catch (err) {
-        if (!this.runs.has(chat.id)) this.store.delete(chat.id);
-        throw err;
-      } finally {
-        this.suggestedNext.delete(chat.id);
       }
+      for (const [i, chat] of made.entries()) {
+        if (suggested) this.suggestedNext.add(chat.id);
+        try {
+          await this.send(chat.id, threads[i]!.message);
+        } finally {
+          this.suggestedNext.delete(chat.id);
+        }
+        ids.push(chat.id);
+      }
+    } catch (err) {
+      // The chats that did not start are not kept: nothing was sent in them.
+      for (const chat of made) if (!ids.includes(chat.id) && !this.runs.has(chat.id)) this.store.delete(chat.id);
+      throw err;
     }
     return ids;
   }
@@ -4284,6 +4324,9 @@ export class Orchestrator {
       await this.giveProjectFolder(id, joined, from).catch((err) =>
         console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
       );
+      // Its source's worktree copied: it has to share what its source had not.
+      const source = conv.settings.cwd === joined ? this.store.taskUnshared(conv.id) : undefined;
+      if (source !== undefined) this.store.setTaskUnshared(id, source);
       chat = this.store.get(id) ?? chat;
     }
     // The diffs of the copied replies stay viewable here, also once the original is deleted.
@@ -4357,6 +4400,8 @@ export class Orchestrator {
         w.needsReset = true;
         this.store.saveWorktree(conv.id, agentId, w);
       }
+      // A project's chat: what its team had not shared went with them.
+      if (agentId === TEAM_WORKTREE && list.length && projectFolderOf(this.store, conv)) this.store.setTaskUnshared(conv.id, false);
     }
     // Whatever question the team waited on is answered by starting over from here.
     conv.pause = undefined;
@@ -5532,6 +5577,7 @@ export class Orchestrator {
       ? { agents: conv.agents, settings: { mode: conv.settings.mode, rounds: conv.settings.rounds, maxHops: conv.settings.maxHops } }
       : undefined;
     const history = historyForLead(conv.messages.slice(0, since));
+    const project = this.projectForLead(conv);
     const started = Date.now();
     let ctx: PlannerContext | undefined;
     let reply = '';
@@ -5559,6 +5605,7 @@ export class Orchestrator {
           history,
           current,
           ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
+          ...(project ? { project } : {}),
         }),
         systemPrompt: PLANNER_BRIEFING,
         outputSchema: PLAN_SCHEMA,
@@ -7434,6 +7481,13 @@ export class Orchestrator {
       try {
         msg.changes = await this.captureChanges(conv.id, before, run.ws.isolated ? wts : undefined, agent, unrecorded);
         if (msg.changes?.some((c) => !c.isolated && c.files.length)) this.markChecksStale(conv);
+        // A project's chat: what its team wrote in its worktree waits to be shared (the board's Share with the project).
+        // Not when the reply shared them itself (its share comes first, `shareFromReply()`).
+        const sharedNow = msg.parts.some(
+          (p) => p.type === 'task' && p.actions.some((a) => a.kind === 'share' && (a.status === 'shared' || a.reason === 'nothing')),
+        );
+        if (msg.changes?.some((c) => c.isolated && c.files.length) && !sharedNow && projectFolderOf(this.store, conv))
+          this.store.setTaskUnshared(conv.id, true);
         // Recorded again (the run that asked for left-out cards changed files too): the first snapshot is not kept.
         for (const c of earlier ?? []) {
           if (c.head !== c.base && msg.changes?.find((n) => n.root === c.root)?.head !== c.head)

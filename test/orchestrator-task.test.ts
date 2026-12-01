@@ -352,6 +352,16 @@ describe('the lead agent plans a new project’s chats', () => {
     for (const th of store.taskThreads(g)) {
       expect(store.get(th.id)!.messages.find((m) => m.author.kind === 'user')).toMatchObject({ suggested: true });
     }
+    // Every chat is in the project before the first one starts: each one's team is designed knowing the other.
+    const designs = calls.filter((c) => c.name === 'lead');
+    expect(designs).toHaveLength(2);
+    for (const [self, other] of [
+      ['Write the rules', 'Build the page'],
+      ['Build the page', 'Write the rules'],
+    ]) {
+      const design = designs.find((c) => c.prompt.includes(`<this_chat>\n- "${self}"`))!;
+      expect(design.prompt).toContain(`<other_chats>\n- "${other}"`);
+    }
   });
 
   it('starts them in the project’s folder on Approve for me, whatever the default folder allows, each team in its own worktree', async () => {
@@ -525,6 +535,31 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(calls.find((c) => c.name === 'Bob')!.prompt).toMatch(/its changes were brought into your worktree: [^\n]*rules\.md/);
     const bobs = agentMessages(store.get(page.id)!).at(-1)!;
     expect(bobs.changes?.flatMap((c) => c.files.map((f) => f.path))).not.toContain('rules.md');
+  });
+
+  it('says on the board which chat holds changes it has not shared: none at first, after a turn that wrote and did not share, none once shared', async () => {
+    const { g, rules, page } = await twoChats();
+    const unshared = (id: string) => store.taskThreads(g).find((th) => th.id === id)!.unshared;
+    expect(unshared(rules.id)).toBe(false);
+    fake.during = (name, cwd) => {
+      if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
+      if (name === 'Bob') writeFileSync(join(cwd, 'page.html'), '<p>Mines</p>\n');
+    };
+    // A reply that wrote and shared: nothing left.
+    fake.reply = (name) => (name === 'Alice' ? 'Rules written.\n\n<task-share>Wrote the rules</task-share>' : undefined);
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    await finish(rules.id);
+    expect(unshared(rules.id)).toBe(false);
+    // One that wrote and did not: waiting, until it is shared.
+    fake.reply = undefined;
+    await orchestrator.send(page.id, '@Bob build the page');
+    await finish(page.id);
+    expect(unshared(page.id)).toBe(true);
+    expect(await orchestrator.shareWork(page.id, 'The page')).toMatchObject({ status: 'shared' });
+    expect(unshared(page.id)).toBe(false);
+    // Out of the project, not known any more.
+    store.moveToGroup(page.id, null);
+    expect(store.taskUnshared(page.id)).toBeUndefined();
   });
 
   it('starts the chat a reply messaged by name once its share is applied, the shared files in its worktree', async () => {

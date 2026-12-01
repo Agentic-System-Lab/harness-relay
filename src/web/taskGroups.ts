@@ -96,6 +96,16 @@ export function columnCardsHeight(cards: readonly { top: number; height: number 
   return Math.ceil(half.top + half.height * (visible - whole));
 }
 
+/**
+ * The one height every column's cards show before the rest scroll: the lowest of the columns' own
+ * (`columnCardsHeight()`), so that the columns that scroll end on one line and none shows more than its
+ * share. Undefined when no column has more cards than that.
+ */
+export function boardCardsHeight(columns: readonly (readonly { top: number; height: number }[])[], visible: number): number | undefined {
+  const heights = columns.map((cards) => columnCardsHeight(cards, visible)).filter((h): h is number => h !== undefined);
+  return heights.length ? Math.min(...heights) : undefined;
+}
+
 /** How many cards are done, of all, for the board's head ("3 / 7 done"). */
 export function boardProgress(cards: readonly TaskCard[]): { done: number; total: number } {
   return { done: cards.filter((c) => c.status === 'done').length, total: cards.length };

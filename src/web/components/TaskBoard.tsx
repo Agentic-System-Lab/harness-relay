@@ -15,7 +15,7 @@ import {
 import { api, projectFilesId } from '../api';
 import { useI18n, useT } from '../i18n';
 import { hashFor } from '../route';
-import { COLUMN_CARDS, DESKTOP, boardColumns, boardProgress, columnCardsHeight, taskThreads } from '../taskGroups';
+import { COLUMN_CARDS, DESKTOP, boardCardsHeight, boardColumns, boardProgress, taskThreads } from '../taskGroups';
 import { convStatus, relativeTime } from '../util';
 import '../taskBoard.css';
 import { BoardIcon, FolderIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
@@ -206,6 +206,46 @@ export function TaskBoard({ id, conversations, seen }: Props) {
           />
         )}
 
+        <section className="task-section" aria-labelledby={`${id}-board`}>
+          <div className="task-section-head">
+            <h2 id={`${id}-board`}>{k.board}</h2>
+          </div>
+          <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
+          <BoardColumns
+            cards={boardColumns(board.cards)
+              .map((column) => column.cards.map((card) => card.id).join(' '))
+              .join('|')}
+          >
+            {boardColumns(board.cards).map((column) => (
+              <section key={column.status} className={`task-column task-status-${column.status}`} aria-label={k.columns[column.status]}>
+                <h3>
+                  <span className={`task-column-dot task-status-${column.status}`} aria-hidden />
+                  {k.columns[column.status]}
+                  <span className="group-count">{column.cards.length}</span>
+                </h3>
+                {column.cards.length ? (
+                  <div className="task-column-cards">
+                    {column.cards.map((card) => (
+                      <CardItem
+                        key={card.id}
+                        card={card}
+                        threads={threads}
+                        threadTitle={titleOf(card.threadId)}
+                        onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
+                        onDelete={() => {
+                          if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
+                        }}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="task-column-empty muted small">{k.emptyColumn}</p>
+                )}
+              </section>
+            ))}
+          </BoardColumns>
+        </section>
+
         <section className="task-section" aria-labelledby={`${id}-threads`}>
           <div className="task-section-head task-section-head-action">
             <div>
@@ -241,42 +281,6 @@ export function TaskBoard({ id, conversations, seen }: Props) {
           ) : (
             <p className="task-empty">{k.noThreads}</p>
           )}
-        </section>
-
-        <section className="task-section" aria-labelledby={`${id}-board`}>
-          <div className="task-section-head">
-            <h2 id={`${id}-board`}>{k.board}</h2>
-          </div>
-          <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
-          <div className="task-columns">
-            {boardColumns(board.cards).map((column) => (
-              <section key={column.status} className={`task-column task-status-${column.status}`} aria-label={k.columns[column.status]}>
-                <h3>
-                  <span className={`task-column-dot task-status-${column.status}`} aria-hidden />
-                  {k.columns[column.status]}
-                  <span className="group-count">{column.cards.length}</span>
-                </h3>
-                {column.cards.length ? (
-                  <ColumnCards cards={column.cards.map((card) => card.id).join(' ')}>
-                    {column.cards.map((card) => (
-                      <CardItem
-                        key={card.id}
-                        card={card}
-                        threads={threads}
-                        threadTitle={titleOf(card.threadId)}
-                        onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
-                        onDelete={() => {
-                          if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
-                        }}
-                      />
-                    ))}
-                  </ColumnCards>
-                ) : (
-                  <p className="task-column-empty muted small">{k.emptyColumn}</p>
-                )}
-              </section>
-            ))}
-          </div>
         </section>
 
         <section className="task-section" aria-labelledby={`${id}-messages`}>
@@ -609,15 +613,18 @@ function ThreadRow({
           </button>
         </div>
       )}
-      {thread?.folder && (
+      {/* Only while it has something to share (or it is not known yet), and while what the last share said shows. */}
+      {thread?.folder && (thread.unshared !== false || shared) && (
         <div className="task-share-row">
           <button type="button" className="ghost small-button" disabled={busy || conv.running} onClick={() => void share()}>
             {k.share}
           </button>
-          {shared && (
+          {shared ? (
             <span className="muted small" role="status">
               {shared}
             </span>
+          ) : (
+            thread.unshared && <span className="muted small">{k.unshared}</span>
           )}
         </div>
       )}
@@ -644,24 +651,29 @@ function ThreadRow({
 }
 
 /**
- * A column's cards: two and a half shown on a desktop, one and a half on phones and tablets (`COLUMN_CARDS`),
- * the rest scrolling inside the column. The height follows the cards' own (a long title, a card being
- * edited), measured again whenever one changes size. `cards`: their ids, to observe the cards there now.
+ * The board's columns, side by side, their cards limited to one height for all of them (`boardCardsHeight()`):
+ * at most two and a half cards shown on a desktop, one and a half on phones and tablets (`COLUMN_CARDS`),
+ * the rest scrolling inside each column, every column that scrolls ending on the same line. The height
+ * follows the cards' own (a long title, a card being edited), measured again whenever one changes size.
+ * `cards`: every card's id by column, to observe the cards there now.
  */
-function ColumnCards({ cards, children }: { cards: string; children: ReactNode }) {
+function BoardColumns({ cards, children }: { cards: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const list = ref.current;
-    if (!list) return;
+    const row = ref.current;
+    if (!row) return;
     const desktop = matchMedia(DESKTOP);
+    const lists = () => [...row.querySelectorAll<HTMLElement>('.task-column-cards')];
     const fit = () => {
-      const items = [...list.children].map((c) => ({ top: (c as HTMLElement).offsetTop, height: (c as HTMLElement).offsetHeight }));
-      const height = columnCardsHeight(items, desktop.matches ? COLUMN_CARDS.desktop : COLUMN_CARDS.other);
-      list.style.maxHeight = height === undefined ? '' : `${height}px`;
+      const columns = lists().map((list) =>
+        [...list.children].map((c) => ({ top: (c as HTMLElement).offsetTop, height: (c as HTMLElement).offsetHeight })),
+      );
+      const height = boardCardsHeight(columns, desktop.matches ? COLUMN_CARDS.desktop : COLUMN_CARDS.other);
+      for (const list of lists()) list.style.maxHeight = height === undefined ? '' : `${height}px`;
     };
     fit();
     const sizes = new ResizeObserver(fit);
-    for (const card of list.children) sizes.observe(card);
+    for (const list of lists()) for (const card of list.children) sizes.observe(card);
     desktop.addEventListener('change', fit);
     return () => {
       sizes.disconnect();
@@ -669,7 +681,7 @@ function ColumnCards({ cards, children }: { cards: string; children: ReactNode }
     };
   }, [cards]);
   return (
-    <div ref={ref} className="task-column-cards">
+    <div ref={ref} className="task-columns">
       {children}
     </div>
   );

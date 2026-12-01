@@ -313,7 +313,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
-const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL';
+const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL, task_unshared = NULL';
 
 interface TaskCardRow {
   id: string;
@@ -2325,13 +2325,16 @@ export class Store {
   /** A task group's threads, the oldest first: each one's title as it is now and its purpose in the task. */
   taskThreads(groupId: string): TaskThread[] {
     const rows = this.db
-      .prepare('SELECT id, title, cwd, task_purpose, task_purpose_by FROM conversations WHERE group_id = ? ORDER BY created_at, id')
+      .prepare(
+        'SELECT id, title, cwd, task_purpose, task_purpose_by, task_unshared FROM conversations WHERE group_id = ? ORDER BY created_at, id',
+      )
       .all(groupId) as {
       id: string;
       title: string;
       cwd: string;
       task_purpose: string | null;
       task_purpose_by: string | null;
+      task_unshared: number | null;
     }[];
     // Those working in the project's folder (docs/architecture.md, "Project folders"), which can share it.
     const root = (
@@ -2345,8 +2348,22 @@ export class Store {
         ...(r.task_purpose
           ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
           : {}),
-        ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root ? { folder: true } : {}),
+        ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
+          ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
+          : {}),
       }));
+  }
+
+  /** Whether a project's chat holds changes in its team's worktree it has not shared (`TaskThread.unshared`); undefined: not known. */
+  taskUnshared(convId: string): boolean | undefined {
+    const row = this.db.prepare('SELECT task_unshared FROM conversations WHERE id = ?').get(convId) as
+      { task_unshared: number | null } | undefined;
+    return row?.task_unshared === null || row === undefined ? undefined : row.task_unshared === 1;
+  }
+
+  /** A project's chat now holds changes it has not shared (a turn wrote in its worktree), or none (it shared them, or they went). */
+  setTaskUnshared(convId: string, unshared: boolean): void {
+    this.db.prepare('UPDATE conversations SET task_unshared = ? WHERE id = ?').run(unshared ? 1 : 0, convId);
   }
 
   /**
