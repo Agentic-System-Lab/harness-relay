@@ -357,8 +357,13 @@ describe('a project’s folder in team runs', () => {
     expect(existsSync(join(own.path, 'Alice.txt'))).toBe(true);
     expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
     const theirs = join(process.env.RELAY_DATA_DIR!, 'worktrees', page.id);
-    expect(turn.protectedPaths).toEqual(expect.arrayContaining([theirs, join(root, '.env')]));
-    expect(turn.protectedPaths!.some((p) => own.path.startsWith(p))).toBe(false);
+    if (process.platform === 'win32') {
+      // None on Windows, as the runs' other protected paths: no sandbox there reads them.
+      expect(turn.protectedPaths).toBeUndefined();
+    } else {
+      expect(turn.protectedPaths).toEqual(expect.arrayContaining([theirs, join(root, '.env')]));
+      expect(turn.protectedPaths!.some((p) => own.path.startsWith(p))).toBe(false);
+    }
     expect(turn.prompt).toContain(`Files: the project's folder is "${root}"`);
     expect(turn.prompt).toContain("It is this chat's working directory, but your team works in its own git worktree of it");
     expect(turn.systemPrompt).toContain("This chat is one of a project's chats, which never write in the project's folder");
