@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Conversation, ConversationGroup, TaskBoard, TaskCard, TaskMessage } from '../src/shared/types';
+import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard, TaskCard, TaskMessage } from '../src/shared/types';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-task-api-')));
 process.env.RELAY_DATA_DIR = join(root, 'data');
@@ -271,6 +271,24 @@ describe('task groups API', () => {
     const board = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
     expect(board.messages.map((m) => m.text)).toEqual(['Use Postgres', 'Status?']);
     expect(board.waiting).toEqual({ c1: 1, c2: 2 });
+  });
+
+  it('deletes a project with its chats only when asked: else they go back to Chats', async () => {
+    const kept = await taskGroup('Kept');
+    const gone = await taskGroup('Gone');
+    conv('c1', 'Schema');
+    conv('c2', 'API');
+    conv('c3', 'Docs');
+    await send('PUT', '/api/conversations/c1/group', { groupId: kept.id, confirmTask: true });
+    await send('PUT', '/api/conversations/c2/group', { groupId: gone.id, confirmTask: true });
+    await send('PUT', '/api/conversations/c3/group', { groupId: gone.id, confirmTask: true });
+    expect((await send('DELETE', `/api/groups/${gone.id}?chats=maybe`)).status).toBe(400);
+    await json(await send('DELETE', `/api/groups/${kept.id}`));
+    await json(await send('DELETE', `/api/groups/${gone.id}?chats=delete`));
+    const left = await json<ConversationSummary[]>(await get('/api/conversations'));
+    expect(left.map((c) => [c.id, c.groupId])).toEqual([['c1', undefined]]);
+    expect(store.get('c2')).toBeUndefined();
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).map((g) => g.id)).toEqual([]);
   });
 
   it('sets a thread’s purpose, only in a task group', async () => {

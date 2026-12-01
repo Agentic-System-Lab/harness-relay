@@ -1544,9 +1544,19 @@ export function createApp({
   });
 
   // Its conversations go to the default group ("Other"); a task group's board goes with it.
-  app.delete('/api/groups/:id', (c) => {
+  // Its chats go back to Chats, or, with `?chats=delete`, are deleted with it, each as its own delete would (a
+  // run stopped first, its worktrees removed); a project's plan is set aside first, so that it starts none meanwhile.
+  app.delete('/api/groups/:id', async (c) => {
     const id = getGroup(c.req.param('id')).id;
+    const chats = c.req.query('chats');
+    if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
     orchestrator.dropProjectPlan(id);
+    if (chats === 'delete') {
+      for (const conv of store.list(() => false).filter((s) => s.groupId === id)) {
+        await orchestrator.deleteConversation(conv.id);
+        await previews.stop(conv.id);
+      }
+    }
     store.deleteGroup(id);
     return c.json({ ok: true });
   });

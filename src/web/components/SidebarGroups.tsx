@@ -46,7 +46,7 @@ import {
   TrashIcon,
 } from './icons';
 import { MenuButton, type MenuItem } from './MenuButton';
-import { TaskGroupDialog, TaskMoveDialog } from './TaskDialogs';
+import { DeleteGroupDialog, TaskGroupDialog, TaskMoveDialog } from './TaskDialogs';
 import { taskMove, type TaskMove } from '../taskGroups';
 import { Logo, LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
@@ -62,6 +62,8 @@ interface Props {
   /** Groups or conversations changed: load them again. */
   onChanged: () => void;
   onDelete: (c: ConversationSummary) => void;
+  /** Chats deleted with their group or project: one that is open closes. */
+  onDeletedChats: (ids: string[]) => void;
   /** The lead agent's suggestions for the groups (once there are conversations to organize). */
   onOrganize?: () => void;
 }
@@ -210,7 +212,19 @@ function GroupNameField({
  * from another is under it, and a family of them is moved as one. Each row's actions are in its ⋯ menu
  * (shown on hover with a mouse, always by touch); while a conversation is dragged, where it can go lights up.
  */
-export function SidebarGroups({ route, conversations, pins, onPin, groups, seen, onChanged, onDelete, onBranch, onOrganize }: Props) {
+export function SidebarGroups({
+  route,
+  conversations,
+  pins,
+  onPin,
+  groups,
+  seen,
+  onChanged,
+  onDelete,
+  onDeletedChats,
+  onBranch,
+  onOrganize,
+}: Props) {
   const { t, lang } = useI18n();
   const [collapsed, setCollapsed] = useState(readCollapsedGroups);
   const [folded, setFolded] = useState(readCollapsedBranches);
@@ -224,6 +238,8 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
   const [warning, setWarning] = useState<TaskMove | null>(null);
   /** The group being made a task group (its dialog open). */
   const [making, setMaking] = useState<ConversationGroup | null>(null);
+  /** The group or project being deleted: its dialog asks whether its chats go too. */
+  const [removing, setRemoving] = useState<ConversationGroup | null>(null);
   /** The row whose ⋯ menu is open: its buttons stay shown meanwhile. */
   const [menuFor, setMenuFor] = useState<string | null>(null);
 
@@ -305,16 +321,6 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
       return (e as Error).message;
     }
     setRenaming(null);
-    onChanged();
-  };
-
-  const remove = async (group: ConversationGroup) => {
-    if (!confirm(group.task ? t.sidebar.confirmDeleteTaskGroup(group.name) : t.sidebar.confirmDeleteGroup(group.name))) return;
-    try {
-      await api.deleteGroup(group.id);
-    } catch (e) {
-      alert(t.sidebar.deleteGroupFailed((e as Error).message));
-    }
     onChanged();
   };
 
@@ -579,7 +585,7 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
         icon: <TrashIcon size={15} />,
         danger: true,
         divider: true,
-        onSelect: () => void remove(group),
+        onSelect: () => setRemoving(group),
       },
     ];
     /** On the row's end: how far its board is, how many conversations it has, or none yet; while dragged over, what dropping does. */
@@ -665,6 +671,18 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
         />
       )}
       {making && <TaskGroupDialog group={making} onClose={() => setMaking(null)} onDone={onChanged} />}
+      {removing && (
+        <DeleteGroupDialog
+          group={removing}
+          chats={conversations.filter((c) => c.groupId === removing.id)}
+          onClose={() => setRemoving(null)}
+          onDone={(deleted) => {
+            setRemoving(null);
+            onChanged();
+            onDeletedChats(deleted);
+          }}
+        />
+      )}
       {pinned.length > 0 &&
         (() => {
           // Not a drop target: a conversation is pinned with its pin.

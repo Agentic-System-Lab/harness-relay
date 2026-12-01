@@ -214,6 +214,9 @@ export function Sidebar({
               seen={seen}
               onChanged={onChanged}
               onDelete={remove}
+              onDeletedChats={(ids) => {
+                for (const id of ids) onDeleted(id);
+              }}
               onOrganize={conversations.length > 0 ? () => setOrganizing(true) : undefined}
             />
           )}

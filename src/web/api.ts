@@ -516,7 +516,9 @@ export const api = {
   createGroup: (name: string) => request<ConversationGroup>('POST', '/api/groups', { name }),
   renameGroup: (id: string, name: string) => request<ConversationGroup>('PATCH', `/api/groups/${id}`, { name }),
   /** Its conversations go to the default group ("Other"); a task group's board goes with it. */
-  deleteGroup: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${id}`),
+  /** `chats`: its chats deleted with it, else they go back to Chats. */
+  deleteGroup: (id: string, chats = false) =>
+    request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}${chats ? '?chats=delete' : ''}`),
   // task groups
   /** Make a group a task group (with its goal, when given) or a plain group again. */
   /** `root`: the project's folder (set once); `createRoot`: make it, when it is not there. */

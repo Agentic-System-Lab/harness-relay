@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { GROUP_LIMITS, PROJECT_STARTS, TASK_LIMITS, type ConversationGroup, type ProjectStart } from '../../shared/types';
+import {
+  GROUP_LIMITS,
+  PROJECT_STARTS,
+  TASK_LIMITS,
+  type ConversationGroup,
+  type ConversationSummary,
+  type ProjectStart,
+} from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import { CwdInput } from './CwdInput';
 import { navigate } from '../App';
@@ -7,17 +14,6 @@ import { useT } from '../i18n';
 import type { TaskMove } from '../taskGroups';
 import { DialogShell } from './DialogShell';
 import '../taskBoard.css';
-
-/** How the last new project started, in this browser: New project offers it again. */
-const START_KEY = 'relay:projectStart';
-function lastStart(): ProjectStart {
-  try {
-    const v = localStorage.getItem(START_KEY);
-    return (PROJECT_STARTS as readonly string[]).includes(v ?? '') ? (v as ProjectStart) : 'review';
-  } catch {
-    return 'review';
-  }
-}
 
 /** New project (the ▾ beside New chat, here or on the home page): a group made a project at once, named here. */
 export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
@@ -38,8 +34,11 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group?: Conversati
   const [goal, setGoal] = useState(initial);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  /** How a new project starts: the lead member plans its chats (for the user's review, or started at once), or the user starts them. */
-  const [start, setStart] = useState<ProjectStart>(lastStart);
+  /**
+   * How a new project starts: the lead member plans its chats (for the user's review, or started at once), or
+   * the user starts them. Always the review first, whatever the last project chose.
+   */
+  const [start, setStart] = useState<ProjectStart>('review');
   /**
    * Its folder (one: the last chosen), required: the one it had as a project, else the server's suggestion
    * for its name (`GET /api/project-folder`), until the user chooses another (`chosen`); a suggested one is
@@ -92,11 +91,6 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group?: Conversati
       return;
     }
     if (!group) {
-      try {
-        localStorage.setItem(START_KEY, start);
-      } catch {
-        // Not remembered: offered as before next time.
-      }
       // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
       if (start !== 'manual') await api.planProject(id, start).catch(() => undefined);
     }
@@ -266,6 +260,94 @@ export function TaskMoveDialog({ move, onCancel, onConfirm }: { move: TaskMove; 
       {(move.family > 1 || move.running) && (
         <p className="task-dialog-risk" role="note">
           {[move.family > 1 ? k.familyNote(move.family) : '', move.running ? k.runningNote : ''].filter(Boolean).join(' ')}
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+/**
+ * Deleting a group or a project (its ⋯ menu's last item): what goes with it (a project's board and messages),
+ * and whether its chats go too (unticked: they go back to Chats). Ticked, the chats are deleted with what
+ * their worktrees hold that was not applied or shared, those at work stopped first; the files of their
+ * folders stay. `onDone` gets the ids of the chats deleted.
+ */
+export function DeleteGroupDialog({
+  group,
+  chats,
+  onClose,
+  onDone,
+}: {
+  group: ConversationGroup;
+  chats: readonly ConversationSummary[];
+  onClose: () => void;
+  onDone: (deleted: string[]) => void;
+}) {
+  const t = useT();
+  const s = t.sidebar;
+  const project = Boolean(group.task);
+  const [withChats, setWithChats] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const running = chats.filter((c) => c.running).length;
+
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.deleteGroup(group.id, withChats && chats.length > 0);
+      onDone(withChats ? chats.map((c) => c.id) : []);
+    } catch (e) {
+      setError(s.deleteGroupFailed((e as Error).message));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title={project ? s.deleteProjectTitle(group.name) : s.deleteGroupTitle(group.name)}
+      onClose={onClose}
+      closeDisabled={busy}
+      portal
+      className="task-dialog delete-group-dialog"
+      footer={(close) => (
+        <>
+          <button type="button" className="ghost" data-autofocus onClick={close} disabled={busy}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary relay-dialog-primary" disabled={busy} onClick={() => void remove()}>
+            {busy
+              ? s.deleting
+              : withChats && chats.length
+                ? (project ? s.deleteProjectWithChats : s.deleteGroupWithChats)(chats.length)
+                : project
+                  ? s.deleteProject
+                  : s.deleteGroup}
+          </button>
+        </>
+      )}
+    >
+      <p className="relay-dialog-intro">{project ? s.deleteProjectBody : s.deleteGroupBody}</p>
+      {chats.length > 0 && (
+        <div className="checks-flags delete-group-chats">
+          <label className="check-row">
+            <input type="checkbox" checked={withChats} disabled={busy} onChange={(e) => setWithChats(e.target.checked)} />
+            <span>
+              {s.deleteChatsToo(chats.length)}
+              <span className="small muted checks-flag-hint">{withChats ? s.deleteChatsHint : s.keepChatsHint}</span>
+            </span>
+          </label>
+        </div>
+      )}
+      {withChats && running > 0 && (
+        <p className="task-dialog-risk" role="note">
+          {s.deleteChatsRunning(running)}
+        </p>
+      )}
+      {error && (
+        <p className="group-error" role="alert">
+          {error}
         </p>
       )}
     </DialogShell>

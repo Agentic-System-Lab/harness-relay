@@ -283,6 +283,17 @@ test.describe('projects', () => {
     await expect(projects).toContainText('No projects yet.');
     await expect.poll(async () => (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)?.task).toBeUndefined();
 
+    // Deleted from its ⋯, its dialog asks whether its chat goes too: unticked, the chat goes back to Chats.
+    await (await rowMenu(page, plain)).getByRole('menuitem', { name: 'Delete group' }).click();
+    const remove = page.getByRole('dialog', { name: 'Delete the group "Launch"?' });
+    await expect(remove.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(remove.getByRole('checkbox', { name: /Also delete the 1 chat in it/ })).not.toBeChecked();
+    await expect(remove).toContainText('Unticked, its chats move back to Chats');
+    await remove.getByRole('button', { name: 'Delete group', exact: true }).click();
+    await expect(remove).toHaveCount(0);
+    await expect(row(page, page.getByRole('region', { name: 'Chats', exact: true }), 'Schema')).toBeVisible();
+    expect((await relay.api<ConversationGroup[]>('/api/groups')).some((g) => g.id === id)).toBe(false);
+
     // The sidebar's ▾ opens the same dialog.
     await chooseToCreate(page, 'New project');
     await expect(dialog.getByRole('textbox', { name: 'Project name' })).toBeFocused();
@@ -344,12 +355,12 @@ test.describe('projects', () => {
     const chats = (await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === mine);
     expect(chats.map((c) => c.title)).toEqual(['Build the page']);
 
-    // Started at once: every chat of the plan, without a review; the dialog remembers the choice.
+    // Started at once: every chat of the plan, without a review; the next New project is for review first again.
     await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
     await expect(page.locator('.task-thread')).toHaveCount(3, { timeout: 30_000 });
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
-    await expect(page.getByRole('radio', { name: /starts them/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
     await page.getByRole('dialog', { name: 'New project' }).getByRole('button', { name: 'Cancel' }).click();
 
     // No plan: why, Plan again and Not now.
@@ -358,6 +369,26 @@ test.describe('projects', () => {
     await expect(plan.getByRole('button', { name: 'Plan again' })).toBeVisible();
     await plan.getByRole('button', { name: 'Not now' }).click();
     await expect(plan).toHaveCount(0);
+
+    // Deleted with its chats: ticked, the dialog says what goes and its button counts them; the chats are gone.
+    const snake = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Snake')!.id;
+    const projects = page.getByRole('group', { name: 'Projects', exact: true });
+    await (
+      await rowMenu(page, projects.getByRole('region', { name: 'Snake', exact: true }))
+    )
+      .getByRole('menuitem', { name: 'Delete project' })
+      .click();
+    const remove = page.getByRole('dialog', { name: 'Delete the project "Snake"?' });
+    await expect(remove).toContainText('Its board and project messages are deleted with it');
+    await remove.getByRole('checkbox', { name: /Also delete the 3 chats in it/ }).check();
+    await expect(remove).toContainText('the files in their folders stay');
+    await remove.getByRole('button', { name: 'Delete project and 3 chats' }).click();
+    await expect(remove).toHaveCount(0);
+    await expect(projects.getByRole('region', { name: 'Snake', exact: true })).toHaveCount(0);
+    expect((await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === snake)).toEqual([]);
+    const left = (await relay.api<ConversationSummary[]>('/api/conversations')).map((c) => c.title);
+    expect(left).not.toContain('Test the game');
+    expect(left).not.toContain('Write the rules');
   });
 
   test("a project's folder: New project suggests one, the board shows it with its Files, and a chat started in it works in it on Approve for me, its team in its own worktree, which its Files panel lists, and shares its work from a reply or its card", async ({
