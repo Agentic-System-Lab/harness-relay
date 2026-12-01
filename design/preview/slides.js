@@ -102,7 +102,7 @@ slide('統一設計提案', '一頁會議摘要', 'bg 深色 #212121　／　tex
   '<div><span class="plate">官網　／　使用說明　／　App</span><h1>一頁會議摘要</h1><p class="intro">把筆記交給團隊。摘要做好後，<br>由你決定要不要寄出。</p></div>' +
   '<article class="sheet"><div class="byline"><b>會議紀錄</b><span class="mono">1 / 1</span></div><h2>本週會議摘要</h2><dl><dt>本週進度</dt><dd>本週共 4 場會議。</dd><dt>下一個期限</dt><dd>下週三前要交出報價比較。</dd><dt>給團隊的信</dt><dd>摘要已備妥，等你確認寄出。</dd></dl><div class="filefoot">本週會議摘要.pdf</div></article>', 'cover');
 slide('官網', '首頁的第一個問題', 'display 48/60　／　body 16/28　／　muted　／　圓角 12　／　膠囊 999',
-  frame(siteHeader() + '<div class="hero stack centered"><p class="small">給已經在用 agent 的進階使用者</p><h2 class="display">把事情放心交給一支 AI 團隊</h2><p class="muted">Harness Relay 是可以高度客製化 agent 的任務助理：誰加入、怎麼分工、能做什麼、守哪些規則，你都可以決定。團隊在你的電腦上做事，超出你允許的範圍會先問你。</p>' + composer() + '</div>') +
+  frame(siteHeader() + '<div class="hero stack centered"><p class="small">給已經在用 agent 的進階使用者</p><h2 class="display">把任務放心交給一支 AI 團隊</h2><p class="muted">Harness Relay 是可以高度客製化 agent 的任務助理：誰加入、怎麼分工、能做什麼、守哪些規則，你都可以決定。團隊在你的電腦上做事，超出你允許的範圍會先問你。</p>' + composer() + '</div>') +
   note('從一句範例開始', '點「整理會議筆記」，完整問題就會填進框裡。你可以改成自己的說法。', '想用自己的筆記？', '電腦按「免費下載」。手機連到安裝說明，提醒你到電腦開啟。'));
 slide('官網', '安裝前，先看團隊怎麼交件', 'body　／　h2 22/32　／　border　／　warn #D97706　／　卡片圓角 14',
   frame(siteHeader() + '<div class="stack cardstage" style="flex:1;gap:9px"><div class="small muted">整理會議筆記　／　成果示例</div>' + result() + decision() + '</div>') +

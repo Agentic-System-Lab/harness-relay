@@ -2,7 +2,17 @@ import { availableDraftApps } from '../support/draft-apps';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { basename } from 'node:path';
-import { countPages, finishedReply, flowNext, homePage, openMoreSettings, openNewChat, openTeamChat, send } from '../support/app';
+import {
+  countPages,
+  finishedReply,
+  flowNext,
+  homePage,
+  openMoreSettings,
+  openNewChat,
+  openTeamChat,
+  proposedTeam,
+  send,
+} from '../support/app';
 
 /** The home page's animations: each one's name, its duration, how often it plays and what it changes. */
 const animations = (page: Page) =>
@@ -145,7 +155,7 @@ test.describe('the home page', () => {
     await wait.check();
     await expect(page.locator('.page-head')).toContainText('wait for your confirmation');
     await submit.click();
-    await expect(page.locator('.plan-card.awaiting')).toBeVisible();
+    await proposedTeam(page);
     await expect(page.locator('.msg-user')).toHaveCount(1);
     await expect(page.locator('.msg-user .msg-attachments')).toContainText('agenda.txt');
     await expect(page.locator('.msg-user')).toContainText('Prepare a release summary');

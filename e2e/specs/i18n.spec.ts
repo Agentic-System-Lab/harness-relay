@@ -1,12 +1,12 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { countPages, finishedReply, homePage } from '../support/app';
+import { countPages, finishedReply, homePage, proposedTeam } from '../support/app';
 
 test.describe('in Traditional Chinese', () => {
   test.use({ lang: 'zh-TW' });
 
   test('the app, its templates and the lead agent’s card are in Chinese; the agents get English prompts', async ({ page, relay }) => {
-    await expect(page.getByRole('heading', { name: '把事情交給一支 AI 團隊' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '把任務交給一支 AI 團隊' })).toBeVisible();
     await page.getByRole('button', { name: '新對話' }).first().click();
     await expect(page.getByRole('heading', { name: '新對話' })).toBeVisible();
     await page.getByRole('link', { name: '更換首席成員 →' }).click();
@@ -29,7 +29,7 @@ test.describe('in Traditional Chinese', () => {
     await expect(submit).toBeDisabled();
     await page.getByRole('textbox', { name: '想請團隊幫你做什麼？' }).fill('這個專案在做什麼？');
     await submit.click();
-    const plan = page.locator('.plan-card.awaiting');
+    const plan = await proposedTeam(page);
     await expect(plan).toContainText('自訂團隊「E2E team」');
     await plan.getByRole('button', { name: '確認團隊' }).click();
     await expect(await finishedReply(page, 'Claude')).toContainText('You said: “這個專案在做什麼？”.');

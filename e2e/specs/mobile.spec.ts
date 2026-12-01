@@ -1686,7 +1686,7 @@ test.describe('on a phone', () => {
     // Chinese on one line.
     await page.evaluate(() => localStorage.setItem('relay:lang', 'zh-TW'));
     await page.reload();
-    await expect(page.getByRole('heading', { name: '把事情交給一支 AI 團隊' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '把任務交給一支 AI 團隊' })).toBeVisible();
     const zh = await tagline();
     expect(zh.lines).toBe(1);
     expect(zh.size).toBeLessThan(22);
