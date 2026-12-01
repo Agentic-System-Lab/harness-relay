@@ -189,8 +189,8 @@ describe('the docs', () => {
 
   it("have the site's header and footer, which lead to the docs from every page of the site", () => {
     const words = {
-      en: ['Use cases', 'Modes', 'Teams', 'Safety', 'Quick start', 'Docs'],
-      'zh-TW': ['使用情境', '對話模式', '團隊', '安全', '快速開始', '文件'],
+      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs'],
+      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '文件'],
     };
     for (const page of SITE_PAGES) {
       const html = read(page.file);
@@ -203,9 +203,11 @@ describe('the docs', () => {
       // The home page links its own use cases' section; the other pages, the use-cases page.
       expect(sections.map((l) => (l.href.startsWith(home) ? l.href.slice(home.length) : l.href))).toEqual([
         page.path === '' ? '#use-cases' : 'use-cases/',
-        '#modes',
+        '#agents',
         '#teams',
+        '#more',
         '#safety',
+        '#faq',
         '#start',
         'docs/',
       ]);
@@ -230,11 +232,12 @@ describe('the docs', () => {
       expect(
         destinations.map((link) => link.href),
         page.file,
-      ).toEqual([sections[0].href, sections[4].href, sections[5].href]);
+      ).toEqual(sections.map((link) => link.href));
+      // The same links, in the same words and order, as the header's.
       expect(
         destinations.map((link) => link.words),
         page.file,
-      ).toEqual(page.lang === 'en' ? ['Use cases', 'Installation guide', 'Docs'] : ['使用情境', '安裝指南', '文件']);
+      ).toEqual(words[page.lang]);
       // The footer: the mark to the home page, then the docs.
       const footer = links(slice(html, '<footer class="site-footer">', '</footer>'), page.url);
       expect(footer[0].href, page.file).toBe(home);

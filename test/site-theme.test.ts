@@ -295,21 +295,32 @@ describe("the landing page's theme in its styles and pages", () => {
           /<article class="app-mock-reply t-(claude|codex|grok)" data-by="\1">\s*<p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">\w<\/span><b>@\w+<\/b><span class="pill">/g,
         ),
       ];
+      // ...and each scenario's team design (the lead member's card before the replies), the agent's helper class on the member.
+      const plan = [
+        ...html.matchAll(
+          /<li class="t-(claude|codex|grok)"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">\w<\/span><b>@\w+<\/b><span class="pill">/g,
+        ),
+      ];
       const home = SITE_PAGES.find((p) => p.file === page)?.path === '';
       if (home) {
+        expect(
+          plan.map((m) => m[1]),
+          page,
+        ).toEqual(['claude', 'claude', 'codex', 'claude', 'claude']);
         expect(placed.map((m) => m[1]).sort(), page).toEqual(['claude', 'codex', 'grok']);
         // The meeting notes, the three quotes (Claude, then Codex), the weekly report and a question of one's own.
         expect(
           mock.map((m) => m[1]),
           page,
         ).toEqual(['claude', 'claude', 'codex', 'claude', 'claude']);
-      } else expect(mock, page).toEqual([]);
+      } else expect([...mock, ...plan], page).toEqual([]);
       if (page.includes('use-cases')) expect(placed, page).toEqual([]);
-      expect(html.match(/class="pill[" ]/g) ?? [], page).toHaveLength(placed.length + facts.length + mock.length);
+      expect(html.match(/class="pill[" ]/g) ?? [], page).toHaveLength(placed.length + facts.length + mock.length + plan.length);
     }
     // ...so its tint is over the card's background (`.ui`, the page's), or the page's, with nothing in between.
     expect(block('.ui {')).toContain('background: var(--bg);');
     expect(block('.app-mock {')).toContain('background: var(--bg);');
+    expect(block('.app-mock-plan-card {')).toContain('background: var(--bg);');
     for (const rule of [
       '.ui-msg {',
       '.ui-head {',
@@ -319,6 +330,10 @@ describe("the landing page's theme in its styles and pages", () => {
       '.usecase-head {',
       '.app-mock-thread {',
       '.app-mock-who {',
+      '.app-mock-plan {',
+      '.app-mock-plan-members {',
+      '.app-mock-plan-members li {',
+      '.app-mock-plan-member {',
     ])
       expect(
         block(rule).filter((l) => l.startsWith('background')),
