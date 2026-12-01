@@ -1,5 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
@@ -564,6 +575,15 @@ function jobEnv(base: NodeJS.ProcessEnv, part: JobPart, tmp: string): NodeJS.Pro
   };
 }
 
+/** The real path of the file a descriptor is open on, where the system says (Linux's /proc); undefined elsewhere. */
+function openedPath(fd: number): string | undefined {
+  try {
+    return readlinkSync(`/proc/self/fd/${fd}`);
+  } catch {
+    return undefined;
+  }
+}
+
 /** How a log is opened: never through a link, never waiting on a pipe (where the system knows these flags). */
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
@@ -630,11 +650,38 @@ export async function readResult(outDir: string, path: string, chars: number): P
       .join('\n');
   }
   if (!st.isFile()) throw new Error(`${rel} is not a file.`);
-  const bytes = await readAtMost(full, chars * 4);
-  if (bytes.includes(0)) return `${rel} is not a text file (${st.size} bytes).`;
+  const fh = await open(full, READ_FLAGS);
+  let bytes: Buffer;
+  let size: number;
+  try {
+    const opened = await fh.stat();
+    if (!opened.isFile()) throw new Error(`${rel} is not a file.`);
+    // Only the last part of the path is opened without following a link: a folder of it swapped for one while
+    // it was opened would lead elsewhere. Where the system says which file a descriptor is (Linux's /proc), that
+    // file must be in the folder; elsewhere the file at the path now must be the one opened, which narrows the
+    // window (the folder is read only once the job ended, so nothing of it is left to swap one).
+    const opens = openedPath(fh.fd);
+    let real: string;
+    try {
+      real = opens ?? realpathSync(full);
+    } catch {
+      throw new Error(`There is no ${rel} in the job’s results folder.`);
+    }
+    const there = opens ? undefined : lstatSync(real);
+    if (!isWithin(real, root) || (there && (there.dev !== opened.dev || there.ino !== opened.ino)))
+      throw new Error('That path leads out of the job’s results folder.');
+    size = opened.size;
+    const want = Math.min(chars * 4, size);
+    const buf = Buffer.alloc(want);
+    const { bytesRead } = await fh.read(buf, 0, want, 0);
+    bytes = buf.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
+  if (bytes.includes(0)) return `${rel} is not a text file (${size} bytes).`;
   const text = bytes.toString('utf8');
-  const more = st.size > bytes.length || text.length > chars;
-  return `${text.slice(0, chars)}${more ? `\n… (${st.size} bytes in all; the rest is not shown)` : ''}`;
+  const more = size > bytes.length || text.length > chars;
+  return `${text.slice(0, chars)}${more ? `\n… (${size} bytes in all; the rest is not shown)` : ''}`;
 }
 
 /** A job of this conversation by its id, for a tool: its card, or why there is none (thrown, for the agent). */
