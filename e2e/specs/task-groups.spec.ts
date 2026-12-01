@@ -158,7 +158,7 @@ test.describe('task groups', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
 
-    test('the board keeps its columns in one row that scrolls sideways, its controls 44 to tap, and a move from the folder menu warns first', async ({
+    test('the board keeps its columns in one row that scrolls sideways, nothing scrolls under the menu button, its controls are 44 to tap, and a move from the folder menu warns first', async ({
       page,
       relay,
     }) => {
@@ -207,6 +207,52 @@ test.describe('task groups', () => {
       // A card moved to Done by touch.
       await page.getByRole('combobox', { name: '「收齊週一到週五的筆記」在哪一欄' }).selectOption('done');
       await expect(page.getByRole('region', { name: '完成' })).toContainText('收齊週一到週五的筆記');
+
+      // Scrolled, nothing passes beneath the menu button: a band of the page's colour is under it, and
+      // once the title has gone, the task's name is in it, in the middle of the button's height.
+      for (const text of ['週一的筆記在 notes/mon.md', '週三的會議改到週四', '摘要請控制在一頁內'])
+        await relay.api(`/api/groups/${group.id}/task/messages`, { body: { text } });
+      await expect(page.locator('.task-message')).toHaveCount(3);
+      const band = page.locator('.task-band');
+      await expect(band).toHaveClass(/\btop\b/);
+      await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+      await expect(band).toHaveClass(/\bnamed\b/);
+      const under = await page.evaluate(() => {
+        const button = document.querySelector('.menu-button')!.getBoundingClientRect();
+        const name = document.querySelector('.task-band-name')!.getBoundingClientRect();
+        const band = document.querySelector('.task-band')!.getBoundingClientRect();
+        // What lies beneath the button at its corners and middle: the band, never the page's content.
+        const points = [
+          [button.left + 2, button.top + 2],
+          [button.right - 2, button.top + 2],
+          [button.left + 2, button.bottom - 2],
+          [button.right - 2, button.bottom - 2],
+          [button.left + button.width / 2, button.top + button.height / 2],
+        ];
+        const beneath = points.map(([x, y]) => {
+          const el = document.elementsFromPoint(x!, y!).find((e) => !e.closest('.menu-button'))!;
+          return el.closest('.task-band') ? 'band' : el.className;
+        });
+        return {
+          beneath,
+          bandTop: band.top,
+          bandBottom: band.bottom,
+          buttonBottom: button.bottom,
+          name: name.top + name.height / 2,
+          button: button.top + button.height / 2,
+          nameLeft: name.left,
+          buttonRight: button.right,
+        };
+      });
+      expect(under.beneath).toEqual(['band', 'band', 'band', 'band', 'band']);
+      expect(under.bandTop).toBe(0);
+      expect(under.bandBottom).toBeGreaterThan(under.buttonBottom);
+      expect(Math.abs(under.name - under.button)).toBeLessThanOrEqual(1);
+      expect(under.nameLeft - under.buttonRight).toBeGreaterThanOrEqual(4);
+      await expect(page.locator('.task-band-name')).toHaveText('本週會議摘要');
+      // Back at the top, the band is empty again: the title says it.
+      await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect(band).toHaveClass(/\btop\b/);
     });
   });
 });

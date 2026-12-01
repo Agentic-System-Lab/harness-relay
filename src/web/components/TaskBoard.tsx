@@ -64,6 +64,31 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
     return () => clearInterval(timer);
   }, [load]);
 
+  // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
+  // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
+  // scrolled, and the task's name in it once the title has gone under it.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const bandRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [band, setBand] = useState<'top' | 'scrolled' | 'named'>('top');
+  const shown = Boolean(board);
+  useEffect(() => {
+    const page = pageRef.current;
+    if (!shown || !page) return;
+    const check = () => {
+      const bandBottom = bandRef.current?.getBoundingClientRect().bottom ?? 0;
+      const titleBottom = titleRef.current?.getBoundingClientRect().bottom ?? Infinity;
+      setBand(page.scrollTop <= 0 ? 'top' : titleBottom <= bandBottom ? 'named' : 'scrolled');
+    };
+    check();
+    page.addEventListener('scroll', check, { passive: true });
+    window.addEventListener('resize', check);
+    return () => {
+      page.removeEventListener('scroll', check);
+      window.removeEventListener('resize', check);
+    };
+  }, [shown]);
+
   /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
   const act = async (change: () => Promise<unknown>): Promise<boolean> => {
     setError('');
@@ -97,14 +122,19 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
   const progress = boardProgress(board.cards);
 
   return (
-    <div className="page scroll task-page">
+    <div ref={pageRef} className="page scroll task-page">
+      {/* The same name as the title, for the eye only (the title is the heading). */}
+      <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
+        <span className="task-band-name">{board.name}</span>
+        {progress.total > 0 && <span className="task-progress">{k.progress(progress.done, progress.total)}</span>}
+      </div>
       <div className="page-inner task-board">
         <header className="page-head task-head">
           <span className="task-kicker">
             <BoardIcon size={14} /> {k.label}
           </span>
           <div className="page-title-row">
-            <h1>{board.name}</h1>
+            <h1 ref={titleRef}>{board.name}</h1>
             {progress.total > 0 && <span className="task-progress">{k.progress(progress.done, progress.total)}</span>}
           </div>
           <GoalEditor goal={board.goal} onSave={(goal) => act(() => api.setTaskGroup(id, true, goal))} />
