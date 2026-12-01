@@ -2892,6 +2892,8 @@ export type MessagePart =
       /** Whether the agent asked to be woken when it ends. */
       wake: boolean;
       woke?: JobWake;
+      /** The language of the turn that started it: what Harness Relay writes on its card later (after a restart too) is in it. */
+      lang?: Lang;
     }
   /**
    * What Harness Relay noted about the turn, not the agent's words (never forwarded as them): a tool
@@ -3339,6 +3341,11 @@ export interface ChatMessage {
    * something happens found it (`ScheduleTrigger`), such as new mail. Absent: the webhook.
    */
   eventSource?: EventSource;
+  /**
+   * A background job's end (`eventSource: 'job'`) for a job that a run nobody watched started (an
+   * automation's): the run it starts asks the user nothing either. Kept while it waits in the queue.
+   */
+  jobUnattended?: true;
   /**
    * The run of a schedule that tracks a goal this message belongs to (`TrackedRun`): a scheduled message
    * that waited in the queue carries it to the run that sends it; a reply written in such a run keeps it,

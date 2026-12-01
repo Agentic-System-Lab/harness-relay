@@ -11,13 +11,13 @@ import {
 import { api } from '../api';
 import { useT } from '../i18n';
 import {
-  labChanged,
   labChoice,
   labCliAccounts,
   labCliModels,
   labConnections,
   labDraft,
   labEnvName,
+  labEdited,
   labMissingAccount,
   labModelSuggestions,
   labSaves,
@@ -66,13 +66,12 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const connections = labConnections(backends);
   const accounts = labCliAccounts(providers);
   const draft = labDraft(mode, model, connections, source);
-  const changed = draft.settings ? labChanged(view, draft.settings) : mode !== view?.mode || model !== (view?.rlmModel ?? '');
   const cli = source.kind === 'cli' ? source : undefined;
   const cliAccount = cli && accounts.find((a) => a.provider === cli.provider && a.account === cli.account);
   const sourceKey = labSourceKey(source);
 
-  // What the one Save sends: the mode only when it changed (so one from the environment stays so), and the jobs' switch only when it changed.
-  const saves = labSaves(view, draft, changed, jobs);
+  // What the one Save sends: the mode when it changed (or, alone, one from the environment, kept here), and the jobs' switch when it changed.
+  const saves = labSaves(view, draft, labEdited(view, draft, mode, model), jobs);
   const save = async () => {
     if (!saves) return;
     setBusy(true);

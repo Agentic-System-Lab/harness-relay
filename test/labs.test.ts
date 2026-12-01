@@ -14,6 +14,7 @@ import {
   labEnvName,
   labMissingAccount,
   labModelSuggestions,
+  labEdited,
   labSaves,
   labSourceKey,
   labSourceOf,
@@ -220,15 +221,22 @@ describe('Settings → Advanced → Labs, on the page', () => {
     expect(labDraft('rlm', ' homelab/qwen ', on)).toEqual({ settings: { mode: 'rlm', rlmModel: 'homelab/qwen' } });
   });
 
-  it('saves with its one Save the mode only when it changed, and the jobs’ switch only when it changed', () => {
+  it('saves with its one Save the mode when it was changed, and the jobs’ switch when it was, never pinning the environment’s for the switch', () => {
     const env: LabsView = { mode: 'code', source: 'env' };
+    const code = { settings: { mode: 'code' as const } };
+    // Unchanged in the form: an environment's mode is not edited.
+    expect(labEdited(env, code, 'code', '')).toBe(false);
+    expect(labEdited(env, { settings: { mode: 'off' } }, 'off', '')).toBe(true);
+    expect(labEdited({ mode: 'rlm', rlmModel: 'a/b', source: 'saved' }, { settings: { mode: 'rlm', rlmModel: 'a/c' } }, 'rlm', 'a/c')).toBe(
+      true,
+    );
+    expect(labEdited({ mode: 'off', source: 'saved' }, {}, 'rlm', 'x')).toBe(true);
     // The switch alone: the mode from the environment is not kept here by it.
-    expect(labSaves(env, { settings: { mode: 'code' } }, false, true)).toEqual({ jobs: true });
-    expect(labSaves({ ...env, jobs: true }, { settings: { mode: 'code' } }, false, true)).toBeUndefined();
-    expect(labSaves({ mode: 'off', source: 'saved', jobs: true }, { settings: { mode: 'code' } }, true, false)).toEqual({
-      mode: { mode: 'code' },
-      jobs: false,
-    });
+    expect(labSaves(env, code, false, true)).toEqual({ jobs: true });
+    // Nothing changed but the mode comes from the environment: Save keeps it here, as before.
+    expect(labSaves({ ...env, jobs: true }, code, false, true)).toEqual({ mode: { mode: 'code' } });
+    expect(labSaves({ mode: 'code', source: 'saved' }, code, false, false)).toBeUndefined();
+    expect(labSaves({ mode: 'off', source: 'saved', jobs: true }, code, true, false)).toEqual({ mode: { mode: 'code' }, jobs: false });
     // A mode that changed and cannot be saved yet holds the switch back too.
     expect(labSaves({ mode: 'off', source: 'saved' }, {}, true, true)).toBeUndefined();
     expect(labSaves(undefined, { settings: { mode: 'off' } }, false, true)).toBeUndefined();

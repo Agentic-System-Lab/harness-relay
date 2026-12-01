@@ -61,6 +61,7 @@ describe('what a pass reads of a chat', () => {
       user('How do I make CI faster?', 20),
       agent('Cache the dependencies. ' + 'x'.repeat(500), 21),
       user('Every day at 9: report', 22, { scheduled: true }),
+      user('@Claude The background job "train" ended: succeeded.', 23, { event: 'ended', eventSource: 'job' }),
       user('And with Docker?', 30),
     ]);
     const e = chatExcerpt(c, 10, false, 2000, 'c1')!;
@@ -69,8 +70,9 @@ describe('what a pass reads of a chat', () => {
     expect(e.messages[0]!.text).toBe('How do I make CI faster?');
     expect(e.messages[1]!.text.length).toBeLessThanOrEqual(301);
     expect(e.messages[1]!.text.endsWith('…')).toBe(true);
-    // An automation's message is not the user asking.
+    // An automation's message is not the user asking, nor Harness Relay's for a background job's end.
     expect(e.messages.some((m) => m.text.includes('report'))).toBe(false);
+    expect(e.messages.some((m) => m.text.includes('background job'))).toBe(false);
     expect(chatExcerpt(c, 40, false, 2000, 'c1')).toBeUndefined();
   });
 

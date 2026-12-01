@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Conversation, ConversationSchedule, JobPart, TeamPreset } from '../src/shared/types';
 import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } from '../src/server/db';
 import type { SecretStore } from '../src/server/secrets';
-import { withLang } from '../src/server/i18n';
 import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
 
@@ -542,6 +541,7 @@ describe('Store (SQLite)', () => {
       timeoutMin: 60,
       tail: 'epoch 1',
       wake: true,
+      lang: 'en',
       ...o,
     });
     const ended = job('job-2', { status: 'succeeded', endedAt: 9, exitCode: 0, metrics: { cv: 0.8, best: true, note: 'x' }, woke: 'woke' });
@@ -558,8 +558,8 @@ describe('Store (SQLite)', () => {
     const command: ChatMessage = { ...wake, id: 'w2', scheduled: true, event: 'found', eventSource: 'command' };
     conv.messages.push(msg, wake, command);
     for (const m of [msg, wake, command]) store.saveMessage(conv.id, m, true);
-    // Said in the language the server starts in (here English).
-    const after = withLang('en', () => new Store(reopen())).get(conv.id)!.messages;
+    // Said in the language of the turn that started it, whatever the server starts in.
+    const after = new Store(reopen()).get(conv.id)!.messages;
     const [running, done] = after.find((m) => m.id === 'm9')!.parts as JobPart[];
     expect(running).toEqual({
       ...job('job-1'),

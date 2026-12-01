@@ -301,6 +301,101 @@ describe('background jobs in a conversation', () => {
       });
     }));
 
+  it('stops the jobs of the replies a Retry or a Resend drops, and wakes nobody for them', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { manager } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      const question = conv.messages.find((m) => m.author.kind === 'user')!;
+      await orchestrator.resend(conv.id, question.id, 'train it again');
+      await finish(conv.id);
+      await manager.settled();
+      expect(started[0]).toMatchObject({ status: 'stopped', woke: 'off' });
+      expect(manager.running()).toEqual([]);
+      // The resent run, and no wake after it.
+      expect(calls).toHaveLength(2);
+      expect(conv.messages.some((m) => m.eventSource === 'job')).toBe(false);
+    }));
+
+  it("asks nothing in the run a job's end starts when the run that started it asked nothing either, now or from the queue", async () => {
+    const grants = fakeGateway();
+    const { runs } = standInJobs();
+    settings.setJobs(true);
+    const conv = solo();
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+    // A job an automation's run started, nobody watching.
+    const unattended = () => {
+      const job = orchestrator.jobs.start(
+        { convId: conv.id, agentId: 'a', agentName: 'Alice', messageId: reply.id, unattended: true },
+        { name: 'nightly', command: 'x', timeoutMin: 5, wake: true },
+        { cwd: conv.settings.cwd, extraCwds: [], unsandboxed: true, protectedPaths: [], privateRoots: [] },
+      );
+      reply.parts.push(job.part);
+      return job;
+    };
+    unattended();
+    expect(grants.at(-1)!.ctx.unattended).toBe(false);
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    await finish(conv.id);
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+
+    // Its end queued while the user's own run goes on: the run that takes it from the queue asks nothing either.
+    unattended();
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await orchestrator.send(conv.id, 'meanwhile');
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(grants.at(-1)!.ctx.unattended).toBe(false);
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(conv.queue?.some((m) => m.jobUnattended)).toBe(true));
+    release();
+    await vi.waitFor(() => expect(calls).toHaveLength(4));
+    await finish(conv.id);
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+  });
+
+  it("lets a branch's copy of a card neither stop nor read a job that goes on in the chat it was started in", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      standInJobs();
+      settings.setJobs(true);
+      const original = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(original.id, 'go');
+      await finish(original.id);
+      const branch = solo();
+      const copy: ChatMessage = {
+        id: 'copied',
+        author: { kind: 'agent', agentId: 'a' },
+        createdAt: Date.now(),
+        status: 'done',
+        parts: [{ ...started[0]!, status: 'stopped', reason: 'It goes on in the chat it was started in.' }],
+      };
+      branch.messages.push(copy);
+      store.saveMessage(branch.id, copy, true);
+      const seen: string[] = [];
+      fake.inTurn = async () => {
+        const jobs = grants.at(-1)!.ctx.jobs!;
+        seen.push(jobs.stop(started[0]!.id));
+        await jobs.output(started[0]!.id, { chars: 100 }).catch((e: Error) => seen.push(e.message));
+      };
+      await orchestrator.send(branch.id, 'stop it');
+      await finish(branch.id);
+      expect(seen).toEqual([
+        `The background job "train" (${started[0]!.id}) is not running in this chat: it stopped.`,
+        'That job goes on in the chat it was started in: this chat cannot read it.',
+      ]);
+      expect(started[0]!.status).toBe('running');
+      expect(() => orchestrator.stopJob(branch.id, started[0]!.id)).toThrow(expect.objectContaining({ status: 409 }));
+    }));
+
   it('refuses a job past the limits, in the agent’s words', () =>
     withLang('en', async () => {
       const grants = fakeGateway();

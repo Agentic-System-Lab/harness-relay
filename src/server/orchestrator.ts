@@ -543,6 +543,13 @@ export type ScheduledSend =
 /** What a scheduled message carries of the event that sent it: its body, and where it came from when not the webhook. */
 type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource'>;
 
+/**
+ * Whether the user sent a message themselves (typed it, or answered a card): not their automation's
+ * (`scheduled`), nor what Harness Relay sent for a background job's end. One of these reaching a run says
+ * they are here.
+ */
+const byUser = (m: ChatMessage): boolean => !m.scheduled && m.eventSource !== 'job';
+
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
 function sendFailure(err: unknown): ScheduledSend {
   if (err instanceof HttpError && (err.status === 409 || err.status === 503)) return { result: 'busy', reason: err.message };
@@ -2061,11 +2068,12 @@ export class Orchestrator {
         return job.part;
       },
       list: () => this.jobParts(conv),
-      output: (id, o) => this.jobs.output(own(id), o),
+      output: (id, o) => this.jobs.output(own(id), o, conv.id),
       stop: (id) => {
         const part = own(id);
-        if (!this.jobs.stop(part.id, t().jobs.stoppedByAgent(agent.name)))
-          return `The background job "${part.name}" (${part.id}) is not running: it ${part.status}.`;
+        // Only this chat's: a branch's copy of a card names a job that goes on in the chat it was started in.
+        if (this.jobs.get(part.id)?.convId !== conv.id || !this.jobs.stop(part.id, t().jobs.stoppedByAgent(agent.name)))
+          return `The background job "${part.name}" (${part.id}) is not running in this chat: it ${part.status}.`;
         return `Stopping the background job "${part.name}" (${part.id}). Its card says once it stopped; you are not woken for it.`;
       },
     };
@@ -2129,17 +2137,18 @@ export class Orchestrator {
     }
     const agent = conv.agents.find((a) => a.id === job.agentId);
     const text = t().jobs.wakeMessage(agent?.name, job.part.name, job.part.status);
-    const event = jobEventText(job.part, job.agentName);
+    const event = jobEventText(job.part, job.agentName, this.jobs.endTail(job));
     const replying = this.runs.has(conv.id) || this.starting.has(conv.id);
     if (replying || conv.pause || checksHold(conv.messages) || !this.mayStart(conv)) {
       if ((conv.queue?.length ?? 0) >= MAX_QUEUE) return woke('none');
-      this.enqueue(conv, text, undefined, { job: event });
+      this.enqueue(conv, text, undefined, { job: { event, unattended: job.unattended } });
       // Held by something that lets go by itself (a settings change, an apply, a fixed command): looked at again.
       if (!replying && !conv.pause && !checksHold(conv.messages)) this.retryJobWake(conv.id);
       return woke('queued');
     }
     woke('woke');
     this.start(conv, text, { keepTeam: true, queue: true, event, eventSource: 'job', refuseApprovals: job.unattended }).catch((err) => {
+      woke('none');
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
       this.emitStatus(conv.id);
     });
@@ -3768,7 +3777,13 @@ export class Orchestrator {
       tracked,
       request,
       job,
-    }: { scheduled?: boolean; event?: ScheduledEvent; tracked?: TrackedRun; request?: TaskRequest; job?: string },
+    }: {
+      scheduled?: boolean;
+      event?: ScheduledEvent;
+      tracked?: TrackedRun;
+      request?: TaskRequest;
+      job?: { event: string; unattended: boolean };
+    },
   ): void {
     const queue = (conv.queue ??= []);
     if (queue.length >= MAX_QUEUE) throw new HttpError(409, t().queueFull(MAX_QUEUE));
@@ -3786,7 +3801,7 @@ export class Orchestrator {
       ...(scheduled ? { scheduled: true } : {}),
       ...(scheduled ? event : {}),
       // A background job's end, which Harness Relay sends (`jobEnded()`).
-      ...(job !== undefined ? { event: job, eventSource: 'job' as const } : {}),
+      ...(job ? { event: job.event, eventSource: 'job' as const, ...(job.unattended ? { jobUnattended: true as const } : {}) } : {}),
       // A tracking schedule's message: the run that sends it is that time's run (`carriedTracking`).
       ...(scheduled && tracked ? { tracked } : {}),
     });
@@ -3860,7 +3875,8 @@ export class Orchestrator {
     const eligible = scheduledQueueOnly ? conv.queue.filter((m) => m.scheduled) : conv.queue;
     if (!eligible.length) return false;
     // Only the schedule's message waits: nobody may be watching this run either.
-    const unattended = eligible.every((m) => m.scheduled) && conv.schedule?.approvals !== 'ask';
+    // So does a job's end that a run nobody watched started (an automation's).
+    const unattended = eligible.every((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.jobUnattended)));
     this.startInBackground(conv, { queue: true, scheduledQueueOnly, keepTeam: true, refuseApprovals: unattended });
     return true;
   }
@@ -4094,6 +4110,9 @@ export class Orchestrator {
       conv.id,
       dropped.map((m) => m.id),
     );
+    // Their background jobs stop, nobody woken: the cards that followed them are gone.
+    for (const m of dropped)
+      for (const p of m.parts) if (p.type === 'job' && this.jobs.get(p.id)?.convId === conv.id) this.jobs.stop(p.id, t().jobs.stopped);
     // What those replies asked to send goes with them, and the notes they saved are set aside.
     this.outbox?.discardFor(
       conv.id,
@@ -4275,7 +4294,7 @@ export class Orchestrator {
         lockRoots,
         ...(dropTeamWorktrees ? { dropTeamWorktrees } : {}),
         // Only while nothing the user wrote starts it: when they write, they are here.
-        ...(opts.refuseApprovals && posted.every((m) => m.scheduled) ? { refuseApprovals: true } : {}),
+        ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
         ...(planning ? { designs: true } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
         ...(planning && opts.designSchedule && conv.schedule ? { designFor: conv.schedule.text } : {}),
@@ -4478,7 +4497,7 @@ export class Orchestrator {
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
     // Background jobs never outlive the server: their cards say so, and nobody is woken.
-    this.jobs.stopAll(t().jobs.serverStopped);
+    this.jobs.stopAll(() => t().jobs.serverStopped);
     for (const id of [...this.jobWakeRetries.keys()]) this.clearJobWake(id);
   }
 
@@ -5996,7 +6015,7 @@ export class Orchestrator {
 
   /** One of the user's own messages waits in the queue: they are here, and decide what comes next. */
   private userWaits(conv: Conversation): boolean {
-    return (conv.queue ?? []).some((m) => !m.scheduled);
+    return (conv.queue ?? []).some(byUser);
   }
 
   /**
@@ -6862,7 +6881,7 @@ export class Orchestrator {
    */
   private deliverBefore(conv: Conversation, run: Run, recipients: AgentConfig[]): void {
     if (run.fixChecks) return;
-    if (this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly }).some((m) => !m.scheduled)) {
+    if (this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly }).some(byUser)) {
       run.refuseApprovals = false;
       run.unattended = undefined;
       // What the lead agent approved before it is reviewed again in its light ("Approve for me").
@@ -6919,7 +6938,7 @@ export class Orchestrator {
     this.store.saveMeta(conv);
     this.emitConversation(conv);
     if (only || planning || pause.mode !== conv.settings.mode) return undefined;
-    const replies = posted.filter((m) => !m.scheduled);
+    const replies = posted.filter(byUser);
     if (replies.some((m) => parseMentions(textOf(m), conv.agents).some((a) => !pause.askers.includes(a.id)))) return undefined;
     const byId = (id: string) => conv.agents.find((a) => a.id === id);
     // An answer to one of several agents that wait (a steps card): it alone goes on, in the round it

@@ -64,6 +64,7 @@ import {
   ATTACHMENT_LIMITS,
   FOLDER_MIME_TYPE,
   JOB_STATUSES,
+  LANGS,
   MEMORY_BASES,
   MEMORY_STATES,
   PERMISSION_ORDER,
@@ -84,7 +85,7 @@ import { readProposal } from '../shared/scheduleProposal';
 import { searchTerms, snippetAround, termsIn } from '../shared/search';
 import { nul, transaction, type Database } from './db';
 import { reviewText } from '../shared/review';
-import { currentLang, t } from './i18n';
+import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
 import { builtinPresets } from './presets';
 
@@ -589,6 +590,7 @@ function jobData(json: string | null): Omit<JobPart, 'type'> {
     ...(metrics && Object.keys(metrics).length ? { metrics } : {}),
     wake: d.wake !== false,
     ...(woke ? { woke } : {}),
+    ...(LANGS.includes(d.lang as Lang) ? { lang: d.lang as Lang } : {}),
   };
 }
 
@@ -1070,8 +1072,16 @@ export class Store {
       for (const r of jobs) {
         const data = parseJson<Record<string, unknown>>(r.data, {});
         if (data.status !== 'running') continue;
+        // Said in the language of the turn that started it.
+        const lang = LANGS.includes(data.lang as Lang) ? (data.lang as Lang) : currentLang();
         expire.run(
-          JSON.stringify({ ...data, status: 'stopped', reason: t().jobs.serverStopped, woke: 'none', endedAt: Date.now() }),
+          JSON.stringify({
+            ...data,
+            status: 'stopped',
+            reason: withLang(lang, () => t().jobs.serverStopped),
+            woke: 'none',
+            endedAt: Date.now(),
+          }),
           r.message_id,
           r.idx,
         );
