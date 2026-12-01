@@ -501,13 +501,13 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `PUT /api/conversations/:id/group` | `{ groupId, confirmTask? }` → `{ ok }`：把對話放進側邊欄群組（`null` 代表「其他」），同一串分支的其他對話也一起移過去；群組不存在時回 404；進出任務群組的移動沒有 `confirmTask: true`（使用者確認過提醒）時回 409。使用者移動過的對話不會再自動分類 |
 | `PUT /api/conversations/:id/task-purpose` | `{ purpose }`（最多 300 字；`''` 清掉）→ `{ ok }`：使用者寫的任務群組裡這條線負責什麼（agent 寫的不會蓋掉它）；對話不在任務群組時回 409 |
 | `PUT /api/conversations/:id/pin` | `{ pinned }` → `{ ok }`：把對話釘選在側邊欄最上面（`true`）或取消釘選（`false`）；已釘選的對話再釘選一次，會保留原本的釘選時間。兩者都不算動態：`updatedAt` 不變。`pinned` 不是布林值時回 400。對話列表帶有 `pinnedAt` |
-| `GET /api/groups` | → `ConversationGroup[]`，依建立順序（預設群組「其他」不在清單中） |
+| `GET /api/groups` | → `ConversationGroup[]`，依建立順序（預設群組「其他」不在清單中）；曾是任務群組的一般群組帶著它的目標 `keptGoal` |
 | `POST /api/groups` | `{ name }` → `ConversationGroup`（名稱空白、太長或重複——包括「其他」／Other——或超過 50 個群組時回 400） |
 | `PATCH /api/groups/:id` | `{ name }` → `ConversationGroup` |
 | `DELETE /api/groups/:id` | 刪除群組；裡面的對話會移到「其他」，任務群組的看板一起刪除 |
 | `POST /api/groups/suggest` | `{ request? }`（使用者想怎麼分，如果有說：最多 4000 字）→ `GroupSuggestion`（`create`：新群組，各帶一個 `key`；`rename`：`{ id, from, name }`；`move`：`{ convId, title, from, to }`，`to` 是群組的 id、新群組的 key，或 `null` 表示「其他」；`reason`、`meta`）：首席 agent 讀取群組，以及每個分支家族各一個對話（最早的那個，取最近使用的 300 個家族），建議怎麼整理，唯讀，在自己的空資料夾裡執行；只回傳能採用的建議（名稱已被使用、編號對不到、搬了等於沒搬，以及沒有對話要搬進去的新群組都會略過）；什麼都不會改變（還沒有對話或說明太長時 400；首席 agent 的 CLI 失敗或回覆無法使用時 503；被停止時 409：請求關閉，或來了更新的請求） |
 | `POST /api/groups/reorganize` | `{ create?: [{ key, name }], rename?: [{ id, name }], move?: [{ convId, to }] }`（`to`：群組的 id、`create` 裡的 `key`，或 `null` 表示「其他」）→ `{ groups, created }`：把使用者採用的建議在同一個交易裡一起套用：每次搬移都會帶著對話的整個家族，算是使用者自己的選擇（首席 agent 不會再幫它分類）；名稱已被使用或無效、key 不對或超過 50 個群組（400），或群組、對話不存在（404），或有進出任務群組的移動（409）時整個拒絕，什麼都不改 |
-| `PUT /api/groups/:id/task` | `{ task: boolean, goal? }`（目標最多 2000 字）→ `ConversationGroup`，是任務群組時帶 `task`（`{ goal, since }`）：把群組轉成任務群組（裡面的對話成為任務的線，只會收到之後傳的任務訊息），或改回一般群組（目標、各線負責什麼、卡片和訊息都留著）；`task` 不是布林值或目標太長時回 400 |
+| `PUT /api/groups/:id/task` | `{ task: boolean, goal? }`（目標最多 2000 字）→ `ConversationGroup`，是任務群組時帶 `task`（`{ goal, since }`）：把群組轉成任務群組（裡面的對話成為任務的線，只會收到之後傳的任務訊息），或改回一般群組（刪除卡片和訊息、各線離開任務，目標留作 `keptGoal`）；`task` 不是布林值、目標太長，或任務群組會沒有目標時（一般群組沒給目標、或給了空白目標）回 400 |
 | `GET /api/groups/:id/task` | → `TaskBoard`：目標、各線（`TaskThread[]`，含各自負責什麼）、依欄排列的卡片、最新 100 則任務訊息，以及每條線有幾則訊息在等（`waiting`）；一般群組回 409 |
 | `POST /api/groups/:id/task/cards` | `{ title, notes?, status?, threadId? }` → `TaskCard`（排在該欄最後，預設 `todo`；`threadId` 必須是任務的線；看板已有 200 張卡片時回 409） |
 | `PATCH /api/groups/:id/task/cards/:cardId` | `{ title?, notes?, status?, threadId? }`（`threadId: null`：沒人負責）→ `TaskCard`（換欄時排到新欄最後）；看板上沒有這張卡片時回 404 |

@@ -3822,6 +3822,11 @@ export interface ConversationGroup {
    * other messages. Absent: a plain group.
    */
   task?: TaskGroupInfo;
+  /**
+   * A plain group that was a task group: the goal it had, kept for when it is made one again (the
+   * dialog offers it, as a task group needs a goal). Absent on a task group (see `task.goal`).
+   */
+  keptGoal?: string;
 }
 
 /** The longest group name, and the most groups there can be. */

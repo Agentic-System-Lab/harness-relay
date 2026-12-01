@@ -328,6 +328,44 @@ a.group-board {
   min-width: 0;
 }
 
+/* The title, and Edit and Delete at the top right, in the middle of the title's first line: the icon
+   buttons (28) half their 5.5px over the title's 22.5px line on each side, which keeps the row the
+   line's height; the last icon's drawing lines up with the card's content edge. */
+.task-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.task-card-head .task-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.task-card-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-block: -2.75px;
+  margin-right: -7px;
+}
+
+.task-card-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-card-form input,
+.task-card-form textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.task-card-form textarea {
+  resize: vertical;
+}
+
 .task-card-title {
   margin: 0;
   font-weight: 600;
@@ -544,15 +582,29 @@ a.task-badge span {
   .task-new-card select,
   .task-new-card input,
   .task-composer-to select,
-  .task-purpose-form input {
+  .task-purpose-form input,
+  .task-card-form input,
+  .task-card-form .small-button {
     min-height: 44px;
   }
 
   .task-board .task-purpose .icon-button,
-  .task-board .task-goal .icon-button,
-  .task-board .task-card-delete {
+  .task-board .task-goal .icon-button {
     width: 44px;
     height: 44px;
+  }
+
+  /* A card's Edit and Delete, 44 each, reaching into the card's padding above and beside them rather
+     than making the title's row taller. */
+  .task-card-tools .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .task-card-tools {
+    gap: 0;
+    margin-block: -10.75px;
+    margin-right: -15px;
   }
 
   .task-waiting .small-button,

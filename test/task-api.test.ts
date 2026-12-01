@@ -86,13 +86,18 @@ describe('task groups API', () => {
     expect(board).toMatchObject({ groupId: group.id, name: 'Launch', goal: 'Ship v2', cards: [], messages: [], waiting: {} });
     const plain = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }));
     expect(plain.task).toBeUndefined();
-    // Made a task group again from the dialog, its goal field empty: the goal it had comes back.
-    const again = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' }));
+    // A plain group again keeps the goal it had, which the dialog offers when it is made one again.
+    expect(plain.keptGoal).toBe('Ship v2');
+    // A task group needs a goal: none given (an empty field), it stays a plain group.
+    const none = await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' });
+    expect(none.status).toBe(400);
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task).toBeUndefined();
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true })).status).toBe(400);
+    const again = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship v2' }));
     expect(again.task?.goal).toBe('Ship v2');
-    // On a task group, an empty goal clears it.
-    expect((await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' }))).task?.goal).toBe(
-      '',
-    );
+    // On a task group, an empty goal is refused: changed, never cleared; none given keeps it.
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' })).status).toBe(400);
+    expect((await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true }))).task?.goal).toBe('Ship v2');
     await send('PUT', `/api/groups/${group.id}/task`, { task: false });
     expect((await get(`/api/groups/${group.id}/task`)).status).toBe(409);
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: 'yes' })).status).toBe(400);

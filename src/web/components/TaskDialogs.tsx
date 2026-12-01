@@ -8,17 +8,19 @@ import '../taskBoard.css';
 
 /**
  * Making a sidebar group a task group (design §10.1): what changes for the agents of its chats, what to
- * keep out of it, and the task's goal (optional). Nothing changes until the user confirms.
+ * keep out of it, and the task's goal, which it needs (the one it had before is offered again). Nothing
+ * changes until the user confirms.
  */
 export function TaskGroupDialog({ group, onClose, onDone }: { group: ConversationGroup; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const k = t.taskGroup;
-  const [goal, setGoal] = useState(group.task?.goal ?? '');
+  const initial = group.task?.goal ?? group.keptGoal ?? '';
+  const [goal, setGoal] = useState(initial);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const make = async () => {
-    if (busy) return;
+    if (busy || !goal.trim()) return;
     setBusy(true);
     setError('');
     try {
@@ -36,7 +38,7 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group: Conversatio
     <DialogShell
       title={k.makeTitle(group.name)}
       onClose={onClose}
-      dirty={goal.trim() !== (group.task?.goal ?? '')}
+      dirty={goal.trim() !== initial}
       closeDisabled={busy}
       portal
       className="task-dialog"
@@ -45,7 +47,7 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group: Conversatio
           <button type="button" className="ghost" onClick={close} disabled={busy}>
             {t.common.cancel}
           </button>
-          <button type="button" className="primary relay-dialog-primary" data-autofocus disabled={busy} onClick={() => void make()}>
+          <button type="button" className="primary relay-dialog-primary" disabled={busy || !goal.trim()} onClick={() => void make()}>
             {k.make}
           </button>
         </>
@@ -63,6 +65,8 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group: Conversatio
       <label className="task-dialog-field">
         <span className="task-dialog-label">{k.goalLabel}</span>
         <textarea
+          data-autofocus
+          required
           value={goal}
           rows={3}
           maxLength={TASK_LIMITS.goalChars}

@@ -294,7 +294,8 @@ interface GroupRow {
 }
 
 function groupOfRow(r: GroupRow): ConversationGroup {
-  return { id: r.id, name: r.name, ...(r.task_since !== null ? { task: { goal: r.task_goal ?? '', since: r.task_since } } : {}) };
+  if (r.task_since !== null) return { id: r.id, name: r.name, task: { goal: r.task_goal ?? '', since: r.task_since } };
+  return { id: r.id, name: r.name, ...(r.task_goal ? { keptGoal: r.task_goal } : {}) };
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
@@ -2229,11 +2230,11 @@ export class Store {
   // Task groups ----------------------------------------------------------------------
 
   /**
-   * Makes a group a task group (`on`), keeping when it first became one, or a plain group again; its
-   * goal, purposes, cards and messages stay either way. Its conversations, as threads of the task, get
-   * only the messages sent from now on. `goal`: a new goal (`''` clears it), except that a plain group
-   * made a task group again with no goal given (the dialog's empty field) keeps the one it had. Returns
-   * whether there was such a group.
+   * Makes a group a task group (`on`), keeping when it first became one, or a plain group again, which
+   * deletes its cards and messages and takes its conversations out of the task (their purposes cleared);
+   * its goal is kept (`keptGoal`). Its conversations, as threads of the task, get only the messages sent
+   * from now on. `goal`: a new goal; none given keeps the one it had (the route refuses a task group
+   * without one). Returns whether there was such a group.
    */
   setTaskGroup(id: string, on: boolean, goal?: string, now = Date.now()): boolean {
     return transaction(this.db, () => {
@@ -2241,6 +2242,11 @@ export class Store {
       if (!was) return false;
       if (on && !was.task && !goal) goal = undefined;
       if (!on) {
+        // A plain group again: its board's cards and its messages are deleted, and its chats leave the task
+        // (what each handled cleared), as when it is deleted; its goal is kept, for the dialog to offer.
+        this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
+        this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
         this.db.prepare('UPDATE conversation_groups SET task_since = NULL WHERE id = ?').run(id);
         return true;
       }

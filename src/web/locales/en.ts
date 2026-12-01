@@ -719,8 +719,8 @@ export const en: Messages = {
       'You see every message and card, and can change them yourself.',
     ],
     makeRisk:
-      'A chat’s conversation is never shared as a whole, but its members may put parts of it in a message or a card. Only put chats in a task group whose content the other chats may know.',
-    goalLabel: 'Goal of the task (optional)',
+      'Members may copy what their own chat holds (what you pasted, files or mail they read) into task messages or cards, which the members of every other chat in the group read. Keep out any chat holding what the others should not know (personal data, another client’s information, a password pasted into the chat).',
+    goalLabel: 'Goal of the task',
     goalHelp: 'A sentence or two on what the work should achieve; members split the work by it.',
     goalPlaceholder: 'e.g. Turn this week’s meeting notes into a one-page summary and send it to the team',
     makeFailed: (message) => `Could not make it a task group: ${message}`,
@@ -730,7 +730,7 @@ export const en: Messages = {
     intoRisks: (name) => [
       `From their next turn, its members see the goal and board of "${name}", and the other chats’ titles, what each one handles and the messages sent to it.`,
       'The other chats’ members see its title and what it handles, and can send it messages; its members can change the board and send messages to the other chats.',
-      'Parts of its conversation may end up in task messages or cards, where the other chats read them. If it holds anything that should not be shared (passwords, personal data, another client’s information), don’t move it in.',
+      'Its members may copy what this chat holds (what you pasted, files or mail they read) into task messages or cards, which the other chats’ members read. If it holds what they should not know (personal data, another client’s information, a password pasted into the chat), don’t move it in.',
     ],
     outRisks: (name) => [
       `Its members no longer get the board and messages of "${name}", and can no longer send messages or change the board. What they already read stays in its conversation; it is not forgotten.`,
@@ -765,6 +765,8 @@ export const en: Messages = {
     emptyColumn: 'No cards',
     moveCard: (title) => `Column of "${title}"`,
     assignCard: (title) => `Chat that handles "${title}"`,
+    editCard: (title) => `Edit "${title}"`,
+    cardNotes: 'Notes (optional)',
     deleteCard: (title) => `Delete "${title}"`,
     confirmDeleteCard: (title) => `Delete the card "${title}"? This cannot be undone.`,
     byAgent: (name) => `Added by @${name}`,
@@ -778,7 +780,7 @@ export const en: Messages = {
     send: 'Send',
     turnBack: 'Make it a plain group',
     confirmTurnBack: (name) =>
-      `Make "${name}" a plain group? Members no longer see the task’s goal, board and messages. The board and messages are kept, and come back if you make it a task group again.`,
+      `Make "${name}" a plain group? Members no longer see the task’s goal, board and messages. The board’s cards and the task messages are deleted, which cannot be undone.`,
     gone: 'This task group is gone: it may have been deleted or made a plain group.',
     backHome: 'Go to the home page',
     failed: (message) => `Could not do it: ${message}`,

@@ -1556,6 +1556,8 @@ export function createApp({
     const b = await body<{ task?: unknown; goal?: unknown }>(c);
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
+    // A task group needs a goal: given now, or the one it has (never cleared).
+    if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
     store.setTaskGroup(group.id, b.task, goal);
     return c.json(store.getGroup(group.id));
   });

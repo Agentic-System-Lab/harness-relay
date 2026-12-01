@@ -32,7 +32,7 @@ import {
 } from '../sidebar';
 import type { ConvStatus } from '../locales/zh-TW';
 import { convStatus, relativeTime } from '../util';
-import { BoardIcon, BranchIcon, ChevronIcon, ClockIcon, FolderIcon, FolderPlusIcon, PencilIcon, PinIcon } from './icons';
+import { BoardIcon, BranchIcon, ChevronIcon, ClockIcon, FolderIcon, FolderPlusIcon, PencilIcon, PinIcon, TrashIcon } from './icons';
 import { TaskGroupDialog, TaskMoveDialog } from './TaskDialogs';
 import { taskMove, type TaskMove } from '../taskGroups';
 import { LogoSpinner } from './Logo';
@@ -436,8 +436,14 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
             </select>
           </span>
         )}
-        <button className="icon-button conv-delete" aria-label={t.sidebar.deleteConversation} onClick={() => onDelete(c)}>
-          ×
+        <button
+          type="button"
+          className="icon-button conv-delete"
+          aria-label={t.sidebar.deleteConversation}
+          title={t.sidebar.deleteConversation}
+          onClick={() => onDelete(c)}
+        >
+          <TrashIcon size={15} />
         </button>
       </div>
     );

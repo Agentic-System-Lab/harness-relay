@@ -14,7 +14,7 @@ import { hashFor } from '../route';
 import { boardColumns, boardProgress, taskThreads } from '../taskGroups';
 import { convStatus, relativeTime } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, PencilIcon } from './icons';
+import { BoardIcon, PencilIcon, TrashIcon } from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
@@ -289,6 +289,7 @@ function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => 
       className="task-goal-form"
       onSubmit={(e) => {
         e.preventDefault();
+        if (!draft.trim()) return;
         setBusy(true);
         void onSave(draft.trim()).then((saved) => {
           setBusy(false);
@@ -319,7 +320,8 @@ function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => 
         <button type="button" className="ghost" onClick={() => setEditing(false)} disabled={busy}>
           {t.common.cancel}
         </button>
-        <button type="submit" className="primary" disabled={busy}>
+        {/* A task group needs its goal: changed, never cleared. */}
+        <button type="submit" className="primary" disabled={busy || !draft.trim()}>
           {t.common.save}
         </button>
       </div>
@@ -498,14 +500,124 @@ function CardItem({
   card: TaskCard;
   threads: ConversationSummary[];
   threadTitle: string | undefined;
-  onChange: (change: { status?: TaskCardStatus; threadId?: string | null }) => Promise<boolean>;
+  onChange: (change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) => Promise<boolean>;
   onDelete: () => void;
 }) {
   const { t } = useI18n();
   const k = t.taskGroup;
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(card.title);
+  const [notes, setNotes] = useState(card.notes ?? '');
+  const [busy, setBusy] = useState(false);
+  const titleField = useId();
+  const notesField = useId();
+  // Back on the pencil once the editor closes, so that the keyboard stays where it was.
+  const editButton = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!editing && refocus.current) {
+      refocus.current = false;
+      editButton.current?.focus();
+    }
+  }, [editing]);
+  const close = () => {
+    refocus.current = true;
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <article className={`task-card task-status-${card.status}`}>
+        <form
+          className="task-card-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = title.trim();
+            if (!value || busy) return;
+            const change = {
+              ...(value !== card.title ? { title: value } : {}),
+              ...(notes.trim() !== (card.notes ?? '') ? { notes: notes.trim() } : {}),
+            };
+            if (!Object.keys(change).length) return close();
+            setBusy(true);
+            void onChange(change).then((saved) => {
+              setBusy(false);
+              // Kept open on a failure, with what was typed.
+              if (saved) close();
+            });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              close();
+            }
+          }}
+        >
+          <label htmlFor={titleField} className="visually-hidden">
+            {k.cardTitle}
+          </label>
+          <input
+            id={titleField}
+            autoFocus
+            value={title}
+            maxLength={TASK_LIMITS.cardTitleChars}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <label htmlFor={notesField} className="visually-hidden">
+            {k.cardNotes}
+          </label>
+          <textarea
+            id={notesField}
+            rows={2}
+            value={notes}
+            placeholder={k.cardNotes}
+            maxLength={TASK_LIMITS.cardNotesChars}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+          <div className="task-form-actions">
+            <button type="button" className="ghost small-button" onClick={close} disabled={busy}>
+              {t.common.cancel}
+            </button>
+            <button type="submit" className="primary small-button" disabled={busy || !title.trim()}>
+              {t.common.save}
+            </button>
+          </div>
+        </form>
+      </article>
+    );
+  }
+
   return (
     <article className={`task-card task-status-${card.status}`}>
-      <p className="task-card-title">{card.title}</p>
+      {/* Edit and Delete at the top right, in the middle of the title's first line (design 10.8). */}
+      <div className="task-card-head">
+        <p className="task-card-title">{card.title}</p>
+        <div className="task-card-tools">
+          <button
+            ref={editButton}
+            type="button"
+            className="icon-button"
+            aria-label={k.editCard(card.title)}
+            title={k.editCard(card.title)}
+            onClick={() => {
+              setTitle(card.title);
+              setNotes(card.notes ?? '');
+              setEditing(true);
+            }}
+          >
+            <PencilIcon size={14} />
+          </button>
+          <button
+            type="button"
+            className="icon-button task-card-delete"
+            aria-label={k.deleteCard(card.title)}
+            title={k.deleteCard(card.title)}
+            onClick={onDelete}
+          >
+            <TrashIcon size={14} />
+          </button>
+        </div>
+      </div>
       {card.notes && <p className="task-card-notes muted small">{card.notes}</p>}
       <p className="task-card-meta muted small">
         {threadTitle ?? k.nobody}
@@ -535,15 +647,6 @@ function CardItem({
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          className="icon-button task-card-delete"
-          aria-label={k.deleteCard(card.title)}
-          title={k.deleteCard(card.title)}
-          onClick={onDelete}
-        >
-          ×
-        </button>
       </div>
     </article>
   );

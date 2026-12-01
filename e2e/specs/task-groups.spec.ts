@@ -56,7 +56,11 @@ test.describe('task groups', () => {
     await launch.getByRole('button', { name: 'Make it a task group' }).click();
     const make = page.getByRole('dialog', { name: 'Make "Launch" a task group' });
     await expect(make).toContainText('A task group splits one piece of work across several chats');
+    // It needs a goal: the field first, and nothing to confirm until one is written.
+    await expect(make.getByRole('textbox')).toBeFocused();
+    await expect(make.getByRole('button', { name: 'Make it a task group' })).toBeDisabled();
     await make.getByRole('textbox').fill('Ship the v2 API');
+    await expect(make.getByRole('button', { name: 'Make it a task group' })).toBeEnabled();
     await make.getByRole('button', { name: 'Make it a task group' }).click();
     await expect(make).toHaveCount(0);
     await expect(launch.locator('.group-task')).toBeVisible();
@@ -128,7 +132,20 @@ test.describe('task groups', () => {
     const todo = page.getByRole('region', { name: 'To do' });
     await expect(todo).toContainText('Write the docs');
     await todo.getByRole('combobox', { name: 'Column of "Write the docs"' }).selectOption('done');
-    await expect(page.getByRole('region', { name: 'Done' })).toContainText('Write the docs');
+    const done = page.getByRole('region', { name: 'Done' });
+    await expect(done).toContainText('Write the docs');
+    // Its pencil edits its title and notes in place; Escape leaves it as it was, Save keeps the change.
+    await done.getByRole('button', { name: 'Edit "Write the docs"' }).click();
+    await done.getByRole('textbox', { name: 'Card title' }).fill('Write the API docs');
+    await done.getByRole('textbox', { name: 'Card title' }).press('Escape');
+    await expect(done).toContainText('Write the docs');
+    await expect(done.getByRole('button', { name: 'Edit "Write the docs"' })).toBeFocused();
+    await done.getByRole('button', { name: 'Edit "Write the docs"' }).click();
+    await done.getByRole('textbox', { name: 'Card title' }).fill('Write the API docs');
+    await done.getByRole('textbox', { name: 'Notes (optional)' }).fill('Endpoints and errors');
+    await done.getByRole('button', { name: 'Save' }).click();
+    await expect(done.locator('.task-card-title')).toHaveText('Write the API docs');
+    await expect(done.locator('.task-card-notes')).toHaveText('Endpoints and errors');
 
     // API's member gets the task and the message at its next turn; then it no longer waits.
     await page.goto(`${relay.base}/#/c/${apiChat}`);
@@ -148,7 +165,10 @@ test.describe('task groups', () => {
     await expect(page.locator('.task-thread')).toHaveCount(1);
 
     // Made a plain group again from the board.
-    page.once('dialog', (d) => void d.accept());
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('cannot be undone');
+      void d.accept();
+    });
     await page.getByRole('button', { name: 'Make it a plain group' }).click();
     await expect(page.locator('.task-board')).toContainText('This task group is gone');
     await expect(launch.locator('.group-task')).toHaveCount(0);
@@ -198,12 +218,43 @@ test.describe('task groups', () => {
         page.getByRole('textbox', { name: '卡片標題' }),
         page.getByRole('combobox', { name: '由哪個對話負責', exact: true }),
         page.getByRole('combobox', { name: '「收齊週一到週五的筆記」在哪一欄' }),
-        page.getByRole('button', { name: '刪除「收齊週一到週五的筆記」' }),
         page.getByRole('button', { name: '編輯「整理會議筆記」負責什麼' }),
         page.getByRole('button', { name: '編輯目標' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
+      // A card's Edit and Delete: icons at its top right, 44 each by touch, Delete last at the card's edge,
+      // in the middle of the title's first line without making its row taller; Delete asks first.
+      const edit = page.getByRole('button', { name: '編輯「收齊週一到週五的筆記」' });
+      const del = page.getByRole('button', { name: '刪除「收齊週一到週五的筆記」' });
+      // In the middle of the screen, clear of the band at its top, its column at the row's start (where the
+      // row stops a column at).
+      await del.evaluate((el) => el.closest('.task-column')!.scrollIntoView({ block: 'center', inline: 'start', behavior: 'instant' }));
+      await expect(del).toBeInViewport({ ratio: 1 });
+      const place = await del.evaluate((el) => {
+        const card = el.closest('.task-card')!;
+        const [pencil, trash] = [...card.querySelectorAll('.task-card-tools button')].map((b) => b.getBoundingClientRect());
+        const title = card.querySelector('.task-card-title')!;
+        const t = title.getBoundingClientRect();
+        const line = parseFloat(getComputedStyle(title).lineHeight);
+        const head = card.querySelector('.task-card-head')!.getBoundingClientRect();
+        return {
+          sizes: [pencil!.width, pencil!.height, trash!.width, trash!.height],
+          order: trash!.left >= pencil!.right - 0.5,
+          right: card.getBoundingClientRect().right - trash!.right,
+          middle: trash!.top + trash!.height / 2 - (t.top + line / 2),
+          rowHeight: head.height - t.height,
+        };
+      });
+      expect(place.sizes).toEqual([44, 44, 44, 44]);
+      expect(place.order).toBe(true);
+      expect(Math.abs(place.right)).toBeLessThanOrEqual(4);
+      expect(Math.abs(place.middle)).toBeLessThanOrEqual(1);
+      expect(place.rowHeight).toBeLessThanOrEqual(0.5);
+      await expect(edit).toBeVisible();
+      page.once('dialog', (d) => void d.dismiss());
+      await del.tap();
+      await expect(page.locator('.task-card')).toHaveCount(1);
       // A card moved to Done by touch.
       await page.getByRole('combobox', { name: '「收齊週一到週五的筆記」在哪一欄' }).selectOption('done');
       await expect(page.getByRole('region', { name: '完成' })).toContainText('收齊週一到週五的筆記');
@@ -214,6 +265,7 @@ test.describe('task groups', () => {
         await relay.api(`/api/groups/${group.id}/task/messages`, { body: { text } });
       await expect(page.locator('.task-message')).toHaveCount(3);
       const band = page.locator('.task-band');
+      await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
       await expect(band).toHaveClass(/\btop\b/);
       await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
       await expect(band).toHaveClass(/\bnamed\b/);

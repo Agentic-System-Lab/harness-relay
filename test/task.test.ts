@@ -110,7 +110,8 @@ describe('task groups in the store', () => {
     store.setTaskGroup('g', true, undefined, 2000);
     expect(store.getGroup('g')!.task).toEqual({ goal: 'Ship v2', since: 1000 });
     store.setTaskGroup('g', false);
-    expect(store.listGroups()).toEqual([{ id: 'g', name: 'Launch' }]);
+    // A plain group again, the goal it had kept for when it is made one again (the dialog offers it).
+    expect(store.listGroups()).toEqual([{ id: 'g', name: 'Launch', keptGoal: 'Ship v2' }]);
     store.setTaskGroup('g', true, undefined, 3000);
     expect(store.getGroup('g')!.task).toEqual({ goal: 'Ship v2', since: 3000 });
     expect(store.setTaskGroup('missing', true)).toBe(false);
@@ -156,6 +157,23 @@ describe('task groups in the store', () => {
     expect(store.deleteTaskCard('g', c.id)).toBe(true);
     expect(store.deleteTaskCard('g', c.id)).toBe(false);
     expect(store.taskCards('g').map((x) => x.id)).toEqual([b.id, a.id]);
+  });
+
+  it('made a plain group again, deletes its cards and messages and takes its chats out of the task, keeping its goal', () => {
+    store.createGroup({ id: 'g', name: 'Launch' });
+    store.setTaskGroup('g', true, 'Ship v2');
+    conv('c1', 'Schema');
+    store.moveToGroup('c1', 'g');
+    store.setTaskPurpose('c1', 'Designs the tables', 'user');
+    store.addTaskCard('g', { title: 'A', status: 'todo', threadId: 'c1', author: { kind: 'user' } });
+    store.addTaskMessage('g', { text: 'Hello' });
+    expect(store.taskBoard('g')).toMatchObject({ cards: [{ title: 'A' }], messages: [{ text: 'Hello' }] });
+    store.setTaskGroup('g', false);
+    expect(store.getGroup('g')).toEqual({ id: 'g', name: 'Launch', keptGoal: 'Ship v2' });
+    store.setTaskGroup('g', true);
+    expect(store.taskBoard('g')).toMatchObject({ goal: 'Ship v2', cards: [], messages: [] });
+    // What it handled is cleared.
+    expect(store.taskThreads('g')).toEqual([{ id: 'c1', title: 'Schema' }]);
   });
 
   it('holds at most TASK_LIMITS.cards cards', () => {
