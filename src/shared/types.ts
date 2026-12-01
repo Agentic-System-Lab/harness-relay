@@ -1328,6 +1328,11 @@ export interface FileRoot {
   agentId?: string;
   /** Which working directory it is, or is a worktree of: its place in `cwdsOf()` (absent: 0). */
   cwd?: number;
+  /**
+   * Where the panel opens in it (with `/`): a chat working in a project's folder has the project's folder as
+   * its root, opened at its own folder (`chats/<name>`), so that ↑ goes up to the project's.
+   */
+  start?: string;
 }
 
 /** Whether Grok trusts a folder (`POST /api/providers/grok/folder-trust`). */
@@ -3827,6 +3832,8 @@ export interface ConversationGroup {
    * dialog offers it, as a task group needs a goal). Absent on a task group (see `task.goal`).
    */
   keptGoal?: string;
+  /** The folder it had as a project, offered again when it is made one (a project's folder is set once). */
+  keptRoot?: string;
 }
 
 /** The longest group name, and the most groups there can be. */
@@ -3840,6 +3847,13 @@ export interface TaskGroupInfo {
   goal: string;
   /** When the user made it a task group. */
   since: number;
+  /** Its board's cards, done and in all, when it has any (the sidebar's "1/5"). */
+  progress?: { done: number; total: number };
+  /**
+   * The project's folder (its root: docs/architecture.md, "Project folders"): each of its chats works in a folder of
+   * its own in it (`chats/<name>`). Absent for a project made before folders, until the user sets one.
+   */
+  root?: string;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -3850,6 +3864,8 @@ export interface TaskThread {
   /** What it is for in the task, and who said so (an agent's never replaces the user's). */
   purpose?: string;
   purposeBy?: 'user' | 'agent';
+  /** It works in a folder of its own in the project's (docs/architecture.md, "Project folders"): it can share it. */
+  folder?: boolean;
 }
 
 /** A task board card's column, in the board's order. */
@@ -3901,7 +3917,45 @@ export interface TaskBoard {
   messages: TaskMessage[];
   /** How many messages wait for each thread (by its id): sent to it, or to every thread, since its agents last took theirs. */
   waiting: Record<string, number>;
+  /** The lead member's plan for its chats, while it is being made, waits for the user, or failed. */
+  plan?: ProjectPlan;
+  /** The project's folder (`TaskGroupInfo.root`). */
+  root?: string;
 }
+
+/**
+ * How a new project starts (New project): the lead member plans its chats and the user reviews them first
+ * (`review`), the lead member plans them and they start at once (`auto`), or the user starts them (`manual`).
+ * In each, the user can start a chat in it or step into one at any time.
+ */
+export const PROJECT_STARTS = ['review', 'auto', 'manual'] as const;
+export type ProjectStart = (typeof PROJECT_STARTS)[number];
+
+/** A chat the lead member plans for a project: its title, what it handles, and its first message. */
+export interface PlannedThread {
+  title: string;
+  purpose: string;
+  message: string;
+}
+
+/**
+ * The lead member's plan for a project's chats, kept with the project until its chats start or the user
+ * sets it aside: being made, proposed (waiting for the user's review), or failed (why, in `error`).
+ */
+export interface ProjectPlan {
+  /** `starting`: its chats are being started (the user's Start, or at once with `auto`). */
+  state: 'planning' | 'proposed' | 'starting' | 'failed';
+  /** `auto`: its chats start as soon as it is made, without the user's review. */
+  mode: 'review' | 'auto';
+  /** How the lead member would go about the goal, in a few sentences. */
+  direction?: string;
+  threads?: PlannedThread[];
+  error?: string;
+  at: number;
+}
+
+/** A plan's sizes: the most chats it proposes, and how long each part may be. */
+export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
 
 /** What one task block of a reply did (`MessagePart` `task`). */
 export type TaskPartAction =
@@ -3914,6 +3968,8 @@ export type TaskPartAction =
       status: 'sent' | 'skipped';
       /** `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text. */
       reason?: 'unknown-thread' | 'self' | 'empty';
+      /** How many secrets were blanked in it before the other threads saw it (`taskGroups.ts`). */
+      hidden?: number;
     }
   | {
       kind: 'card';
@@ -3926,12 +3982,30 @@ export type TaskPartAction =
       thread?: string;
       /** Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board holds `TASK_LIMITS.cards`. */
       skipped?: 'unknown-card' | 'unknown-thread' | 'empty' | 'full';
+      /** How many secrets were blanked in its title. */
+      hidden?: number;
     }
   | {
       kind: 'purpose';
       text: string;
       /** `user`: the user wrote this thread's purpose, which only they change; `empty`. */
       skipped?: 'user' | 'empty';
+      /** How many secrets were blanked in it. */
+      hidden?: number;
+    }
+  | {
+      /** The chat's folder shared with the project's (docs/architecture.md, "Project folders"): `<task-share>`, or the user's. */
+      kind: 'share';
+      /** What changed and why, as the agent (or nobody, for the user's) wrote it. */
+      text: string;
+      /** `shared`: its changes are in the project's folder; `refused`: not, and why (`reason`); `skipped`: nothing to do. */
+      status: 'shared' | 'refused' | 'skipped';
+      /** The files it changed (a project's path, with `/`). */
+      files?: string[];
+      /** `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `nothing`; `no-folder`. */
+      reason?: 'secret' | 'conflict' | 'nothing' | 'no-folder';
+      /** What was found, a line each (`secret`), or git's reason (`conflict`). */
+      detail?: string;
     };
 
 /** Task groups' sizes. */

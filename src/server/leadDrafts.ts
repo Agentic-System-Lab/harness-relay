@@ -10,6 +10,7 @@ import {
   type GroupSuggestion,
   type GroupSuggestionRequest,
   type MessageMeta,
+  type PlannedThread,
   type Provider,
   type ScheduleDraftRequest,
   type ScheduleRevision,
@@ -36,6 +37,7 @@ import {
   type PlannerContext,
 } from './planner';
 import { RUN_TMP_PREFIXES } from './protect';
+import { PROJECT_PLAN_BRIEFING, PROJECT_PLAN_SCHEMA, buildProjectPlanPrompt, decideProjectPlan } from './projectPlan';
 import { SCHEDULE_BRIEFING, SCHEDULE_SCHEMA, buildSchedulePrompt, decideSchedule } from './scheduleDraft';
 import { DATA_DIR, type SettingsStore } from './settings';
 import type { Store } from './store';
@@ -55,7 +57,7 @@ import { serverTimeZone, validDirectories, validateAgents, validateChecks } from
  * stops it too.
  */
 
-export type DraftKind = 'template' | 'checks' | 'schedule' | 'groups';
+export type DraftKind = 'template' | 'checks' | 'schedule' | 'groups' | 'project';
 
 /** What the drafts need of the planner: what the lead may staff a team with (`PlannerSource.context`). */
 export interface DraftPlanner {
@@ -71,6 +73,13 @@ interface DraftRun {
   /** The folders it reads (team checks' project; the first is where it runs); none: an empty one of its own. */
   cwds?: string[];
   signal?: AbortSignal;
+}
+
+/** A project's plan as the lead agent made it, and what its run cost. */
+export interface ProjectPlanDraft {
+  direction: string;
+  threads: PlannedThread[];
+  meta: MessageMeta;
 }
 
 interface DraftAnswer {
@@ -227,6 +236,21 @@ export class LeadDrafts {
       signal,
     });
     return this.decide(() => ({ ...decideOrganize(answer.raw, groups, conversations), meta: answer.meta }));
+  }
+
+  /**
+   * A new project's chats: the direction the lead agent would take and the chats it plans, each with its
+   * title, what it handles and its first message (`projectPlan.ts`), in an empty folder of its own.
+   */
+  async project(o: { groupId: string; name: string; goal: string; request?: string }, signal?: AbortSignal): Promise<ProjectPlanDraft> {
+    const answer = await this.run({
+      key: `project.${o.groupId}`,
+      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request),
+      systemPrompt: PROJECT_PLAN_BRIEFING,
+      outputSchema: PROJECT_PLAN_SCHEMA,
+      signal,
+    });
+    return this.decide(() => ({ ...decideProjectPlan(answer.raw), meta: answer.meta }));
   }
 
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */

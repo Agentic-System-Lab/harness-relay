@@ -19,6 +19,7 @@ import {
   send,
   settled,
   submitFirstQuestion,
+  openNewAutomation,
 } from '../support/app';
 import { relaySandbox } from '../support/clis';
 import { en } from '../../src/web/locales/en';
@@ -489,7 +490,7 @@ test.describe('team checks', () => {
     expect(chat.settings.checks).toEqual({ protectedPaths: ['.env', '*.pem'], fromDefault: true });
 
     // So does a new automation (under its summary's More settings); removed there, it has none.
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     await page.getByRole('textbox', { name: 'What should the team do?' }).fill('Check the build');
     await flowNext(page).click();
     await flowNext(page).click();

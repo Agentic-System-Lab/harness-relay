@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type {
@@ -32,6 +32,8 @@ import type {
   MemoryPartNote,
   HandoverPart,
   OutboxItem,
+  PlannedThread,
+  TaskPartAction,
   ProgressStatus,
   Provider,
   ScheduleProposal,
@@ -115,6 +117,7 @@ import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
 import { splitTask, type TaskOp } from '../shared/task';
 import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, taskNow } from './taskGroups';
+import { knownSecrets } from './projectSecrets';
 import {
   defaultFixedCommandDeps,
   dropPin,
@@ -243,10 +246,23 @@ import {
   type CheckCommandPlace,
 } from './checkCommands';
 import { privateRoots } from './agents/open';
-import { protectedReads } from './protect';
+import { agentProtectedReads, protectedReads } from './protect';
+import {
+  chatsDir,
+  copyChatFiles,
+  makeChatFolder,
+  projectBranch,
+  projectBroughtNote,
+  projectConflictNote,
+  projectHead,
+  secretFilesIn,
+  secretsInChange,
+} from './projectFolders';
+import { redactKeyFormats, redactValues } from './redact';
 import { DATA_DIR, OPEN_HOMES_DIR, type SettingsStore } from './settings';
 import type { Store, TaskRequest } from './store';
 import {
+  applyOnto,
   applyPatch,
   addCheckTree,
   applyPatchIn,
@@ -266,6 +282,7 @@ import {
   warmUp,
   wouldWarm,
   removeWorktree,
+  treeOf,
   snapshot,
   worktreeChanged,
   worktreeCwd,
@@ -2522,8 +2539,8 @@ export class Orchestrator {
    * they did as a `task` part. A reply that failed or was stopped sends nothing, and its blocks never
    * show as text. Outside a task group, the blocks stay in the text: its agents were never told of them.
    */
-  private takeTask(conv: Conversation, msg: ChatMessage, agent: AgentConfig, apply: boolean): void {
-    if (!this.store.taskGroupOf(conv.id)) return;
+  private takeTask(conv: Conversation, msg: ChatMessage, agent: AgentConfig, apply: boolean): string[] {
+    if (!this.store.taskGroupOf(conv.id)) return [];
     const ops: TaskOp[] = [];
     for (let i = msg.parts.length - 1; i >= 0; i--) {
       const part = msg.parts[i]!;
@@ -2534,12 +2551,57 @@ export class Orchestrator {
       if (split.text) part.text = split.text;
       else msg.parts.splice(i, 1);
     }
-    if (!ops.length || !apply) return;
-    const done = applyTaskOps(this.store, conv, agent, ops.slice(0, TASK_LIMITS.blocksPerReply));
-    if (!done?.actions.length) return;
+    if (!ops.length || !apply) return [];
+    const taken = ops.slice(0, TASK_LIMITS.blocksPerReply);
+    // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once.
+    const shares = taken.flatMap((op) => (op.kind === 'share' ? [op.text] : []));
+    const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), this.threadSecrets(conv, agent));
+    if (done?.actions.length) this.addTaskActions(msg, done.groupId, done.name, done.actions);
+    return shares;
+  }
+
+  /** Adds what a reply's task blocks did to its project card (made when it has none). */
+  private addTaskActions(msg: ChatMessage, groupId: string, name: string, actions: TaskPartAction[]): void {
     const earlier = msg.parts.find((p) => p.type === 'task');
-    if (earlier && earlier.type === 'task' && earlier.groupId === done.groupId) earlier.actions.push(...done.actions);
-    else msg.parts.push({ type: 'task', ...done });
+    if (earlier && earlier.type === 'task' && earlier.groupId === groupId) earlier.actions.push(...actions);
+    else msg.parts.push({ type: 'task', groupId, name, actions });
+  }
+
+  /** A reply's `<task-share>` blocks: its chat's folder shared with the project's (`shareWork()`), said on its card. */
+  private async shareFromReply(conv: Conversation, msg: ChatMessage, agent: AgentConfig, shares: string[]): Promise<void> {
+    if (!shares.length) return;
+    const group = this.store.taskGroupOf(conv.id);
+    if (!group) return;
+    let action: TaskPartAction;
+    try {
+      action = await this.shareWork(conv.id, shares.join('\n'), agent);
+    } catch (err) {
+      console.warn('[orchestrator] could not share a chat with its project:', (err as Error).message);
+      action = { kind: 'share', text: shares.join('\n'), status: 'refused', reason: 'conflict', detail: (err as Error).message };
+    }
+    this.addTaskActions(msg, group.id, group.name, [action]);
+  }
+
+  /**
+   * The values this thread knows are secret, blanked wherever its agents write them for the other threads:
+   * in its working directories' `.env` files, what its CLI's run is given, and its folder's saved secrets
+   * (`projectSecrets.ts`). Each part that cannot be read adds nothing.
+   */
+  private threadSecrets(conv: Conversation, agent?: AgentConfig): string[] {
+    let env: NodeJS.ProcessEnv = {};
+    try {
+      // The user's share: what any of its members' runs is given.
+      for (const a of agent ? [agent] : conv.agents) Object.assign(env, this.settings.env(a.provider, a.account));
+    } catch {
+      // Its account gone: what it was given is not known.
+    }
+    let saved: string[] = [];
+    try {
+      saved = Object.values(this.settings.handoffs.values(this.handoffFolder(conv)));
+    } catch {
+      // The credential store could not be read.
+    }
+    return knownSecrets({ folders: cwdsOf(conv.settings), env, saved });
   }
 
   /** The schedule an agent proposed in a reply, while it waits for the user (404: none; 409: dealt with already). */
@@ -3379,6 +3441,280 @@ export class Orchestrator {
   }
 
   /**
+   * Gives a chat of a project that has a folder a folder of its own there (`makeChatFolder()`: a checkout of
+   * the project as it is now, `chats/<name>`), as its working directory (its other ones stay), and keeps
+   * the project's snapshot it was made from (`task_base`). `copyFrom`: its old folder, whose files git does
+   * not ignore are copied over (a chat moving in; its old folder is not changed). Nothing when the chat
+   * already works in a folder of this project, or the project has no folder. Returns whether it got one.
+   */
+  async giveProjectFolder(convId: string, root: string, copyFrom?: string): Promise<boolean> {
+    const conv = this.store.get(convId);
+    if (!conv) return false;
+    const chats = chatsDir(root);
+    if (this.store.taskBase(convId) && (conv.settings.cwd === chats || conv.settings.cwd.startsWith(chats + sep))) return false;
+    const { path, base } = await makeChatFolder(root, conv.title, convId);
+    try {
+      if (copyFrom && existsSync(copyFrom)) await copyChatFiles(copyFrom, path, [path, chats]);
+    } catch (err) {
+      await removeWorktree(root, path, projectBranch(convId)).catch(() => undefined);
+      throw err;
+    }
+    conv.settings = { ...conv.settings, cwd: path };
+    this.store.saveMeta(conv);
+    this.store.setTaskBase(convId, base);
+    return true;
+  }
+
+  /**
+   * What a member's run may not read, beyond what every run may not (`agentProtectedReads()`): the folders
+   * other chats work in in a project (of any project), other chats' parallel worktrees, and in its own
+   * project's folder the files whose names say they hold secrets (`secretFilesIn()`).
+   */
+  private projectDenials(conv: Conversation): string[] {
+    const mine = cwdsOf(conv.settings);
+    const own = Object.values(conv.worktrees ?? {})
+      .flat()
+      .map((w) => w.path);
+    const holds = (dir: string, path: string) => path === dir || path.startsWith(dir + sep);
+    // Every chat's folder in a project's chats/ (one that left its project too), and every chat's working in one.
+    const roots = this.store.listGroups().flatMap((g) => g.task?.root ?? g.keptRoot ?? []);
+    const inChats = roots.flatMap((root) => {
+      try {
+        return readdirSync(chatsDir(root), { withFileTypes: true })
+          .filter((d) => d.isDirectory())
+          .map((d) => join(chatsDir(root), d.name));
+      } catch {
+        return [];
+      }
+    });
+    const others = [
+      ...new Set([
+        ...inChats,
+        ...this.store
+          .projectFolders()
+          .filter((f) => f.id !== conv.id)
+          .map((f) => f.cwd),
+      ]),
+    ].filter((dir) => !mine.some((m) => holds(dir, m) || holds(m, dir)));
+    const worktrees = join(DATA_DIR, 'worktrees');
+    let theirs: string[] = [];
+    try {
+      theirs = readdirSync(worktrees)
+        .filter((d) => d !== conv.id)
+        .map((d) => join(worktrees, d))
+        .filter((d) => !own.some((p) => holds(d, p)));
+    } catch {
+      // No worktrees yet.
+    }
+    const root = this.store.taskGroupOf(conv.id)?.task?.root;
+    return [...others, ...theirs, ...(root ? secretFilesIn(root) : [])];
+  }
+
+  /** One share or bringing in at a time in each project's folder (by its root): their git commands and its files. */
+  private projectLocks = new Map<string, Promise<unknown>>();
+
+  private inProject<T>(root: string, run: () => Promise<T>): Promise<T> {
+    const before = this.projectLocks.get(root) ?? Promise.resolve();
+    const next = before.catch(() => undefined).then(run);
+    this.projectLocks.set(root, next);
+    void next.finally(() => {
+      if (this.projectLocks.get(root) === next) this.projectLocks.delete(root);
+    });
+    return next;
+  }
+
+  /**
+   * Shares a chat's folder with its project's (docs/architecture.md, "Project folders"): its files recorded on its
+   * branch (`commitWorktree()`), the change since the project's snapshot its folder is based on checked (a file
+   * whose name says it holds secrets, a line holding a key in its maker's format or a value the chat knows is
+   * secret, unless the user said to share anyway: `force`; then the project's changes since, by `checkPatch()`),
+   * applied to the project's folder, which is then recorded; the other chats' changes come back into its folder
+   * (`applyOnto()`), after which it is based on the project as it is, and a project message tells the other chats.
+   * `by`: the agent that wrote `<task-share>`, or the user (the board). Never applies anything partly.
+   */
+  async shareWork(convId: string, summary: string, by?: AgentConfig, force = false): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
+    const conv = this.store.get(convId);
+    const group = this.store.taskGroupOf(convId);
+    const root = group?.task?.root;
+    const base = this.store.taskBase(convId);
+    const known = conv ? this.threadSecrets(conv, by) : [];
+    const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text.slice(0, TASK_LIMITS.messageChars);
+    const result = (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => ({
+      kind: 'share' as const,
+      text: blanked,
+      ...r,
+    });
+    if (!conv || !group || !root || !base) return result({ status: 'skipped', reason: 'no-folder' });
+    return this.inProject(root, async () => {
+      const branch = projectBranch(convId);
+      await commitWorktree(root, conv.settings.cwd, branch, blanked || 'Shared with the project');
+      const tip = await worktreeHead(root, branch);
+      const changed = await diffFiles(root, base, tip);
+      const files = changed.map((f) => f.path);
+      if (!changed.length) return result({ status: 'skipped', reason: 'nothing' });
+      if (!force) {
+        const found = await secretsInChange(root, base, tip, changed, known);
+        if (found.length) return result({ status: 'refused', reason: 'secret', files, detail: found.join('\n') });
+      }
+      let patch;
+      try {
+        patch = await checkPatch(root, base, tip);
+      } catch (err) {
+        if (err instanceof HttpError && err.status === 409)
+          return result({ status: 'refused', reason: 'conflict', files, detail: err.message });
+        throw err;
+      }
+      if (!patch) return result({ status: 'skipped', reason: 'nothing' });
+      await applyPatch(patch);
+      const head = await projectHead(root);
+      // The others' changes since its folder's base come back (the folder as recorded, `tip`, to the project now).
+      const back = await applyOnto(root, tip, head.commit, conv.settings.cwd).catch(() => ({ conflict: '' }));
+      if (!back || 'files' in back) this.store.setTaskBase(convId, head.commit);
+      this.store.addTaskMessage(
+        group.id,
+        {
+          ...(by ? { from: { threadId: convId, title: conv.title, name: by.name } } : {}),
+          text: `${t().projectShared(files.length)}${blanked ? `: ${blanked}` : ''}\n${files.join(', ')}`.slice(
+            0,
+            TASK_LIMITS.messageChars,
+          ),
+        },
+        Date.now(),
+      );
+      return result({ status: 'shared', files });
+    });
+  }
+
+  /**
+   * Brings the project's changes since a chat's folder's base into its folder, at the start of its members'
+   * turns (`applyOnto()`): then its folder is based on the project as it is. Returns what its turn is told: the
+   * files brought in, or (the chat changed the same lines) that they could not be; nothing when nothing changed.
+   */
+  private async bringProjectIn(conv: Conversation): Promise<string | undefined> {
+    const root = this.store.taskGroupOf(conv.id)?.task?.root;
+    const base = this.store.taskBase(conv.id);
+    if (!root || !base) return undefined;
+    return this.inProject(root, async () => {
+      const head = await projectHead(root);
+      if (head.tree === (await treeOf(root, base))) return undefined;
+      const brought = await applyOnto(root, base, head.commit, conv.settings.cwd);
+      if (!brought) {
+        this.store.setTaskBase(conv.id, head.commit);
+        return undefined;
+      }
+      if ('files' in brought) {
+        this.store.setTaskBase(conv.id, head.commit);
+        return projectBroughtNote(brought.files.map((f) => f.path));
+      }
+      return projectConflictNote(brought.conflict);
+    });
+  }
+
+  /** The lead agent's plans for projects' chats under way, by project: stopped when the user sets one aside. */
+  private planning = new Map<string, AbortController>();
+
+  /**
+   * Has the lead agent plan a project's chats (New project's choice; again on the board's Plan again), in the
+   * background: the plan is kept with the project as it is being made (`ProjectPlan`, `planning`), then
+   * proposed for the user's review on its board, or, with `auto`, its chats started at once
+   * (`startPlannedThreads()`). A failure is kept too, with why. A plan already under way is stopped first.
+   */
+  planProject(groupId: string, mode: 'review' | 'auto', request = ''): void {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    this.planning.get(groupId)?.abort();
+    const abort = new AbortController();
+    this.planning.set(groupId, abort);
+    this.store.setTaskPlan(groupId, { state: 'planning', mode, at: Date.now() });
+    const mine = () => this.planning.get(groupId) === abort;
+    void (async () => {
+      try {
+        const plan = await this.drafts.project({ groupId, name: group.name, goal: group.task!.goal, request }, abort.signal);
+        if (!mine() || !this.store.getGroup(groupId)?.task) return;
+        if (mode === 'auto') {
+          // Shown as starting until its chats started; a failure on the way is kept as one, with why.
+          this.store.setTaskPlan(groupId, { state: 'starting', mode, direction: plan.direction, threads: plan.threads, at: Date.now() });
+          await this.startPlannedThreads(groupId, plan.threads, true);
+          if (mine()) this.store.setTaskPlan(groupId, null);
+        } else {
+          this.store.setTaskPlan(groupId, { state: 'proposed', mode, direction: plan.direction, threads: plan.threads, at: Date.now() });
+        }
+      } catch (err) {
+        if (!mine() || abort.signal.aborted || !this.store.getGroup(groupId)?.task) return;
+        this.store.setTaskPlan(groupId, { state: 'failed', mode, error: (err as Error).message, at: Date.now() });
+      } finally {
+        if (mine()) this.planning.delete(groupId);
+      }
+    })();
+  }
+
+  /** Sets a project's plan aside: stops it while it is being made, and forgets it. */
+  dropProjectPlan(groupId: string): void {
+    this.planning.get(groupId)?.abort();
+    this.planning.delete(groupId);
+    if (this.store.getGroup(groupId)) this.store.setTaskPlan(groupId, null);
+  }
+
+  /**
+   * Starts a project's planned chats: each a new chat in the project, named after its title, what it handles
+   * said as its agents', with auto team (the lead agent designs each one's team, used at once) on the settings
+   * New chat starts with (Approve for me in the default folders, read-only where edit mode is refused there;
+   * Settings' default team checks), its first message sent. `suggested`: the lead agent wrote it and the user
+   * did not review it (the review of approvals never takes it for the user's words). A chat whose run could not
+   * start is removed again. Returns their ids.
+   */
+  async startPlannedThreads(groupId: string, threads: readonly PlannedThread[], suggested: boolean): Promise<string[]> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (!this.store.getGroup(groupId)?.task) throw new HttpError(404, t().groupNotFound);
+    const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const checks = this.settings.checksDefault;
+    const base = {
+      mode: 'roundtable' as const,
+      rounds: 1,
+      maxHops: 8,
+      autoTeam: true,
+      autoConfirm: true,
+      ...(checks ? { checks: { ...structuredClone(checks), fromDefault: true } } : {}),
+    };
+    let settings = validateSettings({ ...base, ...levelSettings('auto', {}) }, where);
+    if (relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined) {
+      settings = validateSettings({ ...base, permission: 'read-only' }, where);
+    }
+    const ids: string[] = [];
+    for (const thread of threads) {
+      const now = Date.now();
+      const chat: Conversation = {
+        id: randomUUID(),
+        title: thread.title,
+        createdAt: now,
+        updatedAt: now,
+        agents: [],
+        settings: structuredClone(settings),
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      this.store.create(chat);
+      try {
+        this.store.moveToGroup(chat.id, groupId);
+        const root = this.store.getGroup(groupId)?.task?.root;
+        if (root) await this.giveProjectFolder(chat.id, root);
+        if (thread.purpose) this.store.setTaskPurpose(chat.id, thread.purpose, 'agent');
+        if (suggested) this.suggestedNext.add(chat.id);
+        await this.send(chat.id, thread.message);
+        ids.push(chat.id);
+      } catch (err) {
+        if (!this.runs.has(chat.id)) this.store.delete(chat.id);
+        throw err;
+      } finally {
+        this.suggestedNext.delete(chat.id);
+      }
+    }
+    return ids;
+  }
+
+  /**
    * Send the schedule's message in a new conversation: a copy of this one's team, settings (lead review
    * included, as the schedule has it), "always allow" answers and sidebar group (the lead agent does
    * not sort it), named after it and the time it came due, which says where it comes from. Whatever this conversation is doing — replying, waiting
@@ -3901,6 +4237,14 @@ export class Orchestrator {
       throw err;
     }
     this.store.placeBranch(id, kind === 'topic' ? conv.id : id, kind === 'topic');
+    // A branch that joined a project with a folder works in a folder of its own there, with its source's files.
+    const joined = this.store.taskGroupOf(id)?.task?.root;
+    if (joined) {
+      await this.giveProjectFolder(id, joined, conv.settings.cwd).catch((err) =>
+        console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
+      );
+      chat = this.store.get(id) ?? chat;
+    }
     // The diffs of the copied replies stay viewable here, also once the original is deleted.
     const byRoot = new Map<string, string[]>();
     for (const m of messages) {
@@ -4485,6 +4829,8 @@ export class Orchestrator {
     }
     const within = (a: string, b: string) => a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
     for (const held of this.dirLocks.keys()) if (within(folder, held) || within(held, folder)) return true;
+    // A project's folder while a share is applied there, or its changes are brought into a chat's.
+    for (const root of this.projectLocks.keys()) if (within(folder, root) || within(root, folder)) return true;
     return false;
   }
 
@@ -7305,6 +7651,11 @@ export class Orchestrator {
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
         const tasked = taskNow(this.store, conv, seen);
         taskReadSeq = tasked?.readSeq;
+        // The project's changes since its folder's base, brought into this chat's folder first (a project's).
+        const brought = await this.bringProjectIn(conv).catch((err: Error) => {
+          console.warn("[orchestrator] could not bring a project's changes into a chat's folder:", err.message);
+          return undefined;
+        });
         prompt = buildTurnPrompt(
           conv,
           agent,
@@ -7312,7 +7663,7 @@ export class Orchestrator {
           !state.sessionId,
           {
             ...info,
-            notes: [...noted.notes, ...outcomes.notes, ...tried.notes],
+            notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
             ...(handoffs ? { handoffs: handoffs.text } : {}),
             ...(scheduled ? { schedule: scheduled.text } : {}),
             ...(tasked?.task !== undefined ? { task: tasked.task } : {}),
@@ -7362,6 +7713,9 @@ export class Orchestrator {
       const model = await this.modelFor(agent.provider, agent.model, account);
       // The member's own limit, the one its CLI has.
       const limits = agentLimitsFor(agent.provider, agent.limits);
+      // The other chats' folders in projects, and the project's secret files, kept from it (below full access).
+      // (None on Windows, as the runs' other protected paths: no sandbox there reads them.)
+      const denied = conv.settings.permission === 'full' || process.platform === 'win32' ? [] : this.projectDenials(conv);
       // Over loopback HTTP for the CLIs that keep its token in memory (`GATEWAY_OVER_HTTP`), else the stdio
       // program; below full access, a CLI whose sandbox holds its MCP servers gets no stdio stand-in
       // (`GATEWAY_SANDBOXED_MCP`), and one with no HTTP way at all none (`GATEWAY_FULL_ACCESS_ONLY`).
@@ -7451,6 +7805,9 @@ export class Orchestrator {
           attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
           mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
           readDirs: tools.skills.map((s) => s.dir),
+          ...(denied.length
+            ? { protectedPaths: [...(isOpenProvider(agent.provider) ? protectedReads() : agentProtectedReads()), ...denied] }
+            : {}),
           ...(onSteer ? { onSteer } : {}),
         });
         spent = addUsage(spent, result);
@@ -7495,8 +7852,9 @@ export class Orchestrator {
       // ask marker, a steps block and a <progress> block end it.
       this.takeMemory(conv, msg, agent);
       takeSchedule(msg);
-      // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread.
-      this.takeTask(conv, msg, agent, true);
+      // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
+      // then its share with the project's folder.
+      await this.shareFromReply(conv, msg, agent, this.takeTask(conv, msg, agent, true));
       // Secrets asked for and fixed commands proposed wait for the user, as a question does.
       const handedOff = this.takeHandoffs(conv, msg, agent, { automation: Boolean(run.unattended) });
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
@@ -7535,7 +7893,8 @@ export class Orchestrator {
         // Its notes and a schedule it proposed are kept, as from any reply, finished or not.
         this.takeMemory(conv, msg, agent);
         takeSchedule(msg);
-        this.takeTask(conv, msg, agent, !failed);
+        const repairShares = this.takeTask(conv, msg, agent, !failed);
+        if (!failed) await this.shareFromReply(conv, msg, agent, repairShares);
         if (!failed) {
           if (this.takeHandoffs(conv, msg, agent, { again: true })) asks = true;
           if (takeAsk(msg)) asks = true;

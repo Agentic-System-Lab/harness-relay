@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import type { ConversationGroup, ConversationSummary } from '../../shared/types';
 import { GROUP_LIMITS } from '../../shared/types';
 import { api } from '../api';
-import type { Route } from '../App';
+import { navigate, type Route } from '../App';
 import { useI18n, useT } from '../i18n';
 import { scheduleTrouble, sidebarScheduleTitle } from '../schedule';
 import {
@@ -32,10 +32,23 @@ import {
 } from '../sidebar';
 import type { ConvStatus } from '../locales/zh-TW';
 import { convStatus, relativeTime } from '../util';
-import { BoardIcon, BranchIcon, ChevronIcon, ClockIcon, FolderIcon, FolderPlusIcon, PencilIcon, PinIcon, TrashIcon } from './icons';
+import {
+  BoardIcon,
+  BranchIcon,
+  ChevronIcon,
+  ClockIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  MoreIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  TrashIcon,
+} from './icons';
+import { MenuButton, type MenuItem } from './MenuButton';
 import { TaskGroupDialog, TaskMoveDialog } from './TaskDialogs';
 import { taskMove, type TaskMove } from '../taskGroups';
-import { LogoSpinner } from './Logo';
+import { Logo, LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 
 interface Props {
@@ -49,6 +62,8 @@ interface Props {
   /** Groups or conversations changed: load them again. */
   onChanged: () => void;
   onDelete: (c: ConversationSummary) => void;
+  /** The lead agent's suggestions for the groups (once there are conversations to organize). */
+  onOrganize?: () => void;
 }
 
 /**
@@ -189,11 +204,13 @@ function GroupNameField({
 }
 
 /**
- * The conversations in their groups: the pinned ones first (each also in its group), then the user's
- * groups, then "Other". In a group, each conversation branched from another is under it, and a family
- * of them is dragged between groups as one.
+ * The conversations in their sections (design 8.4, 10.6, 10.8): the pinned ones first (each also in its
+ * place), then the projects (task groups), each name opening its board, then the user's groups, then
+ * "Other". A group or project with no conversations takes one line. In a group, each conversation branched
+ * from another is under it, and a family of them is moved as one. Each row's actions are in its ⋯ menu
+ * (shown on hover with a mouse, always by touch); while a conversation is dragged, where it can go lights up.
  */
-export function SidebarGroups({ route, conversations, pins, onPin, groups, seen, onChanged, onDelete, onBranch }: Props) {
+export function SidebarGroups({ route, conversations, pins, onPin, groups, seen, onChanged, onDelete, onBranch, onOrganize }: Props) {
   const { t, lang } = useI18n();
   const [collapsed, setCollapsed] = useState(readCollapsedGroups);
   const [folded, setFolded] = useState(readCollapsedBranches);
@@ -207,8 +224,21 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
   const [warning, setWarning] = useState<TaskMove | null>(null);
   /** The group being made a task group (its dialog open). */
   const [making, setMaking] = useState<ConversationGroup | null>(null);
+  /** The row whose ⋯ menu is open: its buttons stay shown meanwhile. */
+  const [menuFor, setMenuFor] = useState<string | null>(null);
 
   useEffect(() => setMoves((m) => settleMoves(m, conversations)), [conversations]);
+
+  // A project made since the sidebar was drawn (here, on the home page, from a group's ⋯): the list goes back
+  // to its top, where it is listed first. Not for the ones there at its first drawing.
+  const knownProjects = useRef<Set<string> | null>(null);
+  const listTop = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const ids = groups.filter((g) => g.task).map((g) => g.id);
+    const known = knownProjects.current;
+    knownProjects.current = new Set(ids);
+    if (known && ids.some((id) => !known.has(id))) listTop.current?.closest('.conv-list')?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [groups]);
 
   // The conversation opened is in view: hidden branches that hold it open, once, when it is listed
   // (a new branch is listed a moment after it opens).
@@ -288,6 +318,17 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
     onChanged();
   };
 
+  /** A project made a plain group again, as on its board: asked first, its cards and messages deleted. */
+  const turnPlain = async (group: ConversationGroup) => {
+    if (!confirm(t.taskGroup.confirmTurnBack(group.name))) return;
+    try {
+      await api.setTaskGroup(group.id, false);
+    } catch (e) {
+      alert(t.taskGroup.failed((e as Error).message));
+    }
+    onChanged();
+  };
+
   const dropProps = (section: GroupSection) => {
     const key = sectionKey(section);
     const carries = (e: DragEvent) => e.dataTransfer.types.includes(DRAG_TYPE);
@@ -311,11 +352,14 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
     };
   };
 
-  const empty = !conversations.length && !groups.length;
   const pinned = pinnedConversations(conversations, pins);
   /** The family being dragged: it moves as one. */
   const draggingFamily = new Set(dragging ? familyIds(conversations, dragging) : []);
   const sizes = familySizes(conversations);
+  // Projects newest first, so a new one is at the top (and in view: below).
+  const projects = sections.filter((s) => s.group?.task).sort((a, b) => b.group!.task!.since - a.group!.task!.since);
+  const plain = sections.filter((s) => s.group && !s.group.task);
+  const other = sections.find((s) => !s.group)!;
 
   /** The button that shows or hides what was branched from a conversation, with how many there are. */
   const foldButton = (node: ConvNode) => {
@@ -342,6 +386,29 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
     );
   };
 
+  /** Where a conversation can be moved to, from its ⋯ menu: the projects, the groups, then Other. */
+  const destinations = (c: ConversationSummary): MenuItem[] => {
+    const current = shownIn.get(c.id) ?? null;
+    const to = (id: string | null) => () => void move(c.id, id);
+    return [
+      ...projects.map(({ group: g }) => ({
+        key: g!.id,
+        label: g!.name,
+        icon: <BoardIcon size={15} />,
+        checked: current === g!.id,
+        onSelect: to(g!.id),
+      })),
+      ...plain.map(({ group: g }) => ({
+        key: g!.id,
+        label: g!.name,
+        icon: <FolderIcon size={15} />,
+        checked: current === g!.id,
+        onSelect: to(g!.id),
+      })),
+      { key: '__other', label: t.sidebar.otherGroup, icon: <FolderIcon size={15} />, checked: current === null, onSelect: to(null) },
+    ];
+  };
+
   /**
    * A conversation's row: in its group, under the one it was branched from (`node`, `depth`), or on its
    * own among the pinned ones (no `node`).
@@ -349,13 +416,41 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
   const conversationRow = (c: ConversationSummary, node: ConvNode | undefined, depth: number) => {
     const active = route.page === 'chat' && route.id === c.id;
     const s = convStatus(c, seen[c.id]);
-    const current = shownIn.get(c.id) ?? null;
-    const moveLabel = (sizes.get(c.id) ?? 1) > 1 ? t.sidebar.moveFamilyTo(c.title) : t.sidebar.moveTo(c.title);
     const isPinned = pinnedAt(c, pins) !== undefined;
     const pinLabel = isPinned ? t.sidebar.unpin(c.title) : t.sidebar.pin(c.title);
+    const family = sizes.get(c.id) ?? 1;
+    const items: MenuItem[] = [
+      {
+        key: 'pin',
+        label: isPinned ? t.sidebar.unpinShort : t.sidebar.pinShort,
+        icon: <PinIcon size={14} upright={isPinned} />,
+        disabled: c.id in pins,
+        onSelect: () => onPin(c.id, !isPinned),
+      },
+      { key: 'branch', label: t.branchDialog.open, icon: <BranchIcon size={15} />, onSelect: () => onBranch(c.id, c.title) },
+      ...(groups.length > 0
+        ? [
+            {
+              key: 'move',
+              label: t.sidebar.moveToMenu,
+              hint: family > 1 ? t.taskGroup.familyNote(family) : undefined,
+              icon: <FolderIcon size={15} />,
+              submenu: destinations(c),
+            },
+          ]
+        : []),
+      {
+        key: 'delete',
+        label: t.sidebar.deleteConversation,
+        icon: <TrashIcon size={15} />,
+        danger: true,
+        divider: true,
+        onSelect: () => onDelete(c),
+      },
+    ];
     return (
       <div
-        className={`conv-item ${active ? 'active' : ''} ${isPinned ? 'pinned' : ''} ${draggingFamily.has(c.id) ? 'dragging' : ''}`}
+        className={`conv-item ${active ? 'active' : ''} ${isPinned ? 'pinned' : ''} ${draggingFamily.has(c.id) ? 'dragging' : ''} ${menuFor === c.id ? 'menu-open' : ''}`}
         draggable
         onDragStart={(e) => {
           e.dataTransfer.setData(DRAG_TYPE, c.id);
@@ -396,7 +491,8 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
             {relativeTime(c.updatedAt, t)}
           </span>
         </a>
-        {/* In the row's top-left corner, over it: shown on hover (always on a touch screen, and once pinned). */}
+        {/* In the row's top-left corner, over it: shown on hover with a mouse, and once pinned (by touch, the
+            ⋯ menu pins it). */}
         <button
           type="button"
           className="icon-button conv-pin"
@@ -408,43 +504,14 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
           <PinIcon size={10} upright={isPinned} />
         </button>
         {node && foldButton(node)}
-        <button
-          type="button"
-          className="icon-button conv-branch"
-          aria-label={t.branchDialog.open}
-          title={t.branchDialog.open}
-          aria-haspopup="dialog"
-          onClick={(e) => {
-            // Safari leaves pointer-clicked buttons unfocused; Escape should return here.
-            e.currentTarget.focus();
-            onBranch(c.id, c.title);
-          }}
+        <MenuButton
+          className="icon-button conv-more"
+          label={t.sidebar.moreFor(c.title)}
+          items={items}
+          onOpenChange={(open) => setMenuFor(open ? c.id : null)}
         >
-          <BranchIcon size={15} />
-        </button>
-        {groups.length > 0 && (
-          // A native menu: works with the keyboard and on touch screens, where dragging does not.
-          <span className="icon-button conv-move" title={moveLabel}>
-            <FolderIcon size={15} />
-            <select value={current ?? ''} aria-label={moveLabel} onChange={(e) => void move(c.id, e.target.value || null)}>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-              <option value="">{t.sidebar.otherGroup}</option>
-            </select>
-          </span>
-        )}
-        <button
-          type="button"
-          className="icon-button danger conv-delete"
-          aria-label={t.sidebar.deleteConversation}
-          title={t.sidebar.deleteConversation}
-          onClick={() => onDelete(c)}
-        >
-          <TrashIcon size={15} />
-        </button>
+          <MoreIcon size={16} />
+        </MenuButton>
       </div>
     );
   };
@@ -472,6 +539,119 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
     </div>
   );
 
+  /** What lights up a section while a conversation is dragged: where it can go, and where it is over. */
+  const dropClass = (key: string) => (dragging ? `drop-target ${over === key ? 'drop-over' : ''}` : '');
+
+  /** A group or a project: its row (a project's name opens its board), then its conversations. */
+  const groupBlock = (section: GroupSection) => {
+    const group = section.group!;
+    const key = sectionKey(section);
+    const isCollapsed = collapsed.has(key);
+    const count = section.conversations.length;
+    const status = isCollapsed ? groupStatus(section.conversations, seen) : undefined;
+    const project = Boolean(group.task);
+    const progress = group.task?.progress;
+    const toggleLabel = isCollapsed ? t.sidebar.expandGroup(group.name) : t.sidebar.collapseGroup(group.name);
+    const items: MenuItem[] = [
+      // A new chat that joins the project before its first turn (New chat, with the project on it).
+      ...(project
+        ? [
+            {
+              key: 'new',
+              label: t.taskGroup.newChat,
+              icon: <PlusIcon size={14} />,
+              onSelect: () => navigate({ page: 'new', group: group.id }),
+            },
+          ]
+        : []),
+      {
+        key: 'rename',
+        label: project ? t.sidebar.renameProject : t.sidebar.renameGroup,
+        icon: <PencilIcon size={14} />,
+        onSelect: () => setRenaming(group.id),
+      },
+      project
+        ? { key: 'plain', label: t.taskGroup.turnBack, icon: <FolderIcon size={15} />, onSelect: () => void turnPlain(group) }
+        : { key: 'make', label: t.taskGroup.make, icon: <BoardIcon size={15} />, onSelect: () => setMaking(group) },
+      {
+        key: 'delete',
+        label: project ? t.sidebar.deleteProject : t.sidebar.deleteGroup,
+        icon: <TrashIcon size={15} />,
+        danger: true,
+        divider: true,
+        onSelect: () => void remove(group),
+      },
+    ];
+    /** On the row's end: how far its board is, how many conversations it has, or none yet; while dragged over, what dropping does. */
+    const aside =
+      dragging && over === key ? (
+        <span className="group-drop-hint">{project ? t.sidebar.dropToConfirm : t.sidebar.dropToMove}</span>
+      ) : !count ? (
+        <span className="group-none">{t.sidebar.noChatsYet}</span>
+      ) : project ? (
+        progress ? (
+          <span className="group-count">{`${progress.done}/${progress.total}`}</span>
+        ) : null
+      ) : (
+        <span className="group-count">{count}</span>
+      );
+    return (
+      <section
+        key={key}
+        className={`conv-group ${project ? 'is-project' : ''} ${dropClass(key)} ${menuFor === key ? 'menu-open' : ''}`}
+        aria-label={group.name}
+        {...dropProps(section)}
+      >
+        {renaming === group.id ? (
+          <GroupNameField initial={group.name} onSave={(n) => rename(group, n)} onCancel={() => setRenaming(null)} />
+        ) : (
+          <div className="group-head">
+            <button
+              type="button"
+              className="group-chevron-button"
+              aria-expanded={!isCollapsed}
+              aria-label={toggleLabel}
+              title={toggleLabel}
+              onClick={() => toggle(key)}
+            >
+              <span className={`group-chevron ${isCollapsed ? '' : 'open'}`}>
+                <ChevronIcon size={14} />
+              </span>
+            </button>
+            {project ? (
+              <a className="group-link" href={`#/task/${encodeURIComponent(group.id)}`} aria-label={t.taskGroup.openBoard(group.name)}>
+                <span className="group-task" aria-hidden>
+                  <BoardIcon size={14} />
+                </span>
+                <span className="group-name">{group.name}</span>
+                {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
+                {aside}
+                <span className="group-open" aria-hidden>
+                  <ChevronIcon size={13} />
+                </span>
+              </a>
+            ) : (
+              <button type="button" className="group-toggle" aria-expanded={!isCollapsed} onClick={() => toggle(key)}>
+                <span className="group-name">{group.name}</span>
+                {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
+                {aside}
+              </button>
+            )}
+            <MenuButton
+              className="icon-button group-more"
+              label={t.sidebar.moreFor(group.name)}
+              items={items}
+              onOpenChange={(open) => setMenuFor(open ? key : null)}
+            >
+              <MoreIcon size={16} />
+            </MenuButton>
+          </div>
+        )}
+        {!isCollapsed && section.trees.map((tree) => renderNode(tree))}
+      </section>
+    );
+  };
+
   return (
     <>
       {warning && (
@@ -485,12 +665,6 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
         />
       )}
       {making && <TaskGroupDialog group={making} onClose={() => setMaking(null)} onDone={onChanged} />}
-      {/* No chats yet (9.3): one sentence; its action is New chat, right above it. */}
-      {empty && (
-        <div className="sidebar-empty pad">
-          <p className="muted small">{t.sidebar.empty}</p>
-        </div>
-      )}
       {pinned.length > 0 &&
         (() => {
           // Not a drop target: a conversation is pinned with its pin.
@@ -499,7 +673,12 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
           return (
             <section className="conv-group conv-pinned" aria-label={t.sidebar.pinned}>
               <div className="group-head">
-                <button type="button" className="group-toggle" aria-expanded={!isCollapsed} onClick={() => toggle(PINNED_KEY)}>
+                <button
+                  type="button"
+                  className="group-toggle section-toggle"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggle(PINNED_KEY)}
+                >
                   <span className={`group-chevron ${isCollapsed ? '' : 'open'}`}>
                     <ChevronIcon size={14} />
                   </span>
@@ -517,90 +696,51 @@ export function SidebarGroups({ route, conversations, pins, onPin, groups, seen,
             </section>
           );
         })()}
-      {!empty &&
-        sections.map((section) => {
-          const key = sectionKey(section);
-          const { group } = section;
-          const name = group?.name ?? t.sidebar.otherGroup;
-          const isCollapsed = collapsed.has(key);
-          const status = isCollapsed ? groupStatus(section.conversations, seen) : undefined;
-          return (
-            <section key={key} className={`conv-group ${over === key ? 'drop-over' : ''}`} aria-label={name} {...dropProps(section)}>
-              {group && renaming === group.id ? (
-                <GroupNameField initial={group.name} onSave={(n) => rename(group, n)} onCancel={() => setRenaming(null)} />
-              ) : (
-                <div className="group-head">
-                  <button type="button" className="group-toggle" aria-expanded={!isCollapsed} onClick={() => toggle(key)}>
-                    <span className={`group-chevron ${isCollapsed ? '' : 'open'}`}>
-                      <ChevronIcon size={14} />
-                    </span>
-                    {group?.task && (
-                      <span className="group-task" title={t.taskGroup.label}>
-                        <BoardIcon size={13} />
-                        <span className="visually-hidden">{t.taskGroup.label}</span>
-                      </span>
-                    )}
-                    <span className="group-name">{name}</span>
-                    <span className="group-count">{section.conversations.length}</span>
-                    {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
-                  </button>
-                  {group && (
-                    <>
-                      <button
-                        type="button"
-                        className="icon-button group-action"
-                        onClick={() => setRenaming(group.id)}
-                        aria-label={t.sidebar.renameGroup}
-                        title={t.sidebar.renameGroup}
-                      >
-                        <PencilIcon size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-button group-action danger"
-                        onClick={() => remove(group)}
-                        aria-label={t.sidebar.deleteGroup}
-                        title={t.sidebar.deleteGroup}
-                      >
-                        <TrashIcon size={14} />
-                      </button>
-                      {group.task ? (
-                        <a
-                          className="icon-button group-action group-board"
-                          href={`#/task/${encodeURIComponent(group.id)}`}
-                          aria-label={t.taskGroup.openBoard(group.name)}
-                          title={t.taskGroup.openBoard(group.name)}
-                        >
-                          <BoardIcon size={14} />
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          className="icon-button group-action"
-                          onClick={(e) => {
-                            e.currentTarget.focus();
-                            setMaking(group);
-                          }}
-                          aria-label={t.taskGroup.make}
-                          aria-haspopup="dialog"
-                          title={t.taskGroup.make}
-                        >
-                          <BoardIcon size={14} />
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-              {!isCollapsed &&
-                (section.trees.length ? (
-                  section.trees.map((tree) => renderNode(tree))
-                ) : (
-                  <p className="group-empty">{t.sidebar.dropHere}</p>
-                ))}
-            </section>
-          );
-        })}
+      <span ref={listTop} hidden />
+      {/* The three sections are always there, each with a line saying what it holds when it holds nothing yet
+          (design 9.3, 10.8): Projects, Groups (the lead member's suggestions once there are chats), Chats. */}
+      <div className="sidebar-section" role="group" aria-label={t.sidebar.projects}>
+        <div className="sidebar-section-head">
+          <span className="sidebar-section-title">{t.sidebar.projects}</span>
+        </div>
+        {projects.length ? projects.map(groupBlock) : <p className="sidebar-section-empty">{t.sidebar.noProjects}</p>}
+      </div>
+      <div className="sidebar-section" role="group" aria-label={t.sidebar.groups}>
+        <div className="sidebar-section-head">
+          <span className="sidebar-section-title">{t.sidebar.groups}</span>
+          {onOrganize && (
+            <MenuButton
+              className="icon-button sidebar-section-action"
+              label={t.sidebar.moreFor(t.sidebar.groups)}
+              items={[
+                {
+                  key: 'organize',
+                  label: t.groupsDraft.open,
+                  hint: t.sidebar.organizeHint,
+                  icon: <Logo size={16} />,
+                  onSelect: onOrganize,
+                },
+              ]}
+            >
+              <MoreIcon size={16} />
+            </MenuButton>
+          )}
+        </div>
+        {plain.length ? plain.map(groupBlock) : <p className="sidebar-section-empty">{t.sidebar.noGroups}</p>}
+      </div>
+      {/* Chats: the conversations in no group, its rows right under its name; while one is dragged out of a
+          group, it lights up as where it can go. */}
+      <section className={`conv-group conv-other ${dropClass(sectionKey(other))}`} aria-label={t.sidebar.otherGroup} {...dropProps(other)}>
+        <div className="sidebar-section-head">
+          <span className="sidebar-section-title">{t.sidebar.otherGroup}</span>
+          {dragging && over === sectionKey(other) && <span className="group-drop-hint">{t.sidebar.dropToMove}</span>}
+        </div>
+        {other.trees.length ? (
+          other.trees.map((tree) => renderNode(tree))
+        ) : (
+          <p className="sidebar-section-empty">{conversations.length ? t.sidebar.allGrouped : t.sidebar.noChats}</p>
+        )}
+      </section>
     </>
   );
 }

@@ -1,46 +1,42 @@
-import { devices, type Locator, type Page } from '@playwright/test';
-import type { ConversationGroup, ConversationSummary } from '../../src/shared/types';
+import { devices } from '@playwright/test';
+import { join } from 'node:path';
+import type { Conversation, ConversationGroup, ConversationSummary } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { finishedReply, openTeamChat, send } from '../support/app';
+import {
+  chatId,
+  chooseChatAction,
+  chooseToCreate,
+  finishedReply,
+  moveWithMenu,
+  newGroup,
+  openMenu,
+  openTeamChat,
+  rowMenu,
+  send,
+  sidebarRow,
+  submitFirstQuestion,
+} from '../support/app';
 import type { RelayServer } from '../support/relay';
 
+/** A conversation's row in a part of the sidebar, by its whole title. */
+const row = sidebarRow;
+
 /*
- * Task groups (docs/architecture.md, "Task groups"): a sidebar group made a task group, a chat moved in
- * or out only once its warning was confirmed, an agent's task blocks (a message to another thread, a
- * card) and the board that shows them, and the message reaching the other thread at its next turn.
+ * Projects, task groups inside (docs/architecture.md, "Task groups"): a new project, or a sidebar group made
+ * one, a chat moved in or out only once its warning was confirmed, an agent's task blocks (a message to
+ * another thread, a card) and the board that shows them, and the message reaching the other thread at its
+ * next turn.
  */
 
-/** Makes a group in the sidebar, as the user does, and returns its section. */
-async function newGroup(page: Page, name: string): Promise<Locator> {
-  await page.getByRole('button', { name: 'New group' }).click();
-  const field = page.getByRole('textbox', { name: 'Group name' });
-  await field.fill(name);
-  await field.press('Enter');
-  const group = page.getByRole('region', { name, exact: true });
-  await expect(group).toBeVisible();
-  return group;
-}
-
-/** A conversation's row in a part of the sidebar, by its whole title. */
-const row = (page: Page, scope: Page | Locator, title: string) =>
-  scope.locator('.conv-item').filter({ has: page.locator('.conv-title-text').getByText(title, { exact: true }) });
-
-/** Moves a chat with the folder menu on its row (shown on hover with a mouse). */
-async function moveWithMenu(page: Page, scope: Page | Locator, title: string, groupId: string): Promise<void> {
-  const r = row(page, scope, title);
-  await r.hover();
-  await r.locator('.conv-move select').selectOption(groupId);
-}
-
-/** The group the server keeps the conversation in (null: Other). */
+/** The group the server keeps the conversation in (null: Chats, in no group). */
 const groupOf = async (relay: RelayServer, id: string) =>
   (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.groupId ?? null;
 
 const groupId = async (relay: RelayServer, name: string) =>
   (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === name)!.id;
 
-test.describe('task groups', () => {
-  test('a group made a task group: chats move in only after its warning, agents message each other, and the board shows it all', async ({
+test.describe('projects', () => {
+  test('a group made a project: chats move in only after its warning, agents message each other, and the board shows it all', async ({
     page,
     relay,
   }) => {
@@ -49,26 +45,29 @@ test.describe('task groups', () => {
     const apiChat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' }, 'API');
     const launch = await newGroup(page, 'Launch');
     const launchId = await groupId(relay, 'Launch');
-    const other = page.getByRole('region', { name: 'Other', exact: true });
+    const other = page.getByRole('region', { name: 'Chats', exact: true });
 
-    // Made a task group from its board icon: the dialog says what changes, and takes the goal.
-    await launch.locator('.group-head').hover();
-    await launch.getByRole('button', { name: 'Make it a task group' }).click();
-    const make = page.getByRole('dialog', { name: 'Make "Launch" a task group' });
-    await expect(make).toContainText('A task group splits one piece of work across several chats');
+    // Made a project from its ⋯: the dialog says what changes, and takes the goal.
+    await (await rowMenu(page, launch)).getByRole('menuitem', { name: 'Make it a project' }).click();
+    const make = page.getByRole('dialog', { name: 'Make "Launch" a project' });
+    await expect(make).toContainText('A project splits one piece of work across several chats');
     // It needs a goal: the field first, and nothing to confirm until one is written.
     await expect(make.getByRole('textbox')).toBeFocused();
-    await expect(make.getByRole('button', { name: 'Make it a task group' })).toBeDisabled();
+    await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
     await make.getByRole('textbox').fill('Ship the v2 API');
-    await expect(make.getByRole('button', { name: 'Make it a task group' })).toBeEnabled();
-    await make.getByRole('button', { name: 'Make it a task group' }).click();
+    await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
+    await make.getByRole('button', { name: 'Make it a project' }).click();
     await expect(make).toHaveCount(0);
+    // Under Projects now, its name a link to its board.
+    await expect(
+      page.getByRole('group', { name: 'Projects', exact: true }).getByRole('region', { name: 'Launch', exact: true }),
+    ).toBeVisible();
     await expect(launch.locator('.group-task')).toBeVisible();
-    await expect(launch.getByRole('link', { name: 'Open the task board of "Launch"' })).toBeVisible();
+    await expect(launch.getByRole('link', { name: 'Open the project board of "Launch"' })).toBeVisible();
 
-    // Moving a chat in warns first; Cancel leaves it where it was.
-    await moveWithMenu(page, other, 'Schema', launchId);
-    const warning = page.getByRole('dialog', { name: 'Move "Schema" into the task group "Launch"?' });
+    // Moving a chat in from its ⋯ → Move to… warns first; Cancel leaves it where it was.
+    await moveWithMenu(page, row(page, other, 'Schema'), 'Launch');
+    const warning = page.getByRole('dialog', { name: 'Move "Schema" into the project "Launch"?' });
     await expect(warning).toContainText('From their next turn, its members see the goal and board of "Launch"');
     await expect(warning.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await warning.getByRole('button', { name: 'Cancel' }).click();
@@ -78,10 +77,10 @@ test.describe('task groups', () => {
     // The server refuses the move without the warning confirmed, too.
     await expect(relay.api(`/api/conversations/${schema}/group`, { method: 'PUT', body: { groupId: launchId } })).rejects.toThrow(/: 409 /);
 
-    await moveWithMenu(page, other, 'Schema', launchId);
+    await moveWithMenu(page, row(page, other, 'Schema'), 'Launch');
     await page
-      .getByRole('dialog', { name: 'Move "Schema" into the task group "Launch"?' })
-      .getByRole('button', { name: 'Move into the task group' })
+      .getByRole('dialog', { name: 'Move "Schema" into the project "Launch"?' })
+      .getByRole('button', { name: 'Move into the project' })
       .click();
     await expect(row(page, launch, 'Schema')).toBeVisible();
     await expect.poll(() => groupOf(relay, schema)).toBe(launchId);
@@ -89,8 +88,8 @@ test.describe('task groups', () => {
     // Dragged in, it warns too.
     await row(page, other, 'API').dragTo(launch);
     await page
-      .getByRole('dialog', { name: 'Move "API" into the task group "Launch"?' })
-      .getByRole('button', { name: 'Move into the task group' })
+      .getByRole('dialog', { name: 'Move "API" into the project "Launch"?' })
+      .getByRole('button', { name: 'Move into the project' })
       .click();
     await expect.poll(() => groupOf(relay, apiChat)).toBe(launchId);
 
@@ -103,7 +102,7 @@ test.describe('task groups', () => {
     const reply = await finishedReply(page, 'Claude');
     await expect(reply).not.toContainText('<task-message');
     const card = reply.locator('.task-part');
-    await expect(card).toContainText('Task group "Launch"');
+    await expect(card).toContainText('Project "Launch"');
     await expect(card).toContainText('Sent to "API"');
     await expect(card).toContainText('Added the card "The users table has an email column" to In progress');
     await expect(page.locator('.chat-head .task-badge')).toContainText('Launch');
@@ -157,28 +156,265 @@ test.describe('task groups', () => {
     await expect(page.locator('.task-thread').filter({ hasText: 'API' })).not.toContainText('waits for it');
 
     // Moving a chat out warns of what it leaves behind.
-    await moveWithMenu(page, launch, 'Schema', '');
-    const out = page.getByRole('dialog', { name: 'Move "Schema" out of the task group "Launch"?' });
+    await moveWithMenu(page, row(page, launch, 'Schema'), 'Chats');
+    const out = page.getByRole('dialog', { name: 'Move "Schema" out of the project "Launch"?' });
     await expect(out).toContainText('Cards it handles are left to nobody');
-    await out.getByRole('button', { name: 'Move out of the task group' }).click();
+    await out.getByRole('button', { name: 'Move out of the project' }).click();
     await expect.poll(() => groupOf(relay, schema)).toBeNull();
     await expect(page.locator('.task-thread')).toHaveCount(1);
 
-    // Made a plain group again from the board.
+    // Made a plain group again from its ⋯ (the board has no button for it): the open board says it is gone.
+    const plainMenu = await rowMenu(page, launch);
     page.once('dialog', (d) => {
       expect(d.message()).toContain('cannot be undone');
       void d.accept();
     });
-    await page.getByRole('button', { name: 'Make it a plain group' }).click();
-    await expect(page.locator('.task-board')).toContainText('This task group is gone');
+    await plainMenu.getByRole('menuitem', { name: 'Make it a plain group' }).click();
+    await expect(page.locator('.task-board')).toContainText('This project is gone', { timeout: 10_000 });
     await expect(launch.locator('.group-task')).toHaveCount(0);
+    await expect(
+      page.getByRole('group', { name: 'Groups', exact: true }).getByRole('region', { name: 'Launch', exact: true }),
+    ).toBeVisible();
+  });
+
+  test("New project, from the home page's ▾ or the sidebar's, needs a name and a goal, then opens its board; the sidebar shows how far its board is, and its ⋯ makes it a plain group", async ({
+    page,
+    relay,
+  }) => {
+    await page.locator('.home-actions').getByRole('button', { name: 'More to create', exact: true }).click();
+    await openMenu(page)
+      .getByRole('menuitem', { name: /^New project/ })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const name = dialog.getByRole('textbox', { name: 'Project name' });
+    const goal = dialog.getByRole('textbox', { name: 'Goal of the project' });
+    const create = dialog.getByRole('button', { name: 'Create project' });
+    // Its name first; nothing to create until both are written.
+    await expect(name).toBeFocused();
+    await expect(create).toBeDisabled();
+    await name.fill('Launch');
+    await expect(create).toBeDisabled();
+    await goal.fill('Ship the v2 API');
+    await expect(create).toBeEnabled();
+    await create.click();
+    await expect(dialog).toHaveCount(0);
+    // Made a project at once, its board opened.
+    const id = await groupId(relay, 'Launch');
+    expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)?.task?.goal).toBe('Ship the v2 API');
+    await expect(page).toHaveURL(new RegExp(`#/task/${id}$`));
+    await expect(page.getByRole('heading', { level: 1, name: 'Launch' })).toBeVisible();
+    await expect(page.locator('.task-goal')).toContainText('Ship the v2 API');
+    // Under Projects, its name the link to its board, one line while it has no chats.
+    const projects = page.getByRole('group', { name: 'Projects', exact: true });
+    const launch = projects.getByRole('region', { name: 'Launch', exact: true });
+    const board = launch.getByRole('link', { name: 'Open the project board of "Launch"' });
+    await expect(board).toContainText('No chats yet');
+    await expect(board).toHaveAttribute('href', `#/task/${id}`);
+
+    // With a chat and cards, how many of its cards are done.
+    const chat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Schema');
+    await relay.api(`/api/conversations/${chat}/group`, { method: 'PUT', body: { groupId: id, confirmTask: true } });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the docs', status: 'done' } });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the endpoints', status: 'doing' } });
+    await page.reload();
+    await expect(board.locator('.group-count')).toHaveText('1/2');
+    await expect(row(page, launch, 'Schema')).toBeVisible();
+
+    // Its ⋯ makes it a plain group, after the board's own warning: under Groups then, its chat still in it.
+    const menu = await rowMenu(page, launch);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New chat', 'Rename project', 'Make it a plain group', 'Delete project']);
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('cannot be undone');
+      void d.accept();
+    });
+    await menu.getByRole('menuitem', { name: 'Make it a plain group' }).click();
+    const plain = page.getByRole('group', { name: 'Groups', exact: true }).getByRole('region', { name: 'Launch', exact: true });
+    await expect(plain).toBeVisible();
+    await expect(row(page, plain, 'Schema')).toBeVisible();
+    await expect(projects).toContainText('No projects yet.');
+    await expect.poll(async () => (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)?.task).toBeUndefined();
+
+    // The sidebar's ▾ opens the same dialog.
+    await chooseToCreate(page, 'New project');
+    await expect(dialog.getByRole('textbox', { name: 'Project name' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("the board's New chat starts a chat in the project: New chat names the project in its heading, and the chat's first turn already knows it", async ({
+    page,
+    relay,
+  }) => {
+    const id = (await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } })).id;
+    await relay.api(`/api/groups/${id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship v2' } });
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await expect(page.locator('.task-board')).toContainText('This project has no chats yet. Start one with New chat');
+    // No button to make it a plain group on the board: the project's ⋯ has it.
+    await expect(page.getByRole('button', { name: 'Make it a plain group' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'New chat in the project “Launch”' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/new/${id}$`));
+    // Its heading names the project; no examples, which are not about the project's work.
+    await expect(page.getByRole('heading', { level: 1, name: 'New chat in “Launch”' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Example questions' })).toHaveCount(0);
+    await submitFirstQuestion(page, 'Set up the schema e2e:team=claude e2e:taskread');
+    await expect(await finishedReply(page, 'Claude')).toContainText('My task group: “Launch”');
+    expect(await groupOf(relay, chatId(page))).toBe(id);
+    const project = page.getByRole('group', { name: 'Projects', exact: true }).getByRole('region', { name: 'Launch', exact: true });
+    await expect(project.locator('.conv-item')).toHaveCount(1);
+  });
+
+  test('New project can have the lead member plan its chats: for review first, or started at once; a plan that fails says why', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const newProject = async (name: string, goal: string, start: RegExp) => {
+      await chooseToCreate(page, 'New project');
+      const dialog = page.getByRole('dialog', { name: 'New project' });
+      await dialog.getByRole('textbox', { name: 'Project name' }).fill(name);
+      await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill(goal);
+      await dialog.getByRole('radio', { name: start }).check();
+      await dialog.getByRole('button', { name: 'Create project' }).click();
+      await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+    };
+    const plan = page.getByRole('region', { name: 'The lead member’s plan' });
+
+    // For review: the direction and two chats, one left out, the other started, in the project.
+    await newProject('Minesweeper', 'Build a minesweeper web game', /I look first/);
+    await expect(plan).toContainText('The fake lead agent splits the work: the rules first, then the page.');
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page']);
+    await plan.getByText('First message').first().click();
+    await expect(plan).toContainText('Write down the rules of the game');
+    await plan.getByRole('checkbox', { name: 'Start “Write the rules”' }).uncheck();
+    await plan.getByRole('button', { name: 'Start 1 chat' }).click();
+    await expect(plan).toHaveCount(0);
+    await expect(page.locator('.task-thread')).toHaveCount(1);
+    await expect(page.locator('.task-thread')).toContainText('Build the page');
+    await expect(page.locator('.task-thread')).toContainText('Builds the game page from the rules');
+    const mine = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
+    const chats = (await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === mine);
+    expect(chats.map((c) => c.title)).toEqual(['Build the page']);
+
+    // Started at once: every chat of the plan, without a review; the dialog remembers the choice.
+    await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
+    await expect(page.locator('.task-thread')).toHaveCount(3, { timeout: 30_000 });
+    await expect(plan).toHaveCount(0);
+    await chooseToCreate(page, 'New project');
+    await expect(page.getByRole('radio', { name: /starts them/ })).toBeChecked();
+    await page.getByRole('dialog', { name: 'New project' }).getByRole('button', { name: 'Cancel' }).click();
+
+    // No plan: why, Plan again and Not now.
+    await newProject('Tetris', 'Build a tetris game e2e:planfail', /I look first/);
+    await expect(plan).toContainText('Couldn’t plan');
+    await expect(plan.getByRole('button', { name: 'Plan again' })).toBeVisible();
+    await plan.getByRole('button', { name: 'Not now' }).click();
+    await expect(plan).toHaveCount(0);
+  });
+
+  test("a project's folder: New project suggests one, the board shows it with its Files, and a chat started in it works in a folder of its own, where its Files panel opens, up to the project's, and shares its work with it", async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    await chooseToCreate(page, 'New project');
+    const dialog = page.getByRole('dialog', { name: 'New project' });
+    await dialog.getByRole('textbox', { name: 'Project name' }).fill('Minesweeper');
+    await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Build a minesweeper game');
+    // Suggested from its name, made when the project is.
+    await expect(dialog.locator('.cwd-chip')).toHaveAttribute('title', /[\\/]Minesweeper$/);
+    await dialog.getByRole('radio', { name: /start the chats myself/ }).check();
+    await dialog.getByRole('button', { name: 'Create project' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();
+    const root = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.task!.root!;
+    await expect(page.locator('.task-root')).toContainText(root);
+
+    // The board's Files: the project's folder.
+    await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
+    const files = page.getByRole('dialog', { name: 'Files' });
+    await expect(files.locator('.file-crumbs')).toHaveText('Minesweeper');
+    await page.keyboard.press('Escape');
+    await expect(files).toHaveCount(0);
+
+    // A chat started from the board works in a folder of its own in chats/.
+    await page.getByRole('link', { name: 'New chat in the project “Minesweeper”' }).click();
+    await submitFirstQuestion(page, 'Write the rules e2e:team=claude');
+    await finishedReply(page, 'Claude');
+    const cwd = (await relay.api<Conversation>(`/api/conversations/${chatId(page)}`)).settings.cwd;
+    expect(cwd.startsWith(join(root, 'chats'))).toBe(true);
+    // Its Files panel opens there; up goes to the project's folder, and no further.
+    await chooseChatAction(page, 'Files');
+    const own = cwd.split(/[\\/]/).pop()!;
+    await expect(files.locator('.file-crumbs')).toHaveText(`Minesweeper›chats›${own}`);
+    await files.getByRole('button', { name: 'Up one level' }).click();
+    await files.getByRole('button', { name: 'Up one level' }).click();
+    await expect(files.locator('.file-crumbs')).toHaveText('Minesweeper');
+    await expect(files.getByRole('button', { name: 'Up one level' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    // Its team settings: its working directory is its folder there, and Full access asks first (declined: unchanged).
+    await chooseChatAction(page, 'Team settings');
+    const drawer = page.getByRole('dialog', { name: 'Team settings' });
+    await expect(drawer).toContainText('This chat works in a folder of its own in the project’s folder');
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('Full access has no sandbox');
+      void d.dismiss();
+    });
+    await drawer.getByRole('button', { name: 'Full access', exact: true }).click();
+    await expect(drawer.getByRole('button', { name: 'Full access', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+
+    // Its member shares its work: checked, then in the project's folder, said on its card and to the other chats.
+    await send(page, 'Wrote the rules e2e:write=rules.md e2e:share');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply.locator('.task-part')).toContainText('Shared with the project’s folder');
+    await expect(reply.locator('.task-part')).toContainText('rules.md');
+    await page.goto(
+      `${relay.base}/#/task/${(await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id}`,
+    );
+    await expect(page.locator('.task-message').last()).toContainText('Wrote the rules');
+    await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
+    await expect(files.locator('.file-row').filter({ hasText: 'rules.md' })).toHaveCount(1);
+  });
+
+  test("a new project is listed first and the sidebar's list goes back to its top to show it; a scroll hint at the list's foot says more is below", async ({
+    page,
+    relay,
+  }) => {
+    // An older project and groups enough to scroll the list.
+    const older = (await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Older' } })).id;
+    await relay.api(`/api/groups/${older}/task`, { method: 'PUT', body: { task: true, goal: 'Something earlier' } });
+    for (let i = 1; i <= 16; i++) await relay.api('/api/groups', { body: { name: `Group ${i}` } });
+    await page.reload();
+    const list = page.locator('.conv-list');
+    const more = page.getByRole('button', { name: 'Scroll the list down' });
+    await expect(page.getByRole('region', { name: 'Group 16', exact: true })).toBeAttached();
+    // More below: the scroll hint, which scrolls the list down; at the list's foot, none.
+    await expect(more).toBeVisible();
+    await more.click();
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+    await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await expect(more).toHaveCount(0);
+
+    // Made from the ▾ while the list is scrolled down: first under Projects, the list back at its top.
+    await chooseToCreate(page, 'New project');
+    const dialog = page.getByRole('dialog', { name: 'New project' });
+    await dialog.getByRole('textbox', { name: 'Project name' }).fill('Newest');
+    await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Show it first');
+    await dialog.getByRole('button', { name: 'Create project' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Newest' })).toBeVisible();
+    const projects = page.getByRole('group', { name: 'Projects', exact: true });
+    await expect(projects.locator('.group-name')).toHaveText(['Newest', 'Older']);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(projects.getByRole('region', { name: 'Newest', exact: true })).toBeInViewport();
+    await expect(more).toBeVisible();
   });
 
   test.describe('on a phone, by touch', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
 
-    test('the board keeps its columns in one row that scrolls sideways, nothing scrolls under the menu button, its controls are 44 to tap, and a move from the folder menu warns first', async ({
+    test("the board keeps its columns in one row that scrolls sideways, nothing scrolls under the menu button, its controls are 44 to tap, and a move from a chat's ⋯ menu warns first", async ({
       page,
       relay,
     }) => {
@@ -188,12 +424,12 @@ test.describe('task groups', () => {
       await relay.api(`/api/groups/${group.id}/task`, { method: 'PUT', body: { task: true, goal: '把會議筆記整理成一頁摘要' } });
       await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title: '收齊週一到週五的筆記', status: 'doing' } });
 
-      // The folder menu is there without hovering on a touch screen: the move asks first.
+      // A chat's ⋯ is there without hovering on a touch screen: its Move to… asks first.
       await page.getByRole('button', { name: '開啟選單' }).click();
-      await page.locator('.conv-item', { hasText: '整理會議筆記' }).locator('.conv-move select').selectOption(group.id);
-      const warning = page.getByRole('dialog', { name: '把「整理會議筆記」移進任務群組「本週會議摘要」？' });
+      await moveWithMenu(page, sidebarRow(page, page, '整理會議筆記'), '本週會議摘要');
+      const warning = page.getByRole('dialog', { name: '把「整理會議筆記」移進專案「本週會議摘要」？' });
       await expect(warning).toBeVisible();
-      await warning.getByRole('button', { name: '移進任務群組' }).click();
+      await warning.getByRole('button', { name: '移進專案' }).click();
       await expect.poll(() => groupOf(relay, chat)).toBe(group.id);
 
       await page.goto(`${relay.base}/#/task/${group.id}`);

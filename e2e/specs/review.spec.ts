@@ -22,6 +22,7 @@ import {
   flowNext,
   sendToTeam,
   unfoldPlan,
+  openNewAutomation,
 } from '../support/app';
 
 /*
@@ -312,7 +313,7 @@ test.describe('lead review', () => {
 
   test("the New automation page's box is unticked at first, and the automation's chat has it as set there", async ({ page, relay }) => {
     const create = async (review: boolean) => {
-      await page.getByRole('button', { name: 'New automation' }).click();
+      await openNewAutomation(page);
       await page.getByRole('textbox', { name: 'What should the team do?' }).fill('Check the build');
       await flowNext(page).click();
       await flowNext(page).click();

@@ -108,4 +108,13 @@ describe('the board', () => {
     expect(routeFromHash('#/task/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/task/%E0%A4%A')).toEqual({ page: 'home' });
   });
+
+  it('starts New chat in a project from its own route, which round-trips', () => {
+    expect(routeFromHash('#/new/abc-123')).toEqual({ page: 'new', group: 'abc-123' });
+    expect(hashFor({ page: 'new', group: 'a b' })).toBe('#/new/a%20b');
+    expect(routeFromHash(hashFor({ page: 'new', group: 'a b' }))).toEqual({ page: 'new', group: 'a b' });
+    expect(hashFor({ page: 'new' })).toBe('#/new');
+    expect(routeFromHash('#/new/')).toEqual({ page: 'home' });
+    expect(routeFromHash('#/new/%E0%A4%A')).toEqual({ page: 'new' });
+  });
 });

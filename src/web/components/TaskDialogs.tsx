@@ -1,44 +1,115 @@
-import { useState } from 'react';
-import { TASK_LIMITS, type ConversationGroup } from '../../shared/types';
-import { api } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { GROUP_LIMITS, PROJECT_STARTS, TASK_LIMITS, type ConversationGroup, type ProjectStart } from '../../shared/types';
+import { api, orCreateCwd } from '../api';
+import { CwdInput } from './CwdInput';
+import { navigate } from '../App';
 import { useT } from '../i18n';
 import type { TaskMove } from '../taskGroups';
 import { DialogShell } from './DialogShell';
 import '../taskBoard.css';
 
+/** How the last new project started, in this browser: New project offers it again. */
+const START_KEY = 'relay:projectStart';
+function lastStart(): ProjectStart {
+  try {
+    const v = localStorage.getItem(START_KEY);
+    return (PROJECT_STARTS as readonly string[]).includes(v ?? '') ? (v as ProjectStart) : 'review';
+  } catch {
+    return 'review';
+  }
+}
+
+/** New project (the ▾ beside New chat, here or on the home page): a group made a project at once, named here. */
+export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  return <TaskGroupDialog onClose={onClose} onDone={onDone} />;
+}
+
 /**
- * Making a sidebar group a task group (design §10.1): what changes for the agents of its chats, what to
- * keep out of it, and the task's goal, which it needs (the one it had before is offered again). Nothing
- * changes until the user confirms.
+ * Making a sidebar group a task group, a project (design §10.1), or a new project (no `group`: its name
+ * first): what changes for the agents of its chats, what to keep out of it, and the goal, which it needs
+ * (the one a group had before is offered again). Nothing changes until the user confirms; a new project's
+ * board opens once it is made.
  */
-export function TaskGroupDialog({ group, onClose, onDone }: { group: ConversationGroup; onClose: () => void; onDone: () => void }) {
+export function TaskGroupDialog({ group, onClose, onDone }: { group?: ConversationGroup; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const k = t.taskGroup;
-  const initial = group.task?.goal ?? group.keptGoal ?? '';
+  const initial = group?.task?.goal ?? group?.keptGoal ?? '';
+  const [name, setName] = useState('');
   const [goal, setGoal] = useState(initial);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  /** How a new project starts: the lead member plans its chats (for the user's review, or started at once), or the user starts them. */
+  const [start, setStart] = useState<ProjectStart>(lastStart);
+  /**
+   * Its folder (one: the last chosen), required: the one it had as a project, else the server's suggestion
+   * for its name (`GET /api/project-folder`), until the user chooses another (`chosen`); a suggested one is
+   * made without asking.
+   */
+  const kept = group?.task?.root ?? group?.keptRoot;
+  const [root, setRoot] = useState<string[]>(kept ? [kept] : []);
+  const [chosen, setChosen] = useState(Boolean(kept));
+  /** The server's suggestion for the name as typed, a moment after it stops changing. */
+  const [suggestion, setSuggestion] = useState('');
+  const named = name.trim() || group?.name || '';
+  useEffect(() => {
+    if (chosen || !named) return;
+    let live = true;
+    const wait = setTimeout(() => {
+      api.projectFolder(named).then(
+        (r) => live && setSuggestion(r.path),
+        () => undefined,
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(wait);
+    };
+  }, [named, chosen]);
+  const folder = chosen ? root[0] : (root[0] ?? suggestion);
+  /** A new project's group, once made: a second try (the goal refused) does not make another. */
+  const made = useRef<string | undefined>(undefined);
+  const ready = Boolean(goal.trim() && (group || name.trim()) && folder);
 
   const make = async () => {
-    if (busy || !goal.trim()) return;
+    if (busy || !ready) return;
     setBusy(true);
     setError('');
+    let id = group?.id ?? made.current;
     try {
-      await api.setTaskGroup(group.id, true, goal.trim());
+      if (!id) {
+        id = (await api.createGroup(name.trim())).id;
+        made.current = id;
+      }
+      const target = id;
+      await orCreateCwd(
+        (create) => api.setTaskGroup(target, true, goal.trim(), folder, create || !chosen),
+        (missing) => confirm(k.confirmCreateRoot(missing)),
+      );
     } catch (e) {
       setError(k.makeFailed((e as Error).message));
       setBusy(false);
+      if (made.current) onDone();
       return;
+    }
+    if (!group) {
+      try {
+        localStorage.setItem(START_KEY, start);
+      } catch {
+        // Not remembered: offered as before next time.
+      }
+      // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
+      if (start !== 'manual') await api.planProject(id, start).catch(() => undefined);
     }
     onDone();
     onClose();
+    if (!group) navigate({ page: 'task', id });
   };
 
   return (
     <DialogShell
-      title={k.makeTitle(group.name)}
+      title={group ? k.makeTitle(group.name) : t.sidebar.newProject}
       onClose={onClose}
-      dirty={goal.trim() !== initial}
+      dirty={goal.trim() !== initial || Boolean(name.trim())}
       closeDisabled={busy}
       portal
       className="task-dialog"
@@ -47,8 +118,8 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group: Conversatio
           <button type="button" className="ghost" onClick={close} disabled={busy}>
             {t.common.cancel}
           </button>
-          <button type="button" className="primary relay-dialog-primary" disabled={busy || !goal.trim()} onClick={() => void make()}>
-            {k.make}
+          <button type="button" className="primary relay-dialog-primary" disabled={busy || !ready} onClick={() => void make()}>
+            {group ? k.make : k.create}
           </button>
         </>
       )}
@@ -62,10 +133,25 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group: Conversatio
       <p className="task-dialog-risk" role="note">
         {k.makeRisk}
       </p>
+      {!group && (
+        <label className="task-dialog-field">
+          <span className="task-dialog-label">{k.nameLabel}</span>
+          <input
+            data-autofocus
+            required
+            value={name}
+            maxLength={GROUP_LIMITS.maxName}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError('');
+            }}
+          />
+        </label>
+      )}
       <label className="task-dialog-field">
         <span className="task-dialog-label">{k.goalLabel}</span>
         <textarea
-          data-autofocus
+          data-autofocus={group ? true : undefined}
           required
           value={goal}
           rows={3}
@@ -78,6 +164,37 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group: Conversatio
         />
         <span className="muted small">{k.goalHelp}</span>
       </label>
+      <div className="task-dialog-field">
+        <label className="task-dialog-label" htmlFor="project-root">
+          {k.rootLabel}
+        </label>
+        <CwdInput
+          single
+          id="project-root"
+          value={folder ? [folder] : []}
+          placeholder={k.rootPlaceholder}
+          onChange={(v) => {
+            setRoot(v.slice(-1));
+            setChosen(true);
+            setError('');
+          }}
+        />
+        <span className="muted small">{k.rootHelp}</span>
+      </div>
+      {!group && (
+        <fieldset className="task-start-choice">
+          <legend className="task-dialog-label">{k.start.legend}</legend>
+          {PROJECT_STARTS.map((s) => (
+            <label key={s}>
+              <input type="radio" name="project-start" checked={start === s} onChange={() => setStart(s)} />
+              <span>
+                <span className="task-start-label">{k.start[s].label}</span>
+                <span className="muted small">{k.start[s].hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       {error && (
         <p className="group-error" role="alert">
           {error}
@@ -149,6 +266,65 @@ export function TaskMoveDialog({ move, onCancel, onConfirm }: { move: TaskMove; 
       {(move.family > 1 || move.running) && (
         <p className="task-dialog-risk" role="note">
           {[move.family > 1 ? k.familyNote(move.family) : '', move.running ? k.runningNote : ''].filter(Boolean).join(' ')}
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+/** Sets the folder of a project made before projects had folders (its board's "Set the project folder"). */
+export function ProjectFolderDialog({ groupId, onClose, onDone }: { groupId: string; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const k = t.taskGroup;
+  const [root, setRoot] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (busy || !root[0]) return;
+    setBusy(true);
+    setError('');
+    try {
+      await orCreateCwd(
+        (create) => api.setTaskGroup(groupId, true, undefined, root[0], create),
+        (missing) => confirm(k.confirmCreateRoot(missing)),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      return;
+    }
+    onDone();
+    onClose();
+  };
+  return (
+    <DialogShell
+      title={k.setRoot}
+      onClose={onClose}
+      dirty={root.length > 0}
+      closeDisabled={busy}
+      portal
+      className="task-dialog"
+      footer={(close) => (
+        <>
+          <button type="button" className="ghost" onClick={close} disabled={busy}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary relay-dialog-primary" disabled={busy || !root[0]} onClick={() => void save()}>
+            {t.common.save}
+          </button>
+        </>
+      )}
+    >
+      <div className="task-dialog-field">
+        <label className="task-dialog-label" htmlFor="project-root-set">
+          {k.rootLabel}
+        </label>
+        <CwdInput single id="project-root-set" value={root} placeholder={k.rootPlaceholder} onChange={(v) => setRoot(v.slice(-1))} />
+        <span className="muted small">{k.rootHelp}</span>
+      </div>
+      {error && (
+        <p className="group-error" role="alert">
+          {error}
         </p>
       )}
     </DialogShell>

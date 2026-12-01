@@ -6,7 +6,7 @@
     <title>Your conversations · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: pins, groups and task groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
+      content="Harness Relay docs: pins, projects and groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
     />
     <link rel="canonical" href="https://harnessrelay.app/docs/conversations/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/conversations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Your conversations · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), split one task across several chats in a task group with a shared goal and board, branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
+      content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), split one job across several chats in a project with a shared goal and board, branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/conversations/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
@@ -58,7 +58,7 @@
         "@id": "https://harnessrelay.app/docs/conversations/#webpage",
         "url": "https://harnessrelay.app/docs/conversations/",
         "name": "Your conversations · Harness Relay docs",
-        "description": "Harness Relay docs: pins, groups and task groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
+        "description": "Harness Relay docs: pins, projects and groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -257,7 +257,7 @@
                 <li><a href="#organize" aria-label="Pin, group and search overview">Overview</a></li>
                 <li><a href="#pin-a-conversation">Pin a conversation</a></li>
                 <li><a href="#conversation-groups">Groups</a></li>
-                <li><a href="#task-groups">Task groups</a></li>
+                <li><a href="#task-groups">Projects</a></li>
                 <li><a href="#search-conversations">Search</a></li>
               </ol>
             </details>
@@ -308,8 +308,10 @@
         <section id="list" aria-labelledby="list-title">
           <h2 id="list-title">The conversation list</h2>
           <p>
-            The sidebar lists your conversations, newest first. Each one keeps running when you switch to another or
-            close the tab, and a badge under its title says where it stands:
+            The sidebar lists your conversations, newest first, in three sections that are always there:
+            <b>Projects</b>, <b>Groups</b> and <b>Chats</b> (the ones in no group), with <b>Pinned</b> above them once you
+            pin one. Each conversation keeps running when you switch to another or close the tab, and a badge under its
+            title says where it stands:
           </p>
           <table class="doc-table">
             <thead>
@@ -361,7 +363,14 @@
             </li>
             <li><b>Rename</b> a conversation: click its title at the top of the chat.</li>
             <li>
-              <b>Delete</b> one: point at it in the sidebar and click the trash can. Conversations branched from it stay.
+              <b>Delete</b> one: open its <b>⋯</b> in the sidebar and choose <b>Delete conversation</b>. Conversations
+              branched from it stay. Every row has a <b>⋯</b>: with a mouse it shows when you point at the row, and on a
+              phone or tablet it is always there.
+            </li>
+            <li>
+              <b>More to create</b>, the <b>▾</b> beside <b>New chat</b> (in the sidebar and on the home page), offers
+              <b>New automation</b>, <b>New project</b> and <b>New group</b>, each with a line on what it is for. An empty
+              section of the sidebar says where to start.
             </li>
             <li>
               <b>Make room</b>: the panel button next to <b>Harness Relay</b> at the top of the sidebar collapses it, and the
@@ -378,10 +387,11 @@
           <h2 id="organize-title">Pin, group and search</h2>
           <h3 id="pin-a-conversation">Pin a conversation</h3>
           <p>
-            In an open chat, choose <b>⋯ → Pin</b> at the top right. You can also hover over
-            the conversation in the sidebar and click the pin in its top-left corner. On a touch screen this pin is always visible.
-            The chat appears under <b>Pinned</b> above your groups and stays in its group too. Choose <b>⋯ → Unpin</b> in the
-            chat or the yellow pin in the sidebar to remove it from <b>Pinned</b>. Pins are the same in every browser you use.
+            In an open chat, choose <b>⋯ → Pin</b> at the top right, or <b>Pin</b> in its row's <b>⋯</b> in the sidebar.
+            With a mouse you can also point at the row and click the pin in its top-left corner.
+            The chat appears under <b>Pinned</b> above your projects and groups and stays in its group too. Choose
+            <b>Unpin</b> in either <b>⋯</b>, or the yellow pin in the sidebar, to remove it from <b>Pinned</b>. Pins are the
+            same in every browser you use.
           </p>
           <figure class="doc-figure">
             <picture>
@@ -393,76 +403,86 @@
           <h3 id="conversation-groups">Groups</h3>
           <ul>
             <li>
-              <b>Make a group</b>: click <b>New group</b>, the folder button beside <b>Search</b>, type a name and press
-              <kbd>Enter</kbd>.
+              <b>Make a group</b>: choose <b>New group</b> in the <b>▾</b> beside <b>New chat</b>, then type a name and
+              press <kbd>Enter</kbd>. A group only sorts the sidebar: its chats
+              share nothing.
             </li>
             <li>
-              <b>Move a conversation</b>: drag it onto a group, or point at it, click its folder button and pick a group.
-              On a phone or tablet, use the folder button.
+              <b>Move a conversation</b>: drag it onto a group (where it can go is outlined, and the place under the
+              pointer says <b>Drop to move it here</b>), or choose <b>Move to…</b> in its <b>⋯</b> and pick a project, a
+              group or <b>Chats</b>. On a phone or tablet, use <b>Move to…</b>.
             </li>
             <li>
-              <b>Other</b> comes last and always exists: conversations in no group are there. Deleting a group moves its
-              conversations to <b>Other</b>; none is deleted.
+              <b>Chats</b> comes last and always exists: conversations in no group are there. Deleting a group moves its
+              conversations back to <b>Chats</b>; none is deleted.
             </li>
-            <li>Click a group's name to collapse it. To rename or delete it, point at its name and click the pencil or the trash can.</li>
+            <li>Click a group's name to collapse it. To rename or delete it, choose <b>Rename group</b> or <b>Delete group</b> in its <b>⋯</b>.</li>
           </ul>
           <p>
             Once you have groups, the lead member sorts each new conversation for you: it reads the first message and puts
-            the conversation in the group it fits (it says <b>Sorting…</b> meanwhile), or leaves it in <b>Other</b>. It
+            the conversation in the group it fits (it says <b>Sorting…</b> meanwhile), or leaves it in <b>Chats</b>. It
             does so once per conversation, and never moves one you moved yourself.
           </p>
           <p>
-            To sort the ones you have, click the button with the Harness Relay logo beside <b>New group</b> (<b>Ask the lead
-            member to organize groups</b>). In <b>Organize groups</b>, say how you want them grouped if you like (for example
+            To sort the ones you have, open the <b>⋯</b> beside <b>Groups</b> and choose <b>Ask the lead member to organize
+            groups</b>. In <b>Organize groups</b>, say how you want them grouped if you like (for example
             "by client") and click <b>Get suggestions</b>. The lead member reads the titles and suggests new groups, new names
             and conversations to move, each with a box, all ticked. Untick the ones you do not want, then click <b>Apply N
             suggestions</b>: nothing changes until then. A conversation moved this way counts as moved by you.
           </p>
-          <h3 id="task-groups">Task groups</h3>
+          <h3 id="task-groups">Projects</h3>
           <p>
-            A task group splits one piece of work across several chats. Each chat is one thread of the task, with its own
-            team and its own history; together they share the task's goal and a board, and their members can send each
-            other messages. A message waits for the receiving chat's next turn: nothing starts a chat but you.
+            A project splits one piece of work across several chats. Each chat is one thread of the project, with its own
+            team and its own history; together they share the project's goal and a board, and their members can send each
+            other messages. A message waits for the receiving chat's next turn: nothing starts a chat but you. A group, by
+            contrast, only sorts the sidebar.
           </p>
           <ul>
             <li>
-              <b>Make one</b>: point at a group's name and click its board icon (<b>Make it a task group</b>). The dialog
-              says what changes. Write the task's goal if you like (the members split the work by it), then click
-              <b>Make it a task group</b>. A task group shows the board icon before its name.
+              <b>Make one</b>: choose <b>New project</b> in the <b>▾</b> beside <b>New chat</b>. The dialog says what
+              changes. Write the <b>Project name</b> and the <b>Goal of the
+              project</b> (the members split the work by it; it needs both), then click <b>Create project</b>: its board
+              opens. To turn a group you have into a project, choose <b>Make it a project</b> in the group's <b>⋯</b>.
             </li>
             <li>
-              <b>Move chats in and out</b> as with any group. Each time, a warning says what the move shares or stops
-              sharing. Moved in, the chat's members see the goal, the board, and the other chats' titles and what each one
-              handles, and parts of the chat may reach the others through messages and cards: keep chats with passwords or
-              private data out. Moved out, the cards it handles are left to nobody and messages it has not read no longer
-              reach it. Click <b>Move into the task group</b> or <b>Move out of the task group</b> to go ahead, or
-              <b>Cancel</b>. A chat's branches move with it, and the lead member never moves a chat into or out of a task
-              group. A branch of a chat in a task joins the task (the branch dialog says so first); a new topic and the new
-              chats an automation opens do not: they go to Other.
+              <b>In the sidebar</b>, projects are under <b>Projects</b>, each with the board icon before its name and its
+              chats under it. Click its name to open its board; once the board has cards, the row shows how many are done
+              (for example 1/5). Its <b>⋯</b> has <b>Rename project</b>, <b>Make it a plain group</b> and <b>Delete project</b>.
             </li>
             <li>
-              <b>The board</b>: click the board icon beside the task group's name. <b>Chats</b> lists its chats, what each
+              <b>Move chats in and out</b> as with any group; over a project, a dragged chat says <b>Drop, then
+              confirm</b>. Each time, a warning says what the move shares or stops sharing. Moved in, the chat's members
+              see the goal, the board, and the other chats' titles and what each one handles, and parts of the chat may
+              reach the others through messages and cards: keep chats with passwords or private data out. Moved out, the
+              cards it handles are left to nobody and messages it has not read no longer reach it. Click <b>Move into the
+              project</b> or <b>Move out of the project</b> to go ahead, or <b>Cancel</b>. A chat's branches move with it,
+              and the lead member never moves a chat into or out of a project. A branch of a chat in a project joins the
+              project (the branch dialog says so first); a new topic and the new chats an automation opens do not: they go
+              to <b>Chats</b>.
+            </li>
+            <li>
+              <b>The board</b>: click the project's name in the sidebar. <b>Chats</b> lists its chats, what each
               one handles (click the pencil to say it; until you do, its members may write it) and how many messages wait
               for it; <b>Have it read now</b> asks that chat to read them. <b>Board</b> holds the cards in <b>To do</b>,
               <b>In progress</b>, <b>Blocked</b> and <b>Done</b>: add one, then move it or hand it to a chat from its menus; the pencil at its top right edits its title and notes, and the trash can deletes it.
-              <b>Task messages</b> lists what the chats sent each other; send them one yourself, to one chat or to all.
+              <b>Project messages</b> lists what the chats sent each other; send them one yourself, to one chat or to all.
             </li>
             <li>
-              A chat of a task group shows its group at the top, and a reply that sent a message or changed a card says so
+              A chat in a project shows its project at the top, and a reply that sent a message or changed a card says so
               under its text.
             </li>
             <li>
-              <b>Make it a plain group</b>, at the bottom of the board, stops the sharing and deletes the board's cards and
-              the task messages (asked first). Deleting a task group deletes its board and messages;
-              its chats move to <b>Other</b>.
+              <b>Make it a plain group</b>, at the bottom of the board or in the project's <b>⋯</b>, stops the sharing and deletes the board's cards and
+              the project messages (asked first); the group keeps its goal. Deleting a project deletes its board and
+              messages; its chats move back to <b>Chats</b>.
             </li>
           </ul>
           <figure class="doc-figure">
             <picture>
-              <source media="(max-width: 600px)" srcset="../../assets/media/docs/conversations-task-board-phone-en.webp" width="390" height="905" />
-              <img src="../../assets/media/docs/conversations-task-board-en.webp" width="1280" height="896" loading="lazy" alt="The board of the task group Weekly summary. On desktop: its goal, its three chats with what each one handles and the messages waiting for two of them, and its cards in To do, In progress, Blocked and Done. On a phone: the goal and the chats, with the cards further down." />
+              <source media="(max-width: 600px)" srcset="../../assets/media/docs/conversations-task-board-phone-en.webp" width="390" height="1000" />
+              <img src="../../assets/media/docs/conversations-task-board-en.webp" width="1280" height="1030" loading="lazy" alt="The board of the project Weekly summary. On desktop: its goal, its folder and Files, its three chats with what each one handles, each with Share with the project, and the messages waiting for two of them, and its cards in To do, In progress, Blocked and Done. On a phone: the goal and the chats, with the cards further down." />
             </picture>
-            <figcaption>A task group's board: the goal, what each chat handles and the messages waiting for it, and the cards.</figcaption>
+            <figcaption>A project's board: the goal, what each chat handles and the messages waiting for it, and the cards.</figcaption>
           </figure>
           <h3 id="search-conversations">Search</h3>
           <p>
@@ -493,7 +513,7 @@
             </li>
           </ul>
           <h3 id="branch-a-conversation">Branch a conversation</h3>
-          <p>Choose <b>Start a new conversation from here</b> in the sidebar to copy through the latest settled reply, or <b>Branch conversation</b> under a reply to stop there. The dialog, <b>Start a new conversation from this reply</b>, shows how far the new chat goes: check the time and excerpt. <b>Take the history, ask another way</b> opens a separate top-level conversation in the same group, with a link to its source. You can move it independently and give the team a new goal. <b>Branch off here</b> keeps the conversation in the original tree and carries a pending question forward. <b>Create conversation</b> makes the copy.</p>
+          <p>Choose <b>Start a new conversation from here</b> in a conversation's <b>⋯</b> in the sidebar to copy through the latest settled reply, or <b>Branch conversation</b> under a reply to stop there. The dialog, <b>Start a new conversation from this reply</b>, shows how far the new chat goes: check the time and excerpt. <b>Take the history, ask another way</b> opens a separate top-level conversation in the same group, with a link to its source. You can move it independently and give the team a new goal. <b>Branch off here</b> keeps the conversation in the original tree and carries a pending question forward. <b>Create conversation</b> makes the copy.</p>
           <figure class="doc-figure">
             <picture>
               <source media="(max-width: 600px)" srcset="../../assets/media/docs/conversations-choice-phone-en.webp" width="390" height="780" />

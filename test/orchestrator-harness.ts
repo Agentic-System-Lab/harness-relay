@@ -47,6 +47,7 @@ export const { PLANNER_BRIEFING, REVISER_BRIEFING, TEMPLATE_BRIEFING } = await i
 export const { CHECKS_BRIEFING } = await import('../src/server/checksDraft');
 export const { SCHEDULE_BRIEFING } = await import('../src/server/scheduleDraft');
 export const { GROUPER_BRIEFING, ORGANIZER_BRIEFING } = await import('../src/server/grouping');
+export const { PROJECT_PLAN_BRIEFING } = await import('../src/server/projectPlan');
 // Harness Relay's own repositories (snapshots, kept refs, worktrees' git folders): the test's own, also
 // in a file that loaded a server module (and so DATA_DIR) before this one.
 const { setRepoStore } = await import('../src/server/workspace');
@@ -95,6 +96,8 @@ export interface Call {
   aborted?: boolean;
   /** It was asked for a plain answer with no tool at all (`RunOptions.toolless`). */
   toolless?: boolean;
+  /** What it may not read, when the run names it (`RunOptions.protectedPaths`). */
+  protectedPaths?: readonly string[];
 }
 
 /** Every fake CLI run, in order (emptied before each test; a test empties it with `calls.length = 0`). */
@@ -243,7 +246,9 @@ beforeAll(() => {
         o.onEvent({ type: 'text', text: 'RELAY_MODEL_OK' });
         return {};
       }
-      if ([TEMPLATE_BRIEFING, CHECKS_BRIEFING, SCHEDULE_BRIEFING, ORGANIZER_BRIEFING].includes(o.systemPrompt ?? '')) {
+      if (
+        [TEMPLATE_BRIEFING, CHECKS_BRIEFING, SCHEDULE_BRIEFING, ORGANIZER_BRIEFING, PROJECT_PLAN_BRIEFING].includes(o.systemPrompt ?? '')
+      ) {
         calls.push({
           name: 'drafter',
           prompt: o.prompt,
@@ -444,6 +449,7 @@ beforeAll(() => {
         model: o.model,
         effort: o.effort,
         ...(o.mcpServers?.length ? { mcpServers: o.mcpServers.map((s) => s.name) } : {}),
+        ...(o.protectedPaths ? { protectedPaths: o.protectedPaths } : {}),
       });
       writeFileSync(join(o.cwd, 'shared.txt'), `written by ${name}\n`);
       writeFileSync(join(o.cwd, `${name}.txt`), `${name}\n`);

@@ -11,6 +11,7 @@ import { findThread, toEveryone, toNobody, type TaskOp } from '../shared/task';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
+import { redactKeyFormats, redactValues } from './redact';
 import type { Store } from './store';
 
 /*
@@ -66,22 +67,37 @@ export function applyTaskOps(
   agent: AgentConfig,
   ops: readonly TaskOp[],
   now = Date.now(),
+  known: readonly string[] = [],
 ): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
   const group = store.taskGroupOf(conv.id);
   if (!group) return undefined;
+  // What an agent writes for the other threads (to their prompts, maybe another maker's model, and the
+  // board) with secrets blanked first: keys in their makers' formats, and the values this thread knows
+  // are secret (`known`: its `.env` files, its run's environment, its folder's saved secrets). A password
+  // made up for a test passes; `hidden` says how many were blanked.
+  const blank = (text: string) => {
+    const formats = redactKeyFormats(text);
+    const values = redactValues(formats.text, known);
+    return { text: values.text, hidden: formats.hidden + values.hidden };
+  };
+  const hiddenOf = (n: number) => (n ? { hidden: n } : {});
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   const actions: TaskPartAction[] = [];
   for (const op of ops) {
+    // A share is the orchestrator's (`Orchestrator.shareWork()`): it records and checks the chat's folder.
+    if (op.kind === 'share') continue;
     if (op.kind === 'message') {
-      const text = op.text.slice(0, TASK_LIMITS.messageChars);
+      const blanked = blank(op.text);
+      const text = blanked.text.slice(0, TASK_LIMITS.messageChars);
+      const hidden = hiddenOf(blanked.hidden);
       if (!text) {
         actions.push({ kind: 'message', text: '', status: 'skipped', reason: 'empty' });
         continue;
       }
       if (toEveryone(op.to)) {
         store.addTaskMessage(group.id, { from: { threadId: conv.id, title: self.title, name: agent.name }, text }, now);
-        actions.push({ kind: 'message', text, status: 'sent' });
+        actions.push({ kind: 'message', text, status: 'sent', ...hidden });
         continue;
       }
       const to = findThread(threads, op.to!);
@@ -93,19 +109,22 @@ export function applyTaskOps(
           { from: { threadId: conv.id, title: self.title, name: agent.name }, to: { threadId: to.id, title: to.title }, text },
           now,
         );
-        actions.push({ kind: 'message', to: to.title, text, status: 'sent' });
+        actions.push({ kind: 'message', to: to.title, text, status: 'sent', ...hidden });
       }
       continue;
     }
     if (op.kind === 'purpose') {
-      const text = op.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.purposeChars);
+      const blanked = blank(op.text);
+      const text = blanked.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.purposeChars);
       if (!text) actions.push({ kind: 'purpose', text: '', skipped: 'empty' });
       else if (!store.setTaskPurpose(conv.id, text, 'agent')) actions.push({ kind: 'purpose', text, skipped: 'user' });
-      else actions.push({ kind: 'purpose', text });
+      else actions.push({ kind: 'purpose', text, ...hiddenOf(blanked.hidden) });
       continue;
     }
     // A card: its thread as the block names it (this one by default for a new card).
-    const title = op.title.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.cardTitleChars);
+    const blankedTitle = blank(op.title);
+    const title = blankedTitle.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.cardTitleChars);
+    const titleHidden = hiddenOf(blankedTitle.hidden);
     let threadId: string | null | undefined;
     if (op.thread !== undefined) {
       if (toNobody(op.thread)) threadId = null;
@@ -146,6 +165,7 @@ export function applyTaskOps(
         op: 'updated',
         status: changed.status,
         ...(on ? { thread: on } : {}),
+        ...(title ? titleHidden : {}),
       });
       continue;
     }
@@ -168,7 +188,15 @@ export function applyTaskOps(
       continue;
     }
     const on = titleOf(made.threadId);
-    actions.push({ kind: 'card', id: made.id, title: made.title, op: 'created', status: made.status, ...(on ? { thread: on } : {}) });
+    actions.push({
+      kind: 'card',
+      id: made.id,
+      title: made.title,
+      op: 'created',
+      status: made.status,
+      ...(on ? { thread: on } : {}),
+      ...titleHidden,
+    });
   }
   return { groupId: group.id, name: group.name, actions };
 }
@@ -202,7 +230,16 @@ export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<stri
   }
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
-  const context = taskContext({ name: group.name, goal: group.task.goal, self, threads, cards: store.taskCards(group.id) });
+  const root = group.task.root;
+  const folders = root ? { root, ...(store.taskBase(conv.id) ? { own: conv.settings.cwd } : {}) } : undefined;
+  const context = taskContext({
+    name: group.name,
+    goal: group.task.goal,
+    self,
+    threads,
+    cards: store.taskCards(group.id),
+    ...(folders ? { folders } : {}),
+  });
   const key = `${TASK_SEEN}${group.id}:${createHash('sha256').update(context).digest('hex').slice(0, 16)}`;
   const readPrefix = `${TASK_READ_SEEN}${group.id}:`;
   const readKey = ours.find((k) => k.startsWith(readPrefix));

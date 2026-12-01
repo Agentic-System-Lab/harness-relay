@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   PROVIDERS,
   PROVIDER_LABEL,
@@ -17,10 +17,13 @@ import { branchCount, readHealthNames, readyCount, writeHealthNames, type Pendin
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
 import { inboxCount } from '../suggestions';
-import { ChevronIcon, FolderPlusIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, StarIcon, ZapIcon } from './icons';
+import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, StarIcon } from './icons';
+import { MenuButton } from './MenuButton';
+import { createItems } from './createMenu';
 import { Logo } from './Logo';
 import { NewGroupBox, SidebarGroups } from './SidebarGroups';
 import { SearchBox, SearchResults } from './SidebarSearch';
+import { NewProjectDialog } from './TaskDialogs';
 
 // Loaded when first opened, not with the page.
 const ReportDialog = lazyPart(() => import('./ReportDialog').then((m) => m.ReportDialog));
@@ -47,6 +50,8 @@ interface Props {
   inbox: InboxSummary;
   /** The bell was clicked: open the notification inbox. */
   onOpenInbox: () => void;
+  /** New group asked for elsewhere (the home page's ▾): each change opens its name field here. */
+  newGroupToken: number;
   /** The logo and name were clicked: on a phone the sidebar closes, also when the home page is open already. */
   onHome: () => void;
 }
@@ -73,6 +78,7 @@ export function Sidebar({
   onOpenInbox,
   onHome,
   onBranch,
+  newGroupToken,
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -85,6 +91,8 @@ export function Sidebar({
   /** The CLIs' names beside their dots at the sidebar's foot (else the dots alone, on one line). */
   const [healthNames, setHealthNames] = useState(readHealthNames);
   const [reporting, setReporting] = useState(false);
+  /** New project's dialog (its name and goal). */
+  const [newProject, setNewProject] = useState(false);
   const [starring, setStarring] = useState(false);
 
   const openSearch = () => {
@@ -109,6 +117,38 @@ export function Sidebar({
     }
     onDeleted(c.id);
   };
+
+  /** Whether the list has more below what shows: the arrow at its foot says so. */
+  const list = useRef<HTMLElement>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const checkMore = () => {
+    const el = list.current;
+    setMoreBelow(Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 8));
+  };
+  // Again when what it holds or its height changes (a group folded, a chat added, the window resized).
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    checkMore();
+    const sized = new ResizeObserver(checkMore);
+    sized.observe(el);
+    const changed = new MutationObserver(checkMore);
+    changed.observe(el, { childList: true, subtree: true });
+    return () => {
+      sized.disconnect();
+      changed.disconnect();
+    };
+  }, []);
+
+  const newGroup = () => {
+    setSearching(false);
+    setCreating(true);
+  };
+  useEffect(() => {
+    if (newGroupToken) newGroup();
+  }, [newGroupToken]);
+  /** What the ▾ beside New chat offers, as on the home page. */
+  const more = createItems(t, { newProject: () => setNewProject(true), newGroup });
 
   return (
     <aside className="sidebar">
@@ -135,24 +175,15 @@ export function Sidebar({
             <PanelIcon />
           </button>
         </div>
+        {/* New chat, the main action (design 8.4), and beside it ▾ with the rest that can be made. */}
         <div className="new-row">
-          {/* Two halves. */}
           <button className="new-chat" onClick={() => navigate({ page: 'new' })}>
             <PlusIcon size={15} />
             <span className="new-label">{t.sidebar.newChat}</span>
           </button>
-          {/* Its label is short where "New automation" does not fit half the row (English); its name says it whole,
-              and holds the label's words. */}
-          <button
-            className="new-chat new-schedule"
-
-            onClick={() => navigate({ page: 'schedule' })}
-            aria-label={t.sidebar.newSchedule}
-            title={t.sidebar.newSchedule}
-          >
-            <ZapIcon size={15} />
-            <span className="new-label">{t.sidebar.newScheduleLabel}</span>
-          </button>
+          <MenuButton className="new-chat new-more" label={t.sidebar.moreToCreate} items={more}>
+            <ChevronIcon size={15} />
+          </MenuButton>
         </div>
         {searching ? (
           <SearchBox query={query} onQuery={setQuery} onClose={closeSearch} focusToken={searchFocus} />
@@ -163,49 +194,50 @@ export function Sidebar({
             <button type="button" className="sidebar-action" onClick={openSearch}>
               <SearchIcon size={16} /> {t.sidebar.search}
             </button>
-            {/* An icon only, so Search keeps the row. */}
-            <button
-              type="button"
-              className="sidebar-action new-group"
-              onClick={() => setCreating(true)}
-              aria-label={t.sidebar.newGroup}
-              title={t.sidebar.newGroup}
-            >
-              <FolderPlusIcon size={16} />
-            </button>
-            {/* The lead agent organizes the conversations into groups, once there is something to organize. */}
-            {conversations.length > 0 && (
-              <button
-                type="button"
-                className="sidebar-action organize-groups"
-                onClick={() => setOrganizing(true)}
-                aria-label={t.groupsDraft.open}
-                title={t.groupsDraft.open}
-              >
-                <Logo size={16} />
-              </button>
-            )}
           </div>
         )}
       </div>
 
-      <nav className="conv-list" aria-label={t.sidebar.conversations}>
-        {searching && query.trim() ? (
-          <SearchResults query={query} route={route} groups={groups} />
-        ) : (
-          <SidebarGroups
-            onBranch={onBranch}
-            route={route}
-            conversations={conversations}
-            pins={pins}
-            onPin={onPin}
-            groups={groups}
-            seen={seen}
-            onChanged={onChanged}
-            onDelete={remove}
-          />
+      {/* The list, and at its foot while more of it is below, the scroll hint (design 8.4), as on New chat's form. */}
+      <div className="conv-list-wrap">
+        <nav ref={list} id="conv-list" className="conv-list" aria-label={t.sidebar.conversations} onScroll={checkMore}>
+          {searching && query.trim() ? (
+            <SearchResults query={query} route={route} groups={groups} />
+          ) : (
+            <SidebarGroups
+              onBranch={onBranch}
+              route={route}
+              conversations={conversations}
+              pins={pins}
+              onPin={onPin}
+              groups={groups}
+              seen={seen}
+              onChanged={onChanged}
+              onDelete={remove}
+              onOrganize={conversations.length > 0 ? () => setOrganizing(true) : undefined}
+            />
+          )}
+        </nav>
+        {moreBelow && (
+          <div className="conv-list-more">
+            <button
+              type="button"
+              className="scroll-hint"
+              aria-controls="conv-list"
+              aria-label={t.sidebar.scrollDown}
+              title={t.sidebar.scrollDown}
+              onClick={() =>
+                list.current?.scrollBy({
+                  top: list.current.clientHeight * 0.8,
+                  behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+                })
+              }
+            >
+              <ArrowDownIcon size={16} />
+            </button>
+          </div>
         )}
-      </nav>
+      </div>
 
       <div className="sidebar-bottom">
         {(() => {
@@ -285,6 +317,7 @@ export function Sidebar({
           <StarDialog onClose={() => setStarring(false)} />
         </Deferred>
       )}
+      {newProject && <NewProjectDialog onClose={() => setNewProject(false)} onDone={onChanged} />}
       {organizing && (
         <Deferred onClose={() => setOrganizing(false)}>
           <GroupOrganizer groups={groups} onApplied={onChanged} onClose={() => setOrganizing(false)} />

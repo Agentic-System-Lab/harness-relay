@@ -91,7 +91,7 @@ describe('suggesting groups', () => {
     const prompt = buildOrganizePrompt(groups, convs, ' by client ');
     expect(prompt).toContain('1. "Frontend" (1 of the conversations below)');
     expect(prompt).toContain('2. "資料庫" (1 of the conversations below)');
-    expect(prompt).toContain('1. "Invoice for ACME": Other\n2. "Fix the build": group 1');
+    expect(prompt).toContain('1. "Invoice for ACME": Chats\n2. "Fix the build": group 1');
     expect(prompt).toContain(`3. "${'x'.repeat(100)}…": group 2`);
     expect(prompt).toContain('<request>\nby client\n</request>');
     expect(prompt).toContain('(3, 4…)');

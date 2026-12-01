@@ -662,6 +662,17 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX task_messages_group ON task_messages(group_id, seq);
   `,
+  // 49: the lead member's plan for a project's chats (task_plan, JSON: ProjectPlan), kept with the project while
+  // it is being made, waits for the user's review or failed; cleared once its chats start or the user sets it
+  // aside, and when the project becomes a plain group.
+  `ALTER TABLE conversation_groups ADD COLUMN task_plan TEXT;`,
+  // 50: a project's folder (task_root, its root: docs/architecture.md, "Project folders"), and for a chat working in a
+  // folder of its own there (its settings' cwd), the project's snapshot that folder was made from (task_base),
+  // cleared when it leaves the project.
+  `
+  ALTER TABLE conversation_groups ADD COLUMN task_root TEXT;
+  ALTER TABLE conversations ADD COLUMN task_base TEXT;
+  `,
 ];
 
 /**

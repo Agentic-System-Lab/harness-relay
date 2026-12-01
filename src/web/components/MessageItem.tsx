@@ -554,6 +554,8 @@ function TaskPartCard({ part }: { part: TaskPart }) {
       </header>
       <ul>
         {part.actions.map((a, i) => {
+          // Secrets blanked before the other chats saw it (`taskGroups.ts`): said under its line.
+          const hidden = 'hidden' in a && a.hidden ? <span className="task-part-hidden">{p.hidden(a.hidden)}</span> : null;
           if (a.kind === 'message') {
             if (a.status === 'skipped')
               return (
@@ -565,6 +567,7 @@ function TaskPartCard({ part }: { part: TaskPart }) {
               <li key={i}>
                 {a.to ? p.sentTo(a.to) : p.sentAll}
                 <span className="task-part-quote">{a.text}</span>
+                {hidden}
               </li>
             );
           }
@@ -576,14 +579,40 @@ function TaskPartCard({ part }: { part: TaskPart }) {
                 </li>
               );
             const line = a.op === 'created' ? p.cardCreated(a.title, k.columns[a.status]) : p.cardUpdated(a.title, k.columns[a.status]);
-            return <li key={i}>{a.thread ? `${line} · ${p.cardOn(a.thread)}` : line}</li>;
+            return (
+              <li key={i}>
+                {a.thread ? `${line} · ${p.cardOn(a.thread)}` : line}
+                {hidden}
+              </li>
+            );
+          }
+          if (a.kind === 'share') {
+            // The chat's folder shared with the project's: which files, or why not (what looked like a secret, a
+            // line each, or the conflict); nothing to say of a share that had nothing to do but that.
+            if (a.status === 'shared')
+              return (
+                <li key={i}>
+                  {p.shared(a.files?.length ?? 0)}
+                  {a.text && <span className="task-part-quote">{a.text}</span>}
+                  {a.files?.length ? <span className="task-part-hidden">{a.files.join(', ')}</span> : null}
+                </li>
+              );
+            return (
+              <li key={i} className="skipped">
+                {p.notShared[a.reason ?? 'nothing']}
+                {a.detail && <span className="task-part-quote">{a.detail}</span>}
+              </li>
+            );
           }
           return a.skipped ? (
             <li key={i} className="skipped">
               {p.purposeSkipped[a.skipped]()}
             </li>
           ) : (
-            <li key={i}>{p.purpose(a.text)}</li>
+            <li key={i}>
+              {p.purpose(a.text)}
+              {hidden}
+            </li>
           );
         })}
       </ul>

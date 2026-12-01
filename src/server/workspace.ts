@@ -834,8 +834,21 @@ async function stageOnce(
     await halves(paths.slice(mid));
   };
   if (forced.length) await halves(forced);
-  await git(workTree, s.add, { ...at, entries: kept });
+  // A folder left out (`:(exclude)…`) that the repository's own rules ignore already makes git refuse the
+  // command (exit 1, "The following paths are ignored…"), though it added everything else: that alone is fine.
+  const added = await git(workTree, s.add, { ...at, entries: kept, allowFail: true });
+  if (added.code !== 0 && !onlyIgnoredNamed(added.stderr))
+    throw new GitError(t().gitFailed('add', tail(added.stderr || added.stdout, 500)));
   return out(await git(workTree, ['write-tree'], at));
+}
+
+/** `git add`'s only complaint is that a path it was named is ignored (its advice and hints), nothing that failed. */
+function onlyIgnoredNamed(stderr: string): boolean {
+  const lines = stderr.split('\n').filter((l) => l.trim());
+  return (
+    lines[0]?.startsWith('The following paths are ignored by one of your .gitignore files:') === true &&
+    !lines.some((l) => /^(fatal|error):/i.test(l))
+  );
 }
 
 /**
@@ -1085,8 +1098,11 @@ export async function unignoredFiles(dir: string): Promise<string[] | 'too-many'
   return [...new Set(r.stdout.split('\0').filter(Boolean))];
 }
 
-/** Make sure `dir` is inside a git repository, running `git init` when it is not. */
-export async function ensureRepo(dir: string): Promise<{ root: string; created: boolean }> {
+/**
+ * Make sure `dir` is inside a git repository, running `git init` when it is not. `extraExcludes`: more
+ * lines for the `info/exclude` of a repository made here (a project's `chats/`), never one there before.
+ */
+export async function ensureRepo(dir: string, extraExcludes: readonly string[] = []): Promise<{ root: string; created: boolean }> {
   const existing = await repoRoot(dir);
   // e.g. a dotfiles repository in the home directory: every turn would snapshot all of it.
   if (existing && tooBroadRepo(existing)) throw new HttpError(400, t().repoTooBroad(existing));
@@ -1105,7 +1121,7 @@ export async function ensureRepo(dir: string): Promise<{ root: string; created: 
   // Not through a link either (O_NOFOLLOW where the system has it).
   const fd = openSync(join(info, 'exclude'), constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0));
   try {
-    appendFileSync(fd, `\n# Added by Harness Relay\n${DEFAULT_EXCLUDES.join('\n')}\n`);
+    appendFileSync(fd, `\n# Added by Harness Relay\n${[...DEFAULT_EXCLUDES, ...extraExcludes].join('\n')}\n`);
   } finally {
     closeSync(fd);
   }
@@ -1832,6 +1848,34 @@ export async function applyToWorkingTree(root: string, base: string, head: strin
   if (!checked) throw new HttpError(400, t().nothingToApply);
   await applyPatch(checked);
   return checked.files;
+}
+
+/**
+ * Applies the changes base..head of `root`'s snapshots onto another folder's files (a project chat's folder,
+ * a checkout of the project: docs/architecture.md, "Project folders"), checked first against that folder, so that a
+ * conflicting patch changes nothing there. Only files are written, with Harness Relay's repository of `root`,
+ * never that folder's `.git`. Null when base..head changes nothing; the conflict, with git's reason.
+ */
+export async function applyOnto(
+  root: string,
+  base: string,
+  head: string,
+  dir: string,
+): Promise<{ files: FileChange[] } | { conflict: string } | null> {
+  const files = await diffFiles(root, base, head);
+  if (!files.length) return null;
+  const patch = (await inStore(root, ['diff', '--binary', '--no-renames', base, head], { maxCapture: MAX_OUTPUT_BYTES, complete: true }))
+    .stdoutBytes;
+  const store = await storeOf(root);
+  const check = await git(dir, ['apply', '--check', '--whitespace=nowarn', '-'], {
+    gitDir: store,
+    workTree: dir,
+    stdin: patch,
+    allowFail: true,
+  });
+  if (check.code !== 0) return { conflict: tail(check.stderr, 800) };
+  await git(dir, ['apply', '--whitespace=nowarn', '-'], { gitDir: store, workTree: dir, stdin: patch });
+  return { files };
 }
 
 /** The same sub-directory of the worktree as the conversation's cwd is of the repository. */

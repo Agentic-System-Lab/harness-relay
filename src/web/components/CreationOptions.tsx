@@ -15,7 +15,10 @@ export function CreationOptions({
   schedule,
   onDrafting,
   checksApart,
+  inProject,
 }: {
+  /** New chat in a project with a folder: it works in a folder of its own there (Full access asks first). */
+  inProject?: boolean;
   team: Team;
   onTeam: (team: Team) => void;
   providers: ProviderStatus[];
@@ -36,6 +39,7 @@ export function CreationOptions({
       checksInEditor={!checksApart}
       schedule={schedule}
       onDrafting={onDrafting}
+      inProject={inProject}
     />
   );
 }

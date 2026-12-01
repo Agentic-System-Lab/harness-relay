@@ -145,6 +145,17 @@ describe('snapshot', () => {
     expect(parentsOf(repo, second.commit)).toEqual([head]);
   });
 
+  it('leaves out a folder the repository’s own rules ignore already, with everything else taken', async () => {
+    await ensureRepo(repo, ['chats/']);
+    mkdirSync(join(repo, 'chats', 'a-1234'), { recursive: true });
+    writeFileSync(join(repo, 'chats', 'a-1234', 'notes.md'), 'x\n');
+    writeFileSync(join(repo, 'new.ts'), 'export {};\n');
+    const shot = await snapshot(repo, [join(repo, 'chats')]);
+    const paths = await treePaths(repo, shot.commit);
+    expect(paths.has('new.ts')).toBe(true);
+    expect([...paths].some((p) => p.startsWith('chats'))).toBe(false);
+  });
+
   it('captures tracked and untracked files without touching HEAD, index or files', async () => {
     await ensureRepo(repo);
     mkdirSync(join(repo, 'node_modules', 'pkg'), { recursive: true });

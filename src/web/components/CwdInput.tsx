@@ -28,6 +28,8 @@ interface Props {
   value: string[];
   onChange: (value: string[]) => void;
   placeholder?: string;
+  /** One folder only (a project's): another one replaces it, and the box says so. */
+  single?: boolean;
   /** The text box's id, for a `<label htmlFor>` beside it. */
   id?: string;
   /** The text box's name when no label names it. */
@@ -47,7 +49,7 @@ interface Props {
  * label, not inside one: a `<label>` may hold neither the list nor the buttons, whose names would
  * become part of the box's.
  */
-export function CwdInput({ value, onChange, placeholder, id, ariaLabel }: Props) {
+export function CwdInput({ value, onChange, placeholder, id, ariaLabel, single }: Props) {
   const t = useT();
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -199,14 +201,16 @@ export function CwdInput({ value, onChange, placeholder, id, ariaLabel }: Props)
       <span className="cwd-entry" onMouseDown={focusBox}>
         <span
           className="cwd-typing"
-          data-value={text || (full ? t.team.cwdFull(MAX_CWDS) : value.length ? t.team.cwdAddMore : placeholder) || ''}
+          data-value={
+            text || (full ? t.team.cwdFull(MAX_CWDS) : value.length ? (single ? t.team.cwdReplace : t.team.cwdAddMore) : placeholder) || ''
+          }
         >
           <input
             ref={input}
             id={id}
             aria-label={ariaLabel}
             value={text}
-            placeholder={full ? t.team.cwdFull(MAX_CWDS) : value.length ? t.team.cwdAddMore : placeholder}
+            placeholder={full ? t.team.cwdFull(MAX_CWDS) : value.length ? (single ? t.team.cwdReplace : t.team.cwdAddMore) : placeholder}
             // Still focusable when full: Backspace takes out the last folder.
             readOnly={full}
             // The smallest box by itself: its width comes from what is typed.

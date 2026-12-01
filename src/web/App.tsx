@@ -242,6 +242,8 @@ function RelayApp() {
   const [catalog, setCatalog] = useState<ProviderModels[]>([]);
   /** Mobile: the sidebar drawer is open. */
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  /** New group asked for from the home page: the sidebar opens its name field at each change. */
+  const [newGroupToken, setNewGroupToken] = useState(0);
   // A swipe right opens the drawer, a swipe left closes it; a wide screen closes it.
   useSidebarDrawer(sidebarOpen, setSidebarOpen);
   /** Wide screens: the sidebar is collapsed (remembered in this browser). */
@@ -267,7 +269,8 @@ function RelayApp() {
       setBranchSource(undefined);
       setFocusChat((id) => (next.page === 'chat' && next.id === id ? id : undefined));
       if (next.page !== 'settings') setSettingsReturn(undefined);
-      else if (previous.page === 'new' || previous.page === 'schedule') setSettingsReturn({ page: previous.page });
+      else if (previous.page === 'new') setSettingsReturn({ page: 'new', ...(previous.group ? { group: previous.group } : {}) });
+      else if (previous.page === 'schedule') setSettingsReturn({ page: 'schedule' });
       previous = next;
       setSidebarOpen(false);
     };
@@ -703,6 +706,7 @@ function RelayApp() {
         inbox={inbox}
         onOpenInbox={() => setInboxOpen(true)}
         onHome={() => setSidebarOpen(false)}
+        newGroupToken={newGroupToken}
         route={route}
         conversations={conversations}
         pins={pins}
@@ -752,11 +756,18 @@ function RelayApp() {
               welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
               // How many members can answer (undefined until the server said): none, and the first step is adding one.
               members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
+              onNewGroup={() => {
+                setCollapsed(false);
+                setSidebarOpen(true);
+                setNewGroupToken((n) => n + 1);
+              }}
+              onChanged={refreshConversations}
             />
           </>
         )}
         {route.page === 'new' && (
           <NewChat
+            project={route.group ? groups.find((g) => g.id === route.group && g.task) : undefined}
             appStatus={appStatus}
             draft={chatDraft}
             onDraft={setChatDraft}
@@ -804,9 +815,7 @@ function RelayApp() {
             onChanged={refreshConversations}
           />
         )}
-        {route.page === 'task' && (
-          <TaskBoard key={route.id} id={route.id} conversations={conversations} seen={seen ?? {}} onChanged={refreshConversations} />
-        )}
+        {route.page === 'task' && <TaskBoard key={route.id} id={route.id} conversations={conversations} seen={seen ?? {}} />}
         {route.page === 'settings' && (
           <Deferred inPage>
             <SettingsPage

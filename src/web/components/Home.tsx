@@ -1,9 +1,13 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import type { ConversationSummary } from '../../shared/types';
 import { fromHomeScreen } from '../alerts';
 import { hashFor, settingsHref } from '../route';
 import { useT } from '../i18n';
 import { AnimatedLogo } from './Logo';
+import { MenuButton } from './MenuButton';
+import { ChevronIcon } from './icons';
+import { createItems } from './createMenu';
+import { NewProjectDialog } from './TaskDialogs';
 
 /**
  * The home page (#/): the mark in the middle and the tagline under it (in English on two lines). A new chat and a waiting team are reachable even with the sidebar closed.
@@ -16,6 +20,8 @@ export function Home({
   mobile,
   welcome,
   members,
+  onNewGroup,
+  onChanged,
 }: {
   waiting?: ConversationSummary;
   mobile: boolean;
@@ -23,8 +29,13 @@ export function Home({
   welcome?: { onTour: () => void };
   /** How many members can answer; undefined until known. */
   members?: number;
+  /** New group, from the ▾: its name field opens in the sidebar. */
+  onNewGroup: () => void;
+  /** New project made: the groups changed. */
+  onChanged: () => void;
 }) {
   const t = useT();
+  const [newProject, setNewProject] = useState(false);
   // No member can answer yet: adding one is the first step, not a question.
   const noMember = members === 0;
   return (
@@ -40,9 +51,21 @@ export function Home({
           ))}
         </h1>
         <div className="home-actions">
-          <a className="primary home-start" href={noMember ? settingsHref('overview') : hashFor({ page: 'new' })}>
-            {noMember ? t.home.addMember : welcome ? t.home.tryQuestion : t.home.start}
-          </a>
+          {/* New chat, and beside it the same ▾ as the sidebar's (design 8.4); adding a first member stands alone. */}
+          <span className={noMember ? 'home-split solo' : 'home-split'}>
+            <a className="primary home-start" href={noMember ? settingsHref('overview') : hashFor({ page: 'new' })}>
+              {noMember ? t.home.addMember : welcome ? t.home.tryQuestion : t.home.start}
+            </a>
+            {!noMember && (
+              <MenuButton
+                className="primary home-more"
+                label={t.sidebar.moreToCreate}
+                items={createItems(t, { newProject: () => setNewProject(true), newGroup: onNewGroup })}
+              >
+                <ChevronIcon size={15} />
+              </MenuButton>
+            )}
+          </span>
           {welcome && (
             <button type="button" className="ghost home-tour" onClick={welcome.onTour}>
               {t.home.tour}
@@ -60,6 +83,7 @@ export function Home({
           </a>
         )}
       </div>
+      {newProject && <NewProjectDialog onClose={() => setNewProject(false)} onDone={onChanged} />}
     </div>
   );
 }

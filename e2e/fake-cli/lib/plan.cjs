@@ -76,6 +76,10 @@ const DIRECTIVES = {
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread, titled with what the user said',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
+  plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
+  share:
+    "in a project's chat working in a folder of its own, end the reply with a <task-share> block sharing it with the project's folder, saying what the user said",
+  planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
 };
 
 /**
@@ -261,6 +265,26 @@ function organizeReply(prompt) {
 }
 
 /**
+ * The lead agent's plan for a new project's chats: two chats, each answered by Claude Code (`e2e:team=claude`
+ * in their first messages), and a third with `e2e:plan3` in the goal; with `e2e:planfail` there, no plan.
+ */
+function projectReply(prompt) {
+  const goal = tag(prompt, 'goal');
+  if (/e2e:planfail\b/.test(goal)) return 'The fake lead agent has no plan.';
+  const threads = [
+    { title: 'Write the rules', purpose: 'Writes down the rules of the game', message: 'Write down the rules of the game e2e:team=claude' },
+    {
+      title: 'Build the page',
+      purpose: 'Builds the game page from the rules',
+      message: 'Build the game page from the rules e2e:team=claude',
+    },
+  ];
+  if (/e2e:plan3\b/.test(goal))
+    threads.push({ title: 'Test the game', purpose: 'Tests the game', message: 'Test the game e2e:team=claude' });
+  return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', threads });
+}
+
+/**
  * The lead agent's answer to "change the team": the team, with a member of each CLI `e2e:add` names;
  * slow with `e2e:slowrevise` (about ten seconds, `=<seconds>` for another time), read from the request.
  */
@@ -396,6 +420,8 @@ function plan(prompt, turn) {
     return [{ type: 'text', text: scheduleReply() }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"create"/.test(prompt))
     return [{ type: 'text', text: organizeReply(prompt) }];
+  if (/Reply with only this JSON object, in a ```json code block:\n\{"direction"/.test(prompt))
+    return [{ type: 'text', text: projectReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
@@ -506,6 +532,7 @@ function plan(prompt, turn) {
   if (d.taskmsg)
     text += `\n\n<task-message to="${typeof d.taskmsg === 'string' ? d.taskmsg.replace(/_/g, ' ') : 'all'}">${said}</task-message>`;
   if (d.taskcard) text += `\n\n<task-card status="doing">${said}</task-card>`;
+  if (d.share) text += `\n\n<task-share>${said}</task-share>`;
   if (d.secret) {
     const name = typeof d.secret === 'string' ? d.secret : 'E2E_TOKEN';
     const url = typeof d.secreturl === 'string' ? ` url="${d.secreturl}"` : '';

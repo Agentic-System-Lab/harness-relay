@@ -4,6 +4,7 @@ import {
   cwdsOf,
   permissionLevel,
   type Conversation,
+  type ConversationGroup,
   type LeadAgentSettings,
   type ProviderModels,
   type ProviderStatus,
@@ -47,9 +48,11 @@ interface Props {
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   onCreated: (c: Conversation) => void;
+  /** Started from a project's board: the chat joins it before its first turn. */
+  project?: ConversationGroup;
 }
 
-export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, setBusy, error, setError, onCreated }: Props) {
+export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, setBusy, error, setError, onCreated, project }: Props) {
   const { t, lang } = useI18n();
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
@@ -117,6 +120,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
             agents: [],
             settings: team.settings,
             createCwd,
+            ...(project ? { groupId: project.id } : {}),
           });
         },
         (missing) => confirm(t.newChat.confirmCreateCwd(missing)),
@@ -132,7 +136,8 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
 
   return (
     <CreationPage
-      title={t.newChat.title}
+      // Started from a project (its board's New chat, its ⋯): the heading names the project it joins.
+      title={project ? t.newChat.titleInProject(project.name) : t.newChat.title}
       intro={
         <>
           {t.newChat.intro(leadText, Boolean(team.settings.autoConfirm))} <a href={settingsHref('lead')}>{t.newChat.changeLead}</a>
@@ -160,8 +165,9 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
         onFiles={(files) => onDraft({ ...draft, files })}
         disabled={busy}
       />
-      {/* Examples while the box is empty: one click puts the whole sentence in it, to change or send. */}
-      {!draft.question && (
+      {/* Examples while the box is empty: one click puts the whole sentence in it, to change or send; none in a
+          project, whose chat is about its work. */}
+      {!draft.question && !project && (
         <div className="example-pills" role="group" aria-label={t.newChat.examplesLabel}>
           {t.newChat.examples.map((example) => (
             <button
@@ -198,6 +204,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
           catalog={catalog}
           onDrafting={setDrafting}
           checksApart
+          inProject={Boolean(project?.task?.root)}
         />
         {/* How the team starts and its review, then its templates, then the team checks. */}
         <CreationTeamOptions team={team} onTeam={(next) => onDraft({ ...draft, team: next })} automaticLabel={t.newChat.startImmediately} />

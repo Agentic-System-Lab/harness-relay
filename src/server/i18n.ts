@@ -1502,20 +1502,33 @@ const zhTW = {
   defaultAccountStays: '預設帳號不能移除',
   accountBusy: '有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話、關閉團隊設定）再移除帳號。',
   presetNameRequired: '請輸入範本名稱',
-  otherGroup: '其他',
+  otherGroup: '對話',
   groupNameRequired: '請輸入群組名稱',
   groupNameTooLong: (max: number) => `群組名稱最多 ${max} 個字`,
   groupNameTaken: (name: string) => `已經有叫「${name}」的群組了`,
   groupNotFound: '找不到這個群組',
   tooManyGroups: (max: number) => `最多只能建立 ${max} 個群組`,
-  notTaskGroup: '這個群組不是任務群組',
-  taskGoalRequired: '任務群組需要目標：用一兩句話說明這件事要做到什麼',
-  notTaskThread: '這個對話不在任務群組裡',
+  notTaskGroup: '這個群組不是專案',
+  taskGoalRequired: '專案需要目標：用一兩句話說明這件事要做到什麼',
+  projectPlanStarting: '這個規劃的對話已經在開始了',
+  projectRootInRepo: (root: string) =>
+    `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
+  projectChatsNotFolder: (path: string) => `無法在 ${path} 建立對話的資料夾`,
+  projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
+  projectRootSet: '這個專案已經有資料夾了',
+  projectShared: (n: number) => `分享到專案：${n} 個檔案`,
+  projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
+  projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
+  projectRootTaken: '另一個專案已經用這個資料夾了',
+  projectCwdFixed: '這個對話在專案資料夾裡有自己的資料夾，不能換成別的工作目錄',
+  projectFilesReadOnly: '這裡只能看。要改檔案，請從專案裡的對話打開檔案面板。',
+  projectBusyMove: '這個對話的成員正在工作，等它們做完再移進專案',
+  notTaskThread: '這個對話不在專案裡',
   taskCardNotFound: '看板上沒有這張卡片',
   taskBoardFull: (max: number) => `看板最多放 ${max} 張卡片`,
   taskTooLong: (max: number) => `最多 ${max} 個字`,
-  taskMoveUnconfirmed: '這次移動會讓對話進出任務群組，請先確認提醒再移動',
-  taskReorganizeRefused: '任務群組的對話只能由你自己移進移出，不能用整理群組的建議移動',
+  taskMoveUnconfirmed: '這次移動會讓對話進出專案，請先確認提醒再移動',
+  taskReorganizeRefused: '專案的對話只能由你自己移進移出，不能用整理群組的建議移動',
 
   // Validation
   needAgent: '至少需要一位成員',
@@ -3163,20 +3176,34 @@ const en: ServerMessages = {
   accountBusy:
     'A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation, or close Team settings) before removing an account.',
   presetNameRequired: 'Enter a template name',
-  otherGroup: 'Other',
+  otherGroup: 'Chats',
   groupNameRequired: 'Enter a group name',
   groupNameTooLong: (max) => `A group name can be at most ${max} characters`,
   groupNameTaken: (name) => `There is already a group called "${name}"`,
   groupNotFound: 'Group not found',
   tooManyGroups: (max) => `You can have at most ${max} groups`,
-  notTaskGroup: 'This group is not a task group',
-  taskGoalRequired: 'A task group needs a goal: a sentence or two on what the work should achieve',
-  notTaskThread: 'This chat is not in a task group',
+  notTaskGroup: 'This group is not a project',
+  taskGoalRequired: 'A project needs a goal: a sentence or two on what the work should achieve',
+  projectPlanStarting: 'The chats of this plan are starting already',
+  projectRootInRepo: (root: string) =>
+    `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
+  projectChatsNotFolder: (path: string) => `Couldn’t make the chat’s folder at ${path}`,
+  projectCopyTooBig: (files: number) =>
+    `The chat’s folder is too big to copy into the project (at most ${files.toLocaleString('en')} files)`,
+  projectRootSet: 'This project has a folder already',
+  projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
+  projectSecretName: (path: string) => `${path}: its name says it holds secrets`,
+  projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
+  projectRootTaken: 'Another project uses this folder already',
+  projectCwdFixed: 'This chat works in a folder of its own in the project’s folder: its working directory can’t change',
+  projectFilesReadOnly: 'Read only here. To change files, open the Files panel from one of the project’s chats.',
+  projectBusyMove: 'This chat’s members are at work: move it into the project once they are done',
+  notTaskThread: 'This chat is not in a project',
   taskCardNotFound: 'This card is not on the board',
   taskBoardFull: (max) => `A board holds at most ${max} cards`,
   taskTooLong: (max) => `At most ${max} characters`,
-  taskMoveUnconfirmed: 'This move takes the chat into or out of a task group: confirm the warning first',
-  taskReorganizeRefused: 'Only you move chats into or out of a task group: the group suggestions cannot move them',
+  taskMoveUnconfirmed: 'This move takes the chat into or out of a project: confirm the warning first',
+  taskReorganizeRefused: 'Only you move chats into or out of a project: the group suggestions cannot move them',
 
   needAgent: 'At least one member is needed',
   tooManyAgents: (max) => `At most ${max} ${max === 1 ? 'member' : 'members'}`,
@@ -3446,9 +3473,13 @@ export function t(): ServerMessages {
   return MESSAGES[currentLang()];
 }
 
-/** The default group's name in any language: no group may be called that. */
+/** What the default group was called before it was "Chats" (對話): no group may be called that either. */
+const FORMER_OTHER_GROUP_NAMES = ['other', '其他'];
+
+/** The default group's name in any language, now or before: no group may be called that. */
 export function isOtherGroupName(name: string): boolean {
-  return LANGS.some((l) => MESSAGES[l].otherGroup.toLowerCase() === name.toLowerCase());
+  const key = name.toLowerCase();
+  return FORMER_OTHER_GROUP_NAMES.includes(key) || LANGS.some((l) => MESSAGES[l].otherGroup.toLowerCase() === key);
 }
 
 /** Titles a conversation gets before its first message, in any language. */

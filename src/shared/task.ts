@@ -20,9 +20,11 @@ import { TASK_CARD_STATUSES, TASK_LIMITS, type TaskCardStatus } from './types';
 export type TaskOp =
   | { kind: 'message'; text: string; to?: string }
   | { kind: 'card'; id?: string; title: string; status?: TaskCardStatus; thread?: string }
-  | { kind: 'purpose'; text: string };
+  | { kind: 'purpose'; text: string }
+  /** `<task-share>`: the chat's folder shared with the project's (docs/architecture.md, "Project folders"), what changed and why. */
+  | { kind: 'share'; text: string };
 
-const TAGS = ['task-message', 'task-card', 'task-purpose'] as const;
+const TAGS = ['task-message', 'task-card', 'task-purpose', 'task-share'] as const;
 type Tag = (typeof TAGS)[number];
 
 /** A fence's opening or closing line: three or more backticks or tildes, indented at most three spaces. */
@@ -30,7 +32,7 @@ const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 /** A fence line anywhere in a text (one a block must not run across). */
 const FENCE_LINE = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})/;
 /** A block's opening tag, its attributes in group 2. */
-const OPEN = /<(task-message|task-card|task-purpose)\b([^>\n]*)>/iy;
+const OPEN = /<(task-message|task-card|task-purpose|task-share)\b([^>\n]*)>/iy;
 /** The longest a block may be: past it, it is not one an agent wrote for the task. */
 const MAX_BLOCK = 2 * TASK_LIMITS.messageChars;
 
@@ -83,14 +85,16 @@ function blockAt(text: string, pos: number): { op: TaskOp; end: number } | undef
   if (!m || m.index - afterOpen > MAX_BLOCK) return undefined;
   const body = text.slice(afterOpen, m.index);
   // An unfinished block before another one, or one that runs across code: not the task's.
-  if (/<task-(?:message|card|purpose)\b/i.test(body) || FENCE_LINE.test(body)) return undefined;
+  if (/<task-(?:message|card|purpose|share)\b/i.test(body) || FENCE_LINE.test(body)) return undefined;
   const value = body.trim();
   const op: TaskOp =
     tag === 'task-message'
       ? { kind: 'message', text: value, ...(attr(attrs, 'to') ? { to: attr(attrs, 'to') } : {}) }
       : tag === 'task-card'
         ? card(value)
-        : { kind: 'purpose', text: value };
+        : tag === 'task-share'
+          ? { kind: 'share', text: value }
+          : { kind: 'purpose', text: value };
   return { op, end: close.lastIndex };
 }
 
@@ -136,7 +140,7 @@ const indentedCode = (line: string) => /^(?: {4}|\t)/.test(line);
  * and its text without them. Only lines of blocks alone are taken, outside code (see the top of this file).
  */
 export function splitTask(text: string): { text: string; ops: TaskOp[] } {
-  if (!/<task-(?:message|card|purpose)\b/i.test(text)) return { text, ops: [] };
+  if (!/<task-(?:message|card|purpose|share)\b/i.test(text)) return { text, ops: [] };
   const src = text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
   const ops: TaskOp[] = [];
   let out = '';
@@ -187,10 +191,10 @@ export function withoutTaskBlocks(text: string): string {
   if (!/<(?:t|$)/i.test(text)) return text;
   let rest = splitTask(text).text;
   let last = -1;
-  for (const m of rest.matchAll(/(?:^|\n) {0,3}<task-(?:message|card|purpose)\b/gi)) last = m.index;
+  for (const m of rest.matchAll(/(?:^|\n) {0,3}<task-(?:message|card|purpose|share)\b/gi)) last = m.index;
   if (last >= 0) {
     const tail = rest.slice(last);
-    const closed = /<\/task-(?:message|card|purpose)\s*>|\/>/i.test(tail);
+    const closed = /<\/task-(?:message|card|purpose|share)\s*>|\/>/i.test(tail);
     if (!closed && !FENCE_LINE.test(tail)) rest = rest.slice(0, last);
   }
   // `<ta`, `<task-mes`… being typed at the start of the last line.

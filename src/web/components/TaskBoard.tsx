@@ -2,19 +2,25 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   TASK_CARD_STATUSES,
   TASK_LIMITS,
+  type Conversation,
   type ConversationSummary,
+  type PlannedThread,
+  type ProjectPlan,
+  type TaskPartAction,
   type TaskBoard as Board,
   type TaskCard,
   type TaskCardStatus,
   type TaskThread,
 } from '../../shared/types';
-import { api } from '../api';
-import { useI18n } from '../i18n';
+import { api, projectFilesId } from '../api';
+import { useI18n, useT } from '../i18n';
 import { hashFor } from '../route';
 import { boardColumns, boardProgress, taskThreads } from '../taskGroups';
 import { convStatus, relativeTime } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, PencilIcon, TrashIcon } from './icons';
+import { BoardIcon, FolderIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
+import { FileBrowser } from './FileBrowser';
+import { ProjectFolderDialog } from './TaskDialogs';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
@@ -27,8 +33,6 @@ interface Props {
   id: string;
   conversations: ConversationSummary[];
   seen: Record<string, number>;
-  /** The group changed (made a plain group again): the sidebar loads it again. */
-  onChanged: () => void;
 }
 
 /**
@@ -37,11 +41,29 @@ interface Props {
  * columns, and the messages the threads send each other. The board's data is the server's
  * (`GET /api/groups/:id/task`), looked at again every few seconds; the threads' state is the sidebar's list.
  */
-export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
+/** The project's folder as the Files panel takes it: its reads go to the project's own routes (`projectFilesId()`). */
+function projectConv(id: string, name: string, root: string): Conversation {
+  return {
+    id: projectFilesId(id),
+    title: name,
+    createdAt: 0,
+    updatedAt: 0,
+    agents: [],
+    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+    messages: [],
+    agentState: {},
+    worktrees: {},
+  };
+}
+
+export function TaskBoard({ id, conversations, seen }: Props) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
   const [board, setBoard] = useState<Board | null | undefined>(undefined);
   const [error, setError] = useState('');
+  /** The project's Files panel, and the dialog that sets an older project's folder. */
+  const [files, setFiles] = useState(false);
+  const [settingRoot, setSettingRoot] = useState(false);
   const asked = useRef(0);
 
   const load = useCallback(async () => {
@@ -130,15 +152,44 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
       </div>
       <div className="page-inner task-board">
         <header className="page-head task-head">
-          <span className="task-kicker">
-            <BoardIcon size={14} /> {k.label}
-          </span>
+          <div className="task-head-top">
+            <span className="task-kicker">
+              <BoardIcon size={14} /> {k.label}
+            </span>
+            {/* The whole project's files, every chat's folder in it (only read here). */}
+            {board.root && (
+              <button
+                type="button"
+                className="ghost small-button task-files"
+                onClick={() => setFiles(true)}
+                aria-label={k.filesTitle(board.name)}
+              >
+                <FolderIcon size={14} /> {k.files}
+              </button>
+            )}
+          </div>
           <div className="page-title-row">
             <h1 ref={titleRef}>{board.name}</h1>
             {progress.total > 0 && <span className="task-progress">{k.progress(progress.done, progress.total)}</span>}
           </div>
           <GoalEditor goal={board.goal} onSave={(goal) => act(() => api.setTaskGroup(id, true, goal))} />
+          <p className="task-root muted small">
+            {board.root ? (
+              <>
+                {k.rootLine} <code>{board.root}</code>
+              </>
+            ) : (
+              <>
+                {k.noRoot}{' '}
+                <button type="button" className="link-button" onClick={() => setSettingRoot(true)}>
+                  {k.setRoot}
+                </button>
+              </>
+            )}
+          </p>
         </header>
+        {files && board.root && <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />}
+        {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
 
         {error && (
           <p className="group-error" role="alert">
@@ -146,10 +197,25 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
           </p>
         )}
 
+        {board.plan && (
+          <PlanCard
+            plan={board.plan}
+            onStart={(threads) => act(() => api.startProjectPlan(id, threads))}
+            onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
+            onDismiss={() => act(() => api.dropProjectPlan(id))}
+          />
+        )}
+
         <section className="task-section" aria-labelledby={`${id}-threads`}>
-          <div className="task-section-head">
-            <h2 id={`${id}-threads`}>{k.threads}</h2>
-            <p className="muted small">{k.threadsHelp}</p>
+          <div className="task-section-head task-section-head-action">
+            <div>
+              <h2 id={`${id}-threads`}>{k.threads}</h2>
+              <p className="muted small">{k.threadsHelp}</p>
+            </div>
+            {/* A new chat that joins the project before its first turn (New chat, with the project on it). */}
+            <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newChatIn(board.name)}>
+              <PlusIcon size={14} /> {k.newChat}
+            </a>
           </div>
           {threads.length ? (
             <ul className="task-threads">
@@ -162,6 +228,13 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
                   waiting={board.waiting[c.id] ?? 0}
                   onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
                   onReadNow={() => act(() => api.send(c.id, k.readNowMessage))}
+                  onShare={async (force) => {
+                    let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
+                    await act(async () => {
+                      r = await api.shareWithProject(c.id, force);
+                    });
+                    return r;
+                  }}
                 />
               ))}
             </ul>
@@ -236,21 +309,125 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
           )}
           {threads.length > 0 && <MessageComposer threads={threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />}
         </section>
-
-        <footer className="task-foot">
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => {
-              if (!confirm(k.confirmTurnBack(board.name))) return;
-              void act(() => api.setTaskGroup(id, false)).then(onChanged);
-            }}
-          >
-            {k.turnBack}
-          </button>
-        </footer>
       </div>
     </div>
+  );
+}
+
+/**
+ * The lead member's plan for the project's chats (New project's choice): while it is being made (Stop), as
+ * proposed, for the user to pick which chats start (each one's first message unfolds), plan again (with what
+ * should change) or set aside, while its chats start, and when it could not be made (why, and Plan again).
+ */
+function PlanCard({
+  plan,
+  onStart,
+  onPlan,
+  onDismiss,
+}: {
+  plan: ProjectPlan;
+  onStart: (threads: PlannedThread[]) => Promise<boolean>;
+  onPlan: (ask: string) => Promise<boolean>;
+  onDismiss: () => Promise<boolean>;
+}) {
+  const t = useT();
+  const k = t.taskGroup.plan;
+  const threads = plan.threads ?? [];
+  /** The chats left out (by their index in the plan): the rest start. */
+  const [left, setLeft] = useState<ReadonlySet<number>>(new Set());
+  const [ask, setAsk] = useState('');
+  const [busy, setBusy] = useState(false);
+  // A new plan (Plan again) starts with every chat kept.
+  useEffect(() => setLeft(new Set()), [plan.at]);
+  const run = (f: () => Promise<boolean>) => {
+    setBusy(true);
+    void f().finally(() => setBusy(false));
+  };
+  const kept = threads.filter((_, i) => !left.has(i));
+
+  if (plan.state === 'planning' || plan.state === 'starting') {
+    return (
+      <section className="task-plan working" aria-live="polite">
+        <LogoSpinner size={18} />
+        <p>{plan.state === 'starting' ? k.starting : plan.mode === 'auto' ? k.planningAuto : k.planning}</p>
+        {plan.state === 'planning' && (
+          <button type="button" className="ghost small-button" disabled={busy} onClick={() => run(onDismiss)}>
+            {k.stop}
+          </button>
+        )}
+      </section>
+    );
+  }
+  const again = (
+    <div className="task-plan-again">
+      <input value={ask} maxLength={2000} placeholder={k.adjust} aria-label={k.adjust} onChange={(e) => setAsk(e.target.value)} />
+      <button
+        type="button"
+        className="ghost small-button"
+        disabled={busy}
+        onClick={() => run(() => onPlan(ask.trim()).then((ok) => (setAsk(''), ok)))}
+      >
+        {k.again}
+      </button>
+    </div>
+  );
+  if (plan.state === 'failed') {
+    return (
+      <section className="task-plan" aria-label={k.title}>
+        <h2>{k.title}</h2>
+        <p className="group-error" role="alert">
+          {k.failed(plan.error ?? '')}
+        </p>
+        {again}
+        <div className="task-plan-actions">
+          <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
+            {k.dismiss}
+          </button>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="task-plan" aria-label={k.title}>
+      <h2>{k.title}</h2>
+      {plan.direction && <p className="task-plan-direction">{plan.direction}</p>}
+      <ul className="task-plan-threads">
+        {threads.map((th, i) => (
+          <li key={`${plan.at}-${i}`} className={left.has(i) ? 'left-out' : undefined}>
+            <label className="task-plan-pick">
+              <input
+                type="checkbox"
+                checked={!left.has(i)}
+                aria-label={k.keep(th.title)}
+                onChange={(e) =>
+                  setLeft((was) => {
+                    const next = new Set(was);
+                    if (e.target.checked) next.delete(i);
+                    else next.add(i);
+                    return next;
+                  })
+                }
+              />
+              <span className="task-plan-title">{th.title}</span>
+            </label>
+            {th.purpose && <p className="muted small">{th.purpose}</p>}
+            <details className="task-plan-message">
+              <summary className="small">{k.firstMessage}</summary>
+              <p>{th.message}</p>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {again}
+      <div className="task-plan-actions">
+        <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
+          {k.dismiss}
+        </button>
+        <button type="button" className="primary" disabled={busy || !kept.length} onClick={() => run(() => onStart(kept))}>
+          {k.start(kept.length)}
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -337,6 +514,7 @@ function ThreadRow({
   waiting,
   onPurpose,
   onReadNow,
+  onShare,
 }: {
   conv: ConversationSummary;
   thread: TaskThread | undefined;
@@ -344,10 +522,22 @@ function ThreadRow({
   waiting: number;
   onPurpose: (purpose: string) => Promise<boolean>;
   onReadNow: () => Promise<boolean>;
+  /** Its folder shared with the project's (`force`: past what looked like a secret); what became of it. */
+  onShare: (force: boolean) => Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined>;
 }) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [editing, setEditing] = useState(false);
+  /** What the last share said, under the row. */
+  const [shared, setShared] = useState<string | undefined>(undefined);
+  const share = async () => {
+    setBusy(true);
+    let r = await onShare(false);
+    // What looked like a secret: shown, and shared only if the user says so.
+    if (r?.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) r = await onShare(true);
+    setBusy(false);
+    if (r) setShared(r.status === 'shared' ? k.part.shared(r.files?.length ?? 0) : k.part.notShared[r.reason ?? 'nothing']);
+  };
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const purpose = thread?.purpose ?? conv.taskPurpose ?? '';
@@ -415,6 +605,18 @@ function ThreadRow({
           >
             <PencilIcon size={13} />
           </button>
+        </div>
+      )}
+      {thread?.folder && (
+        <div className="task-share-row">
+          <button type="button" className="ghost small-button" disabled={busy || conv.running} onClick={() => void share()}>
+            {k.share}
+          </button>
+          {shared && (
+            <span className="muted small" role="status">
+              {shared}
+            </span>
+          )}
         </div>
       )}
       {waiting > 0 && (

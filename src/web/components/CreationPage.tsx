@@ -73,7 +73,7 @@ export function CreationPage({
   const scrollHint = (
     <button
       type="button"
-      className="creation-scroll-hint"
+      className="scroll-hint creation-scroll-hint"
       aria-controls="creation-fields"
       aria-label={t.newChat.scrollDown}
       title={t.newChat.scrollDown}

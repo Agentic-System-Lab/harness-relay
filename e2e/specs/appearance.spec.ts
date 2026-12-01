@@ -214,8 +214,8 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'While the team works')).toContainText('Updated');
     await expect(listed(page, 'After a reply')).toContainText('Updated');
     await expect(listed(page, 'Labs')).not.toContainText('Updated');
-    // Task groups are new since then: unread, not updated.
-    await expect(listed(page, 'Task groups')).not.toContainText('Updated');
+    // Projects are new since then: unread, not updated.
+    await expect(listed(page, 'Projects')).not.toContainText('Updated');
     // The chat's computer is new since then: unread, not updated; the apps topic, now with the tool library, updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await expect(listed(page, 'Common apps')).toContainText('Updated');
@@ -232,9 +232,11 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Task groups: making one from a group's board icon, and the warning when a chat moves in or out.
-    await listed(page, 'Task groups').click();
-    await expect(tour(page)).toContainText('the board icon by a sidebar group makes it a task group');
+    // Projects: New project in the menu by New chat, or Make it a project in a group's ⋯, and the warning when a
+    // chat moves in or out.
+    await listed(page, 'Projects').click();
+    await expect(tour(page)).toContainText('New project');
+    await expect(tour(page)).toContainText('Make it a project');
     // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');

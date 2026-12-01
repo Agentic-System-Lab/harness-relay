@@ -1613,6 +1613,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
       {teamOpen && (
         <TeamDrawer
           conv={conv}
+          inProject={Boolean(taskGroup?.task?.root)}
           providers={providers}
           catalog={catalog}
           running={running}
@@ -1768,11 +1769,14 @@ function TeamDrawer({
   leadText,
   onClose,
   onError,
+  inProject,
 }: {
   conv: Conversation;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   running: boolean;
+  /** The chat works in a folder of a project's: Full access asks first. */
+  inProject?: boolean;
   /** The team has answered and the lead agent reviews its replies. */
   reviewing: boolean;
   leadText: string;
@@ -1889,6 +1893,7 @@ function TeamDrawer({
             leadLabel={leadText}
             schedule={conv.schedule}
             convId={conv.id}
+            inProject={inProject}
             onDrafting={setChecksDrafting}
             checksEditorVersion={checksEditorVersion}
           />

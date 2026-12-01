@@ -27,6 +27,7 @@ import type {
   Mode,
   Permission,
   ProgressStatus,
+  ProjectPlan,
   Provider,
   RunPause,
   TrackedRun,
@@ -291,15 +292,27 @@ interface GroupRow {
   name: string;
   task_since: number | null;
   task_goal: string | null;
+  task_root: string | null;
+  cards_total: number;
+  cards_done: number;
 }
 
+/** The columns a group is read with: its own, and how many cards its board has, done and in all. */
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_goal, g.task_root,
+  (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
+  (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
+
 function groupOfRow(r: GroupRow): ConversationGroup {
-  if (r.task_since !== null) return { id: r.id, name: r.name, task: { goal: r.task_goal ?? '', since: r.task_since } };
-  return { id: r.id, name: r.name, ...(r.task_goal ? { keptGoal: r.task_goal } : {}) };
+  if (r.task_since !== null) {
+    const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
+    const root = r.task_root ? { root: r.task_root } : {};
+    return { id: r.id, name: r.name, task: { goal: r.task_goal ?? '', since: r.task_since, ...progress, ...root } };
+  }
+  return { id: r.id, name: r.name, ...(r.task_goal ? { keptGoal: r.task_goal } : {}), ...(r.task_root ? { keptRoot: r.task_root } : {}) };
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
-const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL';
+const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL, task_base = NULL';
 
 interface TaskCardRow {
   id: string;
@@ -1953,15 +1966,12 @@ export class Store {
   /** The user's groups, in the order they were made. (The default group, "Other", is not stored.) */
   listGroups(): ConversationGroup[] {
     return (
-      this.db
-        .prepare('SELECT id, name, task_since, task_goal FROM conversation_groups ORDER BY position, created_at')
-        .all() as unknown as GroupRow[]
+      this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM conversation_groups g ORDER BY g.position, g.created_at`).all() as unknown as GroupRow[]
     ).map(groupOfRow);
   }
 
   getGroup(id: string): ConversationGroup | undefined {
-    const row = this.db.prepare('SELECT id, name, task_since, task_goal FROM conversation_groups WHERE id = ?').get(id) as
-      GroupRow | undefined;
+    const row = this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM conversation_groups g WHERE g.id = ?`).get(id) as GroupRow | undefined;
     return row && groupOfRow(row);
   }
 
@@ -2247,7 +2257,7 @@ export class Store {
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
-        this.db.prepare('UPDATE conversation_groups SET task_since = NULL WHERE id = ?').run(id);
+        this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_plan = NULL WHERE id = ?').run(id);
         return true;
       }
       this.db
@@ -2259,6 +2269,45 @@ export class Store {
       }
       return true;
     });
+  }
+
+  /** A project's folder, set once (docs/architecture.md, "Project folders"). */
+  setTaskRoot(id: string, root: string): void {
+    this.db.prepare('UPDATE conversation_groups SET task_root = ? WHERE id = ?').run(root, id);
+  }
+
+  /**
+   * The project's snapshot a chat's own folder in it was made from, or last brought up to (`null`: it works in
+   * no project folder).
+   */
+  setTaskBase(convId: string, base: string | null): void {
+    this.db.prepare('UPDATE conversations SET task_base = ? WHERE id = ?').run(base, convId);
+  }
+
+  taskBase(convId: string): string | undefined {
+    const row = this.db.prepare('SELECT task_base FROM conversations WHERE id = ?').get(convId) as { task_base: string | null } | undefined;
+    return row?.task_base ?? undefined;
+  }
+
+  /** Every chat working in a folder of its own in a project, with that folder (its working directory). */
+  projectFolders(): { id: string; cwd: string }[] {
+    return this.db.prepare('SELECT id, cwd FROM conversations WHERE task_base IS NOT NULL').all() as { id: string; cwd: string }[];
+  }
+
+  /** The lead member's plan for a project's chats, while it is kept (`null` clears it). */
+  setTaskPlan(id: string, plan: ProjectPlan | null): void {
+    this.db.prepare('UPDATE conversation_groups SET task_plan = ? WHERE id = ?').run(plan ? JSON.stringify(plan) : null, id);
+  }
+
+  taskPlan(id: string): ProjectPlan | undefined {
+    const row = this.db.prepare('SELECT task_plan FROM conversation_groups WHERE id = ?').get(id) as
+      { task_plan: string | null } | undefined;
+    if (!row?.task_plan) return undefined;
+    try {
+      return JSON.parse(row.task_plan) as ProjectPlan;
+    } catch {
+      return undefined;
+    }
   }
 
   /** A task group's goal, in the user's words. */
@@ -2276,8 +2325,14 @@ export class Store {
   /** A task group's threads, the oldest first: each one's title as it is now and its purpose in the task. */
   taskThreads(groupId: string): TaskThread[] {
     const rows = this.db
-      .prepare('SELECT id, title, task_purpose, task_purpose_by FROM conversations WHERE group_id = ? ORDER BY created_at, id')
-      .all(groupId) as { id: string; title: string; task_purpose: string | null; task_purpose_by: string | null }[];
+      .prepare('SELECT id, title, task_purpose, task_purpose_by, task_base FROM conversations WHERE group_id = ? ORDER BY created_at, id')
+      .all(groupId) as {
+      id: string;
+      title: string;
+      task_purpose: string | null;
+      task_purpose_by: string | null;
+      task_base: string | null;
+    }[];
     return rows
       .filter((r) => !this.deleted.has(r.id))
       .map((r) => ({
@@ -2286,6 +2341,7 @@ export class Store {
         ...(r.task_purpose
           ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
           : {}),
+        ...(r.task_base ? { folder: true } : {}),
       }));
   }
 
@@ -2477,6 +2533,7 @@ export class Store {
   taskBoard(groupId: string): TaskBoard | undefined {
     const group = this.getGroup(groupId);
     if (!group?.task) return undefined;
+    const plan = this.taskPlan(groupId);
     return {
       groupId,
       name: group.name,
@@ -2486,6 +2543,8 @@ export class Store {
       cards: this.taskCards(groupId),
       messages: this.taskMessages(groupId),
       waiting: this.taskWaiting(groupId),
+      ...(plan ? { plan } : {}),
+      ...(group.task.root ? { root: group.task.root } : {}),
     };
   }
 

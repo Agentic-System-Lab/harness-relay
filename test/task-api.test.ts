@@ -3,7 +3,7 @@
  * messages, a thread's purpose, and a move into or out of a task group refused until the user confirmed
  * its warning.
  */
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -103,6 +103,108 @@ describe('task groups API', () => {
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: 'yes' })).status).toBe(400);
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'x'.repeat(5000) })).status).toBe(400);
     expect((await send('PUT', '/api/groups/missing/task', { task: true })).status).toBe(404);
+  });
+
+  it('starts a new chat in a project (its board’s New chat): in it before its first turn, with no warning, and placed by the user', async () => {
+    const group = await taskGroup();
+    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root };
+    const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+    const made = await json<Conversation>(
+      await send('POST', '/api/conversations', { title: 'Schema', agents, settings, groupId: group.id }),
+    );
+    expect(store.taskGroupOf(made.id)?.id).toBe(group.id);
+    expect(store.taskThreads(group.id).map((th) => th.id)).toEqual([made.id]);
+    // The lead agent never sorts it elsewhere: the user placed it.
+    expect(store.isSorted(made.id)).toBe(true);
+    // A group that is not there: nothing made.
+    await json(await send('POST', '/api/conversations', { title: 'Lost', agents, settings, groupId: 'nope' }), 404);
+    expect((await json<{ title: string }[]>(await get('/api/conversations'))).map((c) => c.title)).toEqual(['Schema']);
+  });
+
+  it('plans a project’s chats only for a project, in a mode it knows, starts only chats with a title and a first message, and sets a plan aside', async () => {
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
+    await json(await send('POST', `/api/groups/${plain.id}/task/plan`, { mode: 'review' }), 409);
+    const group = await taskGroup();
+    await json(await send('POST', `/api/groups/${group.id}/task/plan`, { mode: 'later' }), 400);
+    await json(await send('POST', `/api/groups/${group.id}/task/plan/start`, { threads: [{ title: 'No message' }] }), 400);
+    await json(await send('POST', `/api/groups/${group.id}/task/plan/start`, { threads: 'nope' }), 400);
+    // A plan whose chats are starting already is not started twice.
+    store.setTaskPlan(group.id, { state: 'starting', mode: 'review', threads: [{ title: 'A', purpose: '', message: 'Do A' }], at: 1 });
+    await json(await send('POST', `/api/groups/${group.id}/task/plan/start`, { threads: [{ title: 'A', message: 'Do A' }] }), 409);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).plan).toMatchObject({ state: 'starting' });
+    expect(await json(await send('DELETE', `/api/groups/${group.id}/task/plan`))).toEqual({ ok: true });
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).plan).toBeUndefined();
+  });
+
+  it('sets a project’s folder once: a repository’s own top folder, made when asked, used by no other project', async () => {
+    const group = await taskGroup();
+    const folder = join(root, 'proj-a');
+    // Missing: said so (the dialog asks), then made.
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: folder }), 404);
+    const made = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: folder, createRoot: true }),
+    );
+    expect(made.task?.root).toBe(realpathSync(folder));
+    expect(existsSync(join(folder, '.git'))).toBe(true);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).root).toBe(realpathSync(folder));
+    // Set once.
+    mkdirSync(join(root, 'proj-b'));
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: join(root, 'proj-b') }), 409);
+    // Not a folder inside another repository, nor another project's.
+    const other = await taskGroup('Second');
+    mkdirSync(join(folder, 'sub'));
+    await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: join(folder, 'sub') }), 400);
+    await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: folder }), 409);
+    // Made a plain group, it keeps its folder for when it is a project again.
+    expect((await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }))).keptRoot).toBe(
+      realpathSync(folder),
+    );
+  });
+
+  it('gives a chat started in the project, and one moved in, a folder of its own in chats/; one moved out keeps it', async () => {
+    const group = await taskGroup();
+    const folder = join(root, 'proj-c');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'README.md'), 'game\n');
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: folder }));
+    const real = realpathSync(folder);
+    const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root };
+    const started = await json<Conversation>(
+      await send('POST', '/api/conversations', { title: 'Write the rules', agents, settings, groupId: group.id }),
+    );
+    expect(started.settings.cwd).toMatch(
+      new RegExp(`^${real.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]chats[\\\\/]write-the-rules-[0-9a-f]{4}$`),
+    );
+    expect(readFileSync(join(started.settings.cwd, 'README.md'), 'utf8')).toBe('game\n');
+    expect(store.taskBase(started.id)).toBeTruthy();
+
+    // Moved in: a new folder with its old one's files; the old one as it was.
+    const old = join(root, 'old-chat');
+    mkdirSync(old);
+    writeFileSync(join(old, 'notes.md'), 'mine\n');
+    const moving = conv('mover', 'Notes');
+    moving.settings.cwd = old;
+    store.saveMeta(moving);
+    await json(await send('PUT', `/api/conversations/mover/group`, { groupId: group.id, confirmTask: true }));
+    const moved = store.get('mover')!;
+    expect(moved.settings.cwd.startsWith(join(real, 'chats'))).toBe(true);
+    expect(readFileSync(join(moved.settings.cwd, 'notes.md'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(moved.settings.cwd, 'README.md'), 'utf8')).toBe('game\n');
+    expect(existsSync(join(old, 'notes.md'))).toBe(true);
+
+    // Its working directory is its folder there: never changed to another.
+    await json(await send('PATCH', `/api/conversations/mover`, { settings: { ...moved.settings, cwd: old } }), 409);
+    // The user shares it: its notes reach the project's folder.
+    expect(await json(await send('POST', `/api/conversations/mover/task-share`, {}))).toMatchObject({ status: 'shared' });
+    expect(readFileSync(join(real, 'notes.md'), 'utf8')).toBe('mine\n');
+    // Moved out: it keeps its folder, no longer the project's chat.
+    const kept = moved.settings.cwd;
+    await json(await send('PUT', `/api/conversations/mover/group`, { groupId: null, confirmTask: true }));
+    expect(store.get('mover')!.settings.cwd).toBe(kept);
+    expect(store.taskBase('mover')).toBeUndefined();
+    // Not a project's chat: nothing to share.
+    await json(await send('POST', `/api/conversations/mover/task-share`, {}), 409);
   });
 
   it('refuses a move into or out of a task group until the warning was confirmed', async () => {

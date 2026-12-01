@@ -8,7 +8,7 @@ import { openDatabase } from '../src/server/db';
 import { Store } from '../src/server/store';
 import { applyTaskOps, changesTask, taskNow } from '../src/server/taskGroups';
 import { TASK_LEFT, buildTurnPrompt, taskContext } from '../src/server/prompt';
-import { checkReorganize, decideOrganize } from '../src/server/grouping';
+import { buildOrganizePrompt, checkReorganize, decideOrganize } from '../src/server/grouping';
 import { cardStatusOf, findThread, splitTask, toEveryone, withoutTaskBlocks } from '../src/shared/task';
 import { TASK_LIMITS, type AgentConfig, type Conversation } from '../src/shared/types';
 
@@ -32,6 +32,12 @@ describe('task blocks in a reply', () => {
       { kind: 'card', id: 'c_0123456789', title: '', status: 'done' },
       { kind: 'purpose', text: 'Builds the database' },
     ]);
+  });
+
+  it('takes a share of the chat’s folder out of the text, hidden while it streams', () => {
+    const split = splitTask('Rules are in rules.md.\n\n<task-share>Wrote the rules</task-share>');
+    expect(split).toEqual({ text: 'Rules are in rules.md.', ops: [{ kind: 'share', text: 'Wrote the rules' }] });
+    expect(withoutTaskBlocks('Done.\n<task-share>Wrote the')).toBe('Done.');
   });
 
   it('leaves blocks in code, inline in a sentence and unfinished as text', () => {
@@ -174,6 +180,17 @@ describe('task groups in the store', () => {
     expect(store.taskBoard('g')).toMatchObject({ goal: 'Ship v2', cards: [], messages: [] });
     // What it handled is cleared.
     expect(store.taskThreads('g')).toEqual([{ id: 'c1', title: 'Schema' }]);
+  });
+
+  it("gives a project's card progress with its group, once it has cards", () => {
+    store.createGroup({ id: 'g', name: 'Launch' });
+    store.setTaskGroup('g', true, 'Ship v2', 1000);
+    expect(store.getGroup('g')!.task).toEqual({ goal: 'Ship v2', since: 1000 });
+    store.addTaskCard('g', { title: 'A', status: 'done', author: { kind: 'user' } });
+    store.addTaskCard('g', { title: 'B', status: 'doing', author: { kind: 'user' } });
+    store.addTaskCard('g', { title: 'C', status: 'todo', author: { kind: 'user' } });
+    expect(store.getGroup('g')!.task?.progress).toEqual({ done: 1, total: 3 });
+    expect(store.listGroups()[0]!.task?.progress).toEqual({ done: 1, total: 3 });
   });
 
   it('holds at most TASK_LIMITS.cards cards', () => {
@@ -329,6 +346,24 @@ describe('the group suggestions leave task groups alone', () => {
     expect(decided.move.map((m) => m.convId)).toEqual(['z']);
   });
 
+  it('tells the lead member which groups are projects, and drops a suggested rename of one', () => {
+    const prompt = buildOrganizePrompt(groups, [{ id: 'y', title: 'y', group: 0 }]);
+    expect(prompt).toContain('1. "Launch" (1 of the conversations below): a project, which only the user changes');
+    expect(prompt).toContain('2. "Plain" (0 of the conversations below)\n');
+    expect(prompt).toContain('Never move a conversation into or out of a project, nor rename a project');
+    const decided = decideOrganize(
+      {
+        rename: [
+          { group: 1, name: 'Launch v2' },
+          { group: 2, name: 'Plain stuff' },
+        ],
+      },
+      groups,
+      [],
+    );
+    expect(decided.rename).toEqual([{ id: 'p', from: 'Plain', name: 'Plain stuff' }]);
+  });
+
   it('refuses taking a move into or out of a task group', () => {
     const where: Record<string, string | null> = { x: null, y: 'g' };
     const check = (move: { convId: string; to: string | null }[]) =>
@@ -395,6 +430,40 @@ describe('what a reply’s task blocks do', () => {
     const made = store.taskCards('g').find((c) => c.title === 'Write the migration')!;
     expect(made.author).toEqual({ kind: 'agent', name: 'Alice', threadId: 'c1' });
     expect(store.taskThreads('g')[0]!.purpose).toBe('Designs the tables');
+  });
+
+  it('blanks keys in their makers’ formats and the values the thread knows are secret, never a password made up for a test, and says how many', () => {
+    const c1 = conv('c1', 'Schema');
+    conv('c2', 'API');
+    store.moveToGroup('c1', 'g');
+    store.moveToGroup('c2', 'g');
+    const key = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0'].join('-');
+    const known = ['Xy9-real-db-pass'];
+    const done = applyTaskOps(
+      store,
+      c1,
+      alice,
+      [
+        { kind: 'message', to: 'API', text: `Use ${key}; the database password is Xy9-real-db-pass.` },
+        { kind: 'message', to: 'API', text: 'For the tests: password: test123, postgres://postgres:postgres@localhost/app' },
+        { kind: 'card', title: 'Rotate Xy9-real-db-pass' },
+        { kind: 'purpose', text: `Calls the API with Bearer ${'x'.repeat(24)}` },
+      ],
+      5000,
+      known,
+    )!;
+    expect(done.actions).toEqual([
+      { kind: 'message', to: 'API', text: 'Use [redacted]; the database password is [redacted].', status: 'sent', hidden: 2 },
+      { kind: 'message', to: 'API', text: 'For the tests: password: test123, postgres://postgres:postgres@localhost/app', status: 'sent' },
+      expect.objectContaining({ kind: 'card', title: 'Rotate [redacted]', op: 'created', hidden: 1 }),
+      { kind: 'purpose', text: 'Calls the API with Bearer [redacted]', hidden: 1 },
+    ]);
+    expect(store.taskMessages('g').map((m) => m.text)).toEqual([
+      'Use [redacted]; the database password is [redacted].',
+      'For the tests: password: test123, postgres://postgres:postgres@localhost/app',
+    ]);
+    expect(store.taskCards('g')[0]!.title).toBe('Rotate [redacted]');
+    expect(store.taskThreads('g')[0]!.purpose).toBe('Calls the API with Bearer [redacted]');
   });
 
   it('does nothing outside a task group', () => {

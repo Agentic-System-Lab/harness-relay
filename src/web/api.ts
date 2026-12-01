@@ -42,7 +42,9 @@ import type {
   Permission,
   Conversation,
   ConversationGroup,
+  PlannedThread,
   TaskBoard,
+  TaskPartAction,
   TaskCard,
   TaskCardStatus,
   TaskMessage,
@@ -176,6 +178,14 @@ export class ApiError extends Error {
  * Runs `call`; if the server says working directories do not exist and `ask()` agrees (it is told
  * which: one to a line), runs it again with `createCwd: true`. Any other error, or a refusal, is thrown.
  */
+/** The id the Files panel shows a project's folder under, on its board: its reads go to the project's routes. */
+export const projectFilesId = (groupId: string): string => `project:${groupId}`;
+
+/** Where the Files panel's reads go: a conversation's, or (`projectFilesId()`) a project's board's. */
+function filesBase(id: string): string {
+  return id.startsWith('project:') ? `/api/groups/${encodeURIComponent(id.slice('project:'.length))}` : `/api/conversations/${id}`;
+}
+
 export async function orCreateCwd<T>(call: (createCwd: boolean) => Promise<T>, ask: (missing: string) => boolean): Promise<T> {
   try {
     return await call(false);
@@ -438,6 +448,8 @@ export const api = {
     agents: AgentConfig[];
     settings: ConversationSettings;
     createCwd?: boolean;
+    /** Started in this group or project: in it before its first turn. */
+    groupId?: string;
   }) => postTask<Conversation>('/api/conversations', b),
   updateConversation: (id: string, b: Partial<Pick<Conversation, 'title' | 'agents' | 'settings'>> & { createCwd?: boolean }) =>
     request<Conversation>('PATCH', `/api/conversations/${id}`, b),
@@ -448,6 +460,13 @@ export const api = {
    */
   moveToGroup: (id: string, groupId: string | null, confirmTask = false) =>
     request<{ ok: true }>('PUT', `/api/conversations/${id}/group`, { groupId, ...(confirmTask ? { confirmTask: true } : {}) }),
+  /** The chat's folder shared with its project's (`force`: past what looked like a secret, the user having seen it). */
+  shareWithProject: (id: string, force = false) =>
+    request<Extract<TaskPartAction, { kind: 'share' }>>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(id)}/task-share`,
+      force ? { force } : {},
+    ),
   /** What a thread of a task group is for in the task ('' clears it). */
   setTaskPurpose: (id: string, purpose: string) =>
     request<{ ok: true }>('PUT', `/api/conversations/${encodeURIComponent(id)}/task-purpose`, { purpose }),
@@ -500,9 +519,23 @@ export const api = {
   deleteGroup: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${id}`),
   // task groups
   /** Make a group a task group (with its goal, when given) or a plain group again. */
-  setTaskGroup: (id: string, task: boolean, goal?: string) =>
-    request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, { task, ...(goal !== undefined ? { goal } : {}) }),
+  /** `root`: the project's folder (set once); `createRoot`: make it, when it is not there. */
+  setTaskGroup: (id: string, task: boolean, goal?: string, root?: string, createRoot = false) =>
+    request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
+      task,
+      ...(goal !== undefined ? { goal } : {}),
+      ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
+    }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
+  /** The lead agent plans the project's chats, in the background: for the user's review, or started at once (`auto`). */
+  planProject: (id: string, mode: 'review' | 'auto', ask?: string) =>
+    request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
+  /** Starts the plan's chats the user kept, then sets the plan aside. */
+  startProjectPlan: (id: string, threads: PlannedThread[]) =>
+    request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan/start`, { threads }),
+  /** The folder New project suggests for a project named `name` (in the default folder, or beside its repository). */
+  projectFolder: (name: string) => request<{ path: string }>('GET', `/api/project-folder?name=${encodeURIComponent(name)}`),
+  dropProjectPlan: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/plan`),
   addTaskCard: (id: string, card: { title: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) =>
     request<TaskCard>('POST', `/api/groups/${encodeURIComponent(id)}/task/cards`, card),
   updateTaskCard: (
@@ -921,18 +954,17 @@ export const api = {
     ),
 
   // Files of a conversation's working directory (root: 'cwd' or an agent id)
-  listFiles: (id: string, root: string, path: string) =>
-    request<FileListing>('GET', `/api/conversations/${id}/files?${fileQuery(root, path)}`),
+  listFiles: (id: string, root: string, path: string) => request<FileListing>('GET', `${filesBase(id)}/files?${fileQuery(root, path)}`),
   previewFile: (id: string, root: string, path: string) =>
-    request<FilePreview>('GET', `/api/conversations/${id}/files/preview?${fileQuery(root, path)}`),
-  rawFileUrl: (id: string, root: string, path: string) => `/api/conversations/${id}/files/raw?${fileQuery(root, path)}`,
-  downloadFileUrl: (id: string, root: string, path: string) => `/api/conversations/${id}/files/download?${fileQuery(root, path)}`,
+    request<FilePreview>('GET', `${filesBase(id)}/files/preview?${fileQuery(root, path)}`),
+  rawFileUrl: (id: string, root: string, path: string) => `${filesBase(id)}/files/raw?${fileQuery(root, path)}`,
+  downloadFileUrl: (id: string, root: string, path: string) => `${filesBase(id)}/files/download?${fileQuery(root, path)}`,
   /** What a folder's ZIP file would hold (nothing is zipped). */
   checkZip: (id: string, root: string, path: string) =>
-    request<ZipCheck>('GET', `/api/conversations/${id}/files/zip/check?${fileQuery(root, path)}`),
+    request<ZipCheck>('GET', `${filesBase(id)}/files/zip/check?${fileQuery(root, path)}`),
   /** A folder as a ZIP file; `unignored`: only what git does not ignore. */
   zipUrl: (id: string, root: string, path: string, unignored = false) =>
-    `/api/conversations/${id}/files/zip?${fileQuery(root, path)}${unignored ? '&unignored=1' : ''}`,
+    `${filesBase(id)}/files/zip?${fileQuery(root, path)}${unignored ? '&unignored=1' : ''}`,
   /** Saves a text file over the version it was loaded at, or (`version: null`) makes a new one. */
   saveFile: (id: string, file: FileSaveRequest) => request<FileWritten>('PUT', `/api/conversations/${id}/files/text`, file),
   /** Uploads one file into a folder (base64); `replace` once the user agreed to replace one there. */

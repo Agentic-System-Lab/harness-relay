@@ -16,6 +16,7 @@ import {
   confirmTeam,
   openMoreSettings,
   unfoldPlan,
+  openNewAutomation,
 } from '../support/app';
 import { notInstalledBut } from '../support/fake-cli';
 import { withClis } from '../support/clis';
@@ -107,7 +108,7 @@ test.describe('templates on the CLIs that can run here', () => {
 
 test.describe('templates', () => {
   test('a template saved from New automation is shared with New chat and the automation draft survives', async ({ page }) => {
-    await page.getByRole('button', { name: en.newSchedule.title }).click();
+    await openNewAutomation(page);
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
     const goal = page.getByRole('textbox', { name: en.schedule.goal });
     await task.fill('Review incoming work');
@@ -144,7 +145,7 @@ test.describe('templates', () => {
     await expect(library.getByRole('button', { name: /Triage crew/ })).toBeVisible();
     await checkRoomBelow();
     // Left for New chat: the automation's draft is offered first, then continues where it was.
-    await page.getByRole('button', { name: en.newSchedule.title }).click();
+    await openNewAutomation(page);
     await expect(page.getByRole('region', { name: en.flow.draftKept })).toContainText('Review incoming work');
     await page.getByRole('button', { name: en.flow.resume }).click();
     await expect(page.locator('.flow-summary')).toContainText('Weekdays at 09:00');

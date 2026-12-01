@@ -144,6 +144,33 @@ a.group-board {
   margin: 4px 0 0;
 }
 
+/* A section's head with its action on the right (the chats' New chat), vertically on its title. */
+.task-section-head-action {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+a.task-new-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.task-new-chat:hover {
+  background: var(--surface);
+}
+
+@media (hover: none) {
+  a.task-new-chat {
+    min-height: 44px;
+  }
+}
+
 .task-empty {
   margin: 0;
   padding: 16px;
@@ -459,13 +486,6 @@ a.group-board {
   max-width: 24rem;
 }
 
-.task-foot {
-  display: flex;
-  justify-content: flex-start;
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
-}
-
 /* A reply's task card: what its blocks did, under its text. */
 .task-part {
   border: 1px solid var(--border);
@@ -511,6 +531,13 @@ a.group-board {
   display: block;
   color: var(--muted);
   white-space: pre-wrap;
+}
+
+/* Secrets blanked before the other chats saw it: a muted line of its own, small. */
+.task-part-hidden {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 /* The chat's head: the task group it is a thread of. */
@@ -628,5 +655,195 @@ a.task-badge span {
     top: 50%;
     height: 44px;
     transform: translateY(-50%);
+  }
+}
+
+/* New project's choice of how it starts: a radio, its label and a line under it, each. */
+.task-start-choice {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-start-choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.task-start-choice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.task-start-choice input {
+  flex: none;
+  margin: 3px 0 0;
+}
+
+.task-start-choice label > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-start-label {
+  font-weight: 500;
+}
+
+/* The lead member's plan on the board: as a reply's project card, an info border on its left. */
+.task-plan {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: 0 12px 12px 0;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-plan h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.task-plan.working {
+  flex-direction: row;
+  align-items: center;
+}
+
+.task-plan.working p {
+  margin: 0;
+  flex: 1;
+  color: var(--muted);
+}
+
+.task-plan-direction {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.task-plan-threads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-plan-threads li {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.task-plan-threads li.left-out {
+  opacity: 0.55;
+}
+
+.task-plan-threads p {
+  margin: 0;
+}
+
+.task-plan-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.task-plan-title {
+  font-weight: 600;
+}
+
+.task-plan-message summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.task-plan-message p {
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+
+.task-plan-again {
+  display: flex;
+  gap: 8px;
+}
+
+.task-plan-again input {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (hover: none) {
+  .task-start-choice label,
+  .task-plan-pick {
+    min-height: 44px;
+  }
+
+  /* Taller by its padding: a flex summary would lose its disclosure triangle. */
+  .task-plan-message summary {
+    padding-block: 12px;
+  }
+}
+
+/* The board's head: its kind on the left, the project's Files at the right. */
+.task-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.task-files {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The project's folder, under its goal: a path breaks anywhere rather than run off. */
+.task-root {
+  margin: 4px 0 0;
+}
+
+.task-root code {
+  overflow-wrap: anywhere;
+}
+
+@media (hover: none) {
+  .task-files {
+    min-height: 44px;
+  }
+}
+
+/* A chat's Share with the project, and what became of the last one. */
+.task-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+@media (hover: none) {
+  .task-share-row .small-button {
+    min-height: 44px;
   }
 }

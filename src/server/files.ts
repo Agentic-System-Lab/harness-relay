@@ -29,6 +29,7 @@ import { mediaType } from '../shared/media';
 import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
+import { CHATS_DIR, placeIn } from './projectFolders';
 import { unignoredFiles, worktreeDir } from './workspace';
 import type { ZipEntry } from './zip';
 
@@ -44,10 +45,13 @@ import type { ZipEntry } from './zip';
  * The folders of a conversation that can be browsed: its working directories, then the team's own
  * worktrees of them (`TEAM_WORKTREE`), then each agent's (see `FileRoot.id`).
  */
-export function fileRoots(conv: Conversation): FileRoot[] {
+export function fileRoots(conv: Conversation, projectRoot?: string): FileRoot[] {
   const cwds = cwdsOf(conv.settings);
   const key = (base: string, i: number) => (i ? `${base}:${i}` : base);
   const roots: FileRoot[] = cwds.map((path, i) => ({ id: key('cwd', i), path, ...(i ? { cwd: i } : {}) }));
+  // A chat working in a folder of its own in a project: the project's folder, opened at the chat's.
+  const start = projectRoot ? placeIn(projectRoot, cwds[0]!) : undefined;
+  if (projectRoot && start?.startsWith(`${CHATS_DIR}/`)) roots[0] = { id: 'cwd', path: projectRoot, start };
   for (const id of [TEAM_WORKTREE, ...conv.agents.map((a) => a.id)]) {
     cwds.forEach((cwd, i) => {
       // The worktree of the repository the folder is in: the innermost, when one is inside another.

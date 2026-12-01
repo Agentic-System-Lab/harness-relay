@@ -1,9 +1,9 @@
 import type { HttpBindings } from '@hono/node-server';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, realpathSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { readFile, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -84,7 +84,12 @@ import {
   PERMISSION_ORDER,
   type Permission,
   type LabsView,
+  type PlannedThread,
+  REVISE_REQUEST_MAX,
 } from '../shared/types';
+import { plannedThreads } from './projectPlan';
+import { chatsDir, projectRoot } from './projectFolders';
+import { repoRoot } from './workspace';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
 import { hasRules } from '../shared/checks';
@@ -525,7 +530,9 @@ export function createApp({
     if (c.req.method === 'GET' && /^\/api\/conversations\/[^/]+\/events$/.test(c.req.path)) return c.req.query('key');
     return c.req.header(AUTH_KEY_HEADER);
   }
-  const BROWSER_LOADS = /^\/api\/conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|files\/(raw|download|zip))$/;
+  // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
+  const BROWSER_LOADS =
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
@@ -1538,7 +1545,9 @@ export function createApp({
 
   // Its conversations go to the default group ("Other"); a task group's board goes with it.
   app.delete('/api/groups/:id', (c) => {
-    store.deleteGroup(getGroup(c.req.param('id')).id);
+    const id = getGroup(c.req.param('id')).id;
+    orchestrator.dropProjectPlan(id);
+    store.deleteGroup(id);
     return c.json({ ok: true });
   });
 
@@ -1553,16 +1562,91 @@ export function createApp({
   // Make a group a task group (`task: true`, with its goal when given) or a plain group again.
   app.put('/api/groups/:id/task', async (c) => {
     const group = getGroup(c.req.param('id'));
-    const b = await body<{ task?: unknown; goal?: unknown }>(c);
+    const b = await body<{ task?: unknown; goal?: unknown; root?: unknown; createRoot?: unknown }>(c);
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
+    // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
+    // repository's own top folder, used by no other project. Checked before anything changes.
+    let root: string | undefined;
+    if (b.task && b.root !== undefined && b.root !== null && b.root !== '') {
+      if (typeof b.root !== 'string') throw new HttpError(400, t().invalidField('root'));
+      // Refused before it is made, then as it is (links resolved).
+      const before = relayFolderRefusal({ permission: 'edit', cwd: expandPath(b.root.trim()) }, agentFolderOptions(settings));
+      if (before) throw new HttpError(400, before);
+      const asked = validDirectories(b.root, undefined, b.createRoot === true, 'root').cwd;
+      const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
+      if (refused) throw new HttpError(400, refused);
+      root = await projectRoot(asked);
+      const had = group.task?.root ?? store.getGroup(group.id)?.task?.root;
+      if (had && had !== root) throw new HttpError(409, t().projectRootSet);
+      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root === root)) throw new HttpError(409, t().projectRootTaken);
+    }
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
     // A task group needs a goal: given now, or the one it has (never cleared).
     if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
+    // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
+    if (!b.task) orchestrator.dropProjectPlan(group.id);
     store.setTaskGroup(group.id, b.task, goal);
+    if (root) store.setTaskRoot(group.id, root);
     return c.json(store.getGroup(group.id));
   });
 
   app.get('/api/groups/:id/task', (c) => c.json(store.taskBoard(getTaskGroup(c.req.param('id')).id)));
+
+  // The folder New project suggests for a project named `name`: in the default folder, or beside the
+  // repository the default folder is in (a project's folder is a repository's own top folder), never one there.
+  app.get('/api/project-folder', async (c) => {
+    const safe =
+      (c.req.query('name') ?? '')
+        .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+        .replace(/^[.\s-]+|[.\s-]+$/g, '')
+        .slice(0, 80) || 'project';
+    const base = settings.defaultCwd;
+    const repo = await repoRoot(base).catch(() => null);
+    const parent = repo ? dirname(repo) : base;
+    let path = join(parent, safe);
+    for (let n = 2; existsSync(path) && n < 100; n++) path = join(parent, `${safe}-${n}`);
+    return c.json({ path });
+  });
+
+  // The lead agent plans the project's chats in the background (`mode`: `review`, for the user's review on the
+  // board, or `auto`, its chats started once planned; `request`: what the user asks of the plan, on Plan again).
+  app.post('/api/groups/:id/task/plan', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ mode?: unknown; request?: unknown }>(c);
+    if (b.mode !== 'review' && b.mode !== 'auto') throw new HttpError(400, t().invalidField('mode'));
+    const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
+    orchestrator.planProject(group.id, b.mode, request);
+    return c.json(store.taskBoard(group.id));
+  });
+
+  // Starts the plan's chats the user kept (as they may have changed them), then sets the plan aside.
+  app.post('/api/groups/:id/task/plan/start', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ threads?: unknown }>(c);
+    let threads: PlannedThread[];
+    try {
+      threads = plannedThreads(b.threads);
+    } catch {
+      throw new HttpError(400, t().invalidField('threads'));
+    }
+    const plan = store.taskPlan(group.id);
+    if (plan?.state === 'starting') throw new HttpError(409, t().projectPlanStarting);
+    if (plan) store.setTaskPlan(group.id, { ...plan, state: 'starting', at: Date.now() });
+    try {
+      const ids = await orchestrator.startPlannedThreads(group.id, threads, false);
+      orchestrator.dropProjectPlan(group.id);
+      return c.json({ ids });
+    } catch (err) {
+      if (plan && store.getGroup(group.id)?.task) store.setTaskPlan(group.id, plan);
+      throw err;
+    }
+  });
+
+  // Sets the plan aside: stopped while it is being made.
+  app.delete('/api/groups/:id/task/plan', (c) => {
+    orchestrator.dropProjectPlan(getTaskGroup(c.req.param('id')).id);
+    return c.json({ ok: true });
+  });
 
   app.post('/api/groups/:id/task/cards', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
@@ -1798,8 +1882,27 @@ export function createApp({
     first?: { text: string; attachments?: AttachmentUpload[] },
     request?: TaskRequest,
     resume = false,
+    groupId?: string,
   ): Promise<void> {
-    if (!resume) store.create(conv, request);
+    if (!resume) {
+      store.create(conv, request);
+      // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
+      // the project. No warning: a new chat holds nothing to share yet. In a project with a folder, it works
+      // in a folder of its own there.
+      if (groupId) {
+        store.moveToGroup(conv.id, groupId);
+        const root = store.getGroup(groupId)?.task?.root;
+        if (root) {
+          try {
+            await orchestrator.giveProjectFolder(conv.id, root);
+          } catch (err) {
+            store.delete(conv.id);
+            throw err;
+          }
+          conv.settings = store.get(conv.id)!.settings;
+        }
+      }
+    }
     // Agents that may write need a git repository; set it up now so problems surface immediately.
     try {
       // Sending the first question prepares the same workspace as opening an empty chat.
@@ -1816,9 +1919,17 @@ export function createApp({
 
   app.post('/api/conversations', async (c) => {
     const { requestId, ...b } = await body<
-      Partial<Conversation> & { requestId?: unknown; createCwd?: unknown; firstMessage?: unknown; attachments?: AttachmentUpload[] }
+      Partial<Conversation> & {
+        requestId?: unknown;
+        createCwd?: unknown;
+        firstMessage?: unknown;
+        attachments?: AttachmentUpload[];
+        groupId?: unknown;
+      }
     >(c);
     if (b.firstMessage !== undefined && typeof b.firstMessage !== 'string') throw new HttpError(400, t().invalidField('firstMessage'));
+    const groupId = b.groupId === undefined || b.groupId === null || b.groupId === '' ? undefined : String(b.groupId);
+    if (groupId !== undefined && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
     const firstMessage = b.firstMessage?.trim();
     if (b.attachments !== undefined && (!Array.isArray(b.attachments) || (b.attachments.length && !firstMessage))) {
       throw new HttpError(400, t().invalidField('attachments'));
@@ -1847,7 +1958,7 @@ export function createApp({
         agentState: {},
         worktrees: {},
       };
-      await newConversation(conv, first, request);
+      await newConversation(conv, first, request, false, groupId);
       return conv;
     });
     return c.json(forClient(created));
@@ -1951,6 +2062,8 @@ export function createApp({
       // After the agents: creating a missing working directory is a side effect.
       if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
       const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
+      // A project's chat works in its folder there (its share's source): never moved to another.
+      if (store.taskBase(conv.id) && next.cwd !== conv.settings.cwd) throw new HttpError(409, t().projectCwdFixed);
       refuseRelayFolder(next);
       // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
       // design (the next question is designed again).
@@ -1986,8 +2099,34 @@ export function createApp({
     const groupId = b.groupId === null || b.groupId === undefined || b.groupId === '' ? null : String(b.groupId);
     if (groupId !== null && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
     if (b.confirmTask !== true && changesTask(store, conv.id, groupId)) throw new HttpError(409, t().taskMoveUnconfirmed);
+    // Into a project with a folder: each chat of the family that moves gets a folder of its own there, with the
+    // files of its old one (which stays as it was); never while its agents are at work in the old one.
+    const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
+    const inside = (id: string) => {
+      const cwd = store.get(id)?.settings.cwd ?? '';
+      return Boolean(store.taskBase(id)) && root !== undefined && cwd.startsWith(chatsDir(root) + sep);
+    };
+    const moving = root ? store.family(conv.id).filter((id) => !inside(id)) : [];
+    if (moving.some((id) => orchestrator.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
+    const before = store.familyGroupOf(conv.id);
     store.moveToGroup(conv.id, groupId);
+    try {
+      for (const id of moving) await orchestrator.giveProjectFolder(id, root!, store.get(id)!.settings.cwd);
+    } catch (err) {
+      store.moveToGroup(conv.id, before);
+      throw err;
+    }
     return c.json({ ok: true });
+  });
+
+  // The chat's folder shared with its project's by the user (the board's Share): checked as an agent's share is,
+  // but for the secrets when the user says to share anyway (`force`). Never while its agents are at work.
+  app.post('/api/conversations/:id/task-share', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);
+    const b = await body<{ force?: unknown }>(c);
+    if (orchestrator.isRunning(conv.id)) throw new HttpError(409, t().busy);
+    return c.json(await orchestrator.shareWork(conv.id, '', undefined, b.force === true));
   });
 
   // What a thread of a task group is for in the task, as the user says it ('' clears it).
@@ -2685,15 +2824,36 @@ export function createApp({
   // --- Browsing the working directory (and agents' worktrees) -------------------
 
   /** The folder a files request names (`root`: a `FileRoot.id`, `cwd` when absent) and the path inside it. */
+  /**
+   * The folders a files request may read: a conversation's (`fileRoots()`, a chat in a project's folder opened
+   * at its own there), or on a project's board (`/api/groups/:id/files…`) the project's folder alone.
+   */
+  function scopeRoots(c: Context): ReturnType<typeof fileRoots> {
+    const id = c.req.param('id') ?? '';
+    if (c.req.path.startsWith('/api/groups/')) {
+      const root = getTaskGroup(id).task?.root;
+      if (!root) throw new HttpError(404, t().fileRootNotFound);
+      return [{ id: 'cwd', path: root }];
+    }
+    const conv = getConv(id);
+    return fileRoots(conv, store.taskGroupOf(conv.id)?.task?.root);
+  }
+
+  /** A files read for a conversation and, the same, for a project's board. */
+  const filesGet = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.get(`/api/conversations/:id${suffix}`, handler);
+    app.get(`/api/groups/:id${suffix}`, handler);
+  };
+
   function fileTarget(c: Context): { roots: ReturnType<typeof fileRoots>; root: string; path: string } {
-    const roots = fileRoots(getConv(c.req.param('id') ?? ''));
+    const roots = scopeRoots(c);
     const root = roots.find((r) => r.id === (c.req.query('root') || 'cwd'));
     if (!root) throw new HttpError(404, t().fileRootNotFound);
     return { roots, root: root.id, path: c.req.query('path') ?? '' };
   }
   const rootPath = (roots: ReturnType<typeof fileRoots>, id: string) => roots.find((r) => r.id === id)!.path;
 
-  app.get('/api/conversations/:id/files', (c) => {
+  filesGet('/files', (c) => {
     const { roots, root, path } = fileTarget(c);
     let canonicalRoot: string;
     try {
@@ -2701,10 +2861,13 @@ export function createApp({
     } catch {
       throw new HttpError(404, t().fileRootNotFound);
     }
-    const readOnly = rootReadOnly(
-      roots.find((r) => r.id === root)!,
-      agentFolderOptions(settings),
-    );
+    // A project's folder on its board is only read: files change from one of its chats.
+    const readOnly = c.req.path.startsWith('/api/groups/')
+      ? t().projectFilesReadOnly
+      : rootReadOnly(
+          roots.find((r) => r.id === root)!,
+          agentFolderOptions(settings),
+        );
     return c.json({
       roots,
       root,
@@ -2715,25 +2878,26 @@ export function createApp({
     });
   });
 
-  app.get('/api/conversations/:id/files/preview', (c) => {
+  filesGet('/files/preview', (c) => {
     const { roots, root, path } = fileTarget(c);
     return c.json(previewFile(rootPath(roots, root), path));
   });
 
   // Images and videos only, served like the media endpoint; text comes as JSON from /preview.
-  app.get('/api/conversations/:id/files/raw', (c) => {
+  filesGet('/files/raw', (c) => {
     const { roots, root, path } = fileTarget(c);
     return sendFile(c, mediaInRoot(rootPath(roots, root), path));
   });
 
   // Any file in the folder, as a download.
-  app.get('/api/conversations/:id/files/download', (c) => {
+  filesGet('/files/download', (c) => {
     const { roots, root, path } = fileTarget(c);
     return sendFile(c, fileInRoot(rootPath(roots, root), path), true);
   });
 
   /** The name a root's ZIP file goes by: an agent's worktree is named after the folder and the agent (the team's, `team`). */
   const zipName = (c: Context, root: string): string | undefined => {
+    if (c.req.path.startsWith('/api/groups/')) return undefined;
     const conv = getConv(c.req.param('id') ?? '');
     const found = fileRoots(conv).find((r) => r.id === root);
     if (!found?.agentId) return undefined;
@@ -2744,7 +2908,7 @@ export function createApp({
 
   // What downloading a folder as a ZIP file would hold: all of it, or (when that is too much) only
   // what git does not ignore. Nothing is read or zipped.
-  app.get('/api/conversations/:id/files/zip/check', async (c) => {
+  filesGet('/files/zip/check', async (c) => {
     const { roots, root, path } = fileTarget(c);
     const dir = rootPath(roots, root);
     const size = (p: ZipPlan | null) => (p ? { files: p.files, bytes: p.bytes } : null);
@@ -2755,7 +2919,7 @@ export function createApp({
 
   // A folder (the root too) as a ZIP file, zipped as it is sent; `unignored=1`: only what git does not
   // ignore. Like any download, it has no type the browser could render here.
-  app.get('/api/conversations/:id/files/zip', async (c) => {
+  filesGet('/files/zip', async (c) => {
     const { roots, root, path } = fileTarget(c);
     const plan = await zipPlan(rootPath(roots, root), path, { unignored: c.req.query('unignored') === '1', name: zipName(c, root) });
     if (!plan) throw new HttpError(413, t().zipTooBig(FILE_LIMITS.zipItems, FILE_LIMITS.zipBytes / 1024 ** 3));
@@ -2781,7 +2945,7 @@ export function createApp({
   function writableRoot(convId: string, rootId: unknown): string {
     if (rootId !== undefined && typeof rootId !== 'string') throw new HttpError(400, t().invalidField('root'));
     const conv = getConv(convId);
-    const root = fileRoots(conv).find((r) => r.id === (rootId || 'cwd'));
+    const root = fileRoots(conv, store.taskGroupOf(conv.id)?.task?.root).find((r) => r.id === (rootId || 'cwd'));
     if (!root) throw new HttpError(404, t().fileRootNotFound);
     const readOnly = rootReadOnly(root, agentFolderOptions(settings));
     if (readOnly) throw new HttpError(403, readOnly);

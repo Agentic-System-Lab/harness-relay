@@ -377,11 +377,10 @@ p {
   background: var(--surface);
 }
 
-/* New chat and New automation, half the row each; a label too long for a wider font ends in an ellipsis rather
-   than spilling out. */
+/* New chat, the main action, and beside it ▾ (MenuButton) with what else can be made: one button in two
+   parts (design 8.4). A label too long for a wider font ends in an ellipsis rather than spilling out. */
 .new-row {
   display: flex;
-  gap: 6px;
 }
 
 .new-row .new-chat {
@@ -391,6 +390,7 @@ p {
   gap: 6px;
   padding: 9px 8px;
   font-size: 14px;
+  border-radius: 10px 0 0 10px;
 }
 
 .new-row .new-chat svg {
@@ -398,16 +398,32 @@ p {
 }
 
 /* The plus's strokes stop 2.5px inside its 15px box, which the label's last character does not: drawn 2px
-   further out, what is seen of the two stands in the middle of the button, as the bolt and its label do. */
-.new-row .new-chat:not(.new-schedule) svg {
+   further out, what is seen of the two stands in the middle of the button. */
+.new-row .new-chat:not(.new-more) svg {
   margin-inline-start: -2px;
 }
 
-/* The bolt reaches higher than the label's characters, and its slant leaves room on its left: half a pixel
-   down and one further out. */
-.new-row .new-schedule svg {
-  margin-inline-start: -1px;
-  translate: 0 0.5px;
+.new-row .new-more {
+  flex: none;
+  width: 40px;
+  padding: 0;
+  border-left: none;
+  border-radius: 0 10px 10px 0;
+  color: var(--muted);
+}
+
+.new-row .new-more svg {
+  margin: 0;
+  rotate: 90deg;
+}
+
+.new-row .new-more[aria-expanded='true'] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.new-row .new-more[aria-expanded='true'] svg {
+  rotate: -90deg;
 }
 
 .new-row .new-label {
@@ -415,6 +431,41 @@ p {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The list, and the scroll hint at its foot while more of it is below (Sidebar's `moreBelow`), over a fade of
+   the sidebar's colour that takes no clicks; by touch the hint reaches 44. */
+.conv-list-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.conv-list-more {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48px;
+  display: grid;
+  place-items: end center;
+  padding-bottom: 8px;
+  background: linear-gradient(to bottom, transparent, var(--sidebar) 60%);
+  pointer-events: none;
+}
+
+.conv-list-more .scroll-hint {
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .conv-list-more .scroll-hint::before {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
 }
 
 .conv-list {
@@ -475,40 +526,36 @@ p {
   display: block;
 }
 
-/* A conversation's folder and × buttons take room only while they show: on hover, or while the
-   keyboard is on the conversation. Otherwise its title has the whole width, and ends in "…" only when
-   it does not fit. Touch screens have no hover: the buttons always show there. */
-.conv-branch {
+/* A conversation's ⋯ (its pin, branch, move and delete, MenuButton) takes room only while it shows: on
+   hover, while the keyboard is on the conversation, or while its menu is open. Otherwise its title has the
+   whole width, and ends in "…" only when it does not fit. Touch screens have no hover: it always shows
+   there, a finger's size (44). */
+.conv-more {
   position: absolute;
-  right: 0;
+  right: 4px;
   opacity: 0;
   pointer-events: none;
 }
-.conv-delete {
-  display: none;
-  margin-right: 4px;
-}
 
-.conv-item:hover .conv-branch,
-.conv-item:focus-within .conv-branch {
+.conv-item:hover .conv-more,
+.conv-item:focus-within .conv-more,
+.conv-item.menu-open .conv-more {
   position: static;
+  flex: none;
+  margin-right: 4px;
   opacity: 1;
   pointer-events: auto;
 }
 
-.conv-item:hover .conv-delete,
-.conv-item:focus-within .conv-delete {
-  display: inline-grid;
-}
-
 @media (hover: none) {
-  .conv-branch {
+  .conv-more {
     position: static;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin-right: 0;
     opacity: 1;
     pointer-events: auto;
-  }
-  .conv-delete {
-    display: inline-grid;
   }
 }
 
@@ -530,13 +577,7 @@ p {
 
 .sidebar-actions {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 42px;
-  gap: 6px;
-}
-
-/* An icon only, in the row's narrow column. */
-.sidebar-action.new-group {
-  padding: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .sidebar-action {
@@ -613,7 +654,41 @@ p {
   padding-right: 4px;
 }
 
-.group-toggle {
+/* The sidebar's sections (design 8.4): Projects, Groups, Other, each a small muted title with what it can
+   make at its end; the pinned ones' head looks the same. */
+.sidebar-section,
+.conv-group.conv-other {
+  margin-top: 8px;
+}
+
+.sidebar-section-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  padding: 0 4px 0 8px;
+}
+
+.sidebar-section-title,
+.group-toggle.section-toggle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sidebar-section-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-section-action {
+  flex: none;
+}
+
+/* A group's or a project's row: its chevron, then its name (a project's opens its board), then how far its
+   board is, how many conversations it has or none yet, and its ⋯. */
+.group-toggle,
+.group-link {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -622,15 +697,98 @@ p {
   border: none;
   background: transparent;
   border-radius: 8px;
-  padding: 6px 6px 4px;
-  font-size: 12px;
+  padding: 7px 4px 7px 2px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text);
   text-align: left;
+  text-decoration: none;
 }
 
-.group-toggle:hover {
+.group-toggle.section-toggle {
+  padding: 6px 6px 4px;
+}
+
+.group-toggle.section-toggle:hover {
   color: var(--text);
+}
+
+.group-chevron-button {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.group-link .group-task {
+  color: var(--info);
+}
+
+.group-count,
+.group-none,
+.group-drop-hint {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+}
+
+.group-none {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.group-drop-hint {
+  font-weight: 600;
+  color: var(--info);
+}
+
+.group-open {
+  flex: none;
+  display: inline-grid;
+  color: var(--muted);
+}
+
+/* A group's or project's conversations, under its name. */
+.sidebar-section .conv-group > .conv-node {
+  margin-left: 16px;
+}
+
+/* Its ⋯, as a conversation's: taking room only while it shows (on hover, the keyboard on it, or its menu
+   open), so the name has the row; always by touch. */
+.group-head {
+  position: relative;
+}
+
+.group-more {
+  position: absolute;
+  right: 4px;
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.group-head:hover .group-more,
+.group-head:focus-within .group-more,
+.conv-group.menu-open .group-more {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* While a conversation is dragged, where it can go is outlined; where it is over, filled too. */
+.conv-group.drop-target {
+  outline: 1.5px dashed color-mix(in srgb, var(--info) 65%, transparent);
+  outline-offset: -2px;
+}
+
+.conv-group.drop-target.drop-over {
+  outline-style: solid;
 }
 
 .group-chevron {
@@ -654,28 +812,6 @@ p {
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   opacity: 0.8;
-}
-
-.group-action {
-  width: 24px;
-  height: 24px;
-  font-size: 15px;
-  opacity: 0;
-}
-
-.group-head:hover .group-action,
-.group-head:focus-within .group-action {
-  opacity: 1;
-}
-
-.group-empty {
-  margin: 2px 4px 4px;
-  padding: 10px;
-  border: 1px dashed var(--border);
-  border-radius: 10px;
-  font-size: 12px;
-  color: var(--muted);
-  text-align: center;
 }
 
 .group-form {
@@ -760,41 +896,14 @@ p {
   color: var(--muted);
 }
 
-/* The folder button: a native menu laid over the icon. Shown like the × button (see .conv-delete). */
-.conv-move {
-  position: relative;
-  display: none;
-}
-
-.conv-move select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: none;
-  opacity: 0;
-  cursor: pointer;
-  font-size: 16px;
-}
-
-.conv-move:focus-within {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 35%, transparent);
-}
-
-.conv-item:hover .conv-move,
-.conv-item:focus-within .conv-move {
-  display: inline-grid;
-}
-
 .conv-sorting {
   color: var(--info);
 }
 
 /* The pin, a small round button over the row's top-left corner, so it takes no room from the title:
-   shown like the folder and × buttons (on hover, or while the keyboard is on the conversation), tilted,
-   and always once the conversation is pinned. Touch screens have no hover: it always shows there,
-   muted until pinned. Hidden by opacity, not display, so the keyboard still reaches it. */
+   shown like the ⋯ (on hover, or while the keyboard is on the conversation), tilted, and always once the
+   conversation is pinned. Touch screens have no hover: there it shows once pinned, and the ⋯ menu pins.
+   Hidden by opacity, not display, so the keyboard still reaches it. */
 .conv-pin {
   position: absolute;
   top: -6px;
@@ -837,17 +946,23 @@ p {
 }
 
 @media (hover: none) {
-  .conv-move {
-    display: inline-grid;
-  }
-
-  .conv-pin {
+  .group-more,
+  .sidebar-section-action {
+    position: static;
+    width: 44px;
+    height: 44px;
     opacity: 1;
     pointer-events: auto;
   }
 
-  .group-action {
-    opacity: 1;
+  .group-chevron-button {
+    width: 32px;
+    height: 44px;
+  }
+
+  /* Each section's title as tall as its +, so the three sit evenly. */
+  .sidebar-section-head {
+    min-height: 44px;
   }
 }
 
@@ -1173,6 +1288,32 @@ p {
 .home-start {
   text-decoration: none;
   padding: 10px 22px;
+}
+
+/* New chat and its ▾ (the sidebar's menu): one pill in two parts, a hairline between them. */
+.home-split {
+  display: inline-flex;
+}
+
+.home-split:not(.solo) .home-start {
+  border-radius: 999px 0 0 999px;
+  padding-right: 18px;
+}
+
+.home-more {
+  display: inline-grid;
+  place-items: center;
+  padding: 0 14px 0 12px;
+  border-radius: 0 999px 999px 0;
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--primary-contrast) 30%, transparent);
+}
+
+.home-more svg {
+  rotate: 90deg;
+}
+
+.home-more[aria-expanded='true'] svg {
+  rotate: -90deg;
 }
 /* Home Screen instructions: each illustration enlarges the controls its caption names. */
 .guide-install-title {
@@ -2665,8 +2806,10 @@ details.sub .model-picker {
   justify-content: flex-end;
   margin-inline: var(--task-pad);
 }
-.creation-scroll-hint {
-  margin-inline-end: auto;
+/* The scroll hint (design 8.4): a round ↓ that says more is below and scrolls there, on New chat's form
+   and at the sidebar list's foot. */
+.scroll-hint {
+  position: relative;
   display: grid;
   place-items: center;
   padding: 0;
@@ -2679,13 +2822,16 @@ details.sub .model-picker {
   box-shadow: var(--shadow);
   cursor: pointer;
 }
+.creation-scroll-hint {
+  margin-inline-end: auto;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .creation-scroll-hint svg {
-    animation: creation-scroll-down 1.4s ease-in-out infinite;
+  .scroll-hint svg {
+    animation: scroll-hint-down 1.4s ease-in-out infinite;
   }
 }
 /* As far above the middle as below it, so the arrow stays centred in its circle. */
-@keyframes creation-scroll-down {
+@keyframes scroll-hint-down {
   0%,
   100% {
     transform: translateY(-1.5px);
@@ -4585,6 +4731,119 @@ video.chat-media {
 /* A finger's size where touch comes first (a phone's or a tablet's browser that picks folders). */
 @media (pointer: coarse) {
   .attach-menu [role='menuitem'] {
+    min-height: 44px;
+  }
+}
+
+/* A menu a button opens (MenuButton: the sidebar's ▾ and each row's ⋯), over the page beside its button. */
+.menu-pop {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 200px;
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.menu-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-pop-item:hover:not(:disabled),
+.menu-pop-item:focus-visible {
+  background: var(--surface);
+  outline: none;
+}
+
+.menu-pop-item:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 40%, transparent);
+}
+
+.menu-pop-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menu-pop-item.danger {
+  color: var(--danger);
+}
+
+.menu-pop-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  color: var(--muted);
+}
+
+.menu-pop-item.danger .menu-pop-icon {
+  color: inherit;
+}
+
+/* Back, in a list a menu opened (Move to…): its chevron points back. */
+.menu-pop-item.back .menu-pop-icon svg {
+  rotate: 180deg;
+}
+
+.menu-pop-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A long label wraps rather than ends in "…": the menu says each choice whole. */
+.menu-pop-label {
+  overflow-wrap: anywhere;
+}
+
+.menu-pop-hint {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.menu-pop-check,
+.menu-pop-more {
+  flex: none;
+  display: inline-grid;
+  color: var(--muted);
+}
+
+.menu-pop-check {
+  color: var(--info);
+}
+
+.menu-pop-divider {
+  margin: 4px 6px;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+@media (pointer: coarse) {
+  .menu-pop-item {
     min-height: 44px;
   }
 }
@@ -12548,14 +12807,7 @@ a.share-action {
   margin: 0;
 }
 
-/* The lead agent's suggestions for the sidebar's groups: a third icon beside New group, and its dialog. */
-.sidebar-actions:has(.organize-groups) {
-  grid-template-columns: minmax(0, 1fr) 42px 42px;
-}
-
-.sidebar-action.organize-groups {
-  padding: 0;
-}
+/* The lead agent's suggestions for the sidebar's groups (the ▾ menu, and the Groups section's ⋯): its dialog. */
 
 .modal.group-organizer {
   width: min(640px, 100%);
@@ -13174,22 +13426,13 @@ summary:focus-visible,
   }
 }
 
-/* The sidebar with no chats yet (9.3): the sentence, then the one thing to do. */
-.sidebar-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.sidebar-empty p {
-  margin: 0;
-}
-
-.sidebar-empty a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
+/* A sidebar section holding nothing yet (9.3): one line under its title, at its words' start. */
+.sidebar-section-empty {
+  margin: 0 0 6px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
 /* The lines over the message box (who works now, still working, who answers next, a decision waiting) start

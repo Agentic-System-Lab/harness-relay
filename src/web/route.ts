@@ -1,4 +1,5 @@
-// The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/schedule (new schedule), #/c/<id>,
+// The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/new/<group id> (a new chat in a
+// project, from its board), #/schedule (new schedule), #/c/<id>,
 // #/task/<group id> (a task group's board), #/settings, #/settings/<section>, and #/settings/apps/<item> or
 // #/settings/tools/<item> for one row of Apps and tools.
 
@@ -7,7 +8,7 @@ import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../sha
 /** `section`: the card of the settings page to scroll to; `item`: the row of Apps and tools in it, opened. */
 export type Route =
   | { page: 'home' }
-  | { page: 'new' }
+  | { page: 'new'; group?: string }
   | { page: 'schedule' }
   | { page: 'chat'; id: string }
   | { page: 'task'; id: string }
@@ -17,6 +18,8 @@ export type Route =
 export interface SettingsReturn {
   page: 'new' | 'schedule';
   createdId?: string;
+  /** The project New chat was started in (its board's New chat). */
+  group?: string;
 }
 
 /**
@@ -101,6 +104,13 @@ export function routeFromHash(hash: string): Route {
     }
   }
   if (h === 'new') return { page: 'new' };
+  if (h.startsWith('new/') && h.length > 'new/'.length) {
+    try {
+      return { page: 'new', group: decodeURIComponent(h.slice('new/'.length)) };
+    } catch {
+      return { page: 'new' };
+    }
+  }
   if (h === 'schedule') return { page: 'schedule' };
   if (h === 'settings') return { page: 'settings' };
   if (h.startsWith('settings/')) {
@@ -123,7 +133,7 @@ export function hashFor(r: Route): string {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';
   }
-  if (r.page === 'new') return '#/new';
+  if (r.page === 'new') return r.group ? `#/new/${encodeURIComponent(r.group)}` : '#/new';
   if (r.page === 'schedule') return '#/schedule';
   return '#/';
 }
