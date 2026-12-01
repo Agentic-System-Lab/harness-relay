@@ -2130,9 +2130,14 @@ export class Store {
     return update.changes > 0;
   }
 
-  /** A new branch goes into its family's group, as the user's choice (so the lead agent does not sort it). */
-  placeBranch(convId: string, groupFrom = convId): void {
-    const groupId = this.familyGroupOf(groupFrom);
+  /**
+   * A new branch goes into its family's group, as the user's choice (so the lead agent does not sort it),
+   * and so a branch of a task group's thread is a thread of it too (the branch dialog says so first). A new
+   * topic (`topic`: no family of the one it came from) never joins a task group by itself: Other then.
+   */
+  placeBranch(convId: string, groupFrom = convId, topic = false): void {
+    const found = this.familyGroupOf(groupFrom);
+    const groupId = topic && found && this.getGroup(found)?.task ? null : found;
     transaction(this.db, () => this.relocate([convId], groupId));
   }
 
@@ -2226,12 +2231,15 @@ export class Store {
   /**
    * Makes a group a task group (`on`), keeping when it first became one, or a plain group again; its
    * goal, purposes, cards and messages stay either way. Its conversations, as threads of the task, get
-   * only the messages sent from now on. Returns whether there was such a group.
+   * only the messages sent from now on. `goal`: a new goal (`''` clears it), except that a plain group
+   * made a task group again with no goal given (the dialog's empty field) keeps the one it had. Returns
+   * whether there was such a group.
    */
   setTaskGroup(id: string, on: boolean, goal?: string, now = Date.now()): boolean {
     return transaction(this.db, () => {
       const was = this.getGroup(id);
       if (!was) return false;
+      if (on && !was.task && !goal) goal = undefined;
       if (!on) {
         this.db.prepare('UPDATE conversation_groups SET task_since = NULL WHERE id = ?').run(id);
         return true;

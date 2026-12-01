@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { devices, type Locator, type Page } from '@playwright/test';
 import type { ConversationGroup, ConversationSummary } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { finishedReply, openTeamChat, send } from '../support/app';
@@ -149,5 +149,54 @@ test.describe('task groups', () => {
     await page.getByRole('button', { name: 'Make it a plain group' }).click();
     await expect(page.locator('.task-board')).toContainText('This task group is gone');
     await expect(launch.locator('.group-task')).toHaveCount(0);
+  });
+
+  test.describe('on a phone, by touch', () => {
+    const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
+    test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
+
+    test('the board fits the screen in one column, its controls 44 to tap, and a move from the folder menu warns first', async ({
+      page,
+      relay,
+    }) => {
+      test.setTimeout(60_000);
+      const chat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' }, '整理會議筆記');
+      const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: '本週會議摘要' } });
+      await relay.api(`/api/groups/${group.id}/task`, { method: 'PUT', body: { task: true, goal: '把會議筆記整理成一頁摘要' } });
+      await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title: '收齊週一到週五的筆記', status: 'doing' } });
+
+      // The folder menu is there without hovering on a touch screen: the move asks first.
+      await page.getByRole('button', { name: '開啟選單' }).click();
+      await page.locator('.conv-item', { hasText: '整理會議筆記' }).locator('.conv-move select').selectOption(group.id);
+      const warning = page.getByRole('dialog', { name: '把「整理會議筆記」移進任務群組「本週會議摘要」？' });
+      await expect(warning).toBeVisible();
+      await warning.getByRole('button', { name: '移進任務群組' }).click();
+      await expect.poll(() => groupOf(relay, chat)).toBe(group.id);
+
+      await page.goto(`${relay.base}/#/task/${group.id}`);
+      await expect(page.locator('.task-thread')).toHaveCount(1);
+      const scroller = page.locator('.task-page');
+      expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      // One column: the four columns one under another, each as wide as the board.
+      const columns = page.locator('.task-column');
+      await expect(columns).toHaveCount(4);
+      const [first, second] = await Promise.all([columns.nth(0).boundingBox(), columns.nth(1).boundingBox()]);
+      expect(Math.abs(first!.x - second!.x)).toBeLessThan(1);
+      expect(second!.y).toBeGreaterThan(first!.y + first!.height - 1);
+      // Every control of the board is 44 to tap.
+      for (const control of [
+        page.getByRole('textbox', { name: '卡片標題' }),
+        page.getByRole('combobox', { name: '由哪個對話負責', exact: true }),
+        page.getByRole('combobox', { name: '「收齊週一到週五的筆記」在哪一欄' }),
+        page.getByRole('button', { name: '刪除「收齊週一到週五的筆記」' }),
+        page.getByRole('button', { name: '編輯「整理會議筆記」負責什麼' }),
+        page.getByRole('button', { name: '編輯目標' }),
+      ]) {
+        expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
+      }
+      // A card moved to Done by touch.
+      await page.getByRole('combobox', { name: '「收齊週一到週五的筆記」在哪一欄' }).selectOption('done');
+      await expect(page.getByRole('region', { name: '完成' })).toContainText('收齊週一到週五的筆記');
+    });
   });
 });

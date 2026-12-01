@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationGroup, ConversationSummary, TaskCard } from '../src/shared/types';
 import { hashFor, routeFromHash } from '../src/web/route';
-import { boardColumns, boardProgress, taskMove, taskThreads } from '../src/web/taskGroups';
+import { boardColumns, boardProgress, taskGroupName, taskMove, taskThreads } from '../src/web/taskGroups';
+import { segments, shownSegments } from '../src/web/chat';
 
 const conv = (id: string, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
   id,
@@ -57,6 +58,20 @@ describe('moves that warn', () => {
     const across = taskMove(list, groups, 'c1', 'task', 'other-task')!;
     expect(across.leaves?.id).toBe('task');
     expect(across.joins?.id).toBe('other-task');
+  });
+
+  it('names the task group a chat is a thread of, for the branch dialog', () => {
+    expect(taskGroupName(list, groups, 'c1')).toBe('Launch');
+    expect(taskGroupName(list, groups, 'c4')).toBeUndefined();
+    expect(taskGroupName(list, groups, 'c3')).toBeUndefined();
+  });
+
+  it('keeps a [PASS] reply’s task card on screen', () => {
+    const segs = segments([
+      { type: 'text', text: '[PASS]' },
+      { type: 'task', groupId: 'task', name: 'Launch', actions: [{ kind: 'message', text: 'hi', status: 'sent' }] },
+    ]);
+    expect(shownSegments(segs, true, false).shown.map((s) => s.kind)).toEqual(['task']);
   });
 
   it('lists a task’s threads, the oldest first', () => {

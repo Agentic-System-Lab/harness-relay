@@ -3,6 +3,7 @@ import type { BranchPoint, ConversationBranchKind } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { DialogShell } from './DialogShell';
+import '../taskBoard.css';
 import { BranchIcon, PlusIcon } from './icons';
 import { Loading } from './Loading';
 
@@ -15,12 +16,15 @@ export function BranchDialog({
   id,
   title,
   messageId,
+  taskGroup,
   onCreated,
   onClose,
 }: {
   id: string;
   title: string;
   messageId?: string;
+  /** The task group the chat is a thread of: a branch below it joins it, a new topic does not (said before it is made). */
+  taskGroup?: string;
   onCreated: (id: string) => void;
   onClose: () => void;
 }) {
@@ -119,6 +123,11 @@ export function BranchDialog({
           </span>
         </label>
       </fieldset>
+      {point && taskGroup && (
+        <p className="task-dialog-risk" role="note">
+          {kind === 'child' ? t.taskGroup.branchJoins(taskGroup) : t.taskGroup.topicStaysOut(taskGroup)}
+        </p>
+      )}
       {!point && !error && (point === null ? <p role="status">{s.noReply}</p> : <Loading />)}
       {/* Said on the main button too: here for a screen reader. */}
       {busy && (

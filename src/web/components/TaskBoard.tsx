@@ -64,15 +64,18 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
     return () => clearInterval(timer);
   }, [load]);
 
-  /** Runs a change, shows its error, and loads the board again. */
-  const act = async (change: () => Promise<unknown>) => {
+  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
+  const act = async (change: () => Promise<unknown>): Promise<boolean> => {
     setError('');
+    let done = true;
     try {
       await change();
     } catch (e) {
       setError(k.failed((e as Error).message));
+      done = false;
     }
     await load();
+    return done;
   };
 
   if (board === undefined) return <Loading page />;
@@ -222,7 +225,7 @@ export function TaskBoard({ id, conversations, seen, onChanged }: Props) {
 }
 
 /** The task's goal, and its editor (Save, or Escape to leave it as it was). */
-function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => Promise<void> }) {
+function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => Promise<boolean> }) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [editing, setEditing] = useState(false);
@@ -257,9 +260,10 @@ function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => 
       onSubmit={(e) => {
         e.preventDefault();
         setBusy(true);
-        void onSave(draft.trim()).finally(() => {
+        void onSave(draft.trim()).then((saved) => {
           setBusy(false);
-          setEditing(false);
+          // Kept open on a failure, with what was typed.
+          if (saved) setEditing(false);
         });
       }}
     >
@@ -306,8 +310,8 @@ function ThreadRow({
   thread: TaskThread | undefined;
   status: ReturnType<typeof convStatus>;
   waiting: number;
-  onPurpose: (purpose: string) => Promise<void>;
-  onReadNow: () => Promise<void>;
+  onPurpose: (purpose: string) => Promise<boolean>;
+  onReadNow: () => Promise<boolean>;
 }) {
   const { t } = useI18n();
   const k = t.taskGroup;
@@ -317,9 +321,9 @@ function ThreadRow({
   const purpose = thread?.purpose ?? conv.taskPurpose ?? '';
   const save = async () => {
     setBusy(true);
-    if (draft.trim() !== purpose) await onPurpose(draft.trim());
+    const saved = draft.trim() === purpose || (await onPurpose(draft.trim()));
     setBusy(false);
-    setEditing(false);
+    if (saved) setEditing(false);
   };
   return (
     <li className="task-thread">
@@ -409,7 +413,7 @@ function NewCard({
   onAdd,
 }: {
   threads: ConversationSummary[];
-  onAdd: (card: { title: string; threadId?: string }) => Promise<void>;
+  onAdd: (card: { title: string; threadId?: string }) => Promise<boolean>;
 }) {
   const { t } = useI18n();
   const k = t.taskGroup;
@@ -424,9 +428,9 @@ function NewCard({
         const value = title.trim();
         if (!value || busy) return;
         setBusy(true);
-        void onAdd({ title: value, ...(thread ? { threadId: thread } : {}) }).finally(() => {
+        void onAdd({ title: value, ...(thread ? { threadId: thread } : {}) }).then((added) => {
           setBusy(false);
-          setTitle('');
+          if (added) setTitle('');
         });
       }}
     >
@@ -464,7 +468,7 @@ function CardItem({
   card: TaskCard;
   threads: ConversationSummary[];
   threadTitle: string | undefined;
-  onChange: (change: { status?: TaskCardStatus; threadId?: string | null }) => Promise<void>;
+  onChange: (change: { status?: TaskCardStatus; threadId?: string | null }) => Promise<boolean>;
   onDelete: () => void;
 }) {
   const { t } = useI18n();
@@ -516,7 +520,7 @@ function CardItem({
 }
 
 /** Sends the threads a message from the user: to all of them, or one. */
-function MessageComposer({ threads, onSend }: { threads: ConversationSummary[]; onSend: (text: string, to?: string) => Promise<void> }) {
+function MessageComposer({ threads, onSend }: { threads: ConversationSummary[]; onSend: (text: string, to?: string) => Promise<boolean> }) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [text, setText] = useState('');
@@ -531,9 +535,9 @@ function MessageComposer({ threads, onSend }: { threads: ConversationSummary[]; 
         const value = text.trim();
         if (!value || busy) return;
         setBusy(true);
-        void onSend(value, to || undefined).finally(() => {
+        void onSend(value, to || undefined).then((sent) => {
           setBusy(false);
-          setText('');
+          if (sent) setText('');
         });
       }}
     >

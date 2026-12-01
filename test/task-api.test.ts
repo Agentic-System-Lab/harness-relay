@@ -86,6 +86,14 @@ describe('task groups API', () => {
     expect(board).toMatchObject({ groupId: group.id, name: 'Launch', goal: 'Ship v2', cards: [], messages: [], waiting: {} });
     const plain = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }));
     expect(plain.task).toBeUndefined();
+    // Made a task group again from the dialog, its goal field empty: the goal it had comes back.
+    const again = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' }));
+    expect(again.task?.goal).toBe('Ship v2');
+    // On a task group, an empty goal clears it.
+    expect((await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' }))).task?.goal).toBe(
+      '',
+    );
+    await send('PUT', `/api/groups/${group.id}/task`, { task: false });
     expect((await get(`/api/groups/${group.id}/task`)).status).toBe(409);
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: 'yes' })).status).toBe(400);
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'x'.repeat(5000) })).status).toBe(400);

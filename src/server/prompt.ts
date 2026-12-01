@@ -751,7 +751,20 @@ export function forwardText(m: ChatMessage): string {
 // --- Task groups -------------------------------------------------------------------------------
 
 /** The tags of the blocks a task is given to agents in, and those agents write: data cannot end one or open another. */
-const TASK_TAGS = ['task_group', 'task_board', 'task_messages', 'task_message', 'task_done', 'task-message', 'task-card', 'task-purpose'];
+const TASK_TAGS = [
+  'task_group',
+  'task_board',
+  'task_messages',
+  'task_message',
+  'task_done',
+  'task-message',
+  'task-card',
+  'task-purpose',
+  // What another thread's agent writes must not end the chat it is shown in, nor pass for a message in it.
+  'chat',
+  'message',
+  'copied_history',
+];
 
 const CARD_COLUMN: Record<TaskCardStatus, string> = { todo: 'to do', doing: 'in progress', blocked: 'blocked', done: 'done' };
 
@@ -778,7 +791,11 @@ export function taskContext(o: {
   const titleOf = (id: string | undefined) => (id ? (o.threads.find((t) => t.id === id)?.title ?? 'a thread no longer here') : undefined);
   const cards = o.cards.map((c) => {
     const on = titleOf(c.threadId);
-    return dataBody(dataLine(`- [${c.id}] ${CARD_COLUMN[c.status]}: ${c.title}${on ? ` (on "${on}")` : ' (nobody on it)'}`), TASK_TAGS);
+    const notes = c.notes ? ` — notes: ${c.notes.length > 300 ? `${c.notes.slice(0, 300)}…` : c.notes}` : '';
+    return dataBody(
+      dataLine(`- [${c.id}] ${CARD_COLUMN[c.status]}: ${c.title}${on ? ` (on "${on}")` : ' (nobody on it)'}${notes}`),
+      TASK_TAGS,
+    );
   });
   return `<task_group name="${dataAttr(o.name)}">
 This chat is one thread of the user's task group "${dataBody(dataLine(o.name), TASK_TAGS)}": one task the user split across several chats (threads), each with its own team and its own context. The threads share only the task's goal, its board, and the messages they send each other; nothing else of a thread reaches the others, so put in a message what another thread needs to know.
@@ -877,8 +894,8 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
   }
   const via = m.provider ? ` via="${PROVIDER_LABEL[m.provider]}"` : '';
   const status = m.status === 'error' ? ' status="failed"' : m.status === 'aborted' ? ' status="stopped"' : '';
-  // A [PASS] still reports the files its turn changed.
-  const body = m.passed ? PASS_TOKEN + changeLog(m) + memorySaved(savedNotes(m)) : forwardText(m);
+  // A [PASS] still reports the files its turn changed, and what it saved or did in its task group.
+  const body = m.passed ? PASS_TOKEN + changeLog(m) + memorySaved(savedNotes(m)) + taskDone(m) : forwardText(m);
   return `<message from="@${from}"${via}${status}>\n${body}\n</message>`;
 }
 

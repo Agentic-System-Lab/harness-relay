@@ -704,8 +704,10 @@ export const en: Messages = {
   },
 
   taskGroup: {
-    badge: 'Task',
     label: 'Task group',
+    branchJoins: (name) =>
+      `This chat is a thread of the task group "${name}", and a branch of it joins the task too: its members see the task's goal, board and other chats, and can send them messages.`,
+    topicStaysOut: (name) => `A new topic does not join the task group "${name}": it goes to Other, and you can move it in yourself.`,
     openBoard: (name) => `Open the task board of "${name}"`,
     make: 'Make it a task group',
     makeTitle: (name) => `Make "${name}" a task group`,

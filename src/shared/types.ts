@@ -3944,7 +3944,7 @@ export const TASK_LIMITS = {
   messagesShown: 100,
   /** The newest messages an agent is given in one turn (those waiting for its thread). */
   messagesPerTurn: 20,
-  /** The most task blocks a reply's are taken; the rest stay as text. */
+  /** The most task blocks taken from a reply: those past it are taken out of its text too, and dropped. */
   blocksPerReply: 10,
 } as const;
 

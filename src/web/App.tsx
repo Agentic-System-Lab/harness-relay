@@ -19,6 +19,7 @@ import { DraftAppStatus } from './draftAppStatus';
 import { startingPermission } from './autoTeam';
 import { Home } from './components/Home';
 import { TaskBoard } from './components/TaskBoard';
+import { taskGroupName } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
@@ -684,6 +685,7 @@ function RelayApp() {
         <Deferred onClose={() => setBranchSource(undefined)}>
           <BranchDialog
             {...branchSource}
+            taskGroup={taskGroupName(conversations, groups, branchSource.id)}
             onClose={() => setBranchSource(undefined)}
             onCreated={(id) => {
               setBranchSource(undefined);

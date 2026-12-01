@@ -64,3 +64,13 @@ export function boardColumns(cards: readonly TaskCard[]): { status: TaskCardStat
 export function boardProgress(cards: readonly TaskCard[]): { done: number; total: number } {
   return { done: cards.filter((c) => c.status === 'done').length, total: cards.length };
 }
+
+/** The name of the task group a conversation is a thread of (the sidebar's list says its group); undefined when none. */
+export function taskGroupName(
+  conversations: readonly ConversationSummary[],
+  groups: readonly ConversationGroup[],
+  convId: string,
+): string | undefined {
+  const groupId = conversations.find((c) => c.id === convId)?.groupId;
+  return groupId ? groups.find((g) => g.id === groupId && g.task)?.name : undefined;
+}

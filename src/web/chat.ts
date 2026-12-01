@@ -518,7 +518,7 @@ export function segments(parts: MessagePart[]): Segment[] {
  */
 export function shownSegments(segs: Segment[], passed: boolean, live: boolean): { shown: Segment[]; typing: boolean } {
   return {
-    shown: passed ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'schedule') : segs,
+    shown: passed ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'task' || s.kind === 'schedule') : segs,
     typing: live && segs.every((s) => s.kind === 'notice'),
   };
 }

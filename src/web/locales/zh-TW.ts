@@ -736,8 +736,10 @@ export const zhTW = {
   },
 
   taskGroup: {
-    badge: '任務',
     label: '任務群組',
+    branchJoins: (name: string) =>
+      `這個對話是任務群組「${name}」的一條線，從它分支出去的對話也會加入這個任務：它的成員會看到任務的目標、看板和其他對話，也能傳訊息給它們。`,
+    topicStaysOut: (name: string) => `新議題不會加入任務群組「${name}」，會放在「其他」；需要時再自己移進去。`,
     openBoard: (name: string) => `打開「${name}」的任務看板`,
     make: '轉成任務群組',
     makeTitle: (name: string) => `把「${name}」轉成任務群組`,

@@ -3413,8 +3413,10 @@ export class Orchestrator {
     };
     try {
       this.store.create(chat);
-      // Where the schedule's conversation shows: its family's group.
-      this.store.moveToGroup(id, this.store.familyGroupOf(conv.id));
+      // Where the schedule's conversation shows: its family's group, but never a task group, which only the user
+      // puts a chat in, after its warning (a chat a schedule opens is unattended): Other then.
+      const groupId = this.store.familyGroupOf(conv.id);
+      this.store.moveToGroup(id, groupId && !this.store.getGroup(groupId)?.task ? groupId : null);
       this.systemNote(chat, t().scheduleChatNote(name));
       await this.startScheduledMessage(chat, conv.id, s.text, {
         keepTeam: true,
@@ -3898,7 +3900,7 @@ export class Orchestrator {
       removeAttachments(id);
       throw err;
     }
-    this.store.placeBranch(id, kind === 'topic' ? conv.id : id);
+    this.store.placeBranch(id, kind === 'topic' ? conv.id : id, kind === 'topic');
     // The diffs of the copied replies stay viewable here, also once the original is deleted.
     const byRoot = new Map<string, string[]>();
     for (const m of messages) {
@@ -7569,7 +7571,8 @@ export class Orchestrator {
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
       const text = textOf(msg);
-      // A reply that only reported on the goal, only asked to send something or only gave steps said something.
+      // A reply that only reported on the goal, only asked to send something, only gave steps or only wrote to its
+      // task group said something.
       msg.passed =
         isPass(text) ||
         (!text &&
@@ -7579,6 +7582,7 @@ export class Orchestrator {
               p.type === 'progress' ||
               p.type === 'outbox' ||
               p.type === 'memory' ||
+              p.type === 'task' ||
               p.type === 'secrets' ||
               p.type === 'command' ||
               p.type === 'steps' ||

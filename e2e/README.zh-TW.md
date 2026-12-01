@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 58 個 spec 檔、738 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 58 個 spec 檔、739 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -74,7 +74,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 20 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [任務群組](#任務群組) | [`task-groups.spec.ts`](specs/task-groups.spec.ts) | 1 | [使用者說明 → 任務群組](../docs/user-guide.zh-TW.md#任務群組)、[架構 → 任務群組](../docs/architecture.zh-TW.md#任務群組) |
+| [任務群組](#任務群組) | [`task-groups.spec.ts`](specs/task-groups.spec.ts) | 2 | [使用者說明 → 任務群組](../docs/user-guide.zh-TW.md#任務群組)、[架構 → 任務群組](../docs/architecture.zh-TW.md#任務群組) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 14 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -683,6 +683,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
 | 群組轉成任務群組：對話只有在確認提醒後才移進去，成員互傳訊息，看板顯示這一切 | Claude Code | **轉成任務群組**（懸停時出現）打開對話框，說明會改變什麼並填目標；群組接著有任務標記與連到看板的連結。用資料夾選單把對話移進去會先出現提醒（它的成員會看到、分享什麼），焦點在 **取消**，按下後對話留在「其他」；沒有確認提醒的移動伺服器也拒絕（409）。確認後、以及第二個對話用拖曳移進去後，兩個都在群組裡。帶區塊的回覆不留下區塊文字，並顯示任務卡（**傳給「API」**、新增到進行中的卡片），對話標題列顯示任務群組。看板上有目標、兩個對話、收件那個的「1 則訊息等它讀」、在欄裡的卡片與第一個對話傳的訊息；對話負責什麼與使用者新增的卡片（用選單移到完成）都顯示在上面。收件的對話下一回合被告知任務群組與那則訊息，之後就沒有訊息等它。用資料夾選單移出時，提醒寫出會留下什麼，看板只剩一個對話；**改回一般群組** 後沒有看板，也沒有任務標記。 |
+| 在手機上用觸控：看板放得進螢幕、排成一欄、控制項都有 44 可點，用資料夾選單移動前會先提醒 | — | 在 Pixel 7、繁體中文下，資料夾選單（不必懸停就顯示）把對話移進任務群組會打開提醒，確認後對話就移過去；看板不會左右捲動，四欄上下排列，卡片標題欄、負責的對話與欄的選單、編輯與刪除按鈕都至少 44 高，卡片用選單移到完成。 |
 
 ## 首席 agent 在團隊之外的協助
 
@@ -1074,7 +1075,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 
 ## 平台與瀏覽器
 
-追問分派情境可在各支援系統與瀏覽器執行，[任務群組](#任務群組)也一樣（移動用滑鼠：拖曳與資料夾選單）。
+追問分派情境可在各支援系統與瀏覽器執行，[任務群組](#任務群組)也一樣（手機測試用 Playwright 的 Pixel 7，含觸控）。
 
 - 在[首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助)裡，以開源 agent 當首席的測試只在 Harness Relay 自己的沙箱能運作的地方執行（macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux）。
 - [安裝 Git](#安裝-git) 在各測試平台模擬伺服器回應，測試缺少 Git 與 Windows Git Bash 的流程。
@@ -1106,7 +1107,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 
 追問案例會驗證測試對話的實際發言成員和畫面上的回答者；模型的回答品質不在測試範圍內。
 
-- **任務群組的大部分情況。** 端對端測試只有一個（用 Claude Code 的假 CLI），走過轉成任務群組、帶提醒的移進移出、成員的訊息與卡片、看板以及訊息送達。離線測到的（`test/task.test.ts`、`test/task-api.test.ts`、`test/orchestrator-task.test.ts`、`test/task-web.test.ts`）：區塊的解析與每個區塊做了什麼（用標題或 id 找線、做不到的事與原因）、不在任務群組時區塊保留為文字、一個回合在什麼時候被告知什麼（任務有變才給、最新的訊息、離開的對話只告知一次）、首席 agent 從不把對話分類或建議移進移出任務群組、每個路由的伺服器檢查、刪除任務群組，以及哪些移動要提醒（`taskMove()`）。都沒有測到的：失敗或被停止的回覆什麼都不送（假 CLI 失敗時還沒說任何話），以及用觸控移動和使用看板（手機上的看板是在瀏覽器裡看過，沒有測試）。
+- **任務群組的大部分情況。** 端對端測試只有一個（用 Claude Code 的假 CLI），走過轉成任務群組、帶提醒的移進移出、成員的訊息與卡片、看板以及訊息送達。離線測到的（`test/task.test.ts`、`test/task-api.test.ts`、`test/orchestrator-task.test.ts`、`test/task-web.test.ts`）：區塊的解析與每個區塊做了什麼（用標題或 id 找線、做不到的事與原因）、不在任務群組時區塊保留為文字、一個回合在什麼時候被告知什麼（任務有變才給、最新的訊息、離開的對話只告知一次）、首席 agent 從不把對話分類或建議移進移出任務群組、每個路由的伺服器檢查、刪除任務群組，以及哪些移動要提醒（`taskMove()`）。離線也測到：失敗的回覆什麼都不送、只寫給任務的回覆算有發言、自動任務開的對話和新議題不會加入任務群組而線底下的分支會加入，以及首席 agent 從不被要求把對話分到任務群組。端對端沒有測到：用觸控拖曳（那裡用資料夾選單移動），以及分支對話框的說明。
 - **新 CLI session 收到的複製紀錄。** 瀏覽器測試驗證選定的對話紀錄；協調器與提示詞測試檢查歷史紀錄的界線、新 session id，以及哪些問題仍待回答。
 
 - **伺服器環境變數裡的金鑰，每個 CLI 拿到哪些的大部分。** 端對端測試列出 Claude Code、Codex 與 Grok 被擋下的金鑰，檢查 Claude Code 與 Grok 的執行，並把一個金鑰傳給 Claude Code（沒有檢查 Codex 的執行）。離線測試（`test/agent-env.test.ts`）涵蓋：七個有登入的 CLI 各自保留自己的金鑰、Codex 保留它的 `config.toml` 指定的、開源 agent 維持原樣、預設以外的帳號、GitHub 與雲端的 token 和網址類的變數從不擋下，以及清單在重新啟動後仍保留。

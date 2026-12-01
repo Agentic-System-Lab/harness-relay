@@ -505,15 +505,33 @@ a.task-badge span {
     min-height: 44px;
   }
 
-  .task-purpose .icon-button,
-  .task-goal .icon-button,
-  .task-card-delete {
+  .task-board .task-purpose .icon-button,
+  .task-board .task-goal .icon-button,
+  .task-board .task-card-delete {
     width: 44px;
     height: 44px;
   }
 
   .task-waiting .small-button,
-  .task-purpose-form .small-button {
+  .task-purpose-form .small-button,
+  .task-thread-title {
     min-height: 44px;
+  }
+
+  /* The reply card's Board link and the chat head's task badge: 44 to tap, reaching past them without taking room. */
+  .task-part-board,
+  a.task-badge {
+    position: relative;
+  }
+
+  .task-part-board::after,
+  a.task-badge::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: 50%;
+    height: 44px;
+    transform: translateY(-50%);
   }
 }
