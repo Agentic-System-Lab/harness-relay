@@ -24,6 +24,7 @@ Read these before a larger change; they are kept up to date and go deeper than t
 | `npm install` | Install dependencies |
 | `npm run dev` | API server on :8789 (`tsx watch`) + Vite on :5173 (proxies `/api/`), off `npm start`'s and the desktop app's 8787 (`src/server/ports.ts`); either one taken (another checkout's `npm run dev`), the first free one of the twenty from it, found by `scripts/dev.ts` (`scripts/dev/`) before both start and handed to them (`PORT`, `RELAY_DEV_WEB_PORT`; one you set is taken as it is, or nothing starts); not beside an `npm start` of the same checkout, which holds its `data/` |
 | `npm run typecheck` | `tsc --noEmit` over `src`, `test`, `scripts`, `e2e` and the config files |
+| `npm run bend:check` | Verify all formal laws in `LAWS.bend` against `PROOF.bend` (`bend PROOF.bend`) and compile every `bend/*.bend` module to `.mjs` (when Bend 2 is installed: `curl -fsSL https://bend-lang.com/install.sh \| sh`) |
 | `npm run format` | Format the code with Prettier (`.prettierrc.json`): TypeScript, JavaScript, JSON, CSS and YAML, the desktop app's included; `.prettierignore` lists what it leaves alone (the docs, recorded fixtures, generated files, the landing page's HTML). `npm run format:check` checks without changing anything, as CI does; `npm --prefix desktop run format` formats `desktop/` alone, with the same settings |
 | `npm test` | All Vitest tests (offline) |
 | `npx vitest test/store.test.ts` | One test file |

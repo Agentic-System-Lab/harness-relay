@@ -35,7 +35,16 @@ export function followUpSources(conv: History): FollowUpSource[] {
   const { messages } = conv;
   const start = messages.findLastIndex((m) => m.author.kind === 'user');
   const question = messages[start];
-  if (!question || question.queued || question.scheduled || question.autoFix || start <= topicCutoff(conv)) return [];
+  if (
+    !question ||
+    question.queued ||
+    question.scheduled ||
+    question.autoFix ||
+    question.taskWake ||
+    question.eventSource === 'job' ||
+    start <= topicCutoff(conv)
+  )
+    return [];
   const replies = messages.slice(start + 1);
   if (replies.some((m) => m.status !== 'done' && m.author.kind === 'agent')) return [];
   return replies.flatMap((m) => followUpSource(m, conv.agents) ?? []);

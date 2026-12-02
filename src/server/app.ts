@@ -29,7 +29,7 @@ import { githubSignOut, githubStatus } from './connectors/apps';
 import { draftAvailability } from './connectors/draftAvailability';
 import { HostedAppChecks } from './connectors/hostedApps';
 import { checkedVault } from './connectors/obsidian';
-import { agentFolderOptions, relayFolderRefusal } from './protect';
+import { agentFolderOptions, realPath, relayFolderRefusal } from './protect';
 import {
   PREVIEW_NOT_READY,
   DEFAULT_ACCOUNT,
@@ -1587,14 +1587,32 @@ export function createApp({
     const group = getGroup(c.req.param('id'));
     const b = await body<{ task?: unknown; goal?: unknown; root?: unknown; createRoot?: unknown }>(c);
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
+    // Validate goal BEFORE any folder creation / git init side effects.
+    const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
+    // A task group needs a goal: given now, or the one it has (never cleared).
+    if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
     // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
     // repository's own top folder, used by no other project. Checked before anything changes.
     let root: string | undefined;
     if (b.task && b.root !== undefined && b.root !== null && b.root !== '') {
       if (typeof b.root !== 'string') throw new HttpError(400, t().invalidField('root'));
+      const expanded = expandPath(b.root.trim());
       // Refused before it is made, then as it is (links resolved).
-      const before = relayFolderRefusal({ permission: 'edit', cwd: expandPath(b.root.trim()) }, agentFolderOptions(settings));
+      const before = relayFolderRefusal({ permission: 'edit', cwd: expanded }, agentFolderOptions(settings));
       if (before) throw new HttpError(400, before);
+      const candidate = realPath(expanded);
+      const hadBefore = group.task?.root ?? store.getGroup(group.id)?.task?.root;
+      if (hadBefore && hadBefore !== candidate) throw new HttpError(409, t().projectRootSet);
+      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root === candidate)) throw new HttpError(409, t().projectRootTaken);
+      // Never mkdirSync a new folder inside an existing repository (which projectRoot() would reject anyway).
+      if (b.createRoot === true && !existsSync(candidate)) {
+        let anc = dirname(candidate);
+        while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
+        if (existsSync(anc)) {
+          const parentRepo = await repoRoot(anc).catch(() => null);
+          if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+        }
+      }
       const asked = validDirectories(b.root, undefined, b.createRoot === true, 'root').cwd;
       const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
       if (refused) throw new HttpError(400, refused);
@@ -1603,9 +1621,6 @@ export function createApp({
       if (had && had !== root) throw new HttpError(409, t().projectRootSet);
       if (store.listGroups().some((g) => g.id !== group.id && g.task?.root === root)) throw new HttpError(409, t().projectRootTaken);
     }
-    const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
-    // A task group needs a goal: given now, or the one it has (never cleared).
-    if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.dropProjectPlan(group.id);
     store.setTaskGroup(group.id, b.task, goal);
@@ -2133,20 +2148,10 @@ export function createApp({
     const groupId = b.groupId === null || b.groupId === undefined || b.groupId === '' ? null : String(b.groupId);
     if (groupId !== null && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
     if (b.confirmTask !== true && changesTask(store, conv.id, groupId)) throw new HttpError(409, t().taskMoveUnconfirmed);
-    // Into a project with a folder: each chat of the family that moves works in the project's folder, its team in
-    // its own worktree of it, which gets the files of its old folder (that stays as it was); never while its
-    // agents are at work in the old one.
+    // Into a project with a folder: prepare every moving chat's worktree first so any failure leaves
+    // the group, prior project metadata, and every chat's settings untouched.
     const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
-    const moving = root ? store.family(conv.id).filter((id) => store.get(id)?.settings.cwd !== root) : [];
-    if (moving.some((id) => orchestrator.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
-    const before = store.familyGroupOf(conv.id);
-    store.moveToGroup(conv.id, groupId);
-    try {
-      for (const id of moving) await orchestrator.giveProjectFolder(id, root!, store.get(id)!.settings.cwd);
-    } catch (err) {
-      store.moveToGroup(conv.id, before);
-      throw err;
-    }
+    await orchestrator.moveFamilyToProject(conv.id, groupId, root);
     return c.json({ ok: true });
   });
 

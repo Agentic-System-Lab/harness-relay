@@ -1,0 +1,595 @@
+import Base
+import ./bend/permissions.bend as Perm
+import ./bend/projects.bend as Proj
+import ./bend/orchestrator.bend as Orch
+import ./bend/checks.bend as Chk
+import ./bend/security.bend as Sec
+import ./bend/automations.bend as Auto
+import ./bend/features.bend as Feat
+
+# ============================================================================
+# Harness Relay Formal Laws (Bend 2)
+# Verified mechanically by `bend PROOF.bend` and `bend PROOF.bend --verdict`.
+# ============================================================================
+
+# --- 1. Permissions, Approve-for-me & Sandboxing ----------------------------
+
+law perm_level_roundtrip:
+  for lvl: Perm.PermissionLevel
+  {Perm.permission_level(Perm.level_settings(lvl)) == lvl : Perm.PermissionLevel}
+
+law approvals_auto_only_in_edit_readonly:
+  {Perm.approvals_of(Perm.ReadOnly{}, Perm.Auto{}) == Perm.Ask{} : Perm.ApprovalPolicy}
+
+law approvals_auto_only_in_edit_full:
+  {Perm.approvals_of(Perm.Full{}, Perm.Auto{}) == Perm.Ask{} : Perm.ApprovalPolicy}
+
+law never_auto_approve_publish:
+  for g: Bool
+  for o: Bool
+  for u: Bool
+  for r: Bool
+  {Perm.is_auto_approved(Perm.approval_review_gate(Perm.ApprovalReq{True{}, g, o, u, r})) == False{} : Bool}
+
+law never_auto_approve_grant:
+  for p: Bool
+  for o: Bool
+  for u: Bool
+  for r: Bool
+  {Perm.is_auto_approved(Perm.approval_review_gate(Perm.ApprovalReq{p, True{}, o, u, r})) == False{} : Bool}
+
+law never_auto_approve_opaque:
+  for p: Bool
+  for g: Bool
+  for u: Bool
+  for r: Bool
+  {Perm.is_auto_approved(Perm.approval_review_gate(Perm.ApprovalReq{p, g, True{}, u, r})) == False{} : Bool}
+
+law suggested_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginSuggested{}) == False{} : Bool}
+
+law agent_task_wake_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginAgentTaskWake{}) == False{} : Bool}
+
+law job_wake_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginJobWake{}) == False{} : Bool}
+
+law flagged_never_adds_allow_rule:
+  for c: Bool
+  for a: Bool
+  for o: Bool
+  {Perm.may_add_allow_rule(c, a, True{}, o) == False{} : Bool}
+
+law auto_reviewed_never_adds_allow_rule:
+  for c: Bool
+  for f: Bool
+  for o: Bool
+  {Perm.may_add_allow_rule(c, True{}, f, o) == False{} : Bool}
+
+law sandbox_required_in_edit:
+  for fx: Bool
+  {Perm.sandbox_required(Perm.Edit{}, fx) == True{} : Bool}
+
+law sandbox_required_in_readonly:
+  for fx: Bool
+  {Perm.sandbox_required(Perm.ReadOnly{}, fx) == True{} : Bool}
+
+law sandbox_required_for_fixed_command:
+  for p: Perm.Permission
+  {Perm.sandbox_required(p, True{}) == True{} : Bool}
+
+law edit_refused_in_relay_install:
+  {Perm.edit_allowed_in_folder(Perm.Edit{}, Perm.RelayInstall{}) == False{} : Bool}
+
+law edit_refused_in_relay_data:
+  {Perm.edit_allowed_in_folder(Perm.Edit{}, Perm.RelayData{}) == False{} : Bool}
+
+law edit_refused_in_user_home:
+  {Perm.edit_allowed_in_folder(Perm.Edit{}, Perm.UserHome{}) == False{} : Bool}
+
+law edit_refused_in_agent_config:
+  {Perm.edit_allowed_in_folder(Perm.Edit{}, Perm.AgentConfig{}) == False{} : Bool}
+
+# --- 2. Projects / Task Groups ----------------------------------------------
+
+law move_into_project_requires_confirm:
+  for from_g: Proj.GroupKind
+  for busy: Bool
+  {Proj.can_move_group(from_g, Proj.ProjectGroup{}, False{}, False{}, busy) == False{} : Bool}
+
+law move_out_of_project_requires_confirm:
+  for to_g: Proj.GroupKind
+  for busy: Bool
+  {Proj.can_move_group(Proj.ProjectGroup{}, to_g, False{}, False{}, busy) == False{} : Bool}
+
+law lead_never_sorts_into_project:
+  {Proj.can_auto_sort(Proj.ProjectGroup{}) == False{} : Bool}
+
+law reorganize_never_moves_from_project:
+  for to_g: Proj.GroupKind
+  {Proj.can_reorganize_move(Proj.ProjectGroup{}, to_g) == False{} : Bool}
+
+law reorganize_never_moves_into_project:
+  for from_g: Proj.GroupKind
+  {Proj.can_reorganize_move(from_g, Proj.ProjectGroup{}) == False{} : Bool}
+
+law reorganize_never_renames_project:
+  {Proj.can_reorganize_rename(Proj.ProjectGroup{}) == False{} : Bool}
+
+law new_topic_never_joins_project:
+  {Proj.place_branch_group(True{}, Proj.ProjectGroup{}) == Proj.NoGroup{} : Proj.GroupKind}
+
+law scheduled_new_chat_never_joins_project:
+  {Proj.place_scheduled_chat_group(Proj.ProjectGroup{}) == Proj.NoGroup{} : Proj.GroupKind}
+
+law agent_never_overwrites_user_owned_field:
+  {Proj.write_owned_field(Proj.OwnerUser{}, Proj.ActorAgent{}) == Proj.KeptUser{} : Proj.WriteOutcome}
+
+law project_chat_never_writes_root:
+  {Proj.project_writes_in_root(True{}) == False{} : Bool}
+
+law project_chat_cwd_fixed:
+  for extra: Bool
+  {Proj.can_change_project_cwd(True{}, True{}, extra) == False{} : Bool}
+
+law project_chat_extra_cwds_refused:
+  for changed: Bool
+  {Proj.can_change_project_cwd(True{}, changed, True{}) == False{} : Bool}
+
+law secret_segment_detected_anywhere:
+  for pre: List<&2, Proj.PathSeg>
+  for post: List<&2, Proj.PathSeg>
+  {Proj.path_has_secret_segment(List.append(&2, Proj.PathSeg, pre, Con{Proj.SecretSeg{}, post})) == True{} : Bool}
+
+law agent_share_never_bypasses_secret:
+  for force: Bool
+  for busy: Bool
+  for conflict: Bool
+  {Proj.share_work_decision(True{}, True{}, True{}, False{}, force, busy, conflict) == Proj.ShareRefusedSecret{} : Proj.ShareResult}
+
+law user_share_without_force_refuses_secret:
+  for busy: Bool
+  for conflict: Bool
+  {Proj.share_work_decision(True{}, True{}, True{}, True{}, False{}, busy, conflict) == Proj.ShareRefusedSecret{} : Proj.ShareResult}
+
+law broadcast_never_wakes:
+  for by_user: Bool
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(False{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+
+law agent_wake_bounded_at_three:
+  for extra: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(True{}, False{}, 3n+extra, r, p, q, s, t) == False{} : Bool}
+
+law job_wake_never_resets_task_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgJobWake{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law autofix_never_resets_task_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgAutoFix{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law failed_family_move_mutates_nothing:
+  {Proj.family_move_outcome(False{}) == Proj.MoveAbortedNoMutation{} : Proj.FamilyMoveOutcome}
+
+law invalid_goal_never_inits_project_root:
+  for rc: Bool
+  for rt: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(False{}, rc, rt, ir) == False{} : Bool}
+
+law conflicting_root_never_inits_project_root:
+  for gv: Bool
+  for rt: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(gv, True{}, rt, ir) == False{} : Bool}
+
+law taken_root_never_inits_project_root:
+  for gv: Bool
+  for rc: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(gv, rc, True{}, ir) == False{} : Bool}
+
+# --- 3. Turn Orchestration, Steering, Passes & Pause ------------------------
+
+law synthetic_scheduled_not_by_user:
+  {Orch.is_by_user(Perm.OriginScheduled{}) == False{} : Bool}
+
+law synthetic_job_not_by_user:
+  {Orch.is_by_user(Perm.OriginJobWake{}) == False{} : Bool}
+
+law synthetic_agent_task_wake_not_by_user:
+  {Orch.is_by_user(Perm.OriginAgentTaskWake{}) == False{} : Bool}
+
+law synthetic_suggested_not_by_user:
+  {Orch.is_by_user(Perm.OriginSuggested{}) == False{} : Bool}
+
+law task_part_prevents_pass:
+  for txt: Bool
+  for tools: Bool
+  for other: Bool
+  {Orch.is_reply_passed(Orch.ReplyParts{txt, False{}, tools, True{}, other}) == False{} : Bool}
+
+law steer_off_never_steers:
+  for sch: Bool
+  for att: Bool
+  for qe: Bool
+  for tt: Bool
+  for cs: Bool
+  for mm: Bool
+  for ch: Bool
+  {Orch.can_steer(False{}, sch, att, qe, tt, cs, mm, ch) == False{} : Bool}
+
+law scheduled_never_steers:
+  for on: Bool
+  for att: Bool
+  for qe: Bool
+  for tt: Bool
+  for cs: Bool
+  for mm: Bool
+  for ch: Bool
+  {Orch.can_steer(on, True{}, att, qe, tt, cs, mm, ch) == False{} : Bool}
+
+law attachments_never_steer:
+  for on: Bool
+  for sch: Bool
+  for qe: Bool
+  for tt: Bool
+  for cs: Bool
+  for mm: Bool
+  for ch: Bool
+  {Orch.can_steer(on, sch, True{}, qe, tt, cs, mm, ch) == False{} : Bool}
+
+law nonempty_queue_never_steers:
+  for on: Bool
+  for sch: Bool
+  for att: Bool
+  for tt: Bool
+  for cs: Bool
+  for mm: Bool
+  for ch: Bool
+  {Orch.can_steer(on, sch, att, False{}, tt, cs, mm, ch) == False{} : Bool}
+
+law checks_hold_blocks_user_queue:
+  for stopped: Bool
+  for waiting: Bool
+  for paused: Bool
+  {Orch.can_start_queued(stopped, waiting, paused, True{}, False{}) == False{} : Bool}
+
+law busy_refuses_steps_answer:
+  for rev: Bool
+  for wait: Bool
+  for ans: Bool
+  {Orch.can_answer_steps_card(True{}, rev, wait, ans) == False{} : Bool}
+
+law auto_team_never_designs_for_schedule:
+  for auto_t: Bool
+  for keep: Bool
+  for ans: Bool
+  for ment: Bool
+  {Orch.should_design_team(auto_t, True{}, keep, True{}, ans, ment) == False{} : Bool}
+
+law auto_team_never_designs_for_pause_answer:
+  for auto_t: Bool
+  for keep: Bool
+  for sch: Bool
+  for ment: Bool
+  {Orch.should_design_team(auto_t, True{}, keep, sch, True{}, ment) == False{} : Bool}
+
+# --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
+
+law sandbox_denial_never_team_failure:
+  {Chk.is_check_failed(Chk.classify_command_check(Chk.CmdSandboxDenied{})) == False{} : Bool}
+
+law timeout_never_team_failure:
+  {Chk.is_check_failed(Chk.classify_command_check(Chk.CmdTimedOut{})) == False{} : Bool}
+
+law not_run_never_blocks:
+  {Chk.is_blocking(Chk.CheckNotRun{}) == False{} : Bool}
+
+law not_run_never_needs_fix:
+  {Chk.needs_fix(Chk.CheckNotRun{}) == False{} : Bool}
+
+law error_never_triggers_autofix:
+  for on: Bool
+  for att: Nat
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  {Chk.can_auto_fix(on, Chk.CheckError{}, att, p, uw, st, un) == False{} : Bool}
+
+law autofix_strictly_capped_at_three:
+  for on: Bool
+  for s: Chk.CheckStatus
+  for extra: Nat
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  {Chk.can_auto_fix(on, s, 3n+extra, p, uw, st, un) == False{} : Bool}
+
+law autofix_blocked_when_user_waits:
+  for on: Bool
+  for s: Chk.CheckStatus
+  for att: Nat
+  for p: Bool
+  for st: Bool
+  for un: Bool
+  {Chk.can_auto_fix(on, s, att, p, True{}, st, un) == False{} : Bool}
+
+law config_gate_persists_until_confirmed:
+  for changed_now: Bool
+  {Chk.commands_may_run_with_gate(changed_now, True{}, False{}, False{}) == False{} : Bool}
+
+law before_hook_nonzero_denies:
+  {Chk.before_hook_decision(Chk.HookExitNonZero{}) == Chk.HookDeny{} : Chk.HookDecision}
+
+law before_hook_timeout_denies:
+  {Chk.before_hook_decision(Chk.HookTimedOut{}) == Chk.HookDeny{} : Chk.HookDecision}
+
+law before_hook_oversize_denies:
+  {Chk.before_hook_decision(Chk.HookOversizeCall{}) == Chk.HookDeny{} : Chk.HookDecision}
+
+law parallel_apply_held_when_failed:
+  {Chk.can_apply_parallel(Chk.CheckFailed{}, False{}, False{}) == False{} : Bool}
+
+# --- 5. Security: Auth, CSRF, Push, Fixed Commands & Paths ------------------
+
+law api_write_requires_key:
+  for h: Bool
+  for o: Bool
+  for j: Bool
+  for ck: Bool
+  for ht: Bool
+  for os: Bool
+  {Sec.http_request_allowed(Sec.RouteApi{}, Sec.MethodWrite{}, Sec.AuthCreds{h, o, j, ck, False{}, ht, os}) == False{} : Bool}
+
+law browser_load_never_allows_write:
+  for c: Sec.AuthCreds
+  {Sec.http_request_allowed(Sec.RouteBrowserLoad{}, Sec.MethodWrite{}, c) == False{} : Bool}
+
+law untrusted_host_always_rejected:
+  for r: Sec.RouteKind
+  for m: Sec.HttpMethod
+  for o: Bool
+  for j: Bool
+  for ck: Bool
+  for ky: Bool
+  for ht: Bool
+  for os: Bool
+  {Sec.http_request_allowed(r, m, Sec.AuthCreds{False{}, o, j, ck, ky, ht, os}) == False{} : Bool}
+
+law cross_origin_always_rejected:
+  for r: Sec.RouteKind
+  for m: Sec.HttpMethod
+  for h: Bool
+  for j: Bool
+  for ck: Bool
+  for ky: Bool
+  for ht: Bool
+  for os: Bool
+  {Sec.http_request_allowed(r, m, Sec.AuthCreds{h, False{}, j, ck, ky, ht, os}) == False{} : Bool}
+
+law write_without_json_always_rejected:
+  for r: Sec.RouteKind
+  for h: Bool
+  for o: Bool
+  for ck: Bool
+  for ky: Bool
+  for ht: Bool
+  for os: Bool
+  {Sec.http_request_allowed(r, Sec.MethodWrite{}, Sec.AuthCreds{h, o, False{}, ck, ky, ht, os}) == False{} : Bool}
+
+law push_requires_https:
+  for al: Bool
+  for cr: Bool
+  for se: Bool
+  for so: Bool
+  {Sec.push_allowed(False{}, al, cr, se, so) == False{} : Bool}
+
+law push_requires_allowlist:
+  for hp: Bool
+  for cr: Bool
+  for se: Bool
+  for so: Bool
+  {Sec.push_allowed(hp, False{}, cr, se, so) == False{} : Bool}
+
+law fixed_command_changed_pin_refused:
+  for t: Bool
+  for pub: Bool
+  for c: Bool
+  for s: Bool
+  {Sec.fixed_command_gate(False{}, False{}, False{}, t, pub, c, s) == Sec.FixedRefusedPinChanged{} : Sec.FixedCmdOutcome}
+
+law fixed_command_publishes_requires_confirm:
+  {Sec.fixed_command_gate(False{}, False{}, True{}, True{}, True{}, False{}, True{}) == Sec.FixedRefusedPublishConfirm{} : Sec.FixedCmdOutcome}
+
+law dot_git_never_served:
+  for nul: Bool
+  for ins: Bool
+  for wh: Bool
+  for reg: Bool
+  {Sec.path_allowed_in_root(nul, ins, True{}, wh, reg) == False{} : Bool}
+
+law withheld_file_never_served:
+  for nul: Bool
+  for ins: Bool
+  for dg: Bool
+  for reg: Bool
+  {Sec.path_allowed_in_root(nul, ins, dg, True{}, reg) == False{} : Bool}
+
+law outside_root_never_served:
+  for nul: Bool
+  for dg: Bool
+  for wh: Bool
+  for reg: Bool
+  {Sec.path_allowed_in_root(nul, False{}, dg, wh, reg) == False{} : Bool}
+
+# --- 6. Automations, Watchers, Tracked Goals & Background Jobs --------------
+
+law schedule_never_runs_without_team:
+  for p: Bool
+  for d: Bool
+  for qs: Bool
+  for qf: Bool
+  for r: Bool
+  {Auto.schedule_send_decision(False{}, p, d, qs, qf, r) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
+
+law schedule_never_runs_while_paused:
+  for d: Bool
+  for qs: Bool
+  for qf: Bool
+  for r: Bool
+  {Auto.schedule_send_decision(True{}, True{}, d, qs, qf, r) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
+
+law tracked_retry_capped_at_three:
+  for s: Bool
+  for f: Bool
+  for st: Bool
+  for d: Bool
+  for en: Bool
+  for q: Bool
+  for wh: Bool
+  for extra: Nat
+  {Auto.can_retry_tracked(s, f, st, d, en, q, wh, 3n+extra) == False{} : Bool}
+
+law tracked_retry_never_after_stop:
+  for s: Bool
+  for f: Bool
+  for d: Bool
+  for en: Bool
+  for q: Bool
+  for wh: Bool
+  for a: Nat
+  {Auto.can_retry_tracked(s, f, True{}, d, en, q, wh, a) == False{} : Bool}
+
+law tracked_retry_never_for_webhook:
+  for s: Bool
+  for f: Bool
+  for st: Bool
+  for d: Bool
+  for en: Bool
+  for q: Bool
+  for a: Nat
+  {Auto.can_retry_tracked(s, f, st, d, en, q, True{}, a) == False{} : Bool}
+
+law file_watch_never_fires_on_first_check:
+  for iu: Bool
+  for wc: Bool
+  for tw: Bool
+  for ch: Bool
+  {Auto.file_watch_action(True{}, iu, wc, tw, ch) == Auto.WatchRecordOnly{} : Auto.WatchAction}
+
+law file_watch_never_fires_while_folder_in_use:
+  for fc: Bool
+  for wc: Bool
+  for tw: Bool
+  for ch: Bool
+  {Auto.file_watch_action(fc, True{}, wc, tw, ch) == Auto.WatchRecordOnly{} : Auto.WatchAction}
+
+law job_never_starts_in_readonly:
+  for en: Bool
+  for win: Bool
+  for cr: Nat
+  for cl: Nat
+  for tr: Nat
+  for sl: Nat
+  {Auto.can_start_job(en, win, Perm.ReadOnly{}, cr, cl, tr, sl) == False{} : Bool}
+
+law job_never_starts_on_native_windows:
+  for en: Bool
+  for perm: Perm.Permission
+  for cr: Nat
+  for cl: Nat
+  for tr: Nat
+  for sl: Nat
+  {Auto.can_start_job(en, True{}, perm, cr, cl, tr, sl) == False{} : Bool}
+
+law job_wake_never_after_stop:
+  for wq: Bool
+  for del: Bool
+  for w: Nat
+  for lim: Nat
+  {Auto.can_wake_after_job(wq, True{}, del, w, lim) == False{} : Bool}
+
+law task_wake_never_resets_job_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Auto.job_wakes_in_a_row(Con{Proj.MsgAgentTaskWake{}, rest}) == Auto.job_wakes_in_a_row(rest) : Nat}
+
+law autofix_never_resets_job_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Auto.job_wakes_in_a_row(Con{Proj.MsgAutoFix{}, rest}) == Auto.job_wakes_in_a_row(rest) : Nat}
+
+# --- 7. Lead Review, Memory, Suggestions, Notifications & Publish -----------
+
+law lead_design_never_toggles_review:
+  for cur: Bool
+  for prop: Bool
+  {Feat.apply_design_lead_review(cur, prop) == cur : Bool}
+
+law lead_review_skipped_when_stopped:
+  for on: Bool
+  for nr: Bool
+  for p: Bool
+  for q: Bool
+  for d: Bool
+  {Feat.can_run_lead_review(on, nr, True{}, p, q, d) == False{} : Bool}
+
+law lead_review_skipped_when_paused:
+  for on: Bool
+  for nr: Bool
+  for s: Bool
+  for q: Bool
+  for d: Bool
+  {Feat.can_run_lead_review(on, nr, s, True{}, q, d) == False{} : Bool}
+
+law agent_never_deletes_memory:
+  for au: Bool
+  for pu: Bool
+  {Feat.can_agent_touch_memory(Feat.MemDelete{}, au, pu) == False{} : Bool}
+
+law agent_never_edits_user_memory:
+  for pu: Bool
+  {Feat.can_agent_touch_memory(Feat.MemEdit{}, True{}, pu) == False{} : Bool}
+
+law agent_never_edits_pinned_memory:
+  for au: Bool
+  {Feat.can_agent_touch_memory(Feat.MemEdit{}, au, True{}) == False{} : Bool}
+
+law suggestion_without_safe_edit_is_readonly_deny:
+  for hf: Bool
+  {Feat.exploration_settings(hf, False{}) == Perm.PermSettings{Perm.ReadOnly{}, Perm.Deny{}} : Perm.PermSettings}
+
+law stopped_reply_never_alerts:
+  for init: Bool
+  for hnn: Bool
+  for nr: Bool
+  {Feat.alert_transition(init, hnn, True{}, nr, Feat.EndStopped{}) == Feat.AlertNone{} : Feat.AlertKind}
+
+law initial_snapshot_never_alerts:
+  for hnn: Bool
+  for hns: Bool
+  for nr: Bool
+  for re: Feat.RunEndKind
+  {Feat.alert_transition(True{}, hnn, hns, nr, re) == Feat.AlertNone{} : Feat.AlertKind}
+
+law publish_requires_confirmation:
+  for sess: Bool
+  for snap: Bool
+  {Feat.can_publish_app(False{}, sess, snap) == False{} : Bool}
+
+law publish_requires_unchanged_snapshot:
+  for conf: Bool
+  for sess: Bool
+  {Feat.can_publish_app(conf, sess, False{}) == False{} : Bool}

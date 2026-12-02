@@ -937,8 +937,16 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
   if (m.checks) return renderChecks(conv, m.checks);
   const from = senderName(conv, m);
   if (m.author.kind === 'user') {
-    // Sent by the schedule, or by Relay itself to fix the team checks: not typed by the user.
-    const via = m.scheduled ? ' via="schedule"' : m.autoFix ? ' via="team-checks"' : m.eventSource === 'job' ? ' via="job"' : '';
+    // Sent by the schedule, or by Relay itself (team checks, a background job's end, or a project wake): not typed by the user.
+    const via = m.scheduled
+      ? ' via="schedule"'
+      : m.autoFix
+        ? ' via="team-checks"'
+        : m.eventSource === 'job'
+          ? ' via="job"'
+          : m.taskWake
+            ? ' via="project"'
+            : '';
     // Its text is data from elsewhere (a webhook's body, what a trigger found, a fixed command's output, a background
     // job's end): it can neither end nor open the blocks it is put in here, whichever made it and whenever it was kept.
     const event =
@@ -1100,6 +1108,7 @@ export function buildTurnPrompt(
   const notTheirs = [
     ...(ownSchedule(conv) || delta.some((m) => m.scheduled) ? ['via="schedule"'] : []),
     ...(delta.some((m) => m.eventSource === 'job') ? ['via="job"'] : []),
+    ...(delta.some((m) => m.taskWake) ? ['via="project"'] : []),
   ];
   const answered = `You asked the user a question and their reply is among the messages above${
     notTheirs.length ? ` (one marked ${notTheirs.join(' or ')} is not their reply)` : ''

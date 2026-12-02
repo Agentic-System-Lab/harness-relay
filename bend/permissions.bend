@@ -1,0 +1,184 @@
+import Base
+
+# Formal model of Harness Relay permissions, Approve-for-me, and sandboxing.
+# Mirrors src/shared/types.ts, src/server/approvalReview.ts, src/server/protect.ts.
+
+type Permission is Data:
+  ReadOnly{}
+  Edit{}
+  Full{}
+
+type ApprovalPolicy is Data:
+  Ask{}
+  Deny{}
+  Auto{}
+
+type PermissionLevel is Data:
+  LevelReadOnly{}
+  LevelEdit{}
+  LevelAuto{}
+  LevelFull{}
+
+type PermSettings is Data:
+  PermSettings{perm: Permission, approvals: ApprovalPolicy}
+
+# Effective approval policy: `Auto` ("Approve for me") is kept only in Edit mode.
+def approvals_of(p: Permission, a: ApprovalPolicy) -> ApprovalPolicy:
+  match p a:
+    case Edit{} Auto{}:
+      Auto{}
+    case _ Auto{}:
+      Ask{}
+    case _ Ask{}:
+      Ask{}
+    case _ Deny{}:
+      Deny{}
+
+# UI permission level derived from permission + approvals.
+def permission_level(s: PermSettings) -> PermissionLevel:
+  match s:
+    case PermSettings{ReadOnly{}, _}:
+      LevelReadOnly{}
+    case PermSettings{Edit{}, Auto{}}:
+      LevelAuto{}
+    case PermSettings{Edit{}, _}:
+      LevelEdit{}
+    case PermSettings{Full{}, _}:
+      LevelFull{}
+
+# Settings produced by choosing one of the four UI permission levels.
+def level_settings(lvl: PermissionLevel) -> PermSettings:
+  match lvl:
+    case LevelReadOnly{}:
+      PermSettings{ReadOnly{}, Ask{}}
+    case LevelEdit{}:
+      PermSettings{Edit{}, Ask{}}
+    case LevelAuto{}:
+      PermSettings{Edit{}, Auto{}}
+    case LevelFull{}:
+      PermSettings{Full{}, Ask{}}
+
+# Provenance of a message stored with author.kind === 'user'.
+type MessageOrigin is Data:
+  OriginHuman{}
+  OriginScheduled{}
+  OriginJobWake{}
+  OriginAutoFix{}
+  OriginAgentTaskWake{}
+  OriginUserTaskWake{}
+  OriginSuggested{}
+
+# Whether a message counts as the user's own words for Approve-for-me review.
+# Mirrors approvalReview.ts `userMessages()` (and fixes agent taskWake exclusion).
+def is_user_message_for_approval(origin: MessageOrigin) -> Bool:
+  match origin:
+    case OriginHuman{}:
+      True{}
+    case OriginUserTaskWake{}:
+      True{}
+    case OriginScheduled{}:
+      True{}
+    case OriginJobWake{}:
+      False{}
+    case OriginAutoFix{}:
+      False{}
+    case OriginAgentTaskWake{}:
+      False{}
+    case OriginSuggested{}:
+      False{}
+
+# Approval request classification for Approve-for-me.
+type ApprovalReq is Data:
+  ApprovalReq{
+    is_publish: Bool,
+    is_grant: Bool,
+    is_opaque: Bool,
+    is_unattended: Bool,
+    reviewer_approved: Bool
+  }
+
+type ApprovalOutcome is Data:
+  AutoApproved{}
+  AskUser{}
+  RefuseUnattended{}
+
+def review_after_flags(is_unattended: Bool, reviewer_approved: Bool) -> ApprovalOutcome:
+  match is_unattended reviewer_approved:
+    case _ True{}:
+      AutoApproved{}
+    case True{} False{}:
+      RefuseUnattended{}
+    case False{} False{}:
+      AskUser{}
+
+def blocked_outcome(is_unattended: Bool) -> ApprovalOutcome:
+  match is_unattended:
+    case True{}:
+      RefuseUnattended{}
+    case False{}:
+      AskUser{}
+
+# Approve-for-me decision gate: publish commands, permission grants, and opaque/noRule
+# requests are NEVER auto-approved, regardless of reviewer_approved.
+def approval_review_gate(req: ApprovalReq) -> ApprovalOutcome:
+  match req:
+    case ApprovalReq{True{}, _, _, u, _}:
+      blocked_outcome(u)
+    case ApprovalReq{False{}, True{}, _, u, _}:
+      blocked_outcome(u)
+    case ApprovalReq{False{}, False{}, True{}, u, _}:
+      blocked_outcome(u)
+    case ApprovalReq{False{}, False{}, False{}, u, r}:
+      review_after_flags(u, r)
+
+def is_auto_approved(o: ApprovalOutcome) -> Bool:
+  match o:
+    case AutoApproved{}:
+      True{}
+    case AskUser{}:
+      False{}
+    case RefuseUnattended{}:
+      False{}
+
+# Whether resolving an approval may persist an `allowRules` entry.
+# Auto-reviewed or lead-flagged requests NEVER add persistent allow rules.
+def may_add_allow_rule(user_clicked_always: Bool, was_auto_reviewed: Bool, was_flagged: Bool, is_opaque: Bool) -> Bool:
+  match user_clicked_always was_auto_reviewed was_flagged is_opaque:
+    case True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Whether Harness Relay requires an OS sandbox for open agents, check commands,
+# background jobs, or fixed commands.
+def sandbox_required(p: Permission, is_fixed_command: Bool) -> Bool:
+  match p is_fixed_command:
+    case _ True{}:
+      True{}
+    case Full{} False{}:
+      False{}
+    case Edit{} False{}:
+      True{}
+    case ReadOnly{} False{}:
+      True{}
+
+type FolderKind is Data:
+  NormalWorkspace{}
+  RelayInstall{}
+  RelayData{}
+  RelayVoice{}
+  UserHome{}
+  AgentConfig{}
+
+# Mirrors `relayFolderRefusal()` in src/server/protect.ts: Edit mode is refused
+# in Harness Relay's own folders, the home folder, and agent config folders.
+def edit_allowed_in_folder(p: Permission, f: FolderKind) -> Bool:
+  match p f:
+    case Edit{} NormalWorkspace{}:
+      True{}
+    case Edit{} _:
+      False{}
+    case ReadOnly{} _:
+      True{}
+    case Full{} _:
+      True{}

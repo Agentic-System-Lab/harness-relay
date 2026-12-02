@@ -9,8 +9,8 @@ import { secretsInEnv, secretsInEnvFile } from './redact';
  * secrets the user saved is.
  */
 
-/** A `.env` file of the folder's own: `.env`, `.env.local`, `.env.production`…, not a template of one. */
-export const ENV_FILE = /^\.env(\..+)?$/;
+/** A `.env` file of the folder's own: `.env`, `.env.local`, `.env.production`…, not a template of one (case-insensitive). */
+export const ENV_FILE = /^\.env(\..+)?$/i;
 const TEMPLATE = /\.(example|sample|template|dist|defaults?|test)$/i;
 /** How many `.env` files are read at most, how much of each, and which folders are never looked in. */
 export const ENV_FILE_LIMITS = { files: 40, bytes: 64 * 1024 };

@@ -1530,6 +1530,29 @@ export async function diffText(root: string, base: string, head: string, folder?
 }
 
 /**
+ * The added lines of one file between two commits (`base..head`), read as text (`--text`) with zero
+ * context lines (`-U0`) so that secret scanning inspects every file on its own — unaffected by
+ * another file's size, binary NUL bytes, git C-quoting, or `+++ ` lines inside a hunk.
+ */
+export async function addedLinesIn(root: string, base: string, head: string, path: string): Promise<string[]> {
+  const r = await inStore(root, ['diff', '--no-color', '--no-renames', '--text', '-U0', base, head, '--', `:(literal)${path}`], {
+    maxCapture: MAX_OUTPUT_BYTES,
+    keepStart: true,
+  });
+  const added: string[] = [];
+  let inHunk = false;
+  for (const line of r.stdout.split('\n')) {
+    if (line.startsWith('@@ ')) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) added.push(line.slice(1));
+  }
+  return added;
+}
+
+/**
  * Git's diff of some files alone between two commits (paths from the repository's top, taken as they
  * are: no glob), with git's own prefixes; '' for none. Cut at `MAX_DIFF_BYTES` as `diffText()` is.
  */
