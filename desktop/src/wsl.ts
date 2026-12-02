@@ -47,7 +47,7 @@ export const WSL_DATA_DIR = `${WSL_ROOT}/data`;
 /** Where Node.js's build goes there. */
 export const WSL_NODE_DIR = '/opt/harness-relay/node';
 /** Bump when `PROVISION_SCRIPT` changes what it sets up: a distribution set up by an older one is set up again. */
-export const PROVISION_VERSION = '1';
+export const PROVISION_VERSION = '2';
 
 /**
  * The Node.js the server runs on there: the Node 24 LTS the server is built and tested on (as the
@@ -165,7 +165,7 @@ export function wslProblem(out: string): WslProblem {
  * Run as root in the app's distribution, fixed text; what it works on in its environment. Refuses a
  * distribution that runs as WSL1 (exit 4: no user namespaces for the sandboxes). Sets it up once per
  * `PROVISION_VERSION` (kept in /etc/harness-relay-provisioned): a package setup a stopped run left
- * half done finished first, then the sandboxes' packages and what the server and the CLIs' installs
+ * half done finished first (and packages it left broken mended), then the sandboxes' packages and what the server and the CLIs' installs
  * take (git, curl, bzip2, xz), the app's user (the default one), and wsl.conf (that user; no interop,
  * so that nothing in the distribution starts a Windows program outside its sandbox, and no Windows
  * PATH; no systemd, which the server does not need). Then Node.js's build for this processor, when the
@@ -185,6 +185,7 @@ export const PROVISION_SCRIPT = [
   '  export DEBIAN_FRONTEND=noninteractive',
   '  dpkg --configure -a || true',
   '  apt-get -o DPkg::Lock::Timeout=120 update -q',
+  '  apt-get -o DPkg::Lock::Timeout=120 -f install -y -q',
   '  apt-get -o DPkg::Lock::Timeout=120 install -y -q --no-install-recommends ca-certificates curl git bzip2 xz-utils bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux',
   '  id -u "$RELAY_WSL_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$RELAY_WSL_USER"',
   '  printf \'[user]\\ndefault=%s\\n\\n[interop]\\nenabled=false\\nappendWindowsPath=false\\n\\n[boot]\\nsystemd=false\\n\' "$RELAY_WSL_USER" > /etc/wsl.conf',
@@ -215,7 +216,9 @@ export const PROVISION_SCRIPT = [
  * Run as root in the app's distribution, fixed text, after the server started (in the background):
  * its packages brought up to date once a week (`/var/lib/harness-relay/upgraded`'s time), as no
  * unattended upgrade runs there without systemd: git and curl among them, which Harness Relay's own
- * git and the installs use. Prints `current` or `upgraded`.
+ * git and the installs use. An upgrade a stopped distribution cut short (the server killed, Windows
+ * shutting down) is finished and its broken packages mended first; one that needs new packages takes
+ * them (`--with-new-pkgs`), none removed. Prints `current` or `upgraded`.
  */
 export const UPGRADE_SCRIPT = [
   'set -eu',
@@ -224,7 +227,8 @@ export const UPGRADE_SCRIPT = [
   'export DEBIAN_FRONTEND=noninteractive',
   'dpkg --configure -a || true',
   'apt-get -o DPkg::Lock::Timeout=120 update -q',
-  'apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold upgrade -y -q',
+  'apt-get -o DPkg::Lock::Timeout=120 -f install -y -q',
+  'apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold upgrade -y -q --with-new-pkgs',
   'mkdir -p /var/lib/harness-relay',
   'touch "$stamp"',
   'echo upgraded',
@@ -316,7 +320,17 @@ export function wslServerLaunch(
   vars.RELAY_PARENT = 'stdio';
   const kept = [...new Set((o.protectedDirs ?? []).map((d) => wslPathOf(d, distro)).filter((d): d is string => Boolean(d)))];
   if (kept.length) vars.RELAY_WINDOWS_PROTECTED = JSON.stringify(kept);
-  const path = [`${WSL_NODE_DIR}/bin`, '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'].join(':');
+  // The user's own programs (pip's, uv's, a CLI installed by hand there) last, as a login shell's would be found.
+  const path = [
+    `${WSL_NODE_DIR}/bin`,
+    '/usr/local/sbin',
+    '/usr/local/bin',
+    '/usr/sbin',
+    '/usr/bin',
+    '/sbin',
+    '/bin',
+    `${WSL_HOME}/.local/bin`,
+  ].join(':');
   return {
     file: wslExe(o.windowsEnv),
     args: [
@@ -384,17 +398,26 @@ export const FORWARD_TIMEOUT_MS = 60_000;
 /**
  * Whether the server answers on 127.0.0.1:`port` from Windows: through WSL's localhost forwarding,
  * which reaches a port some time after it is listened on in WSL2 (a request at once is refused, as
- * the app's check found on GitHub's Windows runner). Asked until it answers, or for `timeoutMs`.
+ * the app's check found on GitHub's Windows runner). Asked until it answers as a server the app started
+ * does (`/api/auth`: `desktop: true`), not another program that took the port on Windows meanwhile, or
+ * for `timeoutMs`, or until `signal` ends the wait (the server exited).
  */
-export async function forwarded(port: number, timeoutMs = FORWARD_TIMEOUT_MS, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function forwarded(
+  port: number,
+  timeoutMs = FORWARD_TIMEOUT_MS,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
+  while (Date.now() < until && !signal?.aborted) {
     try {
-      await fetchImpl(`http://127.0.0.1:${port}/api/auth`, { signal: AbortSignal.timeout(2000) });
-      return true;
+      const r = await fetchImpl(`http://127.0.0.1:${port}/api/auth`, { signal: AbortSignal.timeout(2000) });
+      const said = (await r.json().catch(() => undefined)) as { signedIn?: unknown; desktop?: unknown } | undefined;
+      if (typeof said?.signedIn === 'boolean' && said.desktop === true) return true;
     } catch {
-      await new Promise((r) => setTimeout(r, 250));
+      // Not reached yet.
     }
+    await new Promise((r) => setTimeout(r, 250));
   }
   return false;
 }
@@ -408,9 +431,13 @@ export function spawnWslServer(
   launch: { file: string; args: string[]; env: NodeJS.ProcessEnv },
   stopDistro: () => void,
   start: typeof spawn = spawn,
-  reachable: (port: number) => Promise<boolean> = (port) => forwarded(port),
+  reachable: (port: number, signal: AbortSignal) => Promise<boolean> = (port, signal) => forwarded(port, undefined, undefined, signal),
 ): ServerChild {
   const child = start(launch.file, launch.args, { env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  /** Ends a wait for Windows to reach the port once the server is gone: it never stops a later one. */
+  const gone = new AbortController();
+  child.on('exit', () => gone.abort());
+  child.on('error', () => gone.abort());
   const lines = new ParentLines();
   // A character cut between two chunks (a Chinese title, a path) is decoded whole.
   const outText = new StringDecoder('utf8');
@@ -431,7 +458,8 @@ export function spawnWslServer(
     if (listening?.type !== 'listening' || typeof listening.port !== 'number') return hand(m);
     held = [];
     const port = listening.port;
-    void reachable(port).then((ok) => {
+    void reachable(port, gone.signal).then((ok) => {
+      if (gone.signal.aborted) return;
       if (!ok) {
         // A server the window cannot reach is no use: stopped, its start failing with this in its log.
         for (const fn of outputFns) fn(`[app] Windows does not reach port ${port} of WSL2 (is localhostForwarding off in .wslconfig?)\n`);
@@ -460,6 +488,7 @@ export function spawnWslServer(
       if (child.stdin?.writable) child.stdin.write(`${JSON.stringify(m)}\n`);
     },
     kill: () => {
+      gone.abort();
       child.kill();
       // wsl.exe gone, the server could run on in the distribution: everything there stops.
       stopDistro();
@@ -572,13 +601,77 @@ export function serverRuntime(o: {
   choice?: 'wsl' | 'native';
   /** The server ran in WSL2 here before (`wslRan` in desktop.json): a start on Windows since, as when WSL2 could not start once, does not move it. */
   wslRan?: boolean;
+  /** A new install's setups of WSL2 that failed in a row for a reason that may pass (`afterWslProblem`): tried again until `WSL_TRIES`. */
+  wslFailed?: number;
   /** Data of a server that ran on Windows: the default folder's database, or a folder of the user's own (RELAY_DATA_DIR), which WSL2 would not use. */
   nativeData: boolean;
 }): 'wsl' | 'native' {
   if (o.platform !== 'win32') return 'native';
   if (o.choice) return o.choice;
   if (o.wslRan) return 'wsl';
+  // The data of the starts on Windows meanwhile does not keep a new install there.
+  if (o.wslFailed && o.wslFailed < WSL_TRIES) return 'wsl';
   return o.nativeData ? 'native' : 'wsl';
+}
+
+/**
+ * How many starts in a row a new install tries WSL2 when its setup failed for a reason that may pass
+ * (`failed`: a download, a package mirror, a time limit) before it stays on Windows.
+ */
+export const WSL_TRIES = 3;
+
+/**
+ * Once WSL2 could not be set up and the server runs on Windows this time: what the app keeps
+ * (`wslFailed`) and what it tells the user, by where the server is to run next.
+ * - `restart`: still in WSL2 (the user chose it, or it ran there): Restart server in the menu tries again.
+ * - `next-start`: a new install trying WSL2 by itself, a failure that may pass: tried again at the next
+ *   start (`WSL_TRIES` in all), the conversations started meanwhile staying on Windows.
+ * - `menu`: on Windows from now on (a problem the user has to fix first, or the tries used up): Run in
+ *   WSL2 in the menu, once it is fixed.
+ */
+export function afterWslProblem(o: { problem: WslProblem; choice?: 'wsl' | 'native'; wslRan?: boolean; wslFailed?: number }): {
+  wslFailed?: number;
+  next: 'restart' | 'next-start' | 'menu';
+} {
+  if (o.choice === 'wsl' || o.wslRan) return { ...(o.wslFailed ? { wslFailed: o.wslFailed } : {}), next: 'restart' };
+  if (o.problem !== 'failed') return { wslFailed: WSL_TRIES, next: 'menu' };
+  const failed = (o.wslFailed ?? 0) + 1;
+  return { wslFailed: failed, next: failed < WSL_TRIES ? 'next-start' : 'menu' };
+}
+
+/**
+ * The Windows folders agents in WSL2 may not reach (RELAY_WINDOWS_PROTECTED, `windowsProtectedDirs` in
+ * the server), as Windows paths, each once: the user's AppData, also where Windows was told to keep its
+ * parts elsewhere (Roaming: Electron's `appData`; Local: LOCALAPPDATA), with the browsers' profiles,
+ * other programs' sign-ins and the Startup folder; PowerShell's folders in Documents (`documents`,
+ * also a Documents moved elsewhere, as to OneDrive), whose profiles run as PowerShell starts; and the
+ * app's own: its install (whose server is copied in and run), its data and its distribution's disk.
+ */
+export function windowsProtectedFolders(o: {
+  env: NodeJS.ProcessEnv;
+  /** The user's folder, when USERPROFILE names none. */
+  home: string;
+  /** Electron's `appData` (Roaming) and `documents`, when it has them. */
+  appData?: string;
+  documents?: string;
+  install: string;
+  userData: string;
+  disk: string;
+}): string[] {
+  const home = o.env.USERPROFILE?.trim() || o.home;
+  const documents = [win32.join(home, 'Documents'), ...(o.documents ? [o.documents] : [])];
+  const local = o.env.LOCALAPPDATA?.trim();
+  return [
+    ...new Set([
+      win32.join(home, 'AppData'),
+      ...(o.appData ? [o.appData] : []),
+      ...(local ? [local] : []),
+      ...documents.flatMap((d) => [win32.join(d, 'PowerShell'), win32.join(d, 'WindowsPowerShell')]),
+      o.install,
+      o.userData,
+      o.disk,
+    ]),
+  ];
 }
 
 /**

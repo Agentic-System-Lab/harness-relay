@@ -37,8 +37,9 @@ export function wslDrives(): string[] {
   return drives;
 }
 
-/** Whether `dir` is one of `drives` or inside one. */
-const onDrive = (dir: string, mounts: readonly string[]) => mounts.some((d) => dir === d || dir.startsWith(d.endsWith('/') ? d : `${d}/`));
+/** Whether `dir` is one of the Windows drives WSL mounts (`wslDrives()`) or inside one. */
+export const onWindowsDrive = (dir: string, mounts: readonly string[] = wslDrives()): boolean =>
+  mounts.some((d) => dir === d || dir.startsWith(d.endsWith('/') ? d : `${d}/`));
 
 /**
  * The folders of a PATH that programs are looked for in on macOS and Linux. In WSL, not those on the
@@ -50,7 +51,7 @@ const onDrive = (dir: string, mounts: readonly string[]) => mounts.some((d) => d
  */
 export function searchDirs(path: string, mounts: readonly string[] = wslDrives()): string[] {
   const dirs = path.split(':').filter(Boolean);
-  return mounts.length ? dirs.filter((d) => !onDrive(d, mounts)) : dirs;
+  return mounts.length ? dirs.filter((d) => !onWindowsDrive(d, mounts)) : dirs;
 }
 
 /**

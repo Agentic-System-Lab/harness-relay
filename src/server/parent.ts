@@ -88,7 +88,12 @@ export interface DesktopParent {
 
 /** The desktop app that started this server, or undefined when nothing did. */
 export function desktopParent(
-  proc: { parentPort?: unknown; stdin?: NodeJS.ReadableStream; stdout?: { write(s: string): unknown } } = process as {
+  proc: {
+    parentPort?: unknown;
+    stdin?: NodeJS.ReadableStream;
+    stdout?: { write(s: string): unknown; on?(event: 'error', fn: (err: Error) => void): unknown };
+    stderr?: { on?(event: 'error', fn: (err: Error) => void): unknown };
+  } = process as {
     parentPort?: unknown;
   },
   env: NodeJS.ProcessEnv = process.env,
@@ -96,6 +101,12 @@ export function desktopParent(
   const stdio = env.RELAY_PARENT === 'stdio';
   const stdin = stdio ? (proc.stdin ?? process.stdin) : undefined;
   const stdout = proc.stdout ?? process.stdout;
+  if (stdio) {
+    // The app or its wsl.exe gone (stdin ends: shutdown), writing the log fails (EPIPE): an error no
+    // one handled would end the server midway through stopping its agents, so it is dropped.
+    const outs: { on?(event: 'error', fn: (err: Error) => void): unknown }[] = [stdout, proc.stderr ?? process.stderr];
+    for (const out of outs) out.on?.('error', () => {});
+  }
   const port = (stdin ? stdioParentPort(stdin, (line) => void stdout.write(line)) : proc.parentPort) as ParentPort | undefined;
   if (!port || typeof port.postMessage !== 'function' || typeof port.on !== 'function') return undefined;
   /** The folder dialogs waiting for the app's answer, by id. */

@@ -127,6 +127,20 @@ describe('the desktop app over stdio, as it talks to a server in WSL2', () => {
     expect(shutdowns).toBe(2);
   });
 
+  it('drops what it cannot write once the app is gone, rather than fail midway through stopping', () => {
+    const input = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    desktopParent({ stdin: input, stdout, stderr }, { RELAY_PARENT: 'stdio' });
+    // EPIPE: the pipe to wsl.exe closed. Unhandled, it would throw.
+    expect(() => stdout.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+    expect(() => stderr.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+    // Not with Electron's parent port, where its own stdio is no pipe to the app.
+    const own = new PassThrough();
+    desktopParent({ parentPort: { postMessage() {}, on() {} }, stdout: own }, {});
+    expect(own.listenerCount('error')).toBe(0);
+  });
+
   it('tells a shutdown listener that comes after stdin ended (while the server was starting) at once', async () => {
     const { input, parent } = stdio();
     input.end();

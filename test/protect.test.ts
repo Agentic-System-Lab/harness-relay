@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  driveFolderId,
   agentFolderOverlap,
   agentProtectedReads,
   appBrowserDirs,
@@ -505,4 +506,32 @@ describe("Windows' own folders, for a server the desktop app runs in WSL2", () =
       expect(agentFolderOverlap(winHome, { ...o, env: {} })).toBeUndefined();
     },
   );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses them under another spelling too: Windows finds a folder in any letter case and by its short name',
+    () => {
+      // A Windows drive's folders as WSL tells them apart: by their file ID, the same for every spelling
+      // (here, letter case and the short name ANNSMI~1 for ann).
+      const drive = join(root, 'mnt/c');
+      const folderId = (p: string) => (p.startsWith(drive) ? p.toLowerCase().replace('/annsmi~1', '/ann') : undefined);
+      const o = { home: join(root, 'linux-home'), env, agentHome: join(root, 'linux-home/relay-agents'), folderId };
+      expect(agentFolderOverlap(join(drive, 'users/ann'), o)).toBe(appData);
+      expect(agentFolderOverlap(join(drive, 'USERS/ANNSMI~1'), o)).toBe(appData);
+      expect(agentFolderOverlap(join(drive, 'Users/ANNSMI~1/appdata/Local/Temp/work'), o)).toBe(appData);
+      expect(agentFolderOverlap(join(drive, 'users/ann/Projects/app'), o)).toBeUndefined();
+      // Off the drives, a spelling is the folder's own.
+      expect(agentFolderOverlap(join(root, 'elsewhere/Users/ann'), o)).toBeUndefined();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('tells a folder on a Windows drive by its device and file ID, and none elsewhere', () => {
+    const drive = join(root, 'mnt/c');
+    const id = driveFolderId(appData, [drive]);
+    expect(id).toMatch(/^\d+:\d+$/);
+    expect(driveFolderId(join(appData, '.'), [drive])).toBe(id);
+    expect(driveFolderId(winHome, [drive])).not.toBe(id);
+    expect(driveFolderId(join(drive, 'gone'), [drive])).toBeUndefined();
+    expect(driveFolderId(appData, [])).toBeUndefined();
+    expect(driveFolderId(join(root, 'linux-home'), [drive])).toBeUndefined();
+  });
 });

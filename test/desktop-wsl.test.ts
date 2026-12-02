@@ -21,6 +21,9 @@ import {
   PROVISION_VERSION,
   serverKey,
   serverRuntime,
+  afterWslProblem,
+  windowsProtectedFolders,
+  WSL_TRIES,
   spawnWslServer,
   windowsPathOf,
   WSL_DATA_DIR,
@@ -123,6 +126,33 @@ describe('where the server runs', () => {
     expect(serverRuntime({ platform: 'linux', nativeData: false })).toBe('native');
   });
 
+  it("tries WSL2 again at a new install's next starts when its setup failed for a reason that may pass, then stays on Windows", () => {
+    // The first start: a download failed. The data of the start on Windows does not keep it there.
+    let after = afterWslProblem({ problem: 'failed' });
+    expect(after).toEqual({ wslFailed: 1, next: 'next-start' });
+    expect(serverRuntime({ platform: 'win32', wslFailed: after.wslFailed, nativeData: true })).toBe('wsl');
+    after = afterWslProblem({ problem: 'failed', wslFailed: after.wslFailed });
+    expect(after).toEqual({ wslFailed: 2, next: 'next-start' });
+    expect(serverRuntime({ platform: 'win32', wslFailed: after.wslFailed, nativeData: true })).toBe('wsl');
+    // The third: on Windows from now on, until the user turns WSL2 on in the menu.
+    after = afterWslProblem({ problem: 'failed', wslFailed: after.wslFailed });
+    expect(after).toEqual({ wslFailed: WSL_TRIES, next: 'menu' });
+    expect(serverRuntime({ platform: 'win32', wslFailed: after.wslFailed, nativeData: true })).toBe('native');
+    expect(serverRuntime({ platform: 'win32', wslFailed: after.wslFailed, nativeData: true, choice: 'wsl' })).toBe('wsl');
+    // A problem the user has to fix first (no WSL, no virtualization): on Windows at once.
+    for (const problem of ['not-installed', 'old', 'virtualization', 'not-enabled', 'wsl1'] as const) {
+      expect(afterWslProblem({ problem }), problem).toEqual({ wslFailed: WSL_TRIES, next: 'menu' });
+      expect(afterWslProblem({ problem, wslFailed: 1 }), problem).toEqual({ wslFailed: WSL_TRIES, next: 'menu' });
+    }
+  });
+
+  it('keeps a server meant for WSL2 there whatever went wrong: Restart server tries again', () => {
+    expect(afterWslProblem({ problem: 'failed', choice: 'wsl' })).toEqual({ next: 'restart' });
+    expect(afterWslProblem({ problem: 'virtualization', wslRan: true })).toEqual({ next: 'restart' });
+    expect(afterWslProblem({ problem: 'failed', wslRan: true, wslFailed: 1 })).toEqual({ wslFailed: 1, next: 'restart' });
+    expect(serverRuntime({ platform: 'win32', choice: 'wsl', nativeData: true })).toBe('wsl');
+  });
+
   it('names a build of the server by its version and its file', () => {
     const a = serverKey('2026-12-02', { size: 10, mtimeMs: 1000.4 });
     expect(a).toMatch(/^[0-9a-f]{16}$/);
@@ -130,6 +160,51 @@ describe('where the server runs', () => {
     // A build of the day keeps its version: its file tells it apart.
     expect(serverKey('2026-12-02', { size: 11, mtimeMs: 1000 })).not.toBe(a);
     expect(serverKey('2026-12-03', { size: 10, mtimeMs: 1000 })).not.toBe(a);
+  });
+});
+
+describe("Windows' own folders, kept from the agents in WSL2", () => {
+  const base = {
+    home: 'C:\\Users\\fallback',
+    install: 'C:\\Users\\ann\\AppData\\Local\\Programs\\Harness Relay',
+    userData: 'C:\\Users\\ann\\AppData\\Roaming\\Harness Relay',
+    disk: 'C:\\Users\\ann\\AppData\\Local\\Harness Relay\\wsl',
+  };
+
+  it("names the user's AppData, PowerShell's profiles in Documents and the app's own folders, each once", () => {
+    expect(windowsProtectedFolders({ ...base, env: { USERPROFILE: 'C:\\Users\\ann' } })).toEqual([
+      'C:\\Users\\ann\\AppData',
+      'C:\\Users\\ann\\Documents\\PowerShell',
+      'C:\\Users\\ann\\Documents\\WindowsPowerShell',
+      base.install,
+      base.userData,
+      base.disk,
+    ]);
+    // Without USERPROFILE, the home Node knows.
+    expect(windowsProtectedFolders({ ...base, env: {} })[0]).toBe('C:\\Users\\fallback\\AppData');
+  });
+
+  it('follows AppData and Documents where Windows was told to keep them (another drive, OneDrive)', () => {
+    const folders = windowsProtectedFolders({
+      ...base,
+      env: { USERPROFILE: 'C:\\Users\\ann', LOCALAPPDATA: 'D:\\Local' },
+      appData: 'D:\\Roaming',
+      documents: 'C:\\Users\\ann\\OneDrive\\Documents',
+    });
+    expect(folders).toEqual(
+      expect.arrayContaining([
+        'D:\\Roaming',
+        'D:\\Local',
+        'C:\\Users\\ann\\OneDrive\\Documents\\PowerShell',
+        'C:\\Users\\ann\\OneDrive\\Documents\\WindowsPowerShell',
+        'C:\\Users\\ann\\Documents\\PowerShell',
+      ]),
+    );
+    expect(new Set(folders).size).toBe(folders.length);
+    // As the server reads them in WSL2.
+    expect(
+      JSON.parse(wslServerLaunch({}, { windowsEnv: {}, serverDir: '/s', protectedDirs: folders }).env.RELAY_WINDOWS_PROTECTED!),
+    ).toEqual(expect.arrayContaining(['/mnt/d/Roaming', '/mnt/c/Users/ann/OneDrive/Documents/PowerShell']));
   });
 });
 
@@ -158,7 +233,7 @@ describe('starting the server in WSL2', () => {
     expect(launch.args.slice(-2)).toEqual(['/opt/harness-relay/node/bin/node', '/home/relay/.harness-relay/server/abc/server.mjs']);
     expect(launch.args).toContain('LANG=C.UTF-8');
     expect(launch.args.find((a) => a.startsWith('PATH='))).toBe(
-      'PATH=/opt/harness-relay/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      'PATH=/opt/harness-relay/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/relay/.local/bin',
     );
     for (const value of Object.values(serverEnv)) expect(launch.args.join(' ')).not.toContain(value);
   });
@@ -366,6 +441,33 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     expect(stopped).toBe(1);
   });
 
+  it('stops waiting for the port once the server is gone, and then stops nothing', async () => {
+    const { start, made } = fakeSpawn();
+    let stopped = 0;
+    let reach!: (ok: boolean) => void;
+    let waitSignal: AbortSignal | undefined;
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: [], env: {} },
+      () => stopped++,
+      start,
+      (_port, signal) => {
+        waitSignal = signal;
+        return new Promise((done) => (reach = done));
+      },
+    );
+    const output: string[] = [];
+    server.onOutput((o) => output.push(o));
+    made[0]!.child.stdout.write(`${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":9}\n`);
+    await new Promise((r) => setImmediate(r));
+    // The server exits (a restart, Try again): the wait ends, and its answer coming late kills nothing.
+    made[0]!.child.emit('exit', 1);
+    expect(waitSignal?.aborted).toBe(true);
+    reach(false);
+    await new Promise((r) => setImmediate(r));
+    expect(stopped).toBe(0);
+    expect(output.join('')).not.toContain('does not reach');
+  });
+
   it('decodes a character cut between two chunks whole', async () => {
     const { start, made } = fakeSpawn();
     const server = spawnWslServer(
@@ -390,20 +492,27 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     expect(output.join('')).toBe('中文記錄\n');
   });
 
-  it('asks the port until the forwarding answers, or gives up after its time', async () => {
+  it('asks the port until the server the app started answers there, or gives up after its time', async () => {
     let calls = 0;
     const fetchImpl = (async (url: string) => {
       calls++;
       expect(url).toBe('http://127.0.0.1:44117/api/auth');
       if (calls < 3) throw new Error('ECONNREFUSED');
-      return new Response('{}');
+      // Another program that took the port on Windows meanwhile is not the server.
+      if (calls === 3) return new Response('<html>');
+      if (calls === 4) return new Response('{"signedIn":false}');
+      return new Response('{"signedIn":false,"desktop":true}');
     }) as unknown as typeof fetch;
     expect(await forwarded(44117, 5000, fetchImpl)).toBe(true);
-    expect(calls).toBe(3);
+    expect(calls).toBe(5);
     const refused = (async () => {
       throw new Error('ECONNREFUSED');
     }) as unknown as typeof fetch;
     expect(await forwarded(44117, 300, refused)).toBe(false);
+    // The server gone: no more asking.
+    const ended = new AbortController();
+    ended.abort();
+    expect(await forwarded(44117, 5000, refused, ended.signal)).toBe(false);
   });
 
   it('says when wsl.exe could not start', () => {
@@ -457,6 +566,11 @@ describe('setting the distribution up', () => {
       expect(spawnSync('/bin/sh', ['-n', '-c', script]).status).toBe(0);
     }
     expect(UPGRADE_SCRIPT).toContain('-mtime -7');
+    // What a stopped upgrade left half done is mended before the next one, in both scripts.
+    for (const script of [PROVISION_SCRIPT, UPGRADE_SCRIPT]) {
+      expect(script.indexOf('dpkg --configure -a')).toBeLessThan(script.indexOf('-f install -y'));
+    }
+    expect(UPGRADE_SCRIPT.indexOf('-f install -y')).toBeLessThan(UPGRADE_SCRIPT.indexOf('upgrade -y -q --with-new-pkgs'));
   });
 
   it.skipIf(process.platform === 'win32')('copies the server once for a build, whole, and removes the copies of other builds', () => {

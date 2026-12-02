@@ -77,7 +77,7 @@ function selfCheck(
   exe: string,
   clis: string,
   o: { wsl?: boolean; timeoutMs?: number } = {},
-): Promise<{ code: number | null; report: string }> {
+): Promise<{ code: number | null; report: string; written: boolean }> {
   const timeoutMs = o.timeoutMs ?? (o.wsl ? 40 * 60_000 : 180_000);
   const work = mkdtempSync(join(tmpdir(), 'relay-check-package-'));
   const report = join(work, 'report.txt');
@@ -94,19 +94,21 @@ function selfCheck(
     const finish = (code: number | null) => {
       clearTimeout(timer);
       let text = '';
+      let written = false;
       try {
         text = readFileSync(report, 'utf8');
+        written = true;
       } catch {
-        text = '(no report written)';
+        text = '(no report written)\n';
       }
       rmSync(work, { recursive: true, force: true });
-      done({ code, report: text });
+      done({ code, report: text, written });
     };
     child.on('exit', finish);
     child.on('error', (err) => {
       clearTimeout(timer);
       rmSync(work, { recursive: true, force: true });
-      done({ code: null, report: `could not start it: ${err.message}` });
+      done({ code: null, report: `could not start it: ${err.message}\n`, written: false });
     });
   });
 }
@@ -188,13 +190,17 @@ async function main(): Promise<number> {
     } else {
       check(false, source.error);
     }
-    const { code, report } = await selfCheck(app.exe, clis);
+    // Passed only with its report: an app that quit before its end (its last window closed) exits with 0 too.
+    const { code, report, written } = await selfCheck(app.exe, clis);
     process.stdout.write(report.replace(/^/gm, '  '));
-    check(code === 0, `the app checks itself (--smoke-test): exit code ${code}`);
+    check(code === 0 && written, `the app checks itself (--smoke-test): exit code ${code}${written ? '' : ', no report'}`);
     if (process.platform === 'win32' && process.env.RELAY_CHECK_WSL === '1') {
       const wsl = await selfCheck(app.exe, clis, { wsl: true });
       process.stdout.write(wsl.report.replace(/^/gm, '  '));
-      check(wsl.code === 0, `the app checks itself with its server in WSL2 (--smoke-test-wsl): exit code ${wsl.code}`);
+      check(
+        wsl.code === 0 && wsl.written,
+        `the app checks itself with its server in WSL2 (--smoke-test-wsl): exit code ${wsl.code}${wsl.written ? '' : ', no report'}`,
+      );
     }
   }
   console.log(failed ? '\nThe packaged app is not as it must be.' : '\nThe packaged app is as it must be.');

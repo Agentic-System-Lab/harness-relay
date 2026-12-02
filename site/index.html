@@ -1129,10 +1129,10 @@
               Claude Code’s, and Harness Relay’s own around the open-source members, ask you about each host (an open-source member
               reaches its model backend without asking), and Muse Code’s before a command reaches the network; Grok’s and Copilot’s commands
               can still reach the network, and Cursor
-              and Antigravity have no sandbox (a command you allow runs with your rights). On native Windows only Codex , Copilot and Muse
-              Code have a sandbox (Muse Code’s after its own one-time setup, which asks for administrator rights; until then its
-              commands fail), so the desktop app on Windows runs Harness Relay in WSL2 by default, where every member but Cursor
-              and Antigravity has its Linux sandbox. For code or
+              and Antigravity have no sandbox (a command you allow runs with your rights). On native Windows only Codex and Copilot have a
+              sandbox (Muse Code runs no command there below full access), so the desktop app on Windows runs Harness Relay in WSL2
+              by default, where the members have their Linux sandboxes, as on Linux (Cursor and Antigravity have none anywhere, and
+              OpenCode needs full access there). For code or
               instructions you don’t trust, use read-only.
               <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.md">What each sandbox covers, by platform</a>
             </p>

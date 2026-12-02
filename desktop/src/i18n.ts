@@ -55,25 +55,30 @@ const zhTW = {
   wslSettingUpDetail: '第一次要下載 Ubuntu 與 Node.js，需要幾分鐘。',
   wslUnavailable: 'Harness Relay 這次在 Windows 上執行',
   wslProblem: {
-    'not-installed':
-      '這台電腦沒有安裝 WSL。要讓每位成員都有沙箱，請用系統管理員身分在終端機執行 wsl --install --no-distribution，重新開機後，再從選單打開「在 WSL2 中執行」。',
-    old: '這台電腦的 WSL 太舊（需要 2.4.4 以上）。請在終端機執行 wsl --update，再從選單打開「在 WSL2 中執行」。',
+    'not-installed': '這台電腦沒有安裝 WSL：請用系統管理員身分在終端機執行 wsl --install --no-distribution，再重新開機。',
+    old: '這台電腦的 WSL 太舊（需要 2.4.4 以上）：請在終端機執行 wsl --update。',
     virtualization:
-      '這台電腦無法啟動 WSL2 的虛擬機：韌體裡的虛擬化沒有打開，或這是沒有巢狀虛擬化的虛擬機。成員照常可以用，但在 Windows 上，Claude Code、Grok 與開源成員沒有沙箱。',
-    'not-enabled': '「虛擬機器平台」功能沒有打開。請用系統管理員身分執行 wsl --install --no-distribution，再重新開機。',
-    wsl1: 'app 的 WSL 發行版以 WSL1 執行，沒有沙箱需要的 user namespace。請在終端機執行 wsl --set-version HarnessRelay 2，再從選單的「在 WSL2 中執行」再試一次。',
-    failed: '準備 WSL2 沒有成功，原因寫在記錄檔裡。可以從選單的「在 WSL2 中執行」再試一次。',
+      '這台電腦無法啟動 WSL2 的虛擬機：韌體裡的虛擬化沒有打開，或這是沒有巢狀虛擬化的虛擬機。成員照常可以用，但在 Windows 上只有 Codex 與 Copilot 有沙箱。',
+    'not-enabled': '「虛擬機器平台」功能沒有打開：請用系統管理員身分執行 wsl --install --no-distribution，再重新開機。',
+    wsl1: 'app 的 WSL 發行版以 WSL1 執行，沒有沙箱需要的 user namespace：請在終端機執行 wsl --set-version HarnessRelay 2。',
+    failed: '準備 WSL2 沒有成功，原因寫在記錄檔裡。',
   } satisfies Record<WslProblem, string>,
+  wslNext: {
+    restart: '選單的「重新啟動伺服器」會再試一次 WSL2。',
+    'next-start':
+      'Harness Relay 下次啟動時會再試一次 WSL2（現在就試：選單的「重新啟動伺服器」）；在那之前開始的對話會留在 Windows 上的伺服器。',
+    menu: '問題解決後，從選單打開「在 WSL2 中執行」即可。',
+  } satisfies Record<'restart' | 'next-start' | 'menu', string>,
   wslFolderUnreachable: 'WSL2 讀不到這個資料夾',
   wslFolderUnreachableDetail:
     '請選這台電腦磁碟上的資料夾（例如 C:\\…），或 Harness Relay 自己的 WSL2 裡的資料夾；其他電腦的共用資料夾與其他 WSL 發行版裡的資料夾，在那裡都讀不到。',
   wslOn: '要在 WSL2 中執行 Harness Relay 嗎？',
   wslOnDetail:
-    '在 WSL2 裡，完全存取以外，除了 Cursor 與 Antigravity（它們在哪裡都沒有沙箱），每位成員的指令都在 Linux 沙箱中執行；在 Windows 上，Claude Code、Grok 與開源成員沒有沙箱。第一次會下載 Ubuntu 與 Node.js（約 500 MB），需要幾分鐘。成員的程式、它們的登入與對話都和 Windows 上的分開：請在設定頁重新安裝與登入。Windows 上的資料夾仍然讀得到（C:\\ 是 /mnt/c）。伺服器會重新啟動，正在工作的成員會停下來。',
+    '在 WSL2 裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱中執行（Cursor 與 Antigravity 在哪裡都沒有沙箱，OpenCode 在 Linux 上只能用完全存取）；在 Windows 上只有 Codex 與 Copilot 有沙箱：Claude Code 與 Grok 的指令不在沙箱裡執行，Muse Code 的指令與開源成員只能在完全存取下執行。第一次會下載 Ubuntu 與 Node.js（約 500 MB），需要幾分鐘。成員的程式、它們的登入與對話都和 Windows 上的分開：請在設定頁重新安裝與登入。Windows 上的資料夾仍然讀得到（C:\\ 是 /mnt/c）。伺服器會重新啟動，正在工作的成員會停下來。',
   wslOnButton: '在 WSL2 中執行',
   wslOff: '要改在 Windows 上執行 Harness Relay 嗎？',
   wslOffDetail:
-    '在 Windows 上，Claude Code、Grok 與開源成員沒有沙箱。WSL2 裡的對話、成員的程式與它們的登入都留在那裡，切回去時還在。伺服器會重新啟動，正在工作的成員會停下來。',
+    '在 Windows 上只有 Codex 與 Copilot 有沙箱：Claude Code 與 Grok 的指令不在沙箱裡執行，Muse Code 的指令與開源成員只能在完全存取下執行。WSL2 裡的對話、成員的程式與它們的登入都留在那裡，切回去時還在。伺服器會重新啟動，正在工作的成員會停下來。',
   wslOffButton: '在 Windows 上執行',
 
   ok: '好',
@@ -205,24 +210,31 @@ const en: DesktopMessages = {
   wslUnavailable: 'Harness Relay runs on Windows this time',
   wslProblem: {
     'not-installed':
-      'WSL is not installed on this computer. For a sandbox for every member, run wsl --install --no-distribution in a terminal as administrator, restart, then turn on Run in WSL2 in the menu.',
-    old: "This computer's WSL is too old (2.4.4 or later is needed). Run wsl --update in a terminal, then turn on Run in WSL2 in the menu.",
+      'WSL is not installed on this computer: run wsl --install --no-distribution in a terminal as administrator, then restart the computer.',
+    old: "This computer's WSL is too old (2.4.4 or later is needed): run wsl --update in a terminal.",
     virtualization:
-      "WSL2's virtual machine cannot start on this computer: virtualization is off in its firmware, or this is a virtual machine without nested virtualization. The members work as before, but on Windows Claude Code, Grok and the open-source members have no sandbox.",
-    'not-enabled': 'The Virtual Machine Platform feature is off. Run wsl --install --no-distribution as administrator, then restart.',
-    wsl1: "The app's WSL distribution runs as WSL1, which has none of the user namespaces the sandboxes need. Run wsl --set-version HarnessRelay 2 in a terminal, then try again with Run in WSL2 in the menu.",
-    failed: 'Getting WSL2 ready did not work: the log says why. Try again with Run in WSL2 in the menu.',
+      "WSL2's virtual machine cannot start on this computer: virtualization is off in its firmware, or this is a virtual machine without nested virtualization. The members work as before, but on Windows only Codex and Copilot have a sandbox.",
+    'not-enabled':
+      'The Virtual Machine Platform feature is off: run wsl --install --no-distribution as administrator, then restart the computer.',
+    wsl1: "The app's WSL distribution runs as WSL1, which has none of the user namespaces the sandboxes need: run wsl --set-version HarnessRelay 2 in a terminal.",
+    failed: 'Getting WSL2 ready did not work: the log says why.',
+  },
+  wslNext: {
+    restart: 'Restart server in the menu tries WSL2 again.',
+    'next-start':
+      'Harness Relay tries WSL2 again at its next start (or now: Restart server in the menu); the conversations started until then stay with its server on Windows.',
+    menu: 'Once that is fixed, turn on Run in WSL2 in the menu.',
   },
   wslFolderUnreachable: 'WSL2 cannot reach that folder',
   wslFolderUnreachableDetail:
     "Choose a folder on one of this computer's drives (such as C:\\…) or in Harness Relay's own WSL2: another computer's shared folders and other WSL distributions' folders are out of its reach.",
   wslOn: 'Run Harness Relay in WSL2?',
   wslOnDetail:
-    "In WSL2, below full access, every member's commands run in a Linux sandbox but Cursor's and Antigravity's (which have none anywhere); on Windows, Claude Code, Grok and the open-source members have none. The first time, it downloads Ubuntu and Node.js (about 500 MB): a few minutes. The members' programs, their sign-ins and the conversations are apart from those on Windows: install them and sign in again in Settings. Your folders on Windows stay reachable (C:\\ is /mnt/c). The server restarts, stopping the members at work.",
+    "In WSL2, below full access, the members' commands run in Linux's sandboxes, as on Linux (where Cursor and Antigravity have none, as anywhere, and OpenCode runs only with full access); on Windows only Codex and Copilot have one: Claude Code's and Grok's commands run outside any, and Muse Code's commands and the open-source members run only with full access. The first time, it downloads Ubuntu and Node.js (about 500 MB): a few minutes. The members' programs, their sign-ins and the conversations are apart from those on Windows: install them and sign in again in Settings. Your folders on Windows stay reachable (C:\\ is /mnt/c). The server restarts, stopping the members at work.",
   wslOnButton: 'Run in WSL2',
   wslOff: 'Run Harness Relay on Windows?',
   wslOffDetail:
-    "On Windows, Claude Code, Grok and the open-source members have no sandbox. The conversations in WSL2, the members' programs and their sign-ins stay there, for when you come back. The server restarts, stopping the members at work.",
+    "On Windows only Codex and Copilot have a sandbox: Claude Code's and Grok's commands run outside any, and Muse Code's commands and the open-source members run only with full access. The conversations in WSL2, the members' programs and their sign-ins stay there, for when you come back. The server restarts, stopping the members at work.",
   wslOffButton: 'Run on Windows',
 
   ok: 'OK',

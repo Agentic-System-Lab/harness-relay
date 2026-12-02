@@ -4,7 +4,7 @@ import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolv
 import { fileURLToPath } from 'node:url';
 import { PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
-import { searchDirs } from './executable';
+import { onWindowsDrive, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { secretsKeyFile } from './secrets';
 import { ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
@@ -133,12 +133,15 @@ export function appBrowserDirs(env: NodeJS.ProcessEnv = process.env): string[] {
 
 /**
  * In WSL2, where the desktop app runs the server on Windows by default (desktop/src/wsl.ts): the
- * Windows folders the app names, as WSL reads them (RELAY_WINDOWS_PROTECTED, a JSON list): the Windows
- * user's AppData (the browsers' profiles with their cookies, other programs' sign-ins, the Startup
- * folder) and the app's own folders on Windows (its install, whose server is copied into WSL and run
- * there, its data and its distribution's disk). Agents below full access may not read or write them
- * (`protectedReads`), and edit mode is refused in a folder that holds one or is inside one
- * (`agentFolders`): the Windows home among them, as the home is on any system. None elsewhere.
+ * Windows folders the app names, as WSL reads them (RELAY_WINDOWS_PROTECTED, a JSON list,
+ * `windowsProtectedFolders` there): the Windows user's AppData (the browsers' profiles with their
+ * cookies, other programs' sign-ins, the Startup folder), PowerShell's folders in Documents (the
+ * profiles it runs as it starts), and the app's own folders on Windows (its install, whose server is
+ * copied into WSL and run there, its data and its distribution's disk). Edit mode is refused in a
+ * folder that holds one or is inside one (`agentFolders`), under any spelling (`driveFolderId`): the
+ * Windows home and Documents among them. The sandboxes keep agents below full access from reading or
+ * writing them (`protectedReads`) as spelled here only: Windows finds them under another letter case
+ * or short name too, which no sandbox's rules follow. None elsewhere.
  */
 export function windowsProtectedDirs(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = env.RELAY_WINDOWS_PROTECTED?.trim();
@@ -338,10 +341,38 @@ export function overlaps(a: string, b: string): boolean {
   return within(x, y) || within(y, x);
 }
 
-/** Whether `path` is `dir` or inside it (real paths, letter case as the file system gives it). */
-function within(path: string, dir: string): boolean {
+/**
+ * In WSL, a folder on a Windows drive (`wslDrives()`): its device and file ID, the same however it is
+ * spelled. Windows finds a folder there in any letter case and by its 8.3 short name, which a real path
+ * keeps as given: on GitHub's runner (2 December 2026) `/mnt/c/Users/runneradmin/AppData`,
+ * `/mnt/c/users/runneradmin/appdata` and `/mnt/c/USERS/runneradmin/APPDATA` had one inode, and its
+ * temporary folder was `C:\Users\RUNNER~1\AppData\Local\Temp`. Undefined for a path anywhere else
+ * (where a spelling is the folder's own) or one that does not exist.
+ */
+export function driveFolderId(path: string, drives: readonly string[] = wslDrives()): string | undefined {
+  if (!drives.length || !onWindowsDrive(path, drives)) return undefined;
+  try {
+    const s = statSync(path);
+    return `${s.dev}:${s.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `path` is `dir` or inside it (real paths, letter case as the file system gives it). On a
+ * Windows drive in WSL, also when it is so under another spelling: by the folders' identity
+ * (`folderId`, `driveFolderId`), `dir`'s compared with `path`'s and each folder's above it.
+ */
+function within(path: string, dir: string, folderId: (path: string) => string | undefined = driveFolderId): boolean {
   const rel = relative(dir, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return true;
+  const target = folderId(dir);
+  if (target === undefined) return false;
+  for (let p = path; ; p = dirname(p)) {
+    if (folderId(p) === target) return true;
+    if (dirname(p) === p) return false;
+  }
 }
 
 /** Where voice input keeps its models and engine: the folder `RELAY_VOICE_DIR` names, else `voice` in the data folder. */
@@ -408,6 +439,8 @@ export interface AgentFolderOptions {
   bins?: string[];
   /** The folder of the CLIs Harness Relay installed (`cliFolder`, the data folder's by default). */
   clis?: string;
+  /** How a folder is told from its spelling: `driveFolderId` (Windows drives in WSL) unless given. */
+  folderId?: (path: string) => string | undefined;
 }
 
 /**
@@ -462,15 +495,16 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
 /**
  * The folder `cwd` holds, or is inside, that decides how the agents run, or undefined: the home
  * folder when `cwd` is it or holds it (a project inside it is fine), and any of `agentFolders` when
- * `cwd` holds it or is inside it.
+ * `cwd` holds it or is inside it. On a Windows drive in WSL, under any spelling of either (`within`).
  */
 export function agentFolderOverlap(cwd: string, o: AgentFolderOptions = {}): string | undefined {
   const dir = real(resolve(cwd));
   const home = o.home ?? homedir();
-  if (within(real(home), dir)) return home;
+  const id = o.folderId ?? driveFolderId;
+  if (within(real(home), dir, id)) return home;
   return agentFolders(o).find((folder) => {
     const f = real(folder);
-    return within(f, dir) || within(dir, f);
+    return within(f, dir, id) || within(dir, f, id);
   });
 }
 

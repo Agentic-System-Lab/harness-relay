@@ -31,6 +31,11 @@ export interface DesktopPrefs {
   runtime?: 'wsl' | 'native';
   /** Windows: the server has run in WSL2 here (`serverRuntime`): a start on Windows since, when WSL2 could not start once, does not move it there for good. */
   wslRan?: true;
+  /**
+   * Windows: how many times in a row WSL2 could not be set up for a new install trying it by itself
+   * (`afterWslProblem`): tried again at the next starts until `WSL_TRIES`.
+   */
+  wslFailed?: number;
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
@@ -63,6 +68,9 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
     ...(lang ? { lang } : {}),
     ...(runtime ? { runtime } : {}),
     ...(raw.wslRan === true ? { wslRan: true as const } : {}),
+    ...(Number.isInteger(raw.wslFailed) && (raw.wslFailed as number) > 0 && (raw.wslFailed as number) < 100
+      ? { wslFailed: raw.wslFailed as number }
+      : {}),
   };
 }
 

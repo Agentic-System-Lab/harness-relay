@@ -53,6 +53,7 @@ import { checkServer, checkTurn, printsNoCode, withFakeClis, withoutOwnSettings 
 import { portFree, Supervisor, type ServerChild, type ServerRequest, type ServerState, type StartError } from './supervisor';
 import { LiveMenu, menuText, patchMenu, REOPEN_DELAY_MS } from './traymenu';
 import {
+  afterWslProblem,
   pickedForServer,
   prepareWsl,
   serverKey,
@@ -65,6 +66,8 @@ import {
   wslExe,
   wslServerLaunch,
   upgradeWsl,
+  windowsProtectedFolders,
+  wslPathOf,
   type WslHost,
   type WslProblem,
 } from './wsl';
@@ -168,6 +171,28 @@ function wslHost(env: NodeJS.ProcessEnv): WslHost {
       }
     },
   };
+}
+
+/** Electron's path for `name` (`appData`, `documents`), or undefined where this system has none. */
+function appPath(name: 'appData' | 'documents'): string | undefined {
+  try {
+    return app.getPath(name);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The Windows folders agents in WSL2 may not reach (`windowsProtectedFolders`), for the app's data in `userData` and its disk in `disk`. */
+function protectedFolders(env: NodeJS.ProcessEnv, userData: string, disk: string): string[] {
+  return windowsProtectedFolders({
+    env,
+    home: homedir(),
+    appData: appPath('appData'),
+    documents: appPath('documents'),
+    install: dirname(process.execPath),
+    userData,
+    disk,
+  });
 }
 
 /** Stops everything in a distribution of the app's (the server, when wsl.exe went without it); resolves once it did. */
@@ -302,6 +327,7 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
               serverDir: serverDirInWsl,
               dataDir: '/home/relay/.harness-relay/check-data',
               distro: SMOKE_DISTRO,
+              protectedDirs: protectedFolders(process.env, home, wslLocation(process.env, SMOKE_DISTRO)),
             }),
             () => stopDistro(process.env, SMOKE_DISTRO),
           );
@@ -329,6 +355,32 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
         const r = await fetch(`${url}/api/sandbox-setup`, { headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url } });
         const needs = r.ok ? ((await r.json()) as { needs?: unknown[] }).needs : undefined;
         check(Array.isArray(needs) && needs.length === 0, `finds nothing missing for the sandboxes in WSL2 (${JSON.stringify(needs)})`);
+        // Windows' own folders: edit mode refused in AppData, also spelled in another letter case, which
+        // Windows finds as well (the server tells the folder by its file ID).
+        const appData = wslPathOf(join(process.env.USERPROFILE ?? homedir(), 'AppData'), SMOKE_DISTRO);
+        const spelled = appData && `${appData.slice(0, '/mnt/c/'.length)}${appData.slice('/mnt/c/'.length).toLowerCase()}/local`;
+        const refused = spelled
+          ? await fetch(`${url}/api/conversations`, {
+              method: 'POST',
+              headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ settings: { autoTeam: true, permission: 'edit', cwd: spelled } }),
+            }).then(async (r) => ({ status: r.status, code: ((await r.json().catch(() => ({}))) as { code?: unknown }).code }))
+          : undefined;
+        check(
+          refused?.status === 400 && refused.code === 'relay-folder',
+          `refuses edit mode in Windows' AppData spelled ${spelled} (${JSON.stringify(refused)})`,
+        );
+        // No interop there: nothing in the distribution starts a Windows program.
+        const windowsProgram = await capture(
+          wslExe(process.env),
+          ['-d', SMOKE_DISTRO, '-u', 'relay', '--exec', '/mnt/c/Windows/System32/cmd.exe', '/c', 'ver'],
+          wslEnv(process.env, {}),
+          { timeoutMs: 60_000 },
+        ).catch((err: Error) => ({ code: null, stdout: '', stderr: err.message }));
+        check(
+          windowsProgram.code !== 0 && !/Microsoft Windows/i.test(windowsProgram.stdout),
+          `starts no Windows program in WSL2 (interop off: exit ${windowsProgram.code}, ${windowsProgram.stderr.trim().slice(0, 120)})`,
+        );
       }
       if (fakes) await checkTurn(url, auth, check, { cwd: fakes.cwd });
       else
@@ -349,6 +401,8 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
         if (!signedIn) await new Promise((r) => setTimeout(r, 100));
       }
       check(signedIn, 'signs a sandboxed window in with a link and shows the chat');
+      // Its last window gone, the app stays until the check is done (stopping the server in WSL2 takes a while).
+      app.on('window-all-closed', () => {});
       win.destroy();
 
       await supervisor.stop();
@@ -364,7 +418,11 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
       await capture(wslExe(process.env), ['--unregister', SMOKE_DISTRO], wslEnv(process.env, {}), { timeoutMs: 120_000 }).catch(
         () => undefined,
       );
-      rmSync(wslLocation(process.env, SMOKE_DISTRO), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+      try {
+        rmSync(wslLocation(process.env, SMOKE_DISTRO), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+      } catch (err) {
+        lines.push(`- could not remove the check's distribution's disk: ${(err as Error).message}`);
+      }
     }
     if (failed) lines.push('--- server output ---', output.slice(-4000));
     const text = `${lines.join('\n')}\n`;
@@ -461,6 +519,7 @@ function run(): void {
       platform: process.platform,
       choice: prefs.runtime,
       wslRan: prefs.wslRan,
+      wslFailed: prefs.wslFailed,
       nativeData: existsSync(join(userData, 'data', 'relay.db')) || Boolean(env.RELAY_DATA_DIR?.trim()),
     }) === 'wsl';
   /** A `wsl --terminate` after the server in WSL2 was killed: the next setup waits for it, which would stop it otherwise. */
@@ -642,10 +701,8 @@ function run(): void {
     const launch = wslServerLaunch(childEnv, {
       windowsEnv: env,
       serverDir: prepared.serverDir,
-      // Windows' own folders, out of the agents' reach in WSL2: the user's AppData (the browsers'
-      // profiles, the Startup folder, other programs' sign-ins), the app's install (whose server is
-      // copied in and run), its data and its distribution's disk.
-      protectedDirs: [join(env.USERPROFILE ?? homedir(), 'AppData'), dirname(process.execPath), userData, wslLocation(env)],
+      // Windows' own folders, out of the agents' reach in WSL2 (`windowsProtectedFolders`).
+      protectedDirs: protectedFolders(env, userData, wslLocation(env)),
     });
     runtime = 'wsl';
     forkNow = () =>
@@ -656,8 +713,9 @@ function run(): void {
 
   /** The server runs in WSL2: remembered (a start on Windows later does not move it for good), and its packages kept up to date. */
   function ranInWsl(): void {
-    if (!prefs.wslRan) {
-      prefs = { ...prefs, wslRan: true };
+    if (!prefs.wslRan || prefs.wslFailed) {
+      const { wslFailed: _tries, ...rest } = prefs;
+      prefs = { ...rest, wslRan: true };
       try {
         savePrefs(prefsFile, prefs);
       } catch {
@@ -672,20 +730,32 @@ function run(): void {
   }
 
   /**
-   * Says why the server runs on Windows when it was to run in WSL2: in a dialog when the user chose
-   * WSL2 in the menu, else (a new install trying it by itself) in a notification; once per run each.
+   * Says why the server runs on Windows when it was to run in WSL2, and what comes next
+   * (`afterWslProblem`: tried again, at the next start for a new install that failed for a reason that
+   * may pass): in a dialog when the user chose WSL2 in the menu, else in a notification; once per run each.
    */
   async function tellWslProblem(problem: WslProblem, detail: string): Promise<void> {
+    const after = afterWslProblem({ problem, choice: prefs.runtime, wslRan: prefs.wslRan, wslFailed: prefs.wslFailed });
+    if (after.wslFailed !== prefs.wslFailed) {
+      const { wslFailed: _before, ...rest } = prefs;
+      prefs = { ...rest, ...(after.wslFailed ? { wslFailed: after.wslFailed } : {}) };
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* kept for this run */
+      }
+    }
     if (wslToldProblem === problem) return;
     wslToldProblem = problem;
+    const text = `${t.wslProblem[problem]} ${t.wslNext[after.next]}`;
     if (prefs.runtime !== 'wsl') {
-      notify(t.wslUnavailable, t.wslProblem[problem]);
+      notify(t.wslUnavailable, text);
       return;
     }
     const { response } = await dialog.showMessageBox({
       type: 'warning',
       message: t.wslUnavailable,
-      detail: `${t.wslProblem[problem]}${detail ? `\n\n${detail.slice(-1200)}` : ''}`,
+      detail: `${text}${detail ? `\n\n${detail.slice(-1200)}` : ''}`,
       buttons: [t.ok, t.showLog],
       defaultId: 0,
     });

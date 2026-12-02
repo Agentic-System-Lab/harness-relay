@@ -99,6 +99,9 @@ describe("the desktop app's settings", () => {
     // That the server ran in WSL2 here, and nothing but true.
     expect(parsePrefs('{"wslRan": true}').wslRan).toBe(true);
     expect('wslRan' in parsePrefs('{"wslRan": "yes"}')).toBe(false);
+    // How many times WSL2 could not be set up in a row: a count, nothing else.
+    expect(parsePrefs('{"wslFailed": 2}').wslFailed).toBe(2);
+    for (const bad of ['0', '-1', '1.5', '"2"', '1000']) expect('wslFailed' in parsePrefs(`{"wslFailed": ${bad}}`), bad).toBe(false);
   });
 
   it("keeps this computer's tailnet name, when it is a host name", () => {
