@@ -1728,7 +1728,9 @@ const zhTW = {
             ? `安裝 ${cli} 需要 Windows PowerShell，但找不到。`
             : block === 'tar'
               ? `安裝 ${cli} 需要 tar 來解開 Node.js 的下載檔（在 Windows 上是 System32 裡的那個），但找不到。`
-              : `安裝 ${cli} 需要 ${block}，但在 PATH 上找不到。`,
+              : block === 'bzip2'
+                ? `安裝 ${cli} 需要 bzip2 來解開它的下載檔，但找不到。請先安裝它（Debian 與 Ubuntu：sudo apt-get install bzip2）。`
+                : `安裝 ${cli} 需要 ${block}，但在 PATH 上找不到。`,
   cliInstallFailed: (command: string, code: number | null) => `${command} 失敗（exit ${code}）。它的輸出在下方。`,
   cliInstallTimedOut: (command: string) => `${command} 執行太久，已經停止。`,
   cliInstallNoProgram: (path: string) => `安裝程式跑完了，卻沒有留下它的程式 ${path}。`,
@@ -3416,7 +3418,9 @@ const en: ServerMessages = {
             ? `Installing ${cli} takes Windows PowerShell, which was not found.`
             : block === 'tar'
               ? `Installing ${cli} takes tar to unpack Node.js's download (on Windows, the one in System32), which was not found.`
-              : `Installing ${cli} takes ${block}, which is not on the PATH.`,
+              : block === 'bzip2'
+                ? `Installing ${cli} takes bzip2 to unpack its download, which was not found. Install it first (on Debian and Ubuntu: sudo apt-get install bzip2).`
+                : `Installing ${cli} takes ${block}, which is not on the PATH.`,
   cliInstallFailed: (command, code) => `${command} failed (exit ${code}). Its output is below.`,
   cliInstallTimedOut: (command) => `${command} took too long and was stopped.`,
   cliInstallNoProgram: (path) => `The installer finished, but its program ${path} is not there.`,

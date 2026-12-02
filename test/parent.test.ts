@@ -3,12 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { smoke } from '../desktop/scripts/smoke';
 import { withFakeClis, withoutOwnSettings } from '../desktop/src/selftest';
 import { installFakeClis } from '../e2e/support/fake-cli';
-import { desktopParent } from '../src/server/parent';
+import { desktopParent, PARENT_LINE } from '../src/server/parent';
+import { ParentLines } from '../desktop/src/wsl';
 import { slow } from './timeouts';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-parent-'));
@@ -87,6 +89,146 @@ describe('the desktop app, seen from the server', () => {
       { type: 'busy', conversations: 0 },
     ]);
   });
+});
+
+describe('the desktop app over stdio, as it talks to a server in WSL2', () => {
+  function stdio() {
+    const input = new PassThrough();
+    const out: string[] = [];
+    const parent = desktopParent({ stdin: input, stdout: { write: (s: string) => out.push(s) } }, { RELAY_PARENT: 'stdio' })!;
+    return { input, out, parent };
+  }
+
+  it('reads the app’s messages as lines on stdin, also cut between chunks, and writes its own behind PARENT_LINE', async () => {
+    const { input, out, parent } = stdio();
+    let n = 0;
+    parent.onSignInLink(() => `http://127.0.0.1:8787/#code=CODE${++n}`);
+    parent.send({ type: 'listening', host: '127.0.0.1', port: 8787 });
+    input.write('{"type":"sign-');
+    input.write('in-link"}\nnot json\n\n{"type":"sign-in-link"}\n');
+    await new Promise((r) => setImmediate(r));
+    expect(out).toEqual([
+      `${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":8787}\n`,
+      `${PARENT_LINE}{"type":"sign-in-link","link":"http://127.0.0.1:8787/#code=CODE1"}\n`,
+      `${PARENT_LINE}{"type":"sign-in-link","link":"http://127.0.0.1:8787/#code=CODE2"}\n`,
+    ]);
+  });
+
+  it('shuts down when the app asks, and when its stdin ends (the app, or its wsl.exe, gone), once', async () => {
+    const { input, parent } = stdio();
+    let shutdowns = 0;
+    parent.onShutdown(() => shutdowns++);
+    input.write('{"type":"shutdown"}\n');
+    await new Promise((r) => setImmediate(r));
+    expect(shutdowns).toBe(1);
+    input.end();
+    input.emit('close');
+    await new Promise((r) => setImmediate(r));
+    expect(shutdowns).toBe(2);
+  });
+
+  it('drops what it cannot write once the app is gone, rather than fail midway through stopping', () => {
+    const input = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    desktopParent({ stdin: input, stdout, stderr }, { RELAY_PARENT: 'stdio' });
+    // EPIPE: the pipe to wsl.exe closed. Unhandled, it would throw.
+    expect(() => stdout.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+    expect(() => stderr.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+    // Not with Electron's parent port, where its own stdio is no pipe to the app.
+    const own = new PassThrough();
+    desktopParent({ parentPort: { postMessage() {}, on() {} }, stdout: own }, {});
+    expect(own.listenerCount('error')).toBe(0);
+  });
+
+  it('tells a shutdown listener that comes after stdin ended (while the server was starting) at once', async () => {
+    const { input, parent } = stdio();
+    input.end();
+    input.emit('close');
+    await new Promise((r) => setImmediate(r));
+    let shutdowns = 0;
+    parent.onShutdown(() => shutdowns++);
+    await new Promise((r) => setImmediate(r));
+    expect(shutdowns).toBe(1);
+  });
+
+  it('asks the app for Windows’ folder dialog, each by its id, and takes only the folders of its answer', async () => {
+    const { input, out, parent } = stdio();
+    const first = parent.pickFolder!({ title: 'Choose a folder', start: '/mnt/c/Users/ann' });
+    const second = parent.pickFolder!({ title: 'Choose a folder', start: '/home/relay' });
+    expect(out.map((l) => JSON.parse(l.slice(1)))).toEqual([
+      { type: 'pick-folder', id: 1, title: 'Choose a folder', start: '/mnt/c/Users/ann' },
+      { type: 'pick-folder', id: 2, title: 'Choose a folder', start: '/home/relay' },
+    ]);
+    input.write('{"type":"picked-folder","id":2,"folders":["/home/relay/p",3,""]}\n');
+    input.write('{"type":"picked-folder","id":1,"folders":"nope"}\n');
+    expect(await second).toEqual(['/home/relay/p']);
+    expect(await first).toEqual([]);
+    // An answer nobody waits for any more changes nothing.
+    input.write('{"type":"picked-folder","id":1,"folders":["/x"]}\n');
+  });
+
+  it('stops waiting for the dialog when its request is gone', async () => {
+    const { parent } = stdio();
+    const ac = new AbortController();
+    const picked = parent.pickFolder!({ title: 't', start: '/', signal: ac.signal });
+    ac.abort();
+    expect(await picked).toEqual([]);
+    expect(await parent.pickFolder!({ title: 't', start: '/', signal: AbortSignal.abort() })).toEqual([]);
+  });
+
+  it('has no folder dialog of the app in a utility process (the server opens the system’s there)', () => {
+    expect(desktopParent({ parentPort: fakePort().port }, {})!.pickFolder).toBeUndefined();
+    // Without RELAY_PARENT=stdio, no stdio port.
+    expect(desktopParent({ stdin: new PassThrough() }, {})).toBeUndefined();
+  });
+});
+
+describe('a server the desktop app runs in WSL2, over its stdio', () => {
+  it(
+    'says it listens on stdout, gives the app a sign-in link, and stops when its stdin ends',
+    async () => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], {
+        env: {
+          ...process.env,
+          HOST: '127.0.0.1',
+          PORT: '0',
+          RELAY_DATA_DIR: join(dir, 'stdio-data'),
+          RELAY_KEYRING: 'off',
+          RELAY_WEB_DIR: join(dir, 'no-web'),
+          RELAY_PARENT: 'stdio',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const lines = new ParentLines();
+      const messages: { type: string; [k: string]: unknown }[] = [];
+      let log = '';
+      child.stdout.on('data', (b: Buffer) => {
+        const got = lines.push(b.toString('utf8'));
+        messages.push(...(got.messages as { type: string }[]));
+        log += got.log;
+      });
+      const exited = new Promise<number | null>((r) => child.on('exit', r));
+      const until = async (type: string) => {
+        for (let i = 0; i < 600 && !messages.some((m) => m.type === type); i++) await new Promise((r) => setTimeout(r, 50));
+        return messages.find((m) => m.type === type);
+      };
+      try {
+        const listening = await until('listening');
+        expect(listening).toMatchObject({ type: 'listening', host: '127.0.0.1' });
+        child.stdin.write('{"type":"sign-in-link"}\n');
+        const link = await until('sign-in-link');
+        expect(String(link?.link)).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${listening!.port}/#code=`));
+        // As in a utility process, the code never goes to the log.
+        expect(log).not.toMatch(/#code=/);
+        child.stdin.end();
+        expect(await exited).toBe(0);
+      } finally {
+        if (child.exitCode === null) child.kill();
+      }
+    },
+    slow(60_000),
+  );
 });
 
 describe('the server, run as the desktop app runs it', () => {

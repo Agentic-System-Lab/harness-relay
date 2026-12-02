@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { withLang } from '../src/server/i18n';
+import { findOnPath, searchDirs, windowsDriveMounts } from '../src/server/executable';
 import { launchOf, posixLaunch, type PosixLaunchFs } from '../src/server/process';
 import { findWindowsCommand, npmShimTarget, windowsLaunch, WindowsScriptError, type LaunchFs } from '../src/server/winLaunch';
 
@@ -200,7 +201,7 @@ describe('starting a CLI on Windows', () => {
 
   it('is used on Windows only', () => {
     expect(launchOf('claude', ['-p'], { PATH: '/usr/bin' }, 'darwin')).toEqual({ file: 'claude', args: ['-p'] });
-    expect(launchOf('codex', ['app-server'], { PATH: '/usr/bin' }, 'linux')).toEqual({ file: 'codex', args: ['app-server'] });
+    expect(launchOf('codex', ['app-server'], { PATH: '/usr/bin' }, 'linux', [])).toEqual({ file: 'codex', args: ['app-server'] });
   });
 });
 
@@ -225,7 +226,7 @@ describe('posixLaunch', () => {
 
   it('starts everything else as it is: with a node on the PATH, without one beside it, or another kind of program', () => {
     const as = (bin: string, env: NodeJS.ProcessEnv, disk: PosixLaunchFs = fs) =>
-      expect(posixLaunch(bin, ['-v'], env, disk)).toEqual({ file: bin, args: ['-v'] });
+      expect(posixLaunch(bin, ['-v'], env, disk, [])).toEqual({ file: bin, args: ['-v'] });
     // A node on the PATH: `env` finds it, as it always did.
     as(
       '/clis/codex/bin/codex',
@@ -251,6 +252,72 @@ describe('posixLaunch', () => {
 
   it('is what launchOf starts on macOS and Linux', () => {
     // On a real disk only in process.test.ts; here a path nothing is at starts as it is.
-    expect(launchOf('/nowhere/bin/codex', ['exec'], { PATH: '/usr/bin' }, 'linux')).toEqual({ file: '/nowhere/bin/codex', args: ['exec'] });
+    expect(launchOf('/nowhere/bin/codex', ['exec'], { PATH: '/usr/bin' }, 'linux', [])).toEqual({
+      file: '/nowhere/bin/codex',
+      args: ['exec'],
+    });
+  });
+});
+
+describe('finding a program in WSL', () => {
+  // /proc/mounts in WSL2 (drvfs over 9P), with WSL1's kind of line, a drive whose folder has a space,
+  // and what WSL mounts besides that is not a Windows drive.
+  const MOUNTS = [
+    '/dev/sdd / ext4 rw,relatime,discard,errors=remount-ro,data=ordered 0 0',
+    'none /mnt/wslg tmpfs rw,relatime 0 0',
+    'none /mnt/wsl tmpfs rw,relatime 0 0',
+    'C:\\134 /mnt/c 9p rw,noatime,aname=drvfs;path=C:\\134;uid=1000;gid=1000;symlinkroot=/mnt/,cache=0x5,access=client,msize=65536,trans=fd,rfd=6,wfd=6 0 0',
+    'D:\\134 /mnt/d 9p rw,noatime,aname=drvfs;path=D:\\134;uid=1000;gid=1000 0 0',
+    'E:\\134 /mnt/my\\040drive drvfs rw,noatime,uid=1000,gid=1000 0 0',
+    'other /srv/share 9p rw,trans=virtio 0 0',
+  ].join('\n');
+  const drives = windowsDriveMounts(MOUNTS);
+  // WSL's PATH: Linux's, then Windows' (`appendWindowsPath`), with npm's global folder for Windows in it.
+  const PATH =
+    '/home/u/.local/bin:/usr/local/bin:/usr/bin:/bin:/mnt/wsl/docker-desktop/cli-tools/usr/bin:/mnt/c/Windows/system32:/mnt/c/Users/u/AppData/Roaming/npm:/mnt/my drive/tools';
+
+  it('reads the Windows drives from /proc/mounts, and nothing else', () => {
+    expect(drives).toEqual(['/mnt/c', '/mnt/d', '/mnt/my drive']);
+    expect(windowsDriveMounts('/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n')).toEqual([]);
+    expect(windowsDriveMounts('')).toEqual([]);
+  });
+
+  it('looks in the PATH’s Linux folders only', () => {
+    expect(searchDirs(PATH, drives)).toEqual([
+      '/home/u/.local/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+      '/mnt/wsl/docker-desktop/cli-tools/usr/bin',
+    ]);
+    // A folder whose name only starts like a drive's is not on it.
+    expect(searchDirs('/mnt/cache/bin:/mnt/c:/mnt/c/x', ['/mnt/c'])).toEqual(['/mnt/cache/bin']);
+    // Elsewhere (no Windows drive), the whole PATH.
+    expect(searchDirs(PATH, [])).toEqual(PATH.split(':'));
+  });
+
+  it('never finds a CLI on the Windows drives, where npm’s shims for Windows are', () => {
+    const disk = new Set(['/mnt/c/Users/u/AppData/Roaming/npm/codex', '/usr/bin/git', '/mnt/c/Windows/system32/git']);
+    const isFile = (p: string) => disk.has(p);
+    expect(findOnPath('codex', { PATH }, 'linux', [], isFile, drives)).toBeUndefined();
+    expect(findOnPath('git', { PATH }, 'linux', [], isFile, drives)).toBe('/usr/bin/git');
+    // Outside WSL the PATH is looked through as it is; on Windows, its own way.
+    expect(findOnPath('codex', { PATH }, 'linux', [], isFile, [])).toBe('/mnt/c/Users/u/AppData/Roaming/npm/codex');
+    expect(findOnPath('codex', { PATH: '/mnt/c/x' }, 'linux', ['/mnt/c/Users/u/AppData/Roaming/npm'], isFile, drives)).toBe(
+      '/mnt/c/Users/u/AppData/Roaming/npm/codex',
+    );
+  });
+
+  it('starts a name it finds in Linux, and says one only Windows has is missing', () => {
+    const disk: PosixLaunchFs = {
+      isProgram: (p) => ['/home/u/.local/bin/claude', '/mnt/c/Users/u/AppData/Roaming/npm/codex'].includes(p),
+      head: () => '\u007fELF',
+    };
+    expect(posixLaunch('claude', ['-p'], { PATH }, disk, drives)).toEqual({ file: '/home/u/.local/bin/claude', args: ['-p'] });
+    expect(posixLaunch('codex', ['app-server'], { PATH }, disk, drives)).toEqual({ file: 'codex', args: ['app-server'], missing: true });
+    expect(posixLaunch('gone', [], { PATH }, disk, drives)).toEqual({ file: 'gone', args: [], missing: true });
+    // A path is started as it is, also one on a Windows drive (the user chose it).
+    expect(posixLaunch('/mnt/c/tools/cli', [], { PATH }, disk, drives)).toEqual({ file: '/mnt/c/tools/cli', args: [] });
+    expect(launchOf('codex', [], { PATH }, 'linux', drives).missing).toBe(true);
   });
 });

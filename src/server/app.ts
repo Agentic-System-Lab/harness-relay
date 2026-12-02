@@ -1680,8 +1680,10 @@ export function createApp({
 
   // Opens this computer's own folder dialog at `start` (a path in the box, or the nearest folder of it
   // that exists; the default working directory when empty) and answers with the folders chosen (more
-  // than one where the dialog lets the user pick several), none when cancelled. The dialog closes
-  // when the request does.
+  // than one where the dialog lets the user pick several), none when cancelled. The system's dialog
+  // closes when the request does; Windows' own, which the desktop app opens for a server in WSL2
+  // (`parentFolderPicker`), stays open until the user closes it, and the app answers a second ask
+  // meanwhile with no folder.
   app.post('/api/cwds/pick', async (c) => {
     const { start } = await body<{ start?: unknown }>(c);
     if (!LOCAL_HOST.test(c.req.header('host') ?? '')) throw new HttpError(403, t().pickFolderNotHere);

@@ -223,6 +223,16 @@ describe.skipIf(process.platform === 'win32')(
       expect(lastSaid()).toMatch(/^auth login --web --hostname github\.com \| token=none \| pid=\d+$/);
     });
 
+    it('says gh is missing, as sharing does, when there is none to start (in WSL, one only Windows has)', () => {
+      const login = new GhLogin(() => {
+        throw new CommandNotFoundError('gh');
+      });
+      expect(() => login.start(env())).toThrow(
+        expect.objectContaining({ status: 400, code: GH_MISSING, message: t().shareNoGh(GH_MIN_VERSION) }),
+      );
+      expect(login.view()).toBeNull();
+    });
+
     it('refuses to start while a token gh would sign in with instead is set, saying which', () => {
       const login = new GhLogin();
       expect(() => login.start(env({ GH_TOKEN: 'github_pat_old' }))).toThrow(t().ghLoginTokenSet('GH_TOKEN'));

@@ -3711,6 +3711,8 @@ export const zhTW = {
         curl: (p: string) => `要在這裡安裝 ${p} 需要 curl，但 PATH 上找不到。`,
         tar: (p: string) => `要在這裡安裝 ${p} 需要 tar（用來解開 Node.js 的下載檔），但找不到。`,
         bash: (p: string) => `要在這裡安裝 ${p} 需要 bash，但 PATH 上找不到。`,
+        bzip2: (p: string) =>
+          `要在這裡安裝 ${p} 需要 bzip2（用來解開它的下載檔），但找不到。請先安裝它（Debian 與 Ubuntu：sudo apt-get install bzip2），再重新整理這頁。`,
         gitBash: (p: string) => `在 Windows 上安裝 ${p} 需要 Git for Windows 附的 bash（Git Bash），但找不到。請按「安裝 Git」完成設定。`,
         powershell: (p: string) => `要在這裡安裝 ${p} 需要 Windows PowerShell，但找不到。`,
         system: (p: string) => `Harness Relay 無法在這個系統上替你安裝 ${p}，請到它的官網照說明安裝。`,

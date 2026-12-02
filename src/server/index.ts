@@ -16,6 +16,7 @@ import { Hub } from './hub';
 import { Orchestrator } from './orchestrator';
 import { findTailscale, Tailscale } from './tailscale';
 import { desktopParent } from './parent';
+import { parentFolderPicker } from './folderPicker';
 import { Updates } from './updates';
 import { relayVersion } from './about';
 import { apiPort, DEFAULT_HOST, devWebPort, isDevRun } from './ports';
@@ -338,6 +339,8 @@ hub.subscribeAll(() => {
 
 // The desktop app, when it started this server (desktop/); undefined for `npm start` and `npm run dev`.
 const parent = desktopParent();
+// Read once: the agents' CLIs, which take this environment, must not take their stdin for the app's.
+delete process.env.RELAY_PARENT;
 const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
   .split(',')
   .map((h) => h.trim())
@@ -400,6 +403,8 @@ const app = createApp({
   native,
   extraHosts,
   desktopApp: Boolean(parent),
+  // In WSL, where the desktop app runs it on Windows by default, Windows' folder dialog through the app.
+  ...(parent?.pickFolder ? { folderPicker: parentFolderPicker(parent.pickFolder) } : {}),
   phoneAddress: () => {
     if (!extraHosts.some((name) => name.toLowerCase().endsWith('.ts.net'))) return undefined;
     const bin = findTailscale(process.env);

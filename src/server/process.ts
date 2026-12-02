@@ -10,6 +10,7 @@ import { accessSync, closeSync, constants as fsConstants, existsSync, openSync, 
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Duplex } from 'node:stream';
+import { findOnPath, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { windowsLaunch, type WindowsLaunch } from './winLaunch';
 
@@ -174,17 +175,19 @@ export function resolveBin(bin: string): string {
 /**
  * What to start for a CLI: on Windows, the program its `.cmd` runs when the CLI is one (npm's
  * cmd-shim, Cursor's launcher; `winLaunch.ts`), since a script would need a shell; elsewhere the CLI
- * itself, or the Node beside it for a Node script (`posixLaunch`). Throws when it is a script whose
- * program cannot be told.
+ * itself, or the Node beside it for a Node script (`posixLaunch`; in WSL, a name found in Linux's
+ * folders only, `mounts` being the Windows drives). Throws when it is a script whose program cannot be
+ * told.
  */
 export function launchOf(
   bin: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
+  mounts: readonly string[] = platform === 'linux' ? wslDrives() : [],
 ): WindowsLaunch {
   const resolved = resolveBin(bin);
-  return platform === 'win32' ? windowsLaunch(resolved, args, env) : posixLaunch(resolved, args, env);
+  return platform === 'win32' ? windowsLaunch(resolved, args, env) : posixLaunch(resolved, args, env, realPosixFs, mounts);
 }
 
 /** What `posixLaunch` reads of the disk. */
@@ -229,14 +232,29 @@ const NODE_SCRIPT = /^#!\/usr\/bin\/env node[ \t]*\r?\n/;
  * runs on the `node` beside it, as npm's own shims run one, and as `windowsLaunch` does on Windows.
  * So does a CLI that Harness Relay installed with Node.js's own build in its folder (npm not being on
  * the PATH): Codex's and Copilot's programs are such scripts, in the folder's `bin` beside its Node.
- * With a `node` on the PATH, everything starts as it is.
+ * With a `node` on the PATH, everything starts as it is. In WSL (`mounts`: the Windows drives,
+ * `wslDrives()`), a name is first looked for in the PATH's Linux folders.
  */
-export function posixLaunch(bin: string, args: readonly string[], env: NodeJS.ProcessEnv, fs: PosixLaunchFs = realPosixFs): WindowsLaunch {
+export function posixLaunch(
+  bin: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  fs: PosixLaunchFs = realPosixFs,
+  mounts: readonly string[] = wslDrives(),
+): WindowsLaunch {
+  if (!posix.isAbsolute(bin) && mounts.length) {
+    // In WSL, a name is looked for in the PATH's Linux folders only (`searchDirs`): started bare, it
+    // would find a program of Windows' (npm's shim for Windows' own package, which cannot run here)
+    // when Linux has none. Not found there, it is missing, as on Windows.
+    const found = findOnPath(bin, env, 'linux', [], fs.isProgram, mounts);
+    if (!found) return { file: bin, args: [...args], missing: true };
+    bin = found;
+  }
   const as = { file: bin, args: [...args] };
   if (!posix.isAbsolute(bin)) return as;
   const beside = posix.join(posix.dirname(bin), 'node');
   if (!fs.isProgram(beside)) return as;
-  const onPath = (env.PATH ?? '').split(':').some((dir) => posix.isAbsolute(dir) && fs.isProgram(posix.join(dir, 'node')));
+  const onPath = searchDirs(env.PATH ?? '', mounts).some((dir) => posix.isAbsolute(dir) && fs.isProgram(posix.join(dir, 'node')));
   if (onPath || !NODE_SCRIPT.test(fs.head(bin) ?? '')) return as;
   return { file: beside, args: [bin, ...args] };
 }
@@ -313,7 +331,8 @@ export function runProcess(o: SpawnOptions): Promise<SpawnResult> {
     return Promise.reject(err);
   }
   // Not found on Windows: started bare, it would be looked for in the working directory (the agent's
-  // project) first. A missing working directory is still said first (by `supervise`).
+  // project) first; in WSL, on the Windows drives. A missing working directory is still said first (by
+  // `supervise`).
   if (launch.missing && !(o.cwd && !existsSync(o.cwd))) return Promise.reject(new CommandNotFoundError(o.bin));
   return supervise(o.bin, { ...o, env: withLaunchEnv(o.env, launch) }, (options) => spawn(launch.file, launch.args, options), o.args);
 }
@@ -686,6 +705,9 @@ export async function converseFramed(o: {
 /** Spawn a long-lived interactive process (sign-ins; the user's interactive commands, in `cwd`). */
 export function spawnInteractive(bin: string, args: string[], env: NodeJS.ProcessEnv, o: { cwd?: string } = {}): ChildProcess {
   const launch = launchOf(bin, args, env);
+  // In WSL, a name only Windows' folders have is missing (`posixLaunch`): never started bare, which would
+  // find Windows' program. (On Windows a missing one is still started bare, and its error says so.)
+  if (launch.missing && process.platform !== 'win32') throw new CommandNotFoundError(bin);
   const child = spawn(launch.file, launch.args, {
     ...(o.cwd ? { cwd: o.cwd } : {}),
     env: withLaunchEnv(env, launch),
