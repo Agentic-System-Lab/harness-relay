@@ -571,7 +571,7 @@ Each working directory can have a computer: a Linux desktop (Ubuntu with Xfce an
 
   Instead of a model connection, **Ask through** can name one of your **Claude Code**, **Copilot** or **Muse Code** accounts, so that the questions go on that account's plan and need no API key; leave the model empty for the account's default, or name one (`haiku` for Claude Code, say). Each question then starts that CLI with every tool, MCP server, skill and hook taken away and everything it asks for refused, in an empty folder of its own, and keeps no session, so it takes a few seconds more (3 to 5 seconds a question was measured with Claude Code and Copilot). Only these three are offered: they are the CLIs Harness Relay can run with no tool at all, which matters since the text the model reads often comes from elsewhere. The cost a CLI reports (Claude Code's) is added to the reply's cost. A model of your own endpoints is not offered here: the CLI would send the question to its own service, so ask it through its model connection. The sub-model never gets tools, either way: the program calls the tools itself and gives the model their results to read.
 
-Neither is available on Windows, or where Harness Relay's own sandbox cannot start (on Linux it needs bubblewrap, which **Settings → Advanced → Sandboxes** installs); the card says so.
+Neither is available on native Windows (both are in WSL2, where the desktop app runs its server by default), or where Harness Relay's own sandbox cannot start (on Linux it needs bubblewrap, which **Settings → Advanced → Sandboxes** installs); the card says so.
 
 <a id="background-jobs"></a>
 

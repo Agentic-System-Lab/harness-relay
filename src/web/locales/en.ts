@@ -2133,7 +2133,7 @@ export const en: Messages = {
         'With full access it runs without a sandbox, able to do anything a member can',
         `Each start asks you first by default (you can always allow it); at most ${l.perChat} at once per chat and ${l.running} on this computer; each runs ${l.hours === 1 ? '1 hour' : `${l.hours} hours`} at most`,
         `Each end wakes the member for one more turn of usage; after ${l.wakes} in a row without a message from you, it stops waking them`,
-        'Jobs still running stop when Harness Relay stops; on macOS and Linux, and on Windows in WSL2 (where the desktop app runs by default)',
+        'Jobs still running stop when Harness Relay stops; on macOS and Linux, and on Windows in WSL2 (where the desktop app runs its server by default)',
       ],
     },
   },

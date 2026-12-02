@@ -572,7 +572,7 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
 
   除了模型連線，**透過什麼來問**也可以選你的某個 **Claude Code**、**Copilot** 或 **Muse Code** 帳號，這樣問題就算在那個帳號的方案額度上，不需要 API 金鑰；模型留空就用帳號的預設模型，也可以指定一個（例如 Claude Code 的 `haiku`）。這時每個問題都會啟動一次那個 CLI，拿掉它所有的工具、MCP 伺服器、技能和 hooks，它要求的一切都拒絕，在它自己的一個空資料夾裡執行，也不留下工作階段，所以每題多花幾秒（用 Claude Code 與 Copilot 量到每題 3 到 5 秒）。只提供這三個：Harness Relay 能讓它們完全沒有工具地執行，而模型讀的文字常是外來的，這點很重要。CLI 回報的費用（Claude Code 的）會加進回覆的費用。這裡不能選你自己端點的模型：CLI 會把問題送到它自己的服務，所以請透過那個端點的模型連線來問。不管哪一種，子模型都不會有工具：工具由程式自己呼叫，再把結果交給模型讀。
 
-兩種都不能在 Windows 上使用，在 Harness Relay 自己的沙箱啟動不了的地方也不行（Linux 上需要 bubblewrap，可以在**設定 → 進階 → 沙箱**安裝）；卡片上會說明。
+兩種都不能在原生 Windows 上使用（在 WSL2 裡可以，桌面 App 預設就把伺服器放在那裡），在 Harness Relay 自己的沙箱啟動不了的地方也不行（Linux 上需要 bubblewrap，可以在**設定 → 進階 → 沙箱**安裝）；卡片上會說明。
 
 <a id="背景工作"></a>
 

@@ -205,7 +205,7 @@ const zhTW = {
     notFound: '這個對話沒有這個背景工作。',
     notRunning: '這個背景工作已經結束了。',
     windows:
-      '原生 Windows 上沒有：背景工作要用 /bin/sh 和 Harness Relay 自己的沙箱執行，這些在 WSL2 裡才有。請在 WSL2 裡執行 Harness Relay，背景工作在那裡跟在 Linux 上一樣：桌面 App 預設就是這樣（選單的「在 WSL2 中執行」）。',
+      '背景工作需要 /bin/sh 和 Harness Relay 自己的沙箱，原生 Windows 上沒有。請在 WSL2 裡執行 Harness Relay，背景工作在那裡跟在 Linux 上一樣：桌面 App 預設就把伺服器放在 WSL2 裡（選單的「在 WSL2 中執行」）。',
   },
   handoffs: {
     storage: '這台電腦沒有可用的憑證儲存區，無法保存密鑰。',
@@ -1830,7 +1830,7 @@ const en: ServerMessages = {
     notFound: 'This chat has no such background job.',
     notRunning: 'This background job has ended already.',
     windows:
-      "Not on native Windows: background jobs run with /bin/sh and Harness Relay's own sandbox, which only WSL2 has there. Run Harness Relay in WSL2, where they run as on Linux: the desktop app does by default (Run in WSL2 in its menu).",
+      "background jobs need /bin/sh and Harness Relay's own sandbox, which native Windows does not have. Run Harness Relay in WSL2, where they run as on Linux: the desktop app runs its server there by default (Run in WSL2 in its menu).",
   },
   handoffs: {
     storage: 'There is no credential store on this computer to keep secrets in.',
