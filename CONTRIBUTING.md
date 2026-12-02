@@ -79,6 +79,19 @@ Fork the repository (or create a branch if you have write access), branch off `m
 - A project's chats work in the project's folder, each team in its own worktree of it (`src/server/projectFolders.ts`): below full access, no run of theirs writes in the project's folder, and each run is kept from other conversations' worktrees and the project's files named as secrets (`projectDenials()`). A chat's work reaches the project's folder only through Harness Relay's share (`Orchestrator.shareWork()`), which refuses a change holding what looks like a secret (only the user, never an agent, can share past it), one while another conversation writes there, or one conflicting with the project's; Harness Relay writes only files in a project's folder and its chats' worktrees, never their `.git` but the `info/exclude` of a repository it created.
 - Harness Relay's own git commands (`git()` in `src/server/workspace.ts`) run outside any sandbox, and an agent may write a working repository's `.git`: so Harness Relay writes nothing there. Its snapshots, the refs that keep them and the parallel worktrees' results go into a repository of its own in its data folder (`repoStore()`, `data/repos/`), which reads the working repository's objects; a parallel worktree or a check tree is a repository of its own for whoever works there, which Harness Relay makes and never writes again. Keep it that way, and test it in `test/workspace.test.ts`.
 
+### Formal verification (Bend)
+
+Harness Relay keeps [Bend 2](https://github.com/bendlang/bend) formal models (`bend/*.bend`), laws (`LAWS.bend`) and mechanical proofs (`PROOF.bend`) for security boundaries and state-machine invariants. Update them in the same pull request whenever your change adds or alters:
+
+- **Permissions, approvals & sandboxing** — permission levels, Approve-for-me exclusion/review gates, `allowRules`, sandbox enforcement, protected folders, or worktree/path isolation;
+- **Security, auth, secrets & path boundaries** — `/api/` Host/Origin/JSON/auth/`BROWSER_LOADS` rules, webhook/OAuth/push checks, fixed-command pins/secrets, secret redaction/scanning, or path/symlink/`.git` containment;
+- **Autonomous caps & message provenance** — Relay-generated user messages (`scheduled`, `job`, `autoFix`, `taskWake`, `suggested`), `byUser` / `userMessages` checks, or consecutive wake/retry/auto-fix caps;
+- **Multi-entity state machines & ownership invariants** — project opt-in/`confirmTask`/reorganize guards, user-vs-agent ownership (`task_purpose`, card `notes`, memory notes), atomic rollbacks / validate-before-side-effects, turn scheduling/steering/queue/pause/`[PASS]` rules, team check status lattices & config gates, or alert/publish transitions.
+
+Bend is **not** required for pure UI styling/copy/translations, docs-only changes, CLI stream parser glue, or formatting changes with no security or state-machine invariant.
+
+When Bend applies: update `bend/*.bend`, `LAWS.bend`, `PROOF.bend` (no `@unsafe` or `?TODO`), and runtime cross-checks in `test/bend-verify.test.ts`, then run `npm run bend:check` (`curl -fsSL https://bend-lang.com/install.sh | sh` installs Bend 2 on macOS/Linux/WSL; see [Formal verification (Bend)](docs/developer-guide.md#formal-verification-bend)).
+
 ### Database
 
 To change the schema, append a new SQL string to `MIGRATIONS` in `src/server/db.ts`; never edit a migration that has been released. Then update the row types and queries in `store.ts` / `settings.ts` and the tests in `test/store.test.ts`.
@@ -128,6 +141,7 @@ npm run format:check   # npm run format fixes what it finds
 npm run typecheck
 npm test
 npm run build
+npm run bend:check     # when you changed a Bend-covered invariant or *.bend file (macOS/Linux/WSL with Bend 2 installed)
 ```
 
 If you changed the UI, the HTTP API, the orchestrator or an adapter, also run the end-to-end tests: `npm run test:e2e` (`npm run test:e2e:install` once first). If you changed an adapter, the sandboxes or the model backends and have a model server of your own, also run the live tests with the real CLIs on each system you can (`npm run test:e2e:live`; see the developer guide, "Live tests").
