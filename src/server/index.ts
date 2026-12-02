@@ -28,6 +28,7 @@ import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
 import { GatewaySocketPathError, ToolGateway, outboxTool } from './gateway';
+import { jobTools } from './jobs';
 import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
 import { browserTools } from './browser/tools';
@@ -223,6 +224,8 @@ const computer = new ComputerService({
 });
 gateway.register([
   outboxTool((id) => outbox.list(id)),
+  // Background jobs (Settings → Advanced → Labs): granted only to turns of chats that may edit files while they are on.
+  ...jobTools(),
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),
   ...messagingTools(settings.slackPosting, teams),

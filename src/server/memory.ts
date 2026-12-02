@@ -515,9 +515,10 @@ export class LongTermMemory {
     const at = conv?.messages.findIndex((m) => m.id === n.messageId) ?? -1;
     if (!conv || at < 0) return undefined;
     const reply = conv.messages[at]!;
+    // The user's own messages: not what Harness Relay sent for a background job's end.
     const before = conv.messages
       .slice(0, at)
-      .filter((m) => m.author.kind === 'user')
+      .filter((m) => m.author.kind === 'user' && m.eventSource !== 'job')
       .slice(-3);
     const name = (m: ChatMessage) =>
       m.author.kind === 'user'

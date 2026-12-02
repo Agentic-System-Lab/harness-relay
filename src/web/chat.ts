@@ -410,7 +410,9 @@ export type Segment =
   /** Steps the reply asks the user to take outside Harness Relay. */
   | { kind: 'steps'; part: StepsPart; key: number }
   /** A command the reply asks the user to run themselves. */
-  | { kind: 'interactive'; part: Extract<MessagePart, { type: 'interactive' }>; key: number };
+  | { kind: 'interactive'; part: Extract<MessagePart, { type: 'interactive' }>; key: number }
+  /** A background job the turn started (`job_start`). */
+  | { kind: 'job'; part: Extract<MessagePart, { type: 'job' }>; key: number };
 
 export type OutboxPart = Extract<MessagePart, { type: 'outbox' }>;
 export type MemoryPart = Extract<MessagePart, { type: 'memory' }>;
@@ -497,6 +499,9 @@ export function segments(parts: MessagePart[]): Segment[] {
       case 'interactive':
         out.push({ kind: 'interactive', part: p, key: i });
         break;
+      case 'job':
+        if (p.id) out.push({ kind: 'job', part: p, key: i });
+        break;
     }
   });
   const end = out[out.length - 1];
@@ -512,7 +517,7 @@ export function segments(parts: MessagePart[]): Segment[] {
  */
 export function shownSegments(segs: Segment[], passed: boolean, live: boolean): { shown: Segment[]; typing: boolean } {
   return {
-    shown: passed ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'schedule') : segs,
+    shown: passed ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'schedule' || s.kind === 'job') : segs,
     typing: live && segs.every((s) => s.kind === 'notice'),
   };
 }

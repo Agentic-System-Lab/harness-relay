@@ -14,7 +14,8 @@ import {
   type Lang,
   type Permission,
   type Provider,
-  type RelayToolGroup,
+  type GatewayGroup,
+  type JobPart,
 } from '../shared/types';
 import { currentLang, t, withLang } from './i18n';
 import type { ApprovalRequest, McpServerSpec } from './agents/types';
@@ -73,7 +74,23 @@ export interface GatewayContext {
    * turn's reply with the CLI's own (`withSubModelTokens()` in `runCode.ts`).
    */
   usage?: (tokens: { inputTokens: number; outputTokens: number; costUsd?: number }) => void;
+  /** The conversation's background jobs, for the job tools (`jobs.ts`): undefined where the turn may start none. */
+  jobs?: GatewayJobs;
   signal: AbortSignal;
+}
+
+/**
+ * What a turn's job tools reach (`jobTools()` in `jobs.ts`): its own conversation's jobs alone. `start`
+ * puts the job's card in the turn's reply and throws, in the agent's words, when it may not start one.
+ */
+export interface GatewayJobs {
+  start(req: { name: string; command: string; timeoutMin: number; wake: boolean }): Promise<JobPart>;
+  /** The conversation's jobs, the latest last. */
+  list(): JobPart[];
+  /** The end of a job's output, or (`path`) a file or folder in its results folder, as text of at most `chars`. */
+  output(id: string, o: { path?: string; chars: number }): Promise<string>;
+  /** Stops a running job; says what became of it. */
+  stop(id: string): string;
 }
 
 /** The exact action paired with the preview the user is asked to approve. */
@@ -88,7 +105,7 @@ export interface GatewayTool {
   /** As agents see it (`mcp__relay__<name>` in Claude Code). */
   name: string;
   /** The group it comes with; none: with any group (the outbox's own tool). */
-  group?: RelayToolGroup;
+  group?: GatewayGroup;
   tier: GatewayTier;
   description: string;
   /** JSON Schema of its arguments. */
@@ -195,7 +212,7 @@ export function dataAttr(text: string): string {
 /** A grant: what one turn may call. */
 interface Grant {
   ctx: GatewayContext;
-  groups: Set<RelayToolGroup>;
+  groups: Set<GatewayGroup>;
   /** Over HTTP: the token is only in the CLI's memory; none of the files below. */
   http?: boolean;
   /** The stdio program's token file and its copy of the program. */
@@ -509,7 +526,7 @@ export class ToolGateway {
    */
   grant(
     ctx: GatewayContext,
-    groups: readonly RelayToolGroup[],
+    groups: readonly GatewayGroup[],
     o: GrantOptions = {},
   ): { spec: McpServerSpec; revoke: () => void } | undefined {
     if (!this.server || !groups.length) return undefined;
@@ -550,7 +567,7 @@ export class ToolGateway {
   }
 
   /** A grant for the stdio program: its copy and its token's file in `data/tmp`; none without Node.js. */
-  private stdioGrant(ctx: GatewayContext, groups: readonly RelayToolGroup[]): { token: string; spec: McpServerSpec } | undefined {
+  private stdioGrant(ctx: GatewayContext, groups: readonly GatewayGroup[]): { token: string; spec: McpServerSpec } | undefined {
     const node = this.node();
     if (!this.server || !node) return undefined;
     const token = randomBytes(32).toString('base64url');

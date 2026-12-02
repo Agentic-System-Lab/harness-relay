@@ -1,0 +1,91 @@
+/*
+ * Background jobs over the HTTP API: Stop on a job's card (`POST /api/conversations/:id/jobs/:jobId/stop`),
+ * which finds the job in that chat only, and stops only one that runs. The rest of the HTTP API's part,
+ * Settings → Advanced → Labs → Background jobs (`PUT /api/labs/jobs`), is in labs.test.ts.
+ */
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { ChatMessage, Conversation } from '../src/shared/types';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-jobs-api-')));
+process.env.RELAY_DATA_DIR = join(root, 'data');
+
+const { openDatabase } = await import('../src/server/db');
+const { SettingsStore } = await import('../src/server/settings');
+const { createApp } = await import('../src/server/app');
+const { Hub } = await import('../src/server/hub');
+const { Orchestrator } = await import('../src/server/orchestrator');
+const { ProviderService } = await import('../src/server/providers');
+const { Store } = await import('../src/server/store');
+
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe('Stop on a background job’s card', () => {
+  it('is refused for a chat or a job it does not know, and for a job that ended', async () => {
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db, {
+      storage: 'keychain',
+      get: () => null,
+      set: () => undefined,
+      delete: () => undefined,
+    });
+    const store = new Store(db);
+    const hub = new Hub();
+    const app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator: new Orchestrator(store, hub, settings),
+      providers: new ProviderService(settings),
+    });
+    const conv: Conversation = {
+      id: 'c1',
+      title: 'Jobs',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 5, cwd: root, permission: 'edit' },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    } as unknown as Conversation;
+    store.create(conv);
+    const reply: ChatMessage = {
+      id: 'm1',
+      author: { kind: 'agent', agentId: 'a' },
+      createdAt: 1,
+      status: 'done',
+      parts: [
+        {
+          type: 'job',
+          id: 'job-1',
+          name: 'train',
+          command: 'python train.py',
+          cwd: root,
+          outDir: join(root, 'out'),
+          logFile: join(root, 'output.log'),
+          sandboxed: true,
+          status: 'succeeded',
+          startedAt: 1,
+          endedAt: 2,
+          timeoutMin: 60,
+          wake: true,
+        },
+      ],
+    };
+    conv.messages.push(reply);
+    store.saveMessage(conv.id, reply, true);
+    const stop = (convId: string, jobId: string) =>
+      app.request(`/api/conversations/${convId}/jobs/${jobId}/stop`, {
+        method: 'POST',
+        headers: { host: '127.0.0.1:8787', 'content-type': 'application/json' },
+        body: '{}',
+      });
+    expect((await stop('nope', 'job-1')).status).toBe(404);
+    expect((await stop('c1', 'job-2')).status).toBe(404);
+    expect((await stop('c1', 'job-1')).status).toBe(409);
+  });
+});

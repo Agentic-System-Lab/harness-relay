@@ -57,6 +57,7 @@ import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials, le
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { HandoverCard } from './HandoverCard';
+import { JobCard } from './JobCard';
 import { ChecksCard } from './ChecksCard';
 import { CopyButton } from './CopyButton';
 import { GrokTrustNote, asksGrokTrust } from './GrokTrust';
@@ -1567,6 +1568,11 @@ function UserMessage({
             <span className="queued-tag" title={t.checks.autoFixTagTitle}>
               {t.checks.autoFixTag(msg.autoFix.attempt, msg.autoFix.of)}
             </span>
+          ) : msg.eventSource === 'job' ? (
+            <span className="queued-tag job-tag" title={t.job.tagTitle}>
+              <ClockIcon size={11} />
+              {t.job.tag}
+            </span>
           ) : msg.steered?.length ? (
             <span className="queued-tag steered-tag" title={t.message.steeredTitle}>
               {t.message.steeredTag(steeredNames(msg, agents))}
@@ -1956,6 +1962,8 @@ function AgentMessage({
               );
             case 'interactive':
               return <InteractiveCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
+            case 'job':
+              return <JobCard key={s.key} part={s.part} convId={convId} agentName={name} />;
             case 'schedule':
               return (
                 <ScheduleCard

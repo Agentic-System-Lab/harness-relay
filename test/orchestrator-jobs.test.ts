@@ -1,0 +1,683 @@
+/*
+ * Background jobs in a conversation (`src/server/jobs.ts`, the orchestrator's part): the job tools given
+ * to a turn only while Settings → Advanced → Labs has them on and the chat may edit files; a job's card in
+ * the reply of the turn that started it; the member woken with its end (at once, or from the queue once
+ * the team is free), not when it asked not to be, past the limit of wakes in a row, or when someone
+ * stopped it; Stop on its card; each turn told which still run; and its jobs stopped and their folders
+ * removed with the chat, or when the server stops.
+ *
+ * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
+ */
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { JOB_LIMITS, type ChatMessage, type Conversation, type GatewayGroup, type JobPart } from '../src/shared/types';
+import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
+import { JobManager, defaultJobDeps, jobFolder, type JobDeps, type JobOwner } from '../src/server/jobs';
+import { Outbox } from '../src/server/outbox';
+import type { SpawnResult } from '../src/server/process';
+import type { RelaySandboxSpec } from '../src/server/relaySandbox';
+import {
+  agents,
+  calls,
+  conversation,
+  db,
+  fake,
+  finish,
+  orchestrator,
+  root,
+  settings,
+  store,
+  textOf,
+  withLang,
+} from './orchestrator-harness';
+
+/** A stand-in gateway: it records each grant. */
+function fakeGateway() {
+  const grants: { ctx: GatewayContext; groups: readonly GatewayGroup[]; o?: GrantOptions }[] = [];
+  orchestrator.gateway = {
+    grant(ctx: GatewayContext, groups: readonly GatewayGroup[], o?: GrantOptions) {
+      grants.push({ ctx, groups, o });
+      return {
+        spec: { name: 'relay', transport: 'stdio' as const, command: 'node', args: ['relay-mcp.mjs'], url: '', env: {}, headers: {} },
+        revoke: () => undefined,
+      };
+    },
+    toolNames: () => ['job_start'],
+    tool: () => undefined,
+  } as unknown as ToolGateway;
+  orchestrator.outbox = new Outbox(db);
+  return grants;
+}
+
+const result = (o: Partial<SpawnResult> = {}): SpawnResult => ({
+  code: 0,
+  signal: null,
+  stdout: '',
+  stdoutBytes: Buffer.alloc(0),
+  stdoutTruncated: false,
+  stdoutSize: 0,
+  stderr: '',
+  aborted: false,
+  timedOut: false,
+  ...o,
+});
+
+/**
+ * The orchestrator's jobs on stand-ins: each one runs until the test ends it (`runs[i].end`), or it is stopped;
+ * within `limits` (the server's environment's, by default), on Linux unless `o.platform` says another system.
+ * `specs` gets the sandbox each job below full access asked for.
+ */
+function standInJobs(limits: Partial<JobDeps['limits']> = {}, o: { platform?: NodeJS.Platform } = {}) {
+  const specs: RelaySandboxSpec[] = [];
+  const runs: { onStdout?: (b: Buffer) => void; end: (r?: Partial<SpawnResult>) => void }[] = [];
+  const run = (o: { signal?: AbortSignal; onStdout?: (b: Buffer) => void }) =>
+    new Promise<SpawnResult>((resolve) => {
+      o.signal?.addEventListener('abort', () => resolve(result({ code: null, aborted: true })));
+      runs.push({ onStdout: o.onStdout, end: (r = {}) => resolve(result(r)) });
+    });
+  const deps: JobDeps = {
+    ...defaultJobDeps(),
+    dataDir: join(root, 'data'),
+    platform: o.platform ?? 'linux',
+    runShellScript: (_shell, _flags, _script, o) => run(o),
+    runProcess: (o) => run(o),
+    sandboxCommand: async (_bin, _args, _env, spec) => {
+      specs.push(spec);
+      return { bin: 'sandboxed', args: [], env: {}, failure: () => undefined, dispose: async () => undefined } as never;
+    },
+    makeRunDirs: () => {
+      mkdirSync(join(root, 'tmp'), { recursive: true });
+      const tmp = mkdtempSync(join(root, 'tmp', 'run-'));
+      return { tmp, hostTmp: tmp };
+    },
+    removeRunDirs: () => undefined,
+    limits: { ...defaultJobDeps().limits, ...limits },
+  };
+  const manager = new JobManager(deps);
+  orchestrator.useJobs(manager);
+  return { manager, runs, specs };
+}
+
+const solo = (permission: 'edit' | 'full' | 'read-only' = 'edit') => {
+  const conv = conversation({ mode: 'roundtable', permission });
+  conv.agents = [agents[0]!];
+  store.saveMeta(conv);
+  return conv;
+};
+
+/** The first turn starts a job (`req`), the later ones do nothing of the kind. */
+function startsJob(
+  grants: ReturnType<typeof fakeGateway>,
+  req: Partial<{ name: string; command: string; timeoutMin: number; wake: boolean }> = {},
+) {
+  const started: JobPart[] = [];
+  fake.inTurn = async () => {
+    if (started.length) return;
+    started.push(await grants.at(-1)!.ctx.jobs!.start({ name: 'train', command: 'python train.py', timeoutMin: 30, wake: true, ...req }));
+  };
+  return started;
+}
+
+const cardOf = (msg: ChatMessage | undefined) => msg?.parts.find((p): p is JobPart => p.type === 'job');
+
+describe('background jobs in a conversation', () => {
+  it('gives the job tools only while Labs has them on, in a chat that may edit files', async () => {
+    const grants = fakeGateway();
+    standInJobs();
+    const conv = solo();
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    expect(grants).toEqual([]);
+
+    settings.setJobs(true);
+    await orchestrator.send(conv.id, 'second');
+    await finish(conv.id);
+    expect(grants).toHaveLength(1);
+    expect(grants[0]!.groups).toEqual(['jobs']);
+    expect(grants[0]!.ctx.jobs).toBeDefined();
+    expect(calls.at(-1)!.mcpServers).toEqual(['relay']);
+    expect(calls.at(-1)!.systemPrompt).toContain('start a background job with the Relay tool job_start');
+    expect(calls.at(-1)!.systemPrompt).toContain("in Harness Relay's sandbox");
+    expect(calls.at(-1)!.systemPrompt).toContain('A chat runs 2 jobs at once at most.');
+
+    // With the user's own groups, beside them; with full access, said to run as the member does.
+    settings.tools.update({ relayTools: { browser: ['claude'] } });
+    const full = solo('full');
+    await orchestrator.send(full.id, 'third');
+    await finish(full.id);
+    expect(grants.at(-1)!.groups).toEqual(['browser', 'jobs']);
+    expect(calls.at(-1)!.systemPrompt).toContain('with full access, as you do');
+
+    // A read-only chat runs no code of its own: its turns get the user's groups alone.
+    const readOnly = solo('read-only');
+    await orchestrator.send(readOnly.id, 'fourth');
+    await finish(readOnly.id);
+    expect(grants.at(-1)!.groups).toEqual(['browser']);
+    expect(grants.at(-1)!.ctx.jobs).toBeUndefined();
+  });
+
+  it("puts a job's card in the reply, and wakes the member that started it with its end", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      expect(cardOf(reply)).toMatchObject({
+        id: started[0]!.id,
+        name: 'train',
+        status: 'running',
+        sandboxed: true,
+        timeoutMin: 30,
+        cwd: conv.settings.cwd,
+      });
+      expect(orchestrator.busy()).toBe(1);
+
+      runs[0]!.onStdout!(Buffer.from('epoch 1: loss 0.3\n'));
+      expect(cardOf(reply)!.tail).toBe('epoch 1: loss 0.3');
+      runs[0]!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await finish(conv.id);
+
+      expect(cardOf(reply)).toMatchObject({ status: 'succeeded', exitCode: 0, woke: 'woke' });
+      const wake = conv.messages.find((m) => m.eventSource === 'job')!;
+      expect(wake.author.kind).toBe('user');
+      expect(textOf(wake)).toBe('@Alice The background job "train" ended: succeeded.');
+      expect(wake.event).toContain('The background job "train" (' + started[0]!.id + ') that @Alice started succeeded (exit code 0)');
+      expect(wake.event).toContain('epoch 1: loss 0.3');
+      // The member reads it as Harness Relay's, not the user's words.
+      expect(calls[1]!.prompt).toContain('<message from="user" via="job">');
+      expect(calls[1]!.prompt).toContain('<event source="job">');
+      expect(orchestrator.busy()).toBe(0);
+      // Kept as it was across a restart of the store.
+      const kept = store.get(conv.id)!.messages.find((m) => m.id === wake.id)!;
+      expect(kept).toMatchObject({ eventSource: 'job' });
+    }));
+
+  it('keeps the wake in the queue while the team works, and sends it once the team is free', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      await orchestrator.send(conv.id, 'meanwhile, tidy the README');
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      // Each turn is told which jobs still run.
+      expect(calls[1]!.prompt).toContain("This chat's background jobs still running");
+      expect(calls[1]!.prompt).toContain('"train": running for');
+      runs[0]!.end({ code: 1 });
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
+      expect(conv.queue?.some((m) => m.eventSource === 'job')).toBe(true);
+      release();
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      await finish(conv.id);
+      expect(calls[2]!.prompt).toContain('<event source="job">');
+      expect(calls[2]!.prompt).toContain('failed (exit code 1)');
+      expect(calls[2]!.prompt).not.toContain("This chat's background jobs still running");
+    }));
+
+  it('wakes nobody when the member asked not to be woken, when someone stopped it, or past the wakes in a row', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+
+      const quiet = solo();
+      startsJob(grants, { wake: false });
+      await orchestrator.send(quiet.id, 'go');
+      await finish(quiet.id);
+      runs[0]!.end({ code: 0 });
+      await vi.waitFor(() => expect(cardOf(quiet.messages.at(-1))!.woke).toBe('off'));
+      expect(calls).toHaveLength(1);
+
+      // Stop on its card: stopped, said why, nobody woken; a second Stop finds nothing running.
+      const stopped = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(stopped.id, 'go');
+      await finish(stopped.id);
+      expect(() => orchestrator.stopJob(stopped.id, 'job-missing')).toThrow(expect.objectContaining({ status: 404 }));
+      const job = started[0]!;
+      expect(() => orchestrator.stopJob(quiet.id, job.id)).toThrow(expect.objectContaining({ status: 404 }));
+      orchestrator.stopJob(stopped.id, job.id);
+      await vi.waitFor(() => expect(cardOf(stopped.messages.at(-1))!.status).toBe('stopped'));
+      expect(cardOf(stopped.messages.at(-1))).toMatchObject({ reason: 'You pressed Stop on its card.', woke: 'off' });
+      expect(() => orchestrator.stopJob(stopped.id, job.id)).toThrow(expect.objectContaining({ status: 409 }));
+      expect(calls).toHaveLength(2);
+
+      // Jobs woke the team too many times in a row without the user: a note, and no wake.
+      const busy = solo();
+      startsJob(grants);
+      await orchestrator.send(busy.id, 'go');
+      await finish(busy.id);
+      for (let i = 0; i < 10; i++) {
+        const m: ChatMessage = {
+          id: `wake-${i}`,
+          author: { kind: 'user' },
+          createdAt: Date.now(),
+          parts: [{ type: 'text', text: 'ended' }],
+          status: 'done',
+          event: 'x',
+          eventSource: 'job',
+        };
+        busy.messages.push(m);
+        store.saveMessage(busy.id, m, true);
+      }
+      const card = cardOf(busy.messages.find((m) => cardOf(m)));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(card!.woke).toBe('limit'));
+      expect(textOf(busy.messages.at(-1)!)).toContain('background jobs woke it 10 times in a row');
+      expect(calls).toHaveLength(3);
+    }));
+
+  it("stops a deleted chat's jobs and removes their folders, and every job when the server stops", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { manager } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const first = startsJob(grants);
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      const job = first[0]!;
+      const folder = jobFolder(conv.id, job.id, join(root, 'data'));
+      expect(existsSync(folder)).toBe(true);
+      await orchestrator.deleteConversation(conv.id);
+      expect(job).toMatchObject({ status: 'stopped', reason: 'The chat was deleted.' });
+      expect(existsSync(folder)).toBe(false);
+      expect(calls).toHaveLength(1);
+
+      const other = solo();
+      const next = startsJob(grants);
+      await orchestrator.send(other.id, 'go');
+      await finish(other.id);
+      const second = next[0];
+      orchestrator.stopAll();
+      await manager.settled();
+      expect(cardOf(other.messages.at(-1))).toMatchObject({
+        id: second!.id,
+        status: 'stopped',
+        reason: 'Harness Relay stopped while it ran.',
+        woke: 'none',
+      });
+    }));
+
+  it('stops the jobs of the replies a Retry or a Resend drops, and wakes nobody for them', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { manager } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      const question = conv.messages.find((m) => m.author.kind === 'user')!;
+      await orchestrator.resend(conv.id, question.id, 'train it again');
+      await finish(conv.id);
+      await manager.settled();
+      expect(started[0]).toMatchObject({ status: 'stopped', woke: 'off' });
+      expect(manager.running()).toEqual([]);
+      // The resent run, and no wake after it.
+      expect(calls).toHaveLength(2);
+      expect(conv.messages.some((m) => m.eventSource === 'job')).toBe(false);
+    }));
+
+  it("asks nothing in the run a job's end starts when the run that started it asked nothing either, now or from the queue", async () => {
+    const grants = fakeGateway();
+    const { runs } = standInJobs();
+    settings.setJobs(true);
+    const conv = solo();
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+    // A job an automation's run started, nobody watching.
+    const unattended = () => {
+      const job = orchestrator.jobs.start(
+        { convId: conv.id, agentId: 'a', agentName: 'Alice', messageId: reply.id, unattended: true },
+        { name: 'nightly', command: 'x', timeoutMin: 5, wake: true },
+        { cwd: conv.settings.cwd, extraCwds: [], unsandboxed: true, protectedPaths: [], privateRoots: [] },
+      );
+      reply.parts.push(job.part);
+      return job;
+    };
+    unattended();
+    expect(grants.at(-1)!.ctx.unattended).toBe(false);
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    await finish(conv.id);
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+
+    // Its end queued while the user's own run goes on: the run that takes it from the queue asks nothing either.
+    unattended();
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await orchestrator.send(conv.id, 'meanwhile');
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(grants.at(-1)!.ctx.unattended).toBe(false);
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(conv.queue?.some((m) => m.job?.unattended)).toBe(true));
+    release();
+    await vi.waitFor(() => expect(calls).toHaveLength(4));
+    await finish(conv.id);
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+  });
+
+  it("lets a branch's copy of a card neither stop nor read a job that goes on in the chat it was started in", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      standInJobs();
+      settings.setJobs(true);
+      const original = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(original.id, 'go');
+      await finish(original.id);
+      const branch = solo();
+      const copy: ChatMessage = {
+        id: 'copied',
+        author: { kind: 'agent', agentId: 'a' },
+        createdAt: Date.now(),
+        status: 'done',
+        parts: [{ ...started[0]!, status: 'stopped', reason: 'It goes on in the chat it was started in.' }],
+      };
+      branch.messages.push(copy);
+      store.saveMessage(branch.id, copy, true);
+      const seen: string[] = [];
+      fake.inTurn = async () => {
+        const jobs = grants.at(-1)!.ctx.jobs!;
+        seen.push(jobs.stop(started[0]!.id));
+        await jobs.output(started[0]!.id, { chars: 100 }).catch((e: Error) => seen.push(e.message));
+      };
+      await orchestrator.send(branch.id, 'stop it');
+      await finish(branch.id);
+      expect(seen).toEqual([
+        `The background job "train" (${started[0]!.id}) is not running in this chat: it stopped.`,
+        'That job goes on in the chat it was started in: this chat cannot read it.',
+      ]);
+      expect(started[0]!.status).toBe('running');
+      expect(() => orchestrator.stopJob(branch.id, started[0]!.id)).toThrow(expect.objectContaining({ status: 409 }));
+    }));
+
+  /** A job started outside a turn, with its card in `reply`, as one a turn of `owner` started. */
+  const jobIn = (conv: Conversation, reply: ChatMessage, owner: Partial<JobOwner> = {}) => {
+    const job = orchestrator.jobs.start(
+      { convId: conv.id, agentId: 'a', agentName: 'Alice', messageId: reply.id, unattended: false, ...owner },
+      { name: 'train', command: 'x', timeoutMin: 5, wake: true },
+      { cwd: conv.settings.cwd, extraCwds: [], unsandboxed: true, protectedPaths: [], privateRoots: [] },
+    );
+    reply.parts.push(job.part);
+    return job;
+  };
+  const firstReply = (conv: Conversation) => conv.messages.find((m) => m.author.kind === 'agent')!;
+
+  it("drops a job's end that waits in the queue when a Resend drops the reply that started it", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      // Alice asks the user: the chat waits, and a job's end waits with it in the queue.
+      fake.asking.add('Alice');
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      expect(conv.pause).toBeDefined();
+      const job = jobIn(conv, firstReply(conv));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(job.part.woke).toBe('queued'));
+      const question = conv.messages.find((m) => m.author.kind === 'user')!;
+      await orchestrator.resend(conv.id, question.id, 'train it again');
+      await finish(conv.id);
+      expect(conv.queue?.some((m) => m.eventSource === 'job') ?? false).toBe(false);
+      expect(calls.at(-1)!.prompt).not.toContain('via="job"');
+    }));
+
+  it("makes the run a job's end starts the automation's run when one of its runs started the job: its cards wait for the user", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      // As on macOS and Linux, where such a card can run (on Windows every one is blocked as `windows`, before this rule).
+      orchestrator.interactiveDeps = { ...orchestrator.interactiveDeps, platform: 'linux' };
+      const conv = solo();
+      await orchestrator.send(conv.id, 'first');
+      await finish(conv.id);
+      // The woken member proposes a command to run by hand: from an automation's run, nobody watched it.
+      fake.reply = (_name, prompt) =>
+        prompt.includes('via="job"') ? 'Sign in first.\n\n<interactive reason="To sign in.">npm login</interactive>' : undefined;
+      jobIn(conv, firstReply(conv), { unattended: true, automation: conv.id });
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await finish(conv.id);
+      const card = conv.messages.at(-1)!.parts.find((p) => p.type === 'interactive');
+      expect(card).toMatchObject({ blocked: 'automation' });
+
+      // One a run the user watched started (in another chat: this one waits for the user now): its card can be started.
+      const watched = solo();
+      await orchestrator.send(watched.id, 'first');
+      await finish(watched.id);
+      jobIn(watched, firstReply(watched));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(4));
+      await finish(watched.id);
+      const second = watched.messages.at(-1)!.parts.find((p) => p.type === 'interactive');
+      expect(second).toBeDefined();
+      expect(second).not.toHaveProperty('blocked');
+    }));
+
+  it("keeps a run nobody watches so when a job's end reaches it from the queue, and an answer the user gives goes on as theirs", async () => {
+    const grants = fakeGateway();
+    const { runs } = standInJobs();
+    settings.setJobs(true);
+    const conv = conversation({ mode: 'roundtable', permission: 'edit' });
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    // A job of a member no longer in the team, which an automation's run started: its end wakes the whole team, asking nothing.
+    let release!: () => void;
+    fake.gates = { Alice: new Promise((r) => (release = r)) };
+    jobIn(conv, firstReply(conv), { agentId: 'gone', agentName: 'Carol', unattended: true });
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(calls.at(-1)!.name).toBe('Alice'));
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+    // Meanwhile another job, of Bob's, ends: its end goes into Bob's turn, and is no sign the user is here.
+    jobIn(conv, firstReply(conv), { agentId: 'b', agentName: 'Bob' });
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(conv.queue?.some((m) => m.eventSource === 'job')).toBe(true));
+    release();
+    await vi.waitFor(() => expect(calls.at(-1)!.name).toBe('Bob'));
+    await finish(conv.id);
+    expect(calls.at(-1)!.prompt).toContain('via="job"');
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+  });
+
+  it("resumes the member that asked when the user answers, a job's end naming another member waiting beside the answer", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = conversation({ mode: 'roundtable', permission: 'edit' });
+      conv.agents = [agents[0]!, agents[1]!];
+      store.saveMeta(conv);
+      fake.asking.add('Alice');
+      await orchestrator.send(conv.id, 'pick one');
+      await finish(conv.id);
+      expect(conv.pause?.askers).toEqual(['a']);
+      jobIn(conv, firstReply(conv), { agentId: 'b', agentName: 'Bob' });
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(conv.queue?.some((m) => m.eventSource === 'job')).toBe(true));
+      calls.length = 0;
+      await orchestrator.send(conv.id, 'ANSWER: A');
+      await finish(conv.id);
+      // Alice goes on with the answer (the job's end, which names Bob, is not the user's reply).
+      expect(calls[0]!.name).toBe('Alice');
+      expect(calls[0]!.prompt).toContain(
+        'You asked the user a question and their reply is among the messages above (one marked via="job" is not their reply)',
+      );
+    }));
+
+  it("lets the team checks' own fix go when only a job's end waits in the queue, which failing checks hold", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = conversation({ mode: 'roundtable', permission: 'edit', checks: { previewApp: true, autoFix: true } });
+      conv.agents = [agents[0]!];
+      store.saveMeta(conv);
+      // Alice makes an app the preview cannot open (the checks fail and fix themselves), and starts a job that ends in her turn.
+      fake.during = (name, cwd) => {
+        if (name !== 'Alice' || calls.length > 1) return;
+        mkdirSync(join(cwd, 'snake'), { recursive: true });
+        writeFileSync(join(cwd, 'snake', 'main.py'), 'print(1)\n');
+      };
+      fake.inTurn = async () => {
+        if (calls.length > 1) return;
+        await grants.at(-1)!.ctx.jobs!.start({ name: 'train', command: 'x', timeoutMin: 5, wake: true });
+        runs.at(-1)!.end({ code: 0 });
+      };
+      await orchestrator.send(conv.id, 'make a snake game');
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));
+      await finish(conv.id);
+      // The fix goes, as no message of the user's waits; the job's end waits, held by the checks that still fail.
+      expect(calls[1]!.prompt).toContain('via="team-checks"');
+      expect(calls[1]!.prompt).not.toContain('via="job"');
+      expect(conv.queue?.filter((m) => m.eventSource === 'job')).toHaveLength(1);
+    }));
+
+  it("gives the woken member more of the job's output than its card shows, and says nobody was woken when the run could not start", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      await orchestrator.send(conv.id, 'first');
+      await finish(conv.id);
+      const long = jobIn(conv, firstReply(conv));
+      runs.at(-1)!.onStdout!(Buffer.from('y'.repeat(JOB_LIMITS.eventTailChars - 10)));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await finish(conv.id);
+      expect(long.part.tail!.length).toBeLessThanOrEqual(JOB_LIMITS.tailChars + 2);
+      const wake = conv.messages.find((m) => m.eventSource === 'job')!;
+      expect(wake.event).toContain('y'.repeat(JOB_LIMITS.eventTailChars - 10));
+
+      const failing = vi
+        .spyOn(orchestrator as unknown as { start: () => Promise<void> }, 'start')
+        .mockRejectedValueOnce(new Error('could not start'));
+      const job = jobIn(conv, firstReply(conv));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(job.part.woke).toBe('none'));
+      expect(textOf(conv.messages.at(-1)!)).toContain('could not start');
+      failing.mockRestore();
+    }));
+
+  // A Windows folder as the desktop app names it is a POSIX path, which a Windows test run has none of.
+  it.skipIf(process.platform === 'win32')(
+    'keeps the Windows folders the desktop app names (WSL2) from a job below full access, and gives native Windows no job tools',
+    () =>
+      withLang('en', async () => {
+        // In WSL2, the server's environment names the Windows folders agents may not reach (RELAY_WINDOWS_PROTECTED).
+        const appData = mkdtempSync(join(root, 'AppData-'));
+        const was = process.env.RELAY_WINDOWS_PROTECTED;
+        process.env.RELAY_WINDOWS_PROTECTED = JSON.stringify([appData, '/mnt/c/Users/nobody/AppData']);
+        try {
+          const grants = fakeGateway();
+          const { runs, specs } = standInJobs();
+          settings.setJobs(true);
+          const conv = solo();
+          startsJob(grants);
+          await orchestrator.send(conv.id, 'train it');
+          await finish(conv.id);
+          expect(grants.at(-1)!.groups).toContain('jobs');
+          expect(specs).toHaveLength(1);
+          // Read-only in the working directory, its results folder alone writable, the Windows folder unreadable
+          // (one that does not exist is left out, as a sandbox may refuse to start for it).
+          expect(specs[0]).toMatchObject({ permission: 'read-only', cwd: conv.settings.cwd, allowedHosts: [] });
+          expect(specs[0]!.protectedPaths).toContain(appData);
+          expect(specs[0]!.protectedPaths).not.toContain('/mnt/c/Users/nobody/AppData');
+          runs[0]!.end({ code: 0 });
+          await vi.waitFor(() => expect(calls).toHaveLength(2));
+          await finish(conv.id);
+
+          // On Windows itself (the desktop app's server where WSL2 cannot run) a turn gets no job tools.
+          const native = fakeGateway();
+          standInJobs({}, { platform: 'win32' });
+          const onWindows = solo();
+          await orchestrator.send(onWindows.id, 'train it');
+          await finish(onWindows.id);
+          expect(native.flatMap((g) => g.groups)).not.toContain('jobs');
+        } finally {
+          if (was === undefined) delete process.env.RELAY_WINDOWS_PROTECTED;
+          else process.env.RELAY_WINDOWS_PROTECTED = was;
+        }
+      }),
+  );
+
+  it('refuses a job past the limits, in the agent’s words', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const refused: string[] = [];
+      fake.inTurn = async () => {
+        const jobs = grants.at(-1)!.ctx.jobs!;
+        for (let i = 0; i < 3; i++)
+          await jobs.start({ name: `j${i}`, command: 'x', timeoutMin: 5, wake: true }).catch((e: Error) => refused.push(e.message));
+      };
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      expect(refused).toEqual([expect.stringContaining('already runs 2 background jobs')]);
+      expect(conv.messages.at(-1)!.parts.filter((p) => p.type === 'job')).toHaveLength(2);
+      // The tools reach this chat's jobs only.
+      const jobs = grants.at(-1)!.ctx.jobs!;
+      expect(jobs.list().map((j) => j.name)).toEqual(['j0', 'j1']);
+      expect(() => jobs.stop('job-nope')).toThrow(/no background job job-nope in this chat/);
+      expect(jobs.stop(jobs.list()[0]!.id)).toMatch(/^Stopping the background job "j0"/);
+    }));
+
+  it("keeps to the limits the server's environment sets: a chat's jobs at once, told in the briefing, and wakes in a row", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs({ jobsPerChat: 1, jobWakesInARow: 3 });
+      settings.setJobs(true);
+      const conv = solo();
+      const refused: string[] = [];
+      fake.inTurn = async () => {
+        const jobs = grants.at(-1)!.ctx.jobs!;
+        for (let i = 0; i < 2; i++)
+          await jobs.start({ name: `j${i}`, command: 'x', timeoutMin: 5, wake: true }).catch((e: Error) => refused.push(e.message));
+      };
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      expect(calls.at(-1)!.systemPrompt).toContain('A chat runs one job at once at most.');
+      expect(refused).toEqual([expect.stringContaining('already runs 1 background job, the most at once')]);
+      fake.inTurn = undefined;
+
+      // Three wakes in a row without the user: the next end only updates its card.
+      for (let i = 0; i < 3; i++) {
+        const m: ChatMessage = {
+          id: `wake-${i}`,
+          author: { kind: 'user' },
+          createdAt: Date.now(),
+          parts: [{ type: 'text', text: 'ended' }],
+          status: 'done',
+          event: 'x',
+          eventSource: 'job',
+        };
+        conv.messages.push(m);
+        store.saveMessage(conv.id, m, true);
+      }
+      const card = cardOf(conv.messages.find((m) => cardOf(m)));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(card!.woke).toBe('limit'));
+      expect(textOf(conv.messages.at(-1)!)).toContain('background jobs woke it 3 times in a row');
+      expect(calls).toHaveLength(1);
+    }));
+});
