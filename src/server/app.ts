@@ -88,6 +88,7 @@ import {
   type PlannedThread,
   REVISE_REQUEST_MAX,
 } from '../shared/types';
+import { ADJUSTMENT_LIMIT } from './projectAdjustments';
 import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
@@ -1643,6 +1644,7 @@ export function createApp({
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, attachments })) throw new HttpError(404, t().groupNotFound);
+    if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
     return c.json(store.getGroup(group.id));
   });
 
@@ -1714,6 +1716,38 @@ export function createApp({
   // Sets the plan aside: stopped while it is being made.
   app.delete('/api/groups/:id/task/plan', (c) => {
     orchestrator.dropProjectPlan(getTaskGroup(c.req.param('id')).id);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/groups/:id/task/adjustments', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ request?: unknown; version?: unknown }>(c);
+    if (b.version !== null && (typeof b.version !== 'string' || !b.version)) throw new HttpError(400, t().invalidField('version'));
+    const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
+    orchestrator.adjustments.request(group.id, request, b.version);
+    return c.json(store.taskBoard(group.id));
+  });
+
+  app.post('/api/groups/:id/task/adjustments/apply', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ version?: unknown; ids?: unknown }>(c);
+    if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    if (
+      !Array.isArray(b.ids) ||
+      !b.ids.length ||
+      b.ids.length > ADJUSTMENT_LIMIT ||
+      !b.ids.every((i) => typeof i === 'string' && i) ||
+      new Set(b.ids).size !== b.ids.length
+    )
+      throw new HttpError(400, t().invalidField('ids'));
+    return c.json({ ids: await orchestrator.adjustments.apply(group.id, b.version, b.ids) });
+  });
+
+  app.delete('/api/groups/:id/task/adjustments', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const version = c.req.query('version');
+    if (!version) throw new HttpError(400, t().invalidField('version'));
+    orchestrator.adjustments.dismiss(group.id, version);
     return c.json({ ok: true });
   });
 
@@ -2211,6 +2245,17 @@ export function createApp({
         return orchestrator.shareWork(conv.id, '', undefined, b.force === true);
       }),
     );
+  });
+
+  // A manual turn from the board must still belong to this project and need no decision when clicked.
+  app.post('/api/conversations/:id/task-read', async (c) => {
+    const id = c.req.param('id');
+    const { requestId, groupId } = await body<{ requestId?: unknown; groupId?: unknown }>(c);
+    if (typeof groupId !== 'string' || !groupId) throw new HttpError(400, t().invalidField('groupId'));
+    await submitTask('task-read/' + id, requestId, { groupId }, async (request, receipt) => {
+      if (!receipt) await orchestrator.readTaskMessages(groupId, id, request);
+    });
+    return c.json({ ok: true }, 202);
   });
 
   // What a thread of a task group is for in the task, as the user says it ('' clears it).

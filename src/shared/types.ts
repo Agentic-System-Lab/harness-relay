@@ -3329,11 +3329,12 @@ export interface ChatMessage {
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
   /**
-   * A user message Harness Relay sent for a suggestion to explore (`Orchestrator.startExploration`): the lead
-   * agent wrote it from what the user said elsewhere, and no one read it first. The lead agent's review of
-   * approvals never takes it for the user's words (`buildApprovalPrompt()`).
+   * A lead-written opening sent by Relay for an exploration or project task. Approval review keeps
+   * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
    */
   suggested?: boolean;
+  /** Only a suggestion to explore requires an exploration worktree after this chat leaves a project. */
+  openingSource?: 'exploration' | 'project';
   /** A user message Relay sent by itself to fix the team checks (`CheckList.autoFix`): which attempt, of how many. */
   autoFix?: { attempt: number; of: number };
   /**
@@ -3810,6 +3811,8 @@ export interface ConversationSummary {
   updatedAt: number;
   agents: Pick<AgentConfig, 'name' | 'provider'>[];
   running: boolean;
+  /** The conversation already has messages queued for delivery. */
+  hasQueuedMessages?: boolean;
   /** An agent is waiting for the user to approve something. */
   waiting?: boolean;
   /** The lead agent's team design waits for the user to confirm it (auto team). */
@@ -3986,6 +3989,7 @@ export interface TaskBoard {
   waiting: Record<string, number>;
   /** The lead member's plan for its chats, while it is being made, waits for the user, or failed. */
   plan?: ProjectPlan;
+  adjustmentPlan?: ProjectAdjustmentPlan;
   /** The project's folder (`TaskGroupInfo.root`). */
   root?: string;
 }
@@ -4023,6 +4027,23 @@ export interface ProjectPlan {
   threads?: PlannedThread[];
   error?: string;
   at: number;
+}
+
+/** One independently selectable change to an ongoing project. IDs are assigned by Relay. */
+export type ProjectAdjustment = { id: string; reason: string } & (
+  | ({ kind: 'add' } & PlannedThread)
+  | { kind: 'purpose'; threadId: string; title: string; previous: string; purpose: string }
+  | { kind: 'reopen'; cardId: string; title: string }
+);
+
+export interface ProjectAdjustmentPlan {
+  version: string;
+  state: 'planning' | 'proposed' | 'applying' | 'failed';
+  at: number;
+  items?: ProjectAdjustment[];
+  error?: string;
+  /** Once accepted, only the outstanding openings for this exact selection may be retried. */
+  retryIds?: string[];
 }
 
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */

@@ -41,7 +41,10 @@ function reopen(): Database {
 function restoreProjectSchema54(): void {
   const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'task_updated_*'").all();
   for (const { name } of triggers) db.exec(`DROP TRIGGER "${String(name).replace(/"/g, '""')}"`);
-  db.exec(`DROP INDEX task_messages_history;
+  db.exec(`DROP TRIGGER project_goal_review;
+           ALTER TABLE messages DROP COLUMN suggested;
+           DROP TABLE project_adjustments;
+           DROP INDEX task_messages_history;
            DROP INDEX task_messages_pending;
            ALTER TABLE task_messages DROP COLUMN history_order;
            ALTER TABLE task_messages DROP COLUMN handled_at;
@@ -114,6 +117,82 @@ describe('Store (SQLite)', () => {
     conv.messages.push(userMsg, agentMsg, followUp);
     for (const m of [userMsg, agentMsg, followUp]) store.saveMessage(conv.id, m, true);
     expect(new Store(reopen()).get(conv.id)!.messages.map((m) => m.parts)).toEqual([userMsg.parts, agentMsg.parts, followUp.parts]);
+  });
+
+  it('recovers recorded lead-authored openings during migration and preserves later messages with the same wording as human', () => {
+    const store = new Store(db);
+    const prompt = 'Inspect the importer';
+    const thread = { title: 'Importer', purpose: 'Review imports', message: prompt };
+    for (const id of ['auto', 'review', 'adjust', 'waiting', 'explore']) {
+      store.createGroup({ id, name: id });
+      store.setTaskGroup(id, true, 'Release');
+      const chat = 'chat-' + id;
+      const message = (suffix: string): ChatMessage => ({ ...userMsg, id: chat + suffix, parts: [{ type: 'text', text: prompt }] });
+      store.create({ ...sampleConversation(), id: chat, messages: [message('1'), message('2')] });
+      if (id !== 'waiting' && id !== 'explore') store.recordTask({ scope: 'project-plan', id: chat, digest: chat }, chat, false);
+      if (id === 'explore') {
+        store.saveSuggestion({
+          id: 's',
+          topic: 'Imports',
+          why: 'A follow-up',
+          prompt,
+          sources: [],
+          state: 'explored',
+          read: true,
+          conversationId: chat,
+          createdAt: 1,
+        });
+      } else if (id === 'adjust' || id === 'waiting') {
+        store.setAdjustments(id, {
+          state: 'applying',
+          at: 1,
+          version: 'v',
+          items: [
+            { kind: 'add', id: 'other', ...thread, message: 'Unused', reason: 'Unused' },
+            { kind: 'add', id: 'selected', ...thread, reason: 'Needed' },
+          ],
+          launch: { ids: [chat], selected: ['selected'], complete: true },
+        });
+      } else {
+        store.setTaskPlan(id, {
+          state: 'starting',
+          at: 1,
+          version: 'v',
+          mode: id === 'auto' ? 'auto' : 'review',
+          threads: [thread],
+          launch: { ids: [chat], suggested: id === 'auto', complete: true },
+        });
+      }
+    }
+    // A legacy exploration whose suggestion has aged out still carries Relay's own opening note.
+    store.create({
+      ...sampleConversation(),
+      id: 'aged-out',
+      messages: [
+        {
+          ...userMsg,
+          id: 'origin',
+          author: { kind: 'system' },
+          parts: [{ type: 'text', text: '首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：過去的討論' }],
+        },
+        { ...userMsg, id: 'lead-opening' },
+        { ...userMsg, id: 'human-follow-up' },
+      ],
+    });
+    db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
+      ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested; PRAGMA user_version = 57;`);
+    const read = new Store(reopen());
+    for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
+      expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
+        id === 'review' || id === 'waiting' ? undefined : true,
+        undefined,
+      ]);
+    }
+    expect(read.get('chat-auto')!.messages[0]?.openingSource).toBe('project');
+    expect(read.get('chat-adjust')!.messages[0]?.openingSource).toBe('project');
+    expect(read.get('chat-explore')!.messages[0]?.openingSource).toBe('exploration');
+    expect(read.get('aged-out')!.messages.map((m) => m.openingSource)).toEqual([undefined, 'exploration', undefined]);
+    expect(read.acceptedAdjustments('adjust')).toEqual({ version: 'v', selected: ['selected'], ids: ['chat-adjust'] });
   });
 
   it("reads a conversation's working directory, and every one's, without loading them (the computers go by them)", () => {

@@ -81,6 +81,8 @@ export function needsPlanOpening(inProject: boolean, received: boolean): boolean
   return inProject && !received;
 }
 
+export const projectTitleKey = (title: string) => title.toLowerCase().replace(/\s+/g, '');
+
 /** The chats of a plan, checked as `decideProjectPlan()` checks them: what the user starts goes through it too. */
 export function plannedThreads(input: unknown): PlannedThread[] {
   const threads: PlannedThread[] = [];
@@ -91,7 +93,7 @@ export function plannedThreads(input: unknown): PlannedThread[] {
     const title = cut(typeof o.title === 'string' ? o.title.replace(/\s+/g, ' ').trim() : '', PROJECT_PLAN_LIMITS.title);
     const message = cut(typeof o.message === 'string' ? o.message.trim() : '', PROJECT_PLAN_LIMITS.message);
     if (!title || !message) continue;
-    const key = title.toLowerCase().replace(/\s+/g, '');
+    const key = projectTitleKey(title);
     if (seen.has(key)) continue;
     seen.add(key);
     const purpose = cut(typeof o.purpose === 'string' ? o.purpose.replace(/\s+/g, ' ').trim() : '', TASK_LIMITS.purposeChars);

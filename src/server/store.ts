@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { HttpError } from './errors';
+import { projectTitleKey } from './projectPlan';
+import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
   AgentConfig,
@@ -28,6 +30,8 @@ import type {
   Permission,
   ProgressStatus,
   ProjectPlan,
+  PlannedThread,
+  ProjectAdjustmentPlan,
   Provider,
   RunPause,
   TrackedRun,
@@ -99,6 +103,7 @@ import { nul, transaction, type Database } from './db';
 import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
+import { replyBlocksGoal } from '../shared/tracking';
 import { builtinPresets } from './presets';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
@@ -234,6 +239,7 @@ interface MessageRow {
   usage_question_id: string | null;
   auto_fix: string | null;
   task_wake: string | null;
+  suggested: number | null;
   asked: number | null;
   scheduled: number | null;
   tracked: string | null;
@@ -754,6 +760,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...steeredOf(r.steered),
     ...autoFixOf(r.auto_fix),
     ...taskWakeOf(r.task_wake),
+    ...(r.suggested ? { suggested: true, openingSource: r.suggested === 2 ? ('project' as const) : ('exploration' as const) } : {}),
     ...(r.usage_question_id ? { usageQuestionId: r.usage_question_id } : {}),
     asked: r.asked ? true : undefined,
     scheduled: r.scheduled ? true : undefined,
@@ -900,8 +907,8 @@ function statusOf(
   const last = reply ?? (live ? undefined : stored);
   if (!last) return {};
   // A finished reply whose tracked goal it says is held up needs the user (`blocked`).
-  const blocked = reply ? reply.parts.some((p) => p.type === 'progress' && p.status === 'blocked') : Boolean(stored?.blocked);
-  return { lastStatus: last.status, lastReplyId: last.id, ...(blocked && last.status !== 'streaming' ? { blocked: true } : {}) };
+  const blocked = reply ? replyBlocksGoal(reply) : stored?.blocked && last.status !== 'streaming';
+  return { lastStatus: last.status, lastReplyId: last.id, ...(blocked ? { blocked: true } : {}) };
 }
 
 /**
@@ -1061,8 +1068,8 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1072,7 +1079,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    more_changes = excluded.more_changes, plan = excluded.plan, review = excluded.review,
    queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
-   auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id`;
+   auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -1083,6 +1090,18 @@ const seenKey = (convId: string, agentId: string) => `${convId}\u0000${agentId}`
 /** Private start receipt in the project's existing task_plan JSON. */
 export interface StoredProjectPlan extends ProjectPlan {
   launch?: { ids: string[]; suggested: boolean; complete?: true };
+}
+
+/** Baselines and delivery receipts are private. Only the selected IDs are needed for a retry in the UI. */
+export interface StoredAdjustmentPlan extends ProjectAdjustmentPlan {
+  targets?: Record<string, string>;
+  launch?: { selected: string[]; ids: string[]; complete?: true };
+}
+
+interface AdjustmentAcceptance {
+  version: string;
+  selected: string[];
+  ids: string[];
 }
 
 export interface TaskRequest {
@@ -1260,7 +1279,7 @@ export class Store {
   ): ConversationSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking,
+        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose
          FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id ORDER BY c.updated_at DESC`,
       )
@@ -1268,6 +1287,7 @@ export class Store {
       group_id: string | null;
       pinned_at: number | null;
       asking: number;
+      queued: number;
       task_purpose: string | null;
     })[];
     const agents = this.db
@@ -1335,6 +1355,7 @@ export class Store {
           updatedAt: live?.updatedAt ?? r.updated_at,
           agents: byConv.get(r.id) ?? [],
           running: running(r.id),
+          ...((live ? live.queue?.length : r.queued) ? { hasQueuedMessages: true } : {}),
           ...(waiting(r.id) ? { waiting: true } : {}),
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
@@ -1982,6 +2003,7 @@ export class Store {
         m.autoFix ? JSON.stringify(m.autoFix) : null,
         m.taskWake ? JSON.stringify(m.taskWake) : null,
         nul(m.usageQuestionId),
+        m.suggested ? (m.openingSource === 'project' ? 2 : 1) : null,
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));
@@ -2436,6 +2458,7 @@ export class Store {
         // A plain group again: its board's cards and its messages are deleted, and its chats leave the task
         // (what each handled cleared), as when it is deleted; its goal is kept, for the dialog to offer.
         this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_adjustments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
@@ -2474,15 +2497,125 @@ export class Store {
   /** Reserve the selected chats and save their ids as one transaction, before any opening message. */
   createPlanChats(groupId: string, chats: Conversation[], plan: StoredProjectPlan): void {
     transaction(this.db, () => {
-      for (const [index, chat] of chats.entries()) {
-        this.insertConversation(chat);
-        this.relocate([chat.id], groupId);
-        const purpose = plan.threads![index]!.purpose;
-        if (purpose) this.setTaskPurpose(chat.id, purpose, 'agent');
-      }
+      // Another tab may have accepted an adjustment adding this task since the initial proposal.
+      const existing = new Set(this.taskThreads(groupId).map((thread) => projectTitleKey(thread.title)));
+      const duplicate = chats.find((chat) => existing.has(projectTitleKey(chat.title)));
+      if (duplicate) throw new HttpError(409, t().projectPlanTitleTaken(duplicate.title));
+      this.insertPlannedChats(groupId, chats, plan.threads!);
       this.setTaskPlan(groupId, plan);
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
+  }
+
+  private insertPlannedChats(groupId: string, chats: Conversation[], threads: readonly PlannedThread[]): void {
+    for (const [index, chat] of chats.entries()) {
+      this.insertConversation(chat);
+      this.relocate([chat.id], groupId);
+      const purpose = threads[index]!.purpose;
+      if (purpose) this.setTaskPurpose(chat.id, purpose, 'agent');
+    }
+  }
+
+  /** The lead reviews recent board activity without loading the full user inbox, goal files or chat histories. */
+  adjustmentBoard(id: string): AdjustmentBoard | undefined {
+    const group = this.getGroup(id);
+    if (!group?.task) return undefined;
+    return {
+      groupId: id,
+      name: group.name,
+      goal: group.task.goal,
+      since: group.task.since,
+      cards: this.taskCards(id),
+      threads: this.taskThreads(id),
+      messages: this.taskMessages(id, ADJUSTMENT_MESSAGES),
+    };
+  }
+
+  storedAdjustments(id: string): StoredAdjustmentPlan | undefined {
+    const row = this.db.prepare('SELECT plan FROM project_adjustments WHERE group_id = ?').get(id);
+    return typeof row?.plan === 'string' ? parseJson<StoredAdjustmentPlan | undefined>(row.plan, undefined) : undefined;
+  }
+
+  adjustmentReviewedAt(id: string): number {
+    return Number(this.db.prepare('SELECT reviewed_at FROM project_adjustments WHERE group_id = ?').get(id)?.reviewed_at ?? 0);
+  }
+
+  /** Outstanding edits to an active project's goal, including while a previously accepted batch is opening. */
+  pendingGoalReviews(): string[] {
+    return this.db
+      .prepare('SELECT group_id FROM project_adjustments WHERE review_goal = 1')
+      .all()
+      .map((row) => String(row.group_id));
+  }
+
+  goalReviewPending(id: string): boolean {
+    return this.db.prepare('SELECT review_goal FROM project_adjustments WHERE group_id = ?').get(id)?.review_goal === 1;
+  }
+
+  acceptedAdjustments(id: string): AdjustmentAcceptance | undefined {
+    const value = this.db.prepare('SELECT last_acceptance FROM project_adjustments WHERE group_id = ?').get(id)?.last_acceptance;
+    return typeof value === 'string' ? parseJson<AdjustmentAcceptance | undefined>(value, undefined) : undefined;
+  }
+
+  setAdjustments(id: string, plan: StoredAdjustmentPlan | null, consumeGoal = false): void {
+    const accepted: AdjustmentAcceptance | undefined = plan?.launch?.complete
+      ? { version: plan.version, selected: plan.launch.selected, ids: plan.launch.ids }
+      : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO project_adjustments(group_id,reviewed_at,plan,last_acceptance) VALUES(?,?,?,?)
+      ON CONFLICT(group_id) DO UPDATE SET reviewed_at = excluded.reviewed_at, plan = excluded.plan,
+      review_goal = CASE WHEN ? THEN 0 ELSE review_goal END,
+      last_acceptance = COALESCE(excluded.last_acceptance, last_acceptance)`,
+      )
+      .run(id, Date.now(), plan ? JSON.stringify(plan) : null, accepted ? JSON.stringify(accepted) : null, Number(consumeGoal));
+  }
+
+  private publicAdjustments(id: string): ProjectAdjustmentPlan | undefined {
+    const stored = this.storedAdjustments(id);
+    if (!stored || stored.launch?.complete) return undefined;
+    const { targets, launch, ...plan } = stored;
+    return launch ? { ...plan, retryIds: launch.selected } : plan;
+  }
+
+  /** Validate every selection against the same board before making any change. Commit its batch and receipt together. */
+  reserveAdjustments(id: string, version: string, ids: readonly string[], chats: Conversation[]): StoredAdjustmentPlan {
+    const changed = () => new HttpError(409, t().projectPlanChanged);
+    const saved = transaction(this.db, () => {
+      const plan = this.storedAdjustments(id);
+      const board = this.adjustmentBoard(id);
+      if (!board || !plan?.items || plan.version !== version || plan.state !== 'proposed' || plan.launch) throw changed();
+      const items = plan.items.filter((item) => ids.includes(item.id));
+      if (!ids.length || items.length !== ids.length) throw changed();
+      const stale = items.find((item) => adjustmentTarget(board, item) !== plan.targets?.[item.id]);
+      if (stale) throw new HttpError(409, t().projectAdjustmentTargetChanged(stale.title), 'adjustment-target-changed');
+      const additions = items.filter((item) => item.kind === 'add');
+      if (additions.length !== chats.length) throw changed();
+      for (const item of items) {
+        if (item.kind === 'purpose') this.setTaskPurpose(item.threadId, item.purpose, 'user');
+        if (item.kind === 'reopen') {
+          const result = this.db
+            .prepare(
+              `UPDATE task_cards SET status = 'doing', updated_at = ?,
+            position = (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?)
+            WHERE group_id = ? AND id = ? AND status = 'done'`,
+            )
+            .run(Date.now(), id, id, item.cardId);
+          if (!result.changes) throw changed();
+        }
+      }
+      this.insertPlannedChats(id, chats, additions);
+      const next: StoredAdjustmentPlan = {
+        ...plan,
+        state: 'applying',
+        error: undefined,
+        launch: { selected: items.map((i) => i.id), ids: chats.map((c) => c.id) },
+      };
+      this.setAdjustments(id, next);
+      return next;
+    });
+    for (const chat of chats) this.cache.set(chat.id, chat);
+    return saved;
   }
 
   /** The lead member's plan for a project's chats, while it is kept (`null` clears it). */
@@ -2510,6 +2643,13 @@ export class Store {
 
   /** The previous process cannot still be planning or starting chats. Leave interruptions actionable on the board. */
   recoverTaskPlans(): void {
+    for (const row of this.db.prepare('SELECT group_id FROM project_adjustments WHERE plan IS NOT NULL').all()) {
+      const id = String(row.group_id);
+      const plan = this.storedAdjustments(id);
+      if (plan && !plan.launch?.complete && (plan.state === 'planning' || plan.state === 'applying')) {
+        this.setAdjustments(id, { ...plan, state: plan.launch ? 'proposed' : 'failed', error: t().projectPlanInterrupted });
+      }
+    }
     const groups = this.db.prepare('SELECT id FROM conversation_groups WHERE task_plan IS NOT NULL AND task_since IS NOT NULL').all();
     for (const { id } of groups as { id: string }[]) {
       const plan = this.storedTaskPlan(id);
@@ -2834,6 +2974,7 @@ export class Store {
     const group = this.groupRow(groupId);
     if (!group || group.task_since === null) return undefined;
     const plan = this.taskPlan(groupId);
+    const adjustmentPlan = this.publicAdjustments(groupId);
     const goalAttachments = this.storedFileList('project', groupId);
     return {
       ...(goalAttachments.length ? { goalAttachments } : {}),
@@ -2852,6 +2993,7 @@ export class Store {
       ).map(messageOfRow),
       waiting: this.taskWaiting(groupId),
       ...(plan ? { plan } : {}),
+      ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
     };
   }

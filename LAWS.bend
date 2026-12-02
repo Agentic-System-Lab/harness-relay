@@ -106,6 +106,47 @@ law plan_retry_never_sends_outside_project:
   for received: Bool
   {Proj.needs_plan_opening(False{}, received) == False{} : Bool}
 
+law project_opening_does_not_force_exploration_worktree:
+  {Proj.forces_exploration_worktree(Proj.ProjectOpening{}) == False{} : Bool}
+
+law exploration_opening_keeps_its_worktree:
+  {Proj.forces_exploration_worktree(Proj.ExplorationOpening{}) == True{} : Bool}
+
+law stale_adjustment_version_changes_nothing:
+  for chosen: Bool
+  for current: Bool
+  {Proj.applies_adjustment(False{}, chosen, current) == False{} : Bool}
+
+law unselected_adjustment_changes_nothing:
+  for version: Bool
+  for current: Bool
+  {Proj.applies_adjustment(version, False{}, current) == False{} : Bool}
+
+law stale_adjustment_target_blocks_the_batch:
+  for chosen: Bool
+  {Proj.applies_adjustment(True{}, chosen, False{}) == False{} : Bool}
+
+law chosen_current_adjustment_applies:
+  {Proj.applies_adjustment(True{}, True{}, True{}) == True{} : Bool}
+
+law manual_processing_never_answers_a_pending_decision:
+  for member: Bool
+  for unread: Bool
+  for idle: Bool
+  {Proj.can_process_pending(True{}, member, unread, idle) == False{} : Bool}
+
+law manual_processing_requires_unread_messages:
+  for idle: Bool
+  {Proj.can_process_pending(False{}, True{}, False{}, idle) == False{} : Bool}
+
+law manual_processing_never_targets_a_moved_task:
+  for unread: Bool
+  for idle: Bool
+  {Proj.can_process_pending(False{}, False{}, unread, idle) == False{} : Bool}
+
+law manual_processing_never_queues_another_run:
+  {Proj.can_process_pending(False{}, True{}, True{}, False{}) == False{} : Bool}
+
 law move_into_project_requires_confirm:
   for from_g: Proj.GroupKind
   for busy: Bool

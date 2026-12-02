@@ -14,6 +14,7 @@ import {
   openTeamChat,
   rowMenu,
   send,
+  settled,
   sidebarRow,
   submitFirstQuestion,
 } from '../support/app';
@@ -96,6 +97,56 @@ test.describe('projects', () => {
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.locator('.task-message').filter({ hasText: 'Confirm launch time' })).toContainText('All tasks');
     await expect(pending).toContainText('No pending messages');
+  });
+
+  test('processes pending messages from an idle task’s menu and opens a question for a real answer', async ({ page, relay }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Release review');
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } });
+    const base = `/api/groups/${project.id}/task`;
+    await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Prepare the release' } });
+    await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
+    await relay.api(`${base}/messages`, { body: { text: 'The release notes are ready for review.' } });
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const task = page.locator('.task-thread');
+    await expect(task).toContainText('1 message waits for it');
+    const more = task.getByRole('button', { name: 'More for "Release review"' });
+    const process = page.getByRole('menuitem', { name: 'Process pending messages now' });
+    await expect(process).toHaveCount(0);
+    await more.scrollIntoViewIfNeeded();
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await more.focus();
+    await more.press('ArrowDown');
+    await expect(process).toBeFocused();
+    await process.press('Escape');
+    await expect(more).toBeFocused();
+    await more.press('Enter');
+    const processed = page.waitForRequest((req) => req.url().endsWith('/task-read'));
+    await process.press('Enter');
+    await expect(task.locator('.task-waiting-count')).toHaveCount(0);
+    await expect(more).toHaveCount(0);
+    // Replaying an uncertain delivery also succeeds once the messages have been read.
+    const readPath = `/api/conversations/${id}/task-read`;
+    await relay.api(readPath, { body: (await processed).postDataJSON() });
+    await expect(relay.api(readPath, { body: { groupId: project.id } })).rejects.toThrow(/: 409 /);
+    const chat = await settled(relay, id);
+    expect(chat.messages.filter((m) => m.author.kind === 'user')).toHaveLength(1);
+    expect(relay.fakeLog().some((turn) => turn.prompt?.includes('The release notes are ready for review.'))).toBe(true);
+
+    await task.getByRole('link', { name: 'Release review' }).click();
+    await send(page, 'Choose the release date e2e:ask');
+    await expect((await finishedReply(page, 'Claude')).locator('.ask-card')).toContainText('Waiting for your answer');
+    await relay.api(`${base}/messages`, { body: { text: 'The rollout checklist is ready.' } });
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    await expect(task).toContainText('1 message waits for it');
+    const answer = task.getByRole('link', { name: 'Go to answer' });
+    await expect(answer).toHaveAttribute('href', `#/c/${id}`);
+    await expect(more).toHaveCount(0);
+    await expect(relay.api(readPath, { body: { groupId: project.id } })).rejects.toThrow(/: 409 /);
+    await answer.click();
+    await expect(page.locator('.ask-card')).toContainText('Waiting for your answer');
+    await send(page, 'Option B');
+    await expect(await finishedReply(page, 'Claude')).toContainText('Thanks, Claude got your answer: “Option B”.');
+    await expect.poll(async () => (await relay.api<TaskBoard>(base)).waiting).toEqual({});
   });
 
   test('searches retained project messages beyond the board preview and opens a match in context', async ({ page, relay }) => {
@@ -271,6 +322,17 @@ test.describe('projects', () => {
     // What API handles, said by the user, shows on the board.
     await apiRow.getByRole('button', { name: 'Edit what "API" handles' }).click();
     const purpose = apiRow.getByRole('textbox', { name: 'Edit what "API" handles' });
+    await purpose.fill('Unsaved change');
+    await purpose.click();
+    await expect(purpose).toHaveValue('Unsaved change');
+    await page
+      .locator('.task-section-head')
+      .filter({ has: page.getByRole('heading', { name: 'Tasks', exact: true }) })
+      .getByRole('heading')
+      .click();
+    await expect(purpose).toHaveCount(0);
+    await apiRow.getByRole('button', { name: 'Edit what "API" handles' }).click();
+    await expect(purpose).not.toHaveValue('Unsaved change');
     await purpose.fill('Writes the endpoints');
     await purpose.press('Enter');
     await expect(apiRow).toContainText('Writes the endpoints');
@@ -339,7 +401,9 @@ test.describe('projects', () => {
     await expect((await finishedReply(page, 'Claude')).locator('.task-part')).toContainText('Sent to "API"');
     await page.goto(`${relay.base}/#/c/${apiChat}`);
     await expect(page.getByText('Relay, for project messages 1/3')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('The project "Launch" has new messages for this chat: read them first, then carry on.')).toBeVisible();
+    await expect(
+      page.getByText('The project "Launch" has new messages for this chat: read them first, then carry on.', { exact: true }),
+    ).toBeVisible();
     await expect.poll(async () => (await relay.api<TaskBoard>(`/api/groups/${launchId}/task`)).waiting, { timeout: 15_000 }).toEqual({});
 
     // Moving a chat out warns of what it leaves behind.
@@ -750,10 +814,26 @@ test.describe('projects', () => {
         page.getByRole('textbox', { name: '卡片標題' }),
         page.getByRole('combobox', { name: '由哪個任務負責', exact: true }),
         page.getByRole('button', { name: '編輯「整理會議筆記」負責什麼' }),
-        page.getByRole('button', { name: '編輯目標' }),
+        page.getByRole('button', { name: '專案選單' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
+      const editPurpose = page.getByRole('button', { name: '編輯「整理會議筆記」負責什麼' });
+      await editPurpose.tap();
+      const purpose = page.getByRole('textbox', { name: '編輯「整理會議筆記」負責什麼' });
+      await purpose.fill('未儲存的修改');
+      await page.getByRole('heading', { name: '任務', exact: true }).tap();
+      await expect(purpose).toHaveCount(0);
+      await expect(page.locator('.task-thread').filter({ hasText: '未儲存的修改' })).toHaveCount(0);
+      const projectMenu = page.getByRole('button', { name: '專案選單' });
+      await projectMenu.tap();
+      await page.getByRole('menuitem', { name: '編輯專案目標' }).tap();
+      const goal = page.locator('.task-goal-form textarea');
+      await expect(goal).toBeFocused();
+      await goal.fill('草稿');
+      await goal.press('Escape');
+      await expect(projectMenu).toBeFocused();
+      await expect(page.locator('.task-goal')).not.toContainText('草稿');
       // A card's Edit and Delete: icons at its top right, 44 each by touch, Delete last at the card's edge,
       // in the middle of the title's first line without making its row taller; Delete asks first.
       const edit = page.getByRole('button', { name: '編輯「收齊週一到週五的筆記」' });

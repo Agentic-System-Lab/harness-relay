@@ -4,7 +4,7 @@ import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import {
   CHECK_LIMITS,
@@ -17,7 +17,7 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { byUser, Orchestrator } from '../src/server/orchestrator';
+import { byUser, exploresSuggestion, Orchestrator } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
 import { blocking, needsFix } from '../src/shared/checks';
@@ -34,6 +34,7 @@ import { importChatFiles } from '../src/server/projectFolders';
 import { messageTarget } from '../src/shared/task';
 import { wakesInARow } from '../src/server/taskGroups';
 import { needsPlanOpening } from '../src/server/projectPlan';
+import { adjustmentTarget } from '../src/server/projectAdjustments';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -109,6 +110,104 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const received of [false, true]) {
         expect(projects.needs_plan_opening!(member, received)).toBe(needsPlanOpening(member, received));
       }
+    }
+  });
+
+  it('distinguishes the project and exploration workspaces while preserving lead authorship', async () => {
+    const projects = await load('projects');
+    const cases = [
+      ['OrdinaryOpening', undefined],
+      ['ProjectOpening', 'project'],
+      ['ExplorationOpening', 'exploration'],
+    ] as const;
+    for (const [source, openingSource] of cases) {
+      const message = mkUser({ openingSource, suggested: Boolean(openingSource) });
+      expect(exploresSuggestion({ messages: [message] })).toBe(projects.forces_exploration_worktree!({ $: source }));
+      expect(userMessages([message]).length).toBe(openingSource ? 0 : 1);
+    }
+  });
+
+  it('cross-checks accepted card reopenings and stale batches against the stored proposal', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      for (const currentVersion of [true, false]) {
+        for (const selected of [true, false]) {
+          for (const targetsCurrent of [true, false]) {
+            const group = [currentVersion, selected, targetsCurrent].join('-');
+            store.createGroup({ id: group, name: group });
+            store.setTaskGroup(group, true, 'Review the release', 1);
+            const items = ['Payment test', 'Receipt test'].map((title) => {
+              const card = store.addTaskCard(group, { title, status: 'done', author: { kind: 'user' } })!;
+              return { kind: 'reopen' as const, id: 'review-' + card.id, cardId: card.id, title, reason: 'Checkout changed' };
+            });
+            const board = store.taskBoard(group)!;
+            const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+            store.setAdjustments(group, { version: 'v1', at: 1, state: 'proposed', items, targets });
+            const [payment, receipt] = items;
+            if (!targetsCurrent) store.updateTaskCard(group, receipt.cardId, { status: 'blocked' });
+            const selection = selected ? [payment.id, receipt.id] : [receipt.id];
+            const accept = () => store.reserveAdjustments(group, currentVersion ? 'v1' : 'old', selection, []);
+            if (currentVersion && targetsCurrent) accept();
+            else expect(accept).toThrow();
+            expect(store.taskCard(group, payment.cardId)?.status === 'doing').toBe(
+              projects.applies_adjustment!(currentVersion, selected, targetsCurrent),
+            );
+            expect(store.taskCard(group, receipt.cardId)?.status).toBe(!targetsCurrent ? 'blocked' : currentVersion ? 'doing' : 'done');
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks manual processing against project membership, pending messages, user decisions and the queue', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      // The production guard runs against the real store. Stop at the point where it would launch a team.
+      const start = vi.spyOn(orchestrator as unknown as { start: () => Promise<void> }, 'start').mockResolvedValue(undefined);
+      for (const unread of [true, false]) {
+        const group = 'project-' + unread;
+        store.createGroup({ id: group, name: group });
+        store.setTaskGroup(group, true, 'Review the release', 1);
+        store.create({
+          id: group,
+          title: 'Verify release',
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', autoTeam: true, rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
+        });
+        store.moveToGroup(group, group);
+        if (unread) store.addTaskMessage(group, { text: 'Prices have changed' });
+        const conv = store.get(group)!;
+        for (const member of [true, false]) {
+          for (const needsUser of [true, false]) {
+            conv.pause = needsUser
+              ? { mode: 'relay', askers: ['writer'], rest: [], participants: ['writer'], rounds: 1, round: 1 }
+              : undefined;
+            for (const idle of [true, false]) {
+              conv.queue = idle ? [] : [mkUser()];
+              start.mockClear();
+              const allowed = projects.can_process_pending!(needsUser, member, unread, idle);
+              const process = orchestrator.readTaskMessages(member ? group : 'previous-project', group);
+              if (allowed) await process;
+              else await expect(process).rejects.toMatchObject({ status: 409 });
+              expect(start).toHaveBeenCalledTimes(allowed ? 1 : 0);
+            }
+          }
+        }
+      }
+    } finally {
+      db.close();
     }
   });
 

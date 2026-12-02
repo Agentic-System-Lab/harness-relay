@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium screenshot of the New project dialog in Harness Relay on an isolated local server. The goal and project folder descriptions appear directly below their labels, above the goal with its sample attachment and the folder picker. Language zh-TW, crop 448 × 352 CSS pixels. Encoded with cwebp -q 90.",
-  "createdAt": "2026-12-02T15:15:43.687Z"
+  "prompt": "Origin: Chromium screenshot of Harness Relay with isolated sample project data and the end-to-end test CLIs. New project goal and folder field, input help below each label and a sample file attached. Language zh-TW. Capture 448 × 352 CSS pixels. Encoded with cwebp -q 88.",
+  "createdAt": "2026-12-02T15:45:20.221Z"
 }

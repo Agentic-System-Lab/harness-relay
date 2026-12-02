@@ -9,7 +9,15 @@ import { readZip } from './zipReader';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TASK_LIMITS } from '../src/shared/types';
-import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard, TaskCard, TaskMessage } from '../src/shared/types';
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationGroup,
+  ConversationSummary,
+  TaskBoard,
+  TaskCard,
+  TaskMessage,
+} from '../src/shared/types';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-task-api-')));
 process.env.RELAY_DATA_DIR = join(root, 'data');
@@ -107,6 +115,63 @@ describe('task groups API', () => {
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: 'yes' })).status).toBe(400);
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'x'.repeat(5000) })).status).toBe(400);
     expect((await send('PUT', '/api/groups/missing/task', { task: true })).status).toBe(404);
+  });
+
+  it('replaces an outdated review immediately when an active project goal changes and coalesces unchanged saves', async () => {
+    const draft = vi.spyOn(orchestrator.drafts, 'adjustments').mockImplementation(async (board) => [
+      {
+        id: 'idea',
+        kind: 'add',
+        title: 'New task',
+        message: board.goal,
+        purpose: 'Plan work',
+        reason: 'Updated scope',
+      },
+    ]);
+    const group = await taskGroup();
+    const path = `/api/groups/${group.id}/task`;
+    const edit = (goal: string) => send('PUT', path, { task: true, goal });
+    const manual = (version: string | null) => send('POST', path + '/adjustments', { version });
+    await json(await edit('Review the old export'));
+    expect(draft).not.toHaveBeenCalled(); // Project creation and editing before the first task.
+    store.moveToGroup(conv('writer').id, group.id);
+    await json(await manual(null));
+    await orchestrator.adjustments.settled();
+    const old = store.taskBoard(group.id)!.adjustmentPlan!;
+    await json(await edit(' Review the old export '));
+    expect(store.taskBoard(group.id)?.adjustmentPlan).toEqual(old);
+    expect(draft).toHaveBeenCalledTimes(1);
+
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    draft.mockImplementationOnce(async (board) => {
+      await wait;
+      return [
+        { id: 'outdated', kind: 'add', title: 'Discarded work', message: board.goal, purpose: 'Previous goal', reason: 'Earlier review' },
+      ];
+    });
+    try {
+      await json(await edit('Ship revised export'));
+      const pending = store.taskBoard(group.id)!.adjustmentPlan!;
+      expect(pending.state).toBe('planning');
+      expect(pending.version).not.toBe(old.version);
+      await json(await send('POST', path + '/adjustments/apply', { version: old.version, ids: ['idea'] }), 409);
+      await json(await manual(old.version), 409);
+      await json(await edit('Ship revised export'));
+      expect(draft).toHaveBeenCalledTimes(2);
+      await json(await edit('Ship final export'));
+      expect(draft.mock.calls.at(-1)![0].goal).toBe('Ship final export');
+    } finally {
+      release();
+    }
+    await orchestrator.adjustments.settled();
+    const fresh = (await json<TaskBoard>(await get(path))).adjustmentPlan!;
+    expect(fresh.items).toMatchObject([{ id: 'idea', message: 'Ship final export' }]);
+    expect(store.taskThreads(group.id)).toHaveLength(1);
+    expect(draft).toHaveBeenCalledTimes(3);
+    await json(await send('PUT', path, { task: false }));
+    expect(store.goalReviewPending(group.id)).toBe(false);
+    expect(draft).toHaveBeenCalledTimes(3);
   });
 
   it('keeps goal files across retries and goal edits, downloads originals only through their project, and drops them on removal', async () => {
@@ -419,6 +484,42 @@ describe('task groups API', () => {
     const board = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
     expect(board.messages.map((m) => m.text)).toEqual(['Use Postgres', 'Status?']);
     expect(board.waiting).toEqual({ c1: 1, c2: 2 });
+  });
+
+  it('refuses stale manual starts after a move, while work is queued or running, and for decisions pending in the chat', async () => {
+    const group = await taskGroup();
+    const thread = conv('c1');
+    store.moveToGroup(thread.id, group.id);
+    store.addTaskMessage(group.id, { to: { threadId: thread.id, title: thread.title }, text: 'Review the release notes' });
+    const read = (groupId = group.id) => send('POST', '/api/conversations/c1/task-read', { groupId });
+    expect((await read('different-project')).status).toBe(409);
+    const user: ChatMessage = { id: 'm1', author: { kind: 'user' }, createdAt: 1, parts: [], status: 'done' };
+    thread.queue = [user];
+    store.saveQueue(thread);
+    expect(store.list(() => false)[0]?.hasQueuedMessages).toBe(true);
+    expect((await read()).status).toBe(409);
+    thread.queue = undefined;
+    store.saveQueue(thread);
+    expect(store.list(() => false)[0]?.hasQueuedMessages).toBeUndefined();
+    const running = vi.spyOn(orchestrator, 'isRunning').mockReturnValue(true);
+    expect((await read()).status).toBe(409);
+    running.mockRestore();
+    const approval = vi.spyOn(orchestrator, 'isWaiting').mockReturnValue(true);
+    expect((await read()).status).toBe(409);
+    expect(orchestrator.wakeThread(thread.id)).toBe(false);
+    approval.mockRestore();
+    thread.messages.push({ ...user, plan: { status: 'ready', lead: { provider: 'claude' }, awaitingConfirmation: true } });
+    expect((await read()).status).toBe(409);
+    thread.messages.pop();
+    thread.messages.push({
+      ...user,
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'progress', status: 'blocked', text: 'Needs a date' }],
+    });
+    expect((await read()).status).toBe(409);
+    expect(orchestrator.wakeThread(thread.id)).toBe(false);
+    expect(thread.messages).toHaveLength(1);
+    expect(store.taskWaiting(group.id)).toEqual({ c1: 1 });
   });
 
   it('keeps requests for the user pending across history limits, handles them once and isolates them by project', async () => {

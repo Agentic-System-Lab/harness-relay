@@ -1,0 +1,158 @@
+import { randomUUID } from 'node:crypto';
+import type { Conversation, PlannedThread, ProjectAdjustmentPlan } from '../shared/types';
+import { HttpError } from './errors';
+import { t } from './i18n';
+import type { LeadDrafts } from './leadDrafts';
+import { ADJUSTMENT_COOLDOWN, adjustmentTarget } from './projectAdjustments';
+import type { Store } from './store';
+
+interface ProjectChats {
+  unavailable(groupId: string): HttpError | undefined;
+  create(groupId: string, threads: PlannedThread[]): Conversation[];
+  open(groupId: string, id: string, message: string): Promise<void>;
+}
+
+/** Planning never changes the board's work. Only apply() receives an explicit, versioned selection. */
+export class AdjustmentReviews {
+  private planning = new Map<string, AbortController>();
+  private reviews = new Set<Promise<void>>();
+  private opening = new Map<string, Promise<string[]>>();
+
+  constructor(
+    private store: Store,
+    private drafts: LeadDrafts,
+    private chats: ProjectChats,
+  ) {}
+
+  active(id: string): boolean {
+    return this.opening.has(id);
+  }
+
+  async settled(): Promise<void> {
+    await Promise.allSettled([...this.reviews, ...this.opening.values()]);
+  }
+
+  /** Triggered only by a member posting a project message or reporting a card change. */
+  activity(id: string): void {
+    if (this.store.adjustmentReviewedAt(id) + ADJUSTMENT_COOLDOWN > Date.now() || this.store.taskPlan(id)) return;
+    const current = this.store.storedAdjustments(id);
+    if (current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length)) return;
+    this.startReview(id, '', true);
+  }
+
+  /** The goal write and its pending flag committed together. Open an outstanding accepted batch first. */
+  changedGoal(id: string): void {
+    if (!this.store.goalReviewPending(id) || this.active(id) || this.chats.unavailable(id)) return;
+    const current = this.store.storedAdjustments(id);
+    const initial = this.store.storedTaskPlan(id);
+    if ((current?.launch && !current.launch.complete) || (initial?.launch && !initial.launch.complete)) return;
+    this.startReview(id, 'The user just edited the project goal. Compare current work with the updated goal.', true);
+  }
+
+  private ensureAvailable(id: string): void {
+    const refused = this.chats.unavailable(id);
+    if (refused) throw refused;
+  }
+
+  request(id: string, request: string, version: string | null): void {
+    const current = this.store.storedAdjustments(id);
+    const visible = current && !current.launch?.complete ? current.version : null;
+    if (version !== visible) throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
+    this.startReview(id, request, false);
+  }
+
+  private startReview(id: string, request: string, automatic: boolean): void {
+    this.ensureAvailable(id);
+    const board = this.store.adjustmentBoard(id);
+    if (!board) throw new HttpError(404, t().groupNotFound);
+    const current = this.store.storedAdjustments(id);
+    if (this.active(id) || (current?.launch && !current.launch.complete)) throw new HttpError(409, t().projectPlanStarting);
+    this.planning.get(id)?.abort();
+    const controller = new AbortController();
+    this.planning.set(id, controller);
+    const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now() };
+    this.store.setAdjustments(id, plan, true);
+    const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
+    const timer = setTimeout(() => {
+      if (mine()) {
+        this.store.setAdjustments(id, { ...plan, state: 'failed', error: t().projectAdjustmentTimeout });
+        this.planning.delete(id);
+      }
+      controller.abort();
+    }, 3 * 60_000);
+    timer.unref();
+    const review = this.drafts
+      .adjustments(board, request, controller.signal)
+      .then((items) => {
+        if (!mine()) return;
+        const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+        this.store.setAdjustments(id, automatic && !items.length ? null : { ...plan, state: 'proposed', items, targets });
+      })
+      .catch((err: Error) => {
+        if (mine()) this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        this.reviews.delete(review);
+        if (this.planning.get(id) === controller) this.planning.delete(id);
+      });
+    this.reviews.add(review);
+  }
+
+  cancel(id: string): void {
+    this.planning.get(id)?.abort();
+    this.planning.delete(id);
+  }
+
+  dismiss(id: string, version: string): void {
+    this.ensureAvailable(id);
+    const current = this.store.storedAdjustments(id);
+    if (!current || current.version !== version || current.launch) throw new HttpError(409, t().projectPlanChanged);
+    this.cancel(id);
+    this.store.setAdjustments(id, null);
+  }
+
+  async apply(id: string, version: string, ids: string[]): Promise<string[]> {
+    this.ensureAvailable(id);
+    const changed = () => new HttpError(409, t().projectPlanChanged);
+    const current = this.store.storedAdjustments(id);
+    if (!ids.length || new Set(ids).size !== ids.length) throw changed();
+    if (!current || current.version !== version) {
+      const accepted = this.store.acceptedAdjustments(id);
+      if (accepted?.version === version && accepted.selected.length === ids.length && ids.every((i) => accepted.selected.includes(i)))
+        return accepted.ids;
+      throw changed();
+    }
+    const selected = current.items?.filter((item) => ids.includes(item.id));
+    if (!selected || selected.length !== ids.length) throw changed();
+    if (current.launch) {
+      if (ids.length !== current.launch.selected.length || ids.some((i) => !current.launch!.selected.includes(i))) throw changed();
+      if (current.launch.complete) return current.launch.ids;
+      const running = this.opening.get(id);
+      if (running) return running;
+    }
+    const additions = selected.filter((item) => item.kind === 'add');
+    const plan = current.launch
+      ? { ...current, state: 'applying' as const, error: undefined }
+      : this.store.reserveAdjustments(id, version, ids, additions.length ? this.chats.create(id, additions) : []);
+    if (current.launch) this.store.setAdjustments(id, plan);
+    const launch = plan.launch!;
+    const work = Promise.resolve().then(async () => {
+      try {
+        for (const [index, chat] of launch.ids.entries()) {
+          await this.chats.open(id, chat, additions[index]!.message);
+        }
+        this.store.setAdjustments(id, { ...plan, launch: { ...launch, complete: true } });
+        return launch.ids;
+      } catch (err) {
+        this.store.setAdjustments(id, { ...plan, state: 'proposed', error: (err as Error).message });
+        throw err;
+      } finally {
+        this.opening.delete(id);
+        this.changedGoal(id);
+      }
+    });
+    this.opening.set(id, work);
+    return work;
+  }
+}

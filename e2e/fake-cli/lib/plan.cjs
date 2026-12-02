@@ -76,6 +76,7 @@ const DIRECTIVES = {
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread, titled with what the user said',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
+  adjustments: 'in a project review request or goal: propose weekly-summary changes for available targets; =fail returns an invalid reply',
   plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
@@ -284,6 +285,49 @@ function projectReply(prompt) {
   return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', threads });
 }
 
+/** A weekly-summary review, referring to live IDs from the board the lead was given. */
+function adjustmentReply(prompt) {
+  const project = JSON.parse(tag(prompt, 'project_data'));
+  const directive = directivesIn(project.goal + ' ' + JSON.parse(tag(prompt, 'review_request'))).adjustments;
+  if (directive === 'fail') return 'Review unavailable.';
+  if (!directive) return json({ items: [] });
+  const zh = /[\u4e00-\u9fff]/.test(project.goal);
+  const items = [];
+  const title = zh ? '核對決議負責人' : 'Verify decision owners';
+  if (!project.threads.some((t) => t.title === title)) {
+    items.push({
+      kind: 'add',
+      title,
+      purpose: zh ? '與各組確認週四決議的負責人。' : 'Confirm who owns each decision from Thursday.',
+      message: zh
+        ? '逐項核對週四的決議，並列出尚待確認的負責人。'
+        : 'Check Thursday’s decisions and list any owners who still need to confirm.',
+      reason: zh
+        ? '兩項決議仍缺負責人，可以和撰寫摘要同步核對。'
+        : 'Two decisions still need owners. Verification can run while the summary is drafted.',
+    });
+  }
+  const thread = project.threads.find((t) => t.title === (zh ? '撰寫摘要' : 'Write the summary'));
+  const purpose = zh ? '撰寫一頁摘要，列出各項決議的負責人與期限。' : 'Draft one page with an owner and due date for each decision.';
+  if (thread && thread.purpose !== purpose) {
+    items.push({
+      kind: 'purpose',
+      threadId: thread.id,
+      purpose,
+      reason: zh ? '產品團隊希望直接從摘要找到後續行動。' : 'The product team asked for follow-up actions in the summary.',
+    });
+  }
+  const card = project.cards.find((c) => c.status === 'done');
+  if (card) {
+    items.push({
+      kind: 'reopen',
+      cardId: card.id,
+      reason: zh ? '週五的補充筆記在收齊後才送達，需要補進這次摘要。' : 'Friday’s addendum arrived after the notes were collected.',
+    });
+  }
+  return json({ items });
+}
+
 /**
  * The lead agent's answer to "change the team": the team, with a member of each CLI `e2e:add` names;
  * slow with `e2e:slowrevise` (about ten seconds, `=<seconds>` for another time), read from the request.
@@ -403,6 +447,7 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
+  if (prompt.startsWith('Review this ongoing project for adjustments.')) return [{ type: 'text', text: adjustmentReply(prompt) }];
   if (prompt.includes('Harness Relay checked your reply before the user answers it')) return [{ type: 'text', text: repairReply(prompt) }];
   if (prompt.includes(MODEL_CHECK_PROMPT)) {
     const fails = process.env.E2E_FAIL_MODEL_CHECK_CLIS?.split(',').includes(self.cli());

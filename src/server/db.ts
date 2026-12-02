@@ -735,6 +735,72 @@ const MIGRATIONS: string[] = [
   CREATE INDEX task_messages_pending ON task_messages(group_id, seq) WHERE to_user = 1 AND handled_at IS NULL;
   CREATE TRIGGER task_updated_message_handled AFTER UPDATE OF handled_at ON task_messages
     WHEN OLD.handled_at IS NOT NEW.handled_at BEGIN ${touchProject('NEW.group_id', 'NEW.handled_at')} END;`,
+  // 57: the ongoing project's review and its durable acceptance receipt, apart from its initial plan.
+  `CREATE TABLE project_adjustments (
+    group_id TEXT PRIMARY KEY REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    reviewed_at INTEGER NOT NULL, plan TEXT
+  );
+  CREATE TRIGGER task_updated_adjustment_insert AFTER INSERT ON project_adjustments
+    BEGIN ${touchProject('NEW.group_id')} END;
+  CREATE TRIGGER task_updated_adjustment_update AFTER UPDATE ON project_adjustments
+    BEGIN ${touchProject('NEW.group_id')} END;`,
+  // 58: retain lead-written message provenance across reloads. Where a former opening and its
+  // recipient are still recorded, recover the first matching message from that conversation.
+  `ALTER TABLE messages ADD COLUMN suggested INTEGER;
+  WITH added AS (
+    SELECT a.group_id, a.plan, item.value AS item,
+      ROW_NUMBER() OVER (PARTITION BY a.group_id ORDER BY item.key) - 1 AS idx
+    FROM project_adjustments a, json_each(a.plan,'$.items') item
+    WHERE json_valid(a.plan) AND json_extract(item.value,'$.kind') = 'add'
+      AND json_extract(item.value,'$.id') IN (SELECT value FROM json_each(a.plan,'$.launch.selected'))
+  ), planned(conversation_id, prompt) AS (
+    SELECT chat.value, json_extract(g.task_plan, '$.threads[' || chat.key || '].message')
+    FROM conversation_groups g, json_each(g.task_plan,'$.launch.ids') chat
+    WHERE json_valid(g.task_plan) AND json_extract(g.task_plan,'$.launch.suggested') = 1
+    UNION ALL
+    SELECT json_extract(plan, '$.launch.ids[' || idx || ']'), json_extract(item,'$.message') FROM added
+  ), openings(conversation_id, prompt) AS (
+    SELECT conversation_id, prompt FROM suggestions WHERE conversation_id IS NOT NULL
+    UNION ALL
+    SELECT p.conversation_id, p.prompt FROM planned p JOIN task_requests r
+      ON r.scope = 'project-plan' AND r.request_id = p.conversation_id AND r.conversation_id = p.conversation_id
+  )
+  UPDATE messages SET suggested = 1 WHERE id IN (
+    SELECT (SELECT m.id FROM messages m JOIN message_parts p ON p.message_id = m.id
+      WHERE m.conversation_id = o.conversation_id AND m.author_kind = 'user'
+        AND p.idx = 0 AND p.type = 'text' AND p.text = o.prompt
+      ORDER BY m.seq LIMIT 1) FROM openings o
+  );`,
+  // 59: atomically queue a review on an actual change of goal in a project with existing chats.
+  // A completed selection's receipt survives the new review even when the accepting browser retries.
+  `ALTER TABLE project_adjustments ADD COLUMN review_goal INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE project_adjustments ADD COLUMN last_acceptance TEXT;
+  UPDATE project_adjustments SET last_acceptance = json_object(
+    'version', json_extract(plan,'$.version'), 'selected', plan -> '$.launch.selected', 'ids', plan -> '$.launch.ids')
+    WHERE json_valid(plan) AND json_extract(plan,'$.launch.complete') = 1;
+  CREATE TRIGGER project_goal_review AFTER UPDATE OF task_goal ON conversation_groups
+    WHEN OLD.task_since IS NOT NULL AND NEW.task_since IS NOT NULL AND OLD.task_goal IS NOT NEW.task_goal
+      AND EXISTS(SELECT 1 FROM conversations WHERE group_id = NEW.id)
+    BEGIN
+      INSERT INTO project_adjustments(group_id,reviewed_at,review_goal) VALUES(NEW.id,0,1)
+      ON CONFLICT(group_id) DO UPDATE SET review_goal = 1;
+    END;`,
+  // 60: distinguish project openings (2) from explorations (1) independently of group membership.
+  // A surviving project delivery receipt also identifies its writer after move or demotion.
+  `UPDATE messages SET suggested = 2 WHERE suggested = 1 AND conversation_id IN (
+    SELECT conversation_id FROM task_requests WHERE scope = 'project-plan' AND request_id = conversation_id);
+  -- A former suggestion may have aged out of the capped suggestions table. The opening is preceded
+  -- by Relay's own system note, with the explanation in the user's language, also copied into branches.
+  WITH explorations AS (
+    SELECT m.conversation_id FROM messages m JOIN message_parts p ON p.message_id = m.id
+    WHERE m.seq = 0 AND m.author_kind = 'system' AND p.idx = 0 AND p.type = 'text'
+      AND (p.text GLOB 'The lead member saw in your chats that you may want to know more about this, so it suggested exploring it: *'
+        OR p.text GLOB '首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：*')
+  )
+  UPDATE messages SET suggested = 1 WHERE suggested IS NULL AND id IN (
+    SELECT (SELECT m.id FROM messages m WHERE m.conversation_id = e.conversation_id AND m.author_kind = 'user'
+      ORDER BY m.seq LIMIT 1) FROM explorations e
+  );`,
 ];
 
 /**

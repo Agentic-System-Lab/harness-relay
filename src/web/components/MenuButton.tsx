@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
 import { CheckIcon, ChevronIcon } from './icons';
@@ -33,6 +33,7 @@ export function MenuButton({
   children,
   items,
   onOpenChange,
+  triggerRef,
 }: {
   /** The button's name, and the menu's. */
   label: string;
@@ -41,9 +42,11 @@ export function MenuButton({
   children: ReactNode;
   items: MenuItem[];
   onOpenChange?: (open: boolean) => void;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
-  const button = useRef<HTMLButtonElement>(null);
+  const ownButton = useRef<HTMLButtonElement>(null);
+  const button = triggerRef ?? ownButton;
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<MenuItem | null>(null);

@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { validTimeZone } from '../shared/schedule';
 import {
   PROVIDERS,
+  NATIVE_OFF_SUPPORT,
+  isSubModelCli,
   isOpenProvider,
   REVISE_REQUEST_MAX,
   cwdsOf,
@@ -38,6 +40,14 @@ import {
   type PlannerContext,
 } from './planner';
 import { RUN_TMP_PREFIXES, agentProtectedReads, protectedReads } from './protect';
+import {
+  ADJUSTMENT_BRIEFING,
+  ADJUSTMENT_SCHEMA,
+  adjustmentContext,
+  adjustmentPrompt,
+  decideAdjustments,
+  type AdjustmentBoard,
+} from './projectAdjustments';
 import { projectInputs } from './projectInputs';
 import {
   PROJECT_FILES_PLAN_BRIEFING,
@@ -81,6 +91,8 @@ interface DraftRun {
   /** The folders it reads (team checks' project; the first is where it runs); none: an empty one of its own. */
   cwds?: string[];
   projectGroup?: string;
+  /** A board review reads only the supplied data in an empty folder. */
+  dataOnly?: boolean;
   signal?: AbortSignal;
 }
 
@@ -263,6 +275,18 @@ export class LeadDrafts {
     return this.decide(() => ({ ...decideProjectPlan(answer.raw), meta: answer.meta }));
   }
 
+  async adjustments(board: AdjustmentBoard, request: string, signal: AbortSignal) {
+    const answer = await this.run({
+      key: `adjustments.${board.groupId}`,
+      dataOnly: true,
+      prompt: adjustmentPrompt(adjustmentContext(board), request),
+      systemPrompt: ADJUSTMENT_BRIEFING,
+      outputSchema: ADJUSTMENT_SCHEMA,
+      signal,
+    });
+    return this.decide(() => decideAdjustments(answer.raw, board));
+  }
+
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */
   private decide<T>(make: () => T): T {
     try {
@@ -312,7 +336,9 @@ export class LeadDrafts {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...(d.dataOnly
+          ? { nativeOff: [...NATIVE_OFF_SUPPORT[lead.provider]], nativeItems: {}, nativeOn: [] }
+          : this.settings.runNative(lead.provider, lead.account, 'read-only')),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: d.prompt + (inputs?.prompt ?? ''),
         ...(inputs
@@ -324,7 +350,7 @@ export class LeadDrafts {
           : {}),
         ...(inputs?.images.length ? { images: inputs.images } : {}),
         systemPrompt: inputs ? PROJECT_FILES_PLAN_BRIEFING : d.systemPrompt,
-        outputSchema: d.outputSchema,
+        ...(d.dataOnly && isSubModelCli(lead.provider) ? { toolless: true } : { outputSchema: d.outputSchema }),
         cwd: d.cwds?.[0] ?? own!.cwd,
         ...(d.cwds && d.cwds.length > 1 ? { addDirs: d.cwds.slice(1) } : {}),
         stateKey: stateKeys.draft(d.key),

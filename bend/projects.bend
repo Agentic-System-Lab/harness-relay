@@ -18,6 +18,22 @@ def is_project(g: GroupKind) -> Bool:
     case NoGroup{}:
       False{}
 
+# Once a project task leaves its project, its lead-written opening alone must
+# not force the separate workspace used for an exploration.
+type OpeningSource is Data:
+  OrdinaryOpening{}
+  ProjectOpening{}
+  ExplorationOpening{}
+
+def forces_exploration_worktree(source: OpeningSource) -> Bool:
+  match source:
+    case OrdinaryOpening{}:
+      False{}
+    case ProjectOpening{}:
+      False{}
+    case ExplorationOpening{}:
+      True{}
+
 # Whether moving a conversation family from `from_g` to `to_g` crosses a project boundary.
 # Mirrors `changesTask()` in src/server/taskGroups.ts.
 def changes_task(from_g: GroupKind, to_g: GroupKind, same_id: Bool) -> Bool:
@@ -74,6 +90,30 @@ def can_reorganize_rename(target: GroupKind) -> Bool:
 # The batch owns its initial chat ids; a retry only delivers a missing opening in the same project.
 def needs_plan_opening(in_project: Bool, received: Bool) -> Bool:
   Bool.and(in_project, Bool.not(received))
+
+# A proposed adjustment changes its target only when chosen by the user in the
+# current proposal and all selected targets still match the reviewed snapshot.
+def applies_adjustment(current_version: Bool, selected: Bool, targets_current: Bool) -> Bool:
+  match current_version selected:
+    case False{} _:
+      False{}
+    case True{} False{}:
+      False{}
+    case True{} True{}:
+      targets_current
+
+# The manual board action can start an idle task for unread project messages.
+# A stale row cannot submit a generic reply to an outstanding user decision.
+def can_process_pending(needs_user: Bool, in_project: Bool, unread: Bool, idle: Bool) -> Bool:
+  match needs_user in_project unread:
+    case True{} _ _:
+      False{}
+    case False{} False{} _:
+      False{}
+    case False{} True{} False{}:
+      False{}
+    case False{} True{} True{}:
+      idle
 
 # Group placement for a new branch vs a new topic (`Store.placeBranch`).
 # A new topic NEVER joins a project by itself; an ordinary branch stays in its family's group.
@@ -287,6 +327,7 @@ def fresh_user_wake(sent_by_user: Bool, already_started: Bool) -> Bool:
   Bool.and(sent_by_user, Bool.not(already_started))
 
 # by_user is the result of fresh_user_wake for the newest unread named request.
+# is_paused includes an outstanding user decision or a blocked tracked goal.
 # Agent wakes are capped at 3 in a row (`wakes < 3n`).
 def can_wake_thread(
   target: MessageTarget,

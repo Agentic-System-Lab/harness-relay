@@ -468,6 +468,8 @@ export const api = {
       `/api/conversations/${encodeURIComponent(id)}/task-share`,
       force ? { force } : {},
     ),
+  readTaskMessages: (groupId: string, id: string) =>
+    postTask<{ ok: true }>(`/api/conversations/${encodeURIComponent(id)}/task-read`, { groupId }),
   /** What a thread of a task group is for in the task ('' clears it). */
   setTaskPurpose: (id: string, purpose: string) =>
     request<{ ok: true }>('PUT', `/api/conversations/${encodeURIComponent(id)}/task-purpose`, { purpose }),
@@ -549,6 +551,15 @@ export const api = {
   /** The folder New project suggests for a project named `name` (in the default folder, or beside its repository). */
   projectFolder: (name: string) => request<{ path: string }>('GET', `/api/project-folder?name=${encodeURIComponent(name)}`),
   dropProjectPlan: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/plan`),
+  reviewProject: (id: string, version: string | null, context: string) =>
+    request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments`, {
+      version,
+      ...(context ? { request: context } : {}),
+    }),
+  applyProjectAdjustments: (id: string, version: string, ids: string[]) =>
+    request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments/apply`, { version, ids }),
+  discardProjectAdjustments: (id: string, version: string) =>
+    request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/adjustments?version=${encodeURIComponent(version)}`),
   addTaskCard: (id: string, card: { title: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) =>
     request<TaskCard>('POST', `/api/groups/${encodeURIComponent(id)}/task/cards`, card),
   updateTaskCard: (

@@ -159,6 +159,44 @@ def Laws.plan_retry_never_repeats_received_opening(in_project):
 def Laws.plan_retry_never_sends_outside_project(received):
   {==}
 
+def Laws.project_opening_does_not_force_exploration_worktree():
+  {==}
+
+def Laws.exploration_opening_keeps_its_worktree():
+  {==}
+
+def Laws.stale_adjustment_version_changes_nothing(chosen, current):
+  {==}
+
+def Laws.unselected_adjustment_changes_nothing(version, current):
+  match version:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.stale_adjustment_target_blocks_the_batch(chosen):
+  match chosen:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.chosen_current_adjustment_applies():
+  {==}
+
+def Laws.manual_processing_never_answers_a_pending_decision(member, unread, idle):
+  {==}
+
+def Laws.manual_processing_requires_unread_messages(idle):
+  {==}
+
+def Laws.manual_processing_never_targets_a_moved_task(unread, idle):
+  {==}
+
+def Laws.manual_processing_never_queues_another_run():
+  {==}
+
 def Laws.move_into_project_requires_confirm(from_g, busy):
   match from_g busy:
     case _ True{}:

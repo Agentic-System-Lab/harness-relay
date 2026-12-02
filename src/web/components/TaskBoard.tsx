@@ -28,15 +28,17 @@ import {
 } from '../taskGroups';
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, FolderIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
+import { BoardIcon, FolderIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
 import { FileBrowser } from './FileBrowser';
 import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
+import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
 import { ProjectFolderDialog } from './TaskDialogs';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
+import { MenuButton } from './MenuButton';
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -109,6 +111,9 @@ export function TaskBoard({ id, conversations, seen }: Props) {
   const [files, setFiles] = useState(false);
   const [settingRoot, setSettingRoot] = useState(false);
   const [addingCard, setAddingCard] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [editingGoalFor, setEditingGoalFor] = useState<string | null>(null);
+  const projectMenu = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
 
   const load = useCallback(async () => {
@@ -200,24 +205,49 @@ export function TaskBoard({ id, conversations, seen }: Props) {
               <span className="task-kicker">
                 <BoardIcon size={14} /> {k.label}
               </span>
-              {/* The whole project's files, every chat's folder in it (only read here). */}
-              {board.root && (
-                <button
-                  type="button"
-                  className="ghost small-button task-files"
-                  onClick={() => setFiles(true)}
-                  aria-label={k.filesTitle(board.name)}
+              <div className="task-head-actions">
+                {/* The whole project's files, every chat's folder in it (only read here). */}
+                {board.root && (
+                  <button
+                    type="button"
+                    className="ghost small-button task-files"
+                    onClick={() => setFiles(true)}
+                    aria-label={k.filesTitle(board.name)}
+                  >
+                    <FolderIcon size={14} /> {k.files}
+                  </button>
+                )}
+                <MenuButton
+                  label={k.projectActions}
+                  className="icon-button task-project-more"
+                  triggerRef={projectMenu}
+                  items={[{ key: 'goal', label: k.editGoal, icon: <PencilIcon size={14} />, onSelect: () => setEditingGoalFor(id) }]}
                 >
-                  <FolderIcon size={14} /> {k.files}
-                </button>
-              )}
+                  <MoreIcon size={16} />
+                </MenuButton>
+              </div>
             </div>
             <div className="page-title-row">
               <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
                 {board.name}
               </h1>
             </div>
-            <GoalEditor goal={board.goal} onSave={(goal) => act(() => api.setTaskGroup(id, true, goal))} />
+            {editingGoalFor === id ? (
+              <GoalEditor
+                goal={board.goal}
+                hasTasks={board.threads.length > 0}
+                onSave={(goal) => act(() => api.setTaskGroup(id, true, goal))}
+                onClose={() => {
+                  setEditingGoalFor(null);
+                  projectMenu.current?.focus();
+                }}
+              />
+            ) : (
+              <p className={board.goal ? 'task-goal task-goal-text' : 'task-goal task-goal-text muted'}>
+                <span className="task-goal-label">{k.goal}</span>
+                {board.goal || k.noGoal}
+              </p>
+            )}
             <dl className="project-dates">
               <div>
                 <dt>{k.projectCreated}</dt>
@@ -350,11 +380,14 @@ export function TaskBoard({ id, conversations, seen }: Props) {
                 </h2>
                 <p className="muted small">{k.threadsHelp}</p>
               </div>
-              {/* A new chat that joins the project before its first turn (New chat, with the project on it). */}
-              <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
-                <PlusIcon size={14} /> {k.newTask}
-              </a>
+              <div className="project-task-actions">
+                <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
+                <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
+                  <PlusIcon size={14} /> {k.newTask}
+                </a>
+              </div>
             </div>
+            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
             {threads.length ? (
               <ul className="task-threads">
                 {threads.map((c) => (
@@ -365,7 +398,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
                     status={convStatus(c, seen[c.id])}
                     waiting={board.waiting[c.id] ?? 0}
                     onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
-                    onReadNow={() => act(() => api.send(c.id, k.readNowMessage))}
+                    onReadNow={() => act(() => api.readTaskMessages(id, c.id))}
                     onShare={async (force) => {
                       let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
                       await act(async () => {
@@ -520,35 +553,22 @@ function PlanCard({
 }
 
 /** The task's goal, and its editor (Save, or Escape to leave it as it was). */
-function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => Promise<boolean> }) {
+function GoalEditor({
+  goal,
+  hasTasks,
+  onSave,
+  onClose,
+}: {
+  goal: string;
+  hasTasks: boolean;
+  onSave: (goal: string) => Promise<boolean>;
+  onClose: () => void;
+}) {
   const { t } = useI18n();
   const k = t.taskGroup;
-  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(goal);
   const [busy, setBusy] = useState(false);
   const field = useId();
-  if (!editing) {
-    return (
-      <div className="task-goal">
-        <p className={goal ? 'task-goal-text' : 'task-goal-text muted'}>
-          <span className="task-goal-label">{k.goal}</span>
-          {goal || k.noGoal}
-        </p>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={k.editGoal}
-          title={k.editGoal}
-          onClick={() => {
-            setDraft(goal);
-            setEditing(true);
-          }}
-        >
-          <PencilIcon size={14} />
-        </button>
-      </div>
-    );
-  }
   return (
     <form
       className="task-goal-form"
@@ -559,15 +579,21 @@ function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => 
         void onSave(draft.trim()).then((saved) => {
           setBusy(false);
           // Kept open on a failure, with what was typed.
-          if (saved) setEditing(false);
+          if (saved) onClose();
         });
       }}
     >
       <label htmlFor={field} className="visually-hidden">
         {k.goal}
       </label>
+      {hasTasks && (
+        <p className="muted small" id={field + '-help'}>
+          {k.goalChangeReview}
+        </p>
+      )}
       <textarea
         id={field}
+        aria-describedby={hasTasks ? field + '-help' : undefined}
         autoFocus
         rows={3}
         value={draft}
@@ -575,14 +601,14 @@ function GoalEditor({ goal, onSave }: { goal: string; onSave: (goal: string) => 
         placeholder={k.goalPlaceholder}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+          if (!busy && e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault();
-            setEditing(false);
+            onClose();
           }
         }}
       />
       <div className="task-form-actions">
-        <button type="button" className="ghost" onClick={() => setEditing(false)} disabled={busy}>
+        <button type="button" className="ghost" onClick={onClose} disabled={busy}>
           {t.common.cancel}
         </button>
         {/* A task group needs its goal: changed, never cleared. */}
@@ -628,6 +654,18 @@ function ThreadRow({
   };
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!editing || busy) return;
+    const cancelOutside = (event: MouseEvent) => {
+      if (row.current && !event.composedPath().includes(row.current)) setEditing(false);
+    };
+    document.addEventListener('click', cancelOutside, true);
+    return () => document.removeEventListener('click', cancelOutside, true);
+  }, [editing, busy]);
+  const href = hashFor({ page: 'chat', id: conv.id });
+  const decision =
+    status === 'answer' || status === 'confirm' || status === 'waiting' || status === 'blocked' ? k.taskDecision[status] : undefined;
   const purpose = thread?.purpose ?? conv.taskPurpose ?? '';
   const save = async () => {
     setBusy(true);
@@ -636,9 +674,9 @@ function ThreadRow({
     if (saved) setEditing(false);
   };
   return (
-    <li className="task-thread">
+    <li ref={row} className="task-thread">
       <div className="task-thread-main">
-        <a className="task-thread-title" href={hashFor({ page: 'chat', id: conv.id })}>
+        <a className="task-thread-title" href={href}>
           {status && (
             <span className={`status-dot ${status}`} aria-hidden>
               {status === 'running' && <LogoSpinner size={12} />}
@@ -648,6 +686,25 @@ function ThreadRow({
         </a>
         {status && <span className={`conv-status ${status}`}>{t.sidebar.status[status]}</span>}
         <MemberDots agents={conv.agents} className="conv-dots" />
+        {waiting > 0 && !conv.running && !conv.hasQueuedMessages && !decision && (
+          <MenuButton
+            className="icon-button task-thread-more"
+            label={t.sidebar.moreFor(conv.title)}
+            items={[
+              {
+                key: 'process',
+                label: k.readNow,
+                disabled: busy,
+                onSelect: () => {
+                  setBusy(true);
+                  void onReadNow().finally(() => setBusy(false));
+                },
+              },
+            ]}
+          >
+            <MoreIcon size={16} />
+          </MenuButton>
+        )}
       </div>
       {editing ? (
         <form
@@ -710,22 +767,10 @@ function ThreadRow({
           )}
         </div>
       )}
-      {waiting > 0 && (
+      {(waiting > 0 || decision) && (
         <div className="task-waiting">
-          <span className="task-waiting-count">{k.waiting(waiting)}</span>
-          {!conv.running && (
-            <button
-              type="button"
-              className="ghost small-button"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                void onReadNow().finally(() => setBusy(false));
-              }}
-            >
-              {k.readNow}
-            </button>
-          )}
+          {waiting > 0 && <span className="task-waiting-count">{k.waiting(waiting)}</span>}
+          {decision && <a href={href}>{decision}</a>}
         </div>
       )}
     </li>

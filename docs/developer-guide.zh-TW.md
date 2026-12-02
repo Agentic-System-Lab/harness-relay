@@ -527,6 +527,9 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `POST /api/groups/:id/task/plan` | `{ mode: 'review' \| 'auto', request? }` → `TaskBoard`：首席 agent 在背景規劃專案的對話（`Orchestrator.planProject()`）：先記為 `planning`，然後 `proposed` 等使用者審核，或 `auto` 時直接開始它的對話；失敗記為 `failed` 並寫出原因。`request`：重新規劃時想怎麼改。其他模式回 400，一般群組回 409 |
 | `POST /api/groups/:id/task/plan/start` | `{ threads: [{ title, purpose?, message }], version? }` → `{ ids }`。看板送出規劃的 `version`（舊規劃用 `at` 的字串），版本過期回 409。勾選的對話和 ID 一起建立；同一要求重送時共用進行中的操作，完成後傳回原來的 ID。開始途中中斷，重試只送出尚未送達的第一則訊息。已保留對話後又要求不同的組合回 409。舊呼叫端仍可只傳對話清單。沒有任何含有效標題與第一則訊息的對話時回 400。 |
 | `DELETE /api/groups/:id/task/plan` | 把規劃放下，還在規劃時停止首席 agent（`dropProjectPlan()`） |
+| `POST /api/groups/:id/task/adjustments` | 傳入畫面上的提案 `version`（沒有提案時為 `null`），及選填的 `request`。版本已過期時回傳 409；開始檢視時回傳看板，`adjustmentPlan` 保存版本、狀態與可個別勾選的建議。 |
+| `POST /api/groups/:id/task/adjustments/apply` | 傳入 `version` 與勾選的建議 `ids`。伺服器對照保存的提案與專案現況，確認後套用並回傳新建任務的 ID。 |
+| `DELETE /api/groups/:id/task/adjustments?version=…` | 略過指定版本的調整建議。 |
 | `POST /api/groups/:id/task/cards` | `{ title, notes?, status?, threadId? }` → `TaskCard`（排在該欄最後，預設 `todo`；`threadId` 必須是任務的線；看板已有 200 張卡片時回 409） |
 | `PATCH /api/groups/:id/task/cards/:cardId` | `{ title?, notes?, status?, threadId? }`（`threadId: null`：尚未納入任務）→ `TaskCard`（換欄時排到新欄最後）；看板上沒有這張卡片時回 404 |
 | `DELETE /api/groups/:id/task/cards/:cardId` | 刪除卡片；看板上沒有這張卡片時回 404 |
@@ -535,6 +538,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `POST /api/groups/:id/task/messages` | `{ text, to? }` → `TaskMessage`。最多 4000 字。`to` 指定對話，閒置時會開始一回合。省略 `to` 時由各任務在下一回合讀取。從看板傳給自己（`toUser: true`）回 400；成員使用 `<task-message to="user">` 將訊息交給使用者 |
 | `PATCH /api/groups/:id/task/messages/:messageId` | `{ handled: true }` → `{ ok: true }`。將本專案一則傳給使用者的訊息標為已處理，重試保留原處理時間。找不到該訊息時回 404 |
 | `GET /api/groups/:id/files…` | 看板上的專案資料夾，讀法和對話的檔案一樣（`…/files`、`…/files/preview`、`…/files/raw`、`…/files/download`、`…/files/zip/check`、`…/files/zip`，`root=cwd`，專案資料夾是唯一的根）：只能讀（`writable: false`，`readOnly` 說明要從專案的對話修改檔案）；沒有資料夾的專案回 404，一般群組回 409 |
+| `POST /api/conversations/:id/task-read` | `{ groupId, requestId? }` → 202 `{ ok: true }`。開始一回合處理專案待讀訊息。任務已移出專案、沒有待讀訊息、正在工作、有訊息排隊，或有事項等使用者決定時回 409。成功後用相同請求 ID 重試時會傳回原來的結果。 |
 | `POST /api/conversations/:id/task-share` | `{ force? }` → `share` 類的 `TaskPartAction`（`status`：`shared` 帶 `files`；`refused` 帶 `reason` `secret`、`conflict` 或 `busy`，找到的東西或正在寫入專案資料夾的對話在 `detail`；`skipped` 帶 `nothing` 或 `no-folder`）：使用者把對話的團隊在 worktree 裡的修改分享到專案的資料夾（看板上或團隊最新一則回覆修改卡上的「分享到專案」，`Orchestrator.shareWork()`），檢查方式和成員的 `<task-share>` 一樣，只是看起來像密鑰的東西可以用 `force: true` 越過（使用者看過了）；對話不在專案裡、或成員正在工作時回 409。分享完成前，移動該對話家族、將專案改回一般群組或刪除專案會回 409；專案正在刪除時要求分享也會回 409 |
 | `POST /api/conversations` | `{ title?, agents, settings, createCwd?, firstMessage?, attachments?, requestId?, groupId? }` → `Conversation`（`groupId`：在那個群組或專案裡開始，第一回合前就放進去，不必經過專案的提醒；在有資料夾的專案裡，它只在那個資料夾裡工作，不論送來哪些資料夾，那裡就是它的 `settings.cwd`，團隊在自己對它的 worktree 裡；不存在時回 404）；`settings.autoTeam: true` 時會忽略 `agents`（為空），由首席 agent 為每個新問題設計團隊，`settings.autoConfirm: true` 則直接採用它的團隊、不必確認；`settings.leadReview: true` 會在團隊回答後請首席 agent 審閱回覆（任何對話都可以；沒帶就是關閉的，新對話與新自動任務頁面除非使用者勾選，也不會送出它）；`settings.steer: true` 會把使用者的訊息送進正在發言的成員進行中的回合（它的 CLI 能接收時；沒帶就是關閉的）；`settings.extraCwds`：`settings.cwd` 之後的工作目錄（全部最多八個，每個只能一次；沒有 `settings.cwd` 時用預設的）；有工作目錄不存在時回 404 並帶 `code: "cwd-missing"` 與 `paths`（不存在的那些），除非帶 `createCwd: true`，此時會全部建立。可選的 `firstMessage` 與 `attachments` 會一起透過一般訊息流程送出。附件格式與傳送訊息相同，有附件時必須填寫問題。若遭拒則不保留新對話 |
 | `GET /api/conversations/:id` | → `Conversation` |

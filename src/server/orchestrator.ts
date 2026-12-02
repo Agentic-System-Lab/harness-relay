@@ -61,7 +61,7 @@ import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHa
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { nextRun } from '../shared/schedule';
-import { freshTracking, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
+import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
 import {
   CHECK_LIMITS,
   CHECK_RESULT_LIMITS,
@@ -116,6 +116,7 @@ import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
+import { AdjustmentReviews } from './adjustmentReviews';
 import { needsPlanOpening } from './projectPlan';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
@@ -505,6 +506,7 @@ interface TurnSteer {
 }
 
 interface StartOptions {
+  openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The original question when confirming a plan or retrying one of its replies. */
   usageQuestionId?: string;
@@ -813,8 +815,8 @@ function realOf(path: string): string {
 }
 
 /** A chat that explores a suggestion (`startExploration`): its first message is the lead agent's prompt. */
-function exploresSuggestion(conv: Conversation): boolean {
-  return conv.messages.some((m) => m.author.kind === 'user' && m.suggested);
+export function exploresSuggestion(conv: Pick<Conversation, 'messages'>): boolean {
+  return conv.messages.some((m) => m.author.kind === 'user' && m.openingSource === 'exploration');
 }
 
 /**
@@ -1074,8 +1076,6 @@ export class Orchestrator {
   private reserved = new Map<string, Promise<void>>();
   /** Conversations whose run is being set up: a message sent meanwhile waits in the queue. */
   private starting = new Set<string>();
-  /** Chats whose next user message is a suggestion's prompt, the lead agent's (`startExploration`, `suggested`). */
-  private suggestedNext = new Set<string>();
   /** Conversations whose run (running or being set up) only designs the team: nobody is replying yet. */
   private designing = new Set<string>();
   /** Conversations whose run has the lead agent review the team's replies: the team has answered. */
@@ -1111,6 +1111,7 @@ export class Orchestrator {
   private grouper: AutoGrouper;
   /** The lead agent's drafts for the editors that are not a conversation's team (a template, team checks, a schedule, the sidebar's groups). */
   readonly drafts: LeadDrafts;
+  readonly adjustments: AdjustmentReviews;
   /** Long-term memory: the notes agents keep across conversations, and the lead agent's tidying of them. */
   readonly memory: LongTermMemory;
   /** Suggestions to explore: topics the lead agent finds in the user's chats, and the chats that explore them. */
@@ -1219,6 +1220,15 @@ export class Orchestrator {
       },
     );
     this.drafts = new LeadDrafts(store, settings, planner, (p, chosen, account) => this.modelFor(p, chosen, account));
+    this.adjustments = new AdjustmentReviews(store, this.drafts, {
+      unavailable: (id) => {
+        if (this.closing) return new HttpError(503, t().shuttingDown);
+        if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
+        return undefined;
+      },
+      create: (id, threads) => this.plannedChats(id, threads),
+      open: (group, id, message) => this.openPlannedChat(group, id, message, true),
+    });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
@@ -1230,6 +1240,7 @@ export class Orchestrator {
     });
     this.useJobs(new JobManager());
     store.recoverTaskPlans();
+    for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
   }
 
   /** The background jobs' manager (one with stand-ins, in tests): its cards and ends come here. */
@@ -1437,6 +1448,7 @@ export class Orchestrator {
       this.jobs.settled(),
       this.grouper.settled(),
       this.drafts.settled(),
+      this.adjustments.settled(),
       this.memory.settled(),
       this.suggestions.settled(),
     ]);
@@ -2806,7 +2818,15 @@ export class Orchestrator {
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once.
     const shares = taken.flatMap((op) => (op.kind === 'share' ? [op.text] : []));
     const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), this.threadSecrets(conv, agent));
-    if (done?.actions.length) this.addTaskActions(msg, done.groupId, done.name, done.actions);
+    if (done?.actions.length) {
+      this.addTaskActions(msg, done.groupId, done.name, done.actions);
+      if (
+        !this.closing &&
+        !this.deletingProjects.has(done.groupId) &&
+        done.actions.some((a) => (a.kind === 'message' && a.status === 'sent') || (a.kind === 'card' && !a.skipped))
+      )
+        this.adjustments.activity(done.groupId);
+    }
     return shares;
   }
 
@@ -3169,12 +3189,16 @@ export class Orchestrator {
     uploads?: AttachmentUpload[],
     interrupt = false,
     request?: TaskRequest,
-    { answers, followUp }: { answers?: string; followUp?: string } = {},
+    { answers, followUp, openingSource }: { answers?: string; followUp?: string; openingSource?: ChatMessage['openingSource'] } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
+    // A lead-written opening cannot be queued, steered, or taken as the user's answer to a pending decision.
+    // A reserved project chat can be retried when it is idle, using its existing opening receipt.
+    if (openingSource && this.projectNeedsUser(found)) throw new HttpError(409, t().taskReadDecision);
+    if (openingSource && (this.queues(found) || this.reviewing.has(convId) || found.queue?.length)) throw new HttpError(409, t().busy);
     const pinned = followUp !== undefined && followUp !== 'team';
     const eligible = content && !answers && !interrupt && !this.queues(found) && !found.pause && !found.queue?.length;
     // A stale explicit recipient must never turn into a broadcast or be steered into another turn.
@@ -3226,6 +3250,7 @@ export class Orchestrator {
         await this.start(conv, text, {
           files,
           queue: true,
+          openingSource,
           request,
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
@@ -3679,13 +3704,10 @@ export class Orchestrator {
     try {
       this.systemNote(chat, t().suggestions.chatNote(s.why));
       if (auto) this.systemNote(chat, readOnly ? t().suggestions.autoNoteReadOnly : t().suggestions.autoNote);
-      this.suggestedNext.add(chat.id);
-      await this.send(chat.id, s.prompt);
+      await this.send(chat.id, s.prompt, undefined, false, undefined, { openingSource: 'exploration' });
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);
       throw err;
-    } finally {
-      this.suggestedNext.delete(chat.id);
     }
     return chat.id;
   }
@@ -4024,7 +4046,9 @@ export class Orchestrator {
   /** Called synchronously before demotion or deletion can clear project state. */
   prepareProjectRemoval(id: string): void {
     if ([...this.sharing].some((share) => share.groupId === id)) throw new HttpError(409, t().projectSharing);
+    if (this.adjustments.active(id)) throw new HttpError(409, t().projectPlanStarting);
     this.dropProjectPlan(id);
+    this.adjustments.cancel(id);
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -4138,23 +4162,7 @@ export class Orchestrator {
     const work = Promise.resolve().then(async () => {
       try {
         for (const [index, id] of launch.ids.entries()) {
-          const receipt = { scope: 'project-plan', id, digest: id };
-          // Deleting or moving a reserved chat is the user's decision. Never recreate it or send outside the project.
-          if (!needsPlanOpening(this.store.groupOf(id) === groupId, Boolean(this.store.taskReceipt(receipt)))) continue;
-          if (this.closing) throw new HttpError(503, t().shuttingDown);
-          const root = this.store.getGroup(groupId)?.task?.root;
-          if (root) await this.giveProjectFolder(id, root);
-          if (this.store.groupOf(id) !== groupId) continue;
-          if (launch.suggested) {
-            // A queued message loses its suggested mark. An earlier chat may already have woken this one.
-            if (this.queues(this.store.get(id)!)) throw new HttpError(409, t().busy);
-            this.suggestedNext.add(id);
-          }
-          try {
-            await this.send(id, starting.threads![index]!.message, undefined, false, receipt);
-          } finally {
-            this.suggestedNext.delete(id);
-          }
+          await this.openPlannedChat(groupId, id, starting.threads![index]!.message, launch.suggested);
         }
         this.store.setTaskPlan(groupId, { ...starting, launch: { ...launch, complete: true } });
         return launch.ids;
@@ -4163,18 +4171,25 @@ export class Orchestrator {
         throw err;
       } finally {
         this.startingPlans.delete(groupId);
+        this.adjustments.changedGoal(groupId);
       }
     });
     this.startingPlans.set(groupId, work);
     return work;
   }
 
-  private reservePlannedChats(
-    groupId: string,
-    threads: readonly PlannedThread[],
-    suggested: boolean,
-    prior?: StoredProjectPlan,
-  ): StoredProjectPlan {
+  private async openPlannedChat(groupId: string, id: string, message: string, suggested: boolean): Promise<void> {
+    const receipt = { scope: 'project-plan', id, digest: id };
+    // Deleting or moving a reserved chat is the user's decision. Never recreate it or send outside the project.
+    if (!needsPlanOpening(this.store.groupOf(id) === groupId, Boolean(this.store.taskReceipt(receipt)))) return;
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const root = this.store.getGroup(groupId)?.task?.root;
+    if (root) await this.giveProjectFolder(id, root);
+    if (this.store.groupOf(id) !== groupId) return;
+    await this.send(id, message, undefined, false, receipt, { openingSource: suggested ? 'project' : undefined, followUp: 'team' });
+  }
+
+  private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
     // In the project's folder when it has one, its team in its own worktree of it; else the default folders.
     const root = this.store.getGroup(groupId)?.task?.root;
     const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
@@ -4192,7 +4207,7 @@ export class Orchestrator {
       settings = validateSettings({ ...base, permission: 'read-only' }, where);
     }
     const now = Date.now();
-    const chats: Conversation[] = threads.map((thread) => ({
+    return threads.map((thread) => ({
       id: randomUUID(),
       title: thread.title,
       createdAt: now,
@@ -4203,6 +4218,16 @@ export class Orchestrator {
       agentState: {},
       worktrees: {},
     }));
+  }
+
+  private reservePlannedChats(
+    groupId: string,
+    threads: readonly PlannedThread[],
+    suggested: boolean,
+    prior?: StoredProjectPlan,
+  ): StoredProjectPlan {
+    const now = Date.now();
+    const chats = this.plannedChats(groupId, threads);
     const plan: StoredProjectPlan = {
       ...prior,
       version: prior?.version ?? (prior ? String(prior.at) : randomUUID()),
@@ -4977,6 +5002,7 @@ export class Orchestrator {
         {
           ...(opts.autoFix ? { autoFix: { attempt: opts.autoFix, of: CHECK_LIMITS.autoFixes } } : {}),
           ...(opts.taskWake ? { taskWake: opts.taskWake } : {}),
+          ...(opts.openingSource ? { openingSource: opts.openingSource } : {}),
         },
         opts.followUp,
       );
@@ -5113,7 +5139,7 @@ export class Orchestrator {
     scheduled = false,
     event: ScheduledEvent = {},
     request?: TaskRequest,
-    marks: Pick<ChatMessage, 'autoFix' | 'taskWake'> = {},
+    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource'> = {},
     source?: FollowUpSource,
   ): ChatMessage | undefined {
     let msg: ChatMessage | undefined;
@@ -5134,7 +5160,7 @@ export class Orchestrator {
         ...(scheduled || event.eventSource === 'job' ? event : {}),
         ...(marks.autoFix ? { autoFix: marks.autoFix } : {}),
         ...(marks.taskWake ? { taskWake: marks.taskWake } : {}),
-        ...(this.suggestedNext.delete(conv.id) ? { suggested: true } : {}),
+        ...(marks.openingSource ? { suggested: true, openingSource: marks.openingSource } : {}),
       };
       conv.messages.push(msg);
       try {
@@ -6812,10 +6838,27 @@ export class Orchestrator {
     return conv.agents.find((a) => a.id === id) ?? conv.agents[0];
   }
 
+  private projectNeedsUser(conv: Conversation): boolean {
+    const lastReply = conv.messages.findLast((message) => message.author.kind === 'agent');
+    return Boolean(conv.pause || pendingPlan(conv.messages) || this.isWaiting(conv.id) || replyBlocksGoal(lastReply));
+  }
+
+  /** An explicit start from the board. Recheck what the row showed before posting on the user's behalf. */
+  async readTaskMessages(groupId: string, convId: string, request?: TaskRequest): Promise<void> {
+    const conv = this.getIdle(convId);
+    if (this.store.taskGroupOf(convId)?.id !== groupId) throw new HttpError(409, t().taskReadMoved);
+    if (this.projectNeedsUser(conv)) {
+      throw new HttpError(409, t().taskReadDecision);
+    }
+    if (this.isRunning(convId) || conv.queue?.length) throw new HttpError(409, t().busy);
+    if (!this.store.taskWaiting(groupId)[convId]) throw new HttpError(409, t().taskReadEmpty);
+    await this.start(conv, t().taskReadMessage, { keepTeam: true, request, question: 'new' });
+  }
+
   /**
    * A project's chat whose team is not at work, sent a project message by name (by another chat's member,
    * or by the user from the board: `byUser`), starts a turn for it by itself (docs/architecture.md,
-   * "Projects"), as the board's Read now does: Relay's message, marked `taskWake`, the current team
+   * "Projects"): Relay's message, marked `taskWake`, the current team
    * answering, the project's messages in each member's turn prompt. Not while anything else holds the chat:
    * a run, a question or a team design waiting for the user, the user's messages in the queue, a run the
    * user stopped last; and at most `TASK_LIMITS.wakes` in a row with no message of the user's between them
@@ -6829,7 +6872,8 @@ export class Orchestrator {
     const pending = this.store.pendingTaskWake(convId);
     if (!group || !pending) return false;
     const byUser = Boolean(pending.request);
-    if (conv.pause || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stoppedLast(conv.messages)) return false;
+    if (this.projectNeedsUser(conv) || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stoppedLast(conv.messages))
+      return false;
     const attempt = wakesInARow(conv.messages) + 1;
     if (!byUser && attempt > TASK_LIMITS.wakes) return false;
     void this.start(conv, t().taskWakeMessage(group.name), {
