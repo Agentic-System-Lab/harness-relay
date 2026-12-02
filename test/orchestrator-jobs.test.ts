@@ -16,6 +16,7 @@ import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/ga
 import { JobManager, defaultJobDeps, jobFolder, type JobDeps, type JobOwner } from '../src/server/jobs';
 import { Outbox } from '../src/server/outbox';
 import type { SpawnResult } from '../src/server/process';
+import type { RelaySandboxSpec } from '../src/server/relaySandbox';
 import {
   agents,
   calls,
@@ -64,9 +65,11 @@ const result = (o: Partial<SpawnResult> = {}): SpawnResult => ({
 
 /**
  * The orchestrator's jobs on stand-ins: each one runs until the test ends it (`runs[i].end`), or it is stopped;
- * within `limits` (the server's environment's, by default).
+ * within `limits` (the server's environment's, by default), on Linux unless `o.platform` says another system.
+ * `specs` gets the sandbox each job below full access asked for.
  */
-function standInJobs(limits: Partial<JobDeps['limits']> = {}) {
+function standInJobs(limits: Partial<JobDeps['limits']> = {}, o: { platform?: NodeJS.Platform } = {}) {
+  const specs: RelaySandboxSpec[] = [];
   const runs: { onStdout?: (b: Buffer) => void; end: (r?: Partial<SpawnResult>) => void }[] = [];
   const run = (o: { signal?: AbortSignal; onStdout?: (b: Buffer) => void }) =>
     new Promise<SpawnResult>((resolve) => {
@@ -76,11 +79,13 @@ function standInJobs(limits: Partial<JobDeps['limits']> = {}) {
   const deps: JobDeps = {
     ...defaultJobDeps(),
     dataDir: join(root, 'data'),
-    platform: 'linux',
+    platform: o.platform ?? 'linux',
     runShellScript: (_shell, _flags, _script, o) => run(o),
     runProcess: (o) => run(o),
-    sandboxCommand: async () =>
-      ({ bin: 'sandboxed', args: [], env: {}, failure: () => undefined, dispose: async () => undefined }) as never,
+    sandboxCommand: async (_bin, _args, _env, spec) => {
+      specs.push(spec);
+      return { bin: 'sandboxed', args: [], env: {}, failure: () => undefined, dispose: async () => undefined } as never;
+    },
     makeRunDirs: () => {
       mkdirSync(join(root, 'tmp'), { recursive: true });
       const tmp = mkdtempSync(join(root, 'tmp', 'run-'));
@@ -91,7 +96,7 @@ function standInJobs(limits: Partial<JobDeps['limits']> = {}) {
   };
   const manager = new JobManager(deps);
   orchestrator.useJobs(manager);
-  return { manager, runs };
+  return { manager, runs, specs };
 }
 
 const solo = (permission: 'edit' | 'full' | 'read-only' = 'edit') => {
@@ -571,6 +576,48 @@ describe('background jobs in a conversation', () => {
       expect(textOf(conv.messages.at(-1)!)).toContain('could not start');
       failing.mockRestore();
     }));
+
+  // A Windows folder as the desktop app names it is a POSIX path, which a Windows test run has none of.
+  it.skipIf(process.platform === 'win32')(
+    'keeps the Windows folders the desktop app names (WSL2) from a job below full access, and gives native Windows no job tools',
+    () =>
+      withLang('en', async () => {
+        // In WSL2, the server's environment names the Windows folders agents may not reach (RELAY_WINDOWS_PROTECTED).
+        const appData = mkdtempSync(join(root, 'AppData-'));
+        const was = process.env.RELAY_WINDOWS_PROTECTED;
+        process.env.RELAY_WINDOWS_PROTECTED = JSON.stringify([appData, '/mnt/c/Users/nobody/AppData']);
+        try {
+          const grants = fakeGateway();
+          const { runs, specs } = standInJobs();
+          settings.setJobs(true);
+          const conv = solo();
+          startsJob(grants);
+          await orchestrator.send(conv.id, 'train it');
+          await finish(conv.id);
+          expect(grants.at(-1)!.groups).toContain('jobs');
+          expect(specs).toHaveLength(1);
+          // Read-only in the working directory, its results folder alone writable, the Windows folder unreadable
+          // (one that does not exist is left out, as a sandbox may refuse to start for it).
+          expect(specs[0]).toMatchObject({ permission: 'read-only', cwd: conv.settings.cwd, allowedHosts: [] });
+          expect(specs[0]!.protectedPaths).toContain(appData);
+          expect(specs[0]!.protectedPaths).not.toContain('/mnt/c/Users/nobody/AppData');
+          runs[0]!.end({ code: 0 });
+          await vi.waitFor(() => expect(calls).toHaveLength(2));
+          await finish(conv.id);
+
+          // On Windows itself (the desktop app's server where WSL2 cannot run) a turn gets no job tools.
+          const native = fakeGateway();
+          standInJobs({}, { platform: 'win32' });
+          const onWindows = solo();
+          await orchestrator.send(onWindows.id, 'train it');
+          await finish(onWindows.id);
+          expect(native.flatMap((g) => g.groups)).not.toContain('jobs');
+        } finally {
+          if (was === undefined) delete process.env.RELAY_WINDOWS_PROTECTED;
+          else process.env.RELAY_WINDOWS_PROTECTED = was;
+        }
+      }),
+  );
 
   it('refuses a job past the limits, in the agent’s words', () =>
     withLang('en', async () => {

@@ -2156,7 +2156,7 @@ export const zhTW = {
         '完全存取時不經沙箱，跟成員一樣能做任何事',
         `每次啟動預設會先問你（可以選「一律允許」）；每個對話最多同時 ${l.perChat} 個，整台電腦最多 ${l.running} 個；每個最多跑 ${l.hours} 小時`,
         `每次結束都會叫醒成員、再花一輪的用量；連續 ${l.wakes} 次沒有你的訊息就不再叫醒`,
-        'Harness Relay 停止時，執行中的背景工作也會停止；只能在 macOS 和 Linux 上使用',
+        'Harness Relay 停止時，執行中的背景工作也會停止；可以在 macOS 和 Linux 上使用，Windows 上則要在 WSL2 裡（桌面 App 預設就在 WSL2 裡執行）',
       ],
     },
   },

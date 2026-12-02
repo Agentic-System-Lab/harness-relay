@@ -377,7 +377,7 @@ describe('the job manager', () => {
     slow(20_000),
   );
 
-  it('keeps to its limits, and refuses on native Windows', async () => {
+  it('keeps to its limits, and refuses on native Windows, pointing to WSL2', async () => {
     const { manager, runs } = standIn();
     manager.start(owner, request, place());
     manager.start(owner, request, place());
@@ -394,7 +394,12 @@ describe('the job manager', () => {
     expect(manager.running()).toEqual([]);
     const windows = new JobManager({ ...defaultJobDeps(), dataDir: join(root, 'data'), platform: 'win32' });
     expect(windows.available()).toBe(false);
-    expect(() => windows.start(owner, request, place())).toThrow(/native Windows/);
+    expect(() => windows.start(owner, request, place())).toThrow(/not run on native Windows: Harness Relay runs them in WSL2/);
+    // What Labs' card says there, in both languages: where they do run, and how the desktop app gets there.
+    expect(withLang('en', () => t().jobs.windows)).toContain('Run Harness Relay in WSL2');
+    expect(withLang('en', () => t().jobs.windows)).toContain('Run in WSL2');
+    expect(withLang('zh-TW', () => t().jobs.windows)).toContain('請在 WSL2 裡執行 Harness Relay');
+    expect(withLang('zh-TW', () => t().jobs.windows)).toContain('在 WSL2 中執行');
   });
 
   it("keeps to the limits the server's environment sets (RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING), the defaults without them", async () => {

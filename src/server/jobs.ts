@@ -28,6 +28,9 @@ import { DATA_DIR } from './settings';
  *   the working directory, so it changes no file a turn's snapshot would count as that turn's, and it
  *   reads ignored files there (a dataset, `node_modules`, a virtual environment) as they are;
  * - with full access, without a sandbox, as the agents run.
+ * On Windows they run in WSL2, where the desktop app runs its server by default, as on Linux: the Windows
+ * folders the app protects there are among the protected paths (`protectedReads()`, kept as spelled only,
+ * as for the agents). Native Windows has neither `/bin/sh` nor that sandbox, and runs none (`available()`).
  * Either way through a fixed shell script that reads the command line from the environment, with an
  * environment of its own, never the server's (`checkEnv()`). Its output goes to a log file of its own
  * (`JOB_LIMITS.logBytes` at most) and its end to its card. Nothing outlives the server: a job running
@@ -326,7 +329,15 @@ export class JobManager {
     return this.deps.limits;
   }
 
-  /** Whether jobs can run on this system (not on native Windows, which has no `/bin/sh`). */
+  /** The system its jobs run on, whose sandbox's protected paths they get (`Orchestrator.jobPlace()`). */
+  get platform(): NodeJS.Platform {
+    return this.deps.platform;
+  }
+
+  /**
+   * Whether jobs can run on this system: not on native Windows, which has neither `/bin/sh` nor Harness Relay's
+   * own sandbox. In WSL2 (where the desktop app runs its server on Windows by default) they run as on Linux.
+   */
   available(): boolean {
     return this.deps.platform !== 'win32';
   }
@@ -350,7 +361,8 @@ export class JobManager {
    * `running`; refuses (`JobRefused`) past the limits or on native Windows.
    */
   start(owner: JobOwner, req: JobRequest, place: JobPlace): Job {
-    if (this.deps.platform === 'win32') throw new JobRefused('Background jobs do not run on native Windows yet.');
+    if (this.deps.platform === 'win32')
+      throw new JobRefused('Background jobs do not run on native Windows: Harness Relay runs them in WSL2 only there.');
     const { jobsPerChat, jobsRunning } = this.deps.limits;
     if (this.running(owner.convId).length >= jobsPerChat)
       throw new JobRefused(

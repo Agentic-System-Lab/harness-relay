@@ -2088,14 +2088,17 @@ export class Orchestrator {
     };
   }
 
-  /** Where a job runs and what it may not reach: as the team checks' commands, in the turn's own folders. */
+  /**
+   * Where a job runs and what it may not reach: as the team checks' commands, in the turn's own folders. In WSL2
+   * the protected paths hold the Windows folders the desktop app names (`windowsProtectedDirs()`).
+   */
   private jobPlace(conv: Conversation, cwd: string, addDirs: string[]): JobPlace {
     const unsandboxed = conv.settings.permission === 'full';
     return {
       cwd,
       extraCwds: addDirs,
       unsandboxed,
-      protectedPaths: unsandboxed ? [] : protectedReads(),
+      protectedPaths: unsandboxed ? [] : protectedReads({ platform: this.jobs.platform }),
       privateRoots: unsandboxed ? [] : privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()),
     };
   }
