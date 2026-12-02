@@ -17,6 +17,7 @@ import { neverReviewed, nothingToReview, userMessages } from '../src/server/appr
 import { byUser } from '../src/server/orchestrator';
 import { blocking, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
+import { retryDelayMs } from '../src/shared/tracking';
 import { alertFor } from '../src/shared/notify';
 import { jobWakesInARow } from '../src/server/jobs';
 
@@ -228,8 +229,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ).toBe(false);
     for (const https of [true, false]) {
       for (const known of [true, false]) {
-        const endpoint = (https ? 'https://' : 'http://') + (known ? 'push.apple.com' : 'example.org');
-        expect(secMod.push_allowed!(https, known, false, true, true)).toBe(endpointProblem(endpoint) === undefined);
+        for (const port of ['', ':8443']) {
+          const endpoint = (https ? 'https://' : 'http://') + (known ? 'push.apple.com' : 'example.org') + port;
+          expect(secMod.push_allowed!(https, known, Boolean(port), true, true)).toBe(endpointProblem(endpoint) === undefined);
+        }
       }
     }
     expect(secMod.path_allowed_in_root!(false, true, true, false, true)).toBe(false);
@@ -248,6 +251,22 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const alternatingBend = list([{ $: 'MsgJobWake' }, { $: 'MsgAutoFix' }, { $: 'MsgJobWake' }]);
     expect(jobWakesInARow(alternatingTs)).toBe(2);
     expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
+  });
+
+  it('retries tracked scheduler ticks after dispatch, including a queued or one-time run', async () => {
+    const model = await load('automations');
+    for (const [enabled, once] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      for (let attempt = 0; attempt <= 3; attempt++) {
+        expect(model.can_retry_tracked!(false, false, attempt, true, true, false, true, enabled, once)).toBe(
+          retryDelayMs(attempt + 1) !== undefined,
+        );
+      }
+    }
+    expect(model.can_retry_tracked!(false, false, 0, true, true, false, false, true, false)).toBe(false);
+    expect(model.can_retry_tracked!(false, false, 0, true, true, false, true, false, false)).toBe(false);
   });
 
   it('checks memory, exploration, notification and publishing gates', async () => {

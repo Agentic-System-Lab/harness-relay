@@ -65,13 +65,13 @@ def http_request_allowed(route: RouteKind, +m: HttpMethod, c: AuthCreds) -> Bool
 def push_allowed(
   is_https: Bool,
   host_in_allowlist: Bool,
-  has_url_creds: Bool,
+  has_url_creds_or_nondefault_port: Bool,
   session_unexpired: Bool,
   session_owned: Bool
 ) -> Bool:
   Bool.and(is_https,
     Bool.and(host_in_allowlist,
-      Bool.and(Bool.not(has_url_creds),
+      Bool.and(Bool.not(has_url_creds_or_nondefault_port),
         Bool.and(session_unexpired, session_owned))))
 
 # Fixed command execution gate (`src/server/fixedCommands.ts`).

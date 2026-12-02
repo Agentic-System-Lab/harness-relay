@@ -399,49 +399,27 @@ def Laws.schedule_without_team_skips(p, q, d, f, r, b):
 def Laws.paused_idle_chat_skips_schedule(q, d, f, b):
   {==}
 
-def Laws.tracked_retry_capped_at_three(s, f, st, d, en, q, wh, extra):
-  match s f st d en q wh:
-    case False{} _ _ _ _ _ _:
+def Laws.tracked_retry_capped_at_three(st, ext, extra, tick, failed, done_, owns, en, once):
+  match st ext:
+    case True{} _:
       {==}
-    case True{} False{} _ _ _ _ _:
+    case False{} True{}:
       {==}
-    case True{} True{} True{} _ _ _ _:
-      {==}
-    case True{} True{} False{} True{} _ _ _:
-      {==}
-    case True{} True{} False{} False{} False{} _ _:
-      {==}
-    case True{} True{} False{} False{} True{} True{} _:
-      {==}
-    case True{} True{} False{} False{} True{} False{} True{}:
-      {==}
-    case True{} True{} False{} False{} True{} False{} False{}:
-      not_lt_zero(extra)
+    case False{} False{}:
+      match extra:
+        case 0n:
+          {==}
+        case 1n+_:
+          {==}
 
-def Laws.tracked_retry_never_after_stop(s, f, d, en, q, wh, a):
-  match s f:
-    case False{} _:
-      {==}
-    case True{} False{}:
-      {==}
-    case True{} True{}:
-      {==}
+def Laws.tracked_retry_never_after_stop(ext, a, tick, failed, done_, owns, en, once):
+  {==}
 
-def Laws.tracked_retry_never_for_webhook(s, f, st, d, en, q, a):
-  match s f st d en q:
-    case False{} _ _ _ _ _:
+def Laws.tracked_retry_never_for_webhook(st, a, tick, failed, done_, owns, en, once):
+  match st:
+    case True{}:
       {==}
-    case True{} False{} _ _ _ _:
-      {==}
-    case True{} True{} True{} _ _ _:
-      {==}
-    case True{} True{} False{} True{} _ _:
-      {==}
-    case True{} True{} False{} False{} False{} _:
-      {==}
-    case True{} True{} False{} False{} True{} True{}:
-      {==}
-    case True{} True{} False{} False{} True{} False{}:
+    case False{}:
       {==}
 
 def Laws.file_watch_never_fires_on_first_check(iu, wc, tw, ch):

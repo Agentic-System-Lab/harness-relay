@@ -52,26 +52,24 @@ def schedule_send_decision(
                     case False{}:
                       SchedQueued{}
 
-# Tracked goal retry eligibility (`Orchestrator.trackedRunEnded()` + `retryTracked()`).
-# Capped at 3 retries (`attempts < 3n`); never retries if stopped, goal done,
-# schedule switched off, queued, run-now, or webhook.
+# Retry admission for a completed tracked run, before comparing its next scheduled time.
+# A queued schedule keeps its tracked run identity. A one-time schedule switches off at dispatch.
 def can_retry_tracked(
-  is_scheduled_tick: Bool,
-  all_replies_failed: Bool,
-  was_stopped: Bool,
-  goal_done: Bool,
-  schedule_enabled: Bool,
-  was_queued: Bool,
-  is_webhook: Bool,
-  attempts: Nat
+  was_stopped: Bool, is_external_event: Bool, attempts: Nat,
+  scheduler_tick: Bool, all_replies_failed: Bool, goal_done: Bool,
+  owns_in_flight_run: Bool, enabled: Bool, is_once: Bool
 ) -> Bool:
-  Bool.and(is_scheduled_tick,
-    Bool.and(all_replies_failed,
-      Bool.and(Bool.not(was_stopped),
-        Bool.and(Bool.not(goal_done),
-          Bool.and(schedule_enabled,
-            Bool.and(Bool.not(was_queued),
-              Bool.and(Bool.not(is_webhook), Nat.is_lt(attempts, 3n))))))))
+  match was_stopped is_external_event:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      False{}
+    case False{} False{}:
+      Bool.and(Nat.is_lt(attempts, 3n),
+        Bool.and(scheduler_tick,
+          Bool.and(all_replies_failed,
+            Bool.and(Bool.not(goal_done),
+              Bool.and(owns_in_flight_run, Bool.or(enabled, is_once))))))
 
 # File-watcher decision (`checkFiles()` in src/server/watch.ts).
 type WatchAction is Data:

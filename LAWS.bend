@@ -344,35 +344,38 @@ law paused_idle_chat_skips_schedule:
   {Auto.schedule_send_decision(Auto.TeamReady{}, False{}, True{}, q, d, f, b) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
 
 law tracked_retry_capped_at_three:
-  for s: Bool
-  for f: Bool
   for st: Bool
-  for d: Bool
-  for en: Bool
-  for q: Bool
-  for wh: Bool
+  for ext: Bool
   for extra: Nat
-  {Auto.can_retry_tracked(s, f, st, d, en, q, wh, 3n+extra) == False{} : Bool}
+  for tick: Bool
+  for failed: Bool
+  for done_: Bool
+  for owns: Bool
+  for en: Bool
+  for once: Bool
+  {Auto.can_retry_tracked(st, ext, 3n+extra, tick, failed, done_, owns, en, once) == False{} : Bool}
 
 law tracked_retry_never_after_stop:
-  for s: Bool
-  for f: Bool
-  for d: Bool
-  for en: Bool
-  for q: Bool
-  for wh: Bool
+  for ext: Bool
   for a: Nat
-  {Auto.can_retry_tracked(s, f, True{}, d, en, q, wh, a) == False{} : Bool}
+  for tick: Bool
+  for failed: Bool
+  for done_: Bool
+  for owns: Bool
+  for en: Bool
+  for once: Bool
+  {Auto.can_retry_tracked(True{}, ext, a, tick, failed, done_, owns, en, once) == False{} : Bool}
 
 law tracked_retry_never_for_webhook:
-  for s: Bool
-  for f: Bool
   for st: Bool
-  for d: Bool
-  for en: Bool
-  for q: Bool
   for a: Nat
-  {Auto.can_retry_tracked(s, f, st, d, en, q, True{}, a) == False{} : Bool}
+  for tick: Bool
+  for failed: Bool
+  for done_: Bool
+  for owns: Bool
+  for en: Bool
+  for once: Bool
+  {Auto.can_retry_tracked(st, True{}, a, tick, failed, done_, owns, en, once) == False{} : Bool}
 
 law file_watch_never_fires_on_first_check:
   for iu: Bool
