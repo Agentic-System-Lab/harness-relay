@@ -1600,10 +1600,13 @@ export function createApp({
       // Refused before it is made, then as it is (links resolved).
       const before = relayFolderRefusal({ permission: 'edit', cwd: expanded }, agentFolderOptions(settings));
       if (before) throw new HttpError(400, before);
+      const sameRoot = (a: string, b: string) => foldCase(realPath(a)) === foldCase(realPath(b));
       const candidate = realPath(expanded);
       const hadBefore = group.task?.root ?? store.getGroup(group.id)?.task?.root;
-      if (hadBefore && hadBefore !== candidate) throw new HttpError(409, t().projectRootSet);
-      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root === candidate)) throw new HttpError(409, t().projectRootTaken);
+      if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
+      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root && sameRoot(g.task.root, candidate))) {
+        throw new HttpError(409, t().projectRootTaken);
+      }
       // Never mkdirSync a new folder inside an existing repository (which projectRoot() would reject anyway).
       if (b.createRoot === true && !existsSync(candidate)) {
         let anc = dirname(candidate);
@@ -1616,10 +1619,13 @@ export function createApp({
       const asked = validDirectories(b.root, undefined, b.createRoot === true, 'root').cwd;
       const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
       if (refused) throw new HttpError(400, refused);
-      root = await projectRoot(asked);
+      const resolvedRoot = await projectRoot(asked);
+      root = resolvedRoot;
       const had = group.task?.root ?? store.getGroup(group.id)?.task?.root;
-      if (had && had !== root) throw new HttpError(409, t().projectRootSet);
-      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root === root)) throw new HttpError(409, t().projectRootTaken);
+      if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
+      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root && sameRoot(g.task.root, resolvedRoot))) {
+        throw new HttpError(409, t().projectRootTaken);
+      }
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.dropProjectPlan(group.id);

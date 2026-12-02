@@ -42,6 +42,7 @@ def route_auth_ok(route: RouteKind, m: HttpMethod, c: AuthCreds) -> Bool:
       True{}
     case RouteWebhook{} MethodWrite{} AuthCreds{_, _, _, _, _, True{}, _}:
       True{}
+    # POST /api/oauth/callback: JSON POST sent by the browser's /oauth/callback page with code + state.
     case RouteOAuthCallback{} MethodWrite{} AuthCreds{_, _, _, _, _, _, True{}}:
       True{}
     case _ _ _:

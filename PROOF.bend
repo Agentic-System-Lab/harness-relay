@@ -87,6 +87,12 @@ def Laws.suggested_never_authorizes():
 def Laws.agent_task_wake_never_authorizes():
   {==}
 
+def Laws.user_task_wake_never_authorizes():
+  {==}
+
+def Laws.auto_fix_never_authorizes():
+  {==}
+
 def Laws.job_wake_never_authorizes():
   {==}
 
@@ -652,8 +658,8 @@ def Laws.suggestion_without_safe_edit_is_readonly_deny(hf):
     case False{}:
       {==}
 
-def Laws.stopped_reply_never_alerts(init, hnn, nr):
-  match init hnn nr:
+def Laws.stopped_reply_never_alerts(init, hns, nr):
+  match init hns nr:
     case True{} _ _:
       {==}
     case False{} True{} True{}:

@@ -1534,12 +1534,17 @@ export async function diffText(root: string, base: string, head: string, folder?
  * context lines (`-U0`) so that secret scanning inspects every file on its own — unaffected by
  * another file's size, binary NUL bytes, git C-quoting, or `+++ ` lines inside a hunk.
  */
-export async function addedLinesIn(root: string, base: string, head: string, path: string): Promise<string[]> {
+export async function addedLinesIn(
+  root: string,
+  base: string,
+  head: string,
+  path: string,
+): Promise<{ lines: string[]; truncated: boolean }> {
   const r = await inStore(root, ['diff', '--no-color', '--no-renames', '--text', '-U0', base, head, '--', `:(literal)${path}`], {
     maxCapture: MAX_OUTPUT_BYTES,
     keepStart: true,
   });
-  const added: string[] = [];
+  const lines: string[] = [];
   let inHunk = false;
   for (const line of r.stdout.split('\n')) {
     if (line.startsWith('@@ ')) {
@@ -1547,9 +1552,9 @@ export async function addedLinesIn(root: string, base: string, head: string, pat
       continue;
     }
     if (!inHunk) continue;
-    if (line.startsWith('+')) added.push(line.slice(1));
+    if (line.startsWith('+')) lines.push(line.slice(1));
   }
-  return added;
+  return { lines, truncated: r.stdoutTruncated };
 }
 
 /**

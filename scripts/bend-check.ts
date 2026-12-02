@@ -7,24 +7,44 @@
  *   npx tsx scripts/bend-check.ts [--verdict]
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
-export function findBendBinary(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const explicit = env.BEND_BIN?.trim();
-  if (explicit && existsSync(explicit)) return explicit;
-  const homeBin = join(env.BEND_HOME?.trim() || join(homedir(), '.bend'), 'bin', 'bend');
-  if (existsSync(homeBin)) return homeBin;
+function isExecutableFile(p: string, platform: NodeJS.Platform): boolean {
+  if (!existsSync(p)) return false;
+  if (platform === 'win32') return true;
   try {
-    const found = execFileSync('which', ['bend'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return found || undefined;
+    accessSync(p, constants.X_OK);
+    return true;
   } catch {
-    return undefined;
+    return false;
   }
+}
+
+export function findBendBinary(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
+  const explicit = env.BEND_BIN?.trim();
+  if (explicit && isExecutableFile(explicit, platform)) return explicit;
+  const names = platform === 'win32' ? ['bend.exe', 'bend.cmd', 'bend'] : ['bend'];
+  const bendHome = env.BEND_HOME?.trim() || join(homedir(), '.bend');
+  for (const name of names) {
+    const candidate = join(bendHome, 'bin', name);
+    if (isExecutableFile(candidate, platform)) return candidate;
+  }
+  const pathEnv = env.PATH ?? env.Path ?? '';
+  const pathSep = platform === 'win32' ? ';' : delimiter;
+  for (const dir of pathEnv.split(pathSep)) {
+    const trimmed = dir.trim().replace(/^"|"$/g, '');
+    if (!trimmed) continue;
+    for (const name of names) {
+      const candidate = join(trimmed, name);
+      if (isExecutableFile(candidate, platform)) return candidate;
+    }
+  }
+  return undefined;
 }
 
 export function checkBendProofs(bin: string, verdict = false): string {

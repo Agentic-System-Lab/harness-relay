@@ -1,19 +1,24 @@
 /*
- * Regression tests for the 8 vulnerabilities uncovered and verified during the Bend 2 formalization audit:
- *   VULN-1: taskWake/autoFix misattributed as human user messages (approvalReview, reviewer, planner, prompt, followUp, suggestions)
+ * Regression tests for the 8 vulnerabilities uncovered and verified during the Bend 2 formalization audit,
+ * plus coverage of the follow-up review findings:
+ *   VULN-1: taskWake/autoFix/suggested misattributed as human user messages
+ *           (approvalReview, reviewer, planner, prompt, followUp, suggestions, memory.sourceOf, orchestrator.postUserMessage)
  *   VULN-2: wakesInARow / jobWakesInARow mutual cap-reset ping-pong loop
- *   VULN-3: secretsInChange bypasses (secret directory segments, C-quoted filenames, >1 MB truncation, `++ ` hunk header spoofing, NUL/binary files)
+ *   VULN-3: secretsInChange bypasses (secret directory segments, C-quoted paths, >1 MB truncation, `++ ` hunk header spoofing,
+ *           NUL/binary files, known secrets, and no false positives on deleted files)
  *   VULN-4: checkReorganize allowing project renames
- *   VULN-5: PUT /api/conversations/:id/group corrupting metadata/settings on failed multi-chat family move
- *   VULN-6: case-insensitive ENV_FILE, case-insensitive .git in walk/secretFilesIn, dangling symlink handling in copyOne
- *   VULN-7: projectDenials worktree isolation race for sibling project chats not yet having written
- *   VULN-8: PUT /api/groups/:id/task creating folders / running git init before validating goal or root conflicts
+ *   VULN-5: PUT /api/conversations/:id/group atomicity, SSE rollback emission, and extraCwds stripping when cwd === root
+ *   VULN-6: case-insensitive ENV_FILE, case-insensitive .git in walk/secretFilesIn/copyChatFiles, dangling symlink safety in copyOne
+ *   VULN-7: projectDenials worktree slot isolation, startPlannedThreads slot cleanup, and JobManager ownInPrivate -> spec.readOnly
+ *   VULN-8: PUT /api/groups/:id/task validation before disk creation / git init, and case-folded root comparison on macOS/Windows
  */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import type { ChatMessage, Conversation, ConversationGroup, TaskCard } from '../src/shared/types';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatMessage, Conversation, ConversationGroup, MemoryNote, ServerEvent, TaskCard } from '../src/shared/types';
+import type { JobDeps } from '../src/server/jobs';
+import type { RelaySandboxSpec } from '../src/server/relaySandbox';
 import { followUpSources } from '../src/shared/followUp';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-sec-')));
@@ -26,13 +31,15 @@ const { removeTree } = await import('../src/server/fsRemove');
 const { checkReorganize } = await import('../src/server/grouping');
 const { Hub } = await import('../src/server/hub');
 const { withLang } = await import('../src/server/i18n');
-const { jobWakesInARow } = await import('../src/server/jobs');
+const { JobManager, defaultJobDeps, jobWakesInARow } = await import('../src/server/jobs');
+const { LongTermMemory } = await import('../src/server/memory');
 const { Orchestrator } = await import('../src/server/orchestrator');
 const { historyForLead } = await import('../src/server/planner');
-const { renderMessage } = await import('../src/server/prompt');
+const { buildTurnPrompt, renderMessage } = await import('../src/server/prompt');
 const { copyChatFiles, projectHead, projectRoot, secretFilesIn, secretsInChange } = await import('../src/server/projectFolders');
 const { knownSecrets } = await import('../src/server/projectSecrets');
 const { ProviderService } = await import('../src/server/providers');
+const { relaySandboxPaths } = await import('../src/server/relaySandbox');
 const { reviewMaterial } = await import('../src/server/reviewer');
 const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
@@ -67,13 +74,14 @@ const baseConv = (messages: ChatMessage[]): Conversation => ({
   worktrees: {},
 });
 
-describe('VULN-1: synthetic Relay messages (taskWake, autoFix, job) never pass as human user words', () => {
-  it('excludes taskWake and autoFix from Approve-for-me userMessages and keeps the suggested-only guard intact', () => {
+describe('VULN-1: synthetic Relay messages (taskWake, autoFix, job, suggested) never pass as human user words', () => {
+  it('excludes taskWake (agent and board byUser), autoFix, job, and suggested from Approve-for-me userMessages', () => {
     const msgs: ChatMessage[] = [
       mkMsg('Explore refactoring auth', { suggested: true }),
       mkMsg('The project "Launch" has new messages for this chat: read them first, then carry on.', {
         taskWake: { attempt: 1, of: 3 },
       }),
+      mkMsg('User clicked Wake on the project board.', { taskWake: { byUser: true } }),
       mkMsg('Fix the failing team checks.', { autoFix: { attempt: 1, of: 3 } }),
       mkMsg('Background job finished', { eventSource: 'job' }),
     ];
@@ -90,8 +98,9 @@ describe('VULN-1: synthetic Relay messages (taskWake, autoFix, job) never pass a
     expect(prompt).not.toContain('<user_message>');
   });
 
-  it('labels agent taskWake and autoFix as Harness Relay in reviewer, planner, prompt, followUp, and suggestions', () => {
+  it('labels agent taskWake and autoFix as Harness Relay while preserving byUser taskWake in reviewer/planner and emitting answered cues in prompt', () => {
     const agentWake = mkMsg('Project wake text', { taskWake: { attempt: 1, of: 3 }, createdAt: 200 });
+    const userWake = mkMsg('Board wake by user', { taskWake: { byUser: true }, createdAt: 205 });
     const autoFix = mkMsg('Auto-fix text', { autoFix: { attempt: 1, of: 3 }, createdAt: 210 });
     const reply: ChatMessage = {
       id: 'r1',
@@ -102,21 +111,72 @@ describe('VULN-1: synthetic Relay messages (taskWake, autoFix, job) never pass a
       parts: [{ type: 'text', text: 'Done.' }],
       status: 'done',
     };
-    const conv = baseConv([agentWake, autoFix, reply]);
+    const conv = baseConv([agentWake, userWake, autoFix, reply]);
 
     const rev = reviewMaterial(conv.messages);
     expect(rev.recent).toContain('<message from="harness-relay">\nProject wake text');
+    expect(rev.recent).toContain('<message from="user">\nBoard wake by user');
     expect(rev.recent).toContain('<message from="harness-relay">\nAuto-fix text');
-    expect(rev.recent).not.toContain('<message from="user">');
 
     const hist = historyForLead(conv.messages);
     expect(hist).toContain('[Harness Relay (project message)]: Project wake text');
+    expect(hist).toContain('[User]: Board wake by user');
     expect(hist).toContain('[Harness Relay (team checks)]: Auto-fix text');
 
     expect(renderMessage(conv, agentWake)).toContain('<message from="user" via="project">');
+    const answeredPrompt = buildTurnPrompt(conv, conv.agents[0]!, [agentWake, autoFix], false, {
+      mode: 'roundtable',
+      round: 1,
+      rounds: 1,
+      answered: true,
+    });
+    expect(answeredPrompt).toContain('via="project"');
+    expect(answeredPrompt).toContain('via="team-checks"');
+
     expect(followUpSources(baseConv([agentWake, reply]))).toEqual([]);
     expect(followUpSources(baseConv([mkMsg('job', { eventSource: 'job' }), reply]))).toEqual([]);
-    expect(chatExcerpt(conv, 0, false, 4000, 'c1')).toBeUndefined();
+    expect(chatExcerpt(baseConv([agentWake, autoFix, reply]), 0, false, 4000, 'c1')).toBeUndefined();
+  });
+
+  it('excludes autoFix and both taskWake forms from LongTermMemory.sourceOf', () => {
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const store = new Store(db);
+    const memory = new LongTermMemory(store, settings);
+
+    const human = mkMsg('Remember we deploy to eu-west-1', { id: 'm-human', createdAt: 100 });
+    const agentWake = mkMsg('Project wake text', { id: 'm-aw', taskWake: { attempt: 1, of: 3 }, createdAt: 110 });
+    const userWake = mkMsg('Board wake text', { id: 'm-uw', taskWake: { byUser: true }, createdAt: 120 });
+    const autoFix = mkMsg('Auto-fix text', { id: 'm-af', autoFix: { attempt: 1, of: 3 }, createdAt: 130 });
+    const reply: ChatMessage = {
+      id: 'm-reply',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: 140,
+      parts: [{ type: 'text', text: 'Noted eu-west-1.' }],
+      status: 'done',
+    };
+    const conv = baseConv([human, agentWake, userWake, autoFix, reply]);
+    store.create(conv);
+
+    const note: MemoryNote = {
+      id: 'n1',
+      text: 'Deploy target is eu-west-1',
+      state: 'active',
+      basis: 'user',
+      author: { kind: 'agent', name: 'Alice', provider: 'claude' },
+      conversationId: conv.id,
+      messageId: reply.id,
+      createdAt: 150,
+      updatedAt: 150,
+    };
+    const src = (
+      memory as unknown as {
+        sourceOf(n: MemoryNote): { title: string; messages: { from: string; text: string }[] } | undefined;
+      }
+    ).sourceOf(note);
+    expect(src?.messages.map((m) => m.text)).toEqual(['Remember we deploy to eu-west-1', 'Noted eu-west-1.']);
   });
 });
 
@@ -142,11 +202,13 @@ describe('VULN-2: wakesInARow and jobWakesInARow cannot reset each other', () =>
   });
 });
 
-describe('VULN-3: secretsInChange catches directory segments, C-quoted paths, >1 MB diffs, +++ lines, and NUL bytes', () => {
-  it('catches all five bypass vectors in real git worktrees', async () => {
+describe('VULN-3: secretsInChange catches directory segments, C-quoted paths, >1 MB diffs, +++ lines, NUL bytes, and known secrets', () => {
+  it('catches all bypass vectors and known secrets while ignoring deleted files', async () => {
     const repoDir = join(root, 'sec-scan-repo');
     mkdirSync(repoDir, { recursive: true });
     writeFileSync(join(repoDir, 'README.md'), 'init\n');
+    // Seed a secret-named file in the base commit that the chat will DELETE (must not false-positive).
+    writeFileSync(join(repoDir, '.env'), 'OLD_SECRET=sk-proj-OldDeletedKey123456789012345678\n');
     setRepoStore(join(root, 'sec-repos'));
     await projectRoot(repoDir);
     const head = await projectHead(repoDir);
@@ -154,11 +216,17 @@ describe('VULN-3: secretsInChange catches directory segments, C-quoted paths, >1
     await createWorktree(repoDir, wt, 'relay/sec/@team', head.commit);
 
     const fakeKey = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz123456';
+    const knownVal = 'MyProjectCustomSecretValue999';
+    // Remove base .env so it appears as status 'D'
+    removeTree(join(wt, '.env'));
     // (3a) Secret directory segment with innocent filename
     mkdirSync(join(wt, 'secrets'), { recursive: true });
     writeFileSync(join(wt, 'secrets', 'config.json'), '{"ok":true}\n');
-    // (3b) Filename with quotes that git C-quotes as +++ "b/..."
-    writeFileSync(join(wt, 'note"quoted.txt'), `token=${fakeKey}\n`);
+    // (3b) Non-ASCII path that git C-quotes across ALL platforms (and literal quote on POSIX)
+    writeFileSync(join(wt, '秘密.txt'), `token=${fakeKey}\n`);
+    if (process.platform !== 'win32') {
+      writeFileSync(join(wt, 'note"quoted.txt'), `token=${fakeKey}\n`);
+    }
     // (3c) >1.1 MB padding file sorted first (`aaa-pad.txt`) followed by secret in `zzz-secret.txt`
     writeFileSync(join(wt, 'aaa-pad.txt'), 'a'.repeat(1_150_000) + '\n');
     writeFileSync(join(wt, 'zzz-secret.txt'), `key=${fakeKey}\n`);
@@ -166,18 +234,24 @@ describe('VULN-3: secretsInChange catches directory segments, C-quoted paths, >1
     writeFileSync(join(wt, 'hunk-spoof.txt'), `++ fake header line\n${fakeKey}\n`);
     // (3e) File containing a NUL byte (binary without --text) plus secret
     writeFileSync(join(wt, 'bin-secret.dat'), Buffer.from(`header\0binary\n${fakeKey}\n`));
+    // (3f) File containing a caller-provided `known` secret value (not a standard API key prefix)
+    writeFileSync(join(wt, 'custom-secret.txt'), `export MY_VAL=${knownVal}\n`);
 
     await commitWorktree(repoDir, wt, 'relay/sec/@team', 'add test files');
     const tip = await worktreeHead(repoDir, 'relay/sec/@team');
     const changed = await diffFiles(repoDir, head.commit, tip);
 
-    const found = await withLang('en', () => secretsInChange(repoDir, head.commit, tip, changed, []));
+    const found = await withLang('en', () => secretsInChange(repoDir, head.commit, tip, changed, [knownVal]));
     const joined = found.join('\n');
     expect(joined).toContain('secrets/config.json');
-    expect(joined).toContain('note"quoted.txt');
+    expect(joined).toContain('秘密.txt');
+    if (process.platform !== 'win32') expect(joined).toContain('note"quoted.txt');
     expect(joined).toContain('zzz-secret.txt');
     expect(joined).toContain('hunk-spoof.txt');
     expect(joined).toContain('bin-secret.dat');
+    expect(joined).toContain('custom-secret.txt');
+    // Deleted .env must NOT trigger a false positive
+    expect(joined).not.toContain('.env');
   });
 });
 
@@ -211,27 +285,35 @@ describe('VULN-4: checkReorganize refuses renaming a project', () => {
 });
 
 describe('VULN-6: case-insensitive ENV_FILE, .git exclusion, and dangling symlink safety in copyChatFiles', () => {
-  it('reads uppercase .ENV files in knownSecrets', () => {
+  it('reads uppercase .ENV files in knownSecrets and skips .GIT in secretFilesIn and copyChatFiles', async () => {
     const dir = join(root, 'env-case');
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(dir, '.GIT'), { recursive: true });
     writeFileSync(join(dir, '.ENV'), 'API_TOKEN=SuperSecretValue123!\n');
+    writeFileSync(join(dir, '.GIT', 'credentials'), 'ignore-git-internal');
+    writeFileSync(join(dir, 'normal.txt'), 'ok\n');
     const secrets = knownSecrets({ folders: [dir], env: {}, saved: [] });
     expect(secrets).toContain('SuperSecretValue123!');
+
+    // .GIT directory is skipped by secretFilesIn (only .ENV is reported)
+    expect(secretFilesIn(dir)).toEqual([join(dir, '.ENV')]);
+
+    // .GIT directory is NOT copied by copyChatFiles
+    const dst = join(root, 'env-case-dst');
+    mkdirSync(dst, { recursive: true });
+    expect(await copyChatFiles(dir, dst)).toBe(1);
+    expect(existsSync(join(dst, '.GIT'))).toBe(false);
+    expect(existsSync(join(dst, 'normal.txt'))).toBe(true);
   });
 
-  it('skips .GIT directories in secretFilesIn and handles dangling symlinks safely in copyChatFiles', async () => {
+  it.skipIf(process.platform === 'win32')('handles dangling symlinks safely in copyChatFiles and reports accurate count', async () => {
     const dir = join(root, 'vuln6');
     const src = join(dir, 'src');
     const dst = join(dir, 'dst');
-    mkdirSync(join(src, '.GIT'), { recursive: true });
     mkdirSync(join(src, 'sub'), { recursive: true });
     mkdirSync(dst, { recursive: true });
-    writeFileSync(join(src, '.GIT', 'credentials'), 'ignore-git-internal');
     writeFileSync(join(src, 'sub', 'a.txt'), 'from-src');
     writeFileSync(join(src, 'target.txt'), 'from-src-root');
-
-    // .GIT directory is skipped by secretFilesIn
-    expect(secretFilesIn(src)).toEqual([]);
+    writeFileSync(join(src, 'good.txt'), 'written');
 
     // Dangling symlinks in dst (both as file and as intermediate directory) must NOT throw or write outside dst
     const outsideTarget = join(dir, 'outside-must-not-exist.txt');
@@ -239,15 +321,18 @@ describe('VULN-6: case-insensitive ENV_FILE, .git exclusion, and dangling symlin
     symlinkSync(outsideTarget, join(dst, 'target.txt'));
     symlinkSync(outsideDir, join(dst, 'sub'));
 
-    await expect(copyChatFiles(src, dst)).resolves.toBe(2);
+    // Only good.txt is actually written; the two dangling symlink targets are skipped cleanly.
+    await expect(copyChatFiles(src, dst)).resolves.toBe(1);
     expect(existsSync(outsideTarget)).toBe(false);
     expect(existsSync(outsideDir)).toBe(false);
+    expect(existsSync(join(dst, 'good.txt'))).toBe(true);
   });
 });
 
-describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, isolation, and validation order', () => {
+describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, isolation, naming, and validation order', () => {
   let app: ReturnType<typeof createApp>;
   let store: InstanceType<typeof Store>;
+  let hub: InstanceType<typeof Hub>;
   let orchestrator: InstanceType<typeof Orchestrator>;
 
   const HOST = { host: '127.0.0.1:8787' };
@@ -262,7 +347,7 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     const db = openDatabase(':memory:');
     const settings = new SettingsStore(db);
     store = new Store(db);
-    const hub = new Hub();
+    hub = new Hub();
     orchestrator = new Orchestrator(store, hub, settings);
     app = createApp({
       auth: null,
@@ -275,7 +360,51 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     });
   });
 
-  it('VULN-8: PUT /api/groups/:id/task does not create dirs or run git init when goal is missing or root conflicts', async () => {
+  it('VULN-1 (postUserMessage): skips auto-naming and AutoGrouper on taskWake/autoFix, then names/sorts on first real human message', () => {
+    const conv: Conversation = {
+      id: 'v1-naming',
+      title: 'New chat',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: root },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(conv);
+    const grouper = (orchestrator as unknown as { grouper: { start: (...args: unknown[]) => void } }).grouper;
+    const grouperSpy = vi.spyOn(grouper, 'start').mockImplementation(() => undefined);
+
+    const post = (
+      orchestrator as unknown as {
+        postUserMessage(
+          c: Conversation,
+          text: string,
+          files: unknown[],
+          scheduled: boolean,
+          event: Record<string, unknown>,
+          request: unknown,
+          marks: { autoFix?: { attempt: number; of: number }; taskWake?: { attempt: number; of: number } },
+          source?: unknown,
+        ): ChatMessage;
+      }
+    ).postUserMessage.bind(orchestrator);
+
+    post(conv, 'The project has new messages', [], false, {}, undefined, { taskWake: { attempt: 1, of: 3 } });
+    expect(conv.title).toBe('New chat');
+    expect(grouperSpy).not.toHaveBeenCalled();
+
+    post(conv, 'Fix team checks', [], false, {}, undefined, { autoFix: { attempt: 1, of: 3 } });
+    expect(conv.title).toBe('New chat');
+    expect(grouperSpy).not.toHaveBeenCalled();
+
+    post(conv, 'Fix billing timeout', [], false, {}, undefined, {});
+    expect(conv.title).toBe('Fix billing timeout');
+    expect(grouperSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('VULN-8: PUT /api/groups/:id/task validates before touching disk and compares roots case-insensitively on macOS/Windows', async () => {
     const g1 = (await (await send('POST', '/api/groups', { name: 'G1' })).json()) as ConversationGroup;
     const missingDir = join(root, 'v8-should-not-create');
     const res1 = await send('PUT', `/api/groups/${g1.id}/task`, { task: true, root: missingDir, createRoot: true });
@@ -290,9 +419,21 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     expect(existsSync(join(nonRepo, '.git'))).toBe(false);
 
     // Valid root on g1, then g2 trying to steal same root or change g1's root must fail before touching disk
-    const validRoot = join(root, 'v8-valid-root');
+    const validRoot = join(root, 'v8-ValidRoot');
     const resOk = await send('PUT', `/api/groups/${g1.id}/task`, { task: true, goal: 'Build', root: validRoot, createRoot: true });
     expect(resOk.status).toBe(200);
+
+    // On case-insensitive filesystems (macOS/Windows), re-submitting same root with different case must NOT falsely 409,
+    // and another group submitting a case-variant of the same root MUST 409 projectRootTaken.
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      const lowerRoot = join(root, 'v8-validroot');
+      const resSame = await send('PUT', `/api/groups/${g1.id}/task`, { task: true, goal: 'Build v2', root: lowerRoot });
+      expect(resSame.status).toBe(200);
+
+      const g3 = (await (await send('POST', '/api/groups', { name: 'G3' })).json()) as ConversationGroup;
+      const resTaken = await send('PUT', `/api/groups/${g3.id}/task`, { task: true, goal: 'Steal', root: lowerRoot });
+      expect(resTaken.status).toBe(409);
+    }
 
     const otherNewDir = join(root, 'v8-change-root-should-not-create');
     const resSet = await send('PUT', `/api/groups/${g1.id}/task`, { task: true, root: otherNewDir, createRoot: true });
@@ -307,7 +448,7 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     expect(existsSync(insideValid)).toBe(false);
   });
 
-  it('VULN-5: failed multi-chat family move preserves prior project metadata, card assignments, and chat settings', async () => {
+  it('VULN-5: failed multi-chat family move rolls back cleanly with SSE updates; cwd===root strips extraCwds without worktree', async () => {
     const p1Root = join(root, 'v5-p1');
     const p2Root = join(root, 'v5-p2');
     const chat1Old = join(root, 'v5-chat1');
@@ -315,10 +456,7 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     mkdirSync(chat1Old, { recursive: true });
     mkdirSync(chat2Old, { recursive: true });
     writeFileSync(join(chat1Old, 'ok.txt'), 'ok');
-    // Force copy failure on chat2 by placing a file larger than 512 MB? Use a sparse file or a fake error?
-    // Even simpler: a git repo whose git-ls fails isn't needed; create an unreadable file in chat2Old (chmod 000) or test via git!
-    // Wait: on non-root macOS/Linux, a 0o000 file makes openSync fail with EACCES during copyChatFiles!
-    // Let's verify chmod 0o000 works or fallback to spy on copyChatFiles — let's use a non-repo git with invalid permission on a real file.
+
     const g1 = (await (await send('POST', '/api/groups', { name: 'P1' })).json()) as ConversationGroup;
     const g2 = (await (await send('POST', '/api/groups', { name: 'P2' })).json()) as ConversationGroup;
     expect((await send('PUT', `/api/groups/${g1.id}/task`, { task: true, goal: 'Goal 1', root: p1Root, createRoot: true })).status).toBe(
@@ -360,15 +498,21 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     ).json()) as TaskCard;
     expect(card.threadId).toBe(parent.id);
 
-    // Place a >512 MB sparse file in chat2Old so copyChatFiles throws 413 AFTER chat1 prepared cleanly!
-    const huge = join(chat2Old, 'huge.bin');
-    writeFileSync(huge, '');
-    truncateSync(huge, 513 * 1024 * 1024);
+    // Track SSE conversation updates emitted for parent so we verify rollback clears client worktree state too.
+    const parentEvents: ServerEvent[] = [];
+    const unsub = hub.subscribe(parent.id, (e) => parentEvents.push(e));
+    try {
+      const huge = join(chat2Old, 'huge.bin');
+      writeFileSync(huge, '');
+      truncateSync(huge, 513 * 1024 * 1024);
 
-    const res = await send('PUT', `/api/conversations/${parent.id}/group`, { groupId: g2.id, confirmTask: true });
-    expect(res.status).toBe(413);
+      const res = await send('PUT', `/api/conversations/${parent.id}/group`, { groupId: g2.id, confirmTask: true });
+      expect(res.status).toBe(413);
+    } finally {
+      unsub();
+    }
 
-    // Prior project membership, purpose, card assignment, cwd, extraCwds, and worktrees MUST all be intact!
+    // Prior project membership, purpose, card assignment, cwd, extraCwds, worktrees, AND last SSE event MUST all be clean!
     expect(store.familyGroupOf(parent.id)).toBe(g1.id);
     expect(store.familyGroupOf(child.id)).toBe(g1.id);
     expect(store.get(parent.id)!.settings.cwd).toBe(chat1Old);
@@ -376,9 +520,33 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     expect(store.get(parent.id)!.worktrees['@team']).toBeUndefined();
     expect(store.taskThreads(g1.id).find((th) => th.id === parent.id)?.purpose).toBe('Keep this purpose');
     expect(store.taskCard(g1.id, card.id)?.threadId).toBe(parent.id);
+    const lastConvEvent = [...parentEvents].reverse().find((e) => e.type === 'conversation');
+    if (lastConvEvent && lastConvEvent.type === 'conversation') {
+      expect(lastConvEvent.worktrees['@team']).toBeUndefined();
+    }
+
+    // Also test moving a chat whose cwd === root already, with extraCwds: strips extraCwds without creating a worktree.
+    const p2ActualRoot = store.getGroup(g2.id)!.task!.root!;
+    const alreadyInRoot: Conversation = {
+      id: 'v5-same-root',
+      title: 'Already In Root',
+      createdAt: 3,
+      updatedAt: 3,
+      agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: p2ActualRoot, extraCwds: [chat1Old] },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(alreadyInRoot);
+    const resStrip = await send('PUT', `/api/conversations/${alreadyInRoot.id}/group`, { groupId: g2.id, confirmTask: true });
+    expect(resStrip.status).toBe(200);
+    expect(store.get(alreadyInRoot.id)!.settings.cwd).toBe(p2ActualRoot);
+    expect(store.get(alreadyInRoot.id)!.settings.extraCwds).toBeUndefined();
+    expect(store.get(alreadyInRoot.id)!.worktrees['@team']).toBeUndefined();
   });
 
-  it('VULN-7: reserves sibling project chat worktree slots so projectDenials denies siblings before their first write turn', async () => {
+  it('VULN-7: reserves sibling slots, cleans up failed startPlannedThreads slots, and lets JobManager read only its own worktree', async () => {
     const pRoot = join(root, 'v7-proj');
     const g = (await (await send('POST', '/api/groups', { name: 'Iso' })).json()) as ConversationGroup;
     expect((await send('PUT', `/api/groups/${g.id}/task`, { task: true, goal: 'Isolate', root: pRoot, createRoot: true })).status).toBe(
@@ -404,20 +572,106 @@ describe('VULN-5, VULN-7, VULN-8: API & Orchestrator project folder atomicity, i
     await orchestrator.giveProjectFolder(c1.id, pRoot);
     await orchestrator.giveProjectFolder(c2.id, pRoot);
 
-    // Neither chat has run a write turn yet, yet c2's worktree slot MUST exist and be denied for c1!
-    const c2Slot = join(root, 'data', 'worktrees', c2.id);
+    const worktreesRoot = join(root, 'data', 'worktrees');
+    const c1Slot = join(worktreesRoot, c1.id);
+    const c2Slot = join(worktreesRoot, c2.id);
     expect(existsSync(c2Slot)).toBe(true);
     const denials = (orchestrator as unknown as { projectDenials(c: Conversation): string[] }).projectDenials(c1);
     expect(denials).toContain(c2Slot);
-    expect(denials).not.toContain(join(root, 'data', 'worktrees', c1.id));
+    expect(denials).not.toContain(c1Slot);
 
-    // And jobPlace includes the worktrees root in privateRoots so jobs cannot read future worktrees either!
+    // jobPlace includes worktreesRoot in privateRoots; verify JobManager passes own worktree in spec.readOnly
+    // so relaySandboxPaths includes own worktree in allowRead while keeping worktreesRoot in denyRead!
+    const ownWt = join(c1Slot, '@team-hash', 'repo');
+    mkdirSync(ownWt, { recursive: true });
     const jobPlace = (
       orchestrator as unknown as {
-        jobPlace(c: Conversation, cwd: string, addDirs: string[]): { privateRoots: string[]; protectedPaths: string[] };
+        jobPlace(
+          c: Conversation,
+          cwd: string,
+          addDirs: string[],
+        ): { cwd: string; extraCwds: string[]; privateRoots: string[]; protectedPaths: string[] };
       }
-    ).jobPlace(c1, pRoot, []);
-    expect(jobPlace.privateRoots).toContain(join(root, 'data', 'worktrees'));
+    ).jobPlace(c1, ownWt, []);
+    expect(jobPlace.privateRoots).toContain(worktreesRoot);
     expect(jobPlace.protectedPaths).toContain(c2Slot);
+
+    let capturedSpec: RelaySandboxSpec | undefined;
+    const runDirs = { tmp: join(root, 'job-tmp'), hostTmp: join(root, 'job-host') };
+    mkdirSync(runDirs.tmp, { recursive: true });
+    mkdirSync(runDirs.hostTmp, { recursive: true });
+    const deps: Partial<JobDeps> = {
+      dataDir: join(root, 'data'),
+      platform: 'darwin',
+      makeRunDirs: () => runDirs,
+      sandboxCommand: async (_bin, _args, env, spec) => {
+        capturedSpec = spec;
+        return {
+          bin: '/bin/sh',
+          args: ['-c', 'true'],
+          env,
+          channel: { close: () => undefined } as never,
+          failure: () => undefined,
+          dispose: async () => undefined,
+          run: {} as never,
+        };
+      },
+      runProcess: async () => ({
+        code: 0,
+        signal: null,
+        stdout: '',
+        stdoutBytes: Buffer.alloc(0),
+        stdoutTruncated: false,
+        stdoutSize: 0,
+        stderr: '',
+        aborted: false,
+        timedOut: false,
+      }),
+    };
+    const jobs = new JobManager({ ...defaultJobDeps(), ...deps });
+    const started = jobs.start(
+      { convId: c1.id, agentId: 'a', agentName: 'Alice', messageId: 'm1', unattended: false },
+      { name: 'check', command: 'echo ok', timeoutMin: 5, wake: false },
+      { ...jobPlace, unsandboxed: false },
+    );
+    await jobs.settled();
+    expect(started.part.id).toBeTruthy();
+    expect(capturedSpec).toBeDefined();
+    expect(capturedSpec!.readOnly).toContain(ownWt);
+    const paths = relaySandboxPaths(capturedSpec!, { home: root, dataDir: join(root, 'data') }, runDirs);
+    expect(paths.allowRead).toContain(ownWt);
+    expect(paths.denyRead).toContain(worktreesRoot);
+
+    // startPlannedThreads rollback MUST remove the reserved worktree slot of threads that fail to start.
+    const { readdirSync } = await import('node:fs');
+    const existingChats = new Set(store.list(() => false).map((c) => c.id));
+    const slotsBefore = new Set(readdirSync(worktreesRoot));
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('boom'));
+    const actualRoot = store.getGroup(g.id)!.task!.root!;
+    await expect(
+      (
+        orchestrator as unknown as {
+          startPlannedThreads(
+            groupId: string,
+            threads: { title: string; purpose?: string; message: string }[],
+            settings: Conversation['settings'],
+            suggested: boolean,
+            root?: string,
+          ): Promise<string[]>;
+        }
+      ).startPlannedThreads(
+        g.id,
+        [{ title: 'Will Fail', purpose: 'Test cleanup', message: 'Go' }],
+        { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: actualRoot },
+        false,
+        actualRoot,
+      ),
+    ).rejects.toThrow('boom');
+    sendSpy.mockRestore();
+    // No leftover chat or worktree slot from the failed planned thread
+    expect(store.list(() => false).every((c) => existingChats.has(c.id))).toBe(true);
+    for (const entry of ['v7-chat1', 'v7-chat2']) expect(existsSync(join(worktreesRoot, entry))).toBe(true);
+    const leakedSlots = readdirSync(worktreesRoot).filter((d) => !slotsBefore.has(d));
+    expect(leakedSlots).toEqual([]);
   });
 });

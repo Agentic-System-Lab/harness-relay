@@ -560,12 +560,12 @@ type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
 
 /**
  * Whether the user sent a message themselves (typed it, or answered a card): not their automation's
- * (`scheduled`), nor what Harness Relay sent for a background job's end. One of these reaching a run says
- * they are here.
+ * (`scheduled`), nor what Harness Relay sent by itself (a background job's end, an automatic team-check
+ * fix, an agent-initiated project wake, or a lead-written exploration prompt). One of these reaching a
+ * run says they are here.
  */
-/** Whether a user-authored message was actually written by the human user (not scheduled, job, autoFix, or agent project wake). */
 const byUser = (m: ChatMessage): boolean =>
-  !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !(m.taskWake && !('byUser' in m.taskWake));
+  !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !m.suggested && !(m.taskWake && !('byUser' in m.taskWake));
 
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
 function sendFailure(err: unknown): ScheduledSend {
@@ -3687,10 +3687,26 @@ export class Orchestrator {
       const s = this.store.get(id)?.settings;
       return Boolean(s && (s.cwd !== root || s.extraCwds?.length));
     });
-    if (moving.some((id) => this.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
+    if (moving.some((id) => this.isBusy(id) || this.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
+    // Reserve every moving chat for the full async preparation + commit window so no run, settings change,
+    // or deletion can interleave between copying files and committing the group move.
+    const releases = moving.map((id) => this.reserve(id));
     const prepared: { conv: Conversation; createdWt?: AgentWorktree; copied: number }[] = [];
+    const rollback = async () => {
+      for (const p of prepared) {
+        if (p.createdWt) await this.dropProjectWorktree(p.conv, p.createdWt).catch(() => undefined);
+      }
+    };
     try {
-      for (const id of moving) {
+      // Prepare chats that need a fresh worktree first so a failure never dirties an existing project worktree.
+      const ordered = [...moving].sort((a, b) => {
+        const ca = this.store.get(a);
+        const cb = this.store.get(b);
+        const ha = ca && this.projectWorktree(ca, root) ? 1 : 0;
+        const hb = cb && this.projectWorktree(cb, root) ? 1 : 0;
+        return ha - hb;
+      });
+      for (const id of ordered) {
         const conv = this.store.get(id);
         if (!conv) continue;
         const copyFrom = conv.settings.cwd;
@@ -3709,20 +3725,23 @@ export class Orchestrator {
         }
         prepared.push({ conv, createdWt, copied });
       }
-    } catch (err) {
-      for (const p of prepared) {
-        if (p.createdWt) await this.dropProjectWorktree(p.conv, p.createdWt).catch(() => undefined);
+      if (moving.some((id) => this.isRunning(id) || this.deleting.has(id) || !this.store.get(id))) {
+        throw new HttpError(409, t().projectBusyMove);
       }
+      this.store.moveToGroup(convId, groupId);
+      for (const id of family) this.ensureWorktreeSlot(id);
+      for (const p of prepared) {
+        const { extraCwds: _extra, ...rest } = p.conv.settings;
+        p.conv.settings = { ...rest, cwd: root };
+        this.store.saveMeta(p.conv);
+        if (p.copied || this.store.taskUnshared(p.conv.id) === undefined) this.store.setTaskUnshared(p.conv.id, p.copied > 0);
+        this.emitConversation(p.conv);
+      }
+    } catch (err) {
+      await rollback();
       throw err;
-    }
-    this.store.moveToGroup(convId, groupId);
-    for (const id of family) this.ensureWorktreeSlot(id);
-    for (const p of prepared) {
-      const { extraCwds: _extra, ...rest } = p.conv.settings;
-      p.conv.settings = { ...rest, cwd: root };
-      this.store.saveMeta(p.conv);
-      if (p.copied || this.store.taskUnshared(p.conv.id) === undefined) this.store.setTaskUnshared(p.conv.id, p.copied > 0);
-      this.emitConversation(p.conv);
+    } finally {
+      for (const release of releases) release();
     }
   }
 
@@ -3787,6 +3806,7 @@ export class Orchestrator {
     this.store.deleteWorktree(conv.id, TEAM_WORKTREE, wt.root);
     conv.worktrees[TEAM_WORKTREE] = (conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => w !== wt);
     if (!conv.worktrees[TEAM_WORKTREE]!.length) delete conv.worktrees[TEAM_WORKTREE];
+    this.emitConversation(conv);
   }
 
   /**

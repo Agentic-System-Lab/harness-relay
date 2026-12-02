@@ -51,6 +51,12 @@ law suggested_never_authorizes:
 law agent_task_wake_never_authorizes:
   {Perm.is_user_message_for_approval(Perm.OriginAgentTaskWake{}) == False{} : Bool}
 
+law user_task_wake_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginUserTaskWake{}) == False{} : Bool}
+
+law auto_fix_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginAutoFix{}) == False{} : Bool}
+
 law job_wake_never_authorizes:
   {Perm.is_user_message_for_approval(Perm.OriginJobWake{}) == False{} : Bool}
 
@@ -573,9 +579,9 @@ law suggestion_without_safe_edit_is_readonly_deny:
 
 law stopped_reply_never_alerts:
   for init: Bool
-  for hnn: Bool
+  for hns: Bool
   for nr: Bool
-  {Feat.alert_transition(init, hnn, True{}, nr, Feat.EndStopped{}) == Feat.AlertNone{} : Feat.AlertKind}
+  {Feat.alert_transition(init, False{}, hns, nr, Feat.EndStopped{}) == Feat.AlertNone{} : Feat.AlertKind}
 
 law initial_snapshot_never_alerts:
   for hnn: Bool
