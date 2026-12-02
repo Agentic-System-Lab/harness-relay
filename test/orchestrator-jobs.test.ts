@@ -8,12 +8,12 @@
  *
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
-import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { JOB_LIMITS, type ChatMessage, type GatewayGroup, type JobPart } from '../src/shared/types';
+import { JOB_LIMITS, type ChatMessage, type Conversation, type GatewayGroup, type JobPart } from '../src/shared/types';
 import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
-import { JobManager, defaultJobDeps, jobFolder, type JobDeps } from '../src/server/jobs';
+import { JobManager, defaultJobDeps, jobFolder, type JobDeps, type JobOwner } from '../src/server/jobs';
 import { Outbox } from '../src/server/outbox';
 import type { SpawnResult } from '../src/server/process';
 import {
@@ -354,7 +354,7 @@ describe('background jobs in a conversation', () => {
     await vi.waitFor(() => expect(calls).toHaveLength(3));
     expect(grants.at(-1)!.ctx.unattended).toBe(false);
     runs.at(-1)!.end({ code: 0 });
-    await vi.waitFor(() => expect(conv.queue?.some((m) => m.jobUnattended)).toBe(true));
+    await vi.waitFor(() => expect(conv.queue?.some((m) => m.job?.unattended)).toBe(true));
     release();
     await vi.waitFor(() => expect(calls).toHaveLength(4));
     await finish(conv.id);
@@ -394,6 +394,175 @@ describe('background jobs in a conversation', () => {
       ]);
       expect(started[0]!.status).toBe('running');
       expect(() => orchestrator.stopJob(branch.id, started[0]!.id)).toThrow(expect.objectContaining({ status: 409 }));
+    }));
+
+  /** A job started outside a turn, with its card in `reply`, as one a turn of `owner` started. */
+  const jobIn = (conv: Conversation, reply: ChatMessage, owner: Partial<JobOwner> = {}) => {
+    const job = orchestrator.jobs.start(
+      { convId: conv.id, agentId: 'a', agentName: 'Alice', messageId: reply.id, unattended: false, ...owner },
+      { name: 'train', command: 'x', timeoutMin: 5, wake: true },
+      { cwd: conv.settings.cwd, extraCwds: [], unsandboxed: true, protectedPaths: [], privateRoots: [] },
+    );
+    reply.parts.push(job.part);
+    return job;
+  };
+  const firstReply = (conv: Conversation) => conv.messages.find((m) => m.author.kind === 'agent')!;
+
+  it("drops a job's end that waits in the queue when a Resend drops the reply that started it", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      // Alice asks the user: the chat waits, and a job's end waits with it in the queue.
+      fake.asking.add('Alice');
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      expect(conv.pause).toBeDefined();
+      const job = jobIn(conv, firstReply(conv));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(job.part.woke).toBe('queued'));
+      const question = conv.messages.find((m) => m.author.kind === 'user')!;
+      await orchestrator.resend(conv.id, question.id, 'train it again');
+      await finish(conv.id);
+      expect(conv.queue?.some((m) => m.eventSource === 'job') ?? false).toBe(false);
+      expect(calls.at(-1)!.prompt).not.toContain('via="job"');
+    }));
+
+  it("makes the run a job's end starts the automation's run when one of its runs started the job: its cards wait for the user", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      await orchestrator.send(conv.id, 'first');
+      await finish(conv.id);
+      // The woken member proposes a command to run by hand: from an automation's run, nobody watched it.
+      fake.reply = (_name, prompt) =>
+        prompt.includes('via="job"') ? 'Sign in first.\n\n<interactive reason="To sign in.">npm login</interactive>' : undefined;
+      jobIn(conv, firstReply(conv), { unattended: true, automation: conv.id });
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await finish(conv.id);
+      const card = conv.messages.at(-1)!.parts.find((p) => p.type === 'interactive');
+      expect(card).toMatchObject({ blocked: 'automation' });
+
+      // One a run the user watched started (in another chat: this one waits for the user now): its card can be started.
+      const watched = solo();
+      await orchestrator.send(watched.id, 'first');
+      await finish(watched.id);
+      jobIn(watched, firstReply(watched));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(4));
+      await finish(watched.id);
+      const second = watched.messages.at(-1)!.parts.find((p) => p.type === 'interactive');
+      expect(second).toBeDefined();
+      expect(second).not.toHaveProperty('blocked');
+    }));
+
+  it("keeps a run nobody watches so when a job's end reaches it from the queue, and an answer the user gives goes on as theirs", async () => {
+    const grants = fakeGateway();
+    const { runs } = standInJobs();
+    settings.setJobs(true);
+    const conv = conversation({ mode: 'roundtable', permission: 'edit' });
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    // A job of a member no longer in the team, which an automation's run started: its end wakes the whole team, asking nothing.
+    let release!: () => void;
+    fake.gates = { Alice: new Promise((r) => (release = r)) };
+    jobIn(conv, firstReply(conv), { agentId: 'gone', agentName: 'Carol', unattended: true });
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(calls.at(-1)!.name).toBe('Alice'));
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+    // Meanwhile another job, of Bob's, ends: its end goes into Bob's turn, and is no sign the user is here.
+    jobIn(conv, firstReply(conv), { agentId: 'b', agentName: 'Bob' });
+    runs.at(-1)!.end({ code: 0 });
+    await vi.waitFor(() => expect(conv.queue?.some((m) => m.eventSource === 'job')).toBe(true));
+    release();
+    await vi.waitFor(() => expect(calls.at(-1)!.name).toBe('Bob'));
+    await finish(conv.id);
+    expect(calls.at(-1)!.prompt).toContain('via="job"');
+    expect(grants.at(-1)!.ctx.unattended).toBe(true);
+  });
+
+  it("resumes the member that asked when the user answers, a job's end naming another member waiting beside the answer", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = conversation({ mode: 'roundtable', permission: 'edit' });
+      conv.agents = [agents[0]!, agents[1]!];
+      store.saveMeta(conv);
+      fake.asking.add('Alice');
+      await orchestrator.send(conv.id, 'pick one');
+      await finish(conv.id);
+      expect(conv.pause?.askers).toEqual(['a']);
+      jobIn(conv, firstReply(conv), { agentId: 'b', agentName: 'Bob' });
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(conv.queue?.some((m) => m.eventSource === 'job')).toBe(true));
+      calls.length = 0;
+      await orchestrator.send(conv.id, 'ANSWER: A');
+      await finish(conv.id);
+      // Alice goes on with the answer (the job's end, which names Bob, is not the user's reply).
+      expect(calls[0]!.name).toBe('Alice');
+      expect(calls[0]!.prompt).toContain(
+        'You asked the user a question and their reply is among the messages above (one marked via="job" is not their reply)',
+      );
+    }));
+
+  it("lets the team checks' own fix go when only a job's end waits in the queue, which failing checks hold", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = conversation({ mode: 'roundtable', permission: 'edit', checks: { previewApp: true, autoFix: true } });
+      conv.agents = [agents[0]!];
+      store.saveMeta(conv);
+      // Alice makes an app the preview cannot open (the checks fail and fix themselves), and starts a job that ends in her turn.
+      fake.during = (name, cwd) => {
+        if (name !== 'Alice' || calls.length > 1) return;
+        mkdirSync(join(cwd, 'snake'), { recursive: true });
+        writeFileSync(join(cwd, 'snake', 'main.py'), 'print(1)\n');
+      };
+      fake.inTurn = async () => {
+        if (calls.length > 1) return;
+        await grants.at(-1)!.ctx.jobs!.start({ name: 'train', command: 'x', timeoutMin: 5, wake: true });
+        runs.at(-1)!.end({ code: 0 });
+      };
+      await orchestrator.send(conv.id, 'make a snake game');
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));
+      await finish(conv.id);
+      // The fix goes, as no message of the user's waits; the job's end waits, held by the checks that still fail.
+      expect(calls[1]!.prompt).toContain('via="team-checks"');
+      expect(calls[1]!.prompt).not.toContain('via="job"');
+      expect(conv.queue?.filter((m) => m.eventSource === 'job')).toHaveLength(1);
+    }));
+
+  it("gives the woken member more of the job's output than its card shows, and says nobody was woken when the run could not start", () =>
+    withLang('en', async () => {
+      fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      await orchestrator.send(conv.id, 'first');
+      await finish(conv.id);
+      const long = jobIn(conv, firstReply(conv));
+      runs.at(-1)!.onStdout!(Buffer.from('y'.repeat(JOB_LIMITS.eventTailChars - 10)));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await finish(conv.id);
+      expect(long.part.tail!.length).toBeLessThanOrEqual(JOB_LIMITS.tailChars + 2);
+      const wake = conv.messages.find((m) => m.eventSource === 'job')!;
+      expect(wake.event).toContain('y'.repeat(JOB_LIMITS.eventTailChars - 10));
+
+      const failing = vi
+        .spyOn(orchestrator as unknown as { start: () => Promise<void> }, 'start')
+        .mockRejectedValueOnce(new Error('could not start'));
+      const job = jobIn(conv, firstReply(conv));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(job.part.woke).toBe('none'));
+      expect(textOf(conv.messages.at(-1)!)).toContain('could not start');
+      failing.mockRestore();
     }));
 
   it('refuses a job past the limits, in the agent’s words', () =>

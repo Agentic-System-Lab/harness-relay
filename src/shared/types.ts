@@ -3342,10 +3342,12 @@ export interface ChatMessage {
    */
   eventSource?: EventSource;
   /**
-   * A background job's end (`eventSource: 'job'`) for a job that a run nobody watched started (an
-   * automation's): the run it starts asks the user nothing either. Kept while it waits in the queue.
+   * A background job's end (`eventSource: 'job'`): the job (`id`), whether the run that started it asked
+   * nothing (`unattended`: neither does the run its end starts), and the conversation whose automation that
+   * run was a run of (`automation`: the run its end starts is that automation's too, `Run.unattended`). Kept
+   * while it waits in the queue, and until the run it starts has begun.
    */
-  jobUnattended?: true;
+  job?: { id: string; unattended?: true; automation?: string };
   /**
    * The run of a schedule that tracks a goal this message belongs to (`TrackedRun`): a scheduled message
    * that waited in the queue carries it to the run that sends it; a reply written in such a run keeps it,

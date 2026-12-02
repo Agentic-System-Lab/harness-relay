@@ -12,7 +12,6 @@ import { currentLang, t, withLang } from './i18n';
 import { runProcess, runShellScript, stripAnsi, type SpawnResult } from './process';
 import { isWithin, makeRunDirs, removeRunDirs, sandboxCommand, type RelaySandboxRunDirs, type RelaySandboxSpec } from './relaySandbox';
 import { DATA_DIR } from './settings';
-import { readAtMost } from './share';
 
 /*
  * Background jobs (Settings → Advanced → Labs): a long command a member starts in its turn with the
@@ -68,8 +67,11 @@ export function readJobRequest(args: Record<string, unknown>): JobRequest | stri
   if (command.length > JOB_LIMITS.commandChars)
     return `command is too long (at most ${JOB_LIMITS.commandChars} characters): put it in a script and run that.`;
   if (command.includes('\0')) return 'command may not contain a NUL character.';
-  const rawName = typeof args.name === 'string' ? args.name.replace(/\s+/g, ' ').trim() : '';
-  const name = (rawName || command.split('\n')[0]!).slice(0, JOB_LIMITS.nameChars);
+  // A name goes into the message that wakes the team, its text among the chat's own: it holds no `<` or `>`,
+  // so that it can neither end nor open a block of the turn prompt, nor pass for one.
+  const rawName = typeof args.name === 'string' ? args.name : '';
+  const name =
+    (rawName || command.split('\n')[0]!).replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, JOB_LIMITS.nameChars) || 'job';
   let timeoutMin: number = JOB_LIMITS.timeoutMin;
   if (args.timeout_minutes !== undefined) {
     const n = args.timeout_minutes;
@@ -135,11 +137,20 @@ export function readMetricsJson(text: string): Record<string, JobMetric> | undef
 export async function readJobMetrics(outDir: string): Promise<Record<string, JobMetric> | undefined> {
   let bytes: Buffer;
   try {
-    bytes = await readAtMost(join(outDir, 'metrics.json'), JOB_LIMITS.metricsBytes + 1);
+    const fh = await open(join(outDir, 'metrics.json'), READ_FLAGS);
+    try {
+      const st = await fh.stat();
+      // A regular file of its own: not a pipe, nor one with another name too (a hard link to a file from elsewhere).
+      if (!st.isFile() || st.nlink > 1 || st.size > JOB_LIMITS.metricsBytes) return undefined;
+      const buf = Buffer.alloc(st.size);
+      const { bytesRead } = await fh.read(buf, 0, st.size, 0);
+      bytes = buf.subarray(0, bytesRead);
+    } finally {
+      await fh.close();
+    }
   } catch {
     return undefined;
   }
-  if (bytes.length > JOB_LIMITS.metricsBytes) return undefined;
   return readMetricsJson(bytes.toString('utf8'));
 }
 
@@ -239,6 +250,8 @@ export interface JobOwner {
   messageId: string;
   /** Its turn ran with nobody watching (an automation's): so does the turn that hears it ended. */
   unattended: boolean;
+  /** Its turn was a run of an automation (the conversation whose automation it is): so is the turn that hears it ended. */
+  automation?: string;
 }
 
 /** A job the manager knows: its card, who started it, and how to stop it. */
@@ -575,6 +588,8 @@ function openedPath(fd: number): string | undefined {
 
 /** How a log is opened: never through a link, never waiting on a pipe (where the system knows these flags). */
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/** How a folder of a job's results is opened to be listed: never through a link. */
+const DIR_FLAGS = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
 
 /** The last `bytes` of a file, as text, reading only those ('' when it cannot be read). */
 async function tailOfFile(file: string, bytes: number): Promise<string> {
@@ -601,7 +616,13 @@ async function tailOfFile(file: string, bytes: number): Promise<string> {
  * without following one, and the file opened without following one), at most `chars`, never a file that is
  * not text.
  */
-export async function readResult(outDir: string, path: string, chars: number): Promise<string> {
+export async function readResult(
+  outDir: string,
+  path: string,
+  chars: number,
+  /** Tests only: what happens between the path's checks and its open (a folder of it swapped for a link). */
+  o: { beforeOpen?: () => void } = {},
+): Promise<string> {
   const rel = normalize(path.trim() || '.');
   if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) throw new Error('path must be relative to the job’s results folder.');
   let root: string;
@@ -623,28 +644,11 @@ export async function readResult(outDir: string, path: string, chars: number): P
   }
   if (!isWithin(full, root)) throw new Error('That path leads out of the job’s results folder.');
   const st = lstatSync(full);
-  if (st.isDirectory()) {
-    const entries = readdirSync(full, { withFileTypes: true }).slice(0, 200);
-    if (!entries.length) return `${rel === '.' ? 'The results folder' : rel} is empty.`;
-    return entries
-      .map((e) => {
-        if (e.isDirectory()) return `${e.name}/`;
-        if (e.isSymbolicLink()) return `${e.name} (a link, not read)`;
-        try {
-          return `${e.name} (${lstatSync(join(full, e.name)).size} bytes)`;
-        } catch {
-          return e.name;
-        }
-      })
-      .join('\n');
-  }
-  if (!st.isFile()) throw new Error(`${rel} is not a file.`);
-  const fh = await open(full, READ_FLAGS);
-  let bytes: Buffer;
-  let size: number;
+  if (!st.isDirectory() && !st.isFile()) throw new Error(`${rel} is not a file.`);
+  o.beforeOpen?.();
+  const fh = await open(full, st.isDirectory() ? DIR_FLAGS : READ_FLAGS);
   try {
     const opened = await fh.stat();
-    if (!opened.isFile()) throw new Error(`${rel} is not a file.`);
     // Only the last part of the path is opened without following a link: a folder of it swapped for one while
     // it was opened would lead elsewhere. Where the system says which file a descriptor is (Linux's /proc), that
     // file must be in the folder; elsewhere the file at the path now must be the one opened, which narrows the
@@ -659,18 +663,38 @@ export async function readResult(outDir: string, path: string, chars: number): P
     const there = opens ? undefined : lstatSync(real);
     if (!isWithin(real, root) || (there && (there.dev !== opened.dev || there.ino !== opened.ino)))
       throw new Error('That path leads out of the job’s results folder.');
-    size = opened.size;
+    if (opened.isDirectory()) {
+      // Listed through the folder opened (Linux's /proc names it), never a folder put at its path since.
+      const at = opens !== undefined ? `/proc/self/fd/${fh.fd}` : full;
+      const entries = readdirSync(at, { withFileTypes: true }).slice(0, 200);
+      if (!entries.length) return `${rel === '.' ? 'The results folder' : rel} is empty.`;
+      return entries
+        .map((e) => {
+          if (e.isDirectory()) return `${e.name}/`;
+          if (e.isSymbolicLink()) return `${e.name} (a link, not read)`;
+          try {
+            return `${e.name} (${lstatSync(join(at, e.name)).size} bytes)`;
+          } catch {
+            return e.name;
+          }
+        })
+        .join('\n');
+    }
+    if (!opened.isFile()) throw new Error(`${rel} is not a file.`);
+    // A file with another name too (a hard link) may be one from elsewhere, which the folder's checks cannot tell.
+    if (opened.nlink > 1) throw new Error(`${rel} has other names (a hard link): job_output reads no such file.`);
+    const size = opened.size;
     const want = Math.min(chars * 4, size);
     const buf = Buffer.alloc(want);
     const { bytesRead } = await fh.read(buf, 0, want, 0);
-    bytes = buf.subarray(0, bytesRead);
+    const bytes = buf.subarray(0, bytesRead);
+    if (bytes.includes(0)) return `${rel} is not a text file (${size} bytes).`;
+    const text = bytes.toString('utf8');
+    const more = size > bytes.length || text.length > chars;
+    return `${text.slice(0, chars)}${more ? `\n… (${size} bytes in all; the rest is not shown)` : ''}`;
   } finally {
     await fh.close();
   }
-  if (bytes.includes(0)) return `${rel} is not a text file (${size} bytes).`;
-  const text = bytes.toString('utf8');
-  const more = size > bytes.length || text.length > chars;
-  return `${text.slice(0, chars)}${more ? `\n… (${size} bytes in all; the rest is not shown)` : ''}`;
 }
 
 /** A job of this conversation by its id, for a tool: its card, or why there is none (thrown, for the agent). */
@@ -774,7 +798,7 @@ export function jobTools(): GatewayTool[] {
       group: 'jobs',
       tier: 'read',
       description:
-        "Read a background job's output (the end of it), or, with path, a text file or folder listing of its results folder ($RELAY_JOB_OUT), relative to that folder ('.' lists it).",
+        "Read a background job's output (the end of it, also while it runs), or, once the job ended, with path, a text file or folder listing of its results folder ($RELAY_JOB_OUT), relative to that folder ('.' lists it). Links and hard-linked files there are not read.",
       inputSchema: {
         type: 'object',
         properties: {

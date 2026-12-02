@@ -505,6 +505,8 @@ interface StartOptions {
   event?: string;
   /** Where `event` came from when it was not the webhook: what an automation's trigger found (`ChatMessage.eventSource`). */
   eventSource?: EventSource;
+  /** A background job's end Harness Relay sends (`jobEnded()`): which job, and whose run started it (`ChatMessage.job`). */
+  jobWake?: ChatMessage['job'];
   /** A schedule that tracks a goal starts the run. */
   tracking?: TrackedRun;
   /** The conversation whose schedule sends the message, when it is not this one (a new chat each time). */
@@ -541,7 +543,7 @@ export type ScheduledSend =
   | { result: 'failed'; reason: string; code?: string; noted?: boolean };
 
 /** What a scheduled message carries of the event that sent it: its body, and where it came from when not the webhook. */
-type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource'>;
+type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
 
 /**
  * Whether the user sent a message themselves (typed it, or answered a card): not their automation's
@@ -2046,7 +2048,7 @@ export class Orchestrator {
     agent: AgentConfig,
     msg: ChatMessage,
     place: { cwd: string; addDirs: string[] },
-    unattended: boolean,
+    run: { unattended: boolean; automation?: string },
     beforeCard: () => void,
   ): GatewayJobs {
     const own = (id: string): JobPart => {
@@ -2058,7 +2060,14 @@ export class Orchestrator {
       start: async (req) => {
         if (this.closing) throw new JobRefused('Harness Relay is stopping: no background job can start now.');
         const job = this.jobs.start(
-          { convId: conv.id, agentId: agent.id, agentName: agent.name, messageId: msg.id, unattended },
+          {
+            convId: conv.id,
+            agentId: agent.id,
+            agentName: agent.name,
+            messageId: msg.id,
+            unattended: run.unattended,
+            ...(run.automation ? { automation: run.automation } : {}),
+          },
           req,
           this.jobPlace(conv, place.cwd, place.addDirs),
         );
@@ -2138,16 +2147,28 @@ export class Orchestrator {
     const agent = conv.agents.find((a) => a.id === job.agentId);
     const text = t().jobs.wakeMessage(agent?.name, job.part.name, job.part.status);
     const event = jobEventText(job.part, job.agentName, this.jobs.endTail(job));
+    const wake: NonNullable<ChatMessage['job']> = {
+      id: job.part.id,
+      ...(job.unattended ? { unattended: true as const } : {}),
+      ...(job.automation ? { automation: job.automation } : {}),
+    };
     const replying = this.runs.has(conv.id) || this.starting.has(conv.id);
     if (replying || conv.pause || checksHold(conv.messages) || !this.mayStart(conv)) {
       if ((conv.queue?.length ?? 0) >= MAX_QUEUE) return woke('none');
-      this.enqueue(conv, text, undefined, { job: { event, unattended: job.unattended } });
+      this.enqueue(conv, text, undefined, { job: { event, wake } });
       // Held by something that lets go by itself (a settings change, an apply, a fixed command): looked at again.
       if (!replying && !conv.pause && !checksHold(conv.messages)) this.retryJobWake(conv.id);
       return woke('queued');
     }
     woke('woke');
-    this.start(conv, text, { keepTeam: true, queue: true, event, eventSource: 'job', refuseApprovals: job.unattended }).catch((err) => {
+    this.start(conv, text, {
+      keepTeam: true,
+      queue: true,
+      event,
+      eventSource: 'job',
+      jobWake: wake,
+      refuseApprovals: job.unattended,
+    }).catch((err) => {
       woke('none');
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
       this.emitStatus(conv.id);
@@ -3782,7 +3803,7 @@ export class Orchestrator {
       event?: ScheduledEvent;
       tracked?: TrackedRun;
       request?: TaskRequest;
-      job?: { event: string; unattended: boolean };
+      job?: { event: string; wake: NonNullable<ChatMessage['job']> };
     },
   ): void {
     const queue = (conv.queue ??= []);
@@ -3801,7 +3822,7 @@ export class Orchestrator {
       ...(scheduled ? { scheduled: true } : {}),
       ...(scheduled ? event : {}),
       // A background job's end, which Harness Relay sends (`jobEnded()`).
-      ...(job ? { event: job.event, eventSource: 'job' as const, ...(job.unattended ? { jobUnattended: true as const } : {}) } : {}),
+      ...(job ? { event: job.event, eventSource: 'job' as const, job: job.wake } : {}),
       // A tracking schedule's message: the run that sends it is that time's run (`carriedTracking`).
       ...(scheduled && tracked ? { tracked } : {}),
     });
@@ -3876,7 +3897,7 @@ export class Orchestrator {
     if (!eligible.length) return false;
     // Only the schedule's message waits: nobody may be watching this run either.
     // So does a job's end that a run nobody watched started (an automation's).
-    const unattended = eligible.every((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.jobUnattended)));
+    const unattended = eligible.every((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.job?.unattended)));
     this.startInBackground(conv, { queue: true, scheduledQueueOnly, keepTeam: true, refuseApprovals: unattended });
     return true;
   }
@@ -4110,9 +4131,14 @@ export class Orchestrator {
       conv.id,
       dropped.map((m) => m.id),
     );
-    // Their background jobs stop, nobody woken: the cards that followed them are gone.
-    for (const m of dropped)
-      for (const p of m.parts) if (p.type === 'job' && this.jobs.get(p.id)?.convId === conv.id) this.jobs.stop(p.id, t().jobs.stopped);
+    // Their background jobs stop, nobody woken: the cards that followed them are gone. A job of theirs that ended
+    // already has its end waiting in the queue, which goes too: nothing in the chat speaks of that job any more.
+    const droppedJobs = new Set(dropped.flatMap((m) => m.parts.flatMap((p) => (p.type === 'job' ? [p.id] : []))));
+    for (const id of droppedJobs) if (this.jobs.get(id)?.convId === conv.id) this.jobs.stop(id, t().jobs.stopped);
+    if (conv.queue?.some((m) => m.job && droppedJobs.has(m.job.id))) {
+      conv.queue = conv.queue.filter((m) => !(m.job && droppedJobs.has(m.job.id)));
+      this.saveQueue(conv);
+    }
     // What those replies asked to send goes with them, and the notes they saved are set aside.
     this.outbox?.discardFor(
       conv.id,
@@ -4270,6 +4296,7 @@ export class Orchestrator {
         {
           ...(opts.event !== undefined ? { event: opts.event } : {}),
           ...(opts.event !== undefined && opts.eventSource ? { eventSource: opts.eventSource } : {}),
+          ...(opts.jobWake ? { job: opts.jobWake } : {}),
         },
         opts.request,
         opts.autoFix ? { attempt: opts.autoFix, of: CHECK_LIMITS.autoFixes } : undefined,
@@ -4301,7 +4328,14 @@ export class Orchestrator {
         ...(tracking ? { tracking: { ...tracking, from: conv.messages.length } } : {}),
         from: conv.messages.length,
         ...(pausedChecks ? { pausedChecks } : {}),
-        ...(posted.length && posted.every((m) => m.scheduled) ? { unattended: opts.scheduleSource ?? convId } : {}),
+        // An automation's run: its own messages, or a background job's end that one of its runs started.
+        ...(posted.length && posted.every((m) => m.scheduled || m.job?.automation)
+          ? {
+              unattended: posted.some((m) => m.scheduled)
+                ? (opts.scheduleSource ?? convId)
+                : posted.find((m) => m.job?.automation)!.job!.automation!,
+            }
+          : {}),
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
         ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
@@ -7580,9 +7614,16 @@ export class Orchestrator {
                 },
                 ...(jobsOn
                   ? {
-                      jobs: this.turnJobs(conv, agent, msg, { cwd, addDirs }, Boolean(run.refuseApprovals), () => {
-                        textOpen = false;
-                      }),
+                      jobs: this.turnJobs(
+                        conv,
+                        agent,
+                        msg,
+                        { cwd, addDirs },
+                        { unattended: Boolean(run.refuseApprovals), ...(run.unattended ? { automation: run.unattended } : {}) },
+                        () => {
+                          textOpen = false;
+                        },
+                      ),
                     }
                   : {}),
                 signal: turnSignal,
