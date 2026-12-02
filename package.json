@@ -10,6 +10,7 @@
     "start": "tsx src/server/index.ts",
     "login": "tsx scripts/login.ts",
     "typecheck": "tsc --noEmit",
+    "bend:check": "tsx scripts/bend-check.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",

@@ -120,8 +120,8 @@ export function reviewMaterial(messages: ChatMessage[]): ReviewMaterial {
     if (m.author.kind === 'user') {
       const files = m.parts.flatMap((p) => (p.type === 'attachment' ? [attachmentLabel(p)] : []));
       const text = [textOf(m), files.length ? `(Attached files: ${files.join(', ')})` : ''].filter(Boolean).join('\n');
-      // A background job's end is Harness Relay's message, not the user's words.
-      const from = m.eventSource === 'job' ? 'harness-relay' : 'user';
+      // A background job's end or an automatic team-check fix is Harness Relay's message, not the user's words.
+      const from = m.eventSource === 'job' || m.autoFix ? 'harness-relay' : 'user';
       if (text) items.push({ text: `<message from="${from}">\n${shorten(text, REVIEW_MESSAGE_CHARS)}\n</message>` });
       continue;
     }

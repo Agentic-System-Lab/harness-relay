@@ -961,6 +961,7 @@ export function buildTurnPrompt(
   const notTheirs = [
     ...(ownSchedule(conv) || delta.some((m) => m.scheduled) ? ['via="schedule"'] : []),
     ...(delta.some((m) => m.eventSource === 'job') ? ['via="job"'] : []),
+    ...(delta.some((m) => m.autoFix) ? ['via="team-checks"'] : []),
   ];
   const answered = `You asked the user a question and their reply is among the messages above${
     notTheirs.length ? ` (one marked ${notTheirs.join(' or ')} is not their reply)` : ''

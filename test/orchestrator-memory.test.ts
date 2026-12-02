@@ -169,6 +169,14 @@ describe('long-term memory in team runs', () => {
     let release!: () => void;
     fake.tidyGate = new Promise((r) => (release = r));
     fake.tidyReply = '';
+    conv.messages.push({
+      id: 'fix',
+      author: { kind: 'user' },
+      autoFix: { attempt: 1, of: 3 },
+      createdAt: 1,
+      status: 'done',
+      parts: [{ type: 'text', text: 'Automatic check retry' }],
+    });
     await orchestrator.send(conv.id, 'Please remember these facts');
     await finish(conv.id);
     await vi.waitFor(() => expect(orchestrator.memory.tidying).toBe(true));
@@ -186,6 +194,7 @@ describe('long-term memory in team runs', () => {
 
     const tidier = calls.find((c) => c.name === 'tidier')!;
     expect(tidier).toMatchObject({ stateKey: 'memory', freshState: true, permission: 'read-only' });
+    expect(tidier.prompt).not.toContain('Automatic check retry');
     expect(tidier.prompt).toContain('<notes>');
     expect(tidier.prompt).toContain('<message from="user">\nPlease remember these facts\n</message>');
     expect(tidier.prompt).toContain('<message from="@Alice">\nSaved them.');

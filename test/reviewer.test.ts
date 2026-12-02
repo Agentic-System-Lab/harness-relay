@@ -140,6 +140,9 @@ describe('what a review reads', () => {
     const m = reviewMaterial([user('u', 'train it'), reply('r1', 'Alice', 'started'), wake, reply('r2', 'Alice', 'fixed')]);
     expect(m.recent).toContain('<message from="harness-relay">\n@Alice The background job "train" ended: failed.\n</message>');
     expect(m.recent).not.toContain('<message from="user">\n@Alice');
+    expect(reviewMaterial([{ ...user('fix', 'Fix the checks'), autoFix: { attempt: 1, of: 3 } }]).recent).toContain(
+      '<message from="harness-relay">\nFix the checks',
+    );
     expect(m.history).toContain('[User]: train it');
   });
 
