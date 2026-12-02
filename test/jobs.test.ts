@@ -116,9 +116,28 @@ describe('what an agent may ask for', () => {
     expect(readJobRequest({ command: '  ' })).toMatch(/command is required/);
     expect(readJobRequest({ command: 'x'.repeat(JOB_LIMITS.commandChars + 1) })).toMatch(/too long/);
     expect(readJobRequest({ command: 'a\0b' })).toMatch(/NUL/);
-    for (const bad of [0, -1, 1.5, JOB_LIMITS.maxTimeoutMin + 1, '10'])
+    for (const bad of [0, -1, 1.5, 24 * 60 + 1, '10'])
       expect(readJobRequest({ command: 'x', timeout_minutes: bad })).toMatch(/timeout_minutes/);
+    expect(readJobRequest({ command: 'x', timeout_minutes: 24 * 60 })).toMatchObject({ timeoutMin: 24 * 60 });
     expect(readJobRequest({ command: 'x', wake: 'yes' })).toMatch(/wake/);
+  });
+
+  it('takes a time limit up to the hours RELAY_JOB_MAX_HOURS sets', () => {
+    expect(readJobRequest({ command: 'x', timeout_minutes: 72 * 60 }, 72)).toMatchObject({ timeoutMin: 72 * 60 });
+    expect(readJobRequest({ command: 'x', timeout_minutes: 72 * 60 + 1 }, 72)).toBe(
+      'timeout_minutes must be a whole number from 1 to 4320.',
+    );
+    expect(readJobRequest({ command: 'x', timeout_minutes: 61 }, 1)).toBe('timeout_minutes must be a whole number from 1 to 60.');
+    expect(readJobRequest({ command: 'x' }, 1)).toMatchObject({ timeoutMin: 60 });
+    // The tools say so to the agent, and keep to it.
+    const start = jobTools(72).find((t) => t.name === 'job_start')!;
+    const minutes = (start.inputSchema as { properties: Record<string, { maximum?: number; description?: string }> }).properties
+      .timeout_minutes!;
+    expect(minutes).toMatchObject({ maximum: 4320, description: 'Stop it after this many minutes (default 60, at most 4320).' });
+    expect(() => start.describe!({ command: 'x', timeout_minutes: 4321 })).toThrow(/from 1 to 4320/);
+    expect(start.describe!({ command: 'x', timeout_minutes: 4320 })).toBeDefined();
+    const defaults = jobTools().find((t) => t.name === 'job_start')!.inputSchema as { properties: Record<string, { maximum?: number }> };
+    expect(defaults.properties.timeout_minutes!.maximum).toBe(24 * 60);
   });
 });
 
@@ -376,6 +395,23 @@ describe('the job manager', () => {
     const windows = new JobManager({ ...defaultJobDeps(), dataDir: join(root, 'data'), platform: 'win32' });
     expect(windows.available()).toBe(false);
     expect(() => windows.start(owner, request, place())).toThrow(/native Windows/);
+  });
+
+  it("keeps to the limits the server's environment sets (RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING), the defaults without them", async () => {
+    expect(defaultJobDeps().limits).toMatchObject({ jobsPerChat: 2, jobsRunning: 4, jobMaxHours: 24, jobWakesInARow: 10 });
+    const limits = { jobsPerChat: 1, jobsRunning: 3, jobMaxHours: 24, jobWakesInARow: 10 };
+    const { manager, runs } = standIn({ limits });
+    expect(manager.limits).toBe(limits);
+    manager.start(owner, request, place());
+    expect(() => manager.start(owner, request, place())).toThrow(/already runs 1 background job, the most at once/);
+    manager.start({ ...owner, convId: 'c2' }, request, place());
+    manager.start({ ...owner, convId: 'c3' }, request, place());
+    expect(() => manager.start({ ...owner, convId: 'c4' }, request, place())).toThrow(
+      /3 background jobs, the most at once on this computer/,
+    );
+    expect(runs).toHaveLength(3);
+    for (const r of runs) r.end({ code: 0 });
+    await manager.settled();
   });
 
   it('runs one below full access in the sandbox, reading the working directories, writing only its results folder, offline', async () => {

@@ -52,7 +52,7 @@ import type {
   StepsPart,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
-import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, JOB_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
+import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
 import type { GatewayGroup, JobPart, JobWake } from '../shared/types';
 import { JobManager, JobRefused, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
@@ -2125,7 +2125,7 @@ export class Orchestrator {
   /**
    * A job ended (its card final): the member that started it is woken with a message of Harness
    * Relay's (`@` it, the job's end as the message's event), unless it asked not to be, the conversation is
-   * going, or jobs woke the team `JOB_LIMITS.wakesInARow` times in a row without the user (a note says
+   * going, or jobs woke the team `jobWakesInARow` times in a row without the user (`RELAY_JOB_WAKES_IN_A_ROW`; a note says
    * so). A team at work, waiting for the user, held by failed team checks or by something else, gets the
    * message in its queue, as a message the user sends meanwhile would wait.
    */
@@ -2139,9 +2139,10 @@ export class Orchestrator {
     if (!conv) return;
     // Stopped by the user or by a member: whoever stopped it knows.
     if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
-    if (jobWakesInARow(conv.messages, conv.queue) >= JOB_LIMITS.wakesInARow) {
+    const limit = this.jobs.limits.jobWakesInARow;
+    if (jobWakesInARow(conv.messages, conv.queue) >= limit) {
       woke('limit');
-      this.systemNote(conv, t().jobs.wakeLimit(job.part.name, JOB_LIMITS.wakesInARow));
+      this.systemNote(conv, t().jobs.wakeLimit(job.part.name, limit));
       return;
     }
     const agent = conv.agents.find((a) => a.id === job.agentId);
@@ -7649,7 +7650,7 @@ export class Orchestrator {
             {
               ...tools,
               grantedGroups: relay ? tools.relayGroups : undefined,
-              ...(relay && jobsOn ? { jobs: { sandboxed: !full } } : {}),
+              ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
               longTerm: this.memory.forBriefing(conv),
             },
             nativeOff,

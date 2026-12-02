@@ -4190,6 +4190,16 @@ export interface ServerLimits {
   maxTeamAgents: number;
   /** Each agent turn's safety timeout, in minutes (a turn waiting for the user's answer included). */
   turnTimeoutMinutes: number;
+  /** Background jobs running at once in one chat (`RELAY_JOBS_PER_CHAT`), and on this server (`RELAY_JOBS_RUNNING`). */
+  jobsPerChat: number;
+  jobsRunning: number;
+  /** The longest time limit a member may give a background job, in hours (`RELAY_JOB_MAX_HOURS`). */
+  jobMaxHours: number;
+  /**
+   * Background jobs' wakes in a row without a message of the user's in between (`RELAY_JOB_WAKES_IN_A_ROW`): past
+   * it, a job's end only updates its card.
+   */
+  jobWakesInARow: number;
 }
 
 /** The limits when the environment sets none; the UI shows these until the server's arrive. */
@@ -4197,6 +4207,10 @@ export const DEFAULT_LIMITS: ServerLimits = {
   maxAccounts: DEFAULT_MAX_ACCOUNTS,
   maxTeamAgents: DEFAULT_MAX_TEAM_AGENTS,
   turnTimeoutMinutes: DEFAULT_TURN_TIMEOUT_MIN,
+  jobsPerChat: 2,
+  jobsRunning: 4,
+  jobMaxHours: 24,
+  jobWakesInARow: 10,
 };
 /** Longest name of an account. */
 export const MAX_ACCOUNT_LABEL = 40;
@@ -4667,7 +4681,7 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 
 /**
  * What became of the team once a job ended: woken (`woke`); its message waiting in the queue for the
- * team to be free (`queued`); not woken, as the agent asked (`off`), after `JOB_LIMITS.wakesInARow`
+ * team to be free (`queued`); not woken, as the agent asked (`off`), after `ServerLimits.jobWakesInARow`
  * wakes without the user (`limit`), or because the chat could not take it (`none`: stopping, deleted).
  */
 export type JobWake = 'woke' | 'queued' | 'off' | 'limit' | 'none';
@@ -4675,14 +4689,13 @@ export type JobWake = 'woke' | 'queued' | 'off' | 'limit' | 'none';
 /** One value of a job's `metrics.json`: a number, a short text or a yes/no. */
 export type JobMetric = number | string | boolean;
 
-/** Background jobs' limits. */
+/**
+ * Background jobs' limits the environment does not set (those it sets are `ServerLimits`' `jobsPerChat`,
+ * `jobsRunning`, `jobMaxHours` and `jobWakesInARow`).
+ */
 export const JOB_LIMITS = {
-  /** Jobs running at once in one conversation, and on this server. */
-  perConversation: 2,
-  running: 4,
-  /** A job's time limit, in minutes: when the agent names none, and the most it may name. */
+  /** A job's time limit, in minutes, when the agent names none (never above `jobMaxHours`, an hour at least). */
   timeoutMin: 60,
-  maxTimeoutMin: 24 * 60,
   nameChars: 80,
   commandChars: 4000,
   /** How much of a job's output its log file keeps (the rest is dropped, and the log says so). */
@@ -4696,8 +4709,6 @@ export const JOB_LIMITS = {
   metricsBytes: 16 * 1024,
   metricsKeys: 50,
   metricChars: 200,
-  /** Wakes in a row without a message of the user's in between: past it, a job's end only updates its card. */
-  wakesInARow: 10,
   /** How often a running job's card is brought up to date. */
   cardEveryMs: 3000,
 };

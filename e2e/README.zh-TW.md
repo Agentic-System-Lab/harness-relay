@@ -912,14 +912,14 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 環境變數設定的上限
 
-[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2` 與 `RELAY_TURN_TIMEOUT_MIN=90` 啟動的伺服器。
+[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2`、`RELAY_TURN_TIMEOUT_MIN=90`，以及背景工作的 `RELAY_JOBS_PER_CHAT=1`、`RELAY_JOBS_RUNNING=3`、`RELAY_JOB_MAX_HOURS=48` 與 `RELAY_JOB_WAKES_IN_A_ROW=5` 啟動的伺服器。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 團隊編輯器到上限就不能再加成員，伺服器也拒絕更多 | `GET /api/limits` 回傳這三個值；第二位成員之後 **＋** 按鈕都停用；三位成員的範本以 400 拒絕。 |
+| 團隊編輯器到上限就不能再加成員，伺服器也拒絕更多 | `GET /api/limits` 回傳這七個值；第二位成員之後 **＋** 按鈕都停用；三位成員的範本以 400 拒絕。 |
 | 人數超過上限的範本說明它為何不能用，首席 agent 也不會選它 | 「三方辯論」說明一個團隊最多兩位成員；首席 agent 選它時，卡片說明原因，改用截成兩位的「一般問題智囊團」（Analyst 與 Critic）。 |
 | 排程的說明顯示回合逾時 | 在摘要的**更多設定**選**詢問我**（Ask me）時，新自動任務頁說明 agent 每回合最多等 90 分鐘。 |
-| 設定到上限就不能再加帳號 | 第二個帳號之後，**新增帳號**（Add an account）停用並說明原因。 |
+| 設定到上限就不能再加帳號，實驗室顯示背景工作的上限 | 第二個帳號之後，**新增帳號**（Add an account）停用並說明原因；設定 → 進階 → 實驗室 → **背景工作**說明每個對話同時一個、整台電腦三個、每個最多 48 小時，以及連續叫醒五次。 |
 
 ## 語言
 

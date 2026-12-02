@@ -2026,7 +2026,7 @@ describe('accounts', () => {
 
   it('gives the UI the limits the environment sets, and keeps to them for accounts and teams', async () => {
     expect(await (await app.request('/api/limits', { headers: HOST })).json()).toEqual(DEFAULT_LIMITS);
-    const limits = { maxAccounts: 2, maxTeamAgents: 3, turnTimeoutMinutes: 90 };
+    const limits = { ...DEFAULT_LIMITS, maxAccounts: 2, maxTeamAgents: 3, turnTimeoutMinutes: 90, jobsPerChat: 1, jobMaxHours: 48 };
     const { call, read } = accountsApp(limits);
     expect(await (await read('/api/limits')).json()).toEqual(limits);
     expect((await call('POST', '/api/settings/providers/codex/accounts', { label: 'Work' })).status).toBe(200);

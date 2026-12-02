@@ -910,14 +910,14 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 
 ## Limits the environment sets
 
-[`limits.spec.ts`](specs/limits.spec.ts): a server started with `RELAY_MAX_TEAM_AGENTS=2`, `RELAY_MAX_ACCOUNTS=2` and `RELAY_TURN_TIMEOUT_MIN=90`.
+[`limits.spec.ts`](specs/limits.spec.ts): a server started with `RELAY_MAX_TEAM_AGENTS=2`, `RELAY_MAX_ACCOUNTS=2`, `RELAY_TURN_TIMEOUT_MIN=90`, and background jobs' `RELAY_JOBS_PER_CHAT=1`, `RELAY_JOBS_RUNNING=3`, `RELAY_JOB_MAX_HOURS=48` and `RELAY_JOB_WAKES_IN_A_ROW=5`.
 
 | Scenario | What is checked |
 | --- | --- |
-| The team editor stops adding members at the limit, and the server refuses more | `GET /api/limits` gives the three values; after a second member the **＋** buttons are disabled; a template of three is refused with 400. |
+| The team editor stops adding members at the limit, and the server refuses more | `GET /api/limits` gives the seven values; after a second member the **＋** buttons are disabled; a template of three is refused with 400. |
 | A template larger than the limit says why it cannot be used, and the lead agent does not pick one | "Three-way debate" says a team may have at most two members; when the lead agent picks it, the card says why and uses "General-question panel" cut to two (Analyst and Critic). |
 | A schedule's hint gives the turn timeout | With **Ask me**, under the summary's **More settings**, the New automation page says the agent waits up to 90 minutes per turn. |
-| Settings stops adding accounts at the limit | After the second account, **Add an account** is disabled and says so. |
+| Settings stops adding accounts at the limit, and Labs gives background jobs' limits | After the second account, **Add an account** is disabled and says so; Settings → Advanced → Labs → **Background jobs** says one at once per chat and three on the computer, 48 hours each at most, and five wakes in a row. |
 
 ## Languages
 

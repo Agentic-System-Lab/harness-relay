@@ -2150,11 +2150,12 @@ export const zhTW = {
       hint: '成員可以把要跑很久的指令（訓練模型、很長的測試、跑分）交給 Harness Relay 在背景執行，這一輪先結束；指令跑完時，Harness Relay 會傳訊息叫醒啟動它的成員，附上結果。只在可以修改檔案的對話裡有用。',
       label: '讓成員啟動背景工作',
       good: ['要跑幾分鐘到幾小時的工作，成員不必一直等', '跑完自動接著做：看結果、修正、再跑下一輪'],
-      costs: [
+      /** The server's limits (`RELAY_JOBS_PER_CHAT`, `RELAY_JOBS_RUNNING`, `RELAY_JOB_MAX_HOURS`, `RELAY_JOB_WAKES_IN_A_ROW`). */
+      costs: (l: { perChat: number; running: number; hours: number; wakes: number }) => [
         '低於完全存取時，在 Harness Relay 的沙箱裡執行：讀得到工作目錄但不能修改，只能寫入自己的結果資料夾，而且不能連網',
         '完全存取時不經沙箱，跟成員一樣能做任何事',
-        '每次啟動預設會先問你（可以選「一律允許」）；每個對話最多同時 2 個，整台電腦最多 4 個；每個最多跑 24 小時',
-        '每次結束都會叫醒成員、再花一輪的用量；連續 10 次沒有你的訊息就不再叫醒',
+        `每次啟動預設會先問你（可以選「一律允許」）；每個對話最多同時 ${l.perChat} 個，整台電腦最多 ${l.running} 個；每個最多跑 ${l.hours} 小時`,
+        `每次結束都會叫醒成員、再花一輪的用量；連續 ${l.wakes} 次沒有你的訊息就不再叫醒`,
         'Harness Relay 停止時，執行中的背景工作也會停止；只能在 macOS 和 Linux 上使用',
       ],
     },

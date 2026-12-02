@@ -90,12 +90,17 @@ export interface ServerConfig extends ServerLimits {
 
 /**
  * The whole numbers each limit may be set to: from one, and below a value no setup needs, to catch a typo.
- * The turn timeout goes up to 7 days, well below the 24.8 days a timer can wait (`setTimeout`).
+ * The turn timeout and a background job's longest time limit go up to 7 days, well below the 24.8 days a
+ * timer can wait (`setTimeout`).
  */
 const RANGES = {
   RELAY_MAX_ACCOUNTS: [1, 100],
   RELAY_MAX_TEAM_AGENTS: [1, 32],
   RELAY_TURN_TIMEOUT_MIN: [1, 7 * 24 * 60],
+  RELAY_JOBS_PER_CHAT: [1, 16],
+  RELAY_JOBS_RUNNING: [1, 64],
+  RELAY_JOB_MAX_HOURS: [1, 7 * 24],
+  RELAY_JOB_WAKES_IN_A_ROW: [1, 100],
 } as const;
 
 /** The configuration `env` sets, and what in it is not valid (each such value left at its default). */
@@ -220,6 +225,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     problems.push('RELAY_RLM needs run_code: leave RELAY_RUN_CODE unset, or set it to on.');
 
   const turnTimeoutMinutes = whole('RELAY_TURN_TIMEOUT_MIN', DEFAULT_LIMITS.turnTimeoutMinutes);
+  const jobsPerChat = whole('RELAY_JOBS_PER_CHAT', DEFAULT_LIMITS.jobsPerChat);
+  const jobsRunning = whole('RELAY_JOBS_RUNNING', DEFAULT_LIMITS.jobsRunning);
+  // A chat could never run more than the whole server does: say so rather than show a limit that never applies.
+  if (jobsPerChat > jobsRunning)
+    problems.push(
+      `RELAY_JOBS_PER_CHAT=${jobsPerChat} is more than the background jobs this server runs at once (RELAY_JOBS_RUNNING=${jobsRunning}): raise that too, or lower it.`,
+    );
   const previewDomain = env.RELAY_PREVIEW_DOMAIN?.trim().toLowerCase();
   if (
     previewDomain &&
@@ -235,6 +247,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     maxTeamAgents: whole('RELAY_MAX_TEAM_AGENTS', DEFAULT_LIMITS.maxTeamAgents),
     turnTimeoutMinutes,
     turnTimeoutMs: turnTimeoutMinutes * 60_000,
+    jobsPerChat,
+    jobsRunning,
+    jobMaxHours: whole('RELAY_JOB_MAX_HOURS', DEFAULT_LIMITS.jobMaxHours),
+    jobWakesInARow: whole('RELAY_JOB_WAKES_IN_A_ROW', DEFAULT_LIMITS.jobWakesInARow),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir: folder('RELAY_VOICE_DIR'),
@@ -258,7 +274,15 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
 
 /** The limits of a configuration, as `GET /api/limits` gives them. */
 export function limitsOf(c: ServerLimits): ServerLimits {
-  return { maxAccounts: c.maxAccounts, maxTeamAgents: c.maxTeamAgents, turnTimeoutMinutes: c.turnTimeoutMinutes };
+  return {
+    maxAccounts: c.maxAccounts,
+    maxTeamAgents: c.maxTeamAgents,
+    turnTimeoutMinutes: c.turnTimeoutMinutes,
+    jobsPerChat: c.jobsPerChat,
+    jobsRunning: c.jobsRunning,
+    jobMaxHours: c.jobMaxHours,
+    jobWakesInARow: c.jobWakesInARow,
+  };
 }
 
 const read = readConfig();

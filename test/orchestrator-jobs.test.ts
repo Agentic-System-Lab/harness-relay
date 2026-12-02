@@ -62,8 +62,11 @@ const result = (o: Partial<SpawnResult> = {}): SpawnResult => ({
   ...o,
 });
 
-/** The orchestrator's jobs on stand-ins: each one runs until the test ends it (`runs[i].end`), or it is stopped. */
-function standInJobs() {
+/**
+ * The orchestrator's jobs on stand-ins: each one runs until the test ends it (`runs[i].end`), or it is stopped;
+ * within `limits` (the server's environment's, by default).
+ */
+function standInJobs(limits: Partial<JobDeps['limits']> = {}) {
   const runs: { onStdout?: (b: Buffer) => void; end: (r?: Partial<SpawnResult>) => void }[] = [];
   const run = (o: { signal?: AbortSignal; onStdout?: (b: Buffer) => void }) =>
     new Promise<SpawnResult>((resolve) => {
@@ -84,6 +87,7 @@ function standInJobs() {
       return { tmp, hostTmp: tmp };
     },
     removeRunDirs: () => undefined,
+    limits: { ...defaultJobDeps().limits, ...limits },
   };
   const manager = new JobManager(deps);
   orchestrator.useJobs(manager);
@@ -130,6 +134,7 @@ describe('background jobs in a conversation', () => {
     expect(calls.at(-1)!.mcpServers).toEqual(['relay']);
     expect(calls.at(-1)!.systemPrompt).toContain('start a background job with the Relay tool job_start');
     expect(calls.at(-1)!.systemPrompt).toContain("in Harness Relay's sandbox");
+    expect(calls.at(-1)!.systemPrompt).toContain('A chat runs 2 jobs at once at most.');
 
     // With the user's own groups, beside them; with full access, said to run as the member does.
     settings.tools.update({ relayTools: { browser: ['claude'] } });
@@ -249,7 +254,7 @@ describe('background jobs in a conversation', () => {
       startsJob(grants);
       await orchestrator.send(busy.id, 'go');
       await finish(busy.id);
-      for (let i = 0; i < JOB_LIMITS.wakesInARow; i++) {
+      for (let i = 0; i < 10; i++) {
         const m: ChatMessage = {
           id: `wake-${i}`,
           author: { kind: 'user' },
@@ -265,7 +270,7 @@ describe('background jobs in a conversation', () => {
       const card = cardOf(busy.messages.find((m) => cardOf(m)));
       runs.at(-1)!.end({ code: 0 });
       await vi.waitFor(() => expect(card!.woke).toBe('limit'));
-      expect(textOf(busy.messages.at(-1)!)).toContain(`background jobs woke it ${JOB_LIMITS.wakesInARow} times in a row`);
+      expect(textOf(busy.messages.at(-1)!)).toContain('background jobs woke it 10 times in a row');
       expect(calls).toHaveLength(3);
     }));
 
@@ -434,6 +439,8 @@ describe('background jobs in a conversation', () => {
       fakeGateway();
       const { runs } = standInJobs();
       settings.setJobs(true);
+      // As on macOS and Linux, where such a card can run (on Windows every one is blocked as `windows`, before this rule).
+      orchestrator.interactiveDeps = { ...orchestrator.interactiveDeps, platform: 'linux' };
       const conv = solo();
       await orchestrator.send(conv.id, 'first');
       await finish(conv.id);
@@ -586,5 +593,44 @@ describe('background jobs in a conversation', () => {
       expect(jobs.list().map((j) => j.name)).toEqual(['j0', 'j1']);
       expect(() => jobs.stop('job-nope')).toThrow(/no background job job-nope in this chat/);
       expect(jobs.stop(jobs.list()[0]!.id)).toMatch(/^Stopping the background job "j0"/);
+    }));
+
+  it("keeps to the limits the server's environment sets: a chat's jobs at once, told in the briefing, and wakes in a row", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs({ jobsPerChat: 1, jobWakesInARow: 3 });
+      settings.setJobs(true);
+      const conv = solo();
+      const refused: string[] = [];
+      fake.inTurn = async () => {
+        const jobs = grants.at(-1)!.ctx.jobs!;
+        for (let i = 0; i < 2; i++)
+          await jobs.start({ name: `j${i}`, command: 'x', timeoutMin: 5, wake: true }).catch((e: Error) => refused.push(e.message));
+      };
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      expect(calls.at(-1)!.systemPrompt).toContain('A chat runs one job at once at most.');
+      expect(refused).toEqual([expect.stringContaining('already runs 1 background job, the most at once')]);
+      fake.inTurn = undefined;
+
+      // Three wakes in a row without the user: the next end only updates its card.
+      for (let i = 0; i < 3; i++) {
+        const m: ChatMessage = {
+          id: `wake-${i}`,
+          author: { kind: 'user' },
+          createdAt: Date.now(),
+          parts: [{ type: 'text', text: 'ended' }],
+          status: 'done',
+          event: 'x',
+          eventSource: 'job',
+        };
+        conv.messages.push(m);
+        store.saveMessage(conv.id, m, true);
+      }
+      const card = cardOf(conv.messages.find((m) => cardOf(m)));
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(card!.woke).toBe('limit'));
+      expect(textOf(conv.messages.at(-1)!)).toContain('background jobs woke it 3 times in a row');
+      expect(calls).toHaveLength(1);
     }));
 });

@@ -4,9 +4,10 @@ import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { JOB_LIMITS, type ChatMessage, type JobMetric, type JobPart, type JobStatus, type Lang } from '../shared/types';
+import { JOB_LIMITS, type ChatMessage, type JobMetric, type JobPart, type JobStatus, type Lang, type ServerLimits } from '../shared/types';
 import { AgentRunError } from './agents/types';
 import { checkEnv, keptOutput, sandboxDenial } from './checkCommands';
+import { CONFIG } from './config';
 import { dataBody, type GatewayContext, type GatewayJobs, type GatewayTool } from './gateway';
 import { currentLang, t, withLang } from './i18n';
 import { runProcess, runShellScript, stripAnsi, type SpawnResult } from './process';
@@ -57,11 +58,16 @@ export interface JobRequest {
   wake: boolean;
 }
 
+/** Background jobs' limits the server's environment sets (`config.ts`, `RELAY_JOBS_PER_CHAT` and the others). */
+export type JobLimits = Pick<ServerLimits, 'jobsPerChat' | 'jobsRunning' | 'jobMaxHours' | 'jobWakesInARow'>;
+
 /**
  * `job_start`'s arguments as a request, or why they cannot be one (in English, for the agent): a name
- * and a command on one line or more, within their lengths, a whole number of minutes up to the most.
+ * and a command on one line or more, within their lengths, a whole number of minutes up to the most
+ * (`maxHours`, `RELAY_JOB_MAX_HOURS`).
  */
-export function readJobRequest(args: Record<string, unknown>): JobRequest | string {
+export function readJobRequest(args: Record<string, unknown>, maxHours: number = CONFIG.jobMaxHours): JobRequest | string {
+  const maxMin = maxHours * 60;
   const command = typeof args.command === 'string' ? args.command.trim() : '';
   if (!command) return 'command is required: the shell command line to run.';
   if (command.length > JOB_LIMITS.commandChars)
@@ -72,11 +78,11 @@ export function readJobRequest(args: Record<string, unknown>): JobRequest | stri
   const rawName = typeof args.name === 'string' ? args.name : '';
   const name =
     (rawName || command.split('\n')[0]!).replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, JOB_LIMITS.nameChars) || 'job';
-  let timeoutMin: number = JOB_LIMITS.timeoutMin;
+  let timeoutMin = Math.min(JOB_LIMITS.timeoutMin, maxMin);
   if (args.timeout_minutes !== undefined) {
     const n = args.timeout_minutes;
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > JOB_LIMITS.maxTimeoutMin)
-      return `timeout_minutes must be a whole number from 1 to ${JOB_LIMITS.maxTimeoutMin}.`;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > maxMin)
+      return `timeout_minutes must be a whole number from 1 to ${maxMin}.`;
     timeoutMin = n;
   }
   if (args.wake !== undefined && typeof args.wake !== 'boolean') return 'wake must be true or false.';
@@ -281,6 +287,8 @@ export interface JobDeps {
   makeRunDirs: () => RelaySandboxRunDirs;
   removeRunDirs: (dirs: RelaySandboxRunDirs) => void;
   now: () => number;
+  /** How many may run at once, for how long, and how many wakes in a row (the server's `CONFIG`). */
+  limits: JobLimits;
 }
 
 export const defaultJobDeps = (): JobDeps => ({
@@ -293,13 +301,14 @@ export const defaultJobDeps = (): JobDeps => ({
   makeRunDirs: () => makeRunDirs(),
   removeRunDirs,
   now: Date.now,
+  limits: CONFIG,
 });
 
 /** A job could not start: why, for the agent (English). */
 export class JobRefused extends Error {}
 
 /**
- * The jobs running on this server: starts them (within `JOB_LIMITS`), keeps their cards up to date
+ * The jobs running on this server: starts them (within `JobDeps.limits` and `JOB_LIMITS`), keeps their cards up to date
  * (`onUpdate`, at most every `JOB_LIMITS.cardEveryMs` while they run, and once they ended), says when
  * each ended (`onEnd`), and stops them.
  */
@@ -311,6 +320,11 @@ export class JobManager {
   onEnd?: (job: Job) => void;
 
   constructor(private readonly deps: JobDeps = defaultJobDeps()) {}
+
+  /** How many jobs may run at once, for how long, and how many may wake a chat in a row. */
+  get limits(): JobLimits {
+    return this.deps.limits;
+  }
 
   /** Whether jobs can run on this system (not on native Windows, which has no `/bin/sh`). */
   available(): boolean {
@@ -337,13 +351,14 @@ export class JobManager {
    */
   start(owner: JobOwner, req: JobRequest, place: JobPlace): Job {
     if (this.deps.platform === 'win32') throw new JobRefused('Background jobs do not run on native Windows yet.');
-    if (this.running(owner.convId).length >= JOB_LIMITS.perConversation)
+    const { jobsPerChat, jobsRunning } = this.deps.limits;
+    if (this.running(owner.convId).length >= jobsPerChat)
       throw new JobRefused(
-        `This chat already runs ${JOB_LIMITS.perConversation} background jobs, the most at once: wait for one to end, or stop one with job_stop.`,
+        `This chat already runs ${jobsPerChat} background ${jobsPerChat === 1 ? 'job' : 'jobs'}, the most at once: wait for it to end, or stop one with job_stop.`,
       );
-    if (this.jobs.size >= JOB_LIMITS.running)
+    if (this.jobs.size >= jobsRunning)
       throw new JobRefused(
-        `Harness Relay already runs ${JOB_LIMITS.running} background jobs, the most at once on this computer: try again once one ended.`,
+        `Harness Relay already runs ${jobsRunning} background ${jobsRunning === 1 ? 'job' : 'jobs'}, the most at once on this computer: try again once one ended.`,
       );
     const id = `job-${randomBytes(6).toString('hex')}`;
     const folder = jobFolder(owner.convId, id, this.deps.dataDir);
@@ -718,8 +733,11 @@ async function withJobs(ctx: GatewayContext, run: (jobs: GatewayJobs) => Promise
  * The job tools (group `jobs`): start one (`act`: below full access the user is asked, unless they
  * always allow it), see where the chat's jobs stand and read what they wrote (`read`), and stop one
  * (`act`). Each reaches only its own conversation's jobs, through its turn (`GatewayContext.jobs`).
+ * A job's time limit goes up to `maxHours` (`RELAY_JOB_MAX_HOURS`).
  */
-export function jobTools(): GatewayTool[] {
+export function jobTools(maxHours: number = CONFIG.jobMaxHours): GatewayTool[] {
+  const maxMin = maxHours * 60;
+  const read = (args: Record<string, unknown>) => readJobRequest(args, maxHours);
   return [
     {
       name: 'job_start',
@@ -738,8 +756,8 @@ export function jobTools(): GatewayTool[] {
           timeout_minutes: {
             type: 'integer',
             minimum: 1,
-            maximum: JOB_LIMITS.maxTimeoutMin,
-            description: `Stop it after this many minutes (default ${JOB_LIMITS.timeoutMin}, at most ${JOB_LIMITS.maxTimeoutMin}).`,
+            maximum: maxMin,
+            description: `Stop it after this many minutes (default ${Math.min(JOB_LIMITS.timeoutMin, maxMin)}, at most ${maxMin}).`,
           },
           wake: { type: 'boolean', description: 'Wake you with its result when it ends (default true).' },
         },
@@ -747,7 +765,7 @@ export function jobTools(): GatewayTool[] {
         additionalProperties: false,
       },
       describe: (args) => {
-        const req = readJobRequest(args);
+        const req = read(args);
         if (typeof req === 'string') throw new Error(req);
         return {
           title: t().jobs.approvalTitle(req.name),
@@ -756,7 +774,7 @@ export function jobTools(): GatewayTool[] {
       },
       run: (args, ctx) =>
         withJobs(ctx, async (jobs) => {
-          const req = readJobRequest(args);
+          const req = read(args);
           if (typeof req === 'string') throw new Error(req);
           const job = await jobs.start(req);
           return `Started the background job "${job.name}" (${job.id}), time limit ${job.timeoutMin} minutes. Its results folder: ${job.outDir}. ${

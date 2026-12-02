@@ -1237,7 +1237,8 @@ export function createApp({
   });
 
   // What the server's environment sets that the UI keeps to or shows: accounts per CLI, team size, the
-  // turn timeout (`RELAY_MAX_ACCOUNTS`, `RELAY_MAX_TEAM_AGENTS`, `RELAY_TURN_TIMEOUT_MIN`).
+  // turn timeout (`RELAY_MAX_ACCOUNTS`, `RELAY_MAX_TEAM_AGENTS`, `RELAY_TURN_TIMEOUT_MIN`), and background
+  // jobs' limits (`RELAY_JOBS_PER_CHAT`, `RELAY_JOBS_RUNNING`, `RELAY_JOB_MAX_HOURS`, `RELAY_JOB_WAKES_IN_A_ROW`).
   app.get('/api/limits', (c) => c.json(limits));
 
   // Which Harness Relay this is, and on what, for a problem report the user sends by email.

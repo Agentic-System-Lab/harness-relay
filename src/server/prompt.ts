@@ -2,7 +2,6 @@ import { topicCutoff } from '../shared/followUp';
 import {
   CHECK_LIMITS,
   CHECK_RESULT_LIMITS,
-  JOB_LIMITS,
   FIXED_COMMAND_NEWS,
   HANDOFF_LIMITS,
   HOOK_PROVIDERS,
@@ -241,8 +240,11 @@ export function canReadFiles(provider: Provider, off: readonly NativePart[] = []
 type BriefingTools = Pick<AgentTools, 'memory' | 'skills' | 'leftOut'> & {
   /** Groups actually granted to this turn after applying the CLI's sandbox restrictions. */
   grantedGroups?: AgentTools['relayGroups'];
-  /** The background job tools, granted to this turn: whether its jobs run in Harness Relay's sandbox (below full access). */
-  jobs?: { sandboxed: boolean };
+  /**
+   * The background job tools, granted to this turn: whether its jobs run in Harness Relay's sandbox (below full
+   * access), and how many a chat runs at once (`RELAY_JOBS_PER_CHAT`).
+   */
+  jobs?: { sandboxed: boolean; perChat: number };
   /**
    * Long-term memory, when it is on: the pinned notes, loaded with every conversation they hold in,
    * and whether the user keeps agents' new notes before agents get them (`MemorySettings.review`).
@@ -441,7 +443,7 @@ function toolSections(tools: BriefingTools, ownSkills: boolean, reads = true, cw
         tools.jobs.sandboxed
           ? "in Harness Relay's sandbox: it reads the working directory but may not write there, writes only in the folder $RELAY_JOB_OUT names and its temporary folder, and has no network, so install what it needs in your own turn first"
           : 'with full access, as you do; still write its results in the folder $RELAY_JOB_OUT names, not in the working directory'
-      }. A metrics.json there (an object of numbers) is read and reported with its end. See where jobs stand with job_status, read their output and results with job_output, and stop one with job_stop. A chat runs ${JOB_LIMITS.perConversation} jobs at once at most.`,
+      }. A metrics.json there (an object of numbers) is read and reported with its end. See where jobs stand with job_status, read their output and results with job_output, and stop one with job_stop. A chat runs ${tools.jobs.perChat === 1 ? 'one job' : `${tools.jobs.perChat} jobs`} at once at most.`,
     );
   if (tools.grantedGroups?.includes('teams'))
     out.push(

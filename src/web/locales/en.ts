@@ -2128,11 +2128,11 @@ export const en: Messages = {
         'Work that takes minutes to hours, without a member waiting on it',
         'Carrying on by itself once it ends: read the result, fix, run the next round',
       ],
-      costs: [
+      costs: (l) => [
         "Below full access it runs in Harness Relay's sandbox: it reads the working directory but cannot change it, writes only in its own results folder, and has no network",
         'With full access it runs without a sandbox, able to do anything a member can',
-        'Each start asks you first by default (you can always allow it); at most 2 at once per chat and 4 on this computer; each runs 24 hours at most',
-        'Each end wakes the member for one more turn of usage; after 10 in a row without a message from you, it stops waking them',
+        `Each start asks you first by default (you can always allow it); at most ${l.perChat} at once per chat and ${l.running} on this computer; each runs ${l.hours === 1 ? '1 hour' : `${l.hours} hours`} at most`,
+        `Each end wakes the member for one more turn of usage; after ${l.wakes} in a row without a message from you, it stops waking them`,
         'Jobs still running stop when Harness Relay stops; macOS and Linux only',
       ],
     },

@@ -13,6 +13,10 @@ describe('server configuration from the environment', () => {
       maxTeamAgents: 8,
       turnTimeoutMinutes: 24 * 60,
       turnTimeoutMs: 24 * 60 * 60_000,
+      jobsPerChat: 2,
+      jobsRunning: 4,
+      jobMaxHours: 24,
+      jobWakesInARow: 10,
       voiceModelBaseUrl: undefined,
       voiceEngineBaseUrl: undefined,
       voiceDir: undefined,
@@ -27,6 +31,10 @@ describe('server configuration from the environment', () => {
       RELAY_MAX_ACCOUNTS: ' ',
       RELAY_MAX_TEAM_AGENTS: '',
       RELAY_TURN_TIMEOUT_MIN: '',
+      RELAY_JOBS_PER_CHAT: ' ',
+      RELAY_JOBS_RUNNING: '',
+      RELAY_JOB_MAX_HOURS: ' ',
+      RELAY_JOB_WAKES_IN_A_ROW: '',
       RELAY_VOICE_DIR: '  ',
       RELAY_VOICE_MODEL_BASE_URL: '',
       RELAY_RUN_CODE: ' ',
@@ -184,14 +192,42 @@ describe('server configuration from the environment', () => {
   it('reads the limits and the turn timeout as whole numbers in their ranges', () => {
     const { config, problems } = readConfig({ RELAY_MAX_ACCOUNTS: '20', RELAY_MAX_TEAM_AGENTS: ' 16 ', RELAY_TURN_TIMEOUT_MIN: '90' });
     expect(problems).toEqual([]);
-    expect(limitsOf(config)).toEqual({ maxAccounts: 20, maxTeamAgents: 16, turnTimeoutMinutes: 90 });
+    expect(limitsOf(config)).toEqual({ ...DEFAULT_LIMITS, maxAccounts: 20, maxTeamAgents: 16, turnTimeoutMinutes: 90 });
     expect(config.turnTimeoutMs).toBe(90 * 60_000);
     expect(limitsOf(readConfig({ RELAY_MAX_ACCOUNTS: '1', RELAY_MAX_TEAM_AGENTS: '32', RELAY_TURN_TIMEOUT_MIN: '10080' }).config)).toEqual({
+      ...DEFAULT_LIMITS,
       maxAccounts: 1,
       maxTeamAgents: 32,
       turnTimeoutMinutes: 10080,
     });
     expect(readConfig({ RELAY_TURN_TIMEOUT_MIN: '1' }).config.turnTimeoutMs).toBe(60_000);
+  });
+
+  it("reads background jobs' limits as whole numbers in their ranges, a chat's no more than the server's", () => {
+    const set = readConfig({
+      RELAY_JOBS_PER_CHAT: ' 3 ',
+      RELAY_JOBS_RUNNING: '6',
+      RELAY_JOB_MAX_HOURS: '72',
+      RELAY_JOB_WAKES_IN_A_ROW: '25',
+    });
+    expect(set.problems).toEqual([]);
+    expect(limitsOf(set.config)).toEqual({ ...DEFAULT_LIMITS, jobsPerChat: 3, jobsRunning: 6, jobMaxHours: 72, jobWakesInARow: 25 });
+    // Each end of its range.
+    expect(
+      limitsOf(
+        readConfig({ RELAY_JOBS_PER_CHAT: '1', RELAY_JOBS_RUNNING: '1', RELAY_JOB_MAX_HOURS: '1', RELAY_JOB_WAKES_IN_A_ROW: '1' }).config,
+      ),
+    ).toEqual({ ...DEFAULT_LIMITS, jobsPerChat: 1, jobsRunning: 1, jobMaxHours: 1, jobWakesInARow: 1 });
+    expect(
+      readConfig({ RELAY_JOBS_PER_CHAT: '16', RELAY_JOBS_RUNNING: '64', RELAY_JOB_MAX_HOURS: '168', RELAY_JOB_WAKES_IN_A_ROW: '100' }),
+    ).toMatchObject({ config: { jobsPerChat: 16, jobsRunning: 64, jobMaxHours: 168, jobWakesInARow: 100 }, problems: [] });
+    // Only the server's raised: a chat keeps its 2.
+    expect(readConfig({ RELAY_JOBS_RUNNING: '10' })).toMatchObject({ config: { jobsPerChat: 2, jobsRunning: 10 }, problems: [] });
+    // A chat's above the server's (its own, or the default 4) could never apply: refused, naming both.
+    expect(readConfig({ RELAY_JOBS_PER_CHAT: '6' }).problems).toEqual([
+      'RELAY_JOBS_PER_CHAT=6 is more than the background jobs this server runs at once (RELAY_JOBS_RUNNING=4): raise that too, or lower it.',
+    ]);
+    expect(readConfig({ RELAY_JOBS_PER_CHAT: '3', RELAY_JOBS_RUNNING: '2' }).problems).toHaveLength(1);
   });
 
   it('reports a value that is not valid, and keeps the default for it', () => {
@@ -204,6 +240,14 @@ describe('server configuration from the environment', () => {
       ['RELAY_TURN_TIMEOUT_MIN', '1.5'],
       ['RELAY_TURN_TIMEOUT_MIN', '10081'],
       ['RELAY_TURN_TIMEOUT_MIN', '1e3'],
+      ['RELAY_JOBS_PER_CHAT', '0'],
+      ['RELAY_JOBS_PER_CHAT', '17'],
+      ['RELAY_JOBS_RUNNING', '65'],
+      ['RELAY_JOBS_RUNNING', 'four'],
+      ['RELAY_JOB_MAX_HOURS', '169'],
+      ['RELAY_JOB_MAX_HOURS', '0.5'],
+      ['RELAY_JOB_WAKES_IN_A_ROW', '0'],
+      ['RELAY_JOB_WAKES_IN_A_ROW', '101'],
     ] as const) {
       const { config, problems } = readConfig({ [name]: value });
       expect(problems, `${name}=${value}`).toEqual([

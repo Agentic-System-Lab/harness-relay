@@ -25,6 +25,7 @@ import {
   labSourceOf,
   type LabSource,
 } from '../labs';
+import { useLimits } from '../limits';
 import { sectionId } from '../route';
 import { accountName } from '../util';
 import { SectionTitle } from './SectionTitle';
@@ -32,13 +33,16 @@ import { SectionTitle } from './SectionTitle';
 /**
  * Settings → Advanced → Labs: experimental features, each off until the user turns it on: the ways agents use
  * Harness Relay's own tools, one at a time (`src/server/runCode.ts`), each explained in plain words with what it
- * is good for and what it costs; and background jobs (`src/server/jobs.ts`), a switch of their own. The card has one
- * Save, at its bottom right, which sends each only when it changed.
+ * is good for and what it costs; and background jobs (`src/server/jobs.ts`), a switch of their own, with the
+ * limits the server's environment sets (`useLimits()`). The card has one Save, at its bottom right, which sends
+ * each only when it changed.
  * (Long-term memory and suggestions to explore, once here, are the lead member's now, on by default: `LeadCard` in
  * `SettingsPage.tsx`.)
  */
 export function LabsCard({ providers = [], catalog = [] }: { providers?: ProviderStatus[]; catalog?: ProviderModels[] }) {
   const t = useT();
+  // Background jobs' limits, as the server's environment sets them (`RELAY_JOBS_PER_CHAT` and the others).
+  const limits = useLimits();
   const l = t.labs;
   const [view, setView] = useState<LabsView>();
   const [backends, setBackends] = useState<ModelBackendsView>();
@@ -234,9 +238,16 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
               <span>
                 <strong className="small">{l.tradeoffs}</strong>
                 <ul className="small">
-                  {l.jobs.costs.map((c) => (
-                    <li key={c}>{c}</li>
-                  ))}
+                  {l.jobs
+                    .costs({
+                      perChat: limits.jobsPerChat,
+                      running: limits.jobsRunning,
+                      hours: limits.jobMaxHours,
+                      wakes: limits.jobWakesInARow,
+                    })
+                    .map((c) => (
+                      <li key={c}>{c}</li>
+                    ))}
                 </ul>
               </span>
             </span>
