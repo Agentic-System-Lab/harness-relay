@@ -26,7 +26,7 @@ npm install --prefix desktop     # Electron、electron-builder 與 esbuild，一
 | `npm run desktop:typecheck` | 檢查 app 的型別（`desktop/tsconfig.json`） |
 | `npm --prefix desktop run format` | 用 Prettier 排版 app 的程式碼，設定和 repository 相同（`.prettierrc.json`；`desktop/.prettierignore`：它不動的檔案）；`format:check` 只檢查。根目錄的 `npm run format` 也會排版它 |
 | `npx tsx desktop/scripts/smoke.ts` | 用 app 的方式執行打包好的伺服器（以一般的 Node 代替 Electron），檢查 app 需要它做到的事，包括由 e2e 的假 CLI 回答一個問題 |
-| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行） |
+| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行）；在 Windows 上設定 `RELAY_CHECK_WSL=1` 時，還會跑 `--smoke-test-wsl`，讓伺服器在 WSL2 中執行（用檢查自己的發行版，下載 Ubuntu 與 Node.js，結束後移除） |
 
 有 Harness Relay 從 `desktop/release/` 執行時，`npm run desktop:dist` 會拒絕開始：請先結束它，或用 `-- --output <資料夾>` 建置。要和自己的資料分開試用建置結果，見[開發者說明](../docs/developer-guide.zh-TW.md#桌面-app)中「和自己的資料分開試用」的說明。
 
@@ -37,6 +37,8 @@ src/main.ts          視窗、系統匣選單、更新、它自己的檢查（--
                      唯一匯入 electron 的檔案
 src/supervisor.ts    啟動、看顧與停止伺服器；登入連結，以及有幾個對話的 agent 正在工作
 src/env.ts           登入 shell 的環境（Windows 則是重新啟動時讀取的環境），以及伺服器的環境
+src/wsl.ts           在 Windows 上預設讓伺服器在 WSL2 中執行：設定 app 自己的發行版（HarnessRelay），
+                     把伺服器複製進去、透過 wsl.exe 在那裡執行，訊息走 stdio，以及 Windows 路徑的轉換
 src/selftest.ts      app 需要伺服器透過 HTTP 做到的事（smoke.ts 與 --smoke-test）
 src/update.ts        更新到 GitHub 上最新的版本，等沒有對話的 agent 在工作時才切換
 src/updateSource.ts  app 從哪裡下載更新（建置時的 RELAY_UPDATES_REPO、RELAY_UPDATES_TOKEN），
@@ -45,7 +47,7 @@ src/traymenu.ts      系統匣選單開著時的處理
 src/lifecycle.ts     不需要 Electron 的決定，以及視窗的防護
 ../src/server/tailscale.ts  分享到 tailnet（tailscale serve）
 src/autostart.ts     Linux 上的登入時開啟
-src/prefs.ts         desktop.json：port、視窗大小、tailnet 名稱、語言
+src/prefs.ts         desktop.json：port、視窗大小、tailnet 名稱、語言、伺服器在哪裡執行
 src/profile.ts       視窗的瀏覽器資料夾，不讓 agent 讀取
 src/log.ts           伺服器的紀錄
 src/manifest.ts      app 資料夾的 package.json
@@ -60,7 +62,7 @@ scripts/check-package.ts、scripts/packaged.ts   打包好的 app 的檢查
 electron-builder.yml 安裝檔；entitlements.mac.plist 與 macos/（各語言的麥克風使用說明）
 ```
 
-伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息：開始監聽、登入連結、忙碌狀態、關閉、更新）與 `src/server/updates.ts`（聊天中的更新）。
+伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新，以及在 WSL2 中 Windows 的選擇資料夾對話框）與 `src/server/updates.ts`（聊天中的更新）。
 
 桌面版的應用程式預覽使用聊天視窗中的獨立 frame。於 `src/lifecycle.ts`，`guardContents()` 只允許子 frame 重新導向到自己的 origin；跨 origin 的子 frame 重新導向會被阻擋，且無法開啟系統瀏覽器。主視窗仍由原本的導覽規則處理。打包驗證會透過伺服器開啟靜態預覽、確認其專屬 origin，並停止預覽。詳見[預覽架構](../docs/architecture.zh-TW.md#應用程式預覽)。
 

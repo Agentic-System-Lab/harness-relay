@@ -19,7 +19,11 @@
  * - the app passes its own check (`--smoke-test`, desktop/src/main.ts): in Electron as it ships, the
  *   server starts in a utility process, a team of claude, codex and grok answers a question (the fake
  *   CLIs of the end-to-end tests, e2e/fake-cli/, built here and given to it with `--smoke-test-clis`),
- *   it signs a sandboxed window in, and stops.
+ *   it signs a sandboxed window in, and stops;
+ * - on Windows with RELAY_CHECK_WSL=1 (CI's Windows job), the same check with its server in WSL2, as the
+ *   app runs it there by default (`--smoke-test-wsl`): a distribution of the check's own is installed and
+ *   set up (Ubuntu and Node.js downloaded), the server copied into it and started there, and the
+ *   distribution removed at the end. No team answers there: the fake CLIs are programs of Windows.
  *
  * On Linux, the app needs a display: run this under xvfb-run (the Release workflow does), and the
  * app runs with --no-sandbox (a CI machine's chrome-sandbox is not set up as an installed one is).
@@ -65,11 +69,23 @@ export const EXPECTED_FUSES: Partial<Record<FuseV1Options, number>> = {
   [FuseV1Options.GrantFileProtocolExtraPrivileges]: OFF,
 };
 
-/** Runs the app's own check, with the fake CLIs in `clis`; resolves with its report and exit code. */
-function selfCheck(exe: string, clis: string, timeoutMs = 180_000): Promise<{ code: number | null; report: string }> {
+/**
+ * Runs the app's own check, with the fake CLIs in `clis` (or, `wsl`, with its server in WSL2); resolves
+ * with its report and exit code.
+ */
+function selfCheck(
+  exe: string,
+  clis: string,
+  o: { wsl?: boolean; timeoutMs?: number } = {},
+): Promise<{ code: number | null; report: string }> {
+  const timeoutMs = o.timeoutMs ?? (o.wsl ? 40 * 60_000 : 180_000);
   const work = mkdtempSync(join(tmpdir(), 'relay-check-package-'));
   const report = join(work, 'report.txt');
-  const args = [`--smoke-test=${report}`, `--smoke-test-clis=${clis}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
+  const args = [
+    `--smoke-test=${report}`,
+    ...(o.wsl ? ['--smoke-test-wsl'] : [`--smoke-test-clis=${clis}`]),
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+  ];
   // The developer's own Harness Relay settings (a data folder, a team size) are not the check's.
   const env = withoutOwnSettings(process.env);
   return new Promise((done) => {
@@ -175,6 +191,11 @@ async function main(): Promise<number> {
     const { code, report } = await selfCheck(app.exe, clis);
     process.stdout.write(report.replace(/^/gm, '  '));
     check(code === 0, `the app checks itself (--smoke-test): exit code ${code}`);
+    if (process.platform === 'win32' && process.env.RELAY_CHECK_WSL === '1') {
+      const wsl = await selfCheck(app.exe, clis, { wsl: true });
+      process.stdout.write(wsl.report.replace(/^/gm, '  '));
+      check(wsl.code === 0, `the app checks itself with its server in WSL2 (--smoke-test-wsl): exit code ${wsl.code}`);
+    }
   }
   console.log(failed ? '\nThe packaged app is not as it must be.' : '\nThe packaged app is as it must be.');
   return failed ? 1 : 0;

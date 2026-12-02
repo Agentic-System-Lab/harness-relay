@@ -1,0 +1,409 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { describe, expect, it } from 'vitest';
+import { PARENT_LINE } from '../src/server/parent';
+import {
+  atLeast,
+  COPY_SCRIPT,
+  ParentLines,
+  parseDistros,
+  parseWslVersion,
+  prepareWsl,
+  PROVISION_SCRIPT,
+  PROVISION_VERSION,
+  serverKey,
+  serverRuntime,
+  spawnWslServer,
+  windowsPathOf,
+  WSL_DATA_DIR,
+  WSL_DISTRO,
+  WSL_IMAGE,
+  WSL_NODE,
+  wslEnv,
+  wslNodeUrl,
+  wslPathOf,
+  wslProblem,
+  wslServerLaunch,
+  wslText,
+  type WslHost,
+} from '../desktop/src/wsl';
+
+describe('paths between Windows and the app’s WSL2 distribution', () => {
+  it('reads a Windows path as the distribution does', () => {
+    expect(wslPathOf('C:\\Users\\Ann\\work')).toBe('/mnt/c/Users/Ann/work');
+    expect(wslPathOf('D:\\')).toBe('/mnt/d');
+    expect(wslPathOf('e:')).toBe('/mnt/e');
+    expect(wslPathOf('C:/Users/Ann/My Projects/')).toBe('/mnt/c/Users/Ann/My Projects');
+    expect(wslPathOf('\\\\?\\C:\\very\\long')).toBe('/mnt/c/very/long');
+    // Its own share, by either name, whatever the letter case.
+    expect(wslPathOf(`\\\\wsl.localhost\\${WSL_DISTRO}\\home\\relay\\proj`)).toBe('/home/relay/proj');
+    expect(wslPathOf(`\\\\WSL$\\harnessrelay\\home\\relay`)).toBe('/home/relay');
+    expect(wslPathOf(`\\\\wsl.localhost\\${WSL_DISTRO}`)).toBe('/');
+    // What it cannot reach.
+    expect(wslPathOf('\\\\wsl.localhost\\Ubuntu\\home\\ann')).toBeUndefined();
+    expect(wslPathOf('\\\\server\\share\\x')).toBeUndefined();
+    expect(wslPathOf('relative\\path')).toBeUndefined();
+  });
+
+  it('gives Windows a path of the distribution', () => {
+    expect(windowsPathOf('/mnt/c/Users/Ann/work')).toBe('C:\\Users\\Ann\\work');
+    expect(windowsPathOf('/mnt/d')).toBe('D:\\');
+    expect(windowsPathOf('/home/relay/.harness-relay/data')).toBe(`\\\\wsl.localhost\\${WSL_DISTRO}\\home\\relay\\.harness-relay\\data`);
+    expect(windowsPathOf('/')).toBe(`\\\\wsl.localhost\\${WSL_DISTRO}\\`);
+    // Both ways round.
+    for (const p of ['/mnt/c/a/b c', '/home/relay/x']) expect(wslPathOf(windowsPathOf(p))).toBe(p);
+  });
+});
+
+describe('what wsl.exe says', () => {
+  it('reads its distributions, in UTF-8 or UTF-16', () => {
+    expect(parseDistros('Ubuntu\r\nHarnessRelay\r\n\r\n')).toEqual(['Ubuntu', 'HarnessRelay']);
+    // UTF-16 read as UTF-8: a NUL after each ASCII character.
+    expect(parseDistros('U\u0000b\u0000u\u0000n\u0000t\u0000u\u0000\r\u0000\n\u0000')).toEqual(['Ubuntu']);
+    expect(wslText('\uFEFFok')).toBe('ok');
+    expect(parseDistros('')).toEqual([]);
+  });
+
+  it('reads its version in any language, and tells one too old', () => {
+    expect(parseWslVersion('WSL version: 3.0.5.0\nKernel version: 6.18.58.1-1')).toBe('3.0.5');
+    expect(parseWslVersion('WSL 版本: 2.4.4.0\n核心版本: 5.15')).toBe('2.4.4');
+    expect(parseWslVersion('usage: wsl.exe [Argument]')).toBeUndefined();
+    expect(atLeast('3.0.5', '2.4.4')).toBe(true);
+    expect(atLeast('2.4.4', '2.4.4')).toBe(true);
+    expect(atLeast('2.4.3', '2.4.4')).toBe(false);
+    expect(atLeast('2.10.0', '2.4.4')).toBe(true);
+  });
+
+  it('tells what is wrong by its error codes, whatever language its words are in', () => {
+    expect(
+      wslProblem(
+        'WSL2 is unable to start since virtualization is not enabled on this machine.\nError code: Wsl/InstallDistro/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED',
+      ),
+    ).toBe('virtualization');
+    expect(wslProblem('錯誤碼: Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED')).toBe('virtualization');
+    expect(wslProblem('Error code: Wsl/WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED')).toBe('not-enabled');
+    expect(wslProblem('Error code: Wsl/InstallDistro/E_ABORT')).toBe('failed');
+  });
+});
+
+describe('where the server runs', () => {
+  it('runs in WSL2 on Windows for a new install, or as the user chose; elsewhere as it is', () => {
+    expect(serverRuntime({ platform: 'win32', nativeData: false })).toBe('wsl');
+    // An app whose server ran on Windows keeps its conversations there until the user moves.
+    expect(serverRuntime({ platform: 'win32', nativeData: true })).toBe('native');
+    expect(serverRuntime({ platform: 'win32', nativeData: true, choice: 'wsl' })).toBe('wsl');
+    expect(serverRuntime({ platform: 'win32', nativeData: false, choice: 'native' })).toBe('native');
+    expect(serverRuntime({ platform: 'darwin', nativeData: false, choice: 'wsl' })).toBe('native');
+    expect(serverRuntime({ platform: 'linux', nativeData: false })).toBe('native');
+  });
+
+  it('names a build of the server by its version and its file', () => {
+    const a = serverKey('2026-12-02', { size: 10, mtimeMs: 1000.4 });
+    expect(a).toMatch(/^[0-9a-f]{16}$/);
+    expect(serverKey('2026-12-02', { size: 10, mtimeMs: 1000 })).toBe(a);
+    // A build of the day keeps its version: its file tells it apart.
+    expect(serverKey('2026-12-02', { size: 11, mtimeMs: 1000 })).not.toBe(a);
+    expect(serverKey('2026-12-03', { size: 10, mtimeMs: 1000 })).not.toBe(a);
+  });
+});
+
+describe('starting the server in WSL2', () => {
+  const windowsEnv = { SystemRoot: 'C:\\Windows', Path: 'C:\\Windows\\System32', USERPROFILE: 'C:\\Users\\Ann', WSLENV: 'MINE/p' };
+  const serverEnv = {
+    Path: 'C:\\Windows\\System32',
+    ANTHROPIC_API_KEY: 'sk-ant-not-for-wsl',
+    PORT: '8787',
+    HOST: '127.0.0.1',
+    RELAY_DATA_DIR: 'C:\\Users\\Ann\\AppData\\Roaming\\Harness Relay\\data',
+    RELAY_WEB_DIR: 'C:\\Program Files\\Harness Relay\\resources\\server\\web',
+    RELAY_DEFAULT_CWD: 'C:\\Users\\Ann',
+    RELAY_APP_BROWSER_DIR: 'C:\\Users\\Ann\\AppData\\Roaming\\Harness Relay\\browser',
+    RELAY_ALLOWED_HOSTS: 'box.tail1234.ts.net',
+    RELAY_KEYRING_SERVICE: 'harness-relay-desktop',
+    RELAY_SECRETS_KEY_FILE: 'C:\\keys\\secrets.key',
+    RELAY_MAX_TEAM_AGENTS: '6',
+    RELAY_VOICE_DIR: '\\\\server\\share\\voice',
+  };
+  const launch = wslServerLaunch(serverEnv, { windowsEnv, serverDir: '/home/relay/.harness-relay/server/abc' });
+
+  it('runs Node and the server, with no setting on its command line', () => {
+    expect(launch.file).toBe('C:\\Windows\\System32\\wsl.exe');
+    expect(launch.args.slice(0, 8)).toEqual(['-d', WSL_DISTRO, '-u', 'relay', '--cd', '/home/relay', '--exec', '/usr/bin/env']);
+    expect(launch.args.slice(-2)).toEqual(['/opt/harness-relay/node/bin/node', '/home/relay/.harness-relay/server/abc/server.mjs']);
+    expect(launch.args).toContain('LANG=C.UTF-8');
+    expect(launch.args.find((a) => a.startsWith('PATH='))).toBe(
+      'PATH=/opt/harness-relay/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    );
+    for (const value of Object.values(serverEnv)) expect(launch.args.join(' ')).not.toContain(value);
+  });
+
+  it('gives the server its settings through WSLENV, paths as the distribution reads them, and nothing else of Windows', () => {
+    const env = launch.env;
+    const passed = env.WSLENV!.split(':');
+    expect(passed.every((p) => p.endsWith('/u'))).toBe(true);
+    const names = passed.map((p) => p.slice(0, -2)).sort();
+    expect(names).toEqual(
+      [
+        'PORT',
+        'HOST',
+        'RELAY_ALLOWED_HOSTS',
+        'RELAY_APP_BROWSER_DIR',
+        'RELAY_DATA_DIR',
+        'RELAY_DEFAULT_CWD',
+        'RELAY_MAX_TEAM_AGENTS',
+        'RELAY_PARENT',
+        'RELAY_WEB_DIR',
+      ].sort(),
+    );
+    expect(env.RELAY_DATA_DIR).toBe(WSL_DATA_DIR);
+    expect(env.RELAY_WEB_DIR).toBe('/home/relay/.harness-relay/server/abc/web');
+    expect(env.RELAY_DEFAULT_CWD).toBe('/mnt/c/Users/Ann');
+    expect(env.RELAY_APP_BROWSER_DIR).toBe('/mnt/c/Users/Ann/AppData/Roaming/Harness Relay/browser');
+    expect(env.RELAY_PARENT).toBe('stdio');
+    expect(env.WSL_UTF8).toBe('1');
+    // The keyring's service and a Windows key file mean nothing there; a share it cannot reach is left out.
+    expect(names).not.toContain('RELAY_KEYRING_SERVICE');
+    expect(names).not.toContain('RELAY_SECRETS_KEY_FILE');
+    expect(names).not.toContain('RELAY_VOICE_DIR');
+    // wsl.exe itself still has Windows' variables, which never go through (the user's own WSLENV is not kept).
+    expect(env.Path).toBe('C:\\Windows\\System32');
+    expect(names).not.toContain('ANTHROPIC_API_KEY');
+    expect(names).not.toContain('MINE');
+  });
+
+  it('a data folder of its own, when given (the app’s check)', () => {
+    expect(wslServerLaunch(serverEnv, { windowsEnv, serverDir: '/s', dataDir: '/home/relay/check' }).env.RELAY_DATA_DIR).toBe(
+      '/home/relay/check',
+    );
+  });
+
+  it('wslEnv names exactly the variables it passes', () => {
+    expect(wslEnv({ A: '1' }, { B: '2', C: '3' })).toMatchObject({ A: '1', B: '2', C: '3', WSLENV: 'B/u:C/u', WSL_UTF8: '1' });
+    expect(wslEnv({}, {}).WSLENV).toBe('');
+  });
+});
+
+describe("the server's messages on its stdout in WSL2", () => {
+  const msg = (m: unknown) => `${PARENT_LINE}${JSON.stringify(m)}\n`;
+
+  it('sorts its messages from its log, also when a chunk ends in the middle of one', () => {
+    const lines = new ParentLines();
+    expect(lines.push(`Harness Relay API listening\n${msg({ type: 'listening', host: '127.0.0.1', port: 8787 })}more log`)).toEqual({
+      messages: [{ type: 'listening', host: '127.0.0.1', port: 8787 }],
+      log: 'Harness Relay API listening\nmore log',
+    });
+    const whole = msg({ type: 'busy', conversations: 2 });
+    expect(lines.push(`half a line ${whole.slice(0, 7)}`)).toEqual({ messages: [], log: 'half a line ' });
+    expect(lines.push(whole.slice(7))).toEqual({ messages: [{ type: 'busy', conversations: 2 }], log: '' });
+    // Something behind the separator that is no message is log.
+    expect(lines.push(`${PARENT_LINE}not json\n`)).toEqual({ messages: [], log: 'not json\n' });
+  });
+});
+
+/** A fake wsl.exe for spawnWslServer: its stdio, its exit. */
+function fakeSpawn() {
+  const made: {
+    file: string;
+    args: string[];
+    child: EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; killed: boolean; kill(): void };
+  }[] = [];
+  const start = ((file: string, args: string[]) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      killed: false,
+      kill() {
+        child.killed = true;
+      },
+    });
+    made.push({ file, args, child });
+    return child;
+  }) as unknown as typeof import('node:child_process').spawn;
+  return { start, made };
+}
+
+describe('the server in WSL2, as the supervisor sees it', () => {
+  it('sends the app’s messages as lines on its stdin, and hands on its messages and its log', async () => {
+    const { start, made } = fakeSpawn();
+    let stopped = 0;
+    const server = spawnWslServer({ file: 'wsl.exe', args: ['-d', 'X'], env: {} }, () => stopped++, start);
+    const messages: unknown[] = [];
+    const output: string[] = [];
+    let exit: number | undefined;
+    server.onMessage((m) => messages.push(m));
+    server.onOutput((o) => output.push(o));
+    server.onExit((code) => (exit = code));
+    const child = made[0]!.child;
+    const written: string[] = [];
+    child.stdin.on('data', (b: Buffer) => written.push(b.toString()));
+    server.postMessage({ type: 'sign-in-link' });
+    server.postMessage({ type: 'picked-folder', id: 3, folders: ['/mnt/c/x'] });
+    await new Promise((r) => setImmediate(r));
+    expect(written.join('')).toBe('{"type":"sign-in-link"}\n{"type":"picked-folder","id":3,"folders":["/mnt/c/x"]}\n');
+    child.stdout.write(`log line\n${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":8787}\n`);
+    child.stderr.write('a warning\n');
+    await new Promise((r) => setImmediate(r));
+    expect(messages).toEqual([{ type: 'listening', host: '127.0.0.1', port: 8787 }]);
+    expect(output.join('')).toBe('log line\na warning\n');
+    // Killed: wsl.exe, and everything in the distribution, which could run on without it.
+    server.kill();
+    expect(child.killed).toBe(true);
+    expect(stopped).toBe(1);
+    child.emit('exit', null);
+    expect(exit).toBe(-1);
+  });
+
+  it('says when wsl.exe could not start', () => {
+    const { start, made } = fakeSpawn();
+    const server = spawnWslServer({ file: 'wsl.exe', args: [], env: {} }, () => {}, start);
+    const output: string[] = [];
+    let exit: number | undefined;
+    server.onOutput((o) => output.push(o));
+    server.onExit((code) => (exit = code));
+    made[0]!.child.emit('error', new Error('spawn wsl.exe ENOENT'));
+    expect(exit).toBe(-1);
+    expect(output.join('')).toContain('wsl.exe could not start: spawn wsl.exe ENOENT');
+  });
+});
+
+describe('setting the distribution up', () => {
+  it('its scripts are fixed text, which take what they work on from their environment', () => {
+    for (const script of [PROVISION_SCRIPT, COPY_SCRIPT]) {
+      expect(script.startsWith('set -eu\n')).toBe(true);
+      expect(script).not.toMatch(/https?:\/\//);
+      expect(script).not.toMatch(/\/mnt\/|C:\\/);
+    }
+    // Node.js's download checked before it is used; set up once (its version kept).
+    expect(PROVISION_SCRIPT).toContain('sha256sum -c -');
+    expect(PROVISION_SCRIPT.indexOf('sha256sum -c -')).toBeLessThan(PROVISION_SCRIPT.indexOf('tar -xzf'));
+    expect(PROVISION_SCRIPT).toContain('echo ready; exit 0');
+    // What Settings' sandbox setup looks for on Linux, so that nothing is missing there.
+    for (const pkg of ['bubblewrap', 'socat', 'ripgrep', 'slirp4netns', 'iproute2', 'iptables', 'util-linux', 'bzip2', 'git', 'curl']) {
+      expect(PROVISION_SCRIPT).toContain(` ${pkg}`);
+    }
+    expect(PROVISION_SCRIPT).toContain('appendWindowsPath=false');
+    expect(COPY_SCRIPT).toContain('.complete');
+  });
+
+  it('downloads the Node.js 24 the server is built for, with the checksums of its release', () => {
+    expect(WSL_NODE.version.startsWith('24.')).toBe(true);
+    expect(wslNodeUrl('x64')).toBe(`https://nodejs.org/dist/v${WSL_NODE.version}/node-v${WSL_NODE.version}-linux-x64.tar.gz`);
+    expect(WSL_NODE.sha256.x64).toMatch(/^[0-9a-f]{64}$/);
+    expect(WSL_NODE.sha256.arm64).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  /** A wsl.exe that answers each call by its first argument(s). */
+  function host(answers: {
+    version?: string | null;
+    list?: string;
+    install?: { code: number; out: string };
+    provision?: { code: number; out: string };
+    copy?: { code: number; out: string };
+  }) {
+    const calls: { args: string[]; vars?: Record<string, string> }[] = [];
+    const h: WslHost = {
+      async run(args, o) {
+        calls.push({ args, vars: o.vars });
+        const ok = (out = '') => ({ code: 0, stdout: out, stderr: '' });
+        if (args[0] === '--version')
+          return answers.version === null ? { code: 1, stdout: '', stderr: 'no' } : ok(`WSL version: ${answers.version ?? '3.0.5.0'}`);
+        if (args[0] === '--list') return ok(answers.list ?? '');
+        if (args[0] === '--install')
+          return answers.install ? { code: answers.install.code, stdout: answers.install.out, stderr: '' } : ok();
+        if (args[0] === '--terminate') return ok();
+        if (args.includes('root'))
+          return answers.provision ? { code: answers.provision.code, stdout: answers.provision.out, stderr: '' } : ok('provisioned\n');
+        return answers.copy
+          ? { code: answers.copy.code, stdout: answers.copy.out, stderr: '' }
+          : ok('/home/relay/.harness-relay/server/k\n');
+      },
+    };
+    return { h, calls };
+  }
+  const base = {
+    serverSrc: 'C:\\Program Files\\Harness Relay\\resources\\server',
+    key: 'k',
+    location: 'C:\\Users\\Ann\\AppData\\Local\\Harness Relay\\wsl',
+  };
+
+  it('installs the distribution, sets it up as root, restarts it, and puts the server in it', async () => {
+    const { h, calls } = host({ list: 'Ubuntu\r\n' });
+    let installing = 0;
+    const r = await prepareWsl({ ...base, host: h, installing: () => installing++ });
+    expect(r).toEqual({ ok: true, serverDir: '/home/relay/.harness-relay/server/k', installed: true });
+    expect(installing).toBe(1);
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual([
+      '--version',
+      '--list --quiet',
+      `--install ${WSL_IMAGE}`,
+      `-d ${WSL_DISTRO}`,
+      `--terminate ${WSL_DISTRO}`,
+      `-d ${WSL_DISTRO}`,
+    ]);
+    expect(calls[2]!.args).toEqual([
+      '--install',
+      WSL_IMAGE,
+      '--name',
+      WSL_DISTRO,
+      '--location',
+      base.location,
+      '--no-launch',
+      '--web-download',
+    ]);
+    // Set up as root with the fixed script; its values in the environment.
+    expect(calls[3]!.args).toEqual(['-d', WSL_DISTRO, '-u', 'root', '--exec', '/bin/sh', '-c', PROVISION_SCRIPT]);
+    expect(calls[3]!.vars).toMatchObject({
+      RELAY_PROVISION_VERSION: PROVISION_VERSION,
+      RELAY_WSL_USER: 'relay',
+      RELAY_NODE_SHA256_X64: WSL_NODE.sha256.x64,
+      RELAY_NODE_SHA256_ARM64: WSL_NODE.sha256.arm64,
+    });
+    // The server copied as the app's user, from where the distribution reads the app's folder.
+    expect(calls[5]!.args).toEqual(['-d', WSL_DISTRO, '-u', 'relay', '--exec', '/bin/sh', '-c', COPY_SCRIPT]);
+    expect(calls[5]!.vars).toEqual({
+      RELAY_SERVER_SRC: '/mnt/c/Program Files/Harness Relay/resources/server',
+      RELAY_SERVER_DEST: '/home/relay/.harness-relay/server/k',
+    });
+  });
+
+  it('uses the distribution there already, set up already: no install, no restart', async () => {
+    const { h, calls } = host({ list: `Ubuntu\r\n${WSL_DISTRO}\r\n`, provision: { code: 0, out: 'ready\n' } });
+    let installing = 0;
+    const r = await prepareWsl({ ...base, host: h, installing: () => installing++ });
+    expect(r).toMatchObject({ ok: true, installed: false });
+    expect(installing).toBe(0);
+    expect(calls.some((c) => c.args[0] === '--install' || c.args[0] === '--terminate')).toBe(false);
+  });
+
+  it('says why WSL2 cannot be used, asking for no administrator rights', async () => {
+    expect(await prepareWsl({ ...base, host: host({ version: null }).h })).toMatchObject({ ok: false, problem: 'not-installed' });
+    expect(await prepareWsl({ ...base, host: host({ version: '2.3.26.0' }).h })).toMatchObject({
+      ok: false,
+      problem: 'old',
+      detail: 'WSL 2.3.26',
+    });
+    const vm = host({
+      install: { code: 1, out: 'Error code: Wsl/InstallDistro/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED' },
+    });
+    expect(await prepareWsl({ ...base, host: vm.h })).toMatchObject({ ok: false, problem: 'virtualization' });
+    // Nothing runs after a failure.
+    expect(vm.calls.map((c) => c.args[0])).toEqual(['--version', '--list', '--install']);
+    expect(
+      await prepareWsl({ ...base, host: host({ list: WSL_DISTRO, provision: { code: 100, out: 'E: Unable to fetch' } }).h }),
+    ).toMatchObject({
+      ok: false,
+      problem: 'failed',
+      detail: 'E: Unable to fetch',
+    });
+    expect(await prepareWsl({ ...base, host: host({ list: WSL_DISTRO, copy: { code: 1, out: 'cp: no space' } }).h })).toMatchObject({
+      ok: false,
+      problem: 'failed',
+    });
+    // The app's folder on a share WSL cannot reach.
+    expect(await prepareWsl({ ...base, serverSrc: '\\\\server\\apps\\server', host: host({ list: WSL_DISTRO }).h })).toMatchObject({
+      ok: false,
+      problem: 'failed',
+    });
+  });
+});

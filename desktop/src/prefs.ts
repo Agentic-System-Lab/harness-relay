@@ -24,6 +24,11 @@ export interface DesktopPrefs {
    * at the next start, before the window opens (none until it has told the app: the system's then).
    */
   lang?: DesktopLang;
+  /**
+   * Windows: where the user chose to run the server, in WSL2 (desktop/src/wsl.ts) or on Windows itself;
+   * none until they choose (`serverRuntime`: WSL2 for a new install).
+   */
+  runtime?: 'wsl' | 'native';
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
@@ -47,12 +52,14 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
   const width = side(win?.width, 360);
   const height = side(win?.height, 400);
   const lang = asDesktopLang(raw.lang);
+  const runtime = raw.runtime === 'wsl' || raw.runtime === 'native' ? raw.runtime : undefined;
   return {
     keepAwake: typeof raw.keepAwake === 'boolean' ? raw.keepAwake : DEFAULT_PREFS.keepAwake,
     port: typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_PREFS.port,
     ...(HOST_NAME.test(name) ? { tailnetName: name } : {}),
     ...(width && height ? { window: { width, height } } : {}),
     ...(lang ? { lang } : {}),
+    ...(runtime ? { runtime } : {}),
   };
 }
 

@@ -436,6 +436,10 @@
                 <td>Starts Harness Relay again, for example after you installed a member's program in a terminal. Replies in progress stop.</td>
               </tr>
               <tr>
+                <th scope="row">Run in WSL2 (a sandbox for every member)</th>
+                <td>Windows only: runs Harness Relay in WSL2, where every member's commands run in a Linux sandbox. On for a new install; see <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
+              </tr>
+              <tr>
                 <th scope="row">Update to …</th>
                 <td>Shown when a newer version is out: see <a href="#updates">Updates</a>.</td>
               </tr>
@@ -532,7 +536,7 @@
             <li>
               To remove your conversations and settings too, delete the app's folder:
               <code>~/Library/Application Support/Harness Relay</code> on macOS (and <code>~/Library/Logs/Harness Relay</code>),
-              <code>%APPDATA%\Harness Relay</code> on Windows, <code>~/.config/Harness Relay</code> on Linux. Your API keys are in
+              <code>%APPDATA%\Harness Relay</code> on Windows (and, for WSL2, run <code>wsl --unregister HarnessRelay</code> in a terminal), <code>~/.config/Harness Relay</code> on Linux. Your API keys are in
               the system's credential store under <code>harness-relay-desktop</code> (Keychain Access on macOS, Credential
               Manager on Windows, your keyring on Linux): delete those entries.
             </li>
@@ -569,7 +573,11 @@
               write only in the chat's folders. When the sandboxes are missing something on your computer, <b>New chat</b> first shows a dialog
               that lists it. Choose <b>Install (strongly recommended)</b>: on Linux it asks for your administrator password
               (or gives you the command to run in a terminal), then installs the packages; <b>Not now</b> closes it. The same list, with <b>Install</b>, is always under
-              <b>Settings → Advanced → Sandboxes</b>. On Windows there is nothing to install: only Codex and Copilot have a sandbox there, and they need nothing.
+              <b>Settings → Advanced → Sandboxes</b>. On Windows the app runs Harness Relay in WSL2 for a new install, and sets the
+              sandboxes up there itself the first time (a few minutes: it downloads Ubuntu and Node.js); install the members and sign in
+              to them there from Settings, as on another computer. Where WSL2 cannot run (no virtualization, or WSL not installed), it runs
+              on Windows and says why: there only Codex and Copilot have a sandbox, and they need nothing. <b>Run in WSL2</b> in the menu
+              moves it either way.
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>

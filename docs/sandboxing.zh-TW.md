@@ -192,7 +192,7 @@ Harness Relay 啟動真正的 `claude`、`codex`、`grok`、`cursor-agent`、`ag
 | **Muse Code** | ✅ Seatbelt | ✅ 它自帶的 bubblewrap（試過） | ❌ 完全存取以外的權限不執行任何指令：它的 ACP 模式在那裡不用沙箱，完成它自己的設定（`muse sandbox windows setup`，試過）後也一樣；指令以關閉的方式失敗 | ✅ 它自帶的 bubblewrap（試過） |
 | **開源 agent**（Harness Relay 自己的沙箱） | ✅ Seatbelt | ✅ bubblewrap + socat + ripgrep，加上 seccomp（x64/arm64） | ❌ 完全存取以外拒絕執行（在 sandbox-runtime 還是 alpha） | ✅ Linux 的沙箱（試過） |
 
-Harness Relay 本身在這三種平台上都能執行。在原生 Windows 上只有 Codex 與 Copilot 的沙箱裝好就能用，Muse Code 的則要先完成它自己的一次性設定；開源 agent 在完全存取以外拒絕在那裡執行（請在 WSL2 裡執行它們）。在 Harness Relay 的執行中，Cursor 與 Antigravity 在哪個平台上都沒有沙箱。
+Harness Relay 本身在這三種平台上都能執行。在 Windows 上，桌面 app 預設讓它的伺服器在 WSL2 中執行（[在 WSL2 上](#在-wsl2-上)）。在原生 Windows 上只有 Codex 與 Copilot 的沙箱裝好就能用，Muse Code 的則要先完成它自己的一次性設定；開源 agent 在完全存取以外拒絕在那裡執行（請在 WSL2 裡執行它們）。在 Harness Relay 的執行中，Cursor 與 Antigravity 在哪個平台上都沒有沙箱。
 
 ### macOS
 
@@ -514,7 +514,7 @@ wsl -l -v    # VERSION 必須是 2
 wsl --set-version Ubuntu 2    # 把 WSL1 的發行版轉成 WSL2
 ```
 
-接著在 WSL 中安裝 Node.js、git 與 Harness Relay（`git clone` 到 WSL 自己的檔案系統裡，再 `npm install`、`npm run build`、`npm start`），然後和在 Linux 上一樣，讓**設定 → 進階 → 沙箱**安裝沙箱需要的東西；`sudo` 要密碼時（WSL 裡通常是這樣），它會改成列出要你自己執行的指令（試過）。Harness Relay 會啟動它所在系統上的 CLI：在 Windows 上執行時，它啟動的是 Windows 版，而 Claude Code 與 Grok 在那裡沒有沙箱；在 WSL 裡執行時，啟動的是 Linux 版，設定頁也能把它們裝在 WSL 裡（用 Claude Code、Codex 與 OpenCode 試過）。
+在 Windows 上，[桌面 app](user-guide.zh-TW.md#它的伺服器在-wsl2-中執行windows) 預設會自己做完這些：它讓伺服器在一個自己的 WSL2 發行版裡執行（`HarnessRelay`：裝好這些套件的 Ubuntu 24.04、一個自己的使用者、不接上 Windows 的 PATH，以及 Node.js 24），只有在 WSL2 無法執行時才在 Windows 上執行（`desktop/src/wsl.ts`）。從原始碼執行時，在 WSL 中安裝 Node.js、git 與 Harness Relay（`git clone` 到 WSL 自己的檔案系統裡，再 `npm install`、`npm run build`、`npm start`），然後和在 Linux 上一樣，讓**設定 → 進階 → 沙箱**安裝沙箱需要的東西；`sudo` 要密碼時（WSL 裡通常是這樣），它會改成列出要你自己執行的指令（試過）。Harness Relay 會啟動它所在系統上的 CLI：在 Windows 上執行時，它啟動的是 Windows 版，而 Claude Code 與 Grok 在那裡沒有沙箱；在 WSL 裡執行時，啟動的是 Linux 版，設定頁也能把它們裝在 WSL 裡（用 Claude Code、Codex 與 OpenCode 試過）。
 
 WSL 會把 Windows 自己的 PATH 接在 Linux 的後面（`appendWindowsPath`，預設開啟）。Harness Relay 只在 Linux 的資料夾裡找它要的程式：你裝在 Windows 上的 CLI（npm 給 Windows 的包裝檔，在 Linux 裡跑不起來）不會被當成那個 CLI，找程式時也不必等 Windows 的磁碟（WSL2 透過 9P 讀它們，每找一個資料夾大約要一毫秒）。agent 執行的指令仍然拿到完整的 PATH。WSL2 會把 `localhost` 與 `127.0.0.1` 轉給 Windows，所以 Windows 上的瀏覽器能照常打開登入連結（用 Edge 試過）。WSL 裡沒有系統的金鑰圈，所以 API 金鑰會加密存在資料庫裡（試過）。和在 Linux 上一樣，選擇資料夾的按鈕在那裡需要 zenity 或 kdialog。工作目錄可以放在 WSL 的檔案系統裡，也可以放在 Windows 磁碟上（`/mnt/c`：沙箱在那裡一樣守得住，試過）。WSL2 沒有掛載 `/sys/kernel/security`，所以 `cat /sys/kernel/security/lsm` 看不出 Grok 的 Landlock 在不在。
 
