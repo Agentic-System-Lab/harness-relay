@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { PROVIDERS, type ConversationGroup, type ConversationSummary, type ProviderStatus } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import {
@@ -34,6 +34,19 @@ const YELLOW = 'rgb(250, 204, 21)';
 /** The group the server keeps the conversation in (null: Chats, in no group). */
 const groupOf = async (relay: RelayServer, id: string) =>
   (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.groupId ?? null;
+
+/** From the end of each section's content (its last row or line) to the next section's title, top to bottom. */
+const sectionGaps = (page: Page) =>
+  page.evaluate(() => {
+    const list = document.getElementById('conv-list')!;
+    const sections = [...list.querySelectorAll(':scope > [role="group"], :scope > section')];
+    const ends = sections.map((section) => {
+      const head = section.querySelector('.sidebar-section-head')!.getBoundingClientRect();
+      const parts = [...section.querySelectorAll('.sidebar-section-empty, .group-head, .conv-item')];
+      return { top: head.top, end: Math.max(head.bottom, ...parts.map((p) => p.getBoundingClientRect().bottom)) };
+    });
+    return ends.slice(1).map((next, i) => next.top - ends[i].end);
+  });
 
 const groupId = async (relay: RelayServer, name: string) =>
   (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === name)!.id;
@@ -352,12 +365,17 @@ test.describe('the sidebar', () => {
     const billing = await newGroup(page, 'Billing');
     const other = page.getByRole('region', { name: 'Chats', exact: true });
     const pinnedRegion = page.getByRole('region', { name: 'Pinned', exact: true });
+    /** Pinned with nothing in it: still there, saying how to pin one. */
+    const nothingPinned = async () => {
+      await expect(pinnedRegion.locator('.conv-item')).toHaveCount(0);
+      await expect(pinnedRegion.locator('.sidebar-section-empty')).toHaveText('No pinned chats yet. Choose Pin in a chat’s menu.');
+    };
     const pinnedAt = async (id: string) =>
       (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.pinnedAt;
     const pin = (scope: Locator, title: string) => row(page, scope, title).locator('.conv-pin');
     const headPin = page.locator('.chat-head').getByRole('button', { name: 'Pin', exact: true });
     const headUnpin = page.locator('.chat-head').getByRole('button', { name: 'Unpin', exact: true });
-    await expect(pinnedRegion).toHaveCount(0);
+    await nothingPinned();
     const more = page.locator('.chat-head').getByRole('button', { name: 'More', exact: true });
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     await expect(headPin).toBeHidden();
@@ -428,6 +446,9 @@ test.describe('the sidebar', () => {
     await expect(pinnedRegion.locator('.conv-title-text')).toHaveText(['Newer chat', 'Older chat']);
     expect(await pinnedAt(newer)).toBeGreaterThan((await pinnedAt(older))!);
     await expect(row(page, billing, 'Older chat')).toBeVisible();
+    // Pinned's last row is as far from Projects' title as Billing's last row from Chats' title.
+    const [afterPinned, , afterGroups] = await sectionGaps(page);
+    expect(Math.abs(afterPinned - afterGroups)).toBeLessThanOrEqual(0.5);
     const menu = await rowMenu(page, row(page, pinnedRegion, 'Older chat'));
     // Its menu's first item unpins it.
     await expect(menu.locator('.menu-pop-label').first()).toHaveText('Unpin');
@@ -438,20 +459,35 @@ test.describe('the sidebar', () => {
     await expect.poll(() => groupOf(relay, older)).toBeNull();
     await expect(row(page, pinnedRegion, 'Older chat')).toBeVisible();
 
-    // Collapsed from its chevron, also its lower-left corner next to the first row's pin, it shows how
-    // many; remembered after a reload; open again.
-    const toggle = pinnedRegion.getByRole('button', { name: /Pinned/ });
-    const chevron = (await toggle.locator('.group-chevron').boundingBox())!;
-    await page.mouse.click(chevron.x + 1, chevron.y + chevron.height - 1);
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(pinnedRegion.locator('.conv-item')).toHaveCount(0);
-    await expect(pinnedRegion.locator('.group-count')).toHaveText('2');
-    expect(await pinnedAt(newer)).toBeGreaterThan(0);
+    // Its head is a section's, as Chats' is: the same small title in the same place, its first row as far below
+    // it, nothing to fold it with and no count; above Projects. Always open, also in a browser that kept it
+    // folded before (`relay:collapsedGroups`).
+    const pinnedTitle = pinnedRegion.locator('.sidebar-section-title');
+    const chatsTitle = other.locator('.sidebar-section-title');
+    await expect(pinnedTitle).toHaveText('Pinned');
+    await expect(pinnedRegion.locator('.sidebar-section-head').getByRole('button')).toHaveCount(0);
+    await expect(pinnedRegion.locator('.group-head, .group-chevron, .group-count')).toHaveCount(0);
+    for (const property of ['font-size', 'font-weight', 'color'])
+      await expect(pinnedTitle).toHaveCSS(property, await chatsTitle.evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), property));
+    const [pinnedHead, chatsHead, pinnedText, chatsText, pinnedFirst, chatsFirst, projects] = await Promise.all([
+      pinnedRegion.locator('.sidebar-section-head').boundingBox(),
+      other.locator('.sidebar-section-head').boundingBox(),
+      pinnedTitle.boundingBox(),
+      chatsTitle.boundingBox(),
+      pinnedRegion.locator('.conv-item').first().boundingBox(),
+      other.locator('.conv-item').first().boundingBox(),
+      page.getByRole('group', { name: 'Projects', exact: true }).boundingBox(),
+    ]);
+    expect(Math.abs(pinnedText!.x - chatsText!.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(pinnedHead!.height - chatsHead!.height)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(pinnedFirst!.x - chatsFirst!.x)).toBeLessThanOrEqual(0.5);
+    expect(
+      Math.abs(pinnedFirst!.y - (pinnedHead!.y + pinnedHead!.height) - (chatsFirst!.y - (chatsHead!.y + chatsHead!.height))),
+    ).toBeLessThanOrEqual(0.5);
+    expect(pinnedHead!.y + pinnedHead!.height).toBeLessThanOrEqual(projects!.y);
+    await page.evaluate(() => localStorage.setItem('relay:collapsedGroups', JSON.stringify(['pinned'])));
     await page.reload();
-    await expect(pinnedRegion.locator('.group-count')).toHaveText('2');
-    await expect(pinnedRegion.locator('.conv-item')).toHaveCount(0);
-    await toggle.click();
-    await expect(pinnedRegion.locator('.conv-item')).toHaveCount(2);
+    await expect(pinnedRegion.locator('.conv-title-text')).toHaveText(['Newer chat', 'Older chat']);
 
     // A pin that fails says so, and the conversation stays as it was.
     await page.route('**/api/conversations/*/pin', (route) => route.fulfill({ status: 500, json: { error: 'disk full' } }));
@@ -469,7 +505,7 @@ test.describe('the sidebar', () => {
     await expect.poll(() => pinnedAt(older)).toBeUndefined();
     await row(page, other, 'Newer chat').hover();
     await other.getByRole('button', { name: 'Unpin "Newer chat"' }).click();
-    await expect(pinnedRegion).toHaveCount(0);
+    await nothingPinned();
     await expect.poll(() => pinnedAt(newer)).toBeUndefined();
     await expect(other.locator('.conv-item')).toHaveCount(2);
 
@@ -509,7 +545,7 @@ test.describe('the sidebar', () => {
     }
     await expect.poll(() => pinnedAt(newer)).toBeGreaterThan(0);
     await chooseChatAction(page, 'Unpin');
-    await expect(pinnedRegion).toHaveCount(0);
+    await nothingPinned();
     await expect.poll(() => pinnedAt(newer)).toBeUndefined();
 
     // A pinned conversation deleted leaves Pinned too.
@@ -519,22 +555,28 @@ test.describe('the sidebar', () => {
     const pinnedMenu = await rowMenu(page, row(page, pinnedRegion, 'Older chat'));
     acceptNextDialog(page);
     await pinnedMenu.getByRole('menuitem', { name: 'Delete conversation' }).click();
-    await expect(pinnedRegion).toHaveCount(0);
+    await nothingPinned();
     await expect(row(page, other, 'Older chat')).toHaveCount(0);
   });
 
-  test('with nothing yet, the sidebar shows its three sections, Projects, Groups and Chats, each with a line on what it holds and how to start', async ({
+  test('with nothing yet, the sidebar shows its four sections, Pinned, Projects, Groups and Chats, each with a line on what it holds and how to start', async ({
     page,
   }) => {
     const list = page.getByRole('navigation', { name: 'Conversations' });
     const sections = list.locator(':scope > [role="group"], :scope > section');
-    await expect(sections).toHaveCount(3);
-    await expect(sections.nth(0)).toHaveAccessibleName('Projects');
-    await expect(sections.nth(1)).toHaveAccessibleName('Groups');
-    await expect(sections.nth(2)).toHaveAccessibleName('Chats');
-    await expect(sections.nth(0)).toContainText('No projects yet. Choose New project in the menu beside New chat.');
-    await expect(sections.nth(1)).toContainText('No groups yet. Choose New group in the menu beside New chat.');
-    await expect(sections.nth(2)).toContainText('No chats yet. Start one with New chat above.');
+    await expect(sections).toHaveCount(4);
+    await expect(sections.nth(0)).toHaveAccessibleName('Pinned');
+    await expect(sections.nth(1)).toHaveAccessibleName('Projects');
+    await expect(sections.nth(2)).toHaveAccessibleName('Groups');
+    await expect(sections.nth(3)).toHaveAccessibleName('Chats');
+    await expect(sections.nth(0)).toContainText('No pinned chats yet. Choose Pin in a chat’s menu.');
+    await expect(sections.nth(1)).toContainText('No projects yet. Choose New project in the menu beside New chat.');
+    await expect(sections.nth(2)).toContainText('No groups yet. Choose New group in the menu beside New chat.');
+    await expect(sections.nth(3)).toContainText('No chats yet. Start one with New chat above.');
+    // Each line as far from the next section's title.
+    const gaps = await sectionGaps(page);
+    expect(gaps).toHaveLength(3);
+    for (const gap of gaps) expect(Math.abs(gap - gaps[0])).toBeLessThanOrEqual(0.5);
     // Nothing to act on in their heads: what they hold is made from the ▾, and with no chats, Groups has no ⋯
     // (the lead member's suggestions) yet.
     for (const section of await sections.all()) {

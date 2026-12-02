@@ -9,7 +9,6 @@ import { scheduleTrouble, sidebarScheduleTitle } from '../schedule';
 import {
   DRAG_TYPE,
   MAX_INDENT,
-  PINNED_KEY,
   descendants,
   familyIds,
   familySizes,
@@ -208,8 +207,8 @@ function GroupNameField({
 }
 
 /**
- * The conversations in their sections (design 8.4, 10.6, 10.8): the pinned ones first (each also in its
- * place), then the projects (task groups), each name opening its board, then the user's groups, then
+ * The conversations in their sections (design 8.4, 10.6, 10.8), each always there: the pinned ones first (each
+ * also in its place), then the projects (task groups), each name opening its board, then the user's groups, then
  * "Other". A group or project with no conversations takes one line. In a group, each conversation branched
  * from another is under it, and a family of them is moved as one. Each row's actions are in its ⋯ menu
  * (shown on hover with a mouse, always by touch); while a conversation is dragged, where it can go lights up.
@@ -256,7 +255,10 @@ export function SidebarGroups({
     const ids = groups.filter((g) => g.task).map((g) => g.id);
     const known = knownProjects.current;
     knownProjects.current = new Set(ids);
-    if (known && ids.some((id) => !known.has(id))) listTop.current?.closest('.conv-list')?.scrollTo({ top: 0, behavior: 'smooth' });
+    const list = listTop.current?.closest('.conv-list');
+    // A frame later: Safari keeps what is in view where it was as the new row goes in above it (scroll
+    // anchoring), and that step stops a smooth scroll started in the same frame, the list left where it was.
+    if (list && known && ids.some((id) => !known.has(id))) requestAnimationFrame(() => list.scrollTo({ top: 0, behavior: 'smooth' }));
   }, [groups]);
 
   // The conversation opened is in view: hidden branches that hold it open, once, when it is listed
@@ -686,39 +688,24 @@ export function SidebarGroups({
           }}
         />
       )}
-      {pinned.length > 0 &&
-        (() => {
-          // Not a drop target: a conversation is pinned with its pin.
-          const isCollapsed = collapsed.has(PINNED_KEY);
-          const status = isCollapsed ? groupStatus(pinned, seen) : undefined;
-          return (
-            <section className="conv-group conv-pinned" aria-label={t.sidebar.pinned}>
-              <div className="group-head">
-                <button
-                  type="button"
-                  className="group-toggle section-toggle"
-                  aria-expanded={!isCollapsed}
-                  onClick={() => toggle(PINNED_KEY)}
-                >
-                  <span className={`group-chevron ${isCollapsed ? '' : 'open'}`}>
-                    <ChevronIcon size={14} />
-                  </span>
-                  <span className="group-name">{t.sidebar.pinned}</span>
-                  <span className="group-count">{pinned.length}</span>
-                  {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
-                </button>
-              </div>
-              {!isCollapsed &&
-                pinned.map((c) => (
-                  <div key={c.id} className="conv-node">
-                    {conversationRow(c, undefined, 0)}
-                  </div>
-                ))}
-            </section>
-          );
-        })()}
+      {/* Pinned, the first of the four sections and with a head like theirs, always there and always open (design
+          8.4). Not a drop target: a conversation is pinned with its pin. */}
+      <section className={`conv-group conv-pinned ${pinned.length ? '' : 'is-empty'}`} aria-label={t.sidebar.pinned}>
+        <div className="sidebar-section-head">
+          <span className="sidebar-section-title">{t.sidebar.pinned}</span>
+        </div>
+        {pinned.length ? (
+          pinned.map((c) => (
+            <div key={c.id} className="conv-node">
+              {conversationRow(c, undefined, 0)}
+            </div>
+          ))
+        ) : (
+          <p className="sidebar-section-empty">{t.sidebar.noPinned}</p>
+        )}
+      </section>
       <span ref={listTop} hidden />
-      {/* The three sections are always there, each with a line saying what it holds when it holds nothing yet
+      {/* Pinned's three below are always there too, each with a line saying what it holds when it holds nothing yet
           (design 9.3, 10.8): Projects, Groups (the lead member's suggestions once there are chats), Chats. */}
       <div className="sidebar-section" role="group" aria-label={t.sidebar.projects}>
         <div className="sidebar-section-head">

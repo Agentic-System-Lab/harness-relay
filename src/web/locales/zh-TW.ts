@@ -168,6 +168,8 @@ export const zhTW = {
     dropToMove: '放開就移到這裡',
     dropToConfirm: '放開後先確認',
     /** Each section's line when it holds nothing yet. */
+    /** Without the ⋯ character: in the sidebar's list, Safari stops its smooth scroll back to the top over it. */
+    noPinned: '還沒有釘選的對話。在對話的選單選「釘選」。',
     noProjects: '還沒有專案。在「新對話」旁的選單選「新專案」。',
     noGroups: '還沒有群組。在「新對話」旁的選單選「新群組」。',
     noChats: '還沒有對話。按上方「新對話」開始。',

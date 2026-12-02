@@ -654,11 +654,18 @@ p {
   padding-right: 4px;
 }
 
-/* The sidebar's sections (design 8.4): Projects, Groups, Other, each a small muted title with what it can
-   make at its end; the pinned ones' head looks the same. */
+/* The sidebar's sections (design 8.4): Pinned, Projects, Groups, Chats, each a small muted title, always there
+   and open; only Groups has a ⋯ at its end. 16 from a section's last row or line to the next one's title;
+   Pinned, the first, right under Search (12 to its head, the list's own room). */
 .sidebar-section,
 .conv-group.conv-other {
-  margin-top: 8px;
+  margin-top: 16px;
+}
+
+/* Pinned with nothing in it ends on its line as Projects and Groups do, the line's margin meeting the next
+   section's: a group's room under its last row would add to it. */
+.conv-group.conv-pinned.is-empty {
+  padding-bottom: 0;
 }
 
 .sidebar-section-head {
@@ -669,16 +676,12 @@ p {
   padding: 0 4px 0 8px;
 }
 
-.sidebar-section-title,
-.group-toggle.section-toggle {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
 .sidebar-section-title {
   flex: 1;
   min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .sidebar-section-action {
@@ -703,14 +706,6 @@ p {
   color: var(--text);
   text-align: left;
   text-decoration: none;
-}
-
-.group-toggle.section-toggle {
-  padding: 6px 6px 4px;
-}
-
-.group-toggle.section-toggle:hover {
-  color: var(--text);
 }
 
 .group-chevron-button {
@@ -960,8 +955,9 @@ p {
     height: 44px;
   }
 
-  /* Each section's title as tall as its +, so the three sit evenly. */
-  .sidebar-section-head {
+  /* Only a section's head with its ⋯ (Groups, once there are chats) as tall as the ⋯; the others as on a
+     desktop, each title as close to what it holds. */
+  .sidebar-section-head:has(> .sidebar-section-action) {
     min-height: 44px;
   }
 }

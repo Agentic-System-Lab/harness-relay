@@ -145,6 +145,7 @@ export const en: Messages = {
     deleteProject: 'Delete project',
     dropToMove: 'Drop to move it here',
     dropToConfirm: 'Drop, then confirm',
+    noPinned: 'No pinned chats yet. Choose Pin in a chat’s menu.',
     noProjects: 'No projects yet. Choose New project in the menu beside New chat.',
     noGroups: 'No groups yet. Choose New group in the menu beside New chat.',
     noChats: 'No chats yet. Start one with New chat above.',

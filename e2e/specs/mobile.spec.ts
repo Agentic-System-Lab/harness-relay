@@ -680,6 +680,18 @@ test.describe('on a phone', () => {
     await (await rowMenu(page, item)).getByRole('menuitem', { name: 'Pin', exact: true }).tap();
     const pinned = page.getByRole('region', { name: 'Pinned', exact: true });
     await expect(pinned.locator('.conv-title-text')).toHaveText(['Pin me']);
+    // The sections' heads as on a desktop, each title close to what it holds; only Groups', with its ⋯ a
+    // finger's size, is as tall as the ⋯.
+    const list = page.getByRole('navigation', { name: 'Conversations' });
+    for (const name of ['Pinned', 'Projects', 'Chats']) {
+      const head = (await list.getByLabel(name, { exact: true }).locator('.sidebar-section-head').boundingBox())!;
+      expect(head.height).toBeLessThanOrEqual(28.5);
+    }
+    const groupsMore = (await list.getByRole('button', { name: 'More for "Groups"', exact: true }).boundingBox())!;
+    expect(groupsMore.width).toBeGreaterThanOrEqual(44);
+    expect(groupsMore.height).toBeGreaterThanOrEqual(44);
+    const groupsHead = (await list.getByLabel('Groups', { exact: true }).locator('.sidebar-section-head').boundingBox())!;
+    expect(groupsHead.height).toBeGreaterThanOrEqual(44);
     await expect(page.getByRole('button', { name: 'Unpin "Pin me"' })).toHaveCount(2);
     for (const corner of await page.getByRole('button', { name: 'Unpin "Pin me"' }).all()) await expect(corner).toHaveCSS('opacity', '1');
     // A tap on the conversation still opens it: the pin is over its corner only.
@@ -692,7 +704,8 @@ test.describe('on a phone', () => {
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     await expect(more).toBeFocused();
     await page.getByRole('button', { name: 'Open menu' }).tap();
-    await expect(pinned).toHaveCount(0);
+    await expect(pinned.locator('.conv-item')).toHaveCount(0);
+    await expect(pinned.locator('.sidebar-section-empty')).toHaveText('No pinned chats yet. Choose Pin in a chat’s menu.');
     await expect(rowMore).toBeInViewport();
     await expect(item.getByRole('button', { name: 'Pin "Pin me"' })).toHaveCSS('opacity', '0');
   });

@@ -1140,7 +1140,7 @@ In **Settings → Appearance → Voice input** you can also install it from scra
 
 ### Conversation list
 
-At the top of the sidebar, **New chat** starts a chat, and the **▾** beside it (**More to create**) opens a menu with **New project**, **New automation** and **New group**, each with a line on what it is for; **Search** is under them. Below, the sidebar lists conversations newest first, in sections: **Pinned** (the ones you [pinned](#pinned-conversations), when there are any), then **Projects** ([projects](#projects)), **Groups** ([groups](#groups)) and **Chats** (conversations in no group), always there and in that order. A section with nothing in it says in one line where to start: *No projects yet. Choose New project in the menu beside New chat.*, *No groups yet. Choose New group in the menu beside New chat.* and *No chats yet. Start one with New chat above.* (once every chat is in a project or a group, *Every chat is in a project or a group.*). Each conversation shows its state:
+At the top of the sidebar, **New chat** starts a chat, and the **▾** beside it (**More to create**) opens a menu with **New project**, **New automation** and **New group**, each with a line on what it is for; **Search** is under them. Below, the sidebar lists conversations newest first, in sections: **Pinned** (the ones you [pinned](#pinned-conversations)), then **Projects** ([projects](#projects)), **Groups** ([groups](#groups)) and **Chats** (conversations in no group), always there, always open and in that order. A section with nothing in it says in one line where to start: *No pinned chats yet. Choose Pin in a chat’s menu.*, *No projects yet. Choose New project in the menu beside New chat.*, *No groups yet. Choose New group in the menu beside New chat.* and *No chats yet. Start one with New chat above.* (once every chat is in a project or a group, *Every chat is in a project or a group.*). Each conversation shows its state:
 
 | Badge | Meaning |
 | --- | --- |
@@ -1192,7 +1192,7 @@ In an open conversation, choose **⋯ → Pin** at the top right, or choose **Pi
 
 - **Order**: pinned conversations keep their order as they get new replies: the one you pinned last is first. A branch you pin is listed there on its own, without the conversations around it.
 - **Kept by the server**: pins are the same in every browser and on your phone, and pinning does not move a conversation to another group or change its place among the others.
-- **Collapse Pinned**: click its name, as with a group (remembered in this browser).
+- **Always there**: **Pinned** is a section like **Projects**, **Groups** and **Chats**: it stays at the top with nothing pinned, and does not collapse.
 
 ### Groups
 

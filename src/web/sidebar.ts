@@ -12,9 +12,6 @@ export const DRAG_TYPE = 'application/x-relay-conversation';
 /** The key of the default group ("Other") in the sidebar's state (collapsed groups, drop targets). */
 export const OTHER_KEY = 'other';
 
-/** The key of the pinned conversations' section in the sidebar's state (collapsed groups). */
-export const PINNED_KEY = 'pinned';
-
 /** How deep branches are indented; deeper ones are not indented further. */
 export const MAX_INDENT = 3;
 
