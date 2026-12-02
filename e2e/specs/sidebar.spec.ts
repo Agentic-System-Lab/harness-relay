@@ -123,7 +123,7 @@ test.describe('the sidebar', () => {
     await expect.poll(async () => (await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === id)).toBe(false);
   });
 
-  test("the ▾ beside New chat, and the home page's, offer New automation, New project and New group, each with a line on what it is for; Search has the row under them; New group opens its box, and New automation its page", async ({
+  test("the ▾ beside New chat, and the home page's, offer New project, New automation and New group, each with a line on what it is for; Search has the row under them; New group opens its box, and New automation its page", async ({
     page,
   }) => {
     const sidebar = page.getByRole('complementary');
@@ -146,7 +146,7 @@ test.describe('the sidebar', () => {
     const menu = await openCreateMenu(page);
     await expect(more).toHaveAttribute('aria-expanded', 'true');
     await expect(menu).toHaveAccessibleName('More to create');
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['New automation', 'New project', 'New group']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New project', 'New automation', 'New group']);
     await expect(menu.locator('.menu-pop-hint')).toHaveCount(3);
     const items = menu.getByRole('menuitem');
     await expect(items.nth(0)).toBeFocused();
@@ -161,7 +161,7 @@ test.describe('the sidebar', () => {
     await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await expect(actions).not.toBeInViewport();
     await page.locator('.home-actions').getByRole('button', { name: 'More to create', exact: true }).click();
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['New automation', 'New project', 'New group']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New project', 'New automation', 'New group']);
     await menu.getByRole('menuitem', { name: /^New group/ }).click();
     const name = page.getByRole('textbox', { name: 'Group name' });
     await expect(name).toBeInViewport();

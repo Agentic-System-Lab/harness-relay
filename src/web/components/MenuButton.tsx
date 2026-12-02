@@ -48,6 +48,7 @@ export function MenuButton({
   const ownButton = useRef<HTMLButtonElement>(null);
   const button = triggerRef ?? ownButton;
   const menu = useRef<HTMLDivElement>(null);
+  const anchor = useRef<DOMRect | null>(null);
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<MenuItem | null>(null);
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
@@ -67,6 +68,7 @@ export function MenuButton({
   useLayoutEffect(() => {
     if (!open || !menu.current || !button.current) return;
     const b = button.current.getBoundingClientRect();
+    anchor.current = b;
     const m = menu.current.getBoundingClientRect();
     const room = 8;
     const below = b.bottom + 4;
@@ -81,7 +83,7 @@ export function MenuButton({
   useEffect(() => {
     if (!open || !placed) return;
     const first = menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])');
-    (first ?? menu.current)?.focus();
+    (first ?? menu.current)?.focus({ preventScroll: true });
   }, [open, sub, placed]);
   useEffect(() => {
     if (!open) return;
@@ -89,7 +91,11 @@ export function MenuButton({
       if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close(false);
     };
     const moved = (e: Event) => {
-      if (!menu.current?.contains(e.target as Node)) close(false);
+      // A scroll elsewhere, or a queued scroll from bringing the button into view before it opened,
+      // leaves this menu in place. Close only when scrolling moves its anchor.
+      if (menu.current?.contains(e.target as Node)) return;
+      const current = button.current?.getBoundingClientRect();
+      if (current && (current.top !== anchor.current?.top || current.right !== anchor.current?.right)) close(false);
     };
     const resized = () => close(false);
     document.addEventListener('pointerdown', away);

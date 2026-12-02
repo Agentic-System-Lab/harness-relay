@@ -6,7 +6,7 @@
     <title>Your conversations · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: pins, projects and groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
+      content="Harness Relay docs: pins and groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications."
     />
     <link rel="canonical" href="https://harnessrelay.app/docs/conversations/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/conversations/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Your conversations · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), split a complex task into several subtasks (chats) in a project with a shared goal and board, branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
+      content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/conversations/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
@@ -58,7 +58,7 @@
         "@id": "https://harnessrelay.app/docs/conversations/#webpage",
         "url": "https://harnessrelay.app/docs/conversations/",
         "name": "Your conversations · Harness Relay docs",
-        "description": "Harness Relay docs: pins, projects and groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
+        "description": "Harness Relay docs: pins and groups, chat titles, search, branches, files, app previews and publishing, sharing and notifications.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -211,6 +211,7 @@
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
             <li><a href="../conversations/" aria-current="page">Conversations</a></li>
+            <li><a href="../projects/">Projects</a></li>
             <li><a href="../automations/">Automations</a></li>
             <li><a href="../tools/">Tools</a></li>
           </ul>
@@ -369,7 +370,7 @@
             </li>
             <li>
               <b>More to create</b>, the <b>▾</b> beside <b>New chat</b> (in the sidebar and on the home page), offers
-              <b>New automation</b>, <b>New project</b> and <b>New group</b>, each with a line on what it is for. An empty
+              <b>New project</b>, <b>New automation</b> and <b>New group</b>, each with a line on what it is for. An empty
               section of the sidebar says where to start.
             </li>
             <li>
@@ -431,93 +432,7 @@
             suggestions</b>: nothing changes until then. A conversation moved this way counts as moved by you.
           </p>
           <h3 id="task-groups">Projects</h3>
-          <p>
-            A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own
-            team and its own history; together they share the project's goal and a board, and their members can send each
-            other messages. A message sent to one chat starts it carrying on when it isn't at work (at most three times in a row
-            without you); one sent to every chat waits for each one's next turn. A group, by
-            contrast, only sorts chats that aren't in a project.
-          </p>
-          <figure class="doc-figure">
-            <img src="../../assets/media/docs/conversations-project-goal-en.webp" width="448" height="372" loading="lazy" alt="New project with the goal and folder descriptions above their controls, a launch brief attached, and a suggested folder." />
-            <figcaption>Write the outcome you want the team to achieve, then choose the folder where the tasks share their work.</figcaption>
-          </figure>
-          <ul>
-            <li>
-              <b>Make one</b>: choose <b>New project</b> in the <b>▾</b> beside <b>New chat</b>. The dialog says what
-              changes. Write the <b>Project name</b> and the <b>Goal of the
-              project</b> (the members split the work by it; it needs both), optionally attach files or folders, choose apps, or dictate your goal, then click <b>Create project</b>: its board
-              opens. To turn a group you have into a project, choose <b>Make it a project</b> in the group's <b>⋯</b>.
-            </li>
-            <li>
-              <b>In the sidebar</b>, projects are under <b>Projects</b>, each with the board icon before its name and its
-              chats under it. Click its name to open its board; once the board has cards, the row shows how many are done
-              (for example 1/5). Its <b>⋯</b> has <b>Rename project</b>, <b>Make it a plain group</b> and <b>Delete project</b>.
-            </li>
-            <li>
-              <b>Move chats in and out</b> as with any group; over a project, a dragged chat says <b>Drop, then
-              confirm</b>. Each time, a warning says what the move shares or stops sharing. Moved in, the chat's members
-              see the goal, the board, and the other chats' titles and what each one handles, and parts of the chat may
-              reach the others through messages and cards: keep chats with passwords or private data out. Moved out, the
-              cards it handles are left to nobody and messages it has not read no longer reach it. Click <b>Move into the
-              project</b> or <b>Move out of the project</b> to go ahead, or <b>Cancel</b>. A chat's branches move with it,
-              and the lead member never moves a chat into or out of a project. A branch of a chat in a project joins the
-              project (the branch dialog says so first); a new topic and the new chats an automation opens do not: they go
-              to <b>Chats</b>.
-            </li>
-            <li>
-              Open a project to see its progress, creation and update times, and requests from members in
-              <b>For me to handle</b>. Open the source task for context or mark a request as handled.
-              Search the board and sort its cards. Use a card’s pencil to change its title, notes, status or assigned task,
-              then choose <b>Save</b>. Each card shows when it was created and last updated.
-            </li>
-            <li>
-              <b>Tasks</b> lists each task’s purpose and waiting messages. Choose <b>New task</b> to add one.
-              To change what a task covers, choose <b>Edit task purpose</b> in its <b>⋯</b> menu. The current purpose appears in a centered note above the task’s messages. Members read your changes on their next turn.
-              To start an idle task, open its <b>⋯</b> menu and choose <b>Process pending messages now</b>.
-              If it has a question for you, choose <b>Go to answer</b>.
-              In <b>Project messages</b>, search by text, sender or recipient, or open a match in context.
-              Choose <b>Me</b> in the recipient filter to find requests from members. Send a message to one task or all tasks.
-              On a phone, the bottom navigation takes you directly to each section.
-            </li>
-            <li>
-              A chat in a project shows its project at the top, and a reply that sent a message or changed a card says so
-              under its text.
-            </li>
-            <li>
-              <b>Make it a plain group</b>, in the project's <b>⋯</b>, stops the sharing and deletes the board’s cards, goal attachments and
-              project messages (asked first); the group keeps its goal. Deleting a project deletes its board and
-              messages; its chats move back to <b>Chats</b>.
-            </li>
-          </ul>
-          <figure class="doc-figure">
-            <picture>
-              <source media="(max-width: 600px)" srcset="../../assets/media/docs/conversations-task-board-phone-en.webp" width="390" height="1000" />
-              <img src="../../assets/media/docs/conversations-task-board-en.webp" width="1280" height="1030" loading="lazy" alt="Weekly summary project showing 25% progress across four cards, when the project was created and updated, and a member asking which decisions to include." />
-            </picture>
-            <figcaption>The project overview shows how far the work has progressed and which requests need your answer.</figcaption>
-          </figure>
-          <figure class="doc-figure">
-            <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />
-            <figcaption>Open a card’s editor to change its status or assigned task, then select Save.</figcaption>
-          </figure>
-          <figure class="doc-figure">
-            <img src="../../assets/media/docs/conversations-project-message-search-en.webp" width="952" height="391" loading="lazy" alt="Project message search shows one result for “decisions” addressed to Me. The matching word is highlighted." />
-            <figcaption>Combine a keyword with the recipient filter to find a request. Select the result to read it in context.</figcaption>
-          </figure>
-          <p>When a member updates a card or sends a project message, the lead member can review the work. You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review. To change the goal itself, choose <b>⋯ → Edit project goal</b> in the project header. If the project already has tasks, saving a new goal requests a fresh review. Each suggestion explains why it would help. Select the suggestions you want to use, then apply them. For example, you can add a task to verify a new payment method and leave a completed card as it is.</p>
-          <figure class="doc-figure">
-            <img src="../../assets/media/docs/conversations-project-task-purpose-en.webp" width="1092" height="150" loading="lazy" alt="The task’s current responsibility appears in a centered note below the chat header." />
-            <figcaption>The task’s current purpose appears above its messages.</figcaption>
-          </figure>
-          <figure class="doc-figure">
-            <img src="../../assets/media/docs/conversations-project-review-request-en.webp" width="952" height="198" loading="lazy" alt="Expanded review under Tasks, with the optional context field and the request button beside it on desktop." />
-            <figcaption>On desktop, request a review beside the context field. On phones and tablets, the button sits below it on the right.</figcaption>
-          </figure>
-          <figure class="doc-figure">
-            <img src="../../assets/media/docs/conversations-project-adjustments-en.webp" width="956" height="479" loading="lazy" alt="Three suggestions for Weekly summary under Tasks. The user selects a new task and reopens a completed card while keeping the existing writing task’s purpose." />
-            <figcaption>Review each suggestion’s reason and choose the changes to apply.</figcaption>
-          </figure>
+          <p>See how to create a project, divide work among tasks and follow progress in the <a href="../projects/">Projects guide</a>.</p>
           <h3 id="search-conversations">Search</h3>
           <p>
             Click <b>Search</b> under <b>New chat</b> and type. You get the conversations whose title or messages contain
@@ -755,7 +670,7 @@
           <p>If you can't find a conversation in the sidebar, use the search at the top: it looks through titles.</p>
         </section>
 
-        <p class="doc-next"><a href="../automations/">Next → Have it run at a set time</a></p>
+        <p class="doc-next"><a href="../projects/">Next → Organize work in a project</a></p>
 
         <details class="doc-advanced">
           <summary>Advanced</summary>
@@ -901,7 +816,7 @@
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../permissions/" rel="prev"><span>Previous</span><b>Permissions and approvals</b></a>
-          <a href="../automations/" rel="next"><span>Next</span><b>Automations</b></a>
+          <a href="../projects/" rel="next"><span>Next</span><b>Projects</b></a>
         </nav>
       </div>
     </main>

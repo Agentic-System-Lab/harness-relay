@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>專案 · Harness Relay 文件</title>
+    <meta
+      name="description"
+      content="Harness Relay 文件：建立專案並設定共同目標，分配任務、追蹤看板進度，並和首席成員一起檢視分工。"
+    />
+    <link rel="canonical" href="https://harnessrelay.app/zh-TW/docs/projects/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/projects/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/projects/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/projects/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="專案 · Harness Relay 文件" />
+    <meta
+      property="og:description"
+      content="Harness Relay 文件：建立專案並設定共同目標，分配任務、追蹤看板進度，並和首席成員一起檢視分工。"
+    />
+    <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/projects/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
+      // so that it does not flash. Until they pick one, the page follows the system's light or dark mode.
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      // The visitor picked English last time: show the English page.
+      try {
+        if (localStorage.getItem('harness-relay.lang') === 'en') location.replace('../../../docs/projects/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../../assets/site.js" defer></script>
+    <script type="module" src="../../../assets/theme.js"></script>
+    <script type="module" src="../../../assets/docs.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/zh-TW/docs/projects/#webpage",
+        "url": "https://harnessrelay.app/zh-TW/docs/projects/",
+        "name": "專案 · Harness Relay 文件",
+        "description": "Harness Relay 文件：建立專案並設定共同目標，分配任務、追蹤看板進度，並和首席成員一起檢視分工。",
+        "inLanguage": "zh-TW",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">跳到主要內容</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="site-nav" aria-label="頁面段落">
+          <a href="../../use-cases/">使用情境</a>
+          <a href="../../#agents">成員</a>
+          <a href="../../#teams">團隊</a>
+          <a href="../../#more">功能</a>
+          <a href="../../#safety">安全</a>
+          <a href="../../#faq">常見問題</a>
+          <a href="../../#start">快速開始</a>
+          <a href="../" aria-current="true">文件</a>
+        </nav>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>探索</summary>
+            <nav aria-label="探索">
+              <a href="../../use-cases/">使用情境</a>
+              <a href="../../#agents">成員</a>
+              <a href="../../#teams">團隊</a>
+              <a href="../../#more">功能</a>
+              <a href="../../#safety">安全</a>
+              <a href="../../#faq">常見問題</a>
+              <a href="../../#start">快速開始</a>
+              <a href="../" aria-current="true">文件</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="語言">
+            <a href="../../../docs/projects/" hreflang="en" lang="en" data-lang="en">EN</a>
+            <a href="./" hreflang="zh-TW" lang="zh-Hant-TW" aria-current="page" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> 顆星</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="切換成深色主題" data-to-light="切換成淺色主題" aria-label="切換成深色主題">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="文件" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">搜尋文件</label>
+            <input id="doc-q" type="search" placeholder="搜尋文件" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>文件</span>
+          <b>專案</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">開始使用</p>
+          <ul>
+            <li><a href="../">總覽</a></li>
+            <li><a href="../install/">安裝</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">和團隊一起工作</p>
+          <ul>
+            <li><a href="../teams/">團隊與對話模式</a></li>
+            <li><a href="../permissions/">權限與核准</a></li>
+            <li><a href="../conversations/">對話</a></li>
+            <li><a href="./" aria-current="page">專案</a></li>
+            <li><a href="../automations/">自動任務</a></li>
+            <li><a href="../tools/">工具</a></li>
+          </ul>
+          <p class="doc-nav-title">更多</p>
+          <ul>
+            <li><a href="../phone/">在手機上使用</a></li>
+            <li><a href="../troubleshooting/">疑難排解</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#文件">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            GitHub 上的技術文件
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="導覽路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>和團隊一起工作</li>
+            <li aria-current="page">專案</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>專案</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="已複製" data-failed="無法複製">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>複製本頁</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">讀完你就能把目標拆成任務，從看板找出需要你處理的事，並在需求改變時調整分工。</p>
+      </header>
+
+      <nav class="doc-toc" aria-label="本頁內容">
+        <p class="doc-toc-title">本頁內容</p>
+        <ol>
+          <li><a href="#create">建立專案</a></li>
+          <li><a href="#progress">查看進度</a></li>
+          <li><a href="#tasks">管理任務與訊息</a></li>
+          <li><a href="#review">檢視與調整分工</a></li>
+          <li><a href="#membership">移動任務與管理專案</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="create" aria-labelledby="create-title">
+          <h2 id="create-title">建立專案</h2>
+          <p>
+            專案把一個複雜任務拆成數個子任務（對話）一起做。每個對話是專案的一條線，有自己的團隊和紀錄；它們共用專案的目標和一個看板，成員之間還能互傳訊息。指名傳給某個對話的訊息，在它沒在工作時會讓它接著做（沒有你的訊息時最多連續三次）；傳給所有對話的，等各對話下一回合才讀到。群組則只用來整理不在專案裡的對話。
+          </p>
+          <ul>
+            <li><b>建立專案</b>：在 <b>新對話</b> 旁的 <b>▾</b> 選 <b>新專案</b>。對話框會說明會有什麼改變；寫下 <b>專案名稱</b> 和 <b>專案目標</b>（成員會照著目標分工；兩個都要寫），也可口述目標、選擇應用程式或附上檔案與資料夾。按 <b>建立專案</b>，就會打開它的看板。要把現有的群組轉成專案，在群組的 <b>⋯</b> 選 <b>轉成專案</b>。</li>
+            <li><b>在側邊欄</b>：專案列在 <b>專案</b> 底下，名稱前面有看板圖示，它的對話列在它底下。按名稱打開它的看板；看板上有卡片後，那一列會寫出完成了幾張（例如 1/5）。它的 <b>⋯</b> 有 <b>重新命名專案</b>、<b>改回一般群組</b> 和 <b>刪除專案</b>。</li>
+          </ul>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-project-goal-zh-TW.webp" width="448" height="352" loading="lazy" alt="新專案表單中，專案目標與專案資料夾的說明各在標題下方。目標已附上需求文件，資料夾欄位有建議路徑。" />
+            <figcaption>寫下團隊要達成的目標，再選擇各任務分享成果的資料夾。</figcaption>
+          </figure>
+        </section>
+
+        <section id="progress" aria-labelledby="progress-title">
+          <h2 id="progress-title">查看進度</h2>
+          <ul>
+            <li>
+              點專案名稱即可查看目前進度、建立與更新時間。成員指名給你的訊息會列在 <b>待我處理</b>，你可以打開來源任務了解前因後果，處理完再標記。看板支援搜尋和排序，每張卡片都顯示建立與更新時間。按卡片的鉛筆可修改標題、說明、狀態與負責任務，按 <b>儲存</b> 一次套用。
+            </li>
+          </ul>
+          <figure class="doc-figure">
+            <picture>
+              <source media="(max-width: 600px)" srcset="../../../assets/media/docs/conversations-task-board-phone-zh-TW.webp" width="390" height="954" />
+              <img src="../../../assets/media/docs/conversations-task-board-zh-TW.webp" width="1280" height="1008" loading="lazy" alt="「本週會議摘要」專案總覽顯示四張卡片、25% 進度、專案建立與更新時間，以及成員詢問要列出哪些決議。" />
+            </picture>
+            <figcaption>專案總覽顯示目前進度，以及等你回覆的事項。</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-project-card-edit-zh-TW.webp" width="952" height="479" loading="lazy" alt="「本週會議摘要」看板有一張卡片正在編輯，可選擇狀態與負責的任務，再取消或儲存。" />
+            <figcaption>按卡片上的編輯按鈕即可調整狀態或負責的任務，完成後按「儲存」。</figcaption>
+          </figure>
+        </section>
+
+        <section id="tasks" aria-labelledby="tasks-title">
+          <h2 id="tasks-title">管理任務與訊息</h2>
+          <ul>
+            <li>
+              <b>任務</b> 列出各任務的分工與待讀訊息，按 <b>新任務</b> 可新增。右上角的 <b>⋯</b> 可選 <b>編輯任務分工</b>，任務的對話開頭會置中顯示目前分工，成員會在下一回合讀到。閒置任務的 <b>⋯</b> 裡可選 <b>立即處理待讀訊息</b>。有問題在等你時，按 <b>前往回答</b>。<b>專案訊息</b> 可搜尋內容、依寄件者和收件者篩選，再從結果回到訊息前後文。收件者選 <b>我</b> 可找出成員傳給你的訊息。你可以發訊息給一個或全部任務。手機可用底部導覽直接跳到各區。
+            </li>
+            <li>專案裡的對話上方會顯示它的專案；傳了訊息或改了卡片的回覆，會在內文下方寫出做了什麼。</li>
+          </ul>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-project-task-purpose-zh-TW.webp" width="1092" height="150" loading="lazy" alt="任務對話頁首下方置中顯示「這個任務負責：收齊五場會議的筆記並整理」。" />
+            <figcaption>打開任務即可在訊息上方看到目前分工。</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-project-message-search-zh-TW.webp" width="952" height="391" loading="lazy" alt="專案訊息以「決議」搜尋，收件者選擇「我」，找到一則訊息並標示符合的文字。" />
+            <figcaption>輸入關鍵字並選擇收件者，即可找出需要回覆的訊息。點選結果可查看前後文。</figcaption>
+          </figure>
+        </section>
+
+        <section id="review" aria-labelledby="review-title">
+          <h2 id="review-title">檢視與調整分工</h2>
+          <p>成員更新卡片或傳出專案訊息時，首席成員可以檢視分工。若客戶在會議中改了需求，或任務卡住了，也可以在「任務」旁打開「檢視分工」並說明狀況。若是目標本身改變，可在頁首按「⋯ → 編輯專案目標」。專案已有任務時，儲存新目標會觸發一次檢視。每項建議都有原因。選擇想採用的建議再按「套用」，例如只新增付款驗收任務，保留已完成的測試卡。</p>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-project-review-request-zh-TW.webp" width="952" height="179" loading="lazy" alt="展開任務區的「檢視分工」後，可說明哪裡卡住，再按右側的「請首席成員檢視分工」。" />
+            <figcaption>說明需求變動或卡住的地方後，桌面版按輸入框右側的按鈕。手機和平板的按鈕在輸入框右下方。</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-project-adjustments-zh-TW.webp" width="956" height="479" loading="lazy" alt="「任務」區展開三項調整建議。使用者選擇新增任務與重開卡片，保留原來撰寫任務的分工。" />
+            <figcaption>先看每項建議的原因，再選擇想採用的建議。</figcaption>
+          </figure>
+        </section>
+
+        <section id="membership" aria-labelledby="membership-title">
+          <h2 id="membership-title">移動任務與管理專案</h2>
+          <ul>
+            <li>
+              <b>移進移出對話</b>：和一般群組一樣拖曳或用 <b>⋯</b> 的 <b>移到…</b>；拖到專案上時會寫 <b>放開後先確認</b>。每次移動前都會先提醒你這次會分享什麼、或不再分享什麼。移進來後，它的成員會看到目標、看板，以及其他對話的標題和負責什麼，對話內容也可能透過訊息和卡片讓其他對話知道：有密碼或私人資料的對話先不要移進來。移出去後，它負責的卡片會變成尚未納入任務，還沒讀的訊息也不再送給它。按 <b>移進專案</b> 或 <b>移出專案</b> 繼續，或按 <b>取消</b>。同一串分支會一起移動；首席成員不會替你把對話移進或移出專案。從專案裡的對話分支出去的對話會加入專案（分支的對話框會先說明），新議題和自動任務每次開的新對話則不會，會放在 <b>對話</b>。
+            </li>
+            <li>專案 <b>⋯</b> 裡的 <b>改回一般群組</b> 會停止分享，並刪除看板上的卡片、目標附件與專案訊息（會先確認）；群組會留著它的目標。刪除專案會一併刪除看板和訊息，預設會把裡面的對話移回 <b>對話</b>。勾選 <b>一併刪除裡面的對話</b> 會永久刪除這些對話及其尚未分享的修改。</li>
+          </ul>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>如果任務在等你決定，從看板按「前往回答」，打開任務並回覆問題。</p>
+        </section>
+
+        <p class="doc-next"><a href="../automations/">下一步 → 到時間自己做</a></p>
+
+        <aside class="doc-more" aria-label="技術細節">
+          <svg aria-hidden="true"><use href="#i-github" /></svg>
+          <div><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#專案">使用指南中的專案說明</a></div>
+        </aside>
+
+        <nav class="doc-pager" aria-label="頁面">
+          <a href="../conversations/" rel="prev"><span>上一頁</span><b>對話</b></a>
+          <a href="../automations/" rel="next"><span>下一頁</span><b>自動任務</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="頁尾">
+          <a href="../">文件</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

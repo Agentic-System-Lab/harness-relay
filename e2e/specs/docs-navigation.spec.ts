@@ -395,3 +395,31 @@ test.describe("the landing page's preview of the app", () => {
       }
   });
 });
+
+test('opens Projects from Work with your team and follows an old project bookmark', async ({ page }) => {
+  for (const [path, category, projects] of [
+    ['docs/', 'Work with your team', 'Projects'],
+    ['zh-TW/docs/', '和團隊一起工作', '專案'],
+  ]) {
+    const phone = path.startsWith('zh-TW');
+    await page.setViewportSize({ width: phone ? 390 : 1360, height: 844 });
+    await page.goto(SITE_URL + path + 'teams/');
+    if (phone) await page.locator('[data-doc-nav-toggle]').click();
+    const group = page.locator('.doc-nav-title').filter({ hasText: category });
+    const link = group.locator('+ ul').getByRole('link', { name: projects, exact: true });
+    await link.click();
+    await expect(page).toHaveURL(SITE_URL + path + 'projects/');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(projects);
+    await expect(page.locator('.doc-nav-list [aria-current="page"]')).toHaveText(projects);
+    await page.goto(SITE_URL + path + 'teams/');
+    await page.getByRole('searchbox').fill(phone ? '檢視與調整分工' : 'Review the division of work');
+    await page
+      .getByRole('option', { name: new RegExp(projects) })
+      .first()
+      .click();
+    await expect(page).toHaveURL(SITE_URL + path + 'projects/#review');
+    await page.goto(SITE_URL + path + 'conversations/#task-groups');
+    await page.locator('#task-groups + p a').click();
+    await expect(page).toHaveURL(SITE_URL + path + 'projects/');
+  }
+});

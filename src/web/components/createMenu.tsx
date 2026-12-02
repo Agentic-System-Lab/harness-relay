@@ -4,11 +4,12 @@ import { BoardIcon, FolderPlusIcon, ZapIcon } from './icons';
 import type { MenuItem } from './MenuButton';
 
 /**
- * What the ▾ beside New chat offers, in the sidebar and on the home page alike (design 8.4): New automation,
- * New project and New group, each with a line on what it is for.
+ * What the ▾ beside New chat offers, in the sidebar and on the home page alike (design 8.4): New project,
+ * New automation and New group, each with a line on what it is for.
  */
 export function createItems(t: Messages, on: { newProject: () => void; newGroup: () => void }): MenuItem[] {
   return [
+    { key: 'project', label: t.sidebar.newProject, hint: t.sidebar.newProjectHint, icon: <BoardIcon size={16} />, onSelect: on.newProject },
     {
       key: 'schedule',
       label: t.sidebar.newSchedule,
@@ -16,7 +17,6 @@ export function createItems(t: Messages, on: { newProject: () => void; newGroup:
       icon: <ZapIcon size={16} />,
       onSelect: () => navigate({ page: 'schedule' }),
     },
-    { key: 'project', label: t.sidebar.newProject, hint: t.sidebar.newProjectHint, icon: <BoardIcon size={16} />, onSelect: on.newProject },
     { key: 'group', label: t.sidebar.newGroup, hint: t.sidebar.newGroupHint, icon: <FolderPlusIcon size={16} />, onSelect: on.newGroup },
   ];
 }

@@ -117,6 +117,8 @@ test.describe('projects', () => {
     await more.focus();
     await more.press('ArrowDown');
     await expect(process).toBeFocused();
+    await page.locator('.task-page').dispatchEvent('scroll');
+    await expect(process).toBeFocused();
     await expect(process.locator('svg')).toBeVisible();
     await process.press('Escape');
     await expect(more).toBeFocused();
