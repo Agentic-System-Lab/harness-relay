@@ -2112,7 +2112,9 @@ export class Orchestrator {
 
   /**
    * Where a job runs and what it may not reach: as the team checks' commands, in the turn's own folders. In WSL2
-   * the protected paths hold the Windows folders the desktop app names (`windowsProtectedDirs()`).
+   * the protected paths hold the Windows folders the desktop app names (`windowsProtectedDirs()`); in a project's
+   * chat, also what its member's own turn may not read (`projectDenials()`): the other chats' worktrees and the
+   * project's secret files.
    */
   private jobPlace(conv: Conversation, cwd: string, addDirs: string[]): JobPlace {
     const unsandboxed = conv.settings.permission === 'full';
@@ -2120,7 +2122,7 @@ export class Orchestrator {
       cwd,
       extraCwds: addDirs,
       unsandboxed,
-      protectedPaths: unsandboxed ? [] : protectedReads({ platform: this.jobs.platform }),
+      protectedPaths: unsandboxed ? [] : [...protectedReads({ platform: this.jobs.platform }), ...this.projectDenials(conv)],
       privateRoots: unsandboxed ? [] : privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()),
     };
   }

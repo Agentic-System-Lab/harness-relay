@@ -9,12 +9,13 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { JOB_LIMITS, type ChatMessage, type Conversation, type GatewayGroup, type JobPart } from '../src/shared/types';
+import { JOB_LIMITS, TEAM_WORKTREE, type ChatMessage, type Conversation, type GatewayGroup, type JobPart } from '../src/shared/types';
 import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
 import { JobManager, defaultJobDeps, jobFolder, type JobDeps, type JobOwner } from '../src/server/jobs';
 import { Outbox } from '../src/server/outbox';
+import { projectRoot } from '../src/server/projectFolders';
 import type { SpawnResult } from '../src/server/process';
 import type { RelaySandboxSpec } from '../src/server/relaySandbox';
 import {
@@ -25,6 +26,7 @@ import {
   fake,
   finish,
   orchestrator,
+  project,
   root,
   settings,
   store,
@@ -618,6 +620,41 @@ describe('background jobs in a conversation', () => {
         }
       }),
   );
+
+  it('runs a project chat’s job in its team’s worktree, kept from the other chats’ worktrees and the project’s secret files', async () => {
+    const grants = fakeGateway();
+    const { specs } = standInJobs();
+    settings.setJobs(true);
+    store.createGroup({ id: 'g', name: 'Launch' });
+    store.setTaskGroup('g', true, 'Ship v2');
+    const folder = join(project, 'game');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'README.md'), 'game\n');
+    writeFileSync(join(folder, '.env'), 'API_TOKEN=x\n');
+    store.setTaskRoot('g', await projectRoot(folder));
+    const other = solo();
+    const conv = solo();
+    for (const c of [other, conv]) {
+      store.moveToGroup(c.id, 'g');
+      expect(await orchestrator.giveProjectFolder(c.id, folder)).toBe(true);
+    }
+    // The other chat's team works first, in a worktree of its own.
+    await orchestrator.send(other.id, 'build the page');
+    await finish(other.id);
+    startsJob(grants);
+    await orchestrator.send(conv.id, 'train it');
+    await finish(conv.id);
+    expect(specs).toHaveLength(1);
+    const worktreeOf = (id: string) => store.get(id)!.worktrees[TEAM_WORKTREE]!.find((w) => w.root === folder)!.path;
+    const own = worktreeOf(conv.id);
+    expect(specs[0]).toMatchObject({ permission: 'read-only', cwd: own });
+    // What its member's own turn may not read, a job it starts may not either: the other chat's worktrees
+    // (the folder holding them, beside its own chat's) and the project's secret files.
+    const theirs = join(own.slice(0, own.indexOf(sep + conv.id + sep)), other.id);
+    expect(worktreeOf(other.id).startsWith(theirs + sep)).toBe(true);
+    expect(specs[0]!.protectedPaths).toEqual(expect.arrayContaining([theirs, join(folder, '.env')]));
+    expect(specs[0]!.protectedPaths.some((p) => own.startsWith(p))).toBe(false);
+  });
 
   it('refuses a job past the limits, in the agent’s words', () =>
     withLang('en', async () => {
