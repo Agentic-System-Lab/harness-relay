@@ -800,13 +800,19 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** The blocks a turn prompt puts the chat's messages in (`buildTurnPrompt()`, `renderMessage()`). */
+const PROMPT_BLOCKS = ['event', 'message', 'chat', 'copied_history'];
+
 export function renderMessage(conv: Conversation, m: ChatMessage): string {
   if (m.checks) return renderChecks(conv, m.checks);
   const from = senderName(conv, m);
   if (m.author.kind === 'user') {
     // Sent by the schedule, or by Relay itself to fix the team checks: not typed by the user.
     const via = m.scheduled ? ' via="schedule"' : m.autoFix ? ' via="team-checks"' : m.eventSource === 'job' ? ' via="job"' : '';
-    const event = m.event !== undefined ? `<event source="${m.eventSource ?? 'webhook'}">\n${m.event}\n</event>` : '';
+    // Its text is data from elsewhere (a webhook's body, what a trigger found, a fixed command's output, a background
+    // job's end): it can neither end nor open the blocks it is put in here, whichever made it and whenever it was kept.
+    const event =
+      m.event !== undefined ? `<event source="${m.eventSource ?? 'webhook'}">\n${dataBody(m.event, PROMPT_BLOCKS)}\n</event>` : '';
     return `<message from="user"${via}>\n${[forwardText(m), attachmentList(conv, m), event].filter(Boolean).join('\n\n')}\n</message>`;
   }
   const via = m.provider ? ` via="${PROVIDER_LABEL[m.provider]}"` : '';
