@@ -233,11 +233,11 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: New project in the menu by New chat, or Make it a project in a group's ⋯, and the warning when a
-    // chat moves in or out.
+    // Projects: both ways to create one and where to handle member requests.
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('New project');
     await expect(tour(page)).toContainText('Make it a project');
+    await expect(tour(page)).toContainText('handle requests from members');
     // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now, background jobs the tool library's).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');

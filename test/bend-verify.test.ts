@@ -17,7 +17,9 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { byUser } from '../src/server/orchestrator';
+import { byUser, Orchestrator } from '../src/server/orchestrator';
+import { Hub } from '../src/server/hub';
+import { SettingsStore } from '../src/server/settings';
 import { blocking, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
@@ -107,6 +109,51 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const received of [false, true]) {
         expect(projects.needs_plan_opening!(member, received)).toBe(needsPlanOpening(member, received));
       }
+    }
+  });
+
+  it('cross-checks removal and family moves while a project share is queued and after it finishes', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      for (const id of ['sharing', 'other']) {
+        store.createGroup({ id, name: id });
+        store.setTaskGroup(id, true, 'Release', 1, { root: join(outDir, id) });
+        store.create({
+          id,
+          title: id,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: join(outDir, id) },
+        });
+        store.moveToGroup(id, id);
+      }
+      const queued = orchestrator.shareWork('sharing', 'Ready');
+      for (const pending of [true, false]) {
+        if (!pending) await queued;
+        // Start both operations before awaiting either: the share has no worktree and finishes on its next turn.
+        const checks = ['other', 'sharing'].map(async (id) => {
+          const allowed = projects.share_allows_lifecycle!(pending, id === 'sharing');
+          const remove = () => orchestrator.prepareProjectRemoval(id);
+          const move = orchestrator.moveFamilyToProject(id, null);
+          if (allowed) {
+            expect(remove).not.toThrow();
+            await expect(move).resolves.toBeUndefined();
+          } else {
+            expect(remove).toThrow(expect.objectContaining({ status: 409 }));
+            await expect(move).rejects.toMatchObject({ status: 409 });
+          }
+        });
+        await Promise.all(checks);
+      }
+    } finally {
+      db.close();
     }
   });
 
@@ -382,6 +429,41 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     expect(secMod.path_allowed_in_root!(false, true, true, false, true)).toBe(false);
     expect(secMod.path_allowed_in_root!(false, true, false, false, true)).toBe(true);
+  });
+
+  it('cross-checks the one-time wake from the newest named user message', async () => {
+    const model = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      store.createGroup({ id: 'project', name: 'Release' });
+      store.setTaskGroup('project', true);
+      const to = { threadId: 'task', title: 'Review' };
+      store.create({
+        id: to.threadId,
+        title: to.title,
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+      });
+      store.moveToGroup(to.threadId, 'project');
+      const pending = () => store.pendingTaskWake(to.threadId);
+      store.addTaskMessage('project', { from: { threadId: 'writer', title: 'Draft', name: 'Writer' }, to, text: 'Ready' });
+      expect(Boolean(pending()?.request)).toBe(model.fresh_user_wake!(false, false));
+      for (const text of ['Please review', 'Try again']) {
+        store.addTaskMessage('project', { to, text });
+        const request = pending()?.request;
+        expect(Boolean(request)).toBe(model.fresh_user_wake!(true, false));
+        store.recordTask(request!, to.threadId, false);
+        expect(Boolean(pending()?.request)).toBe(model.fresh_user_wake!(true, true));
+      }
+    } finally {
+      db.close();
+    }
   });
 
   it('checks consecutive project and background job wakes', async () => {

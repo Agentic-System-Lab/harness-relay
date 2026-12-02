@@ -326,6 +326,17 @@ describe('task groups API', () => {
     const firstShare = send('POST', '/api/conversations/mover/task-share', {});
     await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce());
     await json(await send('POST', '/api/conversations/mover/task-share', {}), 409);
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Ordinary chats' }));
+    const noFolder = await taskGroup('No folder');
+    for (const destination of [null, plain.id, noFolder.id]) {
+      await json(await send('PUT', '/api/conversations/mover/group', { groupId: destination, confirmTask: true }), 409);
+    }
+    const path = `/api/groups/${group.id}`;
+    await json(await send('PUT', `${path}/task`, { task: false }), 409);
+    await json(await send('DELETE', path), 409);
+    await json(await send('DELETE', `${path}?chats=delete`), 409);
+    expect(store.taskGroupOf(moved.id)?.id).toBe(group.id);
+    expect(existsSync(join(real, 'notes.md'))).toBe(false);
     fail(new Error('The project is unavailable'));
     expect((await firstShare).status).toBe(500);
     delayed.mockRestore();
@@ -335,6 +346,15 @@ describe('task groups API', () => {
       files: ['notes.md'],
     });
     expect(readFileSync(join(real, 'notes.md'), 'utf8')).toBe('mine\n');
+    // Once group deletion begins, shares cannot start during its asynchronous chat cleanup.
+    let finishCleanup!: () => void;
+    const cleanup = new Promise<void>((resolve) => {
+      finishCleanup = resolve;
+    });
+    const deleting = orchestrator.withProjectDeletion(group.id, () => cleanup);
+    await json(await send('POST', '/api/conversations/mover/task-share', {}), 409);
+    finishCleanup();
+    await deleting;
     // Moved out: it keeps working in that folder, no longer the project's chat.
     await json(await send('PUT', `/api/conversations/mover/group`, { groupId: null, confirmTask: true }));
     expect(store.get('mover')!.settings.cwd).toBe(real);
@@ -390,7 +410,7 @@ describe('task groups API', () => {
     expect(one).toMatchObject({ text: 'Use Postgres', to: { threadId: 'c2', title: 'API' } });
     expect(one.from).toBeUndefined();
     expect(wake.mock.calls).toEqual([['c2']]);
-    expect(store.taskWakeSender('c2')).toBe('user');
+    expect(store.pendingTaskWake('c2')?.request?.id).toBe(one.id);
     await json<TaskMessage>(await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'Status?' }));
     // A message to every thread starts none.
     expect(wake).toHaveBeenCalledTimes(1);

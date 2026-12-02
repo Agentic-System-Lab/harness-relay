@@ -3701,11 +3701,12 @@ export class Orchestrator {
    * leaves the database group, prior project metadata, and every chat's settings untouched.
    */
   async moveFamilyToProject(convId: string, groupId: string | null, root?: string): Promise<void> {
+    const family = this.store.family(convId);
+    this.checkFamilyMove(family);
     if (!root) {
       this.store.moveToGroup(convId, groupId);
       return;
     }
-    const family = this.store.family(convId);
     const moving = family.filter((id) => {
       const s = this.store.get(id)?.settings;
       return Boolean(s && (s.cwd !== root || s.extraCwds?.length));
@@ -3723,6 +3724,7 @@ export class Orchestrator {
       if (moving.some((id) => this.isRunning(id) || this.deleting.has(id) || !this.store.get(id))) {
         throw new HttpError(409, t().projectBusyMove);
       }
+      this.checkFamilyMove(this.store.family(convId), moving);
       for (const id of family) this.ensureWorktreeSlot(id);
       this.store.putProjectFolders(root, prepared, { id: convId, groupId });
     } catch (err) {
@@ -3858,6 +3860,14 @@ export class Orchestrator {
     ];
   }
 
+  /** Includes queued shares. SQLite membership and the project board must outlive every Git update and its result. */
+  private sharing = new Set<{ groupId: string; convId: string }>();
+
+  private checkFamilyMove(family: string[], ownReservations: readonly string[] = []): void {
+    if ([...this.sharing].some((share) => family.includes(share.convId))) throw new HttpError(409, t().projectSharing);
+    if (family.some((id) => this.reserved.has(id) && !ownReservations.includes(id))) throw new HttpError(409, t().projectMovePending);
+  }
+
   /** One share or bringing in at a time in each project's folder (by its root): their git commands and its files. */
   private projectLocks = new Map<string, Promise<unknown>>();
 
@@ -3895,14 +3905,20 @@ export class Orchestrator {
       ...r,
     });
     if (!conv || !group || !root) return result({ status: 'skipped', reason: 'no-folder' });
-    const done = await this.inProject(root, async () => {
-      const current = this.store.taskGroupOf(convId);
-      if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
-      return this.shareInProject(conv, group, root, blanked, known, result, by, force);
-    });
-    // Shared, or nothing of its own left to share: the board no longer offers it.
-    if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
-    return done;
+    if (this.deletingProjects.has(group.id)) throw new HttpError(409, t().projectBeingDeleted);
+    const share = { groupId: group.id, convId };
+    this.sharing.add(share);
+    try {
+      return await this.inProject(root, async () => {
+        const current = this.store.taskGroupOf(convId);
+        if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
+        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, force);
+        if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
+        return done;
+      });
+    } finally {
+      this.sharing.delete(share);
+    }
   }
 
   /** `shareWork()` in the project's folder, its other writers held off. */
@@ -4005,9 +4021,15 @@ export class Orchestrator {
   private startingPlans = new Map<string, Promise<string[]>>();
   private deletingProjects = new Set<string>();
 
+  /** Called synchronously before demotion or deletion can clear project state. */
+  prepareProjectRemoval(id: string): void {
+    if ([...this.sharing].some((share) => share.groupId === id)) throw new HttpError(409, t().projectSharing);
+    this.dropProjectPlan(id);
+  }
+
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
   async withProjectDeletion(id: string, remove: () => Promise<void>): Promise<void> {
-    this.dropProjectPlan(id);
+    this.prepareProjectRemoval(id);
     this.deletingProjects.add(id);
     try {
       await remove();
@@ -6804,14 +6826,15 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId) || this.isRunning(convId)) return false;
     const group = this.store.taskGroupOf(convId);
-    const sender = this.store.taskWakeSender(convId);
-    if (!group || !sender) return false;
-    const byUser = sender === 'user';
+    const pending = this.store.pendingTaskWake(convId);
+    if (!group || !pending) return false;
+    const byUser = Boolean(pending.request);
     if (conv.pause || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stoppedLast(conv.messages)) return false;
     const attempt = wakesInARow(conv.messages) + 1;
     if (!byUser && attempt > TASK_LIMITS.wakes) return false;
     void this.start(conv, t().taskWakeMessage(group.name), {
       keepTeam: true,
+      request: pending.request,
       taskWake: byUser ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
     }).catch((err: unknown) => {
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));

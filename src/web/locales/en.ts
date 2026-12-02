@@ -4265,7 +4265,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Choose New project in New chat’s menu to give tasks a shared goal. Open the project to see progress, search cards and messages, and handle requests that members send you.',
+        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Open the project to check progress, search cards and messages, and handle requests from members.',
       },
       {
         title: 'Open on another device',

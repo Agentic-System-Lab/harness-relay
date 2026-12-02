@@ -116,7 +116,7 @@ describe('task groups in team runs', () => {
     expect(store.taskBoard(g)?.pendingForUser).toEqual([
       expect.objectContaining({ toUser: true, text: 'Choose a release day.', from: expect.objectContaining({ threadId: a.id }) }),
     ]);
-    expect(store.taskWakeSender(b.id)).toBeUndefined();
+    expect(store.pendingTaskWake(b.id)).toBeUndefined();
     expect(store.get(b.id)!.messages).toEqual([]);
     fake.reply = () => 'Working.';
     calls.length = 0;
@@ -350,6 +350,31 @@ describe('a project message sent to a chat by name', () => {
       ...Array.from({ length: TASK_LIMITS.wakes }, (_, i) => ({ attempt: i + 1, of: TASK_LIMITS.wakes })),
       { byUser: true },
     ]);
+    expect(store.taskWaiting(g)).toEqual({});
+  });
+
+  it('uses each named user message for one uncapped wake even if the CLI keeps failing', async () => {
+    const { g, a } = twoThreads();
+    const to = { threadId: a.id, title: a.title };
+    const first = store.addTaskMessage(g, { to, text: 'Please review' });
+    // A regressed implementation will hit the ceiling of this fake instead of leaving a test process running.
+    let calls = 0;
+    fake.fail = () => (++calls < 12 ? new Error('Provider unavailable') : undefined);
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([
+      { byUser: true },
+      ...Array.from({ length: TASK_LIMITS.wakes }, (_, i) => ({ attempt: i + 1, of: TASK_LIMITS.wakes })),
+    ]);
+    expect(store.taskWaiting(g)[a.id]).toBe(1);
+    expect(store.taskReceipt({ scope: 'project-wake', id: first.id, digest: first.id })?.conversationId).toBe(a.id);
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+
+    fake.fail = undefined;
+    store.addTaskMessage(g, { to, text: 'Try again now' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id).at(-1)).toEqual({ byUser: true });
     expect(store.taskWaiting(g)).toEqual({});
   });
 
@@ -664,7 +689,39 @@ describe('sharing a chat’s team worktree with its project', () => {
       if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
     };
     fake.reply = (name) => (name === 'Alice' ? 'Rules written.\n\n<task-share>Wrote the rules</task-share>' : undefined);
+    // Stop after the patch reaches the project root and before the board receives the share announcement.
+    const internal = orchestrator as unknown as { rebaseProjectWorktree: (...args: unknown[]) => Promise<void> };
+    const rebase = internal.rebaseProjectWorktree.bind(internal);
+    let resumed!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resumed = resolve;
+    });
+    const patched = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const delayed = vi.spyOn(internal, 'rebaseProjectWorktree').mockImplementation(async (...args) => {
+      if (args[3] === 'Brought the project in after sharing') {
+        reached();
+        await gate;
+      }
+      await rebase(...args);
+    });
     await orchestrator.send(rules.id, '@Alice write the rules');
+    try {
+      await patched;
+      expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
+      expect(store.taskMessages(g)).toHaveLength(0);
+      await expect(orchestrator.moveFamilyToProject(rules.id, null)).rejects.toMatchObject({ status: 409 });
+      expect(() => orchestrator.prepareProjectRemoval(g)).toThrow();
+      const remove = vi.fn(async () => {});
+      await expect(orchestrator.withProjectDeletion(g, remove)).rejects.toMatchObject({ status: 409 });
+      expect(remove).not.toHaveBeenCalled();
+      expect(store.taskGroupOf(rules.id)?.id).toBe(g);
+    } finally {
+      resumed();
+      delayed.mockRestore();
+    }
     await finish(rules.id);
     expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
     const card = agentMessages(store.get(rules.id)!)[0]!.parts.find((p) => p.type === 'task');

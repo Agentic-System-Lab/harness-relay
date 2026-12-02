@@ -240,6 +240,9 @@ def Laws.secret_segment_detected_anywhere(pre, post):
     case Con{Proj.NormalSeg{}, tail}:
       Laws.secret_segment_detected_anywhere(tail, post)
 
+def Laws.share_preserves_project_and_membership():
+  {==}
+
 def Laws.agent_share_never_bypasses_secret(force, busy, conflict):
   match force:
     case True{}:
@@ -262,7 +265,10 @@ def Laws.handled_user_request_follows_history_limit(within):
 def Laws.user_address_never_wakes_a_thread(by_user, w, r, p, q, s, t):
   {==}
 
-def Laws.unread_user_message_wakes_an_idle_task_at_any_count(w):
+def Laws.consumed_user_wake_cannot_bypass_the_cap():
+  {==}
+
+def Laws.fresh_user_message_wakes_an_idle_task_at_any_count(w):
   {==}
 
 def Laws.agent_wake_bounded_at_three(extra, r, p, q, s, t):

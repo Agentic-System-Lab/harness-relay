@@ -2813,16 +2813,20 @@ export class Store {
    * Whether a project message sent to this thread by name (not to every thread) waits for it: one its agents
    * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`).
    */
-  taskWakeSender(convId: string): 'user' | 'agent' | undefined {
+  pendingTaskWake(convId: string): { request?: TaskRequest } | undefined {
+    // The newest unread named user send authorizes one uncapped wake. Its receipt is saved in
+    // the same transaction as Relay's opening message, even if the subsequent CLI run fails.
     const row = this.db
       .prepare(
-        `SELECT MAX(m.from_conversation_id IS NULL) AS byUser
+        `SELECT m.id, m.from_conversation_id IS NULL AS byUser
        FROM task_messages m JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       WHERE m.to_conversation_id = c.id AND m.seq > COALESCE(c.task_read_seq, 0)`,
+       WHERE m.to_conversation_id = c.id AND m.seq > COALESCE(c.task_read_seq, 0)
+       ORDER BY byUser DESC, m.seq DESC LIMIT 1`,
       )
-      .get(convId) as { byUser: number | null };
-    if (row.byUser === null) return undefined;
-    return row.byUser ? 'user' : 'agent';
+      .get(convId) as { id: string; byUser: number } | undefined;
+    if (!row) return undefined;
+    const request = { scope: 'project-wake', id: row.id, digest: row.id };
+    return row.byUser && !this.taskReceipt(request) ? { request } : {};
   }
 
   /** A task group's board as the user sees it. */

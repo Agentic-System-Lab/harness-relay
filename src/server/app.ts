@@ -1641,7 +1641,7 @@ export function createApp({
       }
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
-    if (!b.task) orchestrator.dropProjectPlan(group.id);
+    if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, attachments })) throw new HttpError(404, t().groupNotFound);
     return c.json(store.getGroup(group.id));
   });

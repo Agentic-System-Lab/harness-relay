@@ -155,6 +155,9 @@ law secret_segment_detected_anywhere:
   for post: List<&2, Proj.PathSeg>
   {Proj.path_has_secret_segment(List.append(&2, Proj.PathSeg, pre, Con{Proj.SecretSeg{}, post})) == True{} : Bool}
 
+law share_preserves_project_and_membership:
+  {Proj.share_allows_lifecycle(True{}, True{}) == False{} : Bool}
+
 law agent_share_never_bypasses_secret:
   for force: Bool
   for busy: Bool
@@ -194,9 +197,12 @@ law user_address_never_wakes_a_thread:
   for t: Bool
   {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, t) == False{} : Bool}
 
-law unread_user_message_wakes_an_idle_task_at_any_count:
+law consumed_user_wake_cannot_bypass_the_cap:
+  {Proj.fresh_user_wake(True{}, True{}) == False{} : Bool}
+
+law fresh_user_message_wakes_an_idle_task_at_any_count:
   for w: Nat
-  {Proj.can_wake_thread(Proj.ToThread{}, True{}, w, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+  {Proj.can_wake_thread(Proj.ToThread{}, Proj.fresh_user_wake(True{}, False{}), w, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
 
 law agent_wake_bounded_at_three:
   for extra: Nat

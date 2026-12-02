@@ -150,6 +150,15 @@ def path_has_secret_segment(segs: List<&2, PathSeg>) -> Bool:
       path_has_secret_segment(rest)
 
 # Sharing a chat's worktree back into the project root (`Orchestrator.shareWork()`).
+# From queueing through recording the result, the project and the chat's membership must survive.
+# `affects_share`: removes its project or moves a family containing its chat.
+def share_allows_lifecycle(pending: Bool, affects_share: Bool) -> Bool:
+  match pending affects_share:
+    case True{} True{}:
+      False{}
+    case _ _:
+      True{}
+
 type ShareResult is Data:
   ShareShared{}
   ShareSkippedNothing{}
@@ -273,7 +282,11 @@ def keep_message(state: MessageHistory, within_limit: Bool) -> Bool:
       within_limit
 
 # Only a message addressed to a specific chat may wake it.
-# by_user reflects all unread named sends at the point of delivery (Store.taskWakeSender).
+# A pending human request waives the cap once (Store.pendingTaskWake and the opening-message receipt).
+def fresh_user_wake(sent_by_user: Bool, already_started: Bool) -> Bool:
+  Bool.and(sent_by_user, Bool.not(already_started))
+
+# by_user is the result of fresh_user_wake for the newest unread named request.
 # Agent wakes are capped at 3 in a row (`wakes < 3n`).
 def can_wake_thread(
   target: MessageTarget,
