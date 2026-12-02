@@ -959,7 +959,6 @@ a.task-badge span {
   }
 
   .task-board .task-thread-more,
-  .task-board .task-purpose .icon-button,
   .task-board .task-project-more {
     width: 44px;
     height: 44px;
@@ -1427,6 +1426,14 @@ a.task-badge span {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+}
+
+/* Match the board's desktop layout (DESKTOP in taskGroups.ts). */
+@media (hover: hover) and (pointer: fine) and (min-width: 821px) {
+  .project-adjustment-request {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
 }
 
 .project-adjustment-request button {

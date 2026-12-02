@@ -1314,7 +1314,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
               <a
                 className="badge task-badge"
                 href={hashFor({ page: 'task', id: task.group.id })}
-                title={task.purpose ? `${t.taskGroup.openBoard(task.group.name)}\n${task.purpose}` : t.taskGroup.openBoard(task.group.name)}
+                title={t.taskGroup.openBoard(task.group.name)}
               >
                 <BoardIcon size={12} />
                 <span>{task.group.name}</span>
@@ -1377,6 +1377,11 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
         }}
       >
         <div className="messages-inner">
+          {task?.purpose && (
+            <div className="msg-system task-purpose-note">
+              <span>{t.taskGroup.part.purpose(task.purpose)}</span>
+            </div>
+          )}
           {conv.messages.length === 0 && conv.agents.length > 0 && <TeamIntro conv={conv} />}
           {conv.messages.map((m, i) => {
             const item = (

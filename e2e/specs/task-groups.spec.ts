@@ -117,13 +117,17 @@ test.describe('projects', () => {
     await more.focus();
     await more.press('ArrowDown');
     await expect(process).toBeFocused();
+    await expect(process.locator('svg')).toBeVisible();
     await process.press('Escape');
     await expect(more).toBeFocused();
     await more.press('Enter');
     const processed = page.waitForRequest((req) => req.url().endsWith('/task-read'));
     await process.press('Enter');
     await expect(task.locator('.task-waiting-count')).toHaveCount(0);
-    await expect(more).toHaveCount(0);
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
+    await expect(process).toHaveCount(0);
+    await page.keyboard.press('Escape');
     // Replaying an uncertain delivery also succeeds once the messages have been read.
     const readPath = `/api/conversations/${id}/task-read`;
     await relay.api(readPath, { body: (await processed).postDataJSON() });
@@ -140,7 +144,10 @@ test.describe('projects', () => {
     await expect(task).toContainText('1 message waits for it');
     const answer = task.getByRole('link', { name: 'Go to answer' });
     await expect(answer).toHaveAttribute('href', `#/c/${id}`);
-    await expect(more).toHaveCount(0);
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
+    await expect(process).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(relay.api(readPath, { body: { groupId: project.id } })).rejects.toThrow(/: 409 /);
     await answer.click();
     await expect(page.locator('.ask-card')).toContainText('Waiting for your answer');
@@ -320,9 +327,14 @@ test.describe('projects', () => {
     await expect(page.locator('.task-message')).toContainText('Schema · @Claude');
 
     // What API handles, said by the user, shows on the board.
-    await apiRow.getByRole('button', { name: 'Edit what "API" handles' }).click();
+    await apiRow.getByRole('button', { name: 'More for "API"' }).click();
+    await page.getByRole('menuitem', { name: 'Edit task purpose' }).click();
     const purpose = apiRow.getByRole('textbox', { name: 'Edit what "API" handles' });
     await purpose.fill('Unsaved change');
+    await apiRow.getByRole('button', { name: 'More for "API"' }).click();
+    const cancelPurpose = page.getByRole('menuitem', { name: 'Cancel', exact: true });
+    await expect(cancelPurpose).toBeEnabled();
+    await cancelPurpose.press('Escape');
     await purpose.click();
     await expect(purpose).toHaveValue('Unsaved change');
     await page
@@ -331,7 +343,8 @@ test.describe('projects', () => {
       .getByRole('heading')
       .click();
     await expect(purpose).toHaveCount(0);
-    await apiRow.getByRole('button', { name: 'Edit what "API" handles' }).click();
+    await apiRow.getByRole('button', { name: 'More for "API"' }).click();
+    await page.getByRole('menuitem', { name: 'Edit task purpose' }).click();
     await expect(purpose).not.toHaveValue('Unsaved change');
     await purpose.fill('Writes the endpoints');
     await purpose.press('Enter');
@@ -386,9 +399,17 @@ test.describe('projects', () => {
 
     // API's member gets the task and the message at its next turn; then it no longer waits.
     await page.goto(`${relay.base}/#/c/${apiChat}`);
+    const purposeNote = page.locator('.messages-inner > .task-purpose-note');
+    await expect(purposeNote).toHaveText('This task handles: Writes the endpoints');
+    const purposePath = `/api/conversations/${apiChat}/task-purpose`;
+    await relay.api(purposePath, { method: 'PUT', body: { purpose: '' } });
+    await expect(purposeNote).toHaveCount(0);
+    await relay.api(purposePath, { method: 'PUT', body: { purpose: 'Writes and documents the endpoints' } });
+    await expect(purposeNote).toHaveText('This task handles: Writes and documents the endpoints');
     await send(page, 'What changed? e2e:taskread');
     const heard = await finishedReply(page, 'Claude');
     await expect(heard).toContainText('My task group: “Launch”');
+    expect(relay.fakeLog().some((turn) => turn.prompt?.includes('Writes and documents the endpoints'))).toBe(true);
     await expect(heard).toContainText('Task messages for me: “The users table has an email column”');
     await page.goto(`${relay.base}/#/task/${launchId}`);
     await expect(page.locator('.task-thread').filter({ hasText: 'API' })).not.toContainText('waits for it');
@@ -809,17 +830,21 @@ test.describe('projects', () => {
       await expect(page.getByRole('region', { name: '完成' })).toBeInViewport();
       expect(await scroller.evaluate((el) => el.scrollLeft)).toBe(0);
       await row.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
+      const taskMenu = page
+        .locator('.task-thread')
+        .filter({ has: page.getByRole('link', { name: '整理會議筆記', exact: true }) })
+        .getByRole('button', { name: /整理會議筆記/ });
       // Every control of the board is 44 to tap.
       for (const control of [
         page.getByRole('textbox', { name: '卡片標題' }),
         page.getByRole('combobox', { name: '由哪個任務負責', exact: true }),
-        page.getByRole('button', { name: '編輯「整理會議筆記」負責什麼' }),
+        taskMenu,
         page.getByRole('button', { name: '專案選單' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
-      const editPurpose = page.getByRole('button', { name: '編輯「整理會議筆記」負責什麼' });
-      await editPurpose.tap();
+      await taskMenu.tap();
+      await page.getByRole('menuitem', { name: '編輯任務分工' }).tap();
       const purpose = page.getByRole('textbox', { name: '編輯「整理會議筆記」負責什麼' });
       await purpose.fill('未儲存的修改');
       await page.getByRole('heading', { name: '任務', exact: true }).tap();

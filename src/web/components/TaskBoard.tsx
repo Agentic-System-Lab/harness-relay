@@ -28,7 +28,7 @@ import {
 } from '../taskGroups';
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, FolderIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
+import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
 import { FileBrowser } from './FileBrowser';
 import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
@@ -38,7 +38,7 @@ import { ProjectFolderDialog } from './TaskDialogs';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
-import { MenuButton } from './MenuButton';
+import { MenuButton, type MenuItem } from './MenuButton';
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -655,6 +655,7 @@ function ThreadRow({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const row = useRef<HTMLLIElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!editing || busy) return;
     const cancelOutside = (event: MouseEvent) => {
@@ -671,8 +672,34 @@ function ThreadRow({
     setBusy(true);
     const saved = draft.trim() === purpose || (await onPurpose(draft.trim()));
     setBusy(false);
-    if (saved) setEditing(false);
+    if (saved) {
+      setEditing(false);
+      more.current?.focus();
+    }
   };
+  const actions: MenuItem[] = [];
+  if (waiting > 0 && !conv.running && !conv.hasQueuedMessages && !decision) {
+    actions.push({
+      key: 'process',
+      label: k.readNow,
+      icon: <MailIcon size={14} />,
+      disabled: busy,
+      onSelect: () => {
+        setBusy(true);
+        void onReadNow().finally(() => setBusy(false));
+      },
+    });
+  }
+  actions.push({
+    key: 'purpose',
+    label: editing ? t.common.cancel : k.editTaskPurpose,
+    icon: editing ? undefined : <PencilIcon size={14} />,
+    disabled: busy,
+    onSelect: () => {
+      if (!editing) setDraft(purpose);
+      setEditing(!editing);
+    },
+  });
   return (
     <li ref={row} className="task-thread">
       <div className="task-thread-main">
@@ -686,25 +713,9 @@ function ThreadRow({
         </a>
         {status && <span className={`conv-status ${status}`}>{t.sidebar.status[status]}</span>}
         <MemberDots agents={conv.agents} className="conv-dots" />
-        {waiting > 0 && !conv.running && !conv.hasQueuedMessages && !decision && (
-          <MenuButton
-            className="icon-button task-thread-more"
-            label={t.sidebar.moreFor(conv.title)}
-            items={[
-              {
-                key: 'process',
-                label: k.readNow,
-                disabled: busy,
-                onSelect: () => {
-                  setBusy(true);
-                  void onReadNow().finally(() => setBusy(false));
-                },
-              },
-            ]}
-          >
-            <MoreIcon size={16} />
-          </MenuButton>
-        )}
+        <MenuButton triggerRef={more} className="icon-button task-thread-more" label={t.sidebar.moreFor(conv.title)} items={actions}>
+          <MoreIcon size={16} />
+        </MenuButton>
       </div>
       {editing ? (
         <form
@@ -727,6 +738,7 @@ function ThreadRow({
               if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
                 setEditing(false);
+                more.current?.focus();
               }
             }}
           />
@@ -738,18 +750,6 @@ function ThreadRow({
         <div className="task-purpose">
           <span className={purpose ? '' : 'muted'}>{purpose || k.noPurpose}</span>
           {purpose && thread?.purposeBy === 'agent' && <span className="task-tag">{k.purposeByAgent}</span>}
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={k.editPurpose(conv.title)}
-            title={k.editPurpose(conv.title)}
-            onClick={() => {
-              setDraft(purpose);
-              setEditing(true);
-            }}
-          >
-            <PencilIcon size={13} />
-          </button>
         </div>
       )}
       {/* Only while it has something to share (or it is not known yet), and while what the last share said shows. */}

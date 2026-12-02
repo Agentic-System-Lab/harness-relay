@@ -80,7 +80,8 @@ export function MenuButton({
   const placed = place !== null;
   useEffect(() => {
     if (!open || !placed) return;
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+    const first = menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])');
+    (first ?? menu.current)?.focus();
   }, [open, sub, placed]);
   useEffect(() => {
     if (!open) return;
@@ -167,6 +168,7 @@ export function MenuButton({
             ref={menu}
             className="menu-pop"
             role="menu"
+            tabIndex={-1}
             aria-label={sub ? sub.label : label}
             onKeyDown={onMenuKey}
             style={place ? { top: place.top, left: place.left } : { top: 0, left: 0, visibility: 'hidden' }}

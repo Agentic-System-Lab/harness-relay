@@ -22,11 +22,16 @@ test('reviews project changes from the lead and applies only the changes the use
   await toggle.click();
   const note = review.getByRole('textbox', { name: k.context });
   const request = review.getByRole('button', { name: k.ask });
-  for (const width of [390, 1280]) {
+  for (const width of [390, 820, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const [field, button] = await Promise.all([note.boundingBox(), request.boundingBox()]);
-    expect(button!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
-    expect(Math.abs(button!.x + button!.width - field!.x - field!.width)).toBeLessThanOrEqual(1);
+    if (width === 1280) {
+      expect(button!.x).toBeGreaterThanOrEqual(field!.x + field!.width);
+      expect(Math.abs(button!.y + button!.height / 2 - field!.y - field!.height / 2)).toBeLessThanOrEqual(1);
+    } else {
+      expect(button!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
+      expect(Math.abs(button!.x + button!.width - field!.x - field!.width)).toBeLessThanOrEqual(1);
+    }
   }
   await note.fill('Friday’s addendum arrived. e2e:adjustments');
   await toggle.click();
