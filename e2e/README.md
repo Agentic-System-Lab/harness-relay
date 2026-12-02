@@ -343,7 +343,7 @@ The three examples stay on one line on the landing pages and the first-chat guid
 
 ## Background jobs
 
-[`jobs.spec.ts`](specs/jobs.spec.ts): a member starts a background job with Harness Relay's `job_start` tool (`e2e:mcp=job_start`, its arguments the JSON in the message), and the job's card in its reply follows it until its end wakes the member. Skipped on native Windows, where jobs need `/bin/sh`.
+[`jobs.spec.ts`](specs/jobs.spec.ts): a member starts a background job with Harness Relay's `job_start` tool (`e2e:mcp=job_start`, its arguments the JSON in the message), and the job's card in its reply follows it until its end wakes the member. Skipped on native Windows, where jobs need `/bin/sh` and Harness Relay's own sandbox: on Windows they run in WSL2 only, as on Linux.
 
 | Scenario | CLI | What is checked |
 | --- | --- | --- |
@@ -1082,7 +1082,7 @@ The follow-up routing scenario runs on every supported system and browser.
 - OpenCode reaching Harness Relay's own tools below full access, through the sandbox's opening to the gateway's port, runs on macOS only, where OpenCode runs below full access.
 - [CLIs that are scripts on Windows](#clis-that-are-scripts-on-windows) runs on Windows only.
 - [Commands the user runs](#commands-the-user-runs) runs its commands on macOS and Linux only (`/bin/sh`); on Windows its one test checks that the card says it cannot run there.
-- [Background jobs](#background-jobs) is skipped on Windows (no `/bin/sh`), and its test below full access runs only where Harness Relay's own sandbox works (macOS, Linux with bubblewrap, socat and ripgrep).
+- [Background jobs](#background-jobs) is skipped on Windows (no `/bin/sh`; jobs run there in WSL2 only, which is Linux to these tests), and its test below full access runs only where Harness Relay's own sandbox works (macOS, Linux with bubblewrap, socat and ripgrep).
 - In [Team checks](#team-checks), the test of a command that fails and the hooks' test are skipped on Windows, where commands and hooks do not run yet, and the two in Harness Relay's own sandbox (a command after a run, and one when a parallel result is applied) run only where that sandbox works (macOS, Linux with bubblewrap, socat and ripgrep).
 - In [Installing a CLI](#installing-a-cli), Grok's card offers its maker's bash script on macOS and Linux and its PowerShell installer on Windows; the fake npm installs as npm does on each system (a link on macOS and Linux, npm's `.cmd` shim for a program on Windows).
 - The folder dialog tests run on Linux only: Linux finds its dialog on the PATH, where the fake one stands in; macOS and Windows open their own by their full paths.

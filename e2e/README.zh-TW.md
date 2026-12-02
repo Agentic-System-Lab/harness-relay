@@ -345,7 +345,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 背景工作
 
-[`jobs.spec.ts`](specs/jobs.spec.ts)：成員用 Harness Relay 的 `job_start` 工具啟動背景工作（`e2e:mcp=job_start`，參數是訊息裡的 JSON），回覆裡的工作卡片一路跟著它，直到它結束時叫醒成員。原生 Windows 上略過，因為背景工作需要 `/bin/sh`。
+[`jobs.spec.ts`](specs/jobs.spec.ts)：成員用 Harness Relay 的 `job_start` 工具啟動背景工作（`e2e:mcp=job_start`，參數是訊息裡的 JSON），回覆裡的工作卡片一路跟著它，直到它結束時叫醒成員。原生 Windows 上略過，因為背景工作需要 `/bin/sh` 和 Harness Relay 自己的沙箱：在 Windows 上它們只在 WSL2 裡執行，和在 Linux 上一樣。
 
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
@@ -1085,7 +1085,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - OpenCode 在完全存取以下、經由沙箱對 gateway 連接埠的開放使用 Harness Relay 自己的工具，這個測試只在 macOS 上執行，也就是 OpenCode 能在完全存取以下執行的地方。
 - [在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli)只在 Windows 上執行。
 - [使用者自己執行的指令](#使用者自己執行的指令)只在 macOS 與 Linux 上執行它的指令（`/bin/sh`）；在 Windows 上，它唯一的測試檢查卡片說明那裡不能執行。
-- [背景工作](#背景工作)在 Windows 上略過（沒有 `/bin/sh`），低於完全存取的測試只在 Harness Relay 自己的沙箱能運作的地方執行（macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux）。
+- [背景工作](#背景工作)在 Windows 上略過（沒有 `/bin/sh`；在 Windows 上背景工作只在 WSL2 裡執行，對這些測試來說那就是 Linux），低於完全存取的測試只在 Harness Relay 自己的沙箱能運作的地方執行（macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux）。
 - [團隊檢查](#團隊檢查)裡，未通過指令的測試和 hook 的測試在 Windows 上略過（那裡還不能執行指令檢查和 hook），在 Harness Relay 自己沙箱裡執行的兩個測試（一輪之後的指令，以及套用平行模式結果時的指令）只在那個沙箱能用的地方執行（macOS，以及裝了 bubblewrap、socat 和 ripgrep 的 Linux）。
 - 在[安裝 CLI](#安裝-cli)中，Grok 的卡片在 macOS 與 Linux 上提供官方 bash 腳本，在 Windows 上提供它的 PowerShell 安裝程式；假的 npm 在每個系統上都照 npm 的方式安裝（macOS 與 Linux 上是連結，Windows 上是 npm 給程式的 `.cmd` shim）。
 - 選擇資料夾視窗的測試只在 Linux 上執行：Linux 從 PATH 找它的視窗，假的視窗可以替代；macOS 與 Windows 以完整路徑開啟自己的視窗。

@@ -9,7 +9,7 @@ import { relaySandbox } from '../support/clis';
  * Harness Relay's own sandbox, writing only in its results folder.
  */
 test.describe('background jobs', () => {
-  test.skip(process.platform === 'win32', 'background jobs need /bin/sh, which native Windows has not');
+  test.skip(process.platform === 'win32', 'background jobs need /bin/sh and Harness Relay’s own sandbox: on Windows they run in WSL2 only');
 
   test('Labs turns them on, a job’s card follows it, and its end wakes the member that started it', async ({ page, relay }) => {
     // Off until turned on in Labs.

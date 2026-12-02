@@ -141,7 +141,7 @@ npm run desktop:dist
 
 <a id="它的伺服器在-wsl2-中執行windows"></a>
 
-**它的伺服器在 WSL2 中執行（Windows）。** 在 Windows 上只有 Codex 與 Copilot 有沙箱：Claude Code 與 Grok 的指令不在沙箱裡執行，Muse Code 的指令與開源 agent 只能在完全存取下執行（[各平台的作業系統沙箱](sandboxing.zh-TW.md#各平台)）。所以 app 預設讓它的伺服器在 WSL2 裡執行，在那裡 agent 和在 Linux 上一樣有它們的 Linux 沙箱（在 Linux 上，Cursor 與 Antigravity 和在任何地方一樣沒有沙箱，OpenCode 只能用完全存取，Grok 的沙箱還沒在 WSL2 試過）。它用一個自己的 WSL 發行版 `HarnessRelay`，第一次會先設定好（需要幾分鐘，會有通知告訴你）：Ubuntu 24.04（用 `wsl --install` 安裝，不論你預設的版本是什麼都裝成 WSL2）、沙箱需要的套件、一個自己的使用者，以及 Node.js 24（核對過檢查碼）；之後每週更新一次它的套件，每次啟動時，它在那裡設定的東西如果被改過，也會改回來。裡面的任何東西都無法啟動 Windows 的程式（那裡關掉了 WSL 的 interop）。它的磁碟在 `%LOCALAPPDATA%\Harness Relay\wsl`。在還沒有任何 WSL 發行版的電腦上，Windows 可能會在這段時間打開 WSL 自己的「Welcome to Windows Subsystem for Linux」視窗（在 GitHub 的 runner 上看到過）：關掉它即可。視窗、選單與更新仍然在 Windows 上；選單會顯示「在 WSL2 中執行」。
+**它的伺服器在 WSL2 中執行（Windows）。** 在 Windows 上只有 Codex 與 Copilot 有沙箱：Claude Code 與 Grok 的指令不在沙箱裡執行，Muse Code 的指令與開源 agent 只能在完全存取下執行（[各平台的作業系統沙箱](sandboxing.zh-TW.md#各平台)）。所以 app 預設讓它的伺服器在 WSL2 裡執行，在那裡 agent 和在 Linux 上一樣有它們的 Linux 沙箱（在 Linux 上，Cursor 與 Antigravity 和在任何地方一樣沒有沙箱，OpenCode 只能用完全存取，Grok 的沙箱還沒在 WSL2 試過），[背景工作](#背景工作)也能用。它用一個自己的 WSL 發行版 `HarnessRelay`，第一次會先設定好（需要幾分鐘，會有通知告訴你）：Ubuntu 24.04（用 `wsl --install` 安裝，不論你預設的版本是什麼都裝成 WSL2）、沙箱需要的套件、一個自己的使用者，以及 Node.js 24（核對過檢查碼）；之後每週更新一次它的套件，每次啟動時，它在那裡設定的東西如果被改過，也會改回來。裡面的任何東西都無法啟動 Windows 的程式（那裡關掉了 WSL 的 interop）。它的磁碟在 `%LOCALAPPDATA%\Harness Relay\wsl`。在還沒有任何 WSL 發行版的電腦上，Windows 可能會在這段時間打開 WSL 自己的「Welcome to Windows Subsystem for Linux」視窗（在 GitHub 的 runner 上看到過）：關掉它即可。視窗、選單與更新仍然在 Windows 上；選單會顯示「在 WSL2 中執行」。
 
 - **什麼時候。** 新安裝會在 WSL2 中執行，在那裡執行過之後就一直在那裡，即使 WSL2 有一次無法啟動、改在 Windows 上執行過也一樣。第一次設定因為可能會過去的原因（下載、套件鏡像站）沒有成功時，伺服器那一次在 Windows 上執行，app 會在接下來兩次啟動時再試 WSL2（**重新啟動伺服器** 會立刻再試）；在那之前開始的對話會留在 Windows 上的伺服器。伺服器已經在 Windows 上執行過（或設定了 `RELAY_DATA_DIR`）的 app 會繼續在那裡執行（對話也在那裡），直到你在選單打開 **在 WSL2 中執行**；關掉它，伺服器就回到 Windows 上執行。兩種切換都會先詢問，再重新啟動伺服器。
 - **需要什麼。** WSL 2.4.4 以上（`wsl --version`；用 `wsl --update` 更新），以及虛擬化：沒有巢狀虛擬化的虛擬機不行（例如 Apple silicon 上 Parallels 裡的 Windows 11 on Arm）。它不會要求系統管理員權限：沒有安裝 WSL（請用系統管理員身分執行 `wsl --install --no-distribution`，再重新開機）、WSL 太舊或無法啟動時，伺服器會在 Windows 上執行，app 會說明原因，以及怎樣再試一次（用通知；如果是你自己打開 **在 WSL2 中執行**，則用對話框）。
@@ -582,7 +582,7 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
 - 每個對話同時最多跑 2 個、整台電腦最多 4 個；每個到時間上限就會停止（預設 1 小時，成員可以指定別的，最多 24 小時）。完整的輸出保存在結果旁邊的 log 裡（前 10 MB）。
 - 每次結束都會叫醒成員多跑一輪，用掉你的方案額度或金鑰：在你沒有傳訊息的情況下連續叫醒 10 次後，對話會說明，直到你傳訊息前都不再叫醒。成員可以要求不叫醒，你在卡片上停止的工作也不會叫醒任何人。
 - 上面這些數字是預設值：可以用伺服器啟動時讀取的環境變數改（`RELAY_JOBS_PER_CHAT`、`RELAY_JOBS_RUNNING`、`RELAY_JOB_MAX_HOURS`、`RELAY_JOB_WAKES_IN_A_ROW`；設定方式見[桌面 app](#桌面-app)，範圍見[開發者指南](developer-guide.zh-TW.md#環境變數)），實驗室裡的卡片會顯示目前生效的值。
-- 背景工作不會比 Harness Relay 活得久：它停止（或桌面 App 更新，更新會等它們）時，還在跑的工作都會停止，卡片上會說明。刪除對話會停止它的工作並刪掉結果。Windows 上不能用。
+- 背景工作不會比 Harness Relay 活得久：它停止（或桌面 App 更新，更新會等它們）時，還在跑的工作都會停止，卡片上會說明。刪除對話會停止它的工作並刪掉結果。在 Windows 上，只有伺服器在 WSL2 裡執行時才能用（桌面 App 預設就是這樣，見[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)），和在 Linux 上一樣；伺服器在 Windows 本身執行時不能用，那裡沒有給它們的沙箱（實驗室會這樣說明）。
 
 <a id="agent-的-session各-cli-自己的資料夾與-agentsview"></a>
 
