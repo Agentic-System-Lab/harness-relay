@@ -700,6 +700,7 @@ function RelayApp() {
         </Deferred>
       )}
       <Sidebar
+        appStatus={appStatus}
         onBranch={chooseBranch}
         phoneLink={phoneLink}
         onCollapse={() => setCollapsed(true)}
@@ -751,6 +752,7 @@ function RelayApp() {
           <>
             {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
             <Home
+              appStatus={appStatus}
               mobile={mobile}
               waiting={conversations.find((c) => c.confirmTeam)}
               welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}

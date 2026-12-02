@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   GROUP_LIMITS,
   PROJECT_STARTS,
@@ -7,7 +7,14 @@ import {
   type ConversationSummary,
   type ProjectStart,
 } from '../../shared/types';
+import type { DraftApp } from '../../shared/apps';
 import { api, orCreateCwd } from '../api';
+import { startingPermission } from '../autoTeam';
+import type { DraftAppStatus } from '../draftAppStatus';
+import { taskWithApps } from '../draftApps';
+import { useDraftApps } from '../useDraftApps';
+import { readUploads, type PendingFile } from './MessageFiles';
+import { TaskInput } from './TaskInput';
 import { CwdInput } from './CwdInput';
 import { navigate } from '../App';
 import { useT } from '../i18n';
@@ -15,9 +22,15 @@ import type { TaskMove } from '../taskGroups';
 import { DialogShell } from './DialogShell';
 import '../taskBoard.css';
 
+interface ProjectDialogProps {
+  appStatus: DraftAppStatus;
+  onClose: () => void;
+  onDone: () => void;
+}
+
 /** New project (the ▾ beside New chat, here or on the home page): a group made a project at once, named here. */
-export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  return <TaskGroupDialog onClose={onClose} onDone={onDone} />;
+export function NewProjectDialog(props: ProjectDialogProps) {
+  return <TaskGroupDialog {...props} />;
 }
 
 /**
@@ -26,13 +39,27 @@ export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onD
  * (the one a group had before is offered again). Nothing changes until the user confirms; a new project's
  * board opens once it is made.
  */
-export function TaskGroupDialog({ group, onClose, onDone }: { group?: ConversationGroup; onClose: () => void; onDone: () => void }) {
+export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDialogProps & { group?: ConversationGroup }) {
   const t = useT();
   const k = t.taskGroup;
   const initial = group?.task?.goal ?? group?.keptGoal ?? '';
   const [name, setName] = useState('');
   const [goal, setGoal] = useState(initial);
+  const goalId = useId();
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [apps, setApps] = useState<DraftApp[]>([]);
   const [error, setError] = useState('');
+  const appChoices = useDraftApps(
+    appStatus,
+    apps,
+    (next) => {
+      setApps(next);
+      setError('');
+    },
+    startingPermission(),
+  );
+  const fullGoal = taskWithApps(goal, apps, t);
+  const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
   const [busy, setBusy] = useState(false);
   /**
    * How a new project starts: the lead member plans its chats (for the user's review, or started at once), or
@@ -67,7 +94,7 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group?: Conversati
   const folder = chosen ? root[0] : (root[0] ?? suggestion);
   /** A new project's group, once made: a second try (the goal refused) does not make another. */
   const made = useRef<string | undefined>(undefined);
-  const ready = Boolean(goal.trim() && (group || name.trim()) && folder);
+  const ready = Boolean(fullGoal && !overLimit && !appChoices.checkingSelection && (group || name.trim()) && folder);
 
   const make = async () => {
     if (busy || !ready) return;
@@ -75,15 +102,19 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group?: Conversati
     setError('');
     let id = group?.id ?? made.current;
     try {
-      if (!id) {
-        id = (await api.createGroup(name.trim())).id;
-        made.current = id;
-      }
-      const target = id;
-      await orCreateCwd(
-        (create) => api.setTaskGroup(target, true, goal.trim(), folder, create || !chosen),
+      const attachments = await readUploads(files, t.composer.readFailed);
+      const project = await orCreateCwd(
+        async (create) => {
+          await appChoices.verify();
+          if (!id) {
+            id = (await api.createGroup(name.trim())).id;
+            made.current = id;
+          }
+          return api.setTaskGroup(id, true, fullGoal, folder, create || !chosen, attachments);
+        },
         (missing) => confirm(k.confirmCreateRoot(missing)),
       );
+      id = project.id;
     } catch (e) {
       setError(k.makeFailed((e as Error).message));
       setBusy(false);
@@ -103,7 +134,7 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group?: Conversati
     <DialogShell
       title={group ? k.makeTitle(group.name) : t.sidebar.newProject}
       onClose={onClose}
-      dirty={goal.trim() !== initial || Boolean(name.trim())}
+      dirty={goal.trim() !== initial || Boolean(name.trim() || files.length || apps.length) || root[0] !== kept || start !== 'review'}
       closeDisabled={busy}
       portal
       className="task-dialog"
@@ -142,22 +173,42 @@ export function TaskGroupDialog({ group, onClose, onDone }: { group?: Conversati
           />
         </label>
       )}
-      <label className="task-dialog-field">
-        <span className="task-dialog-label">{k.goalLabel}</span>
-        <textarea
+      <div className="task-dialog-field">
+        <label className="task-dialog-label" htmlFor={goalId}>
+          {k.goalLabel}
+        </label>
+        <TaskInput
+          id={goalId}
           data-autofocus={group ? true : undefined}
-          required
-          value={goal}
+          aria-describedby={overLimit ? goalId + '-limit' : goalId + '-help'}
+          aria-invalid={overLimit || undefined}
+          creation
+          settingsInNewTab
+          disabled={busy}
+          text={goal}
           rows={3}
           maxLength={TASK_LIMITS.goalChars}
           placeholder={k.goalPlaceholder}
-          onChange={(e) => {
-            setGoal(e.target.value);
+          onText={(next) => {
+            setGoal(next);
             setError('');
           }}
+          files={files}
+          onFiles={(next) => {
+            setFiles(next);
+            setError('');
+          }}
+          apps={appChoices.selection}
         />
-        <span className="muted small">{k.goalHelp}</span>
-      </label>
+        <span className="muted small" id={goalId + '-help'}>
+          {k.goalHelp}
+        </span>
+        {overLimit && (
+          <p className="group-error" role="alert" id={goalId + '-limit'}>
+            {k.goalTooLong(TASK_LIMITS.goalChars)}
+          </p>
+        )}
+      </div>
       <div className="task-dialog-field">
         <label className="task-dialog-label" htmlFor="project-root">
           {k.rootLabel}

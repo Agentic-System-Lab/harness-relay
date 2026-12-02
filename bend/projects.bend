@@ -230,17 +230,35 @@ def family_move_outcome(all_prepared_ok: Bool) -> FamilyMoveOutcome:
       MoveAbortedNoMutation{}
 
 # `PUT /api/groups/:id/task` side-effect gate: mkdirSync / git init NEVER execute
-# if `goal` is invalid/missing or `root` conflicts with an existing root or another project.
-def may_init_project_root(goal_valid: Bool, root_conflict: Bool, root_taken: Bool, inside_other_repo: Bool) -> Bool:
+# if the goal, including its optional attachments, is invalid, or the root is unavailable.
+def may_init_project_root(goal_valid: Bool, files_valid: Bool, root_conflict: Bool, root_taken: Bool, inside_other_repo: Bool) -> Bool:
   Bool.and(goal_valid,
-    Bool.and(Bool.not(root_conflict),
-      Bool.and(Bool.not(root_taken), Bool.not(inside_other_repo))))
+    Bool.and(files_valid,
+      Bool.and(Bool.not(root_conflict),
+        Bool.and(Bool.not(root_taken), Bool.not(inside_other_repo)))))
 
-# Whether a project message wakes a target chat.
-# Broadcast messages (`is_direct = False{}`) NEVER wake.
+type MessageTarget is Data:
+  ToThread{}
+  ToAllThreads{}
+  ToProjectUser{}
+
+# A pending user request is kept outside the bounded history until it is handled.
+# Mirrors Store.trimTaskHistory (history_order IS NOT NULL) and handleTaskMessage.
+type MessageHistory is Data:
+  PendingRequest{}
+  HistoryEntry{}
+
+def keep_message(state: MessageHistory, within_limit: Bool) -> Bool:
+  match state:
+    case PendingRequest{}:
+      True{}
+    case HistoryEntry{}:
+      within_limit
+
+# Only a message addressed to a specific chat may wake it.
 # Agent wakes are capped at 3 in a row (`wakes < 3n`).
 def can_wake_thread(
-  is_direct: Bool,
+  target: MessageTarget,
   by_user: Bool,
   wakes: Nat,
   is_running: Bool,
@@ -249,10 +267,12 @@ def can_wake_thread(
   stopped_last: Bool,
   has_team: Bool
 ) -> Bool:
-  match is_direct:
-    case False{}:
+  match target:
+    case ToAllThreads{}:
       False{}
-    case True{}:
+    case ToProjectUser{}:
+      False{}
+    case ToThread{}:
       match by_user:
         case True{}:
           Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))

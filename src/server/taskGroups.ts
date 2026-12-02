@@ -8,7 +8,7 @@ import {
   type TaskCardStatus,
   type TaskPartAction,
 } from '../shared/types';
-import { findThread, toEveryone, toNobody, type TaskOp } from '../shared/task';
+import { findThread, messageTarget, toNobody, type TaskOp } from '../shared/task';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
@@ -119,9 +119,11 @@ export function applyTaskOps(
         actions.push({ kind: 'message', text: '', status: 'skipped', reason: 'empty' });
         continue;
       }
-      if (toEveryone(op.to)) {
-        store.addTaskMessage(group.id, { from: { threadId: conv.id, title: self.title, name: agent.name }, text }, now);
-        actions.push({ kind: 'message', text, status: 'sent', ...hidden });
+      const target = messageTarget(op.to);
+      if (target !== 'thread') {
+        const recipient = target === 'user' ? { toUser: true as const } : {};
+        store.addTaskMessage(group.id, { from: { threadId: conv.id, title: self.title, name: agent.name }, text, ...recipient }, now);
+        actions.push({ kind: 'message', text, status: 'sent', ...recipient, ...hidden });
         continue;
       }
       const to = findThread(threads, op.to!);

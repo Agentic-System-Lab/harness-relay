@@ -1,3 +1,4 @@
+import type { DraftAppStatus } from '../draftAppStatus';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { ConversationGroup, ConversationSummary } from '../../shared/types';
 import { GROUP_LIMITS } from '../../shared/types';
@@ -52,6 +53,7 @@ import { Logo, LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 
 interface Props {
+  appStatus: DraftAppStatus;
   onBranch: (id: string, title: string) => void;
   route: Route;
   conversations: ConversationSummary[];
@@ -213,6 +215,7 @@ function GroupNameField({
  * (shown on hover with a mouse, always by touch); while a conversation is dragged, where it can go lights up.
  */
 export function SidebarGroups({
+  appStatus,
   route,
   conversations,
   pins,
@@ -564,7 +567,7 @@ export function SidebarGroups({
         ? [
             {
               key: 'new',
-              label: t.taskGroup.newChat,
+              label: t.taskGroup.newTask,
               icon: <PlusIcon size={14} />,
               onSelect: () => navigate({ page: 'new', group: group.id }),
             },
@@ -593,7 +596,7 @@ export function SidebarGroups({
       dragging && over === key ? (
         <span className="group-drop-hint">{project ? t.sidebar.dropToConfirm : t.sidebar.dropToMove}</span>
       ) : !count ? (
-        <span className="group-none">{t.sidebar.noChatsYet}</span>
+        <span className="group-none">{project ? t.taskGroup.noTasksYet : t.sidebar.noChatsYet}</span>
       ) : project ? (
         progress ? (
           <span className="group-count">{`${progress.done}/${progress.total}`}</span>
@@ -670,7 +673,7 @@ export function SidebarGroups({
           }}
         />
       )}
-      {making && <TaskGroupDialog group={making} onClose={() => setMaking(null)} onDone={onChanged} />}
+      {making && <TaskGroupDialog appStatus={appStatus} group={making} onClose={() => setMaking(null)} onDone={onChanged} />}
       {removing && (
         <DeleteGroupDialog
           group={removing}

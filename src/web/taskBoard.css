@@ -82,17 +82,159 @@ a.group-board {
   overflow-wrap: anywhere;
 }
 
-.task-progress {
-  flex-shrink: 0;
-  font-size: 14px;
+.project-dates,
+.project-dates > div,
+.project-status-counts,
+.project-status-counts li,
+.project-progress-head {
+  display: flex;
+  align-items: baseline;
+}
+
+.project-dates,
+.project-status-counts {
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 12px;
   color: var(--muted);
+}
+
+.project-dates > div {
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+
+.project-dates dd {
+  margin: 0;
+}
+
+.project-progress {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 36rem);
+  margin-top: 4px;
+}
+
+.project-progress-head {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.project-progress-head h2,
+.project-progress-head strong {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.project-progress progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.project-progress progress::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.project-progress progress::-webkit-progress-value {
+  background: var(--ok);
+}
+
+.project-progress progress::-moz-progress-bar {
+  background: var(--ok);
+}
+
+.project-status-counts li {
+  align-items: center;
+  gap: 5px;
+}
+
+.project-status-counts b {
+  color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+
+.project-pending {
+  display: grid;
+  gap: 8px;
+}
+
+.project-pending-head,
+.project-pending-meta,
+.project-pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.project-pending-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.project-pending ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-pending li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border-inline-start: 3px solid var(--warn);
+  padding: 6px 12px;
+}
+
+.project-pending-meta {
+  overflow-wrap: anywhere;
+}
+
+.project-pending-actions {
+  justify-content: flex-end;
+  font-size: 13px;
+}
+
+.project-pending > .link-button {
+  justify-self: start;
+}
+
+@media (pointer: coarse) {
+  .project-pending button,
+  .project-pending-actions a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 
 .task-goal {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+}
+
+.task-goal-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (pointer: coarse) {
+  .task-goal-files button {
+    min-height: 44px;
+  }
 }
 
 .task-goal-text {
@@ -287,6 +429,48 @@ a.task-new-chat:hover {
   min-width: 0;
 }
 
+/* Search and ordering apply to every column; the add-card form stays independent. */
+.task-card-tools-row,
+.task-card-search,
+.task-card-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-card-tools-row {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.task-card-search {
+  flex: 1 1 16rem;
+}
+
+.task-card-search input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.task-card-sort select {
+  width: auto;
+  max-width: 100%;
+}
+
+.task-card-match-count {
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .task-card-tools-row input,
+  .task-card-tools-row select,
+  .task-card-tools-row button {
+    min-height: 44px;
+  }
+}
+
 /*
  * The columns: always side by side in one row. Where the four do not fit (each at least 220 wide), the
  * row scrolls sideways on its own, a column at a time by touch; the page itself never does.
@@ -425,6 +609,21 @@ a.task-new-chat:hover {
   overflow-wrap: anywhere;
 }
 
+.task-card-meta {
+  display: grid;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.task-card-credit {
+  color: color-mix(in srgb, var(--text) 30%, var(--muted));
+}
+
+.task-card-updated {
+  color: color-mix(in srgb, var(--info) 70%, var(--muted));
+}
+
 .task-card-actions {
   display: flex;
   flex-wrap: wrap;
@@ -432,56 +631,187 @@ a.task-new-chat:hover {
   gap: 6px;
 }
 
+.task-card-actions label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 7rem;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .task-card-actions select {
-  flex: 1 1 6rem;
+  width: 100%;
   min-width: 0;
   font-size: 13px;
   padding-top: 4px;
   padding-bottom: 4px;
 }
 
-/* Messages between the threads, oldest first. */
-.task-messages {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* Project message search and the chronological feed. */
+.task-history-error {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
-.task-message {
+.task-message-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.task-message-search > input {
+  flex: 2 1 240px;
+  min-width: 0;
+}
+
+.task-party-filter {
+  flex: 1 1 144px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.task-party-filter select {
+  min-width: 0;
+  width: 100%;
+}
+
+.task-search-status,
+.task-messages,
+.task-message-results {
+  margin: 0;
+}
+
+.task-message-feed,
+.task-message-results {
+  max-height: min(65vh, 36rem);
+  overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 12px 16px;
+  scroll-padding: 8px;
+}
+
+.task-message-day h3 {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.task-messages,
+.task-message-results {
+  padding: 0;
+  list-style: none;
+}
+
+.task-message,
+.task-message-result {
+  padding: 10px 16px;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 4px;
+}
+
+.task-message + .task-message,
+.task-message-results li + li {
+  border-top: 1px solid var(--border);
+}
+
+.task-message.selected {
+  box-shadow: inset 3px 0 var(--info);
+  background: color-mix(in srgb, var(--info) 8%, var(--bg));
+}
+
+.task-message.selected button {
+  align-self: flex-start;
+}
+
+.task-message-result {
+  width: 100%;
+  height: auto;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+}
+
+.task-message-result:hover,
+.task-message-result:focus-visible {
+  background: var(--surface);
+}
+
+.task-message-result:focus-visible,
+.task-message:focus-visible {
+  outline-offset: -3px;
+}
+
+.project-messages mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 3px;
 }
 
 .task-message-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 4px 8px;
   min-width: 0;
 }
 
 .task-message-from,
 .task-message-to {
-  font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.task-message-from {
+  font-weight: 600;
+}
+
+.task-message-agent {
+  color: var(--info);
 }
 
 .task-message-head time {
   margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-message-text,
+.task-message-snippet {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
 }
 
 .task-message-text {
-  margin: 0;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.75;
+}
+
+.task-message-snippet {
+  font-size: 14px;
+}
+
+@media (pointer: coarse) {
+  .project-messages .small-button,
+  .task-message-search input,
+  .task-message-search select,
+  .task-message-result {
+    min-height: 44px;
+  }
+}
+
+.task-composer-empty {
+  margin: 0;
 }
 
 .task-composer-to {
@@ -860,5 +1190,166 @@ a.task-badge span {
 @media (hover: none) {
   .task-share-row .small-button {
     min-height: 44px;
+  }
+}
+
+.task-card-disclosure,
+.task-section-nav {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .task-page {
+    flex: 1 1 0;
+    min-height: 0;
+    scroll-padding-top: 64px;
+  }
+
+  .task-board.page-inner {
+    gap: 24px;
+    padding-bottom: 24px;
+  }
+
+  .task-head .task-root,
+  .task-head .task-goal-files {
+    order: 1;
+  }
+
+  .project-dates {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .project-dates > div {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+  }
+
+  .project-dates dd {
+    color: var(--text);
+  }
+
+  .project-progress {
+    margin-block: 8px;
+    gap: 10px;
+  }
+
+  .project-status-counts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 16px;
+  }
+
+  .project-status-counts li {
+    padding: 2px 0;
+  }
+
+  .project-status-counts b {
+    margin-inline-start: auto;
+  }
+
+  .task-section-nav {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left));
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .task-section-nav button {
+    min-width: 0;
+    min-height: 48px;
+    padding: 4px 2px;
+    border: 0;
+    border-top: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  .task-section-nav button[aria-current] {
+    border-top-color: var(--info);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .task-section-nav button:focus-visible {
+    outline-offset: -4px;
+  }
+
+  .task-card-section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .task-card-disclosure {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+  }
+
+  .task-card-form-folded {
+    display: none;
+  }
+
+  .task-new-card,
+  .task-message-search {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .task-new-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .task-new-card input,
+  .task-message-search > input {
+    grid-column: 1 / -1;
+  }
+
+  .task-new-card select,
+  .task-card-search,
+  .task-message-search input {
+    width: 100%;
+  }
+
+  .task-card-tools-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .task-card-search {
+    flex: none;
+  }
+
+  .task-card-sort select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .task-columns {
+    grid-template-columns: repeat(4, minmax(220px, calc(100% - 32px)));
+  }
+
+  .task-board :is(input:not([type='checkbox']), textarea, select) {
+    font-size: 16px;
+  }
+
+  .task-message,
+  .task-message-result {
+    padding-inline: 12px;
+  }
+
+  .task-message-feed,
+  .task-message-results {
+    max-height: min(50dvh, 26rem);
   }
 }

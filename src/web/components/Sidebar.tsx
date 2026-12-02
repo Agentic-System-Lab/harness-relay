@@ -1,3 +1,4 @@
+import type { DraftAppStatus } from '../draftAppStatus';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   PROVIDERS,
@@ -31,6 +32,7 @@ const StarDialog = lazyPart(() => import('./StarDialog').then((m) => m.StarDialo
 const GroupOrganizer = lazyPart(() => import('./GroupOrganizer').then((m) => m.GroupOrganizer));
 
 interface Props {
+  appStatus: DraftAppStatus;
   onBranch: (id: string, title: string) => void;
   phoneLink: ReactNode;
   route: Route;
@@ -63,6 +65,7 @@ export function providerState(p?: ProviderStatus): 'ok' | 'warn' | 'off' {
 }
 
 export function Sidebar({
+  appStatus,
   phoneLink,
   route,
   conversations,
@@ -205,6 +208,7 @@ export function Sidebar({
             <SearchResults query={query} route={route} groups={groups} />
           ) : (
             <SidebarGroups
+              appStatus={appStatus}
               onBranch={onBranch}
               route={route}
               conversations={conversations}
@@ -320,7 +324,7 @@ export function Sidebar({
           <StarDialog onClose={() => setStarring(false)} />
         </Deferred>
       )}
-      {newProject && <NewProjectDialog onClose={() => setNewProject(false)} onDone={onChanged} />}
+      {newProject && <NewProjectDialog appStatus={appStatus} onClose={() => setNewProject(false)} onDone={onChanged} />}
       {organizing && (
         <Deferred onClose={() => setOrganizing(false)}>
           <GroupOrganizer groups={groups} onApplied={onChanged} onClose={() => setOrganizing(false)} />

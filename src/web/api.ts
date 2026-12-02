@@ -523,13 +523,23 @@ export const api = {
   // task groups
   /** Make a group a task group (with its goal, when given) or a plain group again. */
   /** `root`: the project's folder (set once); `createRoot`: make it, when it is not there. */
-  setTaskGroup: (id: string, task: boolean, goal?: string, root?: string, createRoot = false) =>
+  setTaskGroup: (id: string, task: boolean, goal?: string, root?: string, createRoot = false, attachments?: AttachmentUpload[]) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
       ...(goal !== undefined ? { goal } : {}),
+      ...(attachments?.length ? { attachments } : {}),
       ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
     }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
+  goalAttachment: async (id: string, fileId: string): Promise<Blob> => {
+    const path = `/api/groups/${encodeURIComponent(id)}/task/attachments/${encodeURIComponent(fileId)}`;
+    const res = await fetch(path, { headers: headers(false, readKey()) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    return res.blob();
+  },
   /** The lead agent plans the project's chats, in the background: for the user's review, or started at once (`auto`). */
   planProject: (id: string, mode: 'review' | 'auto', ask?: string) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
@@ -548,9 +558,14 @@ export const api = {
   ) => request<TaskCard>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/cards/${encodeURIComponent(cardId)}`, change),
   deleteTaskCard: (id: string, cardId: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/cards/${encodeURIComponent(cardId)}`),
-  /** A message from the user to one thread (`to`) or every thread of the task; it waits for each one's next turn. */
+  taskMessageHistory: (id: string, signal?: AbortSignal) =>
+    request<TaskMessage[]>('GET', `/api/groups/${encodeURIComponent(id)}/task/messages`, undefined, signal),
   sendTaskMessage: (id: string, text: string, to?: string) =>
-    request<TaskMessage>('POST', `/api/groups/${encodeURIComponent(id)}/task/messages`, { text, ...(to ? { to } : {}) }),
+    request<TaskMessage>('POST', `/api/groups/${encodeURIComponent(id)}/task/messages`, { text, to }),
+  handleTaskMessage: (id: string, messageId: string) =>
+    request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
+      handled: true,
+    }),
   /** The lead agent's suggestions for the groups (`request`: what the user wants, if they say); nothing changes. */
   suggestGroups: (text: string, signal?: AbortSignal) => request<GroupSuggestion>('POST', '/api/groups/suggest', { request: text }, signal),
   /** The suggestions the user took, applied together. */

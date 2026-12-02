@@ -1,3 +1,4 @@
+import type { DraftAppStatus } from '../draftAppStatus';
 import { Fragment, useState } from 'react';
 import type { ConversationSummary } from '../../shared/types';
 import { fromHomeScreen } from '../alerts';
@@ -16,6 +17,7 @@ import { NewProjectDialog } from './TaskDialogs';
  * load: the dots spiral in and meet while the mark turns once (`AnimatedLogo`, styles.css `.logo-motion`).
  */
 export function Home({
+  appStatus,
   waiting,
   mobile,
   welcome,
@@ -23,6 +25,7 @@ export function Home({
   onNewGroup,
   onChanged,
 }: {
+  appStatus: DraftAppStatus;
   waiting?: ConversationSummary;
   mobile: boolean;
   /** A first visit: a first question (or a first member, with none ready), and the tour beside it. */
@@ -83,7 +86,7 @@ export function Home({
           </a>
         )}
       </div>
-      {newProject && <NewProjectDialog onClose={() => setNewProject(false)} onDone={onChanged} />}
+      {newProject && <NewProjectDialog appStatus={appStatus} onClose={() => setNewProject(false)} onDone={onChanged} />}
     </div>
   );
 }

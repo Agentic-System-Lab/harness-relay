@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   TASK_CARD_STATUSES,
   TASK_LIMITS,
+  isFolderAttachment,
   type Conversation,
   type ConversationSummary,
   type PlannedThread,
@@ -15,11 +16,23 @@ import {
 import { api, projectFilesId } from '../api';
 import { useI18n, useT } from '../i18n';
 import { hashFor } from '../route';
-import { COLUMN_CARDS, DESKTOP, boardCardsHeight, boardColumns, boardProgress, taskThreads } from '../taskGroups';
-import { convStatus, relativeTime } from '../util';
+import {
+  CARD_SORTS,
+  COLUMN_CARDS,
+  DESKTOP,
+  boardCardsHeight,
+  boardColumns,
+  boardProgress,
+  taskThreads,
+  type CardSort,
+} from '../taskGroups';
+import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, FolderIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
+import { BoardIcon, FolderIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
 import { FileBrowser } from './FileBrowser';
+import { ProjectMessages } from './ProjectMessages';
+import { ProjectSectionNav } from './ProjectSectionNav';
+import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectFolderDialog } from './TaskDialogs';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
@@ -56,14 +69,46 @@ function projectConv(id: string, name: string, root: string): Conversation {
   };
 }
 
+function ProjectProgress({ cards }: { cards: TaskCard[] }) {
+  const { t, lang } = useI18n();
+  const k = t.taskGroup;
+  const { counts, total } = boardProgress(cards);
+  const heading = useId();
+  return (
+    <section className="project-progress" aria-labelledby={heading}>
+      <div className="project-progress-head">
+        <h2 id={heading}>{k.projectProgress}</h2>
+        {total > 0 && <strong>{(counts.done / total).toLocaleString(lang, { style: 'percent' })}</strong>}
+      </div>
+      {total ? (
+        <>
+          <progress value={counts.done} max={total} aria-labelledby={heading} aria-valuetext={k.progress(counts.done, total)} />
+          <ul className="project-status-counts">
+            {TASK_CARD_STATUSES.map((status) => (
+              <li key={status}>
+                <span aria-hidden="true" className={`task-column-dot task-status-${status}`} />
+                {k.columns[status]} <b>{counts[status]}</b>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <span className="muted small">{k.noProgress}</span>
+      )}
+    </section>
+  );
+}
+
 export function TaskBoard({ id, conversations, seen }: Props) {
   const { t, lang } = useI18n();
+  const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
   const [board, setBoard] = useState<Board | null | undefined>(undefined);
   const [error, setError] = useState('');
   /** The project's Files panel, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
   const [settingRoot, setSettingRoot] = useState(false);
+  const [addingCard, setAddingCard] = useState(false);
   const asked = useRef(0);
 
   const load = useCallback(async () => {
@@ -141,182 +186,207 @@ export function TaskBoard({ id, conversations, seen }: Props) {
   const purposes = new Map(board.threads.map((th) => [th.id, th]));
   const titleOf = (threadId: string | undefined) =>
     threadId ? (conversations.find((c) => c.id === threadId)?.title ?? purposes.get(threadId)?.title) : undefined;
-  const progress = boardProgress(board.cards);
 
   return (
-    <div ref={pageRef} className="page scroll task-page">
-      {/* The same name as the title, for the eye only (the title is the heading). */}
-      <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
-        <span className="task-band-name">{board.name}</span>
-        {progress.total > 0 && <span className="task-progress">{k.progress(progress.done, progress.total)}</span>}
-      </div>
-      <div className="page-inner task-board">
-        <header className="page-head task-head">
-          <div className="task-head-top">
-            <span className="task-kicker">
-              <BoardIcon size={14} /> {k.label}
-            </span>
-            {/* The whole project's files, every chat's folder in it (only read here). */}
-            {board.root && (
+    <>
+      <div ref={pageRef} className="page scroll task-page">
+        {/* The same name as the title, for the eye only (the title is the heading). */}
+        <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
+          <span className="task-band-name">{board.name}</span>
+        </div>
+        <div className="page-inner task-board">
+          <header className="page-head task-head">
+            <div className="task-head-top">
+              <span className="task-kicker">
+                <BoardIcon size={14} /> {k.label}
+              </span>
+              {/* The whole project's files, every chat's folder in it (only read here). */}
+              {board.root && (
+                <button
+                  type="button"
+                  className="ghost small-button task-files"
+                  onClick={() => setFiles(true)}
+                  aria-label={k.filesTitle(board.name)}
+                >
+                  <FolderIcon size={14} /> {k.files}
+                </button>
+              )}
+            </div>
+            <div className="page-title-row">
+              <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
+                {board.name}
+              </h1>
+            </div>
+            <GoalEditor goal={board.goal} onSave={(goal) => act(() => api.setTaskGroup(id, true, goal))} />
+            <dl className="project-dates">
+              <div>
+                <dt>{k.projectCreated}</dt>
+                <dd>
+                  <time dateTime={new Date(board.since).toISOString()}>{cardTime.format(board.since)}</time>
+                </dd>
+              </div>
+              <div>
+                <dt>{k.projectUpdated}</dt>
+                <dd>
+                  <time dateTime={new Date(board.updatedAt).toISOString()}>{cardTime.format(board.updatedAt)}</time>
+                </dd>
+              </div>
+            </dl>
+            {board.goalAttachments && board.goalAttachments.length > 0 && (
+              <div className="task-goal-files">
+                {board.goalAttachments.map((file) => {
+                  const folder = isFolderAttachment(file);
+                  const label = folder ? t.message.downloadFolder(file.name) : t.message.download(file.name);
+                  return (
+                    <button
+                      type="button"
+                      key={file.id}
+                      className="file-chip"
+                      aria-label={label}
+                      title={label}
+                      onClick={async () => {
+                        try {
+                          const blob = await api.goalAttachment(id, file.id);
+                          const link = document.createElement('a');
+                          link.href = URL.createObjectURL(blob);
+                          link.download = folder ? `${file.name}.zip` : file.name;
+                          link.click();
+                          setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+                        } catch (e) {
+                          setError(k.failed((e as Error).message));
+                        }
+                      }}
+                    >
+                      {folder ? <FolderIcon size={14} /> : <PaperclipIcon size={14} />}
+                      <span className="ellipsis">{file.name}</span>
+                      <span className="muted">{formatBytes(file.size)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="task-root muted small">
+              {board.root ? (
+                <>
+                  {k.rootLine} <code>{board.root}</code>
+                </>
+              ) : (
+                <>
+                  {k.noRoot}{' '}
+                  <button type="button" className="link-button" onClick={() => setSettingRoot(true)}>
+                    {k.setRoot}
+                  </button>
+                </>
+              )}
+            </p>
+            <ProjectProgress cards={board.cards} />
+          </header>
+          {files && board.root && <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />}
+          {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
+
+          {error && (
+            <p className="group-error" role="alert">
+              {error}
+            </p>
+          )}
+          <PendingProjectMessages
+            heading={`${id}-pending`}
+            messages={board.pendingForUser}
+            threads={board.threads}
+            formatTime={cardTime.format}
+            onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
+          />
+
+          {board.plan && (
+            <PlanCard
+              plan={board.plan}
+              onStart={(threads) => act(() => api.startProjectPlan(id, threads))}
+              onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
+              onDismiss={() => act(() => api.dropProjectPlan(id))}
+            />
+          )}
+
+          <section className="task-section" aria-labelledby={`${id}-board`}>
+            <div className="task-section-head task-card-section-head">
+              <h2 id={`${id}-board`} tabIndex={-1}>
+                {k.board}
+              </h2>
               <button
                 type="button"
-                className="ghost small-button task-files"
-                onClick={() => setFiles(true)}
-                aria-label={k.filesTitle(board.name)}
+                className="ghost task-card-disclosure"
+                aria-expanded={addingCard}
+                aria-controls={`${id}-add-card`}
+                onClick={() => setAddingCard(!addingCard)}
               >
-                <FolderIcon size={14} /> {k.files}
+                {!addingCard && <PlusIcon size={14} />} {addingCard ? k.hideCardForm : k.addCard}
               </button>
-            )}
-          </div>
-          <div className="page-title-row">
-            <h1 ref={titleRef}>{board.name}</h1>
-            {progress.total > 0 && <span className="task-progress">{k.progress(progress.done, progress.total)}</span>}
-          </div>
-          <GoalEditor goal={board.goal} onSave={(goal) => act(() => api.setTaskGroup(id, true, goal))} />
-          <p className="task-root muted small">
-            {board.root ? (
-              <>
-                {k.rootLine} <code>{board.root}</code>
-              </>
-            ) : (
-              <>
-                {k.noRoot}{' '}
-                <button type="button" className="link-button" onClick={() => setSettingRoot(true)}>
-                  {k.setRoot}
-                </button>
-              </>
-            )}
-          </p>
-        </header>
-        {files && board.root && <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />}
-        {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
-
-        {error && (
-          <p className="group-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        {board.plan && (
-          <PlanCard
-            plan={board.plan}
-            onStart={(threads) => act(() => api.startProjectPlan(id, threads))}
-            onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
-            onDismiss={() => act(() => api.dropProjectPlan(id))}
-          />
-        )}
-
-        <section className="task-section" aria-labelledby={`${id}-board`}>
-          <div className="task-section-head">
-            <h2 id={`${id}-board`}>{k.board}</h2>
-          </div>
-          <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
-          <BoardColumns
-            cards={boardColumns(board.cards)
-              .map((column) => column.cards.map((card) => card.id).join(' '))
-              .join('|')}
-          >
-            {boardColumns(board.cards).map((column) => (
-              <section key={column.status} className={`task-column task-status-${column.status}`} aria-label={k.columns[column.status]}>
-                <h3>
-                  <span className={`task-column-dot task-status-${column.status}`} aria-hidden />
-                  {k.columns[column.status]}
-                  <span className="group-count">{column.cards.length}</span>
-                </h3>
-                {column.cards.length ? (
-                  <div className="task-column-cards">
-                    {column.cards.map((card) => (
-                      <CardItem
-                        key={card.id}
-                        card={card}
-                        threads={threads}
-                        threadTitle={titleOf(card.threadId)}
-                        onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
-                        onDelete={() => {
-                          if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
-                        }}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="task-column-empty muted small">{k.emptyColumn}</p>
-                )}
-              </section>
-            ))}
-          </BoardColumns>
-        </section>
-
-        <section className="task-section" aria-labelledby={`${id}-threads`}>
-          <div className="task-section-head task-section-head-action">
-            <div>
-              <h2 id={`${id}-threads`}>{k.threads}</h2>
-              <p className="muted small">{k.threadsHelp}</p>
             </div>
-            {/* A new chat that joins the project before its first turn (New chat, with the project on it). */}
-            <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newChatIn(board.name)}>
-              <PlusIcon size={14} /> {k.newChat}
-            </a>
-          </div>
-          {threads.length ? (
-            <ul className="task-threads">
-              {threads.map((c) => (
-                <ThreadRow
-                  key={c.id}
-                  conv={c}
-                  thread={purposes.get(c.id)}
-                  status={convStatus(c, seen[c.id])}
-                  waiting={board.waiting[c.id] ?? 0}
-                  onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
-                  onReadNow={() => act(() => api.send(c.id, k.readNowMessage))}
-                  onShare={async (force) => {
-                    let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
-                    await act(async () => {
-                      r = await api.shareWithProject(c.id, force);
-                    });
-                    return r;
+            <div id={`${id}-add-card`} className={addingCard ? undefined : 'task-card-form-folded'}>
+              <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
+            </div>
+            <CardBrowser key={board.groupId} cards={board.cards} threads={threads} titleOf={titleOf}>
+              {(card) => (
+                <CardItem
+                  key={card.id}
+                  card={card}
+                  formatTime={cardTime.format}
+                  threads={threads}
+                  threadTitle={titleOf(card.threadId)}
+                  onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
+                  onDelete={() => {
+                    if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
                   }}
                 />
-              ))}
-            </ul>
-          ) : (
-            <p className="task-empty">{k.noThreads}</p>
-          )}
-        </section>
+              )}
+            </CardBrowser>
+          </section>
 
-        <section className="task-section" aria-labelledby={`${id}-messages`}>
-          <div className="task-section-head">
-            <h2 id={`${id}-messages`}>{k.messages}</h2>
-            <p className="muted small">{k.messagesHelp}</p>
-          </div>
-          {board.messages.length ? (
-            <ol className="task-messages">
-              {board.messages.map((m) => (
-                <li key={m.id} className="task-message">
-                  <div className="task-message-head small">
-                    <span className="task-message-from">
-                      {m.from ? `${titleOf(m.from.threadId) ?? m.from.title} · @${m.from.name}` : k.fromUser}
-                    </span>
-                    <span aria-hidden>→</span>
-                    <span className="task-message-to">{m.to ? (titleOf(m.to.threadId) ?? m.to.title) : k.toAll}</span>
-                    <time
-                      className="muted"
-                      dateTime={new Date(m.createdAt).toISOString()}
-                      title={new Date(m.createdAt).toLocaleString(lang)}
-                    >
-                      {relativeTime(m.createdAt, t)}
-                    </time>
-                  </div>
-                  <p className="task-message-text">{m.text}</p>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="task-empty">{k.noMessages}</p>
-          )}
-          {threads.length > 0 && <MessageComposer threads={threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />}
-        </section>
+          <section className="task-section" aria-labelledby={`${id}-threads`}>
+            <div className="task-section-head task-section-head-action">
+              <div>
+                <h2 id={`${id}-threads`} tabIndex={-1}>
+                  {k.threads}
+                </h2>
+                <p className="muted small">{k.threadsHelp}</p>
+              </div>
+              {/* A new chat that joins the project before its first turn (New chat, with the project on it). */}
+              <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
+                <PlusIcon size={14} /> {k.newTask}
+              </a>
+            </div>
+            {threads.length ? (
+              <ul className="task-threads">
+                {threads.map((c) => (
+                  <ThreadRow
+                    key={c.id}
+                    conv={c}
+                    thread={purposes.get(c.id)}
+                    status={convStatus(c, seen[c.id])}
+                    waiting={board.waiting[c.id] ?? 0}
+                    onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
+                    onReadNow={() => act(() => api.send(c.id, k.readNowMessage))}
+                    onShare={async (force) => {
+                      let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
+                      await act(async () => {
+                        r = await api.shareWithProject(c.id, force);
+                      });
+                      return r;
+                    }}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="task-empty">{k.noThreads}</p>
+            )}
+          </section>
+
+          <ProjectMessages key={board.groupId} id={board.groupId} recent={board.messages} pending={board.pendingForUser} titleOf={titleOf}>
+            <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
+          </ProjectMessages>
+        </div>
       </div>
-    </div>
+      <ProjectSectionNav id={id} page={pageRef} />
+    </>
   );
 }
 
@@ -650,6 +720,90 @@ function ThreadRow({
   );
 }
 
+/** Search and sorting belong to the board being viewed and survive its regular refresh. */
+function CardBrowser({
+  cards,
+  threads,
+  titleOf,
+  children,
+}: {
+  cards: TaskCard[];
+  threads: ConversationSummary[];
+  titleOf: (threadId: string | undefined) => string | undefined;
+  children: (card: TaskCard) => ReactNode;
+}) {
+  const { t, lang } = useI18n();
+  const k = t.taskGroup;
+  const labels = k.cardSearch;
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<CardSort>('board');
+  const search = useRef<HTMLInputElement>(null);
+  const columns = boardColumns(cards, { query, sort, lang, threads, titleOf });
+  const filtering = Boolean(query.trim());
+  const shown = columns.reduce((total, column) => total + column.cards.length, 0);
+  return (
+    <>
+      {(cards.length > 0 || query) && (
+        <div className="task-card-tools-row">
+          <div role="search" aria-label={labels.search} className="task-card-search">
+            <input
+              ref={search}
+              type="search"
+              aria-label={labels.search}
+              placeholder={labels.placeholder}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  setQuery('');
+                  search.current?.focus();
+                }}
+              >
+                {labels.clear}
+              </button>
+            )}
+          </div>
+          <label className="task-card-sort small">
+            <span>{labels.sort}</span>
+            <select value={sort} onChange={(e) => setSort(e.target.value as CardSort)}>
+              {CARD_SORTS.map((mode) => (
+                <option key={mode} value={mode}>
+                  {labels.orders[mode]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {filtering && (
+        <p className="task-card-match-count muted small" role="status">
+          {labels.count(shown, cards.length)}
+        </p>
+      )}
+      <BoardColumns cards={columns.map((column) => column.cards.map((card) => card.id).join(' ')).join('|')}>
+        {columns.map((column) => (
+          <section key={column.status} className={`task-column task-status-${column.status}`} aria-label={k.columns[column.status]}>
+            <h3>
+              <span className={`task-column-dot task-status-${column.status}`} aria-hidden />
+              {k.columns[column.status]}
+              <span className="group-count">{filtering ? `${column.cards.length}/${column.total}` : column.total}</span>
+            </h3>
+            {column.cards.length ? (
+              <div className="task-column-cards">{column.cards.map(children)}</div>
+            ) : (
+              <p className="task-column-empty muted small">{column.total ? labels.noMatches : k.emptyColumn}</p>
+            )}
+          </section>
+        ))}
+      </BoardColumns>
+    </>
+  );
+}
+
 /**
  * The board's columns, side by side, their cards limited to one height for all of them (`boardCardsHeight()`):
  * at most two and a half cards shown on a desktop, one and a half on phones and tablets (`COLUMN_CARDS`),
@@ -737,15 +891,17 @@ function NewCard({
   );
 }
 
-/** One card: its title and notes, who handles it, who added it; its column and thread changed from native menus (touch and keyboard). */
+/** Card fields stay read-only until the user opens the editor and saves their changes together. */
 function CardItem({
   card,
+  formatTime,
   threads,
   threadTitle,
   onChange,
   onDelete,
 }: {
   card: TaskCard;
+  formatTime: (ms: number) => string;
   threads: ConversationSummary[];
   threadTitle: string | undefined;
   onChange: (change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) => Promise<boolean>;
@@ -753,27 +909,24 @@ function CardItem({
 }) {
   const { t } = useI18n();
   const k = t.taskGroup;
-  const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(card.title);
-  const [notes, setNotes] = useState(card.notes ?? '');
+  const [draft, setDraft] = useState<Partial<Pick<TaskCard, 'title' | 'notes' | 'status' | 'threadId'>> | null>(null);
   const [busy, setBusy] = useState(false);
   const titleField = useId();
   const notesField = useId();
-  // Back on the pencil once the editor closes, so that the keyboard stays where it was.
-  const editButton = useRef<HTMLButtonElement>(null);
-  const refocus = useRef(false);
-  useEffect(() => {
-    if (!editing && refocus.current) {
-      refocus.current = false;
-      editButton.current?.focus();
-    }
-  }, [editing]);
+  const editId = `edit-${card.id}`;
   const close = () => {
-    refocus.current = true;
-    setEditing(false);
+    setDraft(null);
+    // Saving can move the card to a different column and mount a new pencil.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById(editId)?.focus();
+    });
   };
 
-  if (editing) {
+  if (draft) {
+    const title = draft.title ?? card.title;
+    const notes = draft.notes ?? card.notes ?? '';
+    const status = draft.status ?? card.status;
+    const thread = draft.threadId ?? card.threadId ?? '';
     return (
       <article className={`task-card task-status-${card.status}`}>
         <form
@@ -785,6 +938,8 @@ function CardItem({
             const change = {
               ...(value !== card.title ? { title: value } : {}),
               ...(notes.trim() !== (card.notes ?? '') ? { notes: notes.trim() } : {}),
+              ...(status !== card.status ? { status } : {}),
+              ...(thread !== (card.threadId ?? '') ? { threadId: thread || null } : {}),
             };
             if (!Object.keys(change).length) return close();
             setBusy(true);
@@ -795,7 +950,7 @@ function CardItem({
             });
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            if (!busy && e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               close();
             }
@@ -809,7 +964,8 @@ function CardItem({
             autoFocus
             value={title}
             maxLength={TASK_LIMITS.cardTitleChars}
-            onChange={(e) => setTitle(e.target.value)}
+            disabled={busy}
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           />
           <label htmlFor={notesField} className="visually-hidden">
             {k.cardNotes}
@@ -820,8 +976,32 @@ function CardItem({
             value={notes}
             placeholder={k.cardNotes}
             maxLength={TASK_LIMITS.cardNotesChars}
-            onChange={(e) => setNotes(e.target.value)}
+            disabled={busy}
+            onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
           />
+          <div className="task-card-actions">
+            <label>
+              {k.cardStatus}
+              <select value={status} disabled={busy} onChange={(e) => setDraft({ ...draft, status: e.target.value as TaskCardStatus })}>
+                {TASK_CARD_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {k.columns[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {k.cardAssignee}
+              <select value={thread} disabled={busy} onChange={(e) => setDraft({ ...draft, threadId: e.target.value })}>
+                <option value="">{k.nobody}</option>
+                {threads.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div className="task-form-actions">
             <button type="button" className="ghost small-button" onClick={close} disabled={busy}>
               {t.common.cancel}
@@ -842,16 +1022,12 @@ function CardItem({
         <p className="task-card-title">{card.title}</p>
         <div className="task-card-tools">
           <button
-            ref={editButton}
+            id={editId}
             type="button"
             className="icon-button"
             aria-label={k.editCard(card.title)}
             title={k.editCard(card.title)}
-            onClick={() => {
-              setTitle(card.title);
-              setNotes(card.notes ?? '');
-              setEditing(true);
-            }}
+            onClick={() => setDraft({})}
           >
             <PencilIcon size={14} />
           </button>
@@ -867,54 +1043,39 @@ function CardItem({
         </div>
       </div>
       {card.notes && <p className="task-card-notes muted small">{card.notes}</p>}
-      <p className="task-card-meta muted small">
-        {threadTitle ?? k.nobody}
-        {card.author.kind === 'agent' && <> · {k.byAgent(card.author.name)}</>}
+      <p className="task-card-meta">
+        <span className="task-card-credit">
+          {k.columns[card.status]} · {threadTitle ?? k.nobody}
+          {card.author.kind === 'agent' && <> · {k.byAgent(card.author.name)}</>}
+        </span>
+        <span>
+          {k.cardCreated} <time dateTime={new Date(card.createdAt).toISOString()}>{formatTime(card.createdAt)}</time>
+        </span>
+        <span className="task-card-updated">
+          {k.cardUpdated} <time dateTime={new Date(card.updatedAt).toISOString()}>{formatTime(card.updatedAt)}</time>
+        </span>
       </p>
-      <div className="task-card-actions">
-        <select
-          value={card.status}
-          aria-label={k.moveCard(card.title)}
-          onChange={(e) => void onChange({ status: e.target.value as TaskCardStatus })}
-        >
-          {TASK_CARD_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {k.columns[s]}
-            </option>
-          ))}
-        </select>
-        <select
-          value={card.threadId ?? ''}
-          aria-label={k.assignCard(card.title)}
-          onChange={(e) => void onChange({ threadId: e.target.value || null })}
-        >
-          <option value="">{k.nobody}</option>
-          {threads.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.title}
-            </option>
-          ))}
-        </select>
-      </div>
     </article>
   );
 }
 
-/** Sends the threads a message from the user: to all of them, or one. */
-function MessageComposer({ threads, onSend }: { threads: ConversationSummary[]; onSend: (text: string, to?: string) => Promise<boolean> }) {
+/** Send a message to one task or all the tasks in this project. */
+function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (text: string, to?: string) => Promise<boolean> }) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [text, setText] = useState('');
   const [to, setTo] = useState('');
   const [busy, setBusy] = useState(false);
   const field = useId();
+  if (!threads.length) return <p className="muted small task-composer-empty">{k.noRecipients}</p>;
+  const recipientGone = Boolean(to && !threads.some((thread) => thread.id === to));
   return (
     <form
       className="task-composer"
       onSubmit={(e) => {
         e.preventDefault();
         const value = text.trim();
-        if (!value || busy) return;
+        if (!value || busy || recipientGone) return;
         setBusy(true);
         void onSend(value, to || undefined).then((sent) => {
           setBusy(false);
@@ -926,7 +1087,12 @@ function MessageComposer({ threads, onSend }: { threads: ConversationSummary[]; 
         <label htmlFor={`${field}-to`} className="small">
           {k.messageTo}
         </label>
-        <select id={`${field}-to`} value={to} onChange={(e) => setTo(e.target.value)}>
+        <select id={`${field}-to`} disabled={busy} value={to} onChange={(e) => setTo(e.target.value)}>
+          {recipientGone && (
+            <option value={to} disabled>
+              {k.chooseRecipient}
+            </option>
+          )}
           <option value="">{k.toAll}</option>
           {threads.map((c) => (
             <option key={c.id} value={c.id}>
@@ -938,13 +1104,14 @@ function MessageComposer({ threads, onSend }: { threads: ConversationSummary[]; 
       <textarea
         rows={2}
         value={text}
+        disabled={busy}
         maxLength={TASK_LIMITS.messageChars}
         placeholder={k.messagePlaceholder}
         aria-label={k.messagePlaceholder}
         onChange={(e) => setText(e.target.value)}
       />
       <div className="task-form-actions">
-        <button type="submit" className="primary" disabled={busy || !text.trim()}>
+        <button type="submit" className="primary" disabled={busy || recipientGone || !text.trim()}>
           {k.send}
         </button>
       </div>

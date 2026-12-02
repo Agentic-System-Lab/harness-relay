@@ -21,7 +21,7 @@ export function searchTerms(query: string): string[] {
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Matches any of the terms, ignoring case; longer terms first, so the longest match wins. */
-function termPattern(terms: string[]): RegExp | undefined {
+export function termPattern(terms: string[]): RegExp | undefined {
   if (!terms.length) return undefined;
   const sorted = [...terms].sort((a, b) => b.length - a.length);
   return new RegExp(sorted.map(escapeRegExp).join('|'), 'giu');
@@ -49,17 +49,18 @@ export function termsIn(text: string, terms: string[]): string[] {
 }
 
 /**
- * A one-line excerpt of `text` around its first match: whitespace collapsed, about `width`
- * characters, with "…" where it was cut.
+ * An excerpt of `text` around its first match, about `width` characters, with "…" where it was cut.
+ * Collapse whitespace for word searches; keep the original spacing for a literal phrase.
  */
-export function snippetAround(text: string, terms: string[], width = 120): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  const first = matchRanges(flat, terms)[0];
+export function snippetAround(text: string, terms: string[], width = 120, keepSpacing = false): string {
+  const flat = keepSpacing ? text : text.replace(/\s+/g, ' ').trim();
+  const first = termPattern(terms)?.exec(flat);
   if (!first) return flat.length > width ? flat.slice(0, width - 1) + '…' : flat;
   // Some context before the match, most of the room after it.
-  const before = Math.min(first[0], Math.floor(width / 4));
-  let start = first[0] - before;
-  const end = Math.min(flat.length, start + width);
+  const before = Math.min(first.index, Math.floor(width / 4));
+  let start = first.index - before;
+  // A literal phrase must remain whole for the result to highlight it, even when longer than the excerpt.
+  const end = Math.min(flat.length, keepSpacing ? Math.max(first.index + first[0].length, start + width) : start + width);
   start = Math.max(0, Math.min(start, end - width));
   return (start > 0 ? '…' : '') + flat.slice(start, end).trim() + (end < flat.length ? '…' : '');
 }

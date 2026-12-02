@@ -6,6 +6,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import {
   CHECK_LIMITS,
+  TASK_LIMITS,
   approvalsOf,
   levelSettings,
   permissionLevel,
@@ -22,7 +23,10 @@ import { alertFor } from '../src/shared/notify';
 import { jobWakesInARow } from '../src/server/jobs';
 
 import { checkReorganize } from '../src/server/grouping';
-import { notesKept } from '../src/server/store';
+import { decodeAttachments } from '../src/server/attachments';
+import { notesKept, Store } from '../src/server/store';
+import { openDatabase } from '../src/server/db';
+import { messageTarget } from '../src/shared/task';
 import { wakesInARow } from '../src/server/taskGroups';
 
 describe('findBendBinary cross-platform lookup', () => {
@@ -172,6 +176,48 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
+  it('checks project root initialization with valid and invalid goal uploads', async () => {
+    const model = await load('projects');
+    for (const uploads of [undefined, [{ name: 'notes', data: '' }], [{ name: 'folder', files: [] }]]) {
+      let accepted = true;
+      try {
+        decodeAttachments(uploads);
+      } catch {
+        accepted = false;
+      }
+      expect(model.may_init_project_root!(true, accepted, false, false, false)).toBe(accepted);
+    }
+  });
+
+  it('checks that only handled project requests enter the bounded message history', async () => {
+    const model = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const group = 'project';
+      store.createGroup({ id: group, name: 'Release' });
+      store.setTaskGroup(group, true);
+      const request = store.addTaskMessage(group, {
+        text: 'Approve the release?',
+        from: { threadId: 'release', title: 'Release', name: 'Reviewer' },
+        toUser: true,
+      });
+      const retained = () => store.taskMessages(group, 'all').some((m) => m.id === request.id);
+      const fillHistory = () => {
+        for (let i = 0; i < TASK_LIMITS.messagesKept; i++) store.addTaskMessage(group, { text: String(i) });
+      };
+      expect(retained()).toBe(model.keep_message!({ $: 'PendingRequest' }, true));
+      fillHistory();
+      expect(retained()).toBe(model.keep_message!({ $: 'PendingRequest' }, false));
+      expect(store.handleTaskMessage(group, request.id)).toBe(true);
+      expect(retained()).toBe(model.keep_message!({ $: 'HistoryEntry' }, true));
+      fillHistory();
+      expect(retained()).toBe(model.keep_message!({ $: 'HistoryEntry' }, false));
+    } finally {
+      db.close();
+    }
+  });
+
   it('checks project note ownership and renaming', async () => {
     const projMod = await load('projects');
     expect(notesKept({ notes: 'user note', notesBy: 'user' }, 'agent')).toBe(true);
@@ -270,6 +316,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   it('checks consecutive project and background job wakes', async () => {
     const projMod = await load('projects');
     const autoMod = await load('automations');
+    for (const [to, tag] of [
+      ['user', 'ToProjectUser'],
+      ['all', 'ToAllThreads'],
+      ['API', 'ToThread'],
+    ] as const) {
+      for (const byUser of [true, false]) {
+        expect(projMod.can_wake_thread!({ $: tag }, byUser, 0, false, false, false, false, true)).toBe(messageTarget(to) === 'thread');
+      }
+    }
     const alternatingTs: ChatMessage[] = [
       mkUser({ taskWake: { attempt: 1, of: 3 } }),
       mkUser({ eventSource: 'job' }),

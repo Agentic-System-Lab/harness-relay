@@ -2661,8 +2661,6 @@ details.sub .model-picker {
 .first-input-tools {
   display: flex;
   gap: 4px;
-}
-.first-task .first-input-tools {
   align-items: center;
 }
 .draft-app-toggle[aria-expanded='true'] {

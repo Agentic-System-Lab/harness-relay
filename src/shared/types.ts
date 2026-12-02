@@ -3946,7 +3946,7 @@ export interface TaskCard {
 }
 
 /**
- * A message one of a task's threads (or the user) sent to another thread, or to all of them. It waits
+ * A message to the user, one thread or every thread of a project. A message to the user waits on the board. A thread message waits
  * for each receiving thread's next turn; one sent to a thread by name starts that turn when its team is
  * not at work (`Orchestrator.wakeThread()`).
  */
@@ -3956,7 +3956,10 @@ export interface TaskMessage {
   seq: number;
   /** The thread an agent sent it from (its title then, and the agent's name); absent: the user sent it. */
   from?: { threadId: string; title: string; name: string };
-  /** The thread it is for (its title then); absent: every thread of the task. */
+  /** For the user, who can mark it handled from the project board. */
+  toUser?: true;
+  handledAt?: number;
+  /** The specific thread it is for (its title then); without either address it goes to every thread. */
   to?: { threadId: string; title: string };
   text: string;
   createdAt: number;
@@ -3964,15 +3967,21 @@ export interface TaskMessage {
 
 /** A task group's board (`GET /api/groups/:id/task`); its threads are the group's conversations. */
 export interface TaskBoard {
+  /** The files and folders the user attached to the project's goal. */
+  goalAttachments?: Extract<MessagePart, { type: 'attachment' }>[];
   groupId: string;
   name: string;
   goal: string;
   since: number;
+  /** Most recent project or thread activity, including removing a card or thread. */
+  updatedAt: number;
   /** Its threads, the oldest first, with what each one is for. */
   threads: TaskThread[];
   cards: TaskCard[];
   /** The newest messages (at most `TASK_LIMITS.messagesShown`), oldest first. */
   messages: TaskMessage[];
+  /** All messages awaiting the user's action, oldest first, including those outside the preview. */
+  pendingForUser: TaskMessage[];
   /** How many messages wait for each thread (by its id): sent to it, or to every thread, since its agents last took theirs. */
   waiting: Record<string, number>;
   /** The lead member's plan for its chats, while it is being made, waits for the user, or failed. */
@@ -4019,7 +4028,8 @@ export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direc
 export type TaskPartAction =
   | {
       kind: 'message';
-      /** The thread it went to (its title); absent: every other thread. */
+      toUser?: true;
+      /** The thread it went to (its title); without either address, every other thread. */
       to?: string;
       text: string;
       /** `skipped`: not sent (`reason`). */
@@ -4085,7 +4095,7 @@ export const TASK_LIMITS = {
   /** The most cards a board holds. */
   cards: 200,
   messageChars: 4000,
-  /** The newest messages a task keeps; older ones are removed. */
+  /** The most ordinary and handled messages kept. Pending messages for the user are retained separately. */
   messagesKept: 500,
   /** The newest messages the board shows. */
   messagesShown: 100,

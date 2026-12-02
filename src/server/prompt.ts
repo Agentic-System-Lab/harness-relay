@@ -848,6 +848,7 @@ ${others.length ? others.map(threadLine).join('\n') : '- none yet'}
 Board:
 ${cards.length ? cards.join('\n') : '- no cards yet'}
 To work with the task, write blocks on lines of their own in your reply, never in code:
+- <task-message to="user">…</task-message> asks the user to take an action or make a decision. It stays pending on the project board until the user marks it handled. Only the user receives it. Address a thread named User by its thread id.
 - <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where.
 - <task-card status="todo" notes="what it involves, where to look, what it waits for">title</task-card> adds a card to the board, on this thread (thread="Thread title" for another one, thread="none" for nobody); status is todo, doing, blocked or done. Give it notes (one line) when the title alone does not say what the work is. <task-card id="c_…" status="done"/> moves a card; a title between the tags renames it, and notes="…" replaces its notes, but never the user's notes, which only the user changes.
 - <task-purpose>one line</task-purpose> says what this thread is for in the task, while the user has not said it themselves.
@@ -880,7 +881,10 @@ function taskDone(m: ChatMessage): string {
   const part = m.parts.find((p) => p.type === 'task');
   if (!part || part.type !== 'task') return '';
   const lines = part.actions.flatMap((a) => {
-    if (a.kind === 'message') return a.status === 'sent' ? [`- sent to ${a.to ? `"${a.to}"` : 'every thread'}: ${a.text}`] : [];
+    if (a.kind === 'message') {
+      const recipient = a.toUser ? 'the user' : a.to ? `"${a.to}"` : 'every thread';
+      return a.status === 'sent' ? [`- sent to ${recipient}: ${a.text}`] : [];
+    }
     if (a.kind === 'card') return a.id && !a.skipped ? [`- card [${a.id}] ${a.op}: ${a.title} (${CARD_COLUMN[a.status]})`] : [];
     if (a.kind === 'share') {
       if (a.status === 'shared') return [`- shared with the project's folder: ${(a.files ?? []).join(', ')}`];

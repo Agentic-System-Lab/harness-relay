@@ -21,6 +21,13 @@ const { DatabaseSync } = (() => {
   }
 })();
 
+/** Builds the fixed project activity triggers. A project's last activity survives a deletion
+ * and never goes backwards, even when the clock moves between writes. */
+function touchProject(group: string, time = "CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)"): string {
+  return `UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ${time})
+          WHERE id = ${group} AND task_since IS NOT NULL;`;
+}
+
 /** Each entry upgrades the schema by one version (tracked in PRAGMA user_version). */
 const MIGRATIONS: string[] = [
   `
@@ -678,6 +685,56 @@ const MIGRATIONS: string[] = [
   // 53: whether a project's chat holds changes in its team's worktree it has not shared (task_unshared: 1, 0, or
   // none: not known yet, as for the chats from before it), for the board's Share with the project.
   `ALTER TABLE conversations ADD COLUMN task_unshared INTEGER;`,
+  // 54: the originals attached to a project's goal, with one row per file inside a folder.
+  `CREATE TABLE project_attachments (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, mime_type TEXT NOT NULL, data BLOB NOT NULL, folder TEXT
+  );
+  CREATE INDEX project_files_by_group ON project_attachments(group_id);
+  CREATE INDEX project_files_by_folder ON project_attachments(folder) WHERE folder IS NOT NULL;`,
+  // 55: activity of the current project, including membership changes and deletes that leave no dated row.
+  `ALTER TABLE conversation_groups ADD COLUMN task_updated_at INTEGER;
+  UPDATE conversation_groups AS g SET task_updated_at = MAX(
+    task_since,
+    COALESCE(CAST(CASE WHEN json_valid(task_plan) THEN json_extract(task_plan, '$.at') END AS INTEGER), 0),
+    COALESCE((SELECT MAX(updated_at) FROM task_cards WHERE group_id = g.id), 0),
+    COALESCE((SELECT MAX(created_at) FROM task_messages WHERE group_id = g.id), 0),
+    COALESCE((SELECT MAX(updated_at) FROM conversations WHERE group_id = g.id), 0)
+  ) WHERE task_since IS NOT NULL;
+
+  CREATE TRIGGER task_updated_group AFTER UPDATE OF name, task_goal, task_root, task_plan ON conversation_groups
+  WHEN OLD.task_since IS NOT NULL AND NEW.task_since IS NOT NULL
+    AND (OLD.name IS NOT NEW.name OR OLD.task_goal IS NOT NEW.task_goal OR OLD.task_root IS NOT NEW.task_root OR OLD.task_plan IS NOT NEW.task_plan)
+  BEGIN ${touchProject('NEW.id')} END;
+
+  CREATE TRIGGER task_updated_card_added AFTER INSERT ON task_cards BEGIN ${touchProject('NEW.group_id', 'NEW.updated_at')} END;
+  CREATE TRIGGER task_updated_card_changed AFTER UPDATE ON task_cards
+  WHEN OLD.title IS NOT NEW.title OR OLD.notes IS NOT NEW.notes OR OLD.notes_by IS NOT NEW.notes_by OR OLD.status IS NOT NEW.status
+    OR OLD.conversation_id IS NOT NEW.conversation_id OR OLD.position IS NOT NEW.position
+  BEGIN ${touchProject('NEW.group_id', 'NEW.updated_at')} END;
+  CREATE TRIGGER task_updated_card_removed AFTER DELETE ON task_cards BEGIN ${touchProject('OLD.group_id')} END;
+  CREATE TRIGGER task_updated_message AFTER INSERT ON task_messages BEGIN ${touchProject('NEW.group_id', 'NEW.created_at')} END;
+
+  CREATE TRIGGER task_updated_membership AFTER UPDATE OF group_id ON conversations WHEN OLD.group_id IS NOT NEW.group_id
+  BEGIN ${touchProject('OLD.group_id')} ${touchProject('NEW.group_id')} END;
+  CREATE TRIGGER task_updated_thread_removed AFTER DELETE ON conversations WHEN OLD.group_id IS NOT NULL
+  BEGIN ${touchProject('OLD.group_id')} END;
+  CREATE TRIGGER task_updated_thread AFTER UPDATE ON conversations WHEN NEW.group_id IS NOT NULL AND (
+    OLD.title IS NOT NEW.title OR OLD.updated_at IS NOT NEW.updated_at OR OLD.cwd IS NOT NEW.cwd
+    OR OLD.task_purpose IS NOT NEW.task_purpose OR OLD.task_purpose_by IS NOT NEW.task_purpose_by
+    OR OLD.task_unshared IS NOT NEW.task_unshared OR COALESCE(OLD.task_read_seq, 0) != COALESCE(NEW.task_read_seq, 0))
+  BEGIN ${touchProject('NEW.group_id')} END;`,
+  // 56: messages addressed to the user stay on the project board until marked handled.
+  `ALTER TABLE task_messages ADD COLUMN to_user INTEGER NOT NULL DEFAULT 0
+    CHECK (to_user IN (0,1) AND (to_user = 0 OR to_conversation_id IS NULL));
+  ALTER TABLE task_messages ADD COLUMN handled_at INTEGER CHECK (handled_at IS NULL OR to_user = 1);
+  ALTER TABLE task_messages ADD COLUMN history_order INTEGER;
+  UPDATE task_messages SET history_order = seq;
+  CREATE UNIQUE INDEX task_messages_history ON task_messages(group_id, history_order);
+  CREATE INDEX task_messages_pending ON task_messages(group_id, seq) WHERE to_user = 1 AND handled_at IS NULL;
+  CREATE TRIGGER task_updated_message_handled AFTER UPDATE OF handled_at ON task_messages
+    WHEN OLD.handled_at IS NOT NEW.handled_at BEGIN ${touchProject('NEW.group_id', 'NEW.handled_at')} END;`,
 ];
 
 /**

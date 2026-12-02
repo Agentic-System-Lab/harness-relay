@@ -3,7 +3,7 @@
  * the board's columns and threads, the board's own route, and which chat works in its project's folder.
  */
 import { describe, expect, it } from 'vitest';
-import type { ConversationGroup, ConversationSummary, TaskCard } from '../src/shared/types';
+import type { ConversationGroup, ConversationSummary, TaskCard, TaskMessage } from '../src/shared/types';
 import { hashFor, routeFromHash } from '../src/web/route';
 import {
   boardCardsHeight,
@@ -14,7 +14,10 @@ import {
   taskGroupName,
   taskMove,
   taskThreads,
+  type CardSort,
 } from '../src/web/taskGroups';
+import { messageDays, messageParties, messageRows, NO_THREAD, searchMessages } from '../src/web/projectMessages';
+import { snippetAround } from '../src/shared/search';
 import { segments, shownSegments } from '../src/web/chat';
 
 const conv = (id: string, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
@@ -107,7 +110,54 @@ describe('the board', () => {
       ['blocked', ['d']],
       ['done', ['a', 'c']],
     ]);
-    expect(boardProgress([card('a', 'done'), card('b', 'todo')])).toEqual({ done: 1, total: 2 });
+    expect(boardProgress([card('a', 'done'), card('b', 'todo')])).toEqual({ counts: { todo: 1, doing: 0, blocked: 0, done: 1 }, total: 2 });
+  });
+
+  it('finds literal text in titles, notes, assigned chats and agents, across columns', () => {
+    const thread = conv('c1', { title: '介面規格', agents: [{ name: 'Shan', provider: 'claude' }] });
+    const cards: TaskCard[] = [
+      { ...card('a', 'todo'), title: 'Check [V2]', threadId: 'c1' },
+      { ...card('b', 'done'), notes: 'Review: [v2]', author: { kind: 'agent', threadId: 'c7', name: 'Mila' } },
+    ];
+    const visible = (query: string) =>
+      boardColumns(cards, {
+        query,
+        sort: 'board',
+        lang: 'zh-TW',
+        threads: [thread],
+        titleOf: (id) => (id === thread.id ? thread.title : undefined),
+      }).flatMap((column) => column.cards.map((c) => c.id));
+    expect(visible('[v2]')).toEqual(['a', 'b']);
+    expect(visible('[v.]')).toEqual([]);
+    expect(visible('面規')).toEqual(['a']);
+    expect(visible('@SHAN')).toEqual(['a']);
+    expect(visible('mila')).toEqual(['b']);
+    expect(visible('  ')).toEqual(['a', 'b']);
+  });
+
+  it('orders only within columns, retaining the original order for ties and the unfiltered column totals', () => {
+    const cards = [
+      { ...card('a', 'doing'), title: 'Step 10', createdAt: 1, updatedAt: 5 },
+      { ...card('b', 'done'), title: 'Done' },
+      { ...card('c', 'doing'), title: 'Step 2', createdAt: 3, updatedAt: 4 },
+      { ...card('d', 'doing'), title: 'step 2', createdAt: 3, updatedAt: 6 },
+    ];
+    const columns = (sort: CardSort, query = '') => boardColumns(cards, { query, sort, lang: 'en', threads: [], titleOf: () => undefined });
+    const doing = (sort: CardSort) =>
+      columns(sort)
+        .find((col) => col.status === 'doing')!
+        .cards.map((c) => c.id);
+    expect(doing('title')).toEqual(['c', 'd', 'a']);
+    expect(doing('created')).toEqual(['c', 'd', 'a']);
+    expect(doing('updated')).toEqual(['d', 'a', 'c']);
+    expect(doing('board')).toEqual(['a', 'c', 'd']);
+    expect(columns('created', 'Step 2').map((c) => [c.cards.length, c.total])).toEqual([
+      [0, 0],
+      [2, 3],
+      [0, 0],
+      [0, 1],
+    ]);
+    expect(cards.map((c) => c.id)).toEqual(['a', 'b', 'c', 'd']);
   });
 
   it('has a route of its own, which round-trips', () => {
@@ -169,5 +219,63 @@ describe('a chat in its project’s folder', () => {
     // Until the list and groups have loaded.
     expect(chatProjectFolder({ id: 'c1', settings: { cwd: '/work/game' } }, undefined, withRoot)).toBeUndefined();
     expect(chatProjectFolder(undefined, list, withRoot)).toBeUndefined();
+  });
+});
+
+describe('searching project messages', () => {
+  const received = (day: string) => Date.parse(day);
+  const messages: TaskMessage[] = [
+    { id: '1', seq: 1, createdAt: received('2026-11-30T15:59:00Z'), text: '交付時間 C++  [v2]' },
+    {
+      id: '2',
+      seq: 2,
+      createdAt: received('2026-11-30T16:00:00Z'),
+      text: 'Please review',
+      from: { threadId: 'design-a', title: '舊名稱', name: 'Claude' },
+      to: { threadId: 'docs', title: '文件' },
+    },
+    {
+      id: '3',
+      seq: 3,
+      createdAt: received('2026-11-30T16:01:00Z'),
+      text: 'Please review',
+      from: { threadId: 'design-b', title: '設計', name: 'Claude' },
+    },
+  ];
+  const rows = messageRows(messages, (id) => (id === 'design-a' ? '設計' : undefined), { fromUser: '你', toAll: '所有對話', toMe: '我' });
+
+  it('matches literal substrings in bodies, current and former chats, member names and localized participants', () => {
+    const matching = (query: string) => searchMessages(rows, [query], '', '').map((r) => r.message.id);
+    expect(matching('付時')).toEqual(['1']);
+    expect(matching('c++  [V2]')).toEqual(['1']);
+    expect(matching('設計')).toEqual(['2', '3']);
+    expect(matching('文件')).toEqual(['2']);
+    expect(matching('@cLaUdE')).toEqual(['2', '3']);
+    expect(matching('你')).toEqual(['1']);
+    expect(matching('所有對話')).toEqual(['1', '3']);
+    expect(snippetAround('a'.repeat(200) + messages[0]!.text, ['c++  [v2]'], 20, true)).toContain('C++  [v2]');
+    expect(snippetAround('a'.repeat(4000), ['a'], 120, true).length).toBe(121);
+    const longPhrase = '交付'.repeat(90);
+    expect(snippetAround('a'.repeat(100) + longPhrase + 'b'.repeat(100), [longPhrase], 120, true)).toContain(longPhrase);
+  });
+
+  it('intersects filters by identity including the user and broadcast, even with duplicate chat titles', () => {
+    expect(messageParties(rows, 'from')).toEqual([
+      { id: 'design-a', title: '設計 · design-a' },
+      { id: 'design-b', title: '設計 · design-b' },
+    ]);
+    expect(messageParties(rows, 'to')).toEqual([{ id: 'docs', title: '文件' }]);
+    expect(searchMessages(rows, ['review'], 'design-a', 'docs')).toEqual([rows[1]]);
+    expect(searchMessages(rows, ['review'], 'design-b', 'docs')).toEqual([]);
+    expect(searchMessages(rows, [], NO_THREAD, NO_THREAD)).toEqual([rows[0]]);
+    expect(searchMessages(rows, [], '', NO_THREAD)).toEqual([rows[0], rows[2]]);
+  });
+
+  it('divides the feed at local midnight while keeping arrival order', () => {
+    const date = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'Asia/Taipei' });
+    expect(messageDays(rows, date)).toEqual([
+      { day: 'November 30, 2026', rows: [rows[0]] },
+      { day: 'December 1, 2026', rows: [rows[1], rows[2]] },
+    ]);
   });
 });

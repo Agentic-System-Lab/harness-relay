@@ -1592,12 +1592,15 @@ export function createApp({
   // Make a group a task group (`task: true`, with its goal when given) or a plain group again.
   app.put('/api/groups/:id/task', async (c) => {
     const group = getGroup(c.req.param('id'));
-    const b = await body<{ task?: unknown; goal?: unknown; root?: unknown; createRoot?: unknown }>(c);
+    const b = await body<{ task?: unknown; goal?: unknown; root?: unknown; createRoot?: unknown; attachments?: unknown }>(c);
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
     // Validate goal BEFORE any folder creation / git init side effects.
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
     // A task group needs a goal: given now, or the one it has (never cleared).
     if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
+    if (!b.task && b.attachments !== undefined) throw new HttpError(400, t().invalidField('attachments'));
+    const attachments = b.attachments === undefined ? undefined : decodeAttachments(b.attachments);
+    if (attachments?.length) checkFolderNames(attachments);
     // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
     // repository's own top folder, used by no other project. Checked before anything changes.
     let root: string | undefined;
@@ -1636,12 +1639,32 @@ export function createApp({
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.dropProjectPlan(group.id);
-    store.setTaskGroup(group.id, b.task, goal);
-    if (root) store.setTaskRoot(group.id, root);
+    if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, attachments })) throw new HttpError(404, t().groupNotFound);
     return c.json(store.getGroup(group.id));
   });
 
   app.get('/api/groups/:id/task', (c) => c.json(store.taskBoard(getTaskGroup(c.req.param('id')).id)));
+
+  // Only the signed-in browser can download an original from the project it belongs to.
+  app.get('/api/groups/:id/task/attachments/:attachmentId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const [file] = store.storedFileData('project', group.id, c.req.param('attachmentId'));
+    if (!file) throw new HttpError(404, t().attachmentNotFound);
+    const headers = {
+      'Content-Type': file.files ? 'application/zip' : 'application/octet-stream',
+      'Content-Disposition': contentDisposition('attachment', file.files ? `${file.name}.zip` : file.name),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'no-store',
+    };
+    if (!file.files) return c.body(new Uint8Array(file.bytes), 200, headers);
+    const entries = file.files.map((f) => ({
+      name: `${file.name}/${f.path}`,
+      mtime: group.task!.since,
+      source: () => Readable.from([f.bytes]),
+    }));
+    return new Response(Readable.toWeb(Readable.from(zipStream(entries))) as ReadableStream, { headers });
+  });
 
   // The folder New project suggests for a project named `name`: in the default folder, or beside the
   // repository the default folder is in (a project's folder is a repository's own top folder), never one there.
@@ -1732,19 +1755,33 @@ export function createApp({
     return c.json({ ok: true });
   });
 
-  // The user sends the task's threads a message (`to`: one thread's id; none: every thread). It waits
-  // for each receiving thread's next turn: nothing starts here.
+  // The search uses this history when the board preview reaches its message limit.
+  app.get('/api/groups/:id/task/messages', (c) => c.json(store.taskMessages(getTaskGroup(c.req.param('id')).id, 'all')));
+
+  // A person sends to project tasks. Only a member can address the project user.
   app.post('/api/groups/:id/task/messages', async (c) => {
+    const b = await body<{ text?: unknown; to?: unknown; toUser?: unknown }>(c);
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ text?: unknown; to?: unknown }>(c);
+    if (b.toUser !== undefined && b.toUser !== false) throw new HttpError(400, t().invalidField('toUser'));
     const text = taskText(b.text, 'text', TASK_LIMITS.messageChars, true);
     const to = threadOf(store, group.id, b.to, 'to');
     const title = to ? store.taskThreads(group.id).find((th) => th.id === to)!.title : undefined;
-    const sent = store.addTaskMessage(group.id, { text, ...(to ? { to: { threadId: to, title: title! } } : {}) });
+    const sent = store.addTaskMessage(group.id, {
+      text,
+      ...(to ? { to: { threadId: to, title: title! } } : {}),
+    });
     // Sent to a chat by name, it starts that chat's turn when its team is not at work; to every chat, it
     // waits for each one's next turn.
     if (to) orchestrator.wakeThread(to, true);
     return c.json(sent);
+  });
+
+  app.patch('/api/groups/:id/task/messages/:messageId', async (c) => {
+    const b = await body<{ handled?: unknown }>(c);
+    const group = getTaskGroup(c.req.param('id'));
+    if (b.handled !== true) throw new HttpError(400, t().invalidField('handled'));
+    if (!store.handleTaskMessage(group.id, c.req.param('messageId'))) throw new HttpError(404, t().taskUserMessageNotFound);
+    return c.json({ ok: true });
   });
 
   // --- Notifications ---------------------------------------------------------------

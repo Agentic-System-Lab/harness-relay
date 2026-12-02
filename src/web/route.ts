@@ -18,7 +18,7 @@ export type Route =
 export interface SettingsReturn {
   page: 'new' | 'schedule';
   createdId?: string;
-  /** The project New chat was started in (its board's New chat). */
+  /** The project New chat was started in (its board's New task). */
   group?: string;
 }
 

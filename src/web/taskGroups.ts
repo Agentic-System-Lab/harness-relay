@@ -1,4 +1,11 @@
-import { TASK_CARD_STATUSES, type ConversationGroup, type ConversationSummary, type TaskCard, type TaskCardStatus } from '../shared/types';
+import {
+  TASK_CARD_STATUSES,
+  type ConversationGroup,
+  type ConversationSummary,
+  type Lang,
+  type TaskCard,
+  type TaskCardStatus,
+} from '../shared/types';
 import { familyIds } from './sidebar';
 
 /*
@@ -71,9 +78,43 @@ export function taskThreads(conversations: readonly ConversationSummary[], group
   return conversations.filter((c) => c.groupId === groupId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
-/** The board's columns, in order, each with its cards in the order the server gave them. */
-export function boardColumns(cards: readonly TaskCard[]): { status: TaskCardStatus; cards: TaskCard[] }[] {
-  return TASK_CARD_STATUSES.map((status) => ({ status, cards: cards.filter((c) => c.status === status) }));
+export const CARD_SORTS = ['board', 'updated', 'created', 'title'] as const;
+export type CardSort = (typeof CARD_SORTS)[number];
+
+/** Filter and sort each column independently. Equal sort keys retain the board's original order. */
+export function boardColumns(
+  cards: readonly TaskCard[],
+  view?: {
+    query: string;
+    sort: CardSort;
+    lang: Lang;
+    threads: readonly ConversationSummary[];
+    titleOf: (threadId: string | undefined) => string | undefined;
+  },
+): { status: TaskCardStatus; cards: TaskCard[]; total: number }[] {
+  const phrase = view?.query.trim().toLocaleLowerCase(view.lang);
+  const teams = new Map(view?.threads.map((thread) => [thread.id, thread.agents]));
+  const collator = view?.sort === 'title' ? new Intl.Collator(view.lang, { numeric: true, sensitivity: 'base' }) : undefined;
+  return TASK_CARD_STATUSES.map((status) => {
+    const all = cards.filter((card) => card.status === status);
+    const shown =
+      view && phrase
+        ? all.filter((card) => {
+            const agents = card.threadId ? teams.get(card.threadId) : undefined;
+            return [
+              card.title,
+              card.notes,
+              view.titleOf(card.threadId),
+              card.author.kind === 'agent' ? `@${card.author.name}` : undefined,
+              ...(agents?.map((agent) => `@${agent.name}`) ?? []),
+            ].some((field) => field?.toLocaleLowerCase(view.lang).includes(phrase));
+          })
+        : all;
+    if (collator) shown.sort((left, right) => collator.compare(left.title, right.title));
+    if (view?.sort === 'updated') shown.sort((left, right) => right.updatedAt - left.updatedAt);
+    if (view?.sort === 'created') shown.sort((left, right) => right.createdAt - left.createdAt);
+    return { status, cards: shown, total: all.length };
+  });
 }
 
 /**
@@ -106,9 +147,11 @@ export function boardCardsHeight(columns: readonly (readonly { top: number; heig
   return heights.length ? Math.min(...heights) : undefined;
 }
 
-/** How many cards are done, of all, for the board's head ("3 / 7 done"). */
-export function boardProgress(cards: readonly TaskCard[]): { done: number; total: number } {
-  return { done: cards.filter((c) => c.status === 'done').length, total: cards.length };
+/** Project-wide card counts, independently of what is visible on the board. */
+export function boardProgress(cards: readonly TaskCard[]) {
+  const counts: Record<TaskCardStatus, number> = { todo: 0, doing: 0, blocked: 0, done: 0 };
+  for (const card of cards) counts[card.status]++;
+  return { counts, total: cards.length };
 }
 
 /** The name of the task group a conversation is a thread of (the sidebar's list says its group); undefined when none. */

@@ -243,6 +243,15 @@ def Laws.user_share_without_force_refuses_secret(busy, conflict):
 def Laws.broadcast_never_wakes(by_user, w, r, p, q, s, t):
   {==}
 
+def Laws.pending_user_request_survives_history_pruning(within):
+  {==}
+
+def Laws.handled_user_request_follows_history_limit(within):
+  {==}
+
+def Laws.user_address_never_wakes_a_thread(by_user, w, r, p, q, s, t):
+  {==}
+
 def Laws.agent_wake_bounded_at_three(extra, r, p, q, s, t):
   match extra:
     case 0n:
@@ -259,19 +268,28 @@ def Laws.autofix_never_resets_task_wakes(rest):
 def Laws.failed_family_move_mutates_nothing():
   {==}
 
-def Laws.invalid_goal_never_inits_project_root(rc, rt, ir):
+def Laws.invalid_goal_never_inits_project_root(fv, rc, rt, ir):
   {==}
 
-def Laws.conflicting_root_never_inits_project_root(gv, rt, ir):
+def Laws.invalid_goal_files_never_init_project_root(gv, rc, rt, ir):
   and_false_r(gv)
 
-def Laws.taken_root_never_inits_project_root(gv, rc, ir):
-  match gv rc:
-    case False{} _:
+def Laws.conflicting_root_never_inits_project_root(gv, fv, rt, ir):
+  match gv:
+    case False{}:
       {==}
-    case True{} True{}:
+    case True{}:
+      and_false_r(fv)
+
+def Laws.taken_root_never_inits_project_root(gv, fv, rc, ir):
+  match gv fv rc:
+    case False{} _ _:
       {==}
-    case True{} False{}:
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
       {==}
 
 # --- 3. Turn Orchestration, Steering, Passes & Pause ------------------------

@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The phone layout of the board of the project Weekly summary, cut above its cards: its goal, its folder and Files, and its three chats with what each handles, their Share with the project and the messages waiting for them. Sample meeting-notes project of three chats, each with one Claude Code member working in a folder of its own in the project's folder: what each chat handles, four cards, a message one chat's member sent another and one from the user, on an isolated local server with the end-to-end tests' fake CLIs. Language en, viewport 390 × 1000 by touch, cut to 390 × 1000. Encoded with cwebp -q 86.",
-  "createdAt": "2026-12-01T09:58:55.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Weekly summary sample project, four cards and a member request for the user. The progress overview, timestamps and pending request are shown on an isolated local server with fake CLIs. Language en, viewport 390 × 1000. Encoded with cwebp -q 86.",
+  "createdAt": "2026-12-02T14:37:54.944Z"
 }

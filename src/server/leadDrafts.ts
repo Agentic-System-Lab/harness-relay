@@ -37,7 +37,14 @@ import {
   type PlannerContext,
 } from './planner';
 import { RUN_TMP_PREFIXES } from './protect';
-import { PROJECT_PLAN_BRIEFING, PROJECT_PLAN_SCHEMA, buildProjectPlanPrompt, decideProjectPlan } from './projectPlan';
+import { projectInputs } from './projectInputs';
+import {
+  PROJECT_FILES_PLAN_BRIEFING,
+  PROJECT_PLAN_BRIEFING,
+  PROJECT_PLAN_SCHEMA,
+  buildProjectPlanPrompt,
+  decideProjectPlan,
+} from './projectPlan';
 import { SCHEDULE_BRIEFING, SCHEDULE_SCHEMA, buildSchedulePrompt, decideSchedule } from './scheduleDraft';
 import { DATA_DIR, type SettingsStore } from './settings';
 import type { Store } from './store';
@@ -72,6 +79,7 @@ interface DraftRun {
   outputSchema: OutputSchema;
   /** The folders it reads (team checks' project; the first is where it runs); none: an empty one of its own. */
   cwds?: string[];
+  projectGroup?: string;
   signal?: AbortSignal;
 }
 
@@ -240,11 +248,12 @@ export class LeadDrafts {
 
   /**
    * A new project's chats: the direction the lead agent would take and the chats it plans, each with its
-   * title, what it handles and its first message (`projectPlan.ts`), in an empty folder of its own.
+   * title, what it handles and its first message (`projectPlan.ts`), in a fresh folder with the goal's attachments.
    */
   async project(o: { groupId: string; name: string; goal: string; request?: string }, signal?: AbortSignal): Promise<ProjectPlanDraft> {
     const answer = await this.run({
       key: `project.${o.groupId}`,
+      projectGroup: o.groupId,
       prompt: buildProjectPlanPrompt(o.name, o.goal, o.request),
       systemPrompt: PROJECT_PLAN_BRIEFING,
       outputSchema: PROJECT_PLAN_SCHEMA,
@@ -293,7 +302,8 @@ export class LeadDrafts {
     const stopped = () => new HttpError(409, t().draftStopped);
     if (signal.aborted) throw stopped();
     const lead = this.settings.lead;
-    const own = d.cwds?.length ? undefined : questionDir(this.tmp);
+    const inputs = d.projectGroup ? projectInputs(this.store, d.projectGroup, this.tmp) : undefined;
+    const own = inputs ?? (d.cwds?.length ? undefined : questionDir(this.tmp));
     const started = Date.now();
     let reply = '';
     try {
@@ -303,8 +313,9 @@ export class LeadDrafts {
         backends: this.settings.backendsFor(lead.provider),
         ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: d.prompt,
-        systemPrompt: d.systemPrompt,
+        prompt: d.prompt + (inputs?.prompt ?? ''),
+        ...(inputs?.images.length ? { images: inputs.images } : {}),
+        systemPrompt: inputs ? PROJECT_FILES_PLAN_BRIEFING : d.systemPrompt,
         outputSchema: d.outputSchema,
         cwd: d.cwds?.[0] ?? own!.cwd,
         ...(d.cwds && d.cwds.length > 1 ? { addDirs: d.cwds.slice(1) } : {}),

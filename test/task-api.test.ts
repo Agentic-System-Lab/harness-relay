@@ -5,8 +5,10 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { readZip } from './zipReader';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TASK_LIMITS } from '../src/shared/types';
 import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard, TaskCard, TaskMessage } from '../src/shared/types';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-task-api-')));
@@ -105,6 +107,60 @@ describe('task groups API', () => {
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: 'yes' })).status).toBe(400);
     expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'x'.repeat(5000) })).status).toBe(400);
     expect((await send('PUT', '/api/groups/missing/task', { task: true })).status).toBe(404);
+  });
+
+  it('keeps goal files across retries and goal edits, downloads originals only through their project, and drops them on removal', async () => {
+    const group = await taskGroup();
+    const other = await taskGroup('Other project');
+    const route = `/api/groups/${group.id}/task`;
+    const bytes = Buffer.from([0, 127, 255]);
+    const attachments = [
+      { name: 'brief.bin', data: bytes.toString('base64') },
+      {
+        name: 'sources',
+        files: [
+          { path: 'nested/brief.bin', data: bytes.toString('base64') },
+          { path: '.git/config', data: '' },
+        ],
+      },
+    ];
+    const put = (input: unknown) => send('PUT', route, input);
+    await json(await put({ task: true, attachments }));
+    const { goalAttachments: originals } = await json<TaskBoard>(await get(route));
+    expect(originals).toMatchObject([
+      { name: 'brief.bin', size: 3 },
+      { name: 'sources', size: 3, files: 1 },
+    ]);
+    await json(await put({ task: true, attachments }));
+    await json(await put({ task: true, goal: 'Use the brief' }));
+    expect((await json<TaskBoard>(await get(route))).goalAttachments).toEqual(originals);
+    const download = (id: string) => get(route + '/attachments/' + id);
+    const file = await download(originals![0]!.id);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-disposition')).toContain('attachment');
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+    const folder = await download(originals![1]!.id);
+    expect(folder.headers.get('content-type')).toBe('application/zip');
+    expect(readZip(Buffer.from(await folder.arrayBuffer()))).toMatchObject([{ name: 'sources/nested/brief.bin', data: bytes }]);
+    expect((await get(`/api/groups/${other.id}/task/attachments/${originals![0]!.id}`)).status).toBe(404);
+    expect((await download('missing')).status).toBe(404);
+
+    // An invalid upload is refused before creating the root or replacing the previously saved goal and files.
+    const missing = join(root, 'invalid-goal-upload');
+    await json(
+      await put({ task: true, goal: 'Different', root: missing, createRoot: true, attachments: [{ name: 'bad', files: [] }] }),
+      400,
+    );
+    expect(existsSync(missing)).toBe(false);
+    expect(await json<TaskBoard>(await get(route))).toMatchObject({ goal: 'Use the brief', goalAttachments: originals });
+
+    await json(await put({ task: false }));
+    expect((await download(originals![0]!.id)).status).toBe(409);
+    await json(await put({ task: true, goal: 'Restart' }));
+    expect((await download(originals![0]!.id)).status).toBe(404);
+    await json(await put({ task: true, attachments }));
+    await json(await send('DELETE', `/api/groups/${group.id}`));
+    expect([...store.storedFileData('project', group.id)]).toEqual([]);
   });
 
   it('starts a new chat in a project (its board’s New chat): in it before its first turn, with no warning, and placed by the user', async () => {
@@ -273,6 +329,63 @@ describe('task groups API', () => {
     expect(board.waiting).toEqual({ c1: 1, c2: 2 });
   });
 
+  it('keeps requests for the user pending across history limits, handles them once and isolates them by project', async () => {
+    const group = await taskGroup();
+    const other = await taskGroup('Another project');
+    const base = `/api/groups/${group.id}/task`;
+    const otherBase = `/api/groups/${other.id}/task`;
+    conv('c1', 'API');
+    await send('PUT', '/api/conversations/c1/group', { groupId: group.id, confirmTask: true });
+    const wake = vi.spyOn(orchestrator, 'wakeThread').mockReturnValue(false);
+    const pending = store.addTaskMessage(group.id, {
+      from: { threadId: 'c1', title: 'API', name: 'Alice' },
+      text: 'Pick a date',
+      toUser: true,
+    });
+    expect(pending).toMatchObject({ toUser: true, text: 'Pick a date' });
+    expect(pending.to).toBeUndefined();
+    expect(wake).not.toHaveBeenCalled();
+    expect(store.taskWaiting(group.id)).toEqual({});
+    expect(store.taskMessagesFor(group.id, 'c1', 0, 10)).toEqual({ messages: [], total: 0 });
+    for (const bad of [{ toUser: true }, { toUser: true, to: 'c1' }, { toUser: 'user' }]) {
+      expect((await send('POST', base + '/messages', { text: 'Ambiguous', ...bad })).status).toBe(400);
+    }
+    for (let i = 0; i <= TASK_LIMITS.messagesKept; i++) store.addTaskMessage(group.id, { text: String(i) });
+    const board = await json<TaskBoard>(await get(base));
+    expect(board.messages).toHaveLength(TASK_LIMITS.messagesShown);
+    expect(board.messages).not.toContainEqual(pending);
+    expect(board.pendingForUser).toEqual([pending]);
+    expect(store.taskMessages(group.id, 'all')).toHaveLength(TASK_LIMITS.messagesKept + 1);
+    expect((await json<TaskMessage[]>(await get(base + '/messages')))[0]).toEqual(pending);
+    expect((await json<TaskBoard>(await get(otherBase))).pendingForUser).toEqual([]);
+    const path = '/messages/' + pending.id;
+    expect((await send('PATCH', otherBase + path, { handled: true })).status).toBe(404);
+    expect((await send('PATCH', base + path, { handled: false })).status).toBe(400);
+    expect((await send('PATCH', base + '/messages/' + board.messages[0]!.id, { handled: true })).status).toBe(404);
+    await json(await send('PATCH', base + path, { handled: true }));
+    const handled = (await json<TaskMessage[]>(await get(base + '/messages')))[0]!;
+    expect(handled).toMatchObject({ ...pending, handledAt: expect.any(Number) });
+    const updatedAt = store.taskBoard(group.id)!.updatedAt;
+    await json(await send('PATCH', base + path, { handled: true }));
+    expect(store.taskBoard(group.id)).toMatchObject({ pendingForUser: [], updatedAt });
+    const history = await json<TaskMessage[]>(await get(base + '/messages'));
+    expect(history).toHaveLength(TASK_LIMITS.messagesKept);
+    expect(history[0]).toEqual(handled);
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it('returns the retained message history for this project in order, including older messages outside the board preview', async () => {
+    const project = await taskGroup();
+    const other = await taskGroup('Other project');
+    const { messagesKept, messagesShown } = TASK_LIMITS;
+    for (let seq = 0; seq <= messagesKept; seq++) store.addTaskMessage(project.id, { text: String(seq) });
+    store.addTaskMessage(other.id, { text: 'Another project' });
+    const base = `/api/groups/${project.id}/task`;
+    const history = await json<TaskMessage[]>(await get(`${base}/messages`));
+    expect(history.map((m) => m.text)).toEqual(Array.from({ length: messagesKept }, (_, index) => String(index + 1)));
+    expect((await json<TaskBoard>(await get(base))).messages).toEqual(history.slice(-messagesShown));
+  });
+
   it('deletes a project with its chats only when asked: else they go back to Chats', async () => {
     const kept = await taskGroup('Kept');
     const gone = await taskGroup('Gone');
@@ -305,5 +418,6 @@ describe('task groups API', () => {
     const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
     expect((await send('POST', `/api/groups/${plain.id}/task/cards`, { title: 'x' })).status).toBe(409);
     expect((await send('POST', `/api/groups/${plain.id}/task/messages`, { text: 'x' })).status).toBe(409);
+    expect((await get(`/api/groups/${plain.id}/task/messages`)).status).toBe(409);
   });
 });

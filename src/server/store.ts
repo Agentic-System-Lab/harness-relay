@@ -100,6 +100,26 @@ import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
 import { builtinPresets } from './presets';
 
+/** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
+const UPLOAD_TABLES = {
+  schedule: { table: 'schedule_attachments', owner: 'conversation_id' },
+  project: { table: 'project_attachments', owner: 'group_id' },
+} as const;
+type UploadOwner = keyof typeof UPLOAD_TABLES;
+
+/** Content and owner identify each upload. Keep the first position when the same upload appears twice. */
+function identifiedFiles(ownerId: string, files: AttachmentData[]): Map<string, AttachmentData> {
+  const indexed = new Map<string, AttachmentData>();
+  for (const file of files) {
+    const hash = createHash('sha256')
+      .update(JSON.stringify([ownerId, file.name, file.mimeType]))
+      .update(file.bytes);
+    for (const f of file.files ?? []) hash.update(`${Buffer.byteLength(f.path)}:${f.path}:${f.bytes.length}:`).update(f.bytes);
+    indexed.set(hash.digest('hex'), file);
+  }
+  return indexed;
+}
+
 interface ShareRow {
   id: string;
   conversation_id: string;
@@ -299,6 +319,7 @@ interface GroupRow {
   id: string;
   name: string;
   task_since: number | null;
+  task_updated_at: number | null;
   task_goal: string | null;
   task_root: string | null;
   cards_total: number;
@@ -306,7 +327,7 @@ interface GroupRow {
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_goal, g.task_root,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
@@ -361,6 +382,8 @@ interface TaskMessageRow {
   from_conversation_id: string | null;
   from_title: string | null;
   from_name: string | null;
+  to_user: number;
+  handled_at: number | null;
   to_conversation_id: string | null;
   to_title: string | null;
   text: string;
@@ -372,6 +395,8 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     id: r.id,
     seq: r.seq,
     ...(r.from_conversation_id ? { from: { threadId: r.from_conversation_id, title: r.from_title ?? '', name: r.from_name ?? '' } } : {}),
+    ...(r.to_user ? { toUser: true as const } : {}),
+    ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     createdAt: r.created_at,
@@ -1430,7 +1455,7 @@ export class Store {
     const scheduleRow = this.db.prepare('SELECT * FROM schedules WHERE conversation_id = ?').get(id) as ScheduleRow | undefined;
     const schedule = scheduleRow && toSchedule(scheduleRow);
     if (schedule) {
-      const files = this.scheduleFileList(id);
+      const files = this.storedFileList('schedule', id);
       if (files.length) schedule.attachments = files;
     }
 
@@ -1617,29 +1642,57 @@ export class Store {
 
   // Schedules ----------------------------------------------------------------------
 
-  /** An automation's files and folders (a folder's `size` all its files', `files` how many). */
-  private scheduleFileList(id: string): AttachmentPart[] {
+  /** Saved originals, without loading their contents. */
+  private storedFileList(kind: UploadOwner, id: string): AttachmentPart[] {
+    const { table, owner } = UPLOAD_TABLES[kind];
     const rows = this.db
       .prepare(
         `SELECT a.id, a.name, a.mime_type AS mimeType,
-           CASE WHEN a.mime_type = ? THEN (SELECT COALESCE(SUM(length(f.data)), 0) FROM schedule_attachments f WHERE f.folder = a.id) ELSE length(a.data) END AS size,
-           CASE WHEN a.mime_type = ? THEN (SELECT COUNT(*) FROM schedule_attachments f WHERE f.folder = a.id) END AS files
-         FROM schedule_attachments a WHERE a.conversation_id = ? AND a.folder IS NULL ORDER BY a.rowid`,
+           CASE WHEN a.mime_type = ? THEN (SELECT COALESCE(SUM(length(f.data)), 0) FROM ${table} f WHERE f.folder = a.id) ELSE length(a.data) END AS size,
+           CASE WHEN a.mime_type = ? THEN (SELECT COUNT(*) FROM ${table} f WHERE f.folder = a.id) END AS files
+         FROM ${table} a WHERE a.${owner} = ? AND a.folder IS NULL ORDER BY a.rowid`,
       )
       .all(FOLDER_MIME_TYPE, FOLDER_MIME_TYPE, id) as { id: string; name: string; mimeType: string; size: number; files: number | null }[];
     return rows.map(({ files, ...r }) => ({ type: 'attachment', ...r, ...(files === null ? {} : { files }) }));
   }
 
-  /** Load the originals one at a time only when a new scheduled message is sent (a folder's files with it). */
-  *scheduleFileData(id: string): Iterable<AttachmentData> {
+  /** Read originals only for this owner, optionally just the file or folder being downloaded. */
+  *storedFileData(kind: UploadOwner, id: string, file?: string): Iterable<AttachmentData> {
+    const { table, owner } = UPLOAD_TABLES[kind];
     const rows = this.db
       .prepare(
-        'SELECT id, name, mime_type AS mimeType, data AS bytes FROM schedule_attachments WHERE conversation_id = ? AND folder IS NULL ORDER BY rowid',
+        `SELECT id, name, mime_type AS mimeType, data AS bytes FROM ${table}
+        WHERE ${owner} = ? AND folder IS NULL${file === undefined ? '' : ' AND id = ?'} ORDER BY rowid`,
       )
-      .iterate(id) as unknown as Iterable<AttachmentData & { id: string }>;
-    const filesOf = this.db.prepare('SELECT name AS path, data AS bytes FROM schedule_attachments WHERE folder = ? ORDER BY rowid');
+      .iterate(...(file === undefined ? [id] : [id, file])) as unknown as Iterable<AttachmentData & { id: string }>;
+    const filesOf = this.db.prepare(`SELECT name AS path, data AS bytes FROM ${table} WHERE folder = ? AND ${owner} = ? ORDER BY rowid`);
     for (const { id: fileId, ...row } of rows) {
-      yield row.mimeType === FOLDER_MIME_TYPE ? { ...row, files: filesOf.all(fileId) as unknown as FolderFileData[] } : row;
+      yield row.mimeType === FOLDER_MIME_TYPE ? { ...row, files: filesOf.all(fileId, id) as unknown as FolderFileData[] } : row;
+    }
+  }
+
+  hasProjectFiles(id: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
+  }
+
+  scheduleFileData(id: string): Iterable<AttachmentData> {
+    return this.storedFileData('schedule', id);
+  }
+
+  private addStoredFiles(kind: UploadOwner, ownerId: string, add: Map<string, AttachmentData>): void {
+    const { table, owner } = UPLOAD_TABLES[kind];
+    // The same named file has a stable ID for this owner, so retrying a save never adds it twice.
+    const insert = this.db.prepare(
+      `INSERT INTO ${table}(id, ${owner}, name, mime_type, data, folder) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+    );
+    for (const [id, file] of add) {
+      insert.run(id, ownerId, file.name, file.mimeType, file.bytes, null);
+      for (const f of file.files ?? []) {
+        const fileId = createHash('sha256')
+          .update(JSON.stringify([id, f.path]))
+          .digest('hex');
+        insert.run(fileId, ownerId, f.path, 'application/octet-stream', f.bytes, id);
+      }
     }
   }
 
@@ -1650,26 +1703,8 @@ export class Store {
       // A folder goes with its files.
       const del = this.db.prepare('DELETE FROM schedule_attachments WHERE conversation_id = ? AND (id = ? OR folder = ?)');
       for (const id of remove) del.run(conv.id, id, id);
-      // The same named file has a stable ID in this schedule, so retrying a save never adds it twice.
-      const insert = this.db.prepare(
-        'INSERT INTO schedule_attachments(id, conversation_id, name, mime_type, data, folder) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
-      );
-      for (const file of add) {
-        const hash = createHash('sha256')
-          .update(JSON.stringify([conv.id, file.name, file.mimeType]))
-          .update(file.bytes);
-        // A folder's ID covers its files' paths and contents, each with its lengths first so no two folders share one.
-        for (const f of file.files ?? []) hash.update(`${Buffer.byteLength(f.path)}:${f.path}:${f.bytes.length}:`).update(f.bytes);
-        const id = hash.digest('hex');
-        insert.run(id, conv.id, file.name, file.mimeType, file.bytes, null);
-        for (const f of file.files ?? []) {
-          const fileId = createHash('sha256')
-            .update(JSON.stringify([id, f.path]))
-            .digest('hex');
-          insert.run(fileId, conv.id, f.path, 'application/octet-stream', f.bytes, id);
-        }
-      }
-      const files = this.scheduleFileList(conv.id);
+      this.addStoredFiles('schedule', conv.id, identifiedFiles(conv.id, add));
+      const files = this.storedFileList('schedule', conv.id);
       if (files.length > ATTACHMENT_LIMITS.maxFiles) throw new HttpError(400, t().tooManyAttachments(ATTACHMENT_LIMITS.maxFiles));
       // Every run sends all of them, in one message.
       if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENT_LIMITS.maxTotalBytes) {
@@ -2060,8 +2095,12 @@ export class Store {
   }
 
   getGroup(id: string): ConversationGroup | undefined {
-    const row = this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM conversation_groups g WHERE g.id = ?`).get(id) as GroupRow | undefined;
+    const row = this.groupRow(id);
     return row && groupOfRow(row);
+  }
+
+  private groupRow(id: string): GroupRow | undefined {
+    return this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM conversation_groups g WHERE g.id = ?`).get(id) as GroupRow | undefined;
   }
 
   /** A new group goes after the others. */
@@ -2335,7 +2374,13 @@ export class Store {
    * from now on. `goal`: a new goal; none given keeps the one it had (the route refuses a task group
    * without one). Returns whether there was such a group.
    */
-  setTaskGroup(id: string, on: boolean, goal?: string, now = Date.now()): boolean {
+  setTaskGroup(
+    id: string,
+    on: boolean,
+    goal?: string,
+    now = Date.now(),
+    options: { root?: string; attachments?: AttachmentData[] } = {},
+  ): boolean {
     return transaction(this.db, () => {
       const was = this.getGroup(id);
       if (!was) return false;
@@ -2343,15 +2388,29 @@ export class Store {
       if (!on) {
         // A plain group again: its board's cards and its messages are deleted, and its chats leave the task
         // (what each handled cleared), as when it is deleted; its goal is kept, for the dialog to offer.
+        this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
-        this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_plan = NULL WHERE id = ?').run(id);
+        this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
         return true;
       }
       this.db
-        .prepare('UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?')
-        .run(now, nul(goal), id);
+        .prepare(
+          'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
+        )
+        .run(now, now, nul(goal), id);
+      if (options.attachments !== undefined) {
+        const files = identifiedFiles(id, options.attachments);
+        const saved = this.storedFileList('project', id);
+        const ids = [...files.keys()];
+        if (saved.length !== ids.length || saved.some((f, i) => f.id !== ids[i])) {
+          this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
+          this.addStoredFiles('project', id, files);
+          this.db.prepare('UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ?) WHERE id = ?').run(now, id);
+        }
+      }
+      if (options.root) this.setTaskRoot(id, options.root);
       if (!was.task) {
         const newest = this.newestTaskSeq(id);
         this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE group_id = ?').run(newest, newest, id);
@@ -2516,6 +2575,13 @@ export class Store {
       if (!card) return undefined;
       const moved = change.status !== undefined && change.status !== card.status;
       const notes = change.notes === undefined || notesKept(card, by) ? card.notes : change.notes;
+      if (
+        !moved &&
+        (change.title ?? card.title) === card.title &&
+        (notes || undefined) === card.notes &&
+        (change.threadId === undefined || (change.threadId ?? undefined) === card.threadId)
+      )
+        return card;
       this.db
         .prepare(
           `UPDATE task_cards SET title = ?, notes = ?, notes_by = ?, status = ?, conversation_id = ?, updated_at = ?,
@@ -2557,31 +2623,70 @@ export class Store {
     return row.seq ?? 0;
   }
 
-  /** A message sent in a task; the task keeps its newest `TASK_LIMITS.messagesKept`. */
-  addTaskMessage(groupId: string, m: { from?: TaskMessage['from']; to?: TaskMessage['to']; text: string }, now = Date.now()): TaskMessage {
+  /** Assigned on entry to history: a send to a chat or the user handling a request. Independent of wall clock changes. */
+  private nextTaskHistoryOrder(groupId: string): number {
+    const row = this.db.prepare('SELECT COALESCE(MAX(history_order), 0) + 1 AS n FROM task_messages WHERE group_id = ?').get(groupId)!;
+    return Number(row.n);
+  }
+
+  /** Outstanding requests have no history order and are retained until handled. */
+  private trimTaskHistory(groupId: string): void {
+    this.db
+      .prepare(
+        `DELETE FROM task_messages WHERE seq IN (
+           SELECT seq FROM task_messages WHERE group_id = ? AND history_order IS NOT NULL
+           ORDER BY history_order DESC LIMIT -1 OFFSET ?)`,
+      )
+      .run(groupId, TASK_LIMITS.messagesKept);
+  }
+
+  addTaskMessage(groupId: string, m: Pick<TaskMessage, 'from' | 'to' | 'toUser' | 'text'>, now = Date.now()): TaskMessage {
     const id = randomUUID();
     return transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(id, groupId, nul(m.from?.threadId), nul(m.from?.title), nul(m.from?.name), nul(m.to?.threadId), nul(m.to?.title), m.text, now);
-      this.db
-        .prepare(
-          `DELETE FROM task_messages WHERE group_id = ? AND seq <= (
-             SELECT seq FROM task_messages WHERE group_id = ? ORDER BY seq DESC LIMIT 1 OFFSET ?)`,
-        )
-        .run(groupId, groupId, TASK_LIMITS.messagesKept);
-      return messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
+        .run(
+          id,
+          groupId,
+          nul(m.from?.threadId),
+          nul(m.from?.title),
+          nul(m.from?.name),
+          nul(m.to?.threadId),
+          nul(m.to?.title),
+          m.toUser ? 1 : 0,
+          m.text,
+          now,
+          m.toUser ? null : this.nextTaskHistoryOrder(groupId),
+        );
+      const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
+      if (!m.toUser) this.trimTaskHistory(groupId);
+      return sent;
     });
   }
 
-  /** A task's newest messages (at most `limit`), oldest first. */
-  taskMessages(groupId: string, limit: number = TASK_LIMITS.messagesShown): TaskMessage[] {
+  /** Only messages addressed to the user can be handled. Repeated requests preserve the first timestamp. */
+  handleTaskMessage(groupId: string, id: string, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const row = this.db.prepare('SELECT handled_at FROM task_messages WHERE group_id = ? AND id = ? AND to_user = 1').get(groupId, id);
+      if (!row) return false;
+      if (row.handled_at === null) {
+        this.db
+          .prepare('UPDATE task_messages SET handled_at = ?, history_order = ? WHERE group_id = ? AND id = ?')
+          .run(now, this.nextTaskHistoryOrder(groupId), groupId, id);
+        this.trimTaskHistory(groupId);
+      }
+      return true;
+    });
+  }
+
+  /** The board preview or all retained messages for search, in original send order. */
+  taskMessages(groupId: string, limit: number | 'all' = TASK_LIMITS.messagesShown): TaskMessage[] {
     const rows = this.db
       .prepare('SELECT * FROM task_messages WHERE group_id = ? ORDER BY seq DESC LIMIT ?')
-      .all(groupId, limit) as unknown as TaskMessageRow[];
+      .all(groupId, limit === 'all' ? -1 : limit) as unknown as TaskMessageRow[];
     return rows.reverse().map(messageOfRow);
   }
 
@@ -2590,7 +2695,7 @@ export class Store {
    * newest `limit` of them, oldest first; and how many there were in all.
    */
   taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
-    const where = `group_id = ? AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
+    const where = `group_id = ? AND to_user = 0 AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
                    AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
     const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
       n: number;
@@ -2617,7 +2722,7 @@ export class Store {
   taskWaiting(groupId: string): Record<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.seq > COALESCE(c.task_read_seq, 0)
+        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.seq > COALESCE(c.task_read_seq, 0)
                   AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
                   AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
          FROM conversations c WHERE c.group_id = ?`,
@@ -2643,20 +2748,28 @@ export class Store {
 
   /** A task group's board as the user sees it. */
   taskBoard(groupId: string): TaskBoard | undefined {
-    const group = this.getGroup(groupId);
-    if (!group?.task) return undefined;
+    const group = this.groupRow(groupId);
+    if (!group || group.task_since === null) return undefined;
     const plan = this.taskPlan(groupId);
+    const goalAttachments = this.storedFileList('project', groupId);
     return {
+      ...(goalAttachments.length ? { goalAttachments } : {}),
       groupId,
       name: group.name,
-      goal: group.task.goal,
-      since: group.task.since,
+      goal: group.task_goal ?? '',
+      since: group.task_since,
+      updatedAt: group.task_updated_at ?? group.task_since,
       threads: this.taskThreads(groupId),
       cards: this.taskCards(groupId),
       messages: this.taskMessages(groupId),
+      pendingForUser: (
+        this.db
+          .prepare('SELECT * FROM task_messages WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL ORDER BY seq')
+          .all(groupId) as unknown as TaskMessageRow[]
+      ).map(messageOfRow),
       waiting: this.taskWaiting(groupId),
       ...(plan ? { plan } : {}),
-      ...(group.task.root ? { root: group.task.root } : {}),
+      ...(group.task_root ? { root: group.task_root } : {}),
     };
   }
 

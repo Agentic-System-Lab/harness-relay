@@ -16,7 +16,7 @@ import { TASK_CARD_STATUSES, TASK_LIMITS, type TaskCardStatus } from './types';
  * else, an example of the syntax among them, stays as text. Pure, shared by the server and the UI.
  */
 
-/** What one block asks. `to`, `thread`: a thread's title or id as the agent wrote it (`all`: every thread; `none`: nobody). */
+/** What one block asks. `to`, `thread`: a thread's title or id as the agent wrote it (`all`: every thread; `user`: the project user; `none`: nobody). */
 export type TaskOp =
   | { kind: 'message'; text: string; to?: string }
   | { kind: 'card'; id?: string; title: string; status?: TaskCardStatus; thread?: string; notes?: string }
@@ -228,6 +228,12 @@ export function threadKey(value: string): string {
 export function toEveryone(to: string | undefined): boolean {
   const k = to === undefined ? '' : threadKey(to);
   return !k || k === 'all' || k === 'everyone' || k === 'everybody' || k === '*' || k === '全部' || k === '所有人';
+}
+
+/** The reserved board recipient, a broadcast, or a thread addressed by title or id. */
+export function messageTarget(to?: string): 'user' | 'all' | 'thread' {
+  if (to?.toLowerCase() === 'user') return 'user';
+  return toEveryone(to) ? 'all' : 'thread';
 }
 
 /** Whether `thread` names nobody (`none`). */

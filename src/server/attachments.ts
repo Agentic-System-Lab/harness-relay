@@ -223,6 +223,11 @@ function writeFolder(root: string, folder: string, files: FolderFileData[]): voi
 
 /** Give each message its own files, including when several runs use the same automation. */
 export function writeAttachments(convId: string, files: Iterable<AttachmentData>): AttachmentPart[] {
+  return writeAttachmentsIn(attachmentsDir(convId), files);
+}
+
+/** Write each upload in a separate directory, also when names repeat. */
+export function writeAttachmentsIn(dir: string, files: Iterable<AttachmentData>): AttachmentPart[] {
   const parts: AttachmentPart[] = [];
   try {
     for (const f of files) {
@@ -236,14 +241,17 @@ export function writeAttachments(convId: string, files: Iterable<AttachmentData>
             files: f.files.length,
           }
         : { type: 'attachment', id: randomUUID(), name: f.name, mimeType: f.mimeType, size: f.bytes.length };
+      if (!parts.length) mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const parent = join(dir, part.id);
+      mkdirSync(parent, { mode: 0o700 });
       parts.push(part);
-      mkdirSync(join(attachmentsDir(convId), part.id), { recursive: true });
-      if (f.files) writeFolder(attachmentPath(convId, part), f.name, f.files);
-      else writeFileSync(attachmentPath(convId, part), f.bytes, { mode: 0o600 });
+      const path = join(parent, safeFileName(part.name));
+      if (f.files) writeFolder(path, f.name, f.files);
+      else writeFileSync(path, f.bytes, { mode: 0o600, flag: 'wx' });
     }
     return parts;
   } catch (err) {
-    removeAttachments(convId, parts);
+    for (const part of parts) rmSync(join(dir, part.id), { recursive: true, force: true });
     throw err;
   }
 }

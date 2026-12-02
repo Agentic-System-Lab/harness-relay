@@ -566,7 +566,7 @@ function TaskPartCard({ part }: { part: TaskPart }) {
               );
             return (
               <li key={i}>
-                {a.to ? p.sentTo(a.to) : p.sentAll}
+                {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
                 <span className="task-part-quote">{a.text}</span>
                 {hidden}
               </li>

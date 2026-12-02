@@ -142,7 +142,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
 
   return (
     <CreationPage
-      // Started from a project (its board's New chat, its ⋯): the heading names the project it joins.
+      // Started from a project (its board's New task, its ⋯): the heading names the project it joins.
       title={project ? t.newChat.titleInProject(project.name) : t.newChat.title}
       intro={
         <>

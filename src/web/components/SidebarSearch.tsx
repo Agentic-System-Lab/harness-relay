@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { highlightParts, searchTerms } from '../../shared/search';
+import { searchTerms } from '../../shared/search';
 import type { ConversationGroup, SearchResult } from '../../shared/types';
 import { api } from '../api';
 import type { Route } from '../App';
 import { useT } from '../i18n';
 import { relativeTime } from '../util';
 import { BranchIcon, SearchIcon } from './icons';
+import { Highlight } from './Highlight';
 
 /** The search field that takes the place of the New group / Search buttons while searching. */
 export function SearchBox({
@@ -51,11 +52,6 @@ export function SearchBox({
       </button>
     </div>
   );
-}
-
-/** Highlights the words of the search in `text`. */
-function Highlight({ text, terms }: { text: string; terms: string[] }) {
-  return <>{highlightParts(text, terms).map((p, i) => (p.match ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</>;
 }
 
 /** Conversations that match the search, in place of the groups. */

@@ -114,7 +114,8 @@ import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
-import { LeadDrafts } from './leadDrafts';
+import { draftsDir, LeadDrafts } from './leadDrafts';
+import { projectInputs } from './projectInputs';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
@@ -8285,7 +8286,9 @@ export class Orchestrator {
               { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
             )
           : undefined;
+      let inputs: ReturnType<typeof projectInputs>;
       try {
+        if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id), draftsDir());
         const result = await runners[agent.provider].run({
           bin: this.settings.bin(agent.provider),
           env: this.settings.env(agent.provider, account),
@@ -8294,7 +8297,7 @@ export class Orchestrator {
           nativeItems,
           nativeOn,
           sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-          prompt,
+          prompt: prompt + (inputs?.prompt ?? ''),
           systemPrompt: buildBriefing(
             conv,
             agent,
@@ -8324,10 +8327,10 @@ export class Orchestrator {
           signal: run.abort.signal,
           onEvent,
           requestApproval: cliApproval(Boolean(relay)),
-          images: imageInputs(conv.id, files),
+          images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
           attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
           mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
-          readDirs: tools.skills.map((s) => s.dir),
+          readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : [])],
           ...(denied.length
             ? { protectedPaths: [...(isOpenProvider(agent.provider) ? protectedReads() : agentProtectedReads()), ...denied] }
             : {}),
@@ -8343,6 +8346,7 @@ export class Orchestrator {
         turnEnd.abort();
         run.steers?.delete(agent.id);
         relay?.revoke();
+        inputs?.remove();
         await hooks?.dispose();
       }
     };

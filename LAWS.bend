@@ -166,7 +166,25 @@ law broadcast_never_wakes:
   for q: Bool
   for s: Bool
   for t: Bool
-  {Proj.can_wake_thread(False{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToAllThreads{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+
+law pending_user_request_survives_history_pruning:
+  for within: Bool
+  {Proj.keep_message(Proj.PendingRequest{}, within) == True{} : Bool}
+
+law handled_user_request_follows_history_limit:
+  for within: Bool
+  {Proj.keep_message(Proj.HistoryEntry{}, within) == within : Bool}
+
+law user_address_never_wakes_a_thread:
+  for by_user: Bool
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, t) == False{} : Bool}
 
 law agent_wake_bounded_at_three:
   for extra: Nat
@@ -175,7 +193,7 @@ law agent_wake_bounded_at_three:
   for q: Bool
   for s: Bool
   for t: Bool
-  {Proj.can_wake_thread(True{}, False{}, 3n+extra, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToThread{}, False{}, 3n+extra, r, p, q, s, t) == False{} : Bool}
 
 law job_wake_never_resets_task_wakes:
   for rest: List<&2, Proj.WakeMsg>
@@ -189,22 +207,32 @@ law failed_family_move_mutates_nothing:
   {Proj.family_move_outcome(False{}) == Proj.MoveAbortedNoMutation{} : Proj.FamilyMoveOutcome}
 
 law invalid_goal_never_inits_project_root:
+  for fv: Bool
   for rc: Bool
   for rt: Bool
   for ir: Bool
-  {Proj.may_init_project_root(False{}, rc, rt, ir) == False{} : Bool}
+  {Proj.may_init_project_root(False{}, fv, rc, rt, ir) == False{} : Bool}
+
+law invalid_goal_files_never_init_project_root:
+  for gv: Bool
+  for rc: Bool
+  for rt: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(gv, False{}, rc, rt, ir) == False{} : Bool}
 
 law conflicting_root_never_inits_project_root:
   for gv: Bool
+  for fv: Bool
   for rt: Bool
   for ir: Bool
-  {Proj.may_init_project_root(gv, True{}, rt, ir) == False{} : Bool}
+  {Proj.may_init_project_root(gv, fv, True{}, rt, ir) == False{} : Bool}
 
 law taken_root_never_inits_project_root:
   for gv: Bool
+  for fv: Bool
   for rc: Bool
   for ir: Bool
-  {Proj.may_init_project_root(gv, rc, True{}, ir) == False{} : Bool}
+  {Proj.may_init_project_root(gv, fv, rc, True{}, ir) == False{} : Bool}
 
 # --- 3. Turn Orchestration, Steering, Passes & Pause ------------------------
 

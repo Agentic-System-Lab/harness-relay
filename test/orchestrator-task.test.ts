@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentRunError } from '../src/server/agents';
 import { withLang } from '../src/server/i18n';
+import { decodeAttachments } from '../src/server/attachments';
 import { projectRoot } from '../src/server/projectFolders';
 import { TASK_LIMITS, TEAM_WORKTREE } from '../src/shared/types';
 
@@ -91,6 +92,41 @@ describe('task groups in team runs', () => {
     const again = calls.find((c) => c.name === 'Alice')!;
     expect(again.prompt).not.toContain('<task_messages>');
     expect(again.prompt).not.toContain('<task_group');
+  });
+
+  it('delivers a request to the user once and keeps it out of other project chats', async () => {
+    const g = taskGroup();
+    const a = conversation({ mode: 'relay', permission: 'read-only' });
+    const b = conversation({ mode: 'relay', permission: 'read-only' });
+    b.title = 'User';
+    store.saveMeta(b);
+    store.moveToGroup(a.id, g);
+    store.moveToGroup(b.id, g);
+    fake.reply = () => 'Waiting.\n\n<task-message to="user">Choose a release day.</task-message>';
+    await orchestrator.send(a.id, '@Alice ask for the date');
+    await finish(a.id);
+    expect(calls[0]!.prompt).toContain('<task-message to="user">');
+    expect(agentMessages(store.get(a.id)!)[0]!.parts).toContainEqual(
+      expect.objectContaining({
+        type: 'task',
+        actions: [{ kind: 'message', toUser: true, text: 'Choose a release day.', status: 'sent' }],
+      }),
+    );
+    expect(store.taskBoard(g)?.pendingForUser).toEqual([
+      expect.objectContaining({ toUser: true, text: 'Choose a release day.', from: expect.objectContaining({ threadId: a.id }) }),
+    ]);
+    expect(store.taskWaitingByName(b.id)).toBe(false);
+    expect(store.get(b.id)!.messages).toEqual([]);
+    fake.reply = () => 'Working.';
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice continue');
+    await finish(b.id);
+    expect(calls[0]!.prompt).not.toContain('Choose a release day.');
+    expect(store.taskCursor(b.id).read).toBe(0);
+    calls.length = 0;
+    await orchestrator.send(a.id, '@Bob what did Alice do?');
+    await finish(a.id);
+    expect(calls[0]!.prompt).toContain('- sent to the user: Choose a release day.');
   });
 
   it('blanks a value of the chat’s .env file in what its agent writes for the other threads, and its card says so', async () => {
@@ -333,6 +369,63 @@ describe('the lead agent plans a new project’s chats', () => {
     const first = chat.messages.find((m) => m.author.kind === 'user')!;
     expect(textOf(first)).toBe('Build the page from the rules');
     expect(first.suggested).toBeUndefined();
+  });
+
+  it('gives the lead, a replan and a manually started chat their own temporary copy of the goal files', async () => {
+    const g = taskGroup();
+    const bytes = Buffer.from('original brief');
+    const attachments = decodeAttachments([{ name: 'sources', files: [{ path: 'nested/brief.txt', data: bytes.toString('base64') }] }]);
+    store.setTaskGroup(g, true, undefined, Date.now(), { attachments });
+    const sourcePath = (prompt: string) => {
+      const entry = prompt.split('\n').find((line) => line.startsWith('{"name":"sources"'));
+      expect(entry).toBeDefined();
+      return (JSON.parse(entry!) as { path: string }).path;
+    };
+    fake.draftReply = json(PLAN);
+    for (const request of ['', 'Please revise the plan']) {
+      calls.length = 0;
+      let release!: () => void;
+      fake.draftGate = new Promise((resolve) => (release = resolve));
+      orchestrator.planProject(g, 'review', request);
+      try {
+        await vi.waitFor(() => expect(calls.some((c) => c.name === 'drafter')).toBe(true));
+        const lead = calls.find((c) => c.name === 'drafter')!;
+        const path = sourcePath(lead.prompt);
+        expect(lead.permission).toBe('read-only');
+        expect(readFileSync(join(path, 'nested/brief.txt'))).toEqual(bytes);
+        expect(path.startsWith(lead.cwd!)).toBe(true);
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => expect(store.taskPlan(g)?.state).toBe('proposed'));
+      expect(existsSync(sourcePath(calls.find((c) => c.name === 'drafter')!.prompt))).toBe(false);
+    }
+
+    const chat = conversation({ mode: 'relay', permission: 'edit' });
+    store.moveToGroup(chat.id, g);
+    const opened: string[] = [];
+    fake.inTurn = async (_, options) => {
+      const path = sourcePath(options.prompt);
+      opened.push(path);
+      expect(readFileSync(join(path, 'nested/brief.txt'))).toEqual(bytes);
+      expect(options.readDirs?.some((d) => path.startsWith(d))).toBe(true);
+      expect(options.addDirs?.some((d) => path.startsWith(d))).toBeFalsy();
+      // Even a full-access CLI altering its private copy cannot change another run's inputs.
+      writeFileSync(join(path, 'nested/brief.txt'), 'changed');
+    };
+    for (const message of ['@Alice inspect the brief', '@Alice check the brief again']) {
+      await orchestrator.send(chat.id, message);
+      await finish(chat.id);
+      expect(agentMessages(store.get(chat.id)!).at(-1)?.status).toBe('done');
+      expect(existsSync(opened.at(-1)!)).toBe(false);
+    }
+    expect(new Set(opened).size).toBe(2);
+    store.moveToGroup(chat.id, null);
+    fake.inTurn = undefined;
+    calls.length = 0;
+    await orchestrator.send(chat.id, '@Alice continue');
+    await finish(chat.id);
+    expect(calls.find((c) => c.name === 'Alice')!.prompt).not.toContain('{"name":"sources"');
   });
 
   it('starts them at once with auto, as the lead agent’s words, then forgets the plan', async () => {
