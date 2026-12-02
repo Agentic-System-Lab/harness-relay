@@ -5771,7 +5771,8 @@ video.chat-media {
   color: var(--info);
 }
 
-.scheduled-tag {
+.scheduled-tag,
+.job-tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;

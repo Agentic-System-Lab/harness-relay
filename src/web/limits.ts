@@ -15,8 +15,7 @@ export interface LimitsStore {
   refreshIfListened(): void;
 }
 
-const same = (a: ServerLimits, b: ServerLimits) =>
-  a.maxAccounts === b.maxAccounts && a.maxTeamAgents === b.maxTeamAgents && a.turnTimeoutMinutes === b.turnTimeoutMinutes;
+const same = (a: ServerLimits, b: ServerLimits) => (Object.keys(DEFAULT_LIMITS) as Array<keyof ServerLimits>).every((k) => a[k] === b[k]);
 
 /**
  * A store of the limits `load` gives (`GET /api/limits`). Each component that starts listening asks
@@ -72,7 +71,7 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshLimits());
 }
 
-/** The server's limits (accounts per CLI, team size, the turn timeout), the defaults until they arrive. */
+/** The server's limits (accounts per CLI, team size, the turn timeout, background jobs'), the defaults until they arrive. */
 export function useLimits(): ServerLimits {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }

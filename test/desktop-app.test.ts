@@ -91,6 +91,19 @@ describe("the desktop app's settings", () => {
     }
   });
 
+  it('keeps where the user chose to run the server on Windows, and nothing else there', () => {
+    expect(parsePrefs('{"runtime": "wsl"}').runtime).toBe('wsl');
+    expect(parsePrefs('{"runtime": "native"}').runtime).toBe('native');
+    for (const bad of ['"WSL"', '"docker"', 'true', '1']) expect(parsePrefs(`{"runtime": ${bad}}`).runtime, bad).toBeUndefined();
+    expect('runtime' in parsePrefs('{}')).toBe(false);
+    // That the server ran in WSL2 here, and nothing but true.
+    expect(parsePrefs('{"wslRan": true}').wslRan).toBe(true);
+    expect('wslRan' in parsePrefs('{"wslRan": "yes"}')).toBe(false);
+    // How many times WSL2 could not be set up in a row: a count, nothing else.
+    expect(parsePrefs('{"wslFailed": 2}').wslFailed).toBe(2);
+    for (const bad of ['0', '-1', '1.5', '"2"', '1000']) expect('wslFailed' in parsePrefs(`{"wslFailed": ${bad}}`), bad).toBe(false);
+  });
+
   it("keeps this computer's tailnet name, when it is a host name", () => {
     expect(parsePrefs('{"tailnetName": "My-Mac.tail1234.ts.net"}').tailnetName).toBe('my-mac.tail1234.ts.net');
     for (const bad of ['"evil.example/path"', '"localhost"', '"a b.ts.net"', '42', '""']) {

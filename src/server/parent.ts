@@ -2,12 +2,67 @@ import type { DesktopToServer, DesktopUpdate, ServerToDesktop } from '../shared/
 
 /**
  * The desktop app (desktop/) runs the server in an Electron utility process, which has
- * `process.parentPort` to talk to the app. Started any other way (`npm start`, `npm run dev`), the
+ * `process.parentPort` to talk to the app; on Windows, by default, in WSL2 instead (desktop/src/wsl.ts),
+ * through `wsl.exe`, where no such port reaches: there the two talk over the server's stdin and stdout
+ * (`RELAY_PARENT=stdio`, `stdioParentPort`). Started any other way (`npm start`, `npm run dev`), the
  * server has no parent to talk to.
  */
 interface ParentPort {
   postMessage(message: unknown): void;
   on(event: 'message', listener: (event: { data: unknown }) => void): unknown;
+}
+
+/**
+ * What starts a message from the server on its stdout in WSL (`stdioParentPort`): the record separator,
+ * which no log line has and JSON never writes as it is (it escapes it). The rest of stdout is its log.
+ */
+export const PARENT_LINE = '\u001e';
+
+/**
+ * Electron's parent port over stdio, for a server the app started in WSL: the app's messages come as
+ * lines of JSON on `input`, the server's go out through `write` as `PARENT_LINE` + JSON + a newline,
+ * one write each (a pipe's write is never split by another), between whatever else it logs. `input`
+ * ending means the app (or its `wsl.exe`) is gone: the listeners hear `shutdown`, as when it asks, so
+ * that the server stops its agents and exits instead of running on with nobody to stop it.
+ */
+export function stdioParentPort(input: NodeJS.ReadableStream, write: (line: string) => void): ParentPort {
+  const listeners: ((event: { data: unknown }) => void)[] = [];
+  const deliver = (data: unknown) => {
+    for (const listener of listeners) listener({ data });
+  };
+  let rest = '';
+  input.setEncoding?.('utf8');
+  input.on('data', (chunk: string | Buffer) => {
+    rest += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    let at: number;
+    while ((at = rest.indexOf('\n')) >= 0) {
+      const line = rest.slice(0, at).trim();
+      rest = rest.slice(at + 1);
+      if (!line) continue;
+      try {
+        deliver(JSON.parse(line));
+      } catch {
+        // Not a message: nothing the app sends.
+      }
+    }
+  });
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    deliver({ type: 'shutdown' } satisfies DesktopToServer);
+  };
+  input.on('end', end);
+  input.on('close', end);
+  input.on('error', end);
+  return {
+    postMessage: (message) => write(`${PARENT_LINE}${JSON.stringify(message)}\n`),
+    on: (_event, listener) => {
+      listeners.push(listener);
+      // Stdin ended before this listener came (while the server was starting): it hears the shutdown too.
+      if (ended) queueMicrotask(() => listener({ data: { type: 'shutdown' } satisfies DesktopToServer }));
+    },
+  };
 }
 
 export interface DesktopParent {
@@ -23,12 +78,48 @@ export interface DesktopParent {
   onBusy(fn: () => number): void;
   /** Told what the app says of its updates, each time that changes. */
   onUpdate(fn: (update: DesktopUpdate) => void): void;
+  /**
+   * In WSL (`RELAY_PARENT=stdio`), which has no folder dialog: the app opens Windows' own and answers
+   * with the folders chosen, as paths the server reads (none when cancelled, or when `signal` ends the
+   * wait). Undefined elsewhere, where the server opens the system's dialog itself (folderPicker.ts).
+   */
+  pickFolder?(o: { title: string; start: string; signal?: AbortSignal }): Promise<string[]>;
 }
 
 /** The desktop app that started this server, or undefined when nothing did. */
-export function desktopParent(proc: { parentPort?: unknown } = process as { parentPort?: unknown }): DesktopParent | undefined {
-  const port = proc.parentPort as ParentPort | undefined;
+export function desktopParent(
+  proc: {
+    parentPort?: unknown;
+    stdin?: NodeJS.ReadableStream;
+    stdout?: { write(s: string): unknown; on?(event: 'error', fn: (err: Error) => void): unknown };
+    stderr?: { on?(event: 'error', fn: (err: Error) => void): unknown };
+  } = process as {
+    parentPort?: unknown;
+  },
+  env: NodeJS.ProcessEnv = process.env,
+): DesktopParent | undefined {
+  const stdio = env.RELAY_PARENT === 'stdio';
+  const stdin = stdio ? (proc.stdin ?? process.stdin) : undefined;
+  const stdout = proc.stdout ?? process.stdout;
+  if (stdio) {
+    // The app or its wsl.exe gone (stdin ends: shutdown), writing the log fails (EPIPE): an error no
+    // one handled would end the server midway through stopping its agents, so it is dropped.
+    const outs: { on?(event: 'error', fn: (err: Error) => void): unknown }[] = [stdout, proc.stderr ?? process.stderr];
+    for (const out of outs) out.on?.('error', () => {});
+  }
+  const port = (stdin ? stdioParentPort(stdin, (line) => void stdout.write(line)) : proc.parentPort) as ParentPort | undefined;
   if (!port || typeof port.postMessage !== 'function' || typeof port.on !== 'function') return undefined;
+  /** The folder dialogs waiting for the app's answer, by id. */
+  const picks = new Map<number, (folders: string[]) => void>();
+  let nextPick = 0;
+  if (stdio) {
+    port.on('message', (event) => {
+      const message = event?.data as DesktopToServer | undefined;
+      if (message?.type !== 'picked-folder' || typeof message.id !== 'number') return;
+      const folders = Array.isArray(message.folders) ? message.folders.filter((f): f is string => typeof f === 'string' && f !== '') : [];
+      picks.get(message.id)?.(folders);
+    });
+  }
   return {
     send: (message) => port.postMessage(message),
     onShutdown(fn) {
@@ -54,5 +145,23 @@ export function desktopParent(proc: { parentPort?: unknown } = process as { pare
         if (message?.type === 'update' && message.update && typeof message.update === 'object') fn(message.update);
       });
     },
+    ...(stdio
+      ? {
+          pickFolder: ({ title, start, signal }: { title: string; start: string; signal?: AbortSignal }) =>
+            new Promise<string[]>((done) => {
+              const id = ++nextPick;
+              const finish = (folders: string[]) => {
+                picks.delete(id);
+                signal?.removeEventListener('abort', cancel);
+                done(folders);
+              };
+              const cancel = () => finish([]);
+              if (signal?.aborted) return done([]);
+              signal?.addEventListener('abort', cancel, { once: true });
+              picks.set(id, finish);
+              port.postMessage({ type: 'pick-folder', id, title, start } satisfies ServerToDesktop);
+            }),
+        }
+      : {}),
   };
 }

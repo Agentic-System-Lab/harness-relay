@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 58 個 spec 檔、744 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 59 個 spec 檔、746 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -54,6 +54,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [捲動對話](#捲動對話) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [使用手冊 → 對話](../docs/user-guide.zh-TW.md#4-對話) |
 | [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 44 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
+| [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 2 | [使用說明 → 實驗室](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 28 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
 | [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 24 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
@@ -342,6 +343,15 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 使用者啟動 agent 請他執行的指令，隱藏輸入內容，再把遮蔽後的輸出送給團隊 | Claude Code | 回覆的文字裡沒有 `<interactive>` 標籤；卡片說明原因，也說明它在所有 agent 的沙箱之外執行，預設在它自己的空資料夾裡。按**啟動**後執行：從它的輸出挑出連結和代碼（`ABCD-1234`），到了要密碼的提示時，「隱藏我輸入的內容」會自動勾選（欄位是密碼欄位）。輸入的那一行由程式印出，但已遮蔽（`Got ••••`）；卡片顯示它以結束碼 0 結束，從不顯示那個值。**把輸出送給團隊**會把它當成使用者的回答貼出，假 CLI 接著道謝；對話裡保存的是遮蔽後的輸出，從不含那個值。Windows 上略過。 |
 | 它的密碼小幫手像 `sudo -A` 的那樣，在卡片上要一行隱藏的內容 | Claude Code | 小幫手的問題連同一個隱藏欄位出現在卡片上；**回答**把那一行交給程式，程式印出時已遮蔽（`helper got ••••`）。**再執行一次**會重新啟動，**取消執行**會停止它（卡片會說明）；沒有送出時，agent 拿不到任何內容，對話裡也從不含那個值。Windows 上略過。 |
 | 在原生 Windows 上，卡片說明那裡不能執行 | Claude Code | 卡片說明原生 Windows 上還不能從卡片執行指令，也沒有**啟動**。只在 Windows 上執行。 |
+
+## 背景工作
+
+[`jobs.spec.ts`](specs/jobs.spec.ts)：成員用 Harness Relay 的 `job_start` 工具啟動背景工作（`e2e:mcp=job_start`，參數是訊息裡的 JSON），回覆裡的工作卡片一路跟著它，直到它結束時叫醒成員。原生 Windows 上略過，因為背景工作需要 `/bin/sh` 和 Harness Relay 自己的沙箱：在 Windows 上它們只在 WSL2 裡執行，和在 Linux 上一樣。
+
+| 情境 | CLI | 檢查什麼 |
+| --- | --- | --- |
+| 在實驗室開啟後，工作卡片跟著工作，結束時叫醒啟動它的成員 | Claude Code | 在「設定 → 進階 → 實驗室」儲存**讓成員啟動背景工作**；完全存取時不必問就啟動，卡片說明它不經沙箱執行，之後顯示**成功**和它的 `metrics.json`（`score`，0.9）；標著**Harness Relay 送出**的訊息叫醒 Claude，它的第二則回覆回應這則訊息，卡片顯示**已叫醒 Claude**。 |
+| 低於完全存取時先問使用者，工作在沙箱裡、沒有網路地執行，只寫入自己的結果 | Claude Code | 編輯模式的對話：核准卡片問要不要啟動背景工作；允許後，卡片說明它在 Harness Relay 的沙箱裡執行；它寫得進結果資料夾（`written`），但寫不進工作目錄，所以以**失敗**結束；因為要求不叫醒成員，卡片顯示**沒有叫醒成員**，也沒有第二則回覆。只在 Harness Relay 自己的沙箱能運作的地方執行。 |
 
 ## 檔案與修改
 
@@ -917,14 +927,14 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 環境變數設定的上限
 
-[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2` 與 `RELAY_TURN_TIMEOUT_MIN=90` 啟動的伺服器。
+[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2`、`RELAY_TURN_TIMEOUT_MIN=90`，以及背景工作的 `RELAY_JOBS_PER_CHAT=1`、`RELAY_JOBS_RUNNING=3`、`RELAY_JOB_MAX_HOURS=48` 與 `RELAY_JOB_WAKES_IN_A_ROW=5` 啟動的伺服器。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 團隊編輯器到上限就不能再加成員，伺服器也拒絕更多 | `GET /api/limits` 回傳這三個值；第二位成員之後 **＋** 按鈕都停用；三位成員的範本以 400 拒絕。 |
+| 團隊編輯器到上限就不能再加成員，伺服器也拒絕更多 | `GET /api/limits` 回傳這七個值；第二位成員之後 **＋** 按鈕都停用；三位成員的範本以 400 拒絕。 |
 | 人數超過上限的範本說明它為何不能用，首席 agent 也不會選它 | 「三方辯論」說明一個團隊最多兩位成員；首席 agent 選它時，卡片說明原因，改用截成兩位的「一般問題智囊團」（Analyst 與 Critic）。 |
 | 排程的說明顯示回合逾時 | 在摘要的**更多設定**選**詢問我**（Ask me）時，新自動任務頁說明 agent 每回合最多等 90 分鐘。 |
-| 設定到上限就不能再加帳號 | 第二個帳號之後，**新增帳號**（Add an account）停用並說明原因。 |
+| 設定到上限就不能再加帳號，實驗室顯示背景工作的上限 | 第二個帳號之後，**新增帳號**（Add an account）停用並說明原因；設定 → 進階 → 實驗室 → **背景工作**說明每個對話同時一個、整台電腦三個、每個最多 48 小時，以及連續叫醒五次。 |
 
 ## 語言
 
@@ -1092,6 +1102,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - OpenCode 在完全存取以下、經由沙箱對 gateway 連接埠的開放使用 Harness Relay 自己的工具，這個測試只在 macOS 上執行，也就是 OpenCode 能在完全存取以下執行的地方。
 - [在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli)只在 Windows 上執行。
 - [使用者自己執行的指令](#使用者自己執行的指令)只在 macOS 與 Linux 上執行它的指令（`/bin/sh`）；在 Windows 上，它唯一的測試檢查卡片說明那裡不能執行。
+- [背景工作](#背景工作)在 Windows 上略過（沒有 `/bin/sh`；在 Windows 上背景工作只在 WSL2 裡執行，對這些測試來說那就是 Linux），低於完全存取的測試只在 Harness Relay 自己的沙箱能運作的地方執行（macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux）。
 - [團隊檢查](#團隊檢查)裡，未通過指令的測試和 hook 的測試在 Windows 上略過（那裡還不能執行指令檢查和 hook），在 Harness Relay 自己沙箱裡執行的兩個測試（一輪之後的指令，以及套用平行模式結果時的指令）只在那個沙箱能用的地方執行（macOS，以及裝了 bubblewrap、socat 和 ripgrep 的 Linux）。
 - 在[安裝 CLI](#安裝-cli)中，Grok 的卡片在 macOS 與 Linux 上提供官方 bash 腳本，在 Windows 上提供它的 PowerShell 安裝程式；假的 npm 在每個系統上都照 npm 的方式安裝（macOS 與 Linux 上是連結，Windows 上是 npm 給程式的 `.cmd` shim）。
 - 選擇資料夾視窗的測試只在 Linux 上執行：Linux 從 PATH 找它的視窗，假的視窗可以替代；macOS 與 Windows 以完整路徑開啟自己的視窗。
@@ -1118,6 +1129,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 
 - **伺服器環境變數裡的金鑰，每個 CLI 拿到哪些的大部分。** 端對端測試列出 Claude Code、Codex 與 Grok 被擋下的金鑰，檢查 Claude Code 與 Grok 的執行，並把一個金鑰傳給 Claude Code（沒有檢查 Codex 的執行）。離線測試（`test/agent-env.test.ts`）涵蓋：七個有登入的 CLI 各自保留自己的金鑰、Codex 保留它的 `config.toml` 指定的、開源 agent 維持原樣、預設以外的帳號、GitHub 與雲端的 token 和網址類的變數從不擋下，以及清單在重新啟動後仍保留。
 - **交接的視窗，以及完全存取以下的畫面串流。** 沒有 spec 會開出顯示在執行 Harness Relay 的電腦上的視窗（它以無頭模式開啟，`RELAY_HEADLESS_WINDOWS`），也沒有在視窗中通過 CAPTCHA：它的啟動參數與環境變數、在哪裡提供，以及交接的票在 `test/handover.test.ts`，並在 Mac 上手動試過（視窗開在那個網頁、`chrome://` 頁面與檔案會被送回、新分頁會被關閉、視窗關閉後登入的 session cookie 還在）。spec 也沒有在面板中回答新主機的詢問、真正的輸入法組字（它們直接插入文字）、貼上，或會把瀏覽器當成自動化瀏覽器的網站。
+- **WSL2 裡的背景工作。** CI 不在 WSL2 裡跑端對端測試，桌面 app 在那裡的檢查（`--smoke-test-wsl`）也不啟動背景工作。[`jobs.spec.ts`](specs/jobs.spec.ts) 和在 Harness Relay 自己的沙箱裡的工作管理者，是在 GitHub 的 Windows runner 上手動試的（2026 年 12 月 2 日：WSL 3.0.5、Ubuntu 24.04），分別在 interop 開著與照桌面 app 設定的發行版裡（[沙箱 → 已測試的範圍](../docs/sandboxing.zh-TW.md#已測試的範圍)）。
 - **真正的 Cua 電腦，以及安裝 Cua。** spec 用的是假的 `cua`；安裝 Cua 要從 GitHub 下載發行版，`test/computer.test.ts` 則改用替身壓縮檔。真正的電腦用 HTTP API 與介面手動試過：在 Linux arm64 上（Docker，gVisor 改用 runc），由真正的 Claude Code 與 Codex 操作（開終端機、輸入並執行指令、可編輯模式下的核准），也從卡片在面板中接手交接；在 Apple silicon 的 macOS 上，由 Cua 自己的 Linux 虛擬機建立電腦；在 Parallels 裡的 Windows 11 on Arm 上，從設定安裝了 Cua，但沒有虛擬化時它的 WSL 2 執行環境無法啟動，真正的 Claude Code 收到這個結果後說明了原因。設定頁下載桌面映像檔用真正的 `cua` 0.31.2 在 Linux x64 的 Docker 上試過：從 cua 的記錄讀出的進度一直到映像檔的 1,401 MB，接著記錄下來，之後的 `sb create linux` 沒有再下載；在 macOS 和 Windows 上由同一次下載準備 Cua 自己的 Linux 虛擬機，則沒有試過。移除 Cua 用真正的 `cua` 試過：在 Linux arm64 上，Cua 的家目錄裡還有另一個沙箱時（它和它用的映像檔都保留下來），以及沒有時（先刪除電腦，再從 Docker 移除 Cua 的輔助容器與映像檔，之後從頭重新安裝 Cua 並建立電腦）；在 macOS 上還留著另一個伺服器的電腦，所以 Cua 的 Linux 虛擬機保留下來。spec 沒有試過慢速連線下面板的畫面，以及手機在畫面上的觸控。經過 Harness Relay 代理的 Cua 自己的檢視器（cua-spacesd 的頁面，Cua 0.31.2）在 Apple silicon 的 macOS 上手動試過，用 Playwright 操作 Chromium：觀看時，點擊和在終端機裡打的字都沒有送到；接手後分頁重新載入，在裡面打的指令執行了；交還後它重新載入回到觀看，打字又送不到，在不讓它重新載入的分頁裡也一樣，代理結束了它的串流。升到 Cua 0.31.7 與退回，用真正的 `cua` 在 Apple silicon 的 macOS（Cua 的虛擬機）與 Linux arm64（Docker，gVisor 改用 runc）上手動試過：設定頁在 0.31.2 上**更新**並把它保留在 `cua.previous`、建立並使用電腦（macOS 上由真正的 Claude Code 操作：截圖、指令、上傳、下載、開網頁）、面板、關機與喚醒、經過代理串流的 Cua 檢視器（macOS）、電腦開機時**退回**、那台電腦在 0.31.2 下喚醒並使用（檔案都在），以及再次**更新**並保留 0.31.2；Windows 上沒有試，那裡的虛擬機沒有給 Cua 的 WSL 執行環境虛擬化。
 - **長期記憶的大部分。**端對端測試檢查記下、提供、擱置、還原、釘選與整理記憶，新安裝時就是開啟的，以及關閉記憶。以下情況在離線測試中涵蓋（`test/memory.test.ts`、`test/orchestrator-memory.test.ts`）：修正與 forget、等使用者確認的記憶（需確認）、使用者自己的記憶不讓 agent 改動、只適用一個資料夾的記憶、每個 session 只提供一次、自動整理與它的變更遵守的規則。
 - **發布到真的 Render 與 Neon**：spec 用的是它們 API 的替身；以及透過 UI 發布後端、`Dockerfile` 或含 PostgreSQL 的 compose 檔（Neon 專案、用 `psql` 執行的初始化腳本、改寫的環境變數），這些由 `test/publish.test.ts` 用替身與真的 git 測試，`test/publish-initdb.test.ts` 用假的 Docker 測試（真的 `psql` 已手動試過）。
@@ -1161,7 +1173,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - **「檔案」面板大部分的拒絕情況。** spec 測試了儲存時檔案已有較新版本、有任務在資料夾寫入時儲存，以及新檔案用了不合法的名稱；其他的在離線測試中涵蓋（`test/fileEdit.test.ts` 用真的資料夾，`test/files-edit-api.test.ts` 透過 HTTP）：路徑上的連結、`.git`、伺服器保留不給的檔案或 Harness Relay 的資料資料夾、成員的 worktree 與不允許可編輯模式的資料夾（列表的 `writable`）、唯讀檔案、某個系統不能用的名稱、超過上限的檔案，以及不是來自介面的請求。刪除只從列表試了一個檔案和一個資料夾；拒絕刪除根目錄、`.git`、保留不給的檔案、途經的連結資料夾、包含 Harness Relay 資料的資料夾、worktree 與有任務寫入的資料夾，以及連結只刪連結本身，都在同樣兩個檔案中離線測試。兩者都沒有測試其他程式在儲存或刪除最後一次檢查與改名或移除之間的瞬間改動資料夾，也沒有測試 Windows 上被其他程式開著的檔案（刪除時會回報只刪掉一部分）。
 - **拖放的資料夾。** Playwright 無法拖放資料夾（它做出的 `DataTransfer` 只能放檔案），所以 spec 透過迴紋針的資料夾選擇器附加資料夾；一批一批讀取拖放資料夾的 entry、不進入 `.git` 或 `node_modules`、超過 1,000 個檔案就停止、讀不到檔案時失敗，都在離線測試中涵蓋（`test/attachments-web.test.ts`），伺服器對資料夾路徑的檢查也是（`test/attachments.test.ts`）。拖放的資料夾還在讀取時的標籤，以及送出會等它讀完，都沒有測試。自動任務附加的資料夾同樣在離線測試中涵蓋：保存與計算（`test/store.test.ts`）、透過 HTTP 儲存（`test/app.test.ts`），以及每次執行時寫出（`test/orchestrator-schedule.test.ts`）。
 - **首席 agent 的草稿在固定回覆之外的部分**：假的首席 agent 對範本、團隊檢查、排程和群組建議都回固定的草稿，所以每個 prompt 告訴它什麼（要讀的專案、使用者時區的時間、帳號、分支家族），以及它可能寫錯的草稿（用不了的規則、沒設定的帳號、已過的時間、和現有群組同名），都在 `test/checksDraft.test.ts`、`test/scheduleDraft.test.ts`、`test/grouping.test.ts`、`test/planner.test.ts` 與 `test/orchestrator-drafts.test.ts` 裡；在分類群組的同一次執行裡替對話命名，以及使用者期間打的標題，也在那裡。
-- **還沒有 spec 走過的功能**：agent 從「設定 → 進階 → 實驗室」呼叫 `run_code`，以及它 RLM 模式的子模型（沒有假 CLI 會呼叫它：`test/runCode.test.ts` 跑它真的 runner，並透過真的 gateway 發出呼叫，`test/llmQuery.test.ts` 測子模型的請求，`test/cliSubModel.test.ts` 測透過 CLI 的問題，`scripts/cli-check.ts` 的 `toolless` 情境測真的 CLI 沒有工具的執行，`scripts/sandbox-check.ts --only run-code` 在真的沙箱裡跑 runner）；同時在第二個瀏覽器裡看通知收件匣（伺服器這一端由 `test/inbox.test.ts` 與 `test/inbox-api.test.ts` 測試，頁面這一端由 `test/inbox-web.test.ts` 測試）；實體麥克風與下載的引擎一起執行語音轉寫（自動任務的瀏覽器測試使用合成音訊與固定的轉寫結果）；分享的回答所連結的檔案，以及上傳回報的截圖（兩者都用 git 推送到 gist，假的 `gh` 沒有代替這部分）；作業系統金鑰儲存區中的 API key（測試會關掉它，所以 key 加密存在資料庫）；從設定登入 Codex、Grok、Cursor、Antigravity、Copilot 與 Muse Code（它們自己的登入流程；Copilot 的裝置登入由 `test/providers.test.ts` 測試），以及真正的 Codex 拿到 `codex login --with-api-key` 的 key 之後做了什麼；Copilot 沙箱的政策和這次執行設定的不一樣時，完全存取以外拒絕啟動（由 `test/copilot.test.ts` 測試）；Muse Code 詢問指令要不要連網（它的假 CLI 在沙箱中會為 `e2e:approve=publish` 詢問，但沒有 spec 送出這個指令），以及對話的權限改變或伺服器重新啟動後，Muse Code 的成員開新的 session（由 `test/muse.test.ts` 測試）；AgentsView 中首席 agent 與分類對話的 session 連結、設定網址後才送出的對話，以及 Harness Relay 為開源 agent 記下的成員 session（由 `test/agentsview.test.ts` 測試，Cursor 的也是，另有 spec 試過）；Claude Code 以外每個 CLI 的 subagent，以及 Codex、Grok、Copilot 與 Pi 對自己這次執行的附註（只有 Claude Code 的假 CLI 會送出：各轉接器的測試播放它的 CLI 的訊息，`test/codex.test.ts`、`test/grok.test.ts`（用替身等一個背景 subagent，以及它喚醒 Grok 的那一輪）、`test/cursor.test.ts`、`test/copilot.test.ts`、`test/pi.test.ts`）；Pi 和 Muse Code 的團隊 hook（它們的假 CLI 不會呼叫：`test/pi.test.ts` 跑 Pi 真的 gate，`test/muse.test.ts` 測 Muse Code 的設定和答案，`scripts/cli-check.ts` 的 hook 情境則用真的 CLI）；連不含 git 忽略的檔案都太大的 ZIP；以及桌面 app 視窗裡登入之後的部分（它自己的檢查 `desktop/scripts/smoke.ts` 與 `desktop/scripts/check-package.ts` 會開一個這些假 claude、codex 與 grok 的唯讀對話，讓每一個回答一個問題，在打包好的伺服器上與打包好的 app 裡都會跑：CI 在 Linux 與 Windows 上，發佈前則在每個系統上；那裡預覽的 **在新視窗開啟** 以 Electron 的 user agent 和替身 `window.open()` 測試，視窗的防護把預覽網址交給預設瀏覽器則在 `test/desktop-app.test.ts`）。其中有些有單元測試，在 [`test/`](../test/) 裡，列在開發者說明的[測試](../docs/developer-guide.zh-TW.md#測試)。
+- **還沒有 spec 走過的功能**：背景工作在團隊工作時留在佇列裡的叫醒、超過連續叫醒次數、從卡片停止的工作，以及刪除對話或伺服器停止時停止對話的工作（`test/orchestrator-jobs.test.ts` 用替身工作涵蓋，`test/jobs.test.ts` 涵蓋執行器本身）；agent 從「設定 → 進階 → 實驗室」呼叫 `run_code`，以及它 RLM 模式的子模型（沒有假 CLI 會呼叫它：`test/runCode.test.ts` 跑它真的 runner，並透過真的 gateway 發出呼叫，`test/llmQuery.test.ts` 測子模型的請求，`test/cliSubModel.test.ts` 測透過 CLI 的問題，`scripts/cli-check.ts` 的 `toolless` 情境測真的 CLI 沒有工具的執行，`scripts/sandbox-check.ts --only run-code` 在真的沙箱裡跑 runner）；同時在第二個瀏覽器裡看通知收件匣（伺服器這一端由 `test/inbox.test.ts` 與 `test/inbox-api.test.ts` 測試，頁面這一端由 `test/inbox-web.test.ts` 測試）；實體麥克風與下載的引擎一起執行語音轉寫（自動任務的瀏覽器測試使用合成音訊與固定的轉寫結果）；分享的回答所連結的檔案，以及上傳回報的截圖（兩者都用 git 推送到 gist，假的 `gh` 沒有代替這部分）；作業系統金鑰儲存區中的 API key（測試會關掉它，所以 key 加密存在資料庫）；從設定登入 Codex、Grok、Cursor、Antigravity、Copilot 與 Muse Code（它們自己的登入流程；Copilot 的裝置登入由 `test/providers.test.ts` 測試），以及真正的 Codex 拿到 `codex login --with-api-key` 的 key 之後做了什麼；Copilot 沙箱的政策和這次執行設定的不一樣時，完全存取以外拒絕啟動（由 `test/copilot.test.ts` 測試）；Muse Code 詢問指令要不要連網（它的假 CLI 在沙箱中會為 `e2e:approve=publish` 詢問，但沒有 spec 送出這個指令），以及對話的權限改變或伺服器重新啟動後，Muse Code 的成員開新的 session（由 `test/muse.test.ts` 測試）；AgentsView 中首席 agent 與分類對話的 session 連結、設定網址後才送出的對話，以及 Harness Relay 為開源 agent 記下的成員 session（由 `test/agentsview.test.ts` 測試，Cursor 的也是，另有 spec 試過）；Claude Code 以外每個 CLI 的 subagent，以及 Codex、Grok、Copilot 與 Pi 對自己這次執行的附註（只有 Claude Code 的假 CLI 會送出：各轉接器的測試播放它的 CLI 的訊息，`test/codex.test.ts`、`test/grok.test.ts`（用替身等一個背景 subagent，以及它喚醒 Grok 的那一輪）、`test/cursor.test.ts`、`test/copilot.test.ts`、`test/pi.test.ts`）；Pi 和 Muse Code 的團隊 hook（它們的假 CLI 不會呼叫：`test/pi.test.ts` 跑 Pi 真的 gate，`test/muse.test.ts` 測 Muse Code 的設定和答案，`scripts/cli-check.ts` 的 hook 情境則用真的 CLI）；連不含 git 忽略的檔案都太大的 ZIP；以及桌面 app 視窗裡登入之後的部分（它自己的檢查 `desktop/scripts/smoke.ts` 與 `desktop/scripts/check-package.ts` 會開一個這些假 claude、codex 與 grok 的唯讀對話，讓每一個回答一個問題，在打包好的伺服器上與打包好的 app 裡都會跑：CI 在 Linux 與 Windows 上，發佈前則在每個系統上；那裡預覽的 **在新視窗開啟** 以 Electron 的 user agent 和替身 `window.open()` 測試，視窗的防護把預覽網址交給預設瀏覽器則在 `test/desktop-app.test.ts`）。其中有些有單元測試，在 [`test/`](../test/) 裡，列在開發者說明的[測試](../docs/developer-guide.zh-TW.md#測試)。
 
 ## 實機測試
 

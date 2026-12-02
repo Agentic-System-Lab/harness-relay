@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolv
 import { fileURLToPath } from 'node:url';
 import { PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
+import { onWindowsDrive, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { secretsKeyFile } from './secrets';
 import { ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
@@ -128,6 +129,30 @@ export function browserDataDirs(
 export function appBrowserDirs(env: NodeJS.ProcessEnv = process.env): string[] {
   const dir = env.RELAY_APP_BROWSER_DIR?.trim();
   return dir && isAbsolute(dir) ? [dir] : [];
+}
+
+/**
+ * In WSL2, where the desktop app runs the server on Windows by default (desktop/src/wsl.ts): the
+ * Windows folders the app names, as WSL reads them (RELAY_WINDOWS_PROTECTED, a JSON list,
+ * `windowsProtectedFolders` there): the Windows user's AppData (the browsers' profiles with their
+ * cookies, other programs' sign-ins, the Startup folder), PowerShell's folders in Documents (the
+ * profiles it runs as it starts), and the app's own folders on Windows (its install, whose server is
+ * copied into WSL and run there, its data and its distribution's disk). Edit mode is refused in a
+ * folder that holds one or is inside one (`agentFolders`), under any spelling (`driveFolderId`): the
+ * Windows home and Documents among them. The sandboxes keep agents below full access from reading or
+ * writing them (`protectedReads`) as spelled here only: Windows finds them under another letter case
+ * or short name too, which no sandbox's rules follow. None elsewhere.
+ */
+export function windowsProtectedDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.RELAY_WINDOWS_PROTECTED?.trim();
+  if (!raw) return [];
+  try {
+    const list: unknown = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.filter((p): p is string => typeof p === 'string' && posix.isAbsolute(p) && !p.split('/').includes('..'));
+  } catch {
+    return [];
+  }
 }
 
 /** Where a GitHub codespace keeps its tokens and the user's Codespaces secrets, which every program there may read. */
@@ -279,7 +304,8 @@ function real(path: string): string {
 /**
  * The paths agents below full access may not read, as their sandboxes take them: the browsers'
  * folders (the desktop app's window's too), Harness Relay's database files and its own temporary
- * folder, and in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), that exist
+ * folder, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), and in WSL2 the
+ * Windows folders the desktop app names (`windowsProtectedDirs`), that exist
  * now (a sandbox may refuse to start for a path that does not), each also by its real path when that
  * differs. None on Windows, where Claude Code and Grok have no sandbox to enforce
  * them.
@@ -293,8 +319,9 @@ export function protectedReads(
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).
   const xdgConfig = (o.env ?? process.env).XDG_CONFIG_HOME ?? '';
-  const paths = [...browserDataDirs(platform, o.home, xdgConfig), ...appBrowserDirs(o.env), ...relay, ...codespace].filter((p) =>
-    existsSync(p),
+  const windows = platform === 'linux' ? windowsProtectedDirs(o.env) : [];
+  const paths = [...browserDataDirs(platform, o.home, xdgConfig), ...appBrowserDirs(o.env), ...relay, ...codespace, ...windows].filter(
+    (p) => existsSync(p),
   );
   return [...new Set(paths.flatMap((p) => [p, real(p)]))];
 }
@@ -314,10 +341,66 @@ export function overlaps(a: string, b: string): boolean {
   return within(x, y) || within(y, x);
 }
 
-/** Whether `path` is `dir` or inside it (real paths, letter case as the file system gives it). */
-function within(path: string, dir: string): boolean {
+/**
+ * In WSL, a folder on a Windows drive (`wslDrives()`): its device and file ID, the same however it is
+ * spelled. Windows finds a folder there in any letter case and by its 8.3 short name, which a real path
+ * keeps as given: on GitHub's runner (2 December 2026) `/mnt/c/Users/runneradmin/AppData`,
+ * `/mnt/c/users/runneradmin/appdata` and `/mnt/c/USERS/runneradmin/APPDATA` had one inode, and its
+ * temporary folder was `C:\Users\RUNNER~1\AppData\Local\Temp`. Undefined for a path anywhere else
+ * (where a spelling is the folder's own) or one that does not exist.
+ */
+export function driveFolderId(path: string, drives: readonly string[] = wslDrives()): string | undefined {
+  if (!drives.length || !onWindowsDrive(path, drives)) return undefined;
+  try {
+    // As big integers: an NTFS file ID may not fit a number whole.
+    const s = statSync(path, { bigint: true });
+    return `${s.dev}:${s.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `folderId`, each path asked once: a check walks the same folders above its paths again and again (9P, about a millisecond each). */
+function onceEach(folderId: (path: string) => string | undefined): (path: string) => string | undefined {
+  const known = new Map<string, string | undefined>();
+  return (path) => {
+    if (!known.has(path)) known.set(path, folderId(path));
+    return known.get(path);
+  };
+}
+
+/**
+ * A folder on a Windows drive as one key however it is spelled: its identity (`folderId`) when it
+ * exists, else the nearest folder above it that does, followed by the rest in lower case (Windows'
+ * letter case is no part of a name there, and only what exists has a short name). Undefined off the
+ * drives.
+ */
+function folderKey(path: string, folderId: (path: string) => string | undefined): string | undefined {
+  const rest: string[] = [];
+  for (let p = path; ; p = dirname(p)) {
+    const id = folderId(p);
+    if (id !== undefined) return rest.length ? `${id}/${rest.reverse().join('/').toLowerCase()}` : id;
+    if (dirname(p) === p) return undefined;
+    rest.push(basename(p));
+  }
+}
+
+/**
+ * Whether `path` is `dir` or inside it (real paths, letter case as the file system gives it). On a
+ * Windows drive in WSL, also when it is so under another spelling: by the folders' keys (`folderKey`,
+ * from `folderId`, `driveFolderId`), also for a folder not made yet, `dir`'s compared with `path`'s and
+ * each folder's above it.
+ */
+function within(path: string, dir: string, folderId: (path: string) => string | undefined = driveFolderId): boolean {
   const rel = relative(dir, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return true;
+  const id = onceEach(folderId);
+  const target = folderKey(dir, id);
+  if (target === undefined) return false;
+  for (let p = path; ; p = dirname(p)) {
+    if (folderKey(p, id) === target) return true;
+    if (dirname(p) === p) return false;
+  }
 }
 
 /** Where voice input keeps its models and engine: the folder `RELAY_VOICE_DIR` names, else `voice` in the data folder. */
@@ -367,10 +450,7 @@ export function commandPaths(bin: string, env: NodeJS.ProcessEnv = process.env, 
   const found = (
     /[\\/]/.test(bin)
       ? [bin]
-      : (env.PATH ?? '')
-          .split(delimiter)
-          .filter(Boolean)
-          .map((dir) => join(dir, bin))
+      : (platform === 'win32' ? (env.PATH ?? '').split(delimiter).filter(Boolean) : searchDirs(env.PATH ?? '')).map((dir) => join(dir, bin))
   ).flatMap((p) => exts.map((ext) => p + ext));
   const at = found.find((p) => existsSync(p) && statSync(p).isFile());
   return at ? [...new Set([resolve(at), real(at)])] : [];
@@ -387,6 +467,8 @@ export interface AgentFolderOptions {
   bins?: string[];
   /** The folder of the CLIs Harness Relay installed (`cliFolder`, the data folder's by default). */
   clis?: string;
+  /** How a folder is told from its spelling: `driveFolderId` (Windows drives in WSL) unless given. */
+  folderId?: (path: string) => string | undefined;
 }
 
 /**
@@ -433,21 +515,25 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
     o.clis ?? cliFolder(),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
+    // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
+    ...windowsProtectedDirs(env),
   ];
 }
 
 /**
  * The folder `cwd` holds, or is inside, that decides how the agents run, or undefined: the home
  * folder when `cwd` is it or holds it (a project inside it is fine), and any of `agentFolders` when
- * `cwd` holds it or is inside it.
+ * `cwd` holds it or is inside it. On a Windows drive in WSL, under any spelling of either (`within`).
  */
 export function agentFolderOverlap(cwd: string, o: AgentFolderOptions = {}): string | undefined {
   const dir = real(resolve(cwd));
   const home = o.home ?? homedir();
-  if (within(real(home), dir)) return home;
+  // Each folder's identity asked once for the whole check.
+  const id = onceEach(o.folderId ?? driveFolderId);
+  if (within(real(home), dir, id)) return home;
   return agentFolders(o).find((folder) => {
     const f = real(folder);
-    return within(f, dir) || within(dir, f);
+    return within(f, dir, id) || within(dir, f, id);
   });
 }
 

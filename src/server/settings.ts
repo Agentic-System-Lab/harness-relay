@@ -852,15 +852,32 @@ export class SettingsStore {
   labs(env: Pick<ServerConfig, 'runCode' | 'rlmModel'> = CONFIG): LabSettings & { source: 'saved' | 'env' | 'default' } {
     const saved = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
     if (saved && (LAB_MODES as readonly unknown[]).includes(saved.mode) && (saved.mode !== 'rlm' || typeof saved.rlmModel === 'string'))
-      return { mode: saved.mode!, ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}), source: 'saved' };
-    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, source: 'env' };
-    if (env.runCode) return { mode: 'code', source: 'env' };
-    return { mode: 'off', source: 'default' };
+      return { mode: saved.mode!, ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}), ...this.jobsPart(), source: 'saved' };
+    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, ...this.jobsPart(), source: 'env' };
+    if (env.runCode) return { mode: 'code', ...this.jobsPart(), source: 'env' };
+    return { mode: 'off', ...this.jobsPart(), source: 'default' };
   }
 
   /** Keeps Settings → Advanced → Labs' mode (validated by the caller: `validLabs()`), over the environment's from now on. */
   setLabs(labs: LabSettings): void {
     this.saveAppSetting('labs', JSON.stringify({ mode: labs.mode, ...(labs.mode === 'rlm' ? { rlmModel: labs.rlmModel } : {}) }));
+  }
+
+  /**
+   * Settings → Advanced → Labs → Background jobs (`src/server/jobs.ts`): whether members of a chat that may
+   * edit files can start them. Kept apart from the mode, so that saving one never keeps the other from the
+   * environment. Off unless turned on.
+   */
+  jobsOn(): boolean {
+    return this.appSetting('labs_jobs') === 'on';
+  }
+
+  setJobs(on: boolean): void {
+    this.saveAppSetting('labs_jobs', on ? 'on' : 'off');
+  }
+
+  private jobsPart(): Pick<LabSettings, 'jobs'> {
+    return this.jobsOn() ? { jobs: true } : {};
   }
 
   /** Voice input settings. */

@@ -177,12 +177,24 @@ export function ghTokenVariable(env: NodeJS.ProcessEnv) {
 export class GhLogin {
   private session: CliLogin | undefined;
 
+  /** `open` starts gh's sign-in (the tests give their own). */
+  constructor(
+    private readonly open: (bin: string, args: string[], env: NodeJS.ProcessEnv) => CliLogin = (bin, args, env) =>
+      new CliLogin(bin, args, env, undefined, () => {}),
+  ) {}
+
   start(env: NodeJS.ProcessEnv = process.env): CliLoginView {
     const own = ghEnv(env);
     const token = ghTokenVariable(env);
     if (token) throw new HttpError(409, t().ghLoginTokenSet(token));
     this.session?.cancel();
-    this.session = new CliLogin(ghBin(own), GH_LOGIN_ARGS, own, undefined, () => {});
+    try {
+      this.session = this.open(ghBin(own), GH_LOGIN_ARGS, own);
+    } catch (err) {
+      // No gh (in WSL, one only Windows has is none): said as sharing says it, for the dialog to offer installing it.
+      if (err instanceof CommandNotFoundError) throw new HttpError(400, t().shareNoGh(GH_MIN_VERSION), GH_MISSING);
+      throw err;
+    }
     return this.session.view();
   }
 

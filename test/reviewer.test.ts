@@ -135,6 +135,14 @@ describe('what a review reads', () => {
     );
   });
 
+  it("reads a background job's end as Harness Relay's message, never the user's", () => {
+    const wake: ChatMessage = { ...user('w', '@Alice The background job "train" ended: failed.'), event: 'ended', eventSource: 'job' };
+    const m = reviewMaterial([user('u', 'train it'), reply('r1', 'Alice', 'started'), wake, reply('r2', 'Alice', 'fixed')]);
+    expect(m.recent).toContain('<message from="harness-relay">\n@Alice The background job "train" ended: failed.\n</message>');
+    expect(m.recent).not.toContain('<message from="user">\n@Alice');
+    expect(m.history).toContain('[User]: train it');
+  });
+
   it('keeps the latest when there is too much, numbering only the replies it keeps', () => {
     const long = 'x'.repeat(5000);
     const msgs = [user('u', 'go'), ...Array.from({ length: 12 }, (_, i) => reply(`r${i}`, 'Alice', `${i} ${long}`))];

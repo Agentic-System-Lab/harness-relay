@@ -1,8 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  driveFolderId,
   agentFolderOverlap,
   agentProtectedReads,
   appBrowserDirs,
@@ -25,6 +26,7 @@ import {
   dirInTemp,
   voiceDirProblem,
   voiceFolder,
+  windowsProtectedDirs,
 } from '../src/server/protect';
 import { withLang } from '../src/server/i18n';
 import { DATA_DIR } from '../src/server/settings';
@@ -453,5 +455,122 @@ describe("the relay sandbox's run folders, kept from the other CLIs", () => {
     // protectedReads(), which the relay sandbox takes for its own runs too, never has them.
     expect(protectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).not.toContain(join(data, 'srt'));
     expect(at('win32')).not.toContain(join(data, 'srt'));
+  });
+});
+
+describe("Windows' own folders, for a server the desktop app runs in WSL2", () => {
+  // As WSL reads them: the Windows user's folder on its C: drive, and the app's install in AppData.
+  const winHome = join(root, 'mnt/c/Users/ann');
+  const appData = join(winHome, 'AppData');
+  const install = join(appData, 'Local/Programs/Harness Relay');
+  mkdirSync(join(appData, 'Roaming/Mozilla/Firefox/Profiles'), { recursive: true });
+  mkdirSync(install, { recursive: true });
+  mkdirSync(join(winHome, 'projects/app'), { recursive: true });
+  const env = { RELAY_WINDOWS_PROTECTED: JSON.stringify([appData, install, join(root, 'mnt/c/gone')]) };
+
+  it('reads the list the app gives, and nothing that is not an absolute path that stays where it is', () => {
+    // WSL's paths, as the app gives them (POSIX on every system the tests run on).
+    const list = ['/mnt/c/Users/ann/AppData', '/mnt/c/Users/ann/AppData/Local/Programs/Harness Relay'];
+    expect(windowsProtectedDirs({ RELAY_WINDOWS_PROTECTED: JSON.stringify(list) })).toEqual(list);
+    expect(windowsProtectedDirs({})).toEqual([]);
+    expect(windowsProtectedDirs({ RELAY_WINDOWS_PROTECTED: 'not json' })).toEqual([]);
+    expect(windowsProtectedDirs({ RELAY_WINDOWS_PROTECTED: '{"a":1}' })).toEqual([]);
+    expect(
+      windowsProtectedDirs({ RELAY_WINDOWS_PROTECTED: JSON.stringify(['relative', 3, '/mnt/c/a/../../etc', '/mnt/c/Users/ann/AppData']) }),
+    ).toEqual(['/mnt/c/Users/ann/AppData']);
+  });
+
+  // On real folders, given as this system names them: WSL's are Linux's.
+  it.skipIf(process.platform === 'win32')('keeps them from every sandbox on Linux (those that exist), and nowhere else', () => {
+    const reads = protectedReads({ platform: 'linux', home: join(root, 'linux-home'), dataDir: join(root, 'no-data'), env }).map((p) =>
+      resolve(p),
+    );
+    expect(reads).toContain(appData);
+    expect(reads).toContain(install);
+    expect(reads).not.toContain(join(root, 'mnt/c/gone'));
+    expect(protectedReads({ platform: 'darwin', home: join(root, 'linux-home'), dataDir: join(root, 'no-data'), env })).not.toContain(
+      appData,
+    );
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses edit mode in the Windows home, in what holds it and in AppData, but not in a project there',
+    () => {
+      const o = { home: join(root, 'linux-home'), env, agentHome: join(root, 'linux-home/relay-agents') };
+      expect(agentFolderOverlap(winHome, o)).toBe(appData);
+      expect(agentFolderOverlap(join(root, 'mnt/c'), o)).toBe(appData);
+      expect(agentFolderOverlap(join(appData, 'Roaming'), o)).toBe(appData);
+      expect(agentFolderOverlap(install, o)).toBe(appData);
+      expect(agentFolderOverlap(join(winHome, 'projects/app'), o)).toBeUndefined();
+      // Outside WSL (no list), as before.
+      expect(agentFolderOverlap(winHome, { ...o, env: {} })).toBeUndefined();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses them under another spelling too: Windows finds a folder in any letter case and by its short name',
+    () => {
+      // A Windows drive's folders as WSL tells them apart: by their file ID, the same for every spelling
+      // (here, letter case and the short name ANNSMI~1 for ann).
+      const drive = join(root, 'mnt/c');
+      const folderId = (p: string) => (p.startsWith(drive) ? p.toLowerCase().replace('/annsmi~1', '/ann') : undefined);
+      const o = { home: join(root, 'linux-home'), env, agentHome: join(root, 'linux-home/relay-agents'), folderId };
+      expect(agentFolderOverlap(join(drive, 'users/ann'), o)).toBe(appData);
+      expect(agentFolderOverlap(join(drive, 'USERS/ANNSMI~1'), o)).toBe(appData);
+      expect(agentFolderOverlap(join(drive, 'Users/ANNSMI~1/appdata/Local/Temp/work'), o)).toBe(appData);
+      expect(agentFolderOverlap(join(drive, 'users/ann/Projects/app'), o)).toBeUndefined();
+      // Off the drives, a spelling is the folder's own.
+      expect(agentFolderOverlap(join(root, 'elsewhere/Users/ann'), o)).toBeUndefined();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a protected folder not made yet under another spelling too, asking for each folder once',
+    () => {
+      const drive = join(root, 'mnt/c');
+      const documents = join(winHome, 'Documents');
+      mkdirSync(join(documents, 'projects/app'), { recursive: true });
+      // PowerShell 7 never used: its folder is not there.
+      const powershell = join(documents, 'PowerShell');
+      // Windows' lookup: each name found in any letter case, a folder's real path its identity, none for what is not there.
+      const windows = (p: string) => {
+        if (!p.startsWith(drive)) return undefined;
+        let at = drive;
+        for (const name of relative(drive, p).split(sep).filter(Boolean)) {
+          const found = readdirSync(at).find((n) => n.toLowerCase() === name.toLowerCase());
+          if (!found) return undefined;
+          at = join(at, found);
+        }
+        return at;
+      };
+      const asked: string[] = [];
+      const o = {
+        home: join(root, 'linux-home'),
+        env: { RELAY_WINDOWS_PROTECTED: JSON.stringify([appData, powershell]) },
+        agentHome: join(root, 'linux-home/relay-agents'),
+        folderId: (p: string) => {
+          asked.push(p);
+          return windows(p);
+        },
+      };
+      expect(agentFolderOverlap(join(drive, 'users/ann/documents/powershell'), o)).toBe(powershell);
+      expect(agentFolderOverlap(join(drive, 'USERS/Ann/Documents/POWERSHELL/Modules'), o)).toBe(powershell);
+      expect(agentFolderOverlap(join(drive, 'users/ann/documents'), o)).toBe(powershell);
+      asked.length = 0;
+      expect(agentFolderOverlap(join(drive, 'users/ann/documents/projects/app'), o)).toBeUndefined();
+      // Over 9P each look takes about a millisecond: each folder once in a check.
+      expect(new Set(asked).size).toBe(asked.length);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('tells a folder on a Windows drive by its device and file ID, and none elsewhere', () => {
+    const drive = join(root, 'mnt/c');
+    const id = driveFolderId(appData, [drive]);
+    expect(id).toMatch(/^\d+:\d+$/);
+    expect(driveFolderId(join(appData, '.'), [drive])).toBe(id);
+    expect(driveFolderId(winHome, [drive])).not.toBe(id);
+    expect(driveFolderId(join(drive, 'gone'), [drive])).toBeUndefined();
+    expect(driveFolderId(appData, [])).toBeUndefined();
+    expect(driveFolderId(join(root, 'linux-home'), [drive])).toBeUndefined();
   });
 });

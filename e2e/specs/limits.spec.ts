@@ -17,10 +17,28 @@ import { withClis } from '../support/clis';
 withClis('codex', 'grok');
 
 test.describe('limits the environment sets', () => {
-  test.use({ serverEnv: { RELAY_MAX_TEAM_AGENTS: '2', RELAY_MAX_ACCOUNTS: '2', RELAY_TURN_TIMEOUT_MIN: '90' } });
+  test.use({
+    serverEnv: {
+      RELAY_MAX_TEAM_AGENTS: '2',
+      RELAY_MAX_ACCOUNTS: '2',
+      RELAY_TURN_TIMEOUT_MIN: '90',
+      RELAY_JOBS_PER_CHAT: '1',
+      RELAY_JOBS_RUNNING: '3',
+      RELAY_JOB_MAX_HOURS: '48',
+      RELAY_JOB_WAKES_IN_A_ROW: '5',
+    },
+  });
 
   test('the team editor stops adding members at RELAY_MAX_TEAM_AGENTS, and the server refuses more', async ({ page, relay }) => {
-    expect(await relay.api('/api/limits')).toEqual({ maxAccounts: 2, maxTeamAgents: 2, turnTimeoutMinutes: 90 });
+    expect(await relay.api('/api/limits')).toEqual({
+      maxAccounts: 2,
+      maxTeamAgents: 2,
+      turnTimeoutMinutes: 90,
+      jobsPerChat: 1,
+      jobsRunning: 3,
+      jobMaxHours: 48,
+      jobWakesInARow: 5,
+    });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
@@ -66,7 +84,7 @@ test.describe('limits the environment sets', () => {
     await expect(page.getByText('while you are away the member waits (up to 90 minutes per turn)')).toBeVisible();
   });
 
-  test('Settings stops adding accounts at RELAY_MAX_ACCOUNTS', async ({ page }) => {
+  test("Settings stops adding accounts at RELAY_MAX_ACCOUNTS, and Labs gives background jobs' limits", async ({ page, relay }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const card = page.locator('#settings-grok');
     await card.locator('summary', { hasText: 'Add an account' }).click();
@@ -74,5 +92,11 @@ test.describe('limits the environment sets', () => {
     await add.click();
     await expect(card).toContainText('Up to 2 accounts (the default one included)');
     await expect(add).toBeDisabled();
+
+    // RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS and RELAY_JOB_WAKES_IN_A_ROW, as Labs' card says them.
+    await page.goto(`${relay.base}/#/settings/labs`);
+    const jobs = page.getByRole('region', { name: 'Labs' }).getByRole('group', { name: 'Background jobs' });
+    await expect(jobs).toContainText('at most 1 at once per chat and 3 on this computer; each runs 48 hours at most');
+    await expect(jobs).toContainText('after 5 in a row without a message from you');
   });
 });

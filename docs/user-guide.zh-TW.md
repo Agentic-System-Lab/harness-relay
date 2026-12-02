@@ -16,6 +16,8 @@ npm start
 
 手邊沒有能安裝它的電腦？可以[在 GitHub Codespaces 試用](codespaces.zh-TW.md)：GitHub 雲端上一台屬於你的 Linux 機器，已經裝好七個非開源的 agent 並啟動 Harness Relay。
 
+**在 Windows 上，請用 WSL2。** 在原生 Windows 上，Claude Code 與開源 agent 都沒有沙箱：請改在 WSL2 裡執行 Harness Relay（試過 Ubuntu 24.04）。[桌面 app](#桌面-app) 預設就會替你這樣做（[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)）。從原始碼執行時，照上面的步驟在 WSL 裡安裝 Node.js、git 與 Harness Relay，再用 Windows 上的瀏覽器打開登入連結：WSL 會把 `127.0.0.1` 與 `localhost` 轉過去。在 WSL 裡，Harness Relay 執行的是 Linux 版的 CLI，設定頁會把它們裝在 WSL 裡，沙箱也和在 Linux 上一樣設定（[安裝沙箱需要的元件](#安裝沙箱需要的元件)）；你裝在 Windows 上的 CLI 不會被拿來用。詳情見[各平台的作業系統沙箱 → 在 WSL2 上](sandboxing.zh-TW.md#在-wsl2-上)。
+
 打開 `npm start` 在終端機印出的登入連結（`http://127.0.0.1:8787/#code=…`）：Harness Relay 只接受登入過的瀏覽器，所以你電腦上的其他程式，包括 agent 執行的程式碼，都無法操作它。這個連結只能用一次，一小時內有效；之後要讓另一個瀏覽器登入，請執行 `npm run login`，或使用「**設定 → 通知 → 在其他裝置打開 → 讓另一個裝置登入**」。如要查看或登出瀏覽器，請到「**設定 → 進階 → 已登入的瀏覽器**」。還沒登入的瀏覽器會顯示「**在這台裝置繼續**」和怎麼取得連結：把連結（或它的代碼）貼進「**貼上連結或代碼**」，按「**繼續**」。連結已經用過或過期時會這樣說明，並告訴你怎麼取得新的；連不上 Harness Relay 時則說明連不上。`git pull` 之後，請重新執行 `npm install` 和 `npm run build`，再執行 `npm start`。（要開發 Harness Relay 本身，改用 `npm run dev` 並打開 <http://localhost:5173>；詳見[開發者說明](developer-guide.zh-TW.md)。）
 
 側邊欄底部的圓點代表各 agent 的狀態：綠色＝可以使用、橘色＝尚未登入（開源 agent 則是還沒有模型來源）、紅色＝找不到 CLI。開源 agent 要等它的 CLI 安裝好才會出現圓點。這些圓點排成一行，後面是可用的數目（*4/11 可用*）；把滑鼠移到圓點上可以看到它的名稱與狀態，點它會打開那個 agent 的設定。圓點後面的虛線 **＋**（**加入成員**）會打開設定裡的成員清單，列出還不能用的成員和各自還缺什麼。旁邊的箭頭可以顯示名稱，再按一次就收起來；這個瀏覽器會記住你的選擇。
@@ -45,7 +47,7 @@ Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh 
 | [OpenCode](https://www.npmjs.com/package/opencode-ai)（`opencode`） | `npm install -g opencode-ai@1.19.5` | 1.19.5 | 1.4.8 |
 | [Goose](https://formulae.brew.sh/formula/block-goose-cli)（`goose`） | `brew install block-goose-cli` | 1.61.1 | 1.38.0 |
 | [Cline](https://www.npmjs.com/package/cline)（`cline`） | `npm install -g cline@3.0.74` | 3.0.74 | 3.0.0 |
-| [OpenHands](https://pypi.org/project/openhands/)（`openhands`） | `uv tool install openhands==1.16.0`（需要 [uv](https://docs.astral.sh/uv/)） | 1.16.0 | 1.12.0 |
+| [OpenHands](https://pypi.org/project/openhands/)（`openhands`） | `uv tool install --with authlib==1.9.10 openhands==1.16.0`（需要 [uv](https://docs.astral.sh/uv/)） | 1.16.0 | 1.12.0 |
 | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`pi`） | `npm install -g @earendil-works/pi-coding-agent@1.5.1`（需要 Node.js 22.19 以上） | 1.5.1 | 1.0.4 |
 
 #### 從設定頁安裝 CLI
@@ -60,7 +62,7 @@ Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh 
 
 **退回先前的版本。** 新版能執行後，被換下的那份會留在旁邊（`<cli>.previous`），新版有問題時可以退回去：卡片會寫出留著的是哪個版本，並提供「**退回 v…**」。會先問你，再立刻把那份放回來，不用下載，並刪除較新的那份；之後卡片和那位成員的那一列會再提供「**更新到 v…**」，想再用時就會裝回來。一次只留一份（每次更新都留下被換下的那份，取代先前留的），只留較早的版本，太舊而不能執行的不留；「**移除**」會連它一起刪掉。有 agent 在工作時，退回也會被拒絕。Grok、Cursor、Antigravity 與 Muse Code 裝的是它們官方安裝程式給的最新版（它們的安裝程式不能指定版本），所以卡片上不會出現這種更新；你自己安裝的那份由你自己更新。
 
-找不到安裝需要的程式（開源 agent 需要的、隨 Node.js 一起安裝的 npm；`curl`；解開 Node.js 下載檔用的 `tar`（在 Windows 上是 System32 裡的那個）；`bash`，或在 Windows 上的 Git for Windows bash 或 Windows PowerShell）時，卡片會說明缺了什麼。在 Windows 上缺少 Git Bash 時，卡片會提供「**安裝 Git**」。安裝失敗或取消都不會留下任何檔案；失敗的原因與輸出會留在卡片上，直到你再試一次。有 agent 在工作時不能移除，桌面 app 的更新也會等到沒有 CLI 正在安裝。會自行更新的 CLI（Claude Code、Cursor、Muse Code 的啟動器、Grok）照它官方更新程式的方式更新，可能寫到那個更新程式會寫的地方；在 Windows 上，Grok 會到你自己的 `%LOCALAPPDATA%` 找它安裝程式下載的那份 Git，而不是到資料夾裡找，所以請讓你的 `PATH` 上有 Git for Windows 給它用。（設定頁顯示的版本是程式自己說的，所以自己更新到比測試過的版本還新的 CLI，不會被要求換回舊版。）[GitHub codespace](codespaces.zh-TW.md) 裡已經裝好七個非開源的 CLI；開源的那幾個在那裡也一樣從設定頁安裝。Node.js 不會替你裝到 `PATH` 上：從原始碼執行時你已經有了（`npm start` 就是用它跑的），[桌面 app](#桌面-app) 則從你登入 shell 的 `PATH` 找它；沒有的話，只有上面說的、放在 CLI 資料夾裡的那一份。
+找不到安裝需要的程式（開源 agent 需要的、隨 Node.js 一起安裝的 npm；`curl`；解開 Node.js 下載檔用的 `tar`（在 Windows 上是 System32 裡的那個）；`bash`，或在 Windows 上的 Git for Windows bash 或 Windows PowerShell；在 macOS 與 Linux 上，解開 Goose 下載檔用的 `bzip2`，WSL 裡剛裝好的 Ubuntu 就沒有）時，卡片會說明缺了什麼。在 Windows 上缺少 Git Bash 時，卡片會提供「**安裝 Git**」。安裝失敗或取消都不會留下任何檔案；失敗的原因與輸出會留在卡片上，直到你再試一次。有 agent 在工作時不能移除，桌面 app 的更新也會等到沒有 CLI 正在安裝。會自行更新的 CLI（Claude Code、Cursor、Muse Code 的啟動器、Grok）照它官方更新程式的方式更新，可能寫到那個更新程式會寫的地方；在 Windows 上，Grok 會到你自己的 `%LOCALAPPDATA%` 找它安裝程式下載的那份 Git，而不是到資料夾裡找，所以請讓你的 `PATH` 上有 Git for Windows 給它用。（設定頁顯示的版本是程式自己說的，所以自己更新到比測試過的版本還新的 CLI，不會被要求換回舊版。）[GitHub codespace](codespaces.zh-TW.md) 裡已經裝好七個非開源的 CLI；開源的那幾個在那裡也一樣從設定頁安裝。Node.js 不會替你裝到 `PATH` 上：從原始碼執行時你已經有了（`npm start` 就是用它跑的），[桌面 app](#桌面-app) 則從你登入 shell 的 `PATH` 找它；沒有的話，只有上面說的、放在 CLI 資料夾裡的那一份。
 
 完全存取以外，它們在 Harness Relay 自己的沙箱中執行（[開源 agent → Harness Relay 的沙箱](open-agents.zh-TW.md#harness-relay-的沙箱)）。macOS 上不需要另外安裝（在[桌面 app](#桌面-app) 裡則需要 `PATH` 上有 Node.js 22.12 以上，或設定頁裝的那一份）；Linux 上請安裝 `bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`），Ubuntu 23.10 以上還要加上[各平台的作業系統沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)裡 `/usr/bin/bwrap` 的 AppArmor 設定檔。這些 Harness Relay 都能替你安裝：見[安裝沙箱需要的元件](#安裝沙箱需要的元件)。在原生 Windows 上它們只能以完全存取執行（要有沙箱請用 WSL2），Linux 上的 OpenCode 也一樣（Harness Relay 在那裡無法監看它的伺服器）。
 
@@ -80,7 +82,7 @@ Harness Relay 啟動 CLI 時不給它終端機，而太舊的 CLI 會把它不�
 - **macOS 與 Linux 上的桌面 app**，登入 shell 的 `PATH` 上沒有 Node.js 22.12 以上時：給 Harness Relay 自己的沙箱（開源 agent 的）用的 Node.js 26.13.1 官方版本，跟[安裝 CLI](#從設定頁安裝-cli) 時一樣核對檢查碼，放進 app 資料夾裡的 `clis/sandbox-node`，不需要系統管理員權限。它用 curl 下載，在 Linux 上要有 libatomic 才能執行：缺少其中之一時（Ubuntu 桌面版預設沒有 curl），它會先跟套件一起安裝，再放進 Node.js。
 
 這裡裝不了的東西（例如沒有系統管理員權限）不會擋住其他東西的安裝：裝完後，清單留下剩下的部分與它們的指令。
-- **Windows**：沒有要裝的。Codex 與 Copilot 的沙箱不需要另外安裝，其他 CLI 在那裡沒有沙箱（見[各平台的作業系統沙箱](sandboxing.zh-TW.md#windows)）。
+- **Windows**：沒有要裝的。Codex 與 Copilot 的沙箱不需要另外安裝，其他 CLI 在那裡沒有沙箱（見[各平台的作業系統沙箱](sandboxing.zh-TW.md#windows)）。在 WSL2 裡則和 Linux 一樣：WSL 裡剛裝好的 Ubuntu 24.04 沒有 bubblewrap、socat、ripgrep、slirp4netns 與 iptables，不需要 AppArmor 設定檔，而且 `sudo` 會要你的密碼，所以清單會列出要在 WSL 的終端機裡執行的指令（試過；[在 WSL2 上](sandboxing.zh-TW.md#在-wsl2-上)）。
 
 安裝這些元件時，不會替所有程式解除 user namespace 的限制（`kernel.apparmor_restrict_unprivileged_userns=0`），那會削弱整個系統的保護：有了 AppArmor 設定檔，Copilot 的沙箱就不需要這樣做（以 Copilot 1.0.117 試過；[各平台的作業系統沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)）。
 
@@ -132,9 +134,21 @@ npm run desktop:dist
 | 「版本」 | App 的版本（見[版本](#版本)）。 |
 | **更新到 2026-11-12…** | 有更新的版本時出現（正式版本只看正式版本；候選版本看正式版本與候選版本）：更新 app（見下方 **更新**）。更新進行中，這一項會顯示下載進度（選單開著時也會即時更新）；還有對話在回覆時，則顯示「更新已就緒，等回答結束後切換」。 |
 | **立即切換到新版…** | 更新在等回覆結束時出現：詢問後立即切換，正在回覆的對話會被中斷。 |
+| **在 WSL2 中執行（建議）** | 只在 Windows 上：伺服器在哪裡執行，在 WSL2 裡（新安裝預設開啟）或在 Windows 上。切換前會先詢問，再讓伺服器在那裡重新啟動（見下方[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)）。 |
 | **結束 Harness Relay** | 停止伺服器（它會先停止所有 agent），然後結束。 |
 
 有些 Linux 桌面會隱藏系統匣圖示（例如沒有 AppIndicator 擴充套件的 GNOME）。在那裡，再次打開 app 會顯示視窗（或啟動已停止的伺服器），視窗的選單列（Alt）除了編輯、縮放與視窗之外，還有 **在瀏覽器打開** 與 **結束**。選單的其他項目（**分享到手機**、**登入時自動啟動**、**執行時不讓電腦睡著**、**重新啟動伺服器…**、記錄檔、資料夾與更新）在那裡都用不到：請安裝 AppIndicator 擴充套件，或改用終端機（`tailscale serve`，見[用手機連線](remote-access.zh-TW.md)）。
+
+<a id="它的伺服器在-wsl2-中執行windows"></a>
+
+**它的伺服器在 WSL2 中執行（Windows）。** 在 Windows 上只有 Codex 與 Copilot 有沙箱：Claude Code 與 Grok 的指令不在沙箱裡執行，Muse Code 的指令與開源 agent 只能在完全存取下執行（[各平台的作業系統沙箱](sandboxing.zh-TW.md#各平台)）。所以 app 預設讓它的伺服器在 WSL2 裡執行，在那裡 agent 和在 Linux 上一樣有它們的 Linux 沙箱（在 Linux 上，Cursor 與 Antigravity 和在任何地方一樣沒有沙箱，OpenCode 只能用完全存取，Grok 的沙箱還沒在 WSL2 試過），[背景工作](#背景工作)也能用。它用一個自己的 WSL 發行版 `HarnessRelay`，第一次會先設定好（需要幾分鐘，會有通知告訴你）：Ubuntu 24.04（用 `wsl --install` 安裝，不論你預設的版本是什麼都裝成 WSL2）、沙箱需要的套件、一個自己的使用者，以及 Node.js 24（核對過檢查碼）；之後每週更新一次它的套件，每次啟動時，它在那裡設定的東西如果被改過，也會改回來。裡面的任何東西都無法啟動 Windows 的程式（那裡關掉了 WSL 的 interop）。它的磁碟在 `%LOCALAPPDATA%\Harness Relay\wsl`。在還沒有任何 WSL 發行版的電腦上，Windows 可能會在這段時間打開 WSL 自己的「Welcome to Windows Subsystem for Linux」視窗（在 GitHub 的 runner 上看到過）：關掉它即可。視窗、選單與更新仍然在 Windows 上；選單會顯示「在 WSL2 中執行」。
+
+- **什麼時候。** 新安裝會在 WSL2 中執行，在那裡執行過之後就一直在那裡，即使 WSL2 有一次無法啟動、改在 Windows 上執行過也一樣。第一次設定因為可能會過去的原因（下載、套件鏡像站）沒有成功時，伺服器那一次在 Windows 上執行，app 會在接下來兩次啟動時再試 WSL2（**重新啟動伺服器** 會立刻再試）；在那之前開始的對話會留在 Windows 上的伺服器。伺服器已經在 Windows 上執行過（或設定了 `RELAY_DATA_DIR`）的 app 會繼續在那裡執行（對話也在那裡），直到你在選單打開 **在 WSL2 中執行**；關掉它，伺服器就回到 Windows 上執行。兩種切換都會先詢問，再重新啟動伺服器。
+- **需要什麼。** WSL 2.4.4 以上（`wsl --version`；用 `wsl --update` 更新），以及虛擬化：沒有巢狀虛擬化的虛擬機不行（例如 Apple silicon 上 Parallels 裡的 Windows 11 on Arm）。它不會要求系統管理員權限：沒有安裝 WSL（請用系統管理員身分執行 `wsl --install --no-distribution`，再重新開機）、WSL 太舊或無法啟動時，伺服器會在 Windows 上執行，app 會說明原因，以及怎樣再試一次（用通知；如果是你自己打開 **在 WSL2 中執行**，則用對話框）。
+- **分開的東西。** 對 agent 來說，WSL2 是另一台電腦：請在那裡從設定頁重新安裝 CLI 並登入，API key 也要重新設定（加密存在資料庫裡：WSL 沒有金鑰儲存區）。它的對話與設定在發行版裡（`/home/relay/.harness-relay/data`；**打開資料夾** 會打開它），和 Windows 上那個伺服器的分開，你切回去時那些都還在。你的 Windows 環境變數不會傳過去，只有 Harness Relay 自己的（`RELAY_…`）。
+- **你的資料夾。** Windows 磁碟上的資料夾照常可用（`C:\Users\你\project` 在那裡是 `/mnt/c/Users/你/project`，沙箱在上面一樣守得住）；選擇資料夾的按鈕會打開 Windows 自己的對話框。你 Windows 上的 `AppData`（瀏覽器的設定檔、其他程式的登入、「啟動」資料夾）、文件資料夾裡 PowerShell 的資料夾（它啟動時會執行的設定檔），以及 app 在 Windows 上自己的資料夾，完全存取以外的 agent 都碰不到，就像任何系統上的瀏覽器資料夾一樣。**允許修改檔案** 會拒絕包含它們、或在它們裡面的資料夾，不論怎麼拼寫（Windows 不分大小寫，也認得短檔名，例如 `C:\Users\ANNSMI~1`）：你的 Windows 家目錄與文件資料夾都在其中，就像在任何地方拒絕家目錄一樣；請選它們裡面的專案資料夾。沙箱只依 Windows 的拼寫擋下對這些資料夾的讀取：換一種拼寫的指令仍然讀得到（能寫入的只有對話的資料夾）。請記得這一點，留意裡面放了什麼。git 在 WSL 自己的檔案系統裡比較快（在檔案總管是 `\\wsl.localhost\HarnessRelay\home\relay`）。
+- **還不支援的。** 對話的電腦（Cua）與 app 預覽的 Docker 執行環境，需要那個發行版裡有 Docker（Docker Desktop 對 `HarnessRelay` 的 WSL 整合）。Harness Relay 的瀏覽器工具需要那裡有 Chromium，而設定頁在那裡要用 `sudo` 安裝的東西需要 root：請在終端機用 `wsl -d HarnessRelay -u root -- <去掉 sudo 的指令>` 執行（Ubuntu 的 `chromium-browser` 是 snap，在那裡無法執行：請改裝 Google Chrome 的 `.deb`）。設定頁的 **在其他裝置打開** 在那裡不會給手機網址：請用選單的 **分享到手機**。Windows on Arm 沒有試過。
+- **移除它。** 解除安裝 app 不會移除發行版：`wsl --unregister HarnessRelay` 會刪除它，連同裡面的對話。
 
 **跟 `npm start` 不同的地方：**
 
@@ -142,7 +156,7 @@ npm run desktop:dist
 - **它有自己的 API key。** 使用自己的資料夾時，app 把 API key 存在金鑰儲存區的 `harness-relay-desktop` 名下，跟 `npm start` 的（`harness-relay`）分開，所以在其中一邊儲存或移除 key，不會影響另一邊。設定了 `RELAY_DATA_DIR` 時，兩者共用資料，也都使用 `harness-relay`。
 - **你的 shell 環境。** 在 macOS 與 Linux 上，app 會讀取登入 shell 設定好的環境（`~/.zshrc`、`~/.bashrc` 等檔案裡的 PATH、API key 與其他變數），所以會像終端機一樣找到 CLI。**重新啟動伺服器…** 與 **啟動伺服器** 時會再讀一次：安裝新的 CLI 或修改設定檔之後，選其中一個。在 Windows 上，app 在打開時從系統取得 PATH，並在 **重新啟動伺服器…** 與 **啟動伺服器** 時，從 Windows 重新讀取 PATH 與你的使用者變數。
 - **一律使用 127.0.0.1、port 8787。** Shell 設定檔裡的 `PORT` 或 `HOST` 是給其他程式用的，app 不會採用。要改用其他 port，先結束 app，再修改它的 `desktop.json` 裡的 `"port"`（檔案不存在時就建立它：`{ "port": 8790 }`）。`npm start` 也使用 port 8787，所以除非其中一個改用其他 port，兩者不能同時執行（`npm run dev` 使用 8789，被佔用時改用下一個空的，絕不用 8787，所以能和 app 同時執行；和 `npm start` 同時執行則要在另一個 checkout，因為一個資料夾只能有一個伺服器）。如果 port 已被佔用（例如被用 `npm start` 啟動的 Harness Relay），app 會告訴你，並讓你再試一次。
-- **上限、回合逾時與語音下載。** 有些設定是環境變數，在伺服器啟動時讀取：每個 CLI 能有幾個帳號（`RELAY_MAX_ACCOUNTS`）、一個隊伍能有幾位成員（`RELAY_MAX_TEAM_AGENTS`）、一個 agent 回合最久多長（`RELAY_TURN_TIMEOUT_MIN`），以及語音輸入從哪裡下載、檔案放在哪裡（`RELAY_VOICE_MODEL_BASE_URL`、`RELAY_VOICE_ENGINE_BASE_URL`、`RELAY_VOICE_DIR`）；[開發者指南](developer-guide.zh-TW.md#環境變數)列出了它們的預設值與範圍。在 macOS 與 Linux 上，把它們 `export` 在 shell 設定檔裡（`~/.zprofile`、`~/.bashrc` 等）。在 Windows 上，請設成*使用者*變數：在 PowerShell 執行 `setx RELAY_MAX_TEAM_AGENTS 16`，或到 **系統內容 → 環境變數 → 使用者變數**；系統變數中，app 只會重新讀取 PATH。接著選 **重新啟動伺服器…**（進行中的回覆會停止）。在 Windows 上，刪掉的變數或系統變數，要結束 app 再重新打開才會生效。值不合法時伺服器不會啟動，app 的訊息會說明是哪一個。
+- **上限、回合逾時與語音下載。** 有些設定是環境變數，在伺服器啟動時讀取：每個 CLI 能有幾個帳號（`RELAY_MAX_ACCOUNTS`）、一個隊伍能有幾位成員（`RELAY_MAX_TEAM_AGENTS`）、一個 agent 回合最久多長（`RELAY_TURN_TIMEOUT_MIN`）、[背景工作](#背景工作)同時能跑幾個、最久跑多久、連續叫醒對話幾次（`RELAY_JOBS_PER_CHAT`、`RELAY_JOBS_RUNNING`、`RELAY_JOB_MAX_HOURS`、`RELAY_JOB_WAKES_IN_A_ROW`），以及語音輸入從哪裡下載、檔案放在哪裡（`RELAY_VOICE_MODEL_BASE_URL`、`RELAY_VOICE_ENGINE_BASE_URL`、`RELAY_VOICE_DIR`）；[開發者指南](developer-guide.zh-TW.md#環境變數)列出了它們的預設值與範圍。在 macOS 與 Linux 上，把它們 `export` 在 shell 設定檔裡（`~/.zprofile`、`~/.bashrc` 等）。在 Windows 上，請設成*使用者*變數：在 PowerShell 執行 `setx RELAY_MAX_TEAM_AGENTS 16`，或到 **系統內容 → 環境變數 → 使用者變數**；系統變數中，app 只會重新讀取 PATH。接著選 **重新啟動伺服器…**（進行中的回覆會停止）。在 Windows 上，刪掉的變數或系統變數，要結束 app 再重新打開才會生效。值不合法時伺服器不會啟動，app 的訊息會說明是哪一個。
 - **預設資料夾**是你的家目錄，直到你在設定中修改。編輯模式不接受家目錄本身（agent 會在不詢問的情況下修改你的 shell 與工具設定）：編輯模式的對話請選一個專案資料夾。
 - **伺服器的記錄檔**在 macOS 是 `~/Library/Logs/Harness Relay/server.log`，在 Windows 與 Linux 是 app 資料夾裡的 `logs/server.log`。
 - **macOS 可能會詢問** Harness Relay 能否存取「文件」或「桌面」等資料夾（agent 第一次在那裡工作時）、能否使用麥克風（第一次使用語音輸入時），以及更新後能否使用鑰匙圈裡它的金鑰。詢問的對象是這個 app，因為 agent 在它裡面執行。請選 **允許**（或 **永遠允許**）。
@@ -164,7 +178,7 @@ Harness Relay 更新時開著的聊天頁面，會在一分鐘內（或你回到
 
 1. 關掉 **登入時自動啟動**；如果分享過到手機，停止分享（`tailscale serve --https=443 off`，或 app 說它用的那個 HTTPS port：見[用手機連線](remote-access.zh-TW.md#安全性)），再結束 app。
 2. 移除 app：把 Harness Relay 從「應用程式」拖到垃圾桶（macOS）；**設定 → 應用程式**（**已安裝的應用程式**，Windows 10 是 **應用程式與功能**）→ Harness Relay → **解除安裝**（Windows）；刪除 AppImage（Linux）。
-3. 要連資料一起移除：刪除 app 的資料夾，在 macOS 上還有 `~/Library/Logs/Harness Relay`。API key 與 MCP 伺服器的祕密值在金鑰儲存區的 `harness-relay-desktop` 名下（macOS 的「鑰匙圈存取」、Windows 的認證管理員，或 Linux 的 keyring）：刪除這些項目。在 Linux 上，關掉 **登入時自動啟動** 後，`~/.config/autostart/harness-relay.desktop` 就會被刪除。
+3. 要連資料一起移除：刪除 app 的資料夾，在 macOS 上還有 `~/Library/Logs/Harness Relay`；在 Windows 上，`wsl --unregister HarnessRelay` 會刪除 app 的 WSL2 發行版，連同它的伺服器存在裡面的對話與 API key（存在那裡的資料庫裡），`%LOCALAPPDATA%\Harness Relay` 則是它磁碟所在的資料夾。API key 與 MCP 伺服器的祕密值在金鑰儲存區的 `harness-relay-desktop` 名下（macOS 的「鑰匙圈存取」、Windows 的認證管理員，或 Linux 的 keyring）：刪除這些項目。在 Linux 上，關掉 **登入時自動啟動** 後，`~/.config/autostart/harness-relay.desktop` 就會被刪除。
 
 ### 版本
 
@@ -551,14 +565,24 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
 
 ### 實驗室
 
-**設定 → 進階 → 實驗室**是最後一張卡片，放的是還在試驗中的功能，每一項都要你開啟才會使用：成員使用 Harness Relay 自己工具的方式。（[長期記憶](#長期記憶)與[主動提議探索](#主動提議探索)以前在這裡，現在屬於[首席成員](#首席成員)，預設開啟。）使用工具的方式（**成員怎麼使用 Harness Relay 的工具**）一次只能開一種；改了以後，從成員的下一個回合開始生效。它們只改變成員使用上面這些 Harness Relay 自己工具的方式，所以成員要先拿到其中一些工具。在那裡儲存選擇之前，由環境變數 `RELAY_RUN_CODE` 與 `RELAY_RLM` 決定，見[開發者指南](developer-guide.zh-TW.md#環境變數)。[看電腦上的實驗室](../site/assets/media/docs/tools-labs-desktop-zh-TW.webp) · [看手機上的實驗室](../site/assets/media/docs/tools-labs-phone-zh-TW.webp)
+**設定 → 進階 → 實驗室**是最後一張卡片，放的是還在試驗中的功能，每一項都要你開啟才會使用：成員使用 Harness Relay 自己工具的方式，以及[背景工作](#背景工作)。（[長期記憶](#長期記憶)與[主動提議探索](#主動提議探索)以前在這裡，現在屬於[首席成員](#首席成員)，預設開啟。）使用工具的方式（**成員怎麼使用 Harness Relay 的工具**）一次只能開一種；改了以後，從成員的下一個回合開始生效。它們只改變成員使用上面這些 Harness Relay 自己工具的方式，所以成員要先拿到其中一些工具。在那裡儲存選擇之前，由環境變數 `RELAY_RUN_CODE` 與 `RELAY_RLM` 決定，見[開發者指南](developer-guide.zh-TW.md#環境變數)。[看電腦上的實驗室](../site/assets/media/docs/tools-labs-desktop-zh-TW.webp) · [看手機上的實驗室](../site/assets/media/docs/tools-labs-phone-zh-TW.webp)
 
 - **讓成員寫程式來用工具（CodeAct）。** 成員會拿到 `run_code`：它們可以交給 Harness Relay 一段簡短的 JavaScript 程式，把這些工具當成函式呼叫，一步就看完許多郵件或網頁、只留下重要的，而不必一次呼叫一個。程式發出的每個呼叫都和成員自己呼叫時一樣決定：讀取直接執行，改變外部的東西會問你（卡片會說明是程式碼提出的），會送到別人那裡的東西在待送出匣等你。一次執行裡，程式詢問你與使用待送出匣合計最多 5 次（瀏覽器詢問還沒開過的網站也算在內），超過之後不會再問你，直接告訴程式不行。等你回答的時間合計滿 10 分鐘，這次執行就會停止，程式沒有等的呼叫也一樣。不論聊天的權限為何，包括完全存取，程式都跑在 Harness Relay 自己的沙箱裡：不能修改任何檔案、連不上網路、拿不到你的任何 API 金鑰，預設一分鐘後就會停止（你回答的時間不算）。它讀得到你的帳號讀得到的東西，受保護的資料夾除外（見[沙箱](sandboxing.zh-TW.md)），找到的內容只交給成員。
 - **分段閱讀長文字（RLM）。** 包含上一種的全部，再加上：程式可以在成員這一回合剩下的時間裡保留一段長文字，一次就其中一段詢問你選的模型，再把回答組合起來，就像 Recursive Language Models。這樣成員就能看完一份長文件、整個信箱或一份 log，不必自己全部讀進來。在卡片上選模型，寫成**設定 → 成員 → 模型連線**裡的 `<backend>/<model>`（`anthropic/claude-haiku-5-5`，或你自己伺服器的 `homelab/…`）；便宜、快速的模型通常就夠了。Harness Relay 自己詢問那個模型，沒有工具，金鑰只送到那個模型自己的伺服器，絕不進到沙箱裡。每個問題都用那個模型的金鑰計費：成員一個回合最多 100 個，同時 4 個，每次執行預設 5 分鐘後停止。它們的 token 數會顯示在工具的結果裡，不算進回覆的費用。小模型可能漏掉細節，分段閱讀也可能錯過段落之間的關聯。
 
   除了模型連線，**透過什麼來問**也可以選你的某個 **Claude Code**、**Copilot** 或 **Muse Code** 帳號，這樣問題就算在那個帳號的方案額度上，不需要 API 金鑰；模型留空就用帳號的預設模型，也可以指定一個（例如 Claude Code 的 `haiku`）。這時每個問題都會啟動一次那個 CLI，拿掉它所有的工具、MCP 伺服器、技能和 hooks，它要求的一切都拒絕，在它自己的一個空資料夾裡執行，也不留下工作階段，所以每題多花幾秒（用 Claude Code 與 Copilot 量到每題 3 到 5 秒）。只提供這三個：Harness Relay 能讓它們完全沒有工具地執行，而模型讀的文字常是外來的，這點很重要。CLI 回報的費用（Claude Code 的）會加進回覆的費用。這裡不能選你自己端點的模型：CLI 會把問題送到它自己的服務，所以請透過那個端點的模型連線來問。不管哪一種，子模型都不會有工具：工具由程式自己呼叫，再把結果交給模型讀。
 
-兩種都不能在 Windows 上使用，在 Harness Relay 自己的沙箱啟動不了的地方也不行（Linux 上需要 bubblewrap，可以在**設定 → 進階 → 沙箱**安裝）；卡片上會說明。
+兩種都不能在原生 Windows 上使用（在 WSL2 裡可以，桌面 App 預設就把伺服器放在那裡），在 Harness Relay 自己的沙箱啟動不了的地方也不行（Linux 上需要 bubblewrap，可以在**設定 → 進階 → 沙箱**安裝）；卡片上會說明。
+
+<a id="背景工作"></a>
+
+**背景工作**是卡片的第二部分，有自己的開關（**讓成員啟動背景工作**），跟上面的方式分開；卡片右下角唯一的**儲存**會存下你改過的那一項（只改開關時，環境變數選的方式維持原樣）。開啟後，可以修改檔案的對話裡的成員會拿到 Harness Relay 的 `job_start` 工具：把要跑很久的指令（訓練模型、很長的測試、跑分）交給 Harness Relay，在成員的回合之外執行，這一回合可以先結束。成員回覆裡的卡片會顯示指令、在哪裡執行、跑了多久、目前的輸出，以及**停止**。結束時，卡片會說它怎麼結束，如果它在結果資料夾留下 `metrics.json` 也會顯示內容；Harness Relay 會送出一則自己的訊息，標著**Harness Relay 送出**，`@` 啟動它的成員，告訴它工作怎麼結束和輸出的最後一段：這會叫醒成員，讓它接著做（看結果、修正、再跑下一輪）。團隊正在工作、在等你回答，或被沒通過的團隊檢查擋住時，這則訊息會跟你的訊息一樣在佇列裡等。在一般對話、自動任務的對話和專案的對話裡都一樣：被叫醒的是啟動工作的那個對話裡的成員。
+
+- 低於**完全存取**時，每次啟動都會先問你，跟會改變東西的工具一樣（**一律允許**讓成員不必問就能啟動，沒人看著的自動任務執行也可以；**幫我核准**則由主成員審查）。工作在 Harness Relay 自己的沙箱裡執行：讀得到工作目錄但不能修改，只能寫入自己的結果資料夾（`$RELAY_JOB_OUT`，在 Harness Relay 的資料資料夾裡）和暫存資料夾，而且沒有網路，所以成員要先在自己的回合裡裝好需要的東西。**完全存取**時不經沙箱，跟成員一樣。唯讀對話沒有背景工作。
+- 每個對話同時最多跑 2 個、整台電腦最多 4 個；每個到時間上限就會停止（預設 1 小時，成員可以指定別的，最多 24 小時）。完整的輸出保存在結果旁邊的 log 裡（前 10 MB）。
+- 每次結束都會叫醒成員多跑一輪，用掉你的方案額度或金鑰：在你沒有傳訊息的情況下連續叫醒 10 次後，對話會說明，直到你傳訊息前都不再叫醒。成員可以要求不叫醒，你在卡片上停止的工作也不會叫醒任何人。
+- 上面這些數字是預設值：可以用伺服器啟動時讀取的環境變數改（`RELAY_JOBS_PER_CHAT`、`RELAY_JOBS_RUNNING`、`RELAY_JOB_MAX_HOURS`、`RELAY_JOB_WAKES_IN_A_ROW`；設定方式見[桌面 app](#桌面-app)，範圍見[開發者指南](developer-guide.zh-TW.md#環境變數)），實驗室裡的卡片會顯示目前生效的值。
+- 背景工作不會比 Harness Relay 活得久：它停止（或桌面 App 更新，更新會等它們）時，還在跑的工作都會停止，卡片上會說明。刪除對話會停止它的工作並刪掉結果。在 Windows 上，只有伺服器在 WSL2 裡執行時才能用（桌面 App 預設就是這樣，見[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)），和在 Linux 上一樣；伺服器在 Windows 本身執行時不能用，那裡沒有給它們的沙箱（實驗室會這樣說明）。
 
 <a id="agent-的-session各-cli-自己的資料夾與-agentsview"></a>
 
@@ -1238,6 +1262,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 | 「模型來源…在這台電腦上，卻沒有寫連接埠」 | 在端點的網址加上伺服器的埠號（例如 `http://localhost:11434/v1`）。 |
 | 「Harness Relay 自己的沙箱無法啟動」或「需要…」 | 在 Linux 上安裝 `bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`），Ubuntu 23.10 以上再加上[各平台的作業系統沙箱](sandboxing.zh-TW.md#在-linux-上)裡的 AppArmor 設定檔。在 macOS 上，請從一般的終端機啟動 Harness Relay，而不是從另一個沙箱裡。或改用完全存取。 |
 | 開源 agent 在 Windows 上無法執行 | 它的沙箱在原生 Windows 上無法使用：請在 WSL2 中執行 Harness Relay，或改用完全存取。 |
+| 在 WSL2 裡，你裝在 Windows 上的 CLI 顯示「未安裝」 | WSL 裡的 Harness Relay 執行 Linux 版的 CLI，而且只在 PATH 的 Linux 資料夾裡找它們：請把它裝在 WSL 裡，從設定頁它的卡片安裝，或照上面的表格安裝。 |
 | 在 Windows 上，CLI 說它是 Harness Relay 無法啟動的腳本 | Harness Relay 只啟動程式，從不經過 shell。它會讀 npm 的 `.cmd` 包裝檔（包括 Copilot 的 `copilot.cmd`，試過）、Cursor 的啟動檔與 Muse Code 的啟動檔，找出它們執行的程式；其他 `.cmd` 或 `.bat`，請在「設定」中把這個 CLI 的路徑改成它執行的程式（`.exe`）。 |
 | 在 Windows 上，Pi 的指令失敗並顯示「No bash shell found」 | Pi 在 bash 中執行指令：請安裝 [Git for Windows](https://git-scm.com/download/win)（MinGit 沒有 bash），或把其他的 bash 放上 PATH（MSYS2、Cygwin），或在 Pi 的 `settings.json` 設定 `shellPath`。 |
 | 開源 agent 詢問要連到 github.com 之類的主機 | 它的沙箱會詢問模型來源以外的主機。例如 OpenCode 在沒有安裝 `rg` 時，會從 GitHub 下載 ripgrep：請安裝 ripgrep，或允許它。 |

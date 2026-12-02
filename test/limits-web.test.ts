@@ -9,10 +9,12 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 describe("the server's limits in the UI", () => {
   it('gives the defaults until the server answers, then its limits, telling listeners only of a change', async () => {
     const answers: Array<ServerLimits | Error> = [
-      { maxAccounts: 3, maxTeamAgents: 12, turnTimeoutMinutes: 90 },
-      { maxAccounts: 3, maxTeamAgents: 12, turnTimeoutMinutes: 90 },
+      { ...DEFAULT_LIMITS, maxAccounts: 3, maxTeamAgents: 12, turnTimeoutMinutes: 90 },
+      { ...DEFAULT_LIMITS, maxAccounts: 3, maxTeamAgents: 12, turnTimeoutMinutes: 90 },
       new Error('signed out'),
-      { maxAccounts: 3, maxTeamAgents: 16, turnTimeoutMinutes: 90 },
+      { ...DEFAULT_LIMITS, maxAccounts: 3, maxTeamAgents: 16, turnTimeoutMinutes: 90 },
+      // Only a background job's limit changed (`RELAY_JOB_MAX_HOURS`): that is a change too.
+      { ...DEFAULT_LIMITS, maxAccounts: 3, maxTeamAgents: 16, turnTimeoutMinutes: 90, jobMaxHours: 72 },
     ];
     const load = vi.fn(async () => {
       const next = answers.shift()!;
@@ -26,7 +28,7 @@ describe("the server's limits in the UI", () => {
     const heard = vi.fn();
     const off = store.subscribe(heard);
     await settle();
-    expect(store.get()).toEqual({ maxAccounts: 3, maxTeamAgents: 12, turnTimeoutMinutes: 90 });
+    expect(store.get()).toEqual({ ...DEFAULT_LIMITS, maxAccounts: 3, maxTeamAgents: 12, turnTimeoutMinutes: 90 });
     expect(heard).toHaveBeenCalledTimes(1);
 
     // The same again: nothing to hear, and the same object (useSyncExternalStore's snapshot).
@@ -45,6 +47,10 @@ describe("the server's limits in the UI", () => {
     expect(store.get().maxTeamAgents).toBe(16);
     expect(heard).toHaveBeenCalledTimes(2);
     expect(load).toHaveBeenCalledTimes(4);
+    store.refresh();
+    await settle();
+    expect(store.get().jobMaxHours).toBe(72);
+    expect(heard).toHaveBeenCalledTimes(3);
     off();
   });
 
@@ -92,5 +98,20 @@ describe("the server's limits in the UI", () => {
     ]);
     const zh = (m: number) => zhTW.schedule.approvalsHint.ask(m).match(/每一回合最多 (.+)）/)?.[1];
     expect([10080, DEFAULT_LIMITS.turnTimeoutMinutes, 120, 90].map(zh)).toEqual(['7 天', '1 天', '2 小時', '90 分鐘']);
+  });
+
+  it("gives Labs' background jobs the limits the server's environment sets, in both languages", () => {
+    const of = (l: ServerLimits) => ({ perChat: l.jobsPerChat, running: l.jobsRunning, hours: l.jobMaxHours, wakes: l.jobWakesInARow });
+    expect(en.labs.jobs.costs(of(DEFAULT_LIMITS)).join('\n')).toContain(
+      'at most 2 at once per chat and 4 on this computer; each runs 24 hours at most',
+    );
+    expect(en.labs.jobs.costs(of(DEFAULT_LIMITS)).join('\n')).toContain('after 10 in a row without a message from you');
+    const set = { ...DEFAULT_LIMITS, jobsPerChat: 1, jobsRunning: 8, jobMaxHours: 1, jobWakesInARow: 3 };
+    const english = en.labs.jobs.costs(of(set)).join('\n');
+    expect(english).toContain('at most 1 at once per chat and 8 on this computer; each runs 1 hour at most');
+    expect(english).toContain('after 3 in a row without a message from you');
+    const chinese = zhTW.labs.jobs.costs(of(set)).join('\n');
+    expect(chinese).toContain('每個對話最多同時 1 個，整台電腦最多 8 個；每個最多跑 1 小時');
+    expect(chinese).toContain('連續 3 次沒有你的訊息就不再叫醒');
   });
 });

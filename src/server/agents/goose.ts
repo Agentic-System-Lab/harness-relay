@@ -38,6 +38,7 @@ import { API_BACKEND_HOST, backendLabel, urlHost, type BackendRun } from '../bac
 import { runLimits, SHORT_CONTEXT, toolOutputChars } from '../contextWindow';
 import type { TokenLimits } from '../../shared/types';
 import { commandLine, parseCommandLine, parseShellSyntax } from '../commands';
+import { searchDirs } from '../executable';
 import { t } from '../i18n';
 import type { NativeProbe } from '../native';
 import { openRunDatabase, openSqliteFile, plainDatabaseFiles, readRunDatabase, transaction } from '../db';
@@ -403,7 +404,7 @@ export function gooseShellEnv(realHome: string, bash: string): Record<string, st
 
 /** bash on PATH (as Goose would pick it), else /bin/sh. */
 export function findBash(path = process.env.PATH ?? ''): string {
-  for (const dir of path.split(delimiter).filter(Boolean)) {
+  for (const dir of delimiter === ':' ? searchDirs(path) : path.split(delimiter).filter(Boolean)) {
     const candidate = join(dir, 'bash');
     try {
       if (statSync(candidate).isFile()) return candidate;

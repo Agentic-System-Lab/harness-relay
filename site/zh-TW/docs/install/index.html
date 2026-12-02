@@ -419,6 +419,10 @@
                 <td>重新啟動 Harness Relay，例如在終端機裝好一位成員的程式之後。正在進行的回覆會停止。</td>
               </tr>
               <tr>
+                <th scope="row"><span class="keep">在 WSL2 中執行（建議）</span></th>
+                <td>只在 Windows 上：讓 Harness Relay 在 WSL2 中執行，在那裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱裡執行（Cursor 與 Antigravity 在哪裡都沒有沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。新安裝預設開啟；見<a href="#sandbox-requirements">沙箱需要的東西</a>。</td>
+              </tr>
+              <tr>
                 <th scope="row"><span class="keep">更新到 …</span></th>
                 <td>有新版本時出現：見<a href="#updates">更新</a>。</td>
               </tr>
@@ -490,7 +494,7 @@
             </li>
             <li>
               要連對話與設定一起移除，刪除 app 的資料夾：macOS 的 <code>~/Library/Application Support/Harness Relay</code>（還有 <code>~/Library/Logs/Harness Relay</code>）、Windows 的
-              <code>%APPDATA%\Harness Relay</code>、Linux 的 <code>~/.config/Harness Relay</code>。你的 API key 在系統金鑰儲存區的 <code>harness-relay-desktop</code>
+              <code>%APPDATA%\Harness Relay</code>（WSL2 的部分，請在終端機執行 <code>wsl --unregister HarnessRelay</code>）、Linux 的 <code>~/.config/Harness Relay</code>。你的 API key 在系統金鑰儲存區的 <code>harness-relay-desktop</code>
               名下（macOS 的「鑰匙圈存取」、Windows 的認證管理員，或 Linux 的 keyring）：刪除這些項目。
             </li>
           </ol>
@@ -521,7 +525,8 @@
             <p>
               除非你給對話完全存取，大多數成員執行的指令都在系統的沙箱裡，只能寫入對話的資料夾。這台電腦缺少沙箱需要的東西時，按<b>新對話</b>會先跳出一個列出缺少項目的對話框。請選<b>安裝（強烈建議）</b>：在
               Linux 上它會詢問系統管理員密碼（或給你一行在終端機執行的指令），再安裝套件；按<b>先不要</b>則關掉它。同樣的清單與<b>安裝</b>按鈕，一直都在<b>設定 → 進階 → 沙箱</b>。在 Windows
-              上不需要安裝任何東西：那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要。
+              上，新安裝的 app 會讓 Harness Relay 在 WSL2 中執行，第一次會自己在那裡把沙箱設定好（需要幾分鐘：它會下載 Ubuntu 與 Node.js）；請像在另一台電腦上一樣，從設定頁在那裡安裝成員並登入。WSL2
+              無法執行時（沒有虛擬化，或沒有安裝 WSL），它會改在 Windows 上執行並說明原因：那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要。選單的<b>在 WSL2 中執行</b>可以切換兩者。
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>

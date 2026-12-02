@@ -733,6 +733,9 @@ export const api = {
   /** Try a saved fixed command (in the background: its card follows it). */
   tryCommand: (id: string, commandId: string, b: { extra?: string; stdin?: string; confirm?: boolean }) =>
     request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/commands/${encodeURIComponent(commandId)}/try`, b),
+  /** Stop a background job of this chat (its card's Stop). */
+  stopJob: (id: string, jobId: string) =>
+    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}/stop`, {}),
   /** Stop a fixed command's run that this chat's card follows. */
   stopCommand: (id: string, commandId: string) =>
     request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/commands/${encodeURIComponent(commandId)}/stop`, {}),
@@ -980,6 +983,8 @@ export const api = {
   // Settings → Advanced → Labs
   labs: () => request<LabsView>('GET', '/api/labs'),
   updateLabs: (b: LabSettings) => request<LabsView>('PUT', '/api/labs', b),
+  /** Background jobs on or off (Settings → Advanced → Labs), apart from the mode. */
+  updateLabsJobs: (on: boolean) => request<LabsView>('PUT', '/api/labs/jobs', { on }),
   endpointModels: (b: { baseUrl: string; endpointId?: string; apiKey?: string | null }, signal?: AbortSignal) =>
     request<{ models: string[] }>('POST', '/api/backends/endpoint-models', b, signal),
   setBackendKey: (id: ApiBackend, apiKey: string | null) => request<ModelBackendsView>('PUT', `/api/backends/${id}`, { apiKey }),

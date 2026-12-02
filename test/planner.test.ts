@@ -656,11 +656,19 @@ describe('a question in a conversation', () => {
       }),
       msg({ author: { kind: 'agent', agentId: 'b1' }, agentName: 'Bob', provider: 'codex', parts: text('[PASS]'), passed: true }),
       msg({ author: { kind: 'agent', agentId: 'b1' }, agentName: 'Bob', provider: 'codex', parts: text('x'.repeat(5000)) }),
+      // A background job's end, which Harness Relay sends: never the user's words.
+      msg({
+        author: { kind: 'user' },
+        parts: text('@Bob The background job "train" ended: succeeded.'),
+        event: 'ended',
+        eventSource: 'job',
+      }),
     ]);
     expect(history.split('\n\n')).toEqual([
       '[User]: Look at this\n(Attached files: log.txt)',
       '[@Alice (Claude Code)]: Found it.',
       `[@Bob (Codex)]: ${'x'.repeat(1499)}…`,
+      '[Harness Relay (a background job ended)]: @Bob The background job "train" ended: succeeded.',
     ]);
     // A long conversation: the latest messages are kept.
     const long = historyForLead(
