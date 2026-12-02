@@ -1239,6 +1239,12 @@ A project splits a complex task into several subtasks (chats). The board lists e
 - **Project goal inputs.** When creating a project, you can select apps, attach files or folders, or dictate the goal with the microphone. The board lists the attachments below the goal for download.
 - **Make it a plain group again**: **Make it a plain group** in the project's **⋯** in the sidebar. Members stop seeing the project, and the board's cards and the project messages are deleted (asked first); the group keeps its goal. Deleting a project (**Delete project** in its **⋯**) deletes its board and messages; its chats move back to **Chats**, unless you tick **Also delete the N chats in it** in its dialog, which deletes them too, with the changes they have not shared. Neither deletes a folder: the project's folder stays on disk, the chats you kept working on in it as ordinary chats.
 
+![Weekly summary project with 25% progress and a request for the user.](../site/assets/media/docs/conversations-task-board-en.webp)
+
+![In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save.](../site/assets/media/docs/conversations-project-card-edit-en.webp)
+
+![Project message search shows one result for “decisions” addressed to Me. The matching word is highlighted.](../site/assets/media/docs/conversations-project-message-search-en.webp)
+
 ### Search
 
 Click **Search** under **New chat** and type. Conversations whose title or messages — what you and the agents wrote, and what the lead member's reviews say (their summary, notes, quoted words and steps) — contain every word you typed are listed in place of the groups, ignoring case: those whose title matches first, then the most recent. Each result shows where it matched, with the words highlighted, its group, the conversation it was branched from (if it was) and how many messages match. Click one to open it; press Escape or × to go back to the groups. Chinese works without spaces: any part of a word matches.
