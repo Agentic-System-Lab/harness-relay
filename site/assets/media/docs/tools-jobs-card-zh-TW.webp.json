@@ -1,4 +1,4 @@
 {
   "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. A background job's card in a member's reply, on the docs' meeting-notes task: transcribe-week (sh transcribe.sh, a sample script printing four meetings transcribed and writing a metrics.json of 4 meetings, 187 minutes and 13 action items) started by the end-to-end tests' stand-in Claude Code in an Allow file changes chat on a sample folder meeting-notes, allowed once, run in Harness Relay's own sandbox, ended Succeeded with its metrics.json and the end of its output, and the member woken. Isolated local server with temporary folders. Language zh-TW, viewport 1100 × 1000, device scale factor 2. Encoded with cwebp -q 86.",
-  "createdAt": "2026-12-02T08:17:10.000Z"
+  "createdAt": "2026-12-02T09:37:29.000Z"
 }
