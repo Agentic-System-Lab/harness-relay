@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Conversation, ConversationSchedule, JobPart, TeamPreset } from '../src/shared/types';
 import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } from '../src/server/db';
+import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { projectInputsRoot, protectedReads } from '../src/server/protect';
 import type { SecretStore } from '../src/server/secrets';
 import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
@@ -33,6 +35,21 @@ function reopen(): Database {
   db.close();
   db = openDatabase(file);
   return db;
+}
+
+/** Restore the project tables from schema 54 before replaying migrations against older databases. */
+function restoreProjectSchema54(): void {
+  const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'task_updated_*'").all();
+  for (const { name } of triggers) db.exec(`DROP TRIGGER "${String(name).replace(/"/g, '""')}"`);
+  db.exec(`DROP TRIGGER project_goal_review;
+           ALTER TABLE messages DROP COLUMN suggested;
+           DROP TABLE project_adjustments;
+           DROP INDEX task_messages_history;
+           DROP INDEX task_messages_pending;
+           ALTER TABLE task_messages DROP COLUMN history_order;
+           ALTER TABLE task_messages DROP COLUMN handled_at;
+           ALTER TABLE task_messages DROP COLUMN to_user;
+           ALTER TABLE conversation_groups DROP COLUMN task_updated_at;`);
 }
 
 function sampleConversation(): Conversation {
@@ -100,6 +117,82 @@ describe('Store (SQLite)', () => {
     conv.messages.push(userMsg, agentMsg, followUp);
     for (const m of [userMsg, agentMsg, followUp]) store.saveMessage(conv.id, m, true);
     expect(new Store(reopen()).get(conv.id)!.messages.map((m) => m.parts)).toEqual([userMsg.parts, agentMsg.parts, followUp.parts]);
+  });
+
+  it('recovers recorded lead-authored openings during migration and preserves later messages with the same wording as human', () => {
+    const store = new Store(db);
+    const prompt = 'Inspect the importer';
+    const thread = { title: 'Importer', purpose: 'Review imports', message: prompt };
+    for (const id of ['auto', 'review', 'adjust', 'waiting', 'explore']) {
+      store.createGroup({ id, name: id });
+      store.setTaskGroup(id, true, 'Release');
+      const chat = 'chat-' + id;
+      const message = (suffix: string): ChatMessage => ({ ...userMsg, id: chat + suffix, parts: [{ type: 'text', text: prompt }] });
+      store.create({ ...sampleConversation(), id: chat, messages: [message('1'), message('2')] });
+      if (id !== 'waiting' && id !== 'explore') store.recordTask({ scope: 'project-plan', id: chat, digest: chat }, chat, false);
+      if (id === 'explore') {
+        store.saveSuggestion({
+          id: 's',
+          topic: 'Imports',
+          why: 'A follow-up',
+          prompt,
+          sources: [],
+          state: 'explored',
+          read: true,
+          conversationId: chat,
+          createdAt: 1,
+        });
+      } else if (id === 'adjust' || id === 'waiting') {
+        store.setAdjustments(id, {
+          state: 'applying',
+          at: 1,
+          version: 'v',
+          items: [
+            { kind: 'add', id: 'other', ...thread, message: 'Unused', reason: 'Unused' },
+            { kind: 'add', id: 'selected', ...thread, reason: 'Needed' },
+          ],
+          launch: { ids: [chat], selected: ['selected'], complete: true },
+        });
+      } else {
+        store.setTaskPlan(id, {
+          state: 'starting',
+          at: 1,
+          version: 'v',
+          mode: id === 'auto' ? 'auto' : 'review',
+          threads: [thread],
+          launch: { ids: [chat], suggested: id === 'auto', complete: true },
+        });
+      }
+    }
+    // A legacy exploration whose suggestion has aged out still carries Relay's own opening note.
+    store.create({
+      ...sampleConversation(),
+      id: 'aged-out',
+      messages: [
+        {
+          ...userMsg,
+          id: 'origin',
+          author: { kind: 'system' },
+          parts: [{ type: 'text', text: '首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：過去的討論' }],
+        },
+        { ...userMsg, id: 'lead-opening' },
+        { ...userMsg, id: 'human-follow-up' },
+      ],
+    });
+    db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
+      ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested; PRAGMA user_version = 57;`);
+    const read = new Store(reopen());
+    for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
+      expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
+        id === 'review' || id === 'waiting' ? undefined : true,
+        undefined,
+      ]);
+    }
+    expect(read.get('chat-auto')!.messages[0]?.openingSource).toBe('project');
+    expect(read.get('chat-adjust')!.messages[0]?.openingSource).toBe('project');
+    expect(read.get('chat-explore')!.messages[0]?.openingSource).toBe('exploration');
+    expect(read.get('aged-out')!.messages.map((m) => m.openingSource)).toEqual([undefined, 'exploration', undefined]);
+    expect(read.acceptedAdjustments('adjust')).toEqual({ version: 'v', selected: ['selected'], ids: ['chat-adjust'] });
   });
 
   it("reads a conversation's working directory, and every one's, without loading them (the computers go by them)", () => {
@@ -195,6 +288,126 @@ describe('Store (SQLite)', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM messages').get()).toEqual({ n: 0 });
   });
 
+  it('persists outstanding and handled requests across restarts and clears them with their project', () => {
+    let store = new Store(db);
+    for (const id of ['delete', 'demote']) {
+      store.createGroup({ id, name: id });
+      store.setTaskGroup(id, true, 'Ship', 1000);
+      const pending = store.addTaskMessage(id, { toUser: true, text: 'Pick a name' }, 2000);
+      const other = store.addTaskMessage(id, { toUser: true, text: 'Review the draft' }, 2100);
+      store = new Store(reopen());
+      expect(store.taskBoard(id)?.pendingForUser).toEqual([pending, other]);
+      expect(store.handleTaskMessage(id, pending.id, 3000)).toBe(true);
+      expect(store.handleTaskMessage(id, pending.id, 4000)).toBe(true);
+      store = new Store(reopen());
+      expect(store.taskBoard(id)).toMatchObject({
+        pendingForUser: [other],
+        messages: [{ ...pending, handledAt: 3000 }, other],
+        updatedAt: 3000,
+      });
+    }
+    store.deleteGroup('delete');
+    store.setTaskGroup('demote', false);
+    store.setTaskGroup('demote', true, 'Start again');
+    store = new Store(reopen());
+    expect(store.taskMessages('delete', 'all')).toEqual([]);
+    expect(store.taskBoard('demote')).toMatchObject({ pendingForUser: [], messages: [] });
+  });
+
+  it('backfills project activity from creation, cards, messages, plans and chats on upgrade', () => {
+    const store = new Store(db);
+    for (const group of ['created', 'cards', 'messages', 'plan', 'chats', 'plain']) {
+      store.createGroup({ id: group, name: group });
+      if (group !== 'plain') store.setTaskGroup(group, true, 'Work', 1000);
+    }
+    store.addTaskCard('cards', { title: 'Check', status: 'todo', author: { kind: 'user' } }, 3000);
+    store.addTaskMessage('messages', { text: 'Ready' }, 4000);
+    store.setTaskPlan('plan', { state: 'planning', mode: 'review', at: 5000 });
+    const chat = { ...sampleConversation(), updatedAt: 6000 };
+    store.create(chat);
+    store.moveToGroup(chat.id, 'chats');
+    restoreProjectSchema54();
+    db.exec('PRAGMA user_version = 54');
+    const migrated = new Store(reopen());
+    expect(['created', 'cards', 'messages', 'plan', 'chats', 'plain'].map((id) => migrated.taskBoard(id)?.updatedAt)).toEqual([
+      1000,
+      3000,
+      4000,
+      5000,
+      6000,
+      undefined,
+    ]);
+  });
+
+  it('persists effective project changes across reads, retries, deletion, reopening and conversion', () => {
+    let now = 1000;
+    // Triggers and store methods take the same controlled wall time.
+    db.function('unixepoch', (_subsec) => now / 1000);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      let store = new Store(db);
+      store.createGroup({ id: 'g', name: 'Launch' });
+      store.setTaskGroup('g', true, 'Ship', 1000);
+      const updated = () => store.taskBoard('g')!.updatedAt;
+      expect(updated()).toBe(1000);
+      function change(act: () => void) {
+        const before = updated();
+        now += 100;
+        act();
+        expect(updated()).toBe(now);
+        expect(updated()).toBeGreaterThan(before);
+      }
+      function unchanged(act: () => void) {
+        const before = updated();
+        now += 100;
+        act();
+        expect(updated()).toBe(before);
+      }
+      const chat = sampleConversation();
+      store.create(chat);
+      const attachments = [{ name: 'brief', mimeType: 'text/plain', bytes: Buffer.from('hello') }];
+      const plan = { state: 'planning' as const, mode: 'review' as const, at: 2000 };
+      change(() => store.renameGroup('g', 'Renamed'));
+      change(() => store.setTaskGoal('g', 'Review'));
+      change(() => store.setTaskRoot('g', '/project'));
+      change(() => store.setTaskGroup('g', true, undefined, Date.now(), { attachments }));
+      change(() => store.setTaskPlan('g', plan));
+      change(() => store.moveToGroup(chat.id, 'g'));
+      change(() => store.setTaskPurpose(chat.id, 'Research', 'user'));
+      change(() => store.setTaskUnshared(chat.id, true));
+      unchanged(() => {
+        store.taskBoard('g');
+        store.listGroups();
+        store.renameGroup('g', 'Renamed');
+        store.setTaskGroup('g', true, 'Review', Date.now(), { root: '/project', attachments });
+        store.setTaskPlan('g', plan);
+        store.moveToGroup(chat.id, 'g');
+        store.setTaskPurpose(chat.id, 'Research', 'user');
+        store.setTaskUnshared(chat.id, true);
+        store.saveMeta(chat);
+      });
+      const card = store.addTaskCard('g', { title: 'Read', author: { kind: 'user' }, status: 'todo' })!;
+      unchanged(() => store.updateTaskCard('g', card.id, { title: 'Read', status: 'todo' }, Date.now() + 10000));
+      change(() => store.updateTaskCard('g', card.id, { status: 'done' }));
+      change(() => store.deleteTaskCard('g', card.id));
+      change(() => store.addTaskMessage('g', { text: 'Discuss' }));
+      change(() => store.markTaskRead(chat.id, store.newestTaskSeq('g')));
+      change(() => store.delete(chat.id));
+      const last = updated();
+      now -= 500;
+      store.renameGroup('g', 'Renamed after clock correction');
+      expect(updated()).toBe(last);
+      store = new Store(reopen());
+      expect(updated()).toBe(last);
+      store.setTaskGroup('g', false);
+      expect(store.taskBoard('g')).toBeUndefined();
+      store.setTaskGroup('g', true, 'Start fresh', last + 5000);
+      expect(store.taskBoard('g')).toMatchObject({ since: last + 5000, updatedAt: last + 5000 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('keeps auto team and whether to ask, and turns auto team on for conversations from before it was per question', () => {
     const store = new Store(db);
     const conv = sampleConversation();
@@ -206,7 +419,9 @@ describe('Store (SQLite)', () => {
     expect(new Store(db).get(fixed.id)!.settings.autoTeam).toBeUndefined();
 
     // A database from before schema version 13: every conversation gets auto team, none skips asking.
-    db.exec(`DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
+    restoreProjectSchema54();
+    db.exec(`DROP TABLE project_attachments;
+             ALTER TABLE conversations DROP COLUMN task_unshared; ALTER TABLE messages DROP COLUMN task_wake; ALTER TABLE conversation_groups DROP COLUMN task_root; ALTER TABLE conversation_groups DROP COLUMN task_plan; DROP TABLE task_cards; DROP TABLE task_messages; ALTER TABLE conversation_groups DROP COLUMN task_since; ALTER TABLE conversation_groups DROP COLUMN task_goal; ALTER TABLE conversations DROP COLUMN task_purpose; ALTER TABLE conversations DROP COLUMN task_purpose_by; ALTER TABLE conversations DROP COLUMN task_read_seq; ALTER TABLE conversations DROP COLUMN task_joined_seq; DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
              ALTER TABLE conversations DROP COLUMN auto_confirm;
              ALTER TABLE schedules DROP COLUMN new_chat; ALTER TABLE schedules DROP COLUMN last_chat_id;
              DROP TABLE shares; ALTER TABLE conversations DROP COLUMN branch;
@@ -726,7 +941,9 @@ describe('Store (SQLite)', () => {
     conv.messages.push(turn);
     store.saveMessage(conv.id, turn, true);
     // A database from before version 21: one worktree per agent, and no extra_cwds or more_changes.
-    db.exec(`DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
+    restoreProjectSchema54();
+    db.exec(`DROP TABLE project_attachments;
+             ALTER TABLE conversations DROP COLUMN task_unshared; ALTER TABLE messages DROP COLUMN task_wake; ALTER TABLE conversation_groups DROP COLUMN task_root; ALTER TABLE conversation_groups DROP COLUMN task_plan; DROP TABLE task_cards; DROP TABLE task_messages; ALTER TABLE conversation_groups DROP COLUMN task_since; ALTER TABLE conversation_groups DROP COLUMN task_goal; ALTER TABLE conversations DROP COLUMN task_purpose; ALTER TABLE conversations DROP COLUMN task_purpose_by; ALTER TABLE conversations DROP COLUMN task_read_seq; ALTER TABLE conversations DROP COLUMN task_joined_seq; DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
              DROP TABLE agent_worktrees;
              CREATE TABLE agent_worktrees (
                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -770,7 +987,9 @@ describe('Store (SQLite)', () => {
     const latestColumns = tableColumns();
 
     transaction(db, () => {
-      db.exec(`DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id;
+      restoreProjectSchema54();
+      db.exec(`DROP TABLE project_attachments;
+               ALTER TABLE conversations DROP COLUMN task_unshared; ALTER TABLE messages DROP COLUMN task_wake; ALTER TABLE conversation_groups DROP COLUMN task_root; ALTER TABLE conversation_groups DROP COLUMN task_plan; DROP TABLE task_cards; DROP TABLE task_messages; ALTER TABLE conversation_groups DROP COLUMN task_since; ALTER TABLE conversation_groups DROP COLUMN task_goal; ALTER TABLE conversations DROP COLUMN task_purpose; ALTER TABLE conversations DROP COLUMN task_purpose_by; ALTER TABLE conversations DROP COLUMN task_read_seq; ALTER TABLE conversations DROP COLUMN task_joined_seq; DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id;
                ALTER TABLE messages DROP COLUMN auto_fix;
                ALTER TABLE provider_settings DROP COLUMN native_on;
                ALTER TABLE provider_accounts DROP COLUMN native_on;
@@ -974,6 +1193,27 @@ describe('Store (SQLite)', () => {
     expect(() => store.setSchedule(conv, { ...schedule }, [folder], [])).toThrow(/200 MB/);
     // Nothing of it was kept.
     expect(store.get(conv.id)!.schedule!.attachments).toHaveLength(9);
+  });
+
+  it('keeps the mark of a message Relay sent by itself for project messages, and drops one it cannot read', () => {
+    const store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const sent = (id: string, taskWake: ChatMessage['taskWake']): ChatMessage => ({
+      id,
+      author: { kind: 'user' },
+      createdAt: 1,
+      parts: [{ type: 'text', text: 'Read the project messages' }],
+      status: 'done',
+      taskWake,
+    });
+    conv.messages.push(sent('w1', { attempt: 2, of: 3 }), sent('w2', { byUser: true }));
+    for (const m of conv.messages.slice(-2)) store.saveMessage(conv.id, m, true);
+    const loaded = new Store(reopen()).get(conv.id)!;
+    expect(loaded.messages.find((m) => m.id === 'w1')!.taskWake).toEqual({ attempt: 2, of: 3 });
+    expect(loaded.messages.find((m) => m.id === 'w2')!.taskWake).toEqual({ byUser: true });
+    db.prepare(`UPDATE messages SET task_wake = '{"attempt":0}' WHERE id = 'w1'`).run();
+    expect(new Store(reopen()).get(conv.id)!.messages.find((m) => m.id === 'w1')!.taskWake).toBeUndefined();
   });
 
   it("keeps a schedule's goal, its tracking state and its webhook (never the token), a webhook's body on its message, and a reply's notice", () => {
@@ -1217,6 +1457,31 @@ describe('the data folder lock', () => {
 });
 
 describe('Store groups', () => {
+  it('removes stale project files at restart and keeps later readers outside earlier sandbox grants', () => {
+    const root = projectInputsRoot(dir);
+    prepareProjectInputs(root);
+    const rules = (denied?: string[]) => protectedReads({ dataDir: dir, platform: 'linux', projectInputDenials: denied });
+    const denies = (rules: string[], path: string) => rules.some((rule) => path === rule || path.startsWith(rule + sep));
+    const ordinary = rules();
+    const first = new ProjectInputReaders(root, new Store(db).nextProjectInputGeneration()).next();
+    const boundary = statSync(first.denied[0]).ino;
+    const firstRules = rules(first.denied);
+    const stale = join(first.files, 'brief.txt');
+    writeFileSync(stale, 'draft');
+    expect(denies(firstRules, stale)).toBe(false);
+
+    const store = new Store(reopen());
+    prepareProjectInputs(root);
+    expect(existsSync(stale)).toBe(false);
+    expect(statSync(first.denied[0]).ino).toBe(boundary);
+    const second = new ProjectInputReaders(root, store.nextProjectInputGeneration()).next();
+    const secondRules = rules(second.denied);
+    expect(denies(ordinary, second.files)).toBe(true);
+    expect(denies(firstRules, second.files)).toBe(true);
+    expect(denies(secondRules, first.files)).toBe(true);
+    expect(denies(secondRules, second.files)).toBe(false);
+  });
+
   it('keeps groups in the order they were made, and moves the conversations of a deleted group to Other', () => {
     const store = new Store(db);
     store.createGroup({ id: 'g1', name: '前端' });
@@ -1518,7 +1783,9 @@ describe('Store shares', () => {
     expect(again.getShare('bbbb')).toEqual({ ...share('bbbb', 2), url: '', files: 1, unfinished: true });
 
     // Shares from before schema version 16 took no files along.
-    db.exec(`DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
+    restoreProjectSchema54();
+    db.exec(`DROP TABLE project_attachments;
+             ALTER TABLE conversations DROP COLUMN task_unshared; ALTER TABLE messages DROP COLUMN task_wake; ALTER TABLE conversation_groups DROP COLUMN task_root; ALTER TABLE conversation_groups DROP COLUMN task_plan; DROP TABLE task_cards; DROP TABLE task_messages; ALTER TABLE conversation_groups DROP COLUMN task_since; ALTER TABLE conversation_groups DROP COLUMN task_goal; ALTER TABLE conversations DROP COLUMN task_purpose; ALTER TABLE conversations DROP COLUMN task_purpose_by; ALTER TABLE conversations DROP COLUMN task_read_seq; ALTER TABLE conversations DROP COLUMN task_joined_seq; DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
              ALTER TABLE shares DROP COLUMN files; ALTER TABLE shares DROP COLUMN files_gist; ALTER TABLE shares DROP COLUMN unfinished;
              ALTER TABLE conversations DROP COLUMN branch;
              DROP TABLE memories; DROP TABLE schedule_attachments; DROP TABLE task_requests; DROP TABLE push_subscriptions; DROP TABLE secrets; ALTER TABLE conversations DROP COLUMN lead_review; ALTER TABLE messages DROP COLUMN review; ALTER TABLE conversations DROP COLUMN pinned_at; DROP TABLE notifications; ALTER TABLE schedules DROP COLUMN goal; ALTER TABLE schedules DROP COLUMN tracking; ALTER TABLE schedules DROP COLUMN hook; ALTER TABLE schedules DROP COLUMN hook_hash; ALTER TABLE messages DROP COLUMN event; ALTER TABLE messages DROP COLUMN tracked; ALTER TABLE schedules DROP COLUMN watch; ALTER TABLE schedules DROP COLUMN command; ALTER TABLE schedules DROP COLUMN command_only; ALTER TABLE messages DROP COLUMN event_source; ALTER TABLE conversations DROP COLUMN checks; ALTER TABLE presets DROP COLUMN checks; ALTER TABLE messages DROP COLUMN checks; DROP TABLE check_baselines; DROP TABLE outbox; DROP TABLE auth_sessions; DROP TABLE auth_codes;
@@ -2125,7 +2392,9 @@ describe('SettingsStore accounts', () => {
     });
     const work = s.addAccount('claude', 'Work');
     const grok = s.addAccount('grok', 'Team');
-    db.exec(`DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
+    restoreProjectSchema54();
+    db.exec(`DROP TABLE project_attachments;
+             ALTER TABLE conversations DROP COLUMN task_unshared; ALTER TABLE messages DROP COLUMN task_wake; ALTER TABLE conversation_groups DROP COLUMN task_root; ALTER TABLE conversation_groups DROP COLUMN task_plan; DROP TABLE task_cards; DROP TABLE task_messages; ALTER TABLE conversation_groups DROP COLUMN task_since; ALTER TABLE conversation_groups DROP COLUMN task_goal; ALTER TABLE conversations DROP COLUMN task_purpose; ALTER TABLE conversations DROP COLUMN task_purpose_by; ALTER TABLE conversations DROP COLUMN task_read_seq; ALTER TABLE conversations DROP COLUMN task_joined_seq; DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
              ALTER TABLE provider_accounts DROP COLUMN default_model; ALTER TABLE provider_accounts DROP COLUMN default_effort;
              ALTER TABLE provider_accounts DROP COLUMN native_off; ALTER TABLE provider_accounts DROP COLUMN native_items;
              ALTER TABLE conversations DROP COLUMN extra_cwds; ALTER TABLE messages DROP COLUMN more_changes;
@@ -2599,7 +2868,9 @@ describe('Store schedules', () => {
     expect(new Store(reopen()).get(conv.id)!.schedule).toEqual(conv.schedule);
 
     // Schedules from before schema version 14 send in their own conversation.
-    db.exec(`DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
+    restoreProjectSchema54();
+    db.exec(`DROP TABLE project_attachments;
+             ALTER TABLE conversations DROP COLUMN task_unshared; ALTER TABLE messages DROP COLUMN task_wake; ALTER TABLE conversation_groups DROP COLUMN task_root; ALTER TABLE conversation_groups DROP COLUMN task_plan; DROP TABLE task_cards; DROP TABLE task_messages; ALTER TABLE conversation_groups DROP COLUMN task_since; ALTER TABLE conversation_groups DROP COLUMN task_goal; ALTER TABLE conversations DROP COLUMN task_purpose; ALTER TABLE conversations DROP COLUMN task_purpose_by; ALTER TABLE conversations DROP COLUMN task_read_seq; ALTER TABLE conversations DROP COLUMN task_joined_seq; DROP TABLE suggestions; DROP TABLE cli_sessions; ALTER TABLE messages DROP COLUMN usage_question_id; ALTER TABLE messages DROP COLUMN auto_fix; ALTER TABLE provider_settings DROP COLUMN native_on; ALTER TABLE provider_accounts DROP COLUMN native_on; ALTER TABLE model_backends DROP COLUMN model_limits; ALTER TABLE conversations DROP COLUMN steer; ALTER TABLE messages DROP COLUMN steered; ALTER TABLE conversation_agents DROP COLUMN limits; ALTER TABLE preset_agents DROP COLUMN limits;
              ALTER TABLE schedules DROP COLUMN new_chat; ALTER TABLE schedules DROP COLUMN last_chat_id;
              DROP TABLE shares; ALTER TABLE conversations DROP COLUMN branch;
              DROP TABLE memories; DROP TABLE schedule_attachments; DROP TABLE task_requests; DROP TABLE push_subscriptions; DROP TABLE secrets; ALTER TABLE conversations DROP COLUMN lead_review; ALTER TABLE messages DROP COLUMN review; ALTER TABLE conversations DROP COLUMN pinned_at; DROP TABLE notifications; ALTER TABLE schedules DROP COLUMN goal; ALTER TABLE schedules DROP COLUMN tracking; ALTER TABLE schedules DROP COLUMN hook; ALTER TABLE schedules DROP COLUMN hook_hash; ALTER TABLE messages DROP COLUMN event; ALTER TABLE messages DROP COLUMN tracked; ALTER TABLE schedules DROP COLUMN watch; ALTER TABLE schedules DROP COLUMN command; ALTER TABLE schedules DROP COLUMN command_only; ALTER TABLE messages DROP COLUMN event_source; ALTER TABLE conversations DROP COLUMN checks; ALTER TABLE presets DROP COLUMN checks; ALTER TABLE messages DROP COLUMN checks; DROP TABLE check_baselines; DROP TABLE outbox; DROP TABLE auth_sessions; DROP TABLE auth_codes;

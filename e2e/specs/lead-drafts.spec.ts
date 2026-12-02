@@ -14,6 +14,8 @@ import {
   send,
   startChat,
   openMoreSettings,
+  openNewAutomation,
+  openMenu,
 } from '../support/app';
 import { needsRelaySandbox, withClis } from '../support/clis';
 
@@ -137,7 +139,7 @@ test.describe("the lead agent's drafts in the editors", () => {
   });
 
   test('fills in a new automation from a sentence', async ({ page }) => {
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     await page.getByRole('button', { name: en.flow.fill }).click();
     await page.getByRole('textbox', { name: en.scheduleDraft.title }).fill('Every evening, sum up what changed');
     await page.getByRole('button', { name: en.scheduleDraft.submit }).click();
@@ -160,7 +162,7 @@ test.describe('with an open agent as the lead agent', () => {
     needsRelaySandbox('pi');
     await relay.api('/api/settings', { method: 'PUT', body: { lead: { provider: 'pi' } } });
     await page.reload();
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     await page.getByRole('button', { name: en.flow.fill }).click();
     await page.getByRole('textbox', { name: en.scheduleDraft.title }).fill('Every evening, sum up what changed');
     await page.getByRole('button', { name: en.scheduleDraft.submit }).click();
@@ -218,7 +220,10 @@ test.describe('a schedule a member proposes in its reply', () => {
 test('the lead agent suggests groups for the sidebar, and applies the ones the user ticks', async ({ page, relay }) => {
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Invoice for ACME');
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Fix the build');
-  await page.getByRole('button', { name: en.groupsDraft.open }).click();
+  // From the Groups section's ⋯, there once there are chats, before any group is made.
+  const groups = page.getByRole('group', { name: 'Groups', exact: true });
+  await groups.getByRole('button', { name: 'More for "Groups"', exact: true }).click();
+  await openMenu(page).getByRole('menuitem', { name: en.groupsDraft.open }).click();
   const dialog = page.getByRole('dialog', { name: en.groupsDraft.title });
   await dialog.getByRole('button', { name: en.groupsDraft.ask }).click();
   await expect(dialog).toContainText('The fake lead agent put them all in one group.');
@@ -232,7 +237,7 @@ test('the lead agent suggests groups for the sidebar, and applies the ones the u
   await dialog.getByRole('checkbox', { name: 'E2E projects', exact: true }).check();
   await dialog.getByRole('button', { name: en.groupsDraft.apply(3) }).click();
   await expect(dialog).toBeHidden();
-  const group = page.getByRole('navigation', { name: 'Conversations' }).getByRole('region', { name: 'E2E projects' });
+  const group = groups.getByRole('region', { name: 'E2E projects' });
   await expect(group).toContainText('Invoice for ACME');
   await expect(group).toContainText('Fix the build');
 });

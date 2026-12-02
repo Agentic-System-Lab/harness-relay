@@ -1,11 +1,14 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import {
   CHECK_LIMITS,
+  TASK_LIMITS,
   approvalsOf,
   levelSettings,
   permissionLevel,
@@ -14,12 +17,24 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { byUser } from '../src/server/orchestrator';
+import { byUser, exploresSuggestion, Orchestrator } from '../src/server/orchestrator';
+import { Hub } from '../src/server/hub';
+import { SettingsStore } from '../src/server/settings';
 import { blocking, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import { alertFor } from '../src/shared/notify';
 import { jobWakesInARow } from '../src/server/jobs';
+
+import { checkReorganize } from '../src/server/grouping';
+import { decodeAttachments } from '../src/server/attachments';
+import { notesKept, Store } from '../src/server/store';
+import { openDatabase } from '../src/server/db';
+import { importChatFiles } from '../src/server/projectFolders';
+import { messageTarget } from '../src/shared/task';
+import { wakesInARow } from '../src/server/taskGroups';
+import { needsPlanOpening } from '../src/server/projectPlan';
+import { adjustmentTarget } from '../src/server/projectAdjustments';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -74,6 +89,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ['OriginScheduled', { scheduled: true }, true],
     ['OriginJobWake', { eventSource: 'job' }, false],
     ['OriginAutoFix', { autoFix: { attempt: 1, of: 3 } }, false],
+    ['OriginUserTaskWake', { taskWake: { byUser: true } }, false],
+    ['OriginAgentTaskWake', { taskWake: { attempt: 1, of: 3 } }, false],
     ['OriginSuggested', { suggested: true }, false],
   ];
   let outDir: string;
@@ -86,6 +103,158 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   });
   const load = async (name: string) =>
     (await import(pathToFileURL(join(outDir, name + '.mjs')).href)).default as Record<string, (...args: unknown[]) => unknown>;
+
+  it('matches retry delivery to chat membership and the persisted opening-message receipt', async () => {
+    const projects = await load('projects');
+    for (const member of [false, true]) {
+      for (const received of [false, true]) {
+        expect(projects.needs_plan_opening!(member, received)).toBe(needsPlanOpening(member, received));
+      }
+    }
+  });
+
+  it('distinguishes the project and exploration workspaces while preserving lead authorship', async () => {
+    const projects = await load('projects');
+    const cases = [
+      ['OrdinaryOpening', undefined],
+      ['ProjectOpening', 'project'],
+      ['ExplorationOpening', 'exploration'],
+    ] as const;
+    for (const [source, openingSource] of cases) {
+      const message = mkUser({ openingSource, suggested: Boolean(openingSource) });
+      expect(exploresSuggestion({ messages: [message] })).toBe(projects.forces_exploration_worktree!({ $: source }));
+      expect(userMessages([message]).length).toBe(openingSource ? 0 : 1);
+    }
+  });
+
+  it('cross-checks accepted card reopenings and stale batches against the stored proposal', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      for (const currentVersion of [true, false]) {
+        for (const selected of [true, false]) {
+          for (const targetsCurrent of [true, false]) {
+            const group = [currentVersion, selected, targetsCurrent].join('-');
+            store.createGroup({ id: group, name: group });
+            store.setTaskGroup(group, true, 'Review the release', 1);
+            const items = ['Payment test', 'Receipt test'].map((title) => {
+              const card = store.addTaskCard(group, { title, status: 'done', author: { kind: 'user' } })!;
+              return { kind: 'reopen' as const, id: 'review-' + card.id, cardId: card.id, title, reason: 'Checkout changed' };
+            });
+            const board = store.taskBoard(group)!;
+            const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+            store.setAdjustments(group, { version: 'v1', at: 1, state: 'proposed', items, targets });
+            const [payment, receipt] = items;
+            if (!targetsCurrent) store.updateTaskCard(group, receipt.cardId, { status: 'blocked' });
+            const selection = selected ? [payment.id, receipt.id] : [receipt.id];
+            const accept = () => store.reserveAdjustments(group, currentVersion ? 'v1' : 'old', selection, []);
+            if (currentVersion && targetsCurrent) accept();
+            else expect(accept).toThrow();
+            expect(store.taskCard(group, payment.cardId)?.status === 'doing').toBe(
+              projects.applies_adjustment!(currentVersion, selected, targetsCurrent),
+            );
+            expect(store.taskCard(group, receipt.cardId)?.status).toBe(!targetsCurrent ? 'blocked' : currentVersion ? 'doing' : 'done');
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks manual processing against project membership, pending messages, user decisions and the queue', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      // The production guard runs against the real store. Stop at the point where it would launch a team.
+      const start = vi.spyOn(orchestrator as unknown as { start: () => Promise<void> }, 'start').mockResolvedValue(undefined);
+      for (const unread of [true, false]) {
+        const group = 'project-' + unread;
+        store.createGroup({ id: group, name: group });
+        store.setTaskGroup(group, true, 'Review the release', 1);
+        store.create({
+          id: group,
+          title: 'Verify release',
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', autoTeam: true, rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
+        });
+        store.moveToGroup(group, group);
+        if (unread) store.addTaskMessage(group, { text: 'Prices have changed' });
+        const conv = store.get(group)!;
+        for (const member of [true, false]) {
+          for (const needsUser of [true, false]) {
+            conv.pause = needsUser
+              ? { mode: 'relay', askers: ['writer'], rest: [], participants: ['writer'], rounds: 1, round: 1 }
+              : undefined;
+            for (const idle of [true, false]) {
+              conv.queue = idle ? [] : [mkUser()];
+              start.mockClear();
+              const allowed = projects.can_process_pending!(needsUser, member, unread, idle);
+              const process = orchestrator.readTaskMessages(member ? group : 'previous-project', group);
+              if (allowed) await process;
+              else await expect(process).rejects.toMatchObject({ status: 409 });
+              expect(start).toHaveBeenCalledTimes(allowed ? 1 : 0);
+            }
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks removal and family moves while a project share is queued and after it finishes', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      for (const id of ['sharing', 'other']) {
+        store.createGroup({ id, name: id });
+        store.setTaskGroup(id, true, 'Release', 1, { root: join(outDir, id) });
+        store.create({
+          id,
+          title: id,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: join(outDir, id) },
+        });
+        store.moveToGroup(id, id);
+      }
+      const queued = orchestrator.shareWork('sharing', 'Ready');
+      for (const pending of [true, false]) {
+        if (!pending) await queued;
+        // Start both operations before awaiting either: the share has no worktree and finishes on its next turn.
+        const checks = ['other', 'sharing'].map(async (id) => {
+          const allowed = projects.share_allows_lifecycle!(pending, id === 'sharing');
+          const remove = () => orchestrator.prepareProjectRemoval(id);
+          const move = orchestrator.moveFamilyToProject(id, null);
+          if (allowed) {
+            expect(remove).not.toThrow();
+            await expect(move).resolves.toBeUndefined();
+          } else {
+            expect(remove).toThrow(expect.objectContaining({ status: 409 }));
+            await expect(move).rejects.toMatchObject({ status: 409 });
+          }
+        });
+        await Promise.all(checks);
+      }
+    } finally {
+      db.close();
+    }
+  });
 
   it('checks permission levels and approval provenance', async () => {
     const permMod = await load('permissions');
@@ -117,7 +286,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // Cross-check Approve-for-me guards & all five MessageOrigin variants
+    // Cross-check Approve-for-me guards & all MessageOrigin variants
     expect(neverReviewed({ kind: 'command', command: 'git push origin main' })).toBe('publish');
     expect(
       permMod.is_auto_approved!(
@@ -166,27 +335,149 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
+  it('checks ordinary and authorized profiles against past and future goal copies', async () => {
+    const model = await load('projects');
+    const dataDir = mkdtempSync(join(tmpdir(), 'relay-input-slots-'));
+    try {
+      const root = projectInputsRoot(dataDir);
+      prepareProjectInputs(root);
+      const profiles = (siblings?: string[]) =>
+        [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
+      const ordinary = profiles();
+      const readers = Array.from({ length: 4 }, (_, generation) => {
+        const tree = new ProjectInputReaders(root, generation + 1);
+        return Array.from({ length: 8 }, () => {
+          const slot = tree.next();
+          return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
+        });
+      }).flat();
+      for (const target of readers) {
+        for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
+          for (const denied of rules) {
+            const allowed = !denied.some((dir) => target.path.startsWith(dir + sep));
+            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner === target));
+          }
+        }
+      }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks committing and rolling back imports into an existing worktree', async () => {
+    const model = await load('projects');
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-import-'));
+    const missing = { $: 'MissingFile' };
+    const present = (contents: number) => ({ $: 'PresentFile', contents });
+    try {
+      const source = join(dir, 'source');
+      const target = join(dir, 'target');
+      mkdirSync(source);
+      mkdirSync(target);
+      writeFileSync(join(source, 'note'), '2');
+      const file = join(target, 'note');
+      for (const existed of [false, true]) {
+        for (const commit of [false, true]) {
+          if (existed) writeFileSync(file, '1');
+          else rmSync(file, { force: true });
+          const imported = await importChatFiles(source, target);
+          expect(imported.count).toBe(1);
+          if (commit) imported.commit();
+          else imported.rollback();
+          const actual = existsSync(file) ? present(Number(readFileSync(file, 'utf8'))) : missing;
+          expect(actual).toEqual(model.finish_import!(existed ? present(1) : missing, present(2), commit));
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('checks project root initialization with valid and invalid goal uploads', async () => {
+    const model = await load('projects');
+    for (const uploads of [undefined, [{ name: 'notes', data: '' }], [{ name: 'folder', files: [] }]]) {
+      let accepted = true;
+      try {
+        decodeAttachments(uploads);
+      } catch {
+        accepted = false;
+      }
+      expect(model.may_init_project_root!(true, accepted, false, false, false)).toBe(accepted);
+    }
+  });
+
+  it('checks that only handled project requests enter the bounded message history', async () => {
+    const model = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const group = 'project';
+      store.createGroup({ id: group, name: 'Release' });
+      store.setTaskGroup(group, true);
+      const request = store.addTaskMessage(group, {
+        text: 'Approve the release?',
+        from: { threadId: 'release', title: 'Release', name: 'Reviewer' },
+        toUser: true,
+      });
+      const retained = () => store.taskMessages(group, 'all').some((m) => m.id === request.id);
+      const fillHistory = () => {
+        for (let i = 0; i < TASK_LIMITS.messagesKept; i++) store.addTaskMessage(group, { text: String(i) });
+      };
+      expect(retained()).toBe(model.keep_message!({ $: 'PendingRequest' }, true));
+      fillHistory();
+      expect(retained()).toBe(model.keep_message!({ $: 'PendingRequest' }, false));
+      expect(store.handleTaskMessage(group, request.id)).toBe(true);
+      expect(retained()).toBe(model.keep_message!({ $: 'HistoryEntry' }, true));
+      fillHistory();
+      expect(retained()).toBe(model.keep_message!({ $: 'HistoryEntry' }, false));
+    } finally {
+      db.close();
+    }
+  });
+
+  it('checks project note ownership and renaming', async () => {
+    const projMod = await load('projects');
+    expect(notesKept({ notes: 'user note', notesBy: 'user' }, 'agent')).toBe(true);
+    expect((projMod.write_owned_field!({ $: 'OwnerUser' }, { $: 'ActorAgent' }) as { $: string }).$).toBe('KeptUser');
+    expect(notesKept({ notes: 'agent note', notesBy: 'agent' }, 'agent')).toBe(false);
+    expect((projMod.write_owned_field!({ $: 'OwnerAgent' }, { $: 'ActorAgent' }) as { $: string }).$).toBe('Written');
+
+    expect(projMod.can_reorganize_rename!({ $: 'ProjectGroup' })).toBe(false);
+    expect(() =>
+      checkReorganize(
+        { rename: [{ id: 'g1', name: 'Renamed' }] },
+        [{ id: 'g1', name: 'Proj', task: { goal: 'Ship', since: 1 } }],
+        () => true,
+        () => 'new',
+      ),
+    ).toThrow();
+  });
+
   it('checks user presence and reply pass detection', async () => {
     const orchMod = await load('orchestrator');
     for (const [tag, extra] of originCases) {
       expect(orchMod.is_by_user!({ $: tag })).toBe(byUser(mkUser(extra)));
     }
-    expect(
-      orchMod.is_reply_passed!({
-        $: 'ReplyParts',
-        has_text: false,
-        is_pass_literal: false,
-        has_tools: false,
-        has_action_part: true,
-      }),
-    ).toBe(false);
+    for (const hasTask of [true, false]) {
+      expect(
+        orchMod.is_reply_passed!({
+          $: 'ReplyParts',
+          has_text: false,
+          is_pass_literal: false,
+          has_tools: false,
+          has_task_part: hasTask,
+          has_other_action_part: !hasTask,
+        }),
+      ).toBe(false);
+    }
     expect(
       orchMod.is_reply_passed!({
         $: 'ReplyParts',
         has_text: false,
         is_pass_literal: true,
         has_tools: false,
-        has_action_part: false,
+        has_task_part: false,
+        has_other_action_part: false,
       }),
     ).toBe(true);
   });
@@ -239,16 +530,76 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(secMod.path_allowed_in_root!(false, true, false, false, true)).toBe(true);
   });
 
-  it('checks consecutive background job wakes', async () => {
+  it('cross-checks the one-time wake from the newest named user message', async () => {
+    const model = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      store.createGroup({ id: 'project', name: 'Release' });
+      store.setTaskGroup('project', true);
+      const to = { threadId: 'task', title: 'Review' };
+      store.create({
+        id: to.threadId,
+        title: to.title,
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+      });
+      store.moveToGroup(to.threadId, 'project');
+      const pending = () => store.pendingTaskWake(to.threadId);
+      store.addTaskMessage('project', { from: { threadId: 'writer', title: 'Draft', name: 'Writer' }, to, text: 'Ready' });
+      expect(Boolean(pending()?.request)).toBe(model.fresh_user_wake!(false, false));
+      for (const text of ['Please review', 'Try again']) {
+        store.addTaskMessage('project', { to, text });
+        const request = pending()?.request;
+        expect(Boolean(request)).toBe(model.fresh_user_wake!(true, false));
+        store.recordTask(request!, to.threadId, false);
+        expect(Boolean(pending()?.request)).toBe(model.fresh_user_wake!(true, true));
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('checks consecutive project and background job wakes', async () => {
+    const projMod = await load('projects');
     const autoMod = await load('automations');
+    for (const [to, tag] of [
+      ['user', 'ToProjectUser'],
+      ['all', 'ToAllThreads'],
+      ['API', 'ToThread'],
+    ] as const) {
+      for (const byUser of [true, false]) {
+        expect(projMod.can_wake_thread!({ $: tag }, byUser, 0, false, false, false, false, true)).toBe(messageTarget(to) === 'thread');
+      }
+    }
+    for (const count of [0, TASK_LIMITS.wakes, TASK_LIMITS.wakes + 1]) {
+      const idle = [false, false, false, false, true];
+      expect(projMod.can_wake_thread!({ $: 'ToThread' }, true, count, ...idle)).toBe(true);
+      expect(projMod.can_wake_thread!({ $: 'ToThread' }, false, count, ...idle)).toBe(count < TASK_LIMITS.wakes);
+    }
     const alternatingTs: ChatMessage[] = [
+      mkUser({ taskWake: { attempt: 1, of: 3 } }),
       mkUser({ eventSource: 'job' }),
+      mkUser({ taskWake: { attempt: 2, of: 3 } }),
       mkUser({ autoFix: { attempt: 1, of: 3 } }),
       mkUser({ eventSource: 'job' }),
     ];
     // Newest-first Bend list matching the tail-to-head scan:
     const list = (items: { $: string }[]): unknown => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
-    const alternatingBend = list([{ $: 'MsgJobWake' }, { $: 'MsgAutoFix' }, { $: 'MsgJobWake' }]);
+    const alternatingBend = list([
+      { $: 'MsgJobWake' },
+      { $: 'MsgAutoFix' },
+      { $: 'MsgAgentTaskWake' },
+      { $: 'MsgJobWake' },
+      { $: 'MsgAgentTaskWake' },
+    ]);
+    expect(wakesInARow(alternatingTs)).toBe(2);
+    expect(projMod.wakes_in_a_row!(alternatingBend)).toBe(2);
     expect(jobWakesInARow(alternatingTs)).toBe(2);
     expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
   });

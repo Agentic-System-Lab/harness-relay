@@ -181,7 +181,8 @@ export class AutoGrouper {
    */
   start(conv: Conversation, question: string, name = false): void {
     if (this.closing || this.runs.has(conv.id) || !question.trim()) return;
-    const groups = this.store.isSorted(conv.id) ? [] : this.store.listGroups();
+    // Never into a task group: only the user puts a thread in a task, with its warning.
+    const groups = this.store.isSorted(conv.id) ? [] : this.store.listGroups().filter((g) => !g.task);
     const titled = name && this.settings.chatTitles ? conv.title : undefined;
     if (!groups.length && titled === undefined) return;
     const abort = new AbortController();
@@ -292,20 +293,26 @@ export interface OrganizeConversation {
 
 export function buildOrganizePrompt(groups: ConversationGroup[], conversations: OrganizeConversation[], request = ''): string {
   const counts = groups.map((_, i) => conversations.filter((c) => c.group === i).length);
+  // A project (a task group) is the user's own: listed so its conversations are understood, never changed.
   const list = groups.length
-    ? groups.map((g, i) => `${i + 1}. ${JSON.stringify(g.name)} (${counts[i]} of the conversations below)`).join('\n')
+    ? groups
+        .map(
+          (g, i) =>
+            `${i + 1}. ${JSON.stringify(g.name)} (${counts[i]} of the conversations below)${g.task ? ': a project, which only the user changes' : ''}`,
+        )
+        .join('\n')
     : '(none yet)';
   const convs = conversations
     .map((c, i) => {
       const title = [...c.title].length > ORGANIZE_LIMITS.title ? [...c.title].slice(0, ORGANIZE_LIMITS.title).join('') + '…' : c.title;
-      return `${i + 1}. ${JSON.stringify(title)}: ${c.group >= 0 ? `group ${c.group + 1}` : 'Other'}`;
+      return `${i + 1}. ${JSON.stringify(title)}: ${c.group >= 0 ? `group ${c.group + 1}` : 'Chats'}`;
     })
     .join('\n');
   const room = Math.max(0, GROUP_LIMITS.maxGroups - groups.length);
   const asked = request.trim();
   return `The user asks you to organize the conversations in Harness Relay's sidebar into groups.
 
-The groups (besides the default group, "Other", for conversations in none):
+The groups (besides the default group, "Chats", in Chinese 「對話」, for conversations in none):
 ${list}
 
 The conversations, the most recently used first, with the group each one is in now:
@@ -324,15 +331,16 @@ ${asked}
 }
 How to organize them:
 - Suggest groups to make, groups to rename, and conversations to move into the group they belong in. The user takes the suggestions they want; nothing changes until then.
-- Make a group only for a topic several conversations share, with a short name (at most ${GROUP_LIMITS.maxName} characters) in the language most of the titles are in; never one like a group there is already, nor "Other". At most ${room} new groups.
+- Make a group only for a topic several conversations share, with a short name (at most ${GROUP_LIMITS.maxName} characters) in the language most of the titles are in; never one like a group there is already, nor "Chats". At most ${room} new groups.
 - Rename a group only when the user asks, or when its name no longer says what is in it.
-- Move a conversation only when it clearly belongs in another group (or in "Other"); leave it where it is when it is well placed, or when you cannot tell from its title. List only the conversations you move.
+- Never move a conversation into or out of a project, nor rename a project: the user does that themselves, each move with a warning of what it shares.
+- Move a conversation only when it clearly belongs in another group (or in "Chats"); leave it where it is when it is well placed, or when you cannot tell from its title. List only the conversations you move.
 - Write the reason in the language of the user's request, or of the titles when there is none.
 
-Number the groups you make after the ones there are, in the order you list them (${groups.length + 1}, ${groups.length + 2}…), and use those numbers in "move". Group 0 is "Other".
+Number the groups you make after the ones there are, in the order you list them (${groups.length + 1}, ${groups.length + 2}…), and use those numbers in "move". Group 0 is "Chats".
 
 Reply with only this JSON object, in a \`\`\`json code block:
-{"create": [{"name": "<a new group's name>"}], "rename": [{"group": <its number>, "name": "<its new name>"}], "move": [{"conversation": <its number>, "group": <a group's number, or 0 for Other>}], "reason": "<what you suggest and why: one or two sentences for the user>"}`;
+{"create": [{"name": "<a new group's name>"}], "rename": [{"group": <its number>, "name": "<its new name>"}], "move": [{"conversation": <its number>, "group": <a group's number, or 0 for Chats>}], "reason": "<what you suggest and why: one or two sentences for the user>"}`;
 }
 
 /** The suggestions (`buildOrganizePrompt()`, `decideOrganize()`). */
@@ -341,7 +349,7 @@ export const ORGANIZE_SCHEMA: OutputSchema = strictObject({
   rename: { type: 'array', items: strictObject({ group: { type: 'integer' }, name: { type: 'string' } }) },
   move: {
     type: 'array',
-    items: strictObject({ conversation: { type: 'integer' }, group: { type: 'integer', description: '0 for Other' } }),
+    items: strictObject({ conversation: { type: 'integer' }, group: { type: 'integer', description: '0 for Chats' } }),
   },
   reason: { type: 'string' },
 });
@@ -372,7 +380,8 @@ export function decideOrganize(
   const rename: GroupSuggestion['rename'] = [];
   for (const r of Array.isArray(raw.rename) ? raw.rename : []) {
     const g = groups[index(r?.group) - 1];
-    if (!g || rename.some((x) => x.id === g.id)) continue;
+    // A project's name is the user's to change.
+    if (!g || g.task || rename.some((x) => x.id === g.id)) continue;
     const name = tryName(r?.name, g.id);
     if (!name || name === g.name) continue;
     rename.push({ id: g.id, from: g.name, name });
@@ -399,6 +408,8 @@ export function decideOrganize(
     if (to === undefined) continue;
     const from = c.group >= 0 ? groups[c.group]!.id : null;
     if (to === from) continue;
+    // Never into or out of a task group: only the user moves its threads, with its warning.
+    if ((c.group >= 0 && groups[c.group]!.task) || groups.find((g) => g.id === to)?.task) continue;
     move.push({ convId: c.id, title: c.title, from, to });
   }
   const create = created.filter((c) => move.some((m) => m.to === c.key)).map(({ key, name }) => ({ key, name }));
@@ -416,6 +427,8 @@ export function checkReorganize(
   groups: ConversationGroup[],
   exists: (convId: string) => boolean,
   newId: () => string,
+  /** The group a conversation's family is in now (`null`: "Other"): a move into or out of a task group is refused. */
+  groupOf: (convId: string) => string | null = () => null,
 ): { create: ConversationGroup[]; rename: ConversationGroup[]; move: { convId: string; to: string | null }[] } {
   const b = (input && typeof input === 'object' ? input : {}) as Partial<Record<keyof GroupReorganize, unknown>>;
   const list = (v: unknown, field: string): Record<string, unknown>[] => {
@@ -429,6 +442,8 @@ export function checkReorganize(
     const id = String(r.id ?? '');
     const g = taken.find((x) => x.id === id && groups.some((o) => o.id === id));
     if (!g) throw new HttpError(404, t().groupNotFound);
+    // A project's name is the user's to change directly, not through Organize groups.
+    if (g.task) throw new HttpError(409, t().taskReorganizeRefused);
     const name = validGroupName(r.name, taken, id);
     g.name = name;
     rename.push({ id, name });
@@ -453,6 +468,9 @@ export function checkReorganize(
     if (seen.has(convId)) throw new HttpError(400, t().invalidField('move'));
     seen.add(convId);
     const to = m.to === null ? null : String(m.to ?? '');
+    // Only the user moves a thread into or out of a task group, with its warning (the sidebar's own move).
+    const task = (id: string | null) => Boolean(id && groups.find((g) => g.id === id)?.task);
+    if (task(groupOf(convId)) || task(to)) throw new HttpError(409, t().taskReorganizeRefused);
     if (to === null) return { convId, to };
     const id = keys.get(to) ?? (groups.some((g) => g.id === to) ? to : undefined);
     if (!id) throw new HttpError(404, t().groupNotFound);

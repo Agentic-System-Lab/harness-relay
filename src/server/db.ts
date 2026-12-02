@@ -21,6 +21,13 @@ const { DatabaseSync } = (() => {
   }
 })();
 
+/** Builds the fixed project activity triggers. A project's last activity survives a deletion
+ * and never goes backwards, even when the clock moves between writes. */
+function touchProject(group: string, time = "CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)"): string {
+  return `UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ${time})
+          WHERE id = ${group} AND task_since IS NOT NULL;`;
+}
+
 /** Each entry upgrades the schema by one version (tracked in PRAGMA user_version). */
 const MIGRATIONS: string[] = [
   `
@@ -620,6 +627,180 @@ const MIGRATIONS: string[] = [
   INSERT INTO app_settings (key, value) VALUES ('cli_sessions_since', CAST(strftime('%s', 'now') AS INTEGER) * 1000)
     ON CONFLICT(key) DO NOTHING;
   `,
+  // 48: task groups (docs/architecture.md, "Task groups"): a sidebar group the user made a task group
+  // (conversation_groups.task_since; task_goal: what the task is for, kept when it is made a plain group
+  // again), each conversation's purpose in its task (task_purpose; task_purpose_by: 'user' or 'agent', an
+  // agent's never replacing the user's), the newest task message when it joined the task (task_joined_seq:
+  // its agents get those after it) and the newest one its agents took (task_read_seq), the
+  // board's cards (task_cards; author, JSON: TaskAuthor; conversation_id: the thread on it, no reference,
+  // cleared when the thread leaves the task) and the messages the threads and the user send each other
+  // (task_messages, in the order of seq). A group's cards and messages go with it.
+  `
+  ALTER TABLE conversation_groups ADD COLUMN task_since INTEGER;
+  ALTER TABLE conversation_groups ADD COLUMN task_goal TEXT;
+  ALTER TABLE conversations ADD COLUMN task_purpose TEXT;
+  ALTER TABLE conversations ADD COLUMN task_purpose_by TEXT;
+  ALTER TABLE conversations ADD COLUMN task_read_seq INTEGER;
+  ALTER TABLE conversations ADD COLUMN task_joined_seq INTEGER;
+  CREATE TABLE task_cards (
+    id              TEXT PRIMARY KEY,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    title           TEXT NOT NULL,
+    notes           TEXT,
+    status          TEXT NOT NULL,
+    conversation_id TEXT,
+    author          TEXT NOT NULL,
+    position        INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX task_cards_group ON task_cards(group_id, position);
+  CREATE TABLE task_messages (
+    seq                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                   TEXT NOT NULL UNIQUE,
+    group_id             TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    from_conversation_id TEXT,
+    from_title           TEXT,
+    from_name            TEXT,
+    to_conversation_id   TEXT,
+    to_title             TEXT,
+    text                 TEXT NOT NULL,
+    created_at           INTEGER NOT NULL
+  );
+  CREATE INDEX task_messages_group ON task_messages(group_id, seq);
+  `,
+  // 49: the lead member's plan for a project's chats (task_plan, JSON: ProjectPlan), kept with the project while
+  // it is being made, waits for the user's review or failed; cleared once its chats start or the user sets it
+  // aside, and when the project becomes a plain group.
+  `ALTER TABLE conversation_groups ADD COLUMN task_plan TEXT;`,
+  // 50: a project's folder (task_root, its root: docs/architecture.md, "Project folders"), its chats' working
+  // directory, which their teams share their own worktrees of back into.
+  `ALTER TABLE conversation_groups ADD COLUMN task_root TEXT;`,
+  // 51: who wrote a card's notes (notes_by: user or agent; none with notes, as before it: the user's), so that
+  // an agent's notes never replace the user's.
+  `ALTER TABLE task_cards ADD COLUMN notes_by TEXT;`,
+  // 52: a message Relay sent by itself for the project messages a chat was sent by name (task_wake, JSON:
+  // ChatMessage.taskWake).
+  `ALTER TABLE messages ADD COLUMN task_wake TEXT;`,
+  // 53: whether a project's chat holds changes in its team's worktree it has not shared (task_unshared: 1, 0, or
+  // none: not known yet, as for the chats from before it), for the board's Share with the project.
+  `ALTER TABLE conversations ADD COLUMN task_unshared INTEGER;`,
+  // 54: the originals attached to a project's goal, with one row per file inside a folder.
+  `CREATE TABLE project_attachments (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, mime_type TEXT NOT NULL, data BLOB NOT NULL, folder TEXT
+  );
+  CREATE INDEX project_files_by_group ON project_attachments(group_id);
+  CREATE INDEX project_files_by_folder ON project_attachments(folder) WHERE folder IS NOT NULL;`,
+  // 55: activity of the current project, including membership changes and deletes that leave no dated row.
+  `ALTER TABLE conversation_groups ADD COLUMN task_updated_at INTEGER;
+  UPDATE conversation_groups AS g SET task_updated_at = MAX(
+    task_since,
+    COALESCE(CAST(CASE WHEN json_valid(task_plan) THEN json_extract(task_plan, '$.at') END AS INTEGER), 0),
+    COALESCE((SELECT MAX(updated_at) FROM task_cards WHERE group_id = g.id), 0),
+    COALESCE((SELECT MAX(created_at) FROM task_messages WHERE group_id = g.id), 0),
+    COALESCE((SELECT MAX(updated_at) FROM conversations WHERE group_id = g.id), 0)
+  ) WHERE task_since IS NOT NULL;
+
+  CREATE TRIGGER task_updated_group AFTER UPDATE OF name, task_goal, task_root, task_plan ON conversation_groups
+  WHEN OLD.task_since IS NOT NULL AND NEW.task_since IS NOT NULL
+    AND (OLD.name IS NOT NEW.name OR OLD.task_goal IS NOT NEW.task_goal OR OLD.task_root IS NOT NEW.task_root OR OLD.task_plan IS NOT NEW.task_plan)
+  BEGIN ${touchProject('NEW.id')} END;
+
+  CREATE TRIGGER task_updated_card_added AFTER INSERT ON task_cards BEGIN ${touchProject('NEW.group_id', 'NEW.updated_at')} END;
+  CREATE TRIGGER task_updated_card_changed AFTER UPDATE ON task_cards
+  WHEN OLD.title IS NOT NEW.title OR OLD.notes IS NOT NEW.notes OR OLD.notes_by IS NOT NEW.notes_by OR OLD.status IS NOT NEW.status
+    OR OLD.conversation_id IS NOT NEW.conversation_id OR OLD.position IS NOT NEW.position
+  BEGIN ${touchProject('NEW.group_id', 'NEW.updated_at')} END;
+  CREATE TRIGGER task_updated_card_removed AFTER DELETE ON task_cards BEGIN ${touchProject('OLD.group_id')} END;
+  CREATE TRIGGER task_updated_message AFTER INSERT ON task_messages BEGIN ${touchProject('NEW.group_id', 'NEW.created_at')} END;
+
+  CREATE TRIGGER task_updated_membership AFTER UPDATE OF group_id ON conversations WHEN OLD.group_id IS NOT NEW.group_id
+  BEGIN ${touchProject('OLD.group_id')} ${touchProject('NEW.group_id')} END;
+  CREATE TRIGGER task_updated_thread_removed AFTER DELETE ON conversations WHEN OLD.group_id IS NOT NULL
+  BEGIN ${touchProject('OLD.group_id')} END;
+  CREATE TRIGGER task_updated_thread AFTER UPDATE ON conversations WHEN NEW.group_id IS NOT NULL AND (
+    OLD.title IS NOT NEW.title OR OLD.updated_at IS NOT NEW.updated_at OR OLD.cwd IS NOT NEW.cwd
+    OR OLD.task_purpose IS NOT NEW.task_purpose OR OLD.task_purpose_by IS NOT NEW.task_purpose_by
+    OR OLD.task_unshared IS NOT NEW.task_unshared OR COALESCE(OLD.task_read_seq, 0) != COALESCE(NEW.task_read_seq, 0))
+  BEGIN ${touchProject('NEW.group_id')} END;`,
+  // 56: messages addressed to the user stay on the project board until marked handled.
+  `ALTER TABLE task_messages ADD COLUMN to_user INTEGER NOT NULL DEFAULT 0
+    CHECK (to_user IN (0,1) AND (to_user = 0 OR to_conversation_id IS NULL));
+  ALTER TABLE task_messages ADD COLUMN handled_at INTEGER CHECK (handled_at IS NULL OR to_user = 1);
+  ALTER TABLE task_messages ADD COLUMN history_order INTEGER;
+  UPDATE task_messages SET history_order = seq;
+  CREATE UNIQUE INDEX task_messages_history ON task_messages(group_id, history_order);
+  CREATE INDEX task_messages_pending ON task_messages(group_id, seq) WHERE to_user = 1 AND handled_at IS NULL;
+  CREATE TRIGGER task_updated_message_handled AFTER UPDATE OF handled_at ON task_messages
+    WHEN OLD.handled_at IS NOT NEW.handled_at BEGIN ${touchProject('NEW.group_id', 'NEW.handled_at')} END;`,
+  // 57: the ongoing project's review and its durable acceptance receipt, apart from its initial plan.
+  `CREATE TABLE project_adjustments (
+    group_id TEXT PRIMARY KEY REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    reviewed_at INTEGER NOT NULL, plan TEXT
+  );
+  CREATE TRIGGER task_updated_adjustment_insert AFTER INSERT ON project_adjustments
+    BEGIN ${touchProject('NEW.group_id')} END;
+  CREATE TRIGGER task_updated_adjustment_update AFTER UPDATE ON project_adjustments
+    BEGIN ${touchProject('NEW.group_id')} END;`,
+  // 58: retain lead-written message provenance across reloads. Where a former opening and its
+  // recipient are still recorded, recover the first matching message from that conversation.
+  `ALTER TABLE messages ADD COLUMN suggested INTEGER;
+  WITH added AS (
+    SELECT a.group_id, a.plan, item.value AS item,
+      ROW_NUMBER() OVER (PARTITION BY a.group_id ORDER BY item.key) - 1 AS idx
+    FROM project_adjustments a, json_each(a.plan,'$.items') item
+    WHERE json_valid(a.plan) AND json_extract(item.value,'$.kind') = 'add'
+      AND json_extract(item.value,'$.id') IN (SELECT value FROM json_each(a.plan,'$.launch.selected'))
+  ), planned(conversation_id, prompt) AS (
+    SELECT chat.value, json_extract(g.task_plan, '$.threads[' || chat.key || '].message')
+    FROM conversation_groups g, json_each(g.task_plan,'$.launch.ids') chat
+    WHERE json_valid(g.task_plan) AND json_extract(g.task_plan,'$.launch.suggested') = 1
+    UNION ALL
+    SELECT json_extract(plan, '$.launch.ids[' || idx || ']'), json_extract(item,'$.message') FROM added
+  ), openings(conversation_id, prompt) AS (
+    SELECT conversation_id, prompt FROM suggestions WHERE conversation_id IS NOT NULL
+    UNION ALL
+    SELECT p.conversation_id, p.prompt FROM planned p JOIN task_requests r
+      ON r.scope = 'project-plan' AND r.request_id = p.conversation_id AND r.conversation_id = p.conversation_id
+  )
+  UPDATE messages SET suggested = 1 WHERE id IN (
+    SELECT (SELECT m.id FROM messages m JOIN message_parts p ON p.message_id = m.id
+      WHERE m.conversation_id = o.conversation_id AND m.author_kind = 'user'
+        AND p.idx = 0 AND p.type = 'text' AND p.text = o.prompt
+      ORDER BY m.seq LIMIT 1) FROM openings o
+  );`,
+  // 59: atomically queue a review on an actual change of goal in a project with existing chats.
+  // A completed selection's receipt survives the new review even when the accepting browser retries.
+  `ALTER TABLE project_adjustments ADD COLUMN review_goal INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE project_adjustments ADD COLUMN last_acceptance TEXT;
+  UPDATE project_adjustments SET last_acceptance = json_object(
+    'version', json_extract(plan,'$.version'), 'selected', plan -> '$.launch.selected', 'ids', plan -> '$.launch.ids')
+    WHERE json_valid(plan) AND json_extract(plan,'$.launch.complete') = 1;
+  CREATE TRIGGER project_goal_review AFTER UPDATE OF task_goal ON conversation_groups
+    WHEN OLD.task_since IS NOT NULL AND NEW.task_since IS NOT NULL AND OLD.task_goal IS NOT NEW.task_goal
+      AND EXISTS(SELECT 1 FROM conversations WHERE group_id = NEW.id)
+    BEGIN
+      INSERT INTO project_adjustments(group_id,reviewed_at,review_goal) VALUES(NEW.id,0,1)
+      ON CONFLICT(group_id) DO UPDATE SET review_goal = 1;
+    END;`,
+  // 60: distinguish project openings (2) from explorations (1) independently of group membership.
+  // A surviving project delivery receipt also identifies its writer after move or demotion.
+  `UPDATE messages SET suggested = 2 WHERE suggested = 1 AND conversation_id IN (
+    SELECT conversation_id FROM task_requests WHERE scope = 'project-plan' AND request_id = conversation_id);
+  -- A former suggestion may have aged out of the capped suggestions table. The opening is preceded
+  -- by Relay's own system note, with the explanation in the user's language, also copied into branches.
+  WITH explorations AS (
+    SELECT m.conversation_id FROM messages m JOIN message_parts p ON p.message_id = m.id
+    WHERE m.seq = 0 AND m.author_kind = 'system' AND p.idx = 0 AND p.type = 'text'
+      AND (p.text GLOB 'The lead member saw in your chats that you may want to know more about this, so it suggested exploring it: *'
+        OR p.text GLOB '首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：*')
+  )
+  UPDATE messages SET suggested = 1 WHERE suggested IS NULL AND id IN (
+    SELECT (SELECT m.id FROM messages m WHERE m.conversation_id = e.conversation_id AND m.author_kind = 'user'
+      ORDER BY m.seq LIMIT 1) FROM explorations e
+  );`,
 ];
 
 /**

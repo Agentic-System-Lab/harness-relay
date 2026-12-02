@@ -215,13 +215,14 @@ export function jobEventText(job: JobPart, startedBy: string, output: string | u
 
 /**
  * How many times in a row background jobs woke the team, from the newest message back (the queue's
- * included): messages Harness Relay sent for a job's end count, the team checks' automatic fixes are
- * passed over, and any other message the user sent (typed, or their automation's) ends the count.
+ * included): messages Harness Relay sent for a job's end count, the team checks' automatic fixes and
+ * agent-triggered project wakes are passed over (so neither can reset the cap), and any other message
+ * the user sent (typed, from the board, or their automation's) ends the count.
  */
 export function jobWakesInARow(messages: readonly ChatMessage[], queue: readonly ChatMessage[] = []): number {
   let n = 0;
   for (const m of [...messages, ...queue].reverse()) {
-    if (m.author.kind !== 'user' || m.autoFix) continue;
+    if (m.author.kind !== 'user' || m.autoFix || (m.taskWake && !('byUser' in m.taskWake))) continue;
     if (m.eventSource !== 'job') break;
     n++;
   }
@@ -521,13 +522,14 @@ export class JobManager {
       } else {
         dirs = deps.makeRunDirs();
         for (const dir of ['npm-cache', 'cache', 'pycache', 'go-build', 'corepack']) mkdirSync(join(dirs.tmp, dir), { recursive: true });
+        const ownInPrivate = [place.cwd, ...place.extraCwds].filter((p) => place.privateRoots.some((r) => isWithin(p, r)));
         const spec: RelaySandboxSpec = {
           // Read-only: the working directories are read, never written; its results folder is.
           permission: 'read-only',
           cwd: place.cwd,
           extraCwds: place.extraCwds.filter((c) => c !== place.cwd),
           writable: [part.outDir],
-          readOnly: [],
+          readOnly: ownInPrivate,
           protectedPaths: place.protectedPaths,
           allowedHosts: [],
           privateRoots: place.privateRoots,

@@ -2895,7 +2895,8 @@ describe('sidebar groups', () => {
     expect((await create('Docs')).status).toBe(200);
 
     // Names must be new, not empty, not too long, and not the default group's, in either language.
-    for (const name of ['front END', '', '   ', 'x'.repeat(41), 'Other', '其他', 'other']) {
+    // The default group's name, now (Chats, 對話) or before (Other, 其他), in any case, is taken too.
+    for (const name of ['front END', '', '   ', 'x'.repeat(41), 'Chats', '對話', 'chats', 'Other', '其他', 'other']) {
       const bad = await create(name);
       expect(bad.status, name).toBe(400);
     }

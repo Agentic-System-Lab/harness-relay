@@ -18,6 +18,8 @@ import { Deferred, lazyPart } from './components/Deferred';
 import { DraftAppStatus } from './draftAppStatus';
 import { startingPermission } from './autoTeam';
 import { Home } from './components/Home';
+import { TaskBoard } from './components/TaskBoard';
+import { taskGroupName } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
@@ -240,6 +242,8 @@ function RelayApp() {
   const [catalog, setCatalog] = useState<ProviderModels[]>([]);
   /** Mobile: the sidebar drawer is open. */
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  /** New group asked for from the home page: the sidebar opens its name field at each change. */
+  const [newGroupToken, setNewGroupToken] = useState(0);
   // A swipe right opens the drawer, a swipe left closes it; a wide screen closes it.
   useSidebarDrawer(sidebarOpen, setSidebarOpen);
   /** Wide screens: the sidebar is collapsed (remembered in this browser). */
@@ -265,7 +269,8 @@ function RelayApp() {
       setBranchSource(undefined);
       setFocusChat((id) => (next.page === 'chat' && next.id === id ? id : undefined));
       if (next.page !== 'settings') setSettingsReturn(undefined);
-      else if (previous.page === 'new' || previous.page === 'schedule') setSettingsReturn({ page: previous.page });
+      else if (previous.page === 'new') setSettingsReturn({ page: 'new', ...(previous.group ? { group: previous.group } : {}) });
+      else if (previous.page === 'schedule') setSettingsReturn({ page: 'schedule' });
       previous = next;
       setSidebarOpen(false);
     };
@@ -683,6 +688,7 @@ function RelayApp() {
         <Deferred onClose={() => setBranchSource(undefined)}>
           <BranchDialog
             {...branchSource}
+            taskGroup={taskGroupName(conversations, groups, branchSource.id)}
             onClose={() => setBranchSource(undefined)}
             onCreated={(id) => {
               setBranchSource(undefined);
@@ -694,12 +700,14 @@ function RelayApp() {
         </Deferred>
       )}
       <Sidebar
+        appStatus={appStatus}
         onBranch={chooseBranch}
         phoneLink={phoneLink}
         onCollapse={() => setCollapsed(true)}
         inbox={inbox}
         onOpenInbox={() => setInboxOpen(true)}
         onHome={() => setSidebarOpen(false)}
+        newGroupToken={newGroupToken}
         route={route}
         conversations={conversations}
         pins={pins}
@@ -744,16 +752,24 @@ function RelayApp() {
           <>
             {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
             <Home
+              appStatus={appStatus}
               mobile={mobile}
               waiting={conversations.find((c) => c.confirmTeam)}
               welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
               // How many members can answer (undefined until the server said): none, and the first step is adding one.
               members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
+              onNewGroup={() => {
+                setCollapsed(false);
+                setSidebarOpen(true);
+                setNewGroupToken((n) => n + 1);
+              }}
+              onChanged={refreshConversations}
             />
           </>
         )}
         {route.page === 'new' && (
           <NewChat
+            project={route.group ? groups.find((g) => g.id === route.group && g.task) : undefined}
             appStatus={appStatus}
             draft={chatDraft}
             onDraft={setChatDraft}
@@ -795,11 +811,13 @@ function RelayApp() {
             providers={providers}
             catalog={catalog}
             conversations={loaded ? conversations : undefined}
+            groups={groups}
             pins={pins}
             onPin={pinConversation}
             onChanged={refreshConversations}
           />
         )}
+        {route.page === 'task' && <TaskBoard key={route.id} id={route.id} conversations={conversations} seen={seen ?? {}} />}
         {route.page === 'settings' && (
           <Deferred inPage>
             <SettingsPage

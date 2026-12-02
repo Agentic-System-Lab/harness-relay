@@ -17,13 +17,29 @@ interface Props {
   saved?: SavedFiles;
   disabled?: boolean;
   creation?: boolean;
+  /** A modal draft stays open while the user changes settings in another tab. */
+  settingsInNewTab?: boolean;
+  rows?: number;
   apps?: DraftAppSelection;
   placeholder?: string;
   maxLength?: number;
 }
 
-/** The required question for a new chat or the message an automation will send. */
-export function TaskInput({ id, text, onText, files, onFiles, saved, disabled, creation, apps, ...textarea }: Props) {
+/** The first question, project goal or message an automation will send. */
+export function TaskInput({
+  id,
+  text,
+  onText,
+  files,
+  onFiles,
+  saved,
+  disabled,
+  creation,
+  settingsInNewTab,
+  apps,
+  rows = 4,
+  ...textarea
+}: Props) {
   const t = useT();
   const choicesId = useId();
   const choices = useRef<HTMLFieldSetElement>(null);
@@ -75,7 +91,7 @@ export function TaskInput({ id, text, onText, files, onFiles, saved, disabled, c
         id={id}
         ref={ref}
         required
-        rows={4}
+        rows={rows}
         value={text}
         onChange={(e) => onText(e.target.value)}
         onPaste={onPaste}
@@ -104,7 +120,7 @@ export function TaskInput({ id, text, onText, files, onFiles, saved, disabled, c
           </button>
         )}
         <AttachmentPicker addFiles={addFiles} onNotice={setNotice} />
-        <VoiceButton fixedButton={creation} onError={setNotice} onText={insertVoice} />
+        <VoiceButton fixedButton={creation} settingsInNewTab={settingsInNewTab} onError={setNotice} onText={insertVoice} />
       </div>
       {apps && (
         <>
@@ -157,7 +173,7 @@ export function TaskInput({ id, text, onText, files, onFiles, saved, disabled, c
                     </label>
                     {/* What it needs, one click away on its own row of Apps and tools; the draft waits here. */}
                     {!checked && state && state in t.apps.draftFix && (
-                      <a className="draft-app-fix" href={itemHref(app)}>
+                      <a className="draft-app-fix" href={itemHref(app)} target={settingsInNewTab ? '_blank' : undefined}>
                         {t.apps.draftFix[state as keyof typeof t.apps.draftFix](name)}
                       </a>
                     )}
@@ -186,7 +202,9 @@ export function TaskInput({ id, text, onText, files, onFiles, saved, disabled, c
                 );
               })}
             </div>
-            <a href={settingsHref('apps')}>{t.apps.manageConnections}</a>
+            <a href={settingsHref('apps')} target={settingsInNewTab ? '_blank' : undefined}>
+              {t.apps.manageConnections}
+            </a>
           </fieldset>
           {(choosingApps || apps.selected.length > 0) && (checkingApps || apps.failed.length > 0) && (
             <div className="draft-app-status">

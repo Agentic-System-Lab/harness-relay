@@ -6,10 +6,12 @@ import ./permissions.bend as P
 # Mirrors src/server/orchestrator.ts, src/shared/ask.ts, src/shared/steps.ts, src/shared/family.ts.
 
 # Whether a message with author.kind === 'user' actually came from the human user
-# Mirrors byUser() in orchestrator.ts.
+# Mirrors byUser() in orchestrator.ts, including whether the user or an agent woke a project chat.
 def is_by_user(origin: P.MessageOrigin) -> Bool:
   match origin:
     case P.OriginHuman{}:
+      True{}
+    case P.OriginUserTaskWake{}:
       True{}
     case P.OriginScheduled{}:
       False{}
@@ -17,30 +19,35 @@ def is_by_user(origin: P.MessageOrigin) -> Bool:
       False{}
     case P.OriginAutoFix{}:
       False{}
+    case P.OriginAgentTaskWake{}:
+      False{}
     case P.OriginSuggested{}:
       False{}
 
-# Reply pass detection: a reply with meaningful structured parts (steps, progress,
-# outbox, memory, secrets, command, or tool calls) counts as a response unless its text explicitly passes.
+# Reply pass detection: a reply with meaningful structured parts (task, steps, progress,
+# outbox, memory, secrets, command, or tool calls) counts unless the text explicitly passes.
 type ReplyParts is Data:
   ReplyParts{
     has_text: Bool,
     is_pass_literal: Bool,
     has_tools: Bool,
-    has_action_part: Bool
+    has_task_part: Bool,
+    has_other_action_part: Bool
   }
 
 def is_reply_passed(r: ReplyParts) -> Bool:
   match r:
-    case ReplyParts{_, True{}, _, _}:
+    case ReplyParts{_, True{}, _, _, _}:
       True{}
-    case ReplyParts{True{}, False{}, _, _}:
+    case ReplyParts{True{}, False{}, _, _, _}:
       False{}
-    case ReplyParts{False{}, False{}, True{}, _}:
+    case ReplyParts{False{}, False{}, True{}, _, _}:
       False{}
-    case ReplyParts{False{}, False{}, False{}, True{}}:
+    case ReplyParts{False{}, False{}, False{}, True{}, _}:
       False{}
-    case ReplyParts{False{}, False{}, False{}, False{}}:
+    case ReplyParts{False{}, False{}, False{}, False{}, True{}}:
+      False{}
+    case ReplyParts{False{}, False{}, False{}, False{}, False{}}:
       True{}
 
 # Steering eligibility (`Orchestrator.steerOrQueue()`).

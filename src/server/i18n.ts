@@ -1013,6 +1013,11 @@ const zhTW = {
   checksFixMessage: (name: string) => `@${name} 請修正上一份團隊檢查未通過的項目（整份結果都要通過）。`,
   checksAutoFixMessage: (name: string, attempt: number, of: number) =>
     `@${name} 團隊檢查沒有通過：請修正（Relay 自動送出，第 ${attempt} 次，共 ${of} 次）。`,
+  taskReadMessage: '請先讀專案裡傳給你們的新訊息，再接著處理。',
+  taskReadMoved: '這個任務已不在此專案裡。',
+  taskReadEmpty: '這個任務已經讀過所有專案訊息。',
+  taskReadDecision: '請先到任務中處理待決事項。',
+  taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
   checksScheduleFailed: '團隊檢查未通過',
   checksScheduleError: '團隊檢查無法執行',
@@ -1537,12 +1542,43 @@ const zhTW = {
   defaultAccountStays: '預設帳號不能移除',
   accountBusy: '有對話正在執行，或首席成員正在替對話分群或調整團隊。請等它們結束（或停止對話、關閉團隊設定）再移除帳號。',
   presetNameRequired: '請輸入範本名稱',
-  otherGroup: '其他',
+  otherGroup: '對話',
   groupNameRequired: '請輸入群組名稱',
   groupNameTooLong: (max: number) => `群組名稱最多 ${max} 個字`,
   groupNameTaken: (name: string) => `已經有叫「${name}」的群組了`,
   groupNotFound: '找不到這個群組',
   tooManyGroups: (max: number) => `最多只能建立 ${max} 個群組`,
+  notTaskGroup: '這個群組不是專案',
+  taskGoalRequired: '專案需要目標：用一兩句話說明這件事要做到什麼',
+  projectAdjustmentPlanChanged: '這次檢視已有變更。請先確認目前的檢視狀態，再決定下一步。',
+  projectPlanTitleTaken: (title: string) => `專案中已經有「${title}」。請更改規劃中的名稱，或取消選取這項工作。`,
+  projectAdjustmentTargetChanged: (title: string) => `專案在「${title}」的建議提出後已有變更。請取消勾選這項建議，或請首席重新檢視專案。`,
+  projectAdjustmentTimeout: '檢視專案調整已逾時。請再試一次。',
+  projectPlanChanged: '規劃已變更。請重新查看專案看板。',
+  projectPlanInterrupted: '伺服器在規劃或開始對話時停止。請查看專案裡已建立的對話，再繼續。',
+  projectPlanStarting: '這個規劃的對話已經在開始了',
+  projectRootInRepo: (root: string) =>
+    `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
+  projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
+  projectRootSet: '這個專案已經有資料夾了',
+  projectShared: (n: number) => `分享到專案：${n} 個檔案`,
+  projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
+  projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
+  projectRootTaken: '另一個專案已經用這個資料夾了',
+  projectCwdFixed: '這個對話在專案資料夾裡工作，不能換成或加上別的工作目錄',
+  projectApplyShares: '這個對話的成果要用「分享到專案」放進專案資料夾',
+  projectFilesReadOnly: '這裡只能看。要改檔案，請從專案裡的對話打開檔案面板。',
+  projectSharing: '正在將變更分享到專案。請在分享完成後再試一次。',
+  projectMovePending: '對話正在處理其他變更。請在操作完成後再移動。',
+  projectBeingDeleted: '這個專案正在刪除。',
+  projectBusyMove: '這個對話的成員正在工作，等它們做完再移進專案',
+  notTaskThread: '這個對話不在專案裡',
+  taskUserMessageNotFound: '這個專案中沒有這則給你的訊息',
+  taskCardNotFound: '看板上沒有這張卡片',
+  taskBoardFull: (max: number) => `看板最多放 ${max} 張卡片`,
+  taskTooLong: (max: number) => `最多 ${max} 個字`,
+  taskMoveUnconfirmed: '這次移動會讓對話進出專案，請先確認提醒再移動',
+  taskReorganizeRefused: '專案的對話只能由你自己移進移出，不能用整理群組的建議移動',
 
   // Validation
   needAgent: '至少需要一位成員',
@@ -2680,6 +2716,11 @@ const en: ServerMessages = {
   checksFixMessage: (name) => `@${name} please fix what failed in the latest team checks (the whole result has to pass).`,
   checksAutoFixMessage: (name, attempt, of) =>
     `@${name} the team checks did not pass: please fix them (sent by Relay automatically, attempt ${attempt} of ${of}).`,
+  taskReadMessage: 'Read the new messages the project sent you first, then carry on.',
+  taskReadMoved: 'This task no longer belongs to this project.',
+  taskReadEmpty: 'This task has read all its project messages.',
+  taskReadDecision: 'Open the task to resolve its pending decision first.',
+  taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   checksPreviewNoApp: 'No turn of this run made or changed an app.',
   checksScheduleFailed: 'The team checks did not pass',
   checksScheduleError: 'The team checks could not run',
@@ -3226,12 +3267,45 @@ const en: ServerMessages = {
   accountBusy:
     'A conversation is running, or the lead member is sorting one into a group or changing a team. Wait until they finish (or stop the conversation, or close Team settings) before removing an account.',
   presetNameRequired: 'Enter a template name',
-  otherGroup: 'Other',
+  otherGroup: 'Chats',
   groupNameRequired: 'Enter a group name',
   groupNameTooLong: (max) => `A group name can be at most ${max} characters`,
   groupNameTaken: (name) => `There is already a group called "${name}"`,
   groupNotFound: 'Group not found',
   tooManyGroups: (max) => `You can have at most ${max} groups`,
+  notTaskGroup: 'This group is not a project',
+  taskGoalRequired: 'A project needs a goal: a sentence or two on what the work should achieve',
+  projectAdjustmentPlanChanged: 'The project review changed. Check its current status before trying again.',
+  projectPlanTitleTaken: (title: string) => `A task called “${title}” already exists in the project. Rename or deselect this planned task.`,
+  projectAdjustmentTargetChanged: (title: string) =>
+    `The project changed since “${title}” was proposed. Uncheck this suggestion or ask the lead to review the project again.`,
+  projectAdjustmentTimeout: 'The project review timed out. Try again.',
+  projectPlanChanged: 'The plan has changed. Review the project board again.',
+  projectPlanInterrupted: 'The server stopped while planning or starting chats. Review the chats already in the project before continuing.',
+  projectPlanStarting: 'The chats of this plan are starting already',
+  projectRootInRepo: (root: string) =>
+    `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
+  projectCopyTooBig: (files: number) =>
+    `The chat’s folder is too big to copy into the project (at most ${files.toLocaleString('en')} files)`,
+  projectRootSet: 'This project has a folder already',
+  projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
+  projectSecretName: (path: string) => `${path}: its name says it holds secrets`,
+  projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
+  projectRootTaken: 'Another project uses this folder already',
+  projectCwdFixed: 'This chat works in the project’s folder: its working directory can’t change, and no other can be added',
+  projectApplyShares: 'Share this chat’s work with the project to put it in the project’s folder',
+  projectFilesReadOnly: 'Read only here. To change files, open the Files panel from one of the project’s chats.',
+  projectSharing: 'Changes are being shared with the project. Try again when sharing finishes.',
+  projectMovePending: 'A chat is being updated. Wait for the update to finish before moving it.',
+  projectBeingDeleted: 'This project is being deleted.',
+  projectBusyMove: 'This chat’s members are at work: move it into the project once they are done',
+  notTaskThread: 'This chat is not in a project',
+  taskUserMessageNotFound: 'This project has no such message addressed to you',
+  taskCardNotFound: 'This card is not on the board',
+  taskBoardFull: (max) => `A board holds at most ${max} cards`,
+  taskTooLong: (max) => `At most ${max} characters`,
+  taskMoveUnconfirmed: 'This move takes the chat into or out of a project: confirm the warning first',
+  taskReorganizeRefused: 'Only you move chats into or out of a project: the group suggestions cannot move them',
 
   needAgent: 'At least one member is needed',
   tooManyAgents: (max) => `At most ${max} ${max === 1 ? 'member' : 'members'}`,
@@ -3503,9 +3577,13 @@ export function t(): ServerMessages {
   return MESSAGES[currentLang()];
 }
 
-/** The default group's name in any language: no group may be called that. */
+/** What the default group was called before it was "Chats" (對話): no group may be called that either. */
+const FORMER_OTHER_GROUP_NAMES = ['other', '其他'];
+
+/** The default group's name in any language, now or before: no group may be called that. */
 export function isOtherGroupName(name: string): boolean {
-  return LANGS.some((l) => MESSAGES[l].otherGroup.toLowerCase() === name.toLowerCase());
+  const key = name.toLowerCase();
+  return FORMER_OTHER_GROUP_NAMES.includes(key) || LANGS.some((l) => MESSAGES[l].otherGroup.toLowerCase() === key);
 }
 
 /** Titles a conversation gets before its first message, in any language. */

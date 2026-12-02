@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FileRoot, MessageChanges } from '../../shared/types';
 import { ApiError, api } from '../api';
 import { useT } from '../i18n';
-import { RESULT_LIMIT, locateFile, previewLines, resultFiles, type ResultFile } from '../results';
+import { RESULT_LIMIT, locateResult, previewLines, resultFiles, type ResultFile } from '../results';
 import { formatBytes } from '../util';
 import { DownloadIcon } from './icons';
 import { Loading } from './Loading';
@@ -16,22 +16,25 @@ export interface FilePlace {
 /** The largest PDF whose first lines a card reads (its bytes come to the page whole). */
 const PDF_LINES_MAX_BYTES = 10 * 1024 * 1024;
 
-/** Each conversation's roots, asked once a while (a turn may add a worktree). */
-const rootsAsked = new Map<string, { at: number; roots: Promise<FileRoot[]> }>();
+/**
+ * Each conversation's roots, asked once a while, and again once its worktrees changed (`worktreesKey()`:
+ * a turn may add one, applying a result removes it).
+ */
+const rootsAsked = new Map<string, { at: number; worktrees: string; roots: Promise<FileRoot[]> }>();
 const ROOTS_FOR_MS = 10_000;
 
-function rootsOf(convId: string): Promise<FileRoot[]> {
+function rootsOf(convId: string, worktrees: string): Promise<FileRoot[]> {
   const known = rootsAsked.get(convId);
-  if (known && Date.now() - known.at < ROOTS_FOR_MS) return known.roots;
+  if (known && known.worktrees === worktrees && Date.now() - known.at < ROOTS_FOR_MS) return known.roots;
   const roots = api.listFiles(convId, 'cwd', '').then((l) => l.roots);
-  rootsAsked.set(convId, { at: Date.now(), roots });
+  rootsAsked.set(convId, { at: Date.now(), worktrees, roots });
   roots.catch(() => rootsAsked.delete(convId));
   return roots;
 }
 
-/** Where the Files panel finds an absolute path of a conversation, if it can. */
-export async function placeOf(convId: string, absolute: string): Promise<FilePlace | undefined> {
-  return locateFile(await rootsOf(convId), absolute);
+/** Where the Files panel finds a reply's result, if it can: in its worktree while it is there (`locateResult()`). */
+async function placeOf(convId: string, file: ResultFile, worktrees: string): Promise<FilePlace | undefined> {
+  return locateResult(await rootsOf(convId, worktrees), file);
 }
 
 type Preview =
@@ -45,34 +48,50 @@ type Preview =
 export function ResultCards({
   convId,
   changes,
+  owner,
+  worktrees,
   onOpen,
 }: {
   convId: string;
   changes: MessageChanges[] | undefined;
+  /** Whose worktrees the reply's isolated changes are in (`resultOwner()`). */
+  owner: string | undefined;
+  /** The conversation's worktrees (`worktreesKey()`): a card looks for its file again when they change. */
+  worktrees: string;
   onOpen: (place: FilePlace) => void;
 }) {
   const t = useT();
-  const files = resultFiles(changes);
+  const files = resultFiles(changes, owner);
   if (!files.length) return null;
   const shown = files.slice(0, RESULT_LIMIT);
   return (
     <div className="result-cards">
       {shown.map((f) => (
-        <ResultCard key={f.path} convId={convId} file={f} onOpen={onOpen} />
+        <ResultCard key={f.path} convId={convId} file={f} worktrees={worktrees} onOpen={onOpen} />
       ))}
       {files.length > shown.length && <p className="muted small">{t.results.more(files.length - shown.length)}</p>}
     </div>
   );
 }
 
-function ResultCard({ convId, file, onOpen }: { convId: string; file: ResultFile; onOpen: (place: FilePlace) => void }) {
+function ResultCard({
+  convId,
+  file,
+  worktrees,
+  onOpen,
+}: {
+  convId: string;
+  file: ResultFile;
+  worktrees: string;
+  onOpen: (place: FilePlace) => void;
+}) {
   const t = useT();
   const [preview, setPreview] = useState<Preview>({ state: 'loading' });
   useEffect(() => {
     let stop = false;
     void (async () => {
       try {
-        const place = await placeOf(convId, file.path);
+        const place = await placeOf(convId, file, worktrees);
         if (!place) {
           if (!stop) setPreview({ state: 'ready', lines: [], image: false });
           return;
@@ -97,7 +116,7 @@ function ResultCard({ convId, file, onOpen }: { convId: string; file: ResultFile
     return () => {
       stop = true;
     };
-  }, [convId, file.path, file.lines, file.ext]);
+  }, [convId, file.path, file.worktree, file.lines, file.ext, worktrees]);
 
   const ready = preview.state === 'ready' ? preview : undefined;
   const place = ready?.place;

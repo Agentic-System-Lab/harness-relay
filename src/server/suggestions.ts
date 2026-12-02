@@ -589,8 +589,10 @@ const USER_CHARS = 600;
  * each with the start of the team's reply to it; undefined when it has none.
  */
 export function chatExcerpt(conv: Conversation, since: number, exploration: boolean, max: number, ref: string): ChatExcerpt | undefined {
-  // Neither the user's automation's messages nor Harness Relay's for a background job's end or automatic fix: the user wrote neither.
-  const mine = conv.messages.filter((m) => m.author.kind === 'user' && !m.scheduled && m.eventSource !== 'job' && !m.autoFix);
+  // Neither the user's automation's messages nor Harness Relay's own (a job's end, an automatic fix, or a project wake).
+  const mine = conv.messages.filter(
+    (m) => m.author.kind === 'user' && !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !m.taskWake,
+  );
   const asked = mine.filter((m, i) => m.createdAt > since && !(exploration && i === 0));
   if (!asked.length) return undefined;
   const pairs: ChatExcerpt['messages'][] = [];

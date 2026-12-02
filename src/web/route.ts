@@ -1,20 +1,25 @@
-// The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/schedule (new schedule), #/c/<id>,
-// #/settings, #/settings/<section>, and #/settings/apps/<item> or #/settings/tools/<item> for one row of Apps and tools.
+// The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/new/<group id> (a new chat in a
+// project, from its board), #/schedule (new schedule), #/c/<id>,
+// #/task/<group id> (a task group's board), #/settings, #/settings/<section>, and #/settings/apps/<item> or
+// #/settings/tools/<item> for one row of Apps and tools.
 
 import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';
 
 /** `section`: the card of the settings page to scroll to; `item`: the row of Apps and tools in it, opened. */
 export type Route =
   | { page: 'home' }
-  | { page: 'new' }
+  | { page: 'new'; group?: string }
   | { page: 'schedule' }
   | { page: 'chat'; id: string }
+  | { page: 'task'; id: string }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
 
 /** Where to continue after visiting Settings from a creation form. */
 export interface SettingsReturn {
   page: 'new' | 'schedule';
   createdId?: string;
+  /** The project New chat was started in (its board's New task). */
+  group?: string;
 }
 
 /**
@@ -91,7 +96,21 @@ export const isAgentSection = (section: SettingsSection): section is Provider =>
 export function routeFromHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
   if (h.startsWith('c/')) return { page: 'chat', id: h.slice(2) };
+  if (h.startsWith('task/') && h.length > 'task/'.length) {
+    try {
+      return { page: 'task', id: decodeURIComponent(h.slice('task/'.length)) };
+    } catch {
+      return { page: 'home' };
+    }
+  }
   if (h === 'new') return { page: 'new' };
+  if (h.startsWith('new/') && h.length > 'new/'.length) {
+    try {
+      return { page: 'new', group: decodeURIComponent(h.slice('new/'.length)) };
+    } catch {
+      return { page: 'new' };
+    }
+  }
   if (h === 'schedule') return { page: 'schedule' };
   if (h === 'settings') return { page: 'settings' };
   if (h.startsWith('settings/')) {
@@ -109,11 +128,12 @@ export function routeFromHash(hash: string): Route {
 
 export function hashFor(r: Route): string {
   if (r.page === 'chat') return `#/c/${r.id}`;
+  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}`;
   if (r.page === 'settings') {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';
   }
-  if (r.page === 'new') return '#/new';
+  if (r.page === 'new') return r.group ? `#/new/${encodeURIComponent(r.group)}` : '#/new';
   if (r.page === 'schedule') return '#/schedule';
   return '#/';
 }

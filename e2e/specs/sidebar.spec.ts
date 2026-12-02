@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator } from '@playwright/test';
 import { PROVIDERS, type ConversationGroup, type ConversationSummary, type ProviderStatus } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import {
@@ -6,13 +6,18 @@ import {
   openChatActions,
   acceptNextDialog,
   chatId,
+  chooseToCreate,
   finishedReply,
   homePage,
+  newGroup,
+  openCreateMenu,
   openMoreSettings,
   openNewChat,
   openTeamChat,
+  rowMenu,
   send,
   settled,
+  sidebarRow as row,
   startChat,
   confirmTeam,
 } from '../support/app';
@@ -26,22 +31,7 @@ withClis('codex', 'grok');
 /** The star's yellow (`--star` in styles.css). */
 const YELLOW = 'rgb(250, 204, 21)';
 
-/** Makes a group in the sidebar, as the user does, and returns its section. */
-async function newGroup(page: Page, name: string): Promise<Locator> {
-  await page.getByRole('button', { name: 'New group' }).click();
-  const field = page.getByRole('textbox', { name: 'Group name' });
-  await field.fill(name);
-  await field.press('Enter');
-  const group = page.getByRole('region', { name, exact: true });
-  await expect(group).toBeVisible();
-  return group;
-}
-
-/** A conversation's row in the sidebar, or in one of its groups, by its whole title. */
-const row = (page: Page, scope: Page | Locator, title: string) =>
-  scope.locator('.conv-item').filter({ has: page.locator('.conv-title-text').getByText(title, { exact: true }) });
-
-/** The group the server keeps the conversation in (null: Other). */
+/** The group the server keeps the conversation in (null: Chats, in no group). */
 const groupOf = async (relay: RelayServer, id: string) =>
   (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.groupId ?? null;
 
@@ -50,12 +40,7 @@ const groupId = async (relay: RelayServer, name: string) =>
 
 test.describe('the sidebar', () => {
   test("the lead agent sorts a new conversation into the user's group", async ({ page, relay }) => {
-    await page.getByRole('button', { name: 'New group' }).click();
-    const name = page.getByRole('textbox', { name: 'Group name' });
-    await name.fill('Billing');
-    await name.press('Enter');
-    const group = page.locator('.conv-group', { has: page.locator('.group-name', { hasText: 'Billing' }) });
-    await expect(group).toBeVisible();
+    const group = await newGroup(page, 'Billing');
 
     await startChat(page, 'The Billing export drops the last row', { autoConfirm: true });
     await finishedReply(page, 'Claude');
@@ -126,42 +111,76 @@ test.describe('the sidebar', () => {
     await expect(page.locator('.conv-link', { hasText: 'New title' })).toBeVisible();
 
     const item = page.locator('.conv-item', { hasText: 'New title' });
-    await item.hover();
+    // From its ⋯ menu (shown on hover), Delete last, set apart.
+    const menu = await rowMenu(page, item);
+    await expect(menu).toHaveAccessibleName('More for "New title"');
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['Pin', 'Start a new conversation from here', 'Delete conversation']);
     acceptNextDialog(page);
-    await item.getByRole('button', { name: 'Delete conversation' }).click();
+    await menu.getByRole('menuitem', { name: 'Delete conversation' }).click();
     await expect(page.locator('.conv-item', { hasText: 'New title' })).toHaveCount(0);
     // The chat that was open is gone: the home page opens.
     await expect(homePage(page)).toBeVisible();
     await expect.poll(async () => (await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === id)).toBe(false);
   });
 
-  test('Search comes first under New chat, and New group, an icon only beside it, still opens the box for a new group', async ({
+  test("the ▾ beside New chat, and the home page's, offer New project, New automation and New group, each with a line on what it is for; Search has the row under them; New group opens its box, and New automation its page", async ({
     page,
   }) => {
-    const row = page.locator('.sidebar-actions');
-    const buttons = row.getByRole('button');
-    await expect(buttons).toHaveCount(2);
-    await expect(buttons.nth(0)).toHaveAccessibleName('Search');
-    await expect(buttons.nth(1)).toHaveAccessibleName('New group');
-    const [search, newGroup] = [buttons.nth(0), buttons.nth(1)];
-    await expect(search).toHaveText('Search');
-    // No words: its name and tooltip say it, a folder with a plus shows it.
-    await expect(newGroup).toHaveText('');
-    await expect(newGroup).toHaveAttribute('title', 'New group');
-    await expect(newGroup.locator('svg')).toBeVisible();
-    // Search takes the row but for New group's narrow column, at its right; both the same height.
-    const [s, g] = [(await search.boundingBox())!, (await newGroup.boundingBox())!];
-    expect(s.x + s.width).toBeLessThan(g.x);
-    expect(g.width).toBeLessThan(s.width / 3);
-    expect(Math.abs(s.height - g.height)).toBeLessThan(1);
+    const sidebar = page.getByRole('complementary');
+    const newChat = sidebar.getByRole('button', { name: 'New chat', exact: true });
+    const more = sidebar.getByRole('button', { name: 'More to create', exact: true });
+    // One row: New chat, the main action, and the ▾ at its right, narrow, the same height.
+    const [c, m] = [(await newChat.boundingBox())!, (await more.boundingBox())!];
+    expect(c.x + c.width).toBeLessThanOrEqual(m.x + 0.5);
+    expect(m.width).toBeLessThan(c.width / 3);
+    expect(Math.abs(c.y - m.y)).toBeLessThan(1);
+    expect(Math.abs(c.height - m.height)).toBeLessThan(1);
+    await expect(more).toHaveAttribute('aria-haspopup', 'menu');
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    // Under them, Search alone, with its word.
+    const actions = page.locator('.sidebar-actions');
+    await expect(actions.getByRole('button')).toHaveText(['Search']);
 
-    await newGroup.click();
+    // Three items, each with its line on what it is for; the first focused, the arrows move, Escape closes it
+    // and gives the focus back to the ▾.
+    const menu = await openCreateMenu(page);
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await expect(menu).toHaveAccessibleName('More to create');
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New project', 'New automation', 'New group']);
+    await expect(menu.locator('.menu-pop-hint')).toHaveCount(3);
+    const items = menu.getByRole('menuitem');
+    await expect(items.nth(0)).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(more).toBeFocused();
+
+    // The home page has the same ▾ beside its main link; its New group opens the sidebar's name field, the
+    // sidebar shown again if it was collapsed.
+    await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await expect(actions).not.toBeInViewport();
+    await page.locator('.home-actions').getByRole('button', { name: 'More to create', exact: true }).click();
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New project', 'New automation', 'New group']);
+    await menu.getByRole('menuitem', { name: /^New group/ }).click();
     const name = page.getByRole('textbox', { name: 'Group name' });
+    await expect(name).toBeInViewport();
     await expect(name).toBeFocused();
     await name.press('Escape');
-    await expect(row).toBeVisible();
-    await search.click();
+
+    // New group from the sidebar's ▾: its name field, focused, in Search's place; Escape gives the row back.
+    await chooseToCreate(page, 'New group');
+    await expect(name).toBeFocused();
+    await expect(actions).toHaveCount(0);
+    await name.press('Escape');
+    await expect(actions).toBeVisible();
+    await actions.getByRole('button', { name: 'Search' }).click();
     await expect(page.getByLabel('Search conversations')).toBeFocused();
+
+    // New automation: its page.
+    await chooseToCreate(page, 'New automation');
+    await expect(page).toHaveURL(/#\/schedule$/);
+    await expect(page.getByRole('heading', { name: 'New automation', exact: true })).toBeVisible();
   });
 
   test('search finds a conversation by what an agent wrote in it', async ({ page, relay }) => {
@@ -218,24 +237,64 @@ test.describe('the sidebar', () => {
     await expect(dot).toHaveCount(0);
   });
 
-  test('a conversation dragged into a group is kept there, and dragged out goes back to Other', async ({ page, relay }) => {
+  test('a conversation dragged into a group is kept there, and dragged out goes back to Chats; an empty group takes one line, and where a chat can go lights up while it is dragged', async ({
+    page,
+    relay,
+  }) => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Invoice totals');
     const billing = await newGroup(page, 'Billing');
-    const other = page.getByRole('region', { name: 'Other', exact: true });
-    await expect(billing).toContainText('Drag conversations here');
+    const other = page.getByRole('region', { name: 'Chats', exact: true });
     const billingId = await groupId(relay, 'Billing');
+    // Empty: one line, its name then "No chats yet", and no box to drag into.
+    const empty = async () => {
+      await expect(billing.locator('.group-head')).toContainText('No chats yet');
+      await expect(billing.locator(':scope > :not(.group-head)')).toHaveCount(0);
+      await expect(billing).not.toContainText('Drag conversations here');
+    };
+    await empty();
+    // Under Groups; its ⋯ renames it, makes it a project or deletes it.
+    const groupsSection = page.getByRole('group', { name: 'Groups', exact: true });
+    await expect(groupsSection.getByRole('region', { name: 'Billing', exact: true })).toBeVisible();
+    const menu = await rowMenu(page, billing);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['Rename group', 'Make it a project', 'Delete group']);
+    await page.keyboard.press('Escape');
 
-    await row(page, other, 'Invoice totals').dragTo(billing);
+    /**
+     * Holds a row with the mouse and drags it onto `target`'s head. A drag's first move only enters it, and the
+     * browser goes on telling the page it is over it while it stays there: here a few small moves do.
+     */
+    const dragOver = async (from: Locator, target: Locator) => {
+      await from.hover();
+      await page.mouse.down();
+      await target.hover({ position: { x: 12, y: 12 } });
+      const box = (await target.boundingBox())!;
+      for (const dx of [1, 2, 3]) await page.mouse.move(box.x + 12 + dx, box.y + 12);
+    };
+    // While it is dragged, every section is outlined as where it can go, and the one under it says what
+    // dropping does.
+    await dragOver(row(page, other, 'Invoice totals'), billing);
+    await expect(billing).toHaveClass(/\bdrop-over\b/);
+    await expect(other).toHaveClass(/\bdrop-target\b/);
+    await expect(other).not.toHaveClass(/\bdrop-over\b/);
+    await expect(billing.locator('.group-head')).toContainText('Drop to move it here');
+    await page.mouse.up();
     await expect(row(page, billing, 'Invoice totals')).toBeVisible();
-    await expect(other).toContainText('Drag conversations here');
+    await expect(billing.locator('.group-count')).toHaveText('1');
+    await expect(page.locator('.drop-target')).toHaveCount(0);
+    // Chats (the chats in no group) has nothing left, and says so in a line.
+    await expect(other).toContainText('Every chat is in a project or a group.');
     await expect.poll(() => groupOf(relay, id)).toBe(billingId);
     // Kept by the server: still there after a reload.
     await page.reload();
     await expect(row(page, billing, 'Invoice totals')).toBeVisible();
 
-    await row(page, billing, 'Invoice totals').dragTo(other);
+    // Dragged out: Chats lights up too, and takes it.
+    await dragOver(row(page, billing, 'Invoice totals'), other);
+    await expect(other).toHaveClass(/\bdrop-over\b/);
+    await expect(other).toContainText('Drop to move it here');
+    await page.mouse.up();
     await expect(row(page, other, 'Invoice totals')).toBeVisible();
-    await expect(billing).toContainText('Drag conversations here');
+    await empty();
     await expect.poll(() => groupOf(relay, id)).toBeNull();
   });
 
@@ -245,15 +304,14 @@ test.describe('the sidebar', () => {
     await finishedReply(page, 'Codex');
     await settled(relay, trunk);
     const source = page.locator('.conv-item').filter({ has: page.getByRole('link', { name: /Trunk/ }) });
-    await source.hover();
-    await source.getByRole('button', { name: 'Start a new conversation from here' }).click();
+    await (await rowMenu(page, source)).getByRole('menuitem', { name: 'Start a new conversation from here' }).click();
     const branching = page.getByRole('dialog', { name: 'Start a new conversation from this reply' });
     await branching.getByRole('radio', { name: /Branch off here/ }).check();
     await branching.getByRole('button', { name: 'Create conversation' }).click();
     await expect.poll(() => chatId(page)).not.toBe(trunk);
     const branch = chatId(page);
     const billing = await newGroup(page, 'Billing');
-    const other = page.getByRole('region', { name: 'Other', exact: true });
+    const other = page.getByRole('region', { name: 'Chats', exact: true });
     const billingId = await groupId(relay, 'Billing');
     const groups = () => Promise.all([groupOf(relay, trunk), groupOf(relay, branch)]);
 
@@ -261,13 +319,23 @@ test.describe('the sidebar', () => {
     await row(page, other, 'Branch · Trunk').dragTo(billing);
     await expect(billing.locator('.conv-item')).toHaveCount(2);
     await expect(row(page, billing.locator('.conv-children'), 'Branch · Trunk')).toBeVisible();
-    await expect(other).toContainText('Drag conversations here');
+    await expect(other).toContainText('Every chat is in a project or a group.');
     await expect.poll(groups).toEqual([billingId, billingId]);
 
-    // Dragging the original out takes its branch along.
-    await row(page, billing, 'Trunk').dragTo(other);
+    // Moved out from the original's ⋯ → Move to…, which says the family goes along: a list of where it can
+    // go, Back first and its group ticked; Chats takes its branch along.
+    const menu = await rowMenu(page, row(page, billing, 'Trunk'));
+    const moveTo = menu.getByRole('menuitem', { name: /^Move to…/ });
+    await expect(moveTo).toContainText('The 2 chats branched with it move together.');
+    await moveTo.click();
+    await expect(menu).toHaveAccessibleName('Move to…');
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['Back', 'Billing', 'Chats']);
+    await expect(menu.getByRole('menuitem', { name: 'Back', exact: true })).toBeFocused();
+    await expect(menu.getByRole('menuitem', { name: 'Billing It is here now', exact: true })).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Chats', exact: true }).click();
+    await expect(menu).toHaveCount(0);
     await expect(other.locator('.conv-item')).toHaveCount(2);
-    await expect(billing).toContainText('Drag conversations here');
+    await expect(billing.locator('.group-head')).toContainText('No chats yet');
     await expect.poll(groups).toEqual([null, null]);
   });
 
@@ -282,7 +350,7 @@ test.describe('the sidebar', () => {
     const older = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Older chat');
     const newer = await openTeamChat(page, relay, [{ name: 'Codex', provider: 'codex' }], {}, 'Newer chat');
     const billing = await newGroup(page, 'Billing');
-    const other = page.getByRole('region', { name: 'Other', exact: true });
+    const other = page.getByRole('region', { name: 'Chats', exact: true });
     const pinnedRegion = page.getByRole('region', { name: 'Pinned', exact: true });
     const pinnedAt = async (id: string) =>
       (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.pinnedAt;
@@ -354,16 +422,18 @@ test.describe('the sidebar', () => {
     await expect.poll(() => pinnedAt(newer)).toBeGreaterThan(0);
     await openChatActions(page);
     await expect(headUnpin).toBeVisible();
-    // A pinned row's folder menu is its family's group: moved to Billing elsewhere, then back from Pinned.
+    // A pinned row's Move to… ticks its family's group: moved to Billing elsewhere, then back from Pinned.
     await relay.api(`/api/conversations/${older}/group`, { method: 'PUT', body: { groupId: await groupId(relay, 'Billing') } });
     await page.reload();
     await expect(pinnedRegion.locator('.conv-title-text')).toHaveText(['Newer chat', 'Older chat']);
     expect(await pinnedAt(newer)).toBeGreaterThan((await pinnedAt(older))!);
     await expect(row(page, billing, 'Older chat')).toBeVisible();
-    await row(page, pinnedRegion, 'Older chat').hover();
-    const move = row(page, pinnedRegion, 'Older chat').locator('.conv-move select');
-    await expect(move).toHaveValue(await groupId(relay, 'Billing'));
-    await move.selectOption('');
+    const menu = await rowMenu(page, row(page, pinnedRegion, 'Older chat'));
+    // Its menu's first item unpins it.
+    await expect(menu.locator('.menu-pop-label').first()).toHaveText('Unpin');
+    await menu.getByRole('menuitem', { name: 'Move to…', exact: true }).click();
+    await expect(menu.getByRole('menuitem', { name: 'Billing It is here now', exact: true })).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Chats', exact: true }).click();
     await expect(row(page, other, 'Older chat')).toBeVisible();
     await expect.poll(() => groupOf(relay, older)).toBeNull();
     await expect(row(page, pinnedRegion, 'Older chat')).toBeVisible();
@@ -446,17 +516,31 @@ test.describe('the sidebar', () => {
     await row(page, other, 'Older chat').hover();
     await pin(other, 'Older chat').click();
     await expect(pinnedRegion.locator('.conv-title-text')).toHaveText(['Older chat']);
-    await row(page, pinnedRegion, 'Older chat').hover();
+    const pinnedMenu = await rowMenu(page, row(page, pinnedRegion, 'Older chat'));
     acceptNextDialog(page);
-    await pinnedRegion.getByRole('button', { name: 'Delete conversation' }).click();
+    await pinnedMenu.getByRole('menuitem', { name: 'Delete conversation' }).click();
     await expect(pinnedRegion).toHaveCount(0);
     await expect(row(page, other, 'Older chat')).toHaveCount(0);
   });
 
-  test('with no chats yet, the sidebar says so, its action the New chat button right above', async ({ page }) => {
-    const empty = page.locator('.sidebar-empty');
-    await expect(empty).toHaveText('No conversations yet.');
-    await expect(empty.getByRole('link')).toHaveCount(0);
+  test('with nothing yet, the sidebar shows its three sections, Projects, Groups and Chats, each with a line on what it holds and how to start', async ({
+    page,
+  }) => {
+    const list = page.getByRole('navigation', { name: 'Conversations' });
+    const sections = list.locator(':scope > [role="group"], :scope > section');
+    await expect(sections).toHaveCount(3);
+    await expect(sections.nth(0)).toHaveAccessibleName('Projects');
+    await expect(sections.nth(1)).toHaveAccessibleName('Groups');
+    await expect(sections.nth(2)).toHaveAccessibleName('Chats');
+    await expect(sections.nth(0)).toContainText('No projects yet. Choose New project in the menu beside New chat.');
+    await expect(sections.nth(1)).toContainText('No groups yet. Choose New group in the menu beside New chat.');
+    await expect(sections.nth(2)).toContainText('No chats yet. Start one with New chat above.');
+    // Nothing to act on in their heads: what they hold is made from the ▾, and with no chats, Groups has no ⋯
+    // (the lead member's suggestions) yet.
+    for (const section of await sections.all()) {
+      await expect(section.getByRole('button')).toHaveCount(0);
+      await expect(section.getByRole('link')).toHaveCount(0);
+    }
     await page.getByRole('complementary').getByRole('button', { name: 'New chat' }).click();
     await expect(page).toHaveURL(/#\/new$/);
   });

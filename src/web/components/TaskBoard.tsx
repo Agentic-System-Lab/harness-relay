@@ -1,0 +1,1194 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  TASK_CARD_STATUSES,
+  TASK_LIMITS,
+  isFolderAttachment,
+  type Conversation,
+  type ConversationSummary,
+  type PlannedThread,
+  type ProjectPlan,
+  type TaskPartAction,
+  type TaskBoard as Board,
+  type TaskCard,
+  type TaskCardStatus,
+  type TaskThread,
+} from '../../shared/types';
+import { api, projectFilesId } from '../api';
+import { useI18n, useT } from '../i18n';
+import { hashFor } from '../route';
+import {
+  CARD_SORTS,
+  COLUMN_CARDS,
+  DESKTOP,
+  boardCardsHeight,
+  boardColumns,
+  boardProgress,
+  taskThreads,
+  type CardSort,
+} from '../taskGroups';
+import { convStatus, formatBytes, relativeTime } from '../util';
+import '../taskBoard.css';
+import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
+import { FileBrowser } from './FileBrowser';
+import { ProjectMessages } from './ProjectMessages';
+import { ProjectSectionNav } from './ProjectSectionNav';
+import { PendingProjectMessages } from './PendingProjectMessages';
+import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
+import { ProjectFolderDialog } from './TaskDialogs';
+import { Loading } from './Loading';
+import { LogoSpinner } from './Logo';
+import { MemberDots } from './MemberDots';
+import { MenuButton, type MenuItem } from './MenuButton';
+
+/** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
+const POLL_MS = 4000;
+
+interface Props {
+  /** The task group's id. */
+  id: string;
+  conversations: ConversationSummary[];
+  seen: Record<string, number>;
+}
+
+/**
+ * A task group's board (#/task/<id>, docs/architecture.md "Task groups"): its goal, its threads (the
+ * group's chats) with what each one handles and the task messages waiting for it, the cards in their
+ * columns, and the messages the threads send each other. The board's data is the server's
+ * (`GET /api/groups/:id/task`), looked at again every few seconds; the threads' state is the sidebar's list.
+ */
+/** The project's folder as the Files panel takes it: its reads go to the project's own routes (`projectFilesId()`). */
+function projectConv(id: string, name: string, root: string): Conversation {
+  return {
+    id: projectFilesId(id),
+    title: name,
+    createdAt: 0,
+    updatedAt: 0,
+    agents: [],
+    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+    messages: [],
+    agentState: {},
+    worktrees: {},
+  };
+}
+
+function ProjectProgress({ cards }: { cards: TaskCard[] }) {
+  const { t, lang } = useI18n();
+  const k = t.taskGroup;
+  const { counts, total } = boardProgress(cards);
+  const heading = useId();
+  return (
+    <section className="project-progress" aria-labelledby={heading}>
+      <div className="project-progress-head">
+        <h2 id={heading}>{k.projectProgress}</h2>
+        {total > 0 && <strong>{(counts.done / total).toLocaleString(lang, { style: 'percent' })}</strong>}
+      </div>
+      {total ? (
+        <>
+          <progress value={counts.done} max={total} aria-labelledby={heading} aria-valuetext={k.progress(counts.done, total)} />
+          <ul className="project-status-counts">
+            {TASK_CARD_STATUSES.map((status) => (
+              <li key={status}>
+                <span aria-hidden="true" className={`task-column-dot task-status-${status}`} />
+                {k.columns[status]} <b>{counts[status]}</b>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <span className="muted small">{k.noProgress}</span>
+      )}
+    </section>
+  );
+}
+
+export function TaskBoard({ id, conversations, seen }: Props) {
+  const { t, lang } = useI18n();
+  const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
+  const k = t.taskGroup;
+  const [board, setBoard] = useState<Board | null | undefined>(undefined);
+  const [error, setError] = useState('');
+  /** The project's Files panel, and the dialog that sets an older project's folder. */
+  const [files, setFiles] = useState(false);
+  const [settingRoot, setSettingRoot] = useState(false);
+  const [addingCard, setAddingCard] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [editingGoalFor, setEditingGoalFor] = useState<string | null>(null);
+  const projectMenu = useRef<HTMLButtonElement>(null);
+  const asked = useRef(0);
+
+  const load = useCallback(async () => {
+    const n = ++asked.current;
+    try {
+      const next = await api.taskBoard(id);
+      if (n === asked.current) setBoard(next);
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (n === asked.current && (status === 404 || status === 409)) setBoard(null);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    setBoard(undefined);
+    void load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
+  // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
+  // scrolled, and the task's name in it once the title has gone under it.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const bandRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [band, setBand] = useState<'top' | 'scrolled' | 'named'>('top');
+  const shown = Boolean(board);
+  useEffect(() => {
+    const page = pageRef.current;
+    if (!shown || !page) return;
+    const check = () => {
+      const bandBottom = bandRef.current?.getBoundingClientRect().bottom ?? 0;
+      const titleBottom = titleRef.current?.getBoundingClientRect().bottom ?? Infinity;
+      setBand(page.scrollTop <= 0 ? 'top' : titleBottom <= bandBottom ? 'named' : 'scrolled');
+    };
+    check();
+    page.addEventListener('scroll', check, { passive: true });
+    window.addEventListener('resize', check);
+    return () => {
+      page.removeEventListener('scroll', check);
+      window.removeEventListener('resize', check);
+    };
+  }, [shown]);
+
+  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
+  const act = async (change: () => Promise<unknown>): Promise<boolean> => {
+    setError('');
+    let done = true;
+    try {
+      await change();
+    } catch (e) {
+      setError(k.failed((e as Error).message));
+      done = false;
+    }
+    await load();
+    return done;
+  };
+
+  if (board === undefined) return <Loading page />;
+  if (board === null) {
+    return (
+      <div className="page scroll task-page">
+        <div className="page-inner task-board">
+          <p className="task-empty">{k.gone}</p>
+          <a href={hashFor({ page: 'home' })}>{k.backHome}</a>
+        </div>
+      </div>
+    );
+  }
+
+  const threads = taskThreads(conversations, id);
+  const purposes = new Map(board.threads.map((th) => [th.id, th]));
+  const titleOf = (threadId: string | undefined) =>
+    threadId ? (conversations.find((c) => c.id === threadId)?.title ?? purposes.get(threadId)?.title) : undefined;
+
+  return (
+    <>
+      <div ref={pageRef} className="page scroll task-page">
+        {/* The same name as the title, for the eye only (the title is the heading). */}
+        <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
+          <span className="task-band-name">{board.name}</span>
+        </div>
+        <div className="page-inner task-board">
+          <header className="page-head task-head">
+            <div className="task-head-top">
+              <span className="task-kicker">
+                <BoardIcon size={14} /> {k.label}
+              </span>
+              <div className="task-head-actions">
+                {/* The whole project's files, every chat's folder in it (only read here). */}
+                {board.root && (
+                  <button
+                    type="button"
+                    className="ghost small-button task-files"
+                    onClick={() => setFiles(true)}
+                    aria-label={k.filesTitle(board.name)}
+                  >
+                    <FolderIcon size={14} /> {k.files}
+                  </button>
+                )}
+                <MenuButton
+                  label={k.projectActions}
+                  className="icon-button task-project-more"
+                  triggerRef={projectMenu}
+                  items={[{ key: 'goal', label: k.editGoal, icon: <PencilIcon size={14} />, onSelect: () => setEditingGoalFor(id) }]}
+                >
+                  <MoreIcon size={16} />
+                </MenuButton>
+              </div>
+            </div>
+            <div className="page-title-row">
+              <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
+                {board.name}
+              </h1>
+            </div>
+            {editingGoalFor === id ? (
+              <GoalEditor
+                goal={board.goal}
+                hasTasks={board.threads.length > 0}
+                onSave={(goal) => act(() => api.setTaskGroup(id, true, goal))}
+                onClose={() => {
+                  setEditingGoalFor(null);
+                  projectMenu.current?.focus();
+                }}
+              />
+            ) : (
+              <p className={board.goal ? 'task-goal task-goal-text' : 'task-goal task-goal-text muted'}>
+                <span className="task-goal-label">{k.goal}</span>
+                {board.goal || k.noGoal}
+              </p>
+            )}
+            <dl className="project-dates">
+              <div>
+                <dt>{k.projectCreated}</dt>
+                <dd>
+                  <time dateTime={new Date(board.since).toISOString()}>{cardTime.format(board.since)}</time>
+                </dd>
+              </div>
+              <div>
+                <dt>{k.projectUpdated}</dt>
+                <dd>
+                  <time dateTime={new Date(board.updatedAt).toISOString()}>{cardTime.format(board.updatedAt)}</time>
+                </dd>
+              </div>
+            </dl>
+            {board.goalAttachments && board.goalAttachments.length > 0 && (
+              <div className="task-goal-files">
+                {board.goalAttachments.map((file) => {
+                  const folder = isFolderAttachment(file);
+                  const label = folder ? t.message.downloadFolder(file.name) : t.message.download(file.name);
+                  return (
+                    <button
+                      type="button"
+                      key={file.id}
+                      className="file-chip"
+                      aria-label={label}
+                      title={label}
+                      onClick={async () => {
+                        try {
+                          const blob = await api.goalAttachment(id, file.id);
+                          const link = document.createElement('a');
+                          link.href = URL.createObjectURL(blob);
+                          link.download = folder ? `${file.name}.zip` : file.name;
+                          link.click();
+                          setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+                        } catch (e) {
+                          setError(k.failed((e as Error).message));
+                        }
+                      }}
+                    >
+                      {folder ? <FolderIcon size={14} /> : <PaperclipIcon size={14} />}
+                      <span className="ellipsis">{file.name}</span>
+                      <span className="muted">{formatBytes(file.size)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="task-root muted small">
+              {board.root ? (
+                <>
+                  {k.rootLine} <code>{board.root}</code>
+                </>
+              ) : (
+                <>
+                  {k.noRoot}{' '}
+                  <button type="button" className="link-button" onClick={() => setSettingRoot(true)}>
+                    {k.setRoot}
+                  </button>
+                </>
+              )}
+            </p>
+            <ProjectProgress cards={board.cards} />
+          </header>
+          {files && board.root && <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />}
+          {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
+
+          {error && (
+            <p className="group-error" role="alert">
+              {error}
+            </p>
+          )}
+          <PendingProjectMessages
+            heading={`${id}-pending`}
+            messages={board.pendingForUser}
+            threads={board.threads}
+            formatTime={cardTime.format}
+            onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
+          />
+
+          {board.plan && (
+            <PlanCard
+              plan={board.plan}
+              onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
+              onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
+              onDismiss={() => act(() => api.dropProjectPlan(id))}
+            />
+          )}
+
+          <section className="task-section" aria-labelledby={`${id}-board`}>
+            <div className="task-section-head task-card-section-head">
+              <h2 id={`${id}-board`} tabIndex={-1}>
+                {k.board}
+              </h2>
+              <button
+                type="button"
+                className="ghost task-card-disclosure"
+                aria-expanded={addingCard}
+                aria-controls={`${id}-add-card`}
+                onClick={() => setAddingCard(!addingCard)}
+              >
+                {!addingCard && <PlusIcon size={14} />} {addingCard ? k.hideCardForm : k.addCard}
+              </button>
+            </div>
+            <div id={`${id}-add-card`} className={addingCard ? undefined : 'task-card-form-folded'}>
+              <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
+            </div>
+            <CardBrowser key={board.groupId} cards={board.cards} threads={threads} titleOf={titleOf}>
+              {(card, onEdit) => (
+                <CardItem
+                  key={card.id}
+                  card={card}
+                  onEdit={onEdit}
+                  formatTime={cardTime.format}
+                  threads={threads}
+                  threadTitle={titleOf(card.threadId)}
+                  onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
+                  onDelete={() => {
+                    if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
+                  }}
+                />
+              )}
+            </CardBrowser>
+          </section>
+
+          <section className="task-section" aria-labelledby={`${id}-threads`}>
+            <div className="task-section-head task-section-head-action">
+              <div>
+                <h2 id={`${id}-threads`} tabIndex={-1}>
+                  {k.threads}
+                </h2>
+                <p className="muted small">{k.threadsHelp}</p>
+              </div>
+              <div className="project-task-actions">
+                <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
+                <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
+                  <PlusIcon size={14} /> {k.newTask}
+                </a>
+              </div>
+            </div>
+            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
+            {threads.length ? (
+              <ul className="task-threads">
+                {threads.map((c) => (
+                  <ThreadRow
+                    key={c.id}
+                    conv={c}
+                    thread={purposes.get(c.id)}
+                    status={convStatus(c, seen[c.id])}
+                    waiting={board.waiting[c.id] ?? 0}
+                    onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
+                    onReadNow={() => act(() => api.readTaskMessages(id, c.id))}
+                    onShare={async (force) => {
+                      let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
+                      await act(async () => {
+                        r = await api.shareWithProject(c.id, force);
+                      });
+                      return r;
+                    }}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="task-empty">{k.noThreads}</p>
+            )}
+          </section>
+
+          <ProjectMessages key={board.groupId} id={board.groupId} recent={board.messages} pending={board.pendingForUser} titleOf={titleOf}>
+            <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
+          </ProjectMessages>
+        </div>
+      </div>
+      <ProjectSectionNav id={id} page={pageRef} />
+    </>
+  );
+}
+
+/**
+ * The lead member's plan for the project's chats (New project's choice): while it is being made (Stop), as
+ * proposed, for the user to pick which chats start (each one's first message unfolds), plan again (with what
+ * should change) or set aside, while its chats start, and when it could not be made (why, and Plan again).
+ */
+function PlanCard({
+  plan,
+  onStart,
+  onPlan,
+  onDismiss,
+}: {
+  plan: ProjectPlan;
+  onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
+  onPlan: (ask: string) => Promise<boolean>;
+  onDismiss: () => Promise<boolean>;
+}) {
+  const t = useT();
+  const k = t.taskGroup.plan;
+  const threads = plan.threads ?? [];
+  /** The chats left out (by their index in the plan): the rest start. */
+  const [left, setLeft] = useState<ReadonlySet<number>>(new Set());
+  const [ask, setAsk] = useState('');
+  const [busy, setBusy] = useState(false);
+  // A new plan (Plan again) starts with every chat kept.
+  useEffect(() => setLeft(new Set()), [plan.version, plan.at, plan.retryStart]);
+  const run = (f: () => Promise<boolean>) => {
+    setBusy(true);
+    void f().finally(() => setBusy(false));
+  };
+  const kept = plan.retryStart ? threads : threads.filter((_, i) => !left.has(i));
+
+  if (plan.state === 'planning' || plan.state === 'starting') {
+    return (
+      <section className="task-plan working" aria-live="polite">
+        <LogoSpinner size={18} />
+        <p>{plan.state === 'starting' ? k.starting : plan.mode === 'auto' ? k.planningAuto : k.planning}</p>
+        {plan.state === 'planning' && (
+          <button type="button" className="ghost small-button" disabled={busy} onClick={() => run(onDismiss)}>
+            {k.stop}
+          </button>
+        )}
+      </section>
+    );
+  }
+  const again = (
+    <div className="task-plan-again">
+      <input value={ask} maxLength={2000} placeholder={k.adjust} aria-label={k.adjust} onChange={(e) => setAsk(e.target.value)} />
+      <button
+        type="button"
+        className="ghost small-button"
+        disabled={busy}
+        onClick={() => run(() => onPlan(ask.trim()).then((ok) => (setAsk(''), ok)))}
+      >
+        {k.again}
+      </button>
+    </div>
+  );
+  if (plan.state === 'failed') {
+    return (
+      <section className="task-plan" aria-label={k.title}>
+        <h2>{k.title}</h2>
+        <p className="group-error" role="alert">
+          {k.failed(plan.error ?? '')}
+        </p>
+        {again}
+        <div className="task-plan-actions">
+          <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
+            {k.dismiss}
+          </button>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="task-plan" aria-label={k.title}>
+      <h2>{k.title}</h2>
+      {plan.error && (
+        <p role="alert" className="group-error">
+          {plan.error}
+        </p>
+      )}
+      {plan.direction && <p className="task-plan-direction">{plan.direction}</p>}
+      <ul className="task-plan-threads">
+        {threads.map((th, i) => (
+          <li key={`${plan.at}-${i}`} className={left.has(i) ? 'left-out' : undefined}>
+            <label className="task-plan-pick">
+              <input
+                type="checkbox"
+                checked={plan.retryStart || !left.has(i)}
+                disabled={plan.retryStart}
+                aria-label={k.keep(th.title)}
+                onChange={(e) =>
+                  setLeft((was) => {
+                    const next = new Set(was);
+                    if (e.target.checked) next.delete(i);
+                    else next.add(i);
+                    return next;
+                  })
+                }
+              />
+              <span className="task-plan-title">{th.title}</span>
+            </label>
+            {th.purpose && <p className="muted small">{th.purpose}</p>}
+            <details className="task-plan-message">
+              <summary className="small">{k.firstMessage}</summary>
+              <p>{th.message}</p>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {again}
+      <div className="task-plan-actions">
+        <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
+          {k.dismiss}
+        </button>
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || !kept.length}
+          onClick={() => run(() => onStart(kept, plan.version ?? String(plan.at)))}
+        >
+          {plan.retryStart ? t.dialogs.retry : k.start(kept.length)}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The task's goal, and its editor (Save, or Escape to leave it as it was). */
+function GoalEditor({
+  goal,
+  hasTasks,
+  onSave,
+  onClose,
+}: {
+  goal: string;
+  hasTasks: boolean;
+  onSave: (goal: string) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const k = t.taskGroup;
+  const [draft, setDraft] = useState(goal);
+  const [busy, setBusy] = useState(false);
+  const field = useId();
+  return (
+    <form
+      className="task-goal-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!draft.trim()) return;
+        setBusy(true);
+        void onSave(draft.trim()).then((saved) => {
+          setBusy(false);
+          // Kept open on a failure, with what was typed.
+          if (saved) onClose();
+        });
+      }}
+    >
+      <label htmlFor={field} className="visually-hidden">
+        {k.goal}
+      </label>
+      {hasTasks && (
+        <p className="muted small" id={field + '-help'}>
+          {k.goalChangeReview}
+        </p>
+      )}
+      <textarea
+        id={field}
+        aria-describedby={hasTasks ? field + '-help' : undefined}
+        autoFocus
+        rows={3}
+        value={draft}
+        maxLength={TASK_LIMITS.goalChars}
+        placeholder={k.goalPlaceholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (!busy && e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      />
+      <div className="task-form-actions">
+        <button type="button" className="ghost" onClick={onClose} disabled={busy}>
+          {t.common.cancel}
+        </button>
+        {/* A task group needs its goal: changed, never cleared. */}
+        <button type="submit" className="primary" disabled={busy || !draft.trim()}>
+          {t.common.save}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** One thread of the task: its state, title and members, what it handles (editable), and the messages waiting for it. */
+function ThreadRow({
+  conv,
+  thread,
+  status,
+  waiting,
+  onPurpose,
+  onReadNow,
+  onShare,
+}: {
+  conv: ConversationSummary;
+  thread: TaskThread | undefined;
+  status: ReturnType<typeof convStatus>;
+  waiting: number;
+  onPurpose: (purpose: string) => Promise<boolean>;
+  onReadNow: () => Promise<boolean>;
+  /** Its folder shared with the project's (`force`: past what looked like a secret); what became of it. */
+  onShare: (force: boolean) => Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined>;
+}) {
+  const { t } = useI18n();
+  const k = t.taskGroup;
+  const [editing, setEditing] = useState(false);
+  /** What the last share said, under the row. */
+  const [shared, setShared] = useState<string | undefined>(undefined);
+  const share = async () => {
+    setBusy(true);
+    let r = await onShare(false);
+    // What looked like a secret: shown, and shared only if the user says so.
+    if (r?.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) r = await onShare(true);
+    setBusy(false);
+    if (r) setShared(r.status === 'shared' ? k.part.shared(r.files?.length ?? 0) : k.part.notShared[r.reason ?? 'nothing']);
+  };
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!editing || busy) return;
+    const cancelOutside = (event: MouseEvent) => {
+      if (row.current && !event.composedPath().includes(row.current)) setEditing(false);
+    };
+    document.addEventListener('click', cancelOutside, true);
+    return () => document.removeEventListener('click', cancelOutside, true);
+  }, [editing, busy]);
+  const href = hashFor({ page: 'chat', id: conv.id });
+  const decision =
+    status === 'answer' || status === 'confirm' || status === 'waiting' || status === 'blocked' ? k.taskDecision[status] : undefined;
+  const purpose = thread?.purpose ?? conv.taskPurpose ?? '';
+  const save = async () => {
+    setBusy(true);
+    const saved = draft.trim() === purpose || (await onPurpose(draft.trim()));
+    setBusy(false);
+    if (saved) {
+      setEditing(false);
+      more.current?.focus();
+    }
+  };
+  const actions: MenuItem[] = [];
+  if (waiting > 0 && !conv.running && !conv.hasQueuedMessages && !decision) {
+    actions.push({
+      key: 'process',
+      label: k.readNow,
+      icon: <MailIcon size={14} />,
+      disabled: busy,
+      onSelect: () => {
+        setBusy(true);
+        void onReadNow().finally(() => setBusy(false));
+      },
+    });
+  }
+  actions.push({
+    key: 'purpose',
+    label: editing ? t.common.cancel : k.editTaskPurpose,
+    icon: editing ? undefined : <PencilIcon size={14} />,
+    disabled: busy,
+    onSelect: () => {
+      if (!editing) setDraft(purpose);
+      setEditing(!editing);
+    },
+  });
+  return (
+    <li ref={row} className="task-thread">
+      <div className="task-thread-main">
+        <a className="task-thread-title" href={href}>
+          {status && (
+            <span className={`status-dot ${status}`} aria-hidden>
+              {status === 'running' && <LogoSpinner size={12} />}
+            </span>
+          )}
+          <span className="conv-title-text">{conv.title}</span>
+        </a>
+        {status && <span className={`conv-status ${status}`}>{t.sidebar.status[status]}</span>}
+        <MemberDots agents={conv.agents} className="conv-dots" />
+        <MenuButton triggerRef={more} className="icon-button task-thread-more" label={t.sidebar.moreFor(conv.title)} items={actions}>
+          <MoreIcon size={16} />
+        </MenuButton>
+      </div>
+      {editing ? (
+        <form
+          className="task-purpose-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <input
+            autoFocus
+            value={draft}
+            maxLength={TASK_LIMITS.purposeChars}
+            placeholder={k.purposePlaceholder}
+            aria-label={k.editPurpose(conv.title)}
+            enterKeyHint="done"
+            disabled={busy}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                setEditing(false);
+                more.current?.focus();
+              }
+            }}
+          />
+          <button type="submit" className="primary small-button" disabled={busy}>
+            {t.common.save}
+          </button>
+        </form>
+      ) : (
+        <div className="task-purpose">
+          <span className={purpose ? '' : 'muted'}>{purpose || k.noPurpose}</span>
+          {purpose && thread?.purposeBy === 'agent' && <span className="task-tag">{k.purposeByAgent}</span>}
+        </div>
+      )}
+      {/* Only while it has something to share (or it is not known yet), and while what the last share said shows. */}
+      {thread?.folder && (thread.unshared !== false || shared) && (
+        <div className="task-share-row">
+          <button type="button" className="ghost small-button" disabled={busy || conv.running} onClick={() => void share()}>
+            {k.share}
+          </button>
+          {shared ? (
+            <span className="muted small" role="status">
+              {shared}
+            </span>
+          ) : (
+            thread.unshared && <span className="muted small">{k.unshared}</span>
+          )}
+        </div>
+      )}
+      {(waiting > 0 || decision) && (
+        <div className="task-waiting">
+          {waiting > 0 && <span className="task-waiting-count">{k.waiting(waiting)}</span>}
+          {decision && <a href={href}>{decision}</a>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Search and sorting belong to the board being viewed and survive its regular refresh. */
+function CardBrowser({
+  cards,
+  threads,
+  titleOf,
+  children,
+}: {
+  cards: TaskCard[];
+  threads: ConversationSummary[];
+  titleOf: (threadId: string | undefined) => string | undefined;
+  children: (card: TaskCard, onEdit: (editing: boolean) => void) => ReactNode;
+}) {
+  const { t, lang } = useI18n();
+  const k = t.taskGroup;
+  const labels = k.cardSearch;
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<CardSort>('board');
+  const search = useRef<HTMLInputElement>(null);
+  // Keep each open editor mounted in its original column when a poll changes a card or its search match.
+  const [editing, setEditing] = useState<ReadonlyMap<string, TaskCardStatus>>(new Map());
+  const columns = boardColumns(cards, { query, sort, lang, threads, titleOf, editing });
+  const renderCard = (card: TaskCard) =>
+    children(card, (open) =>
+      setEditing((current) => {
+        const next = new Map(current);
+        if (open) next.set(card.id, card.status);
+        else next.delete(card.id);
+        return next;
+      }),
+    );
+  const filtering = Boolean(query.trim());
+  const shown = columns.reduce((total, column) => total + column.cards.length, 0);
+  return (
+    <>
+      {(cards.length > 0 || query) && (
+        <div className="task-card-tools-row">
+          <div role="search" aria-label={labels.search} className="task-card-search">
+            <input
+              ref={search}
+              type="search"
+              aria-label={labels.search}
+              placeholder={labels.placeholder}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  setQuery('');
+                  search.current?.focus();
+                }}
+              >
+                {labels.clear}
+              </button>
+            )}
+          </div>
+          <label className="task-card-sort small">
+            <span>{labels.sort}</span>
+            <select value={sort} onChange={(e) => setSort(e.target.value as CardSort)}>
+              {CARD_SORTS.map((mode) => (
+                <option key={mode} value={mode}>
+                  {labels.orders[mode]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {filtering && (
+        <p className="task-card-match-count muted small" role="status">
+          {labels.count(shown, cards.length)}
+        </p>
+      )}
+      <BoardColumns cards={columns.map((column) => column.cards.map((card) => card.id).join(' ')).join('|')}>
+        {columns.map((column) => (
+          <section key={column.status} className={`task-column task-status-${column.status}`} aria-label={k.columns[column.status]}>
+            <h3>
+              <span className={`task-column-dot task-status-${column.status}`} aria-hidden />
+              {k.columns[column.status]}
+              <span className="group-count">{filtering ? `${column.cards.length}/${column.total}` : column.total}</span>
+            </h3>
+            {column.cards.length ? (
+              <div className="task-column-cards">{column.cards.map(renderCard)}</div>
+            ) : (
+              <p className="task-column-empty muted small">{column.total ? labels.noMatches : k.emptyColumn}</p>
+            )}
+          </section>
+        ))}
+      </BoardColumns>
+    </>
+  );
+}
+
+/**
+ * The board's columns, side by side, their cards limited to one height for all of them (`boardCardsHeight()`):
+ * at most two and a half cards shown on a desktop, one and a half on phones and tablets (`COLUMN_CARDS`),
+ * the rest scrolling inside each column, every column that scrolls ending on the same line. The height
+ * follows the cards' own (a long title, a card being edited), measured again whenever one changes size.
+ * `cards`: every card's id by column, to observe the cards there now.
+ */
+function BoardColumns({ cards, children }: { cards: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row) return;
+    const desktop = matchMedia(DESKTOP);
+    const lists = () => [...row.querySelectorAll<HTMLElement>('.task-column-cards')];
+    const fit = () => {
+      const columns = lists().map((list) =>
+        [...list.children].map((c) => ({ top: (c as HTMLElement).offsetTop, height: (c as HTMLElement).offsetHeight })),
+      );
+      const height = boardCardsHeight(columns, desktop.matches ? COLUMN_CARDS.desktop : COLUMN_CARDS.other);
+      for (const list of lists()) list.style.maxHeight = height === undefined ? '' : `${height}px`;
+    };
+    fit();
+    const sizes = new ResizeObserver(fit);
+    for (const list of lists()) for (const card of list.children) sizes.observe(card);
+    desktop.addEventListener('change', fit);
+    return () => {
+      sizes.disconnect();
+      desktop.removeEventListener('change', fit);
+    };
+  }, [cards]);
+  return (
+    <div ref={ref} className="task-columns">
+      {children}
+    </div>
+  );
+}
+
+/** The form that adds a card to To do: its title, and the thread that handles it (none by default). */
+function NewCard({
+  threads,
+  onAdd,
+}: {
+  threads: ConversationSummary[];
+  onAdd: (card: { title: string; threadId?: string }) => Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  const k = t.taskGroup;
+  const [title, setTitle] = useState('');
+  const [thread, setThread] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="task-new-card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = title.trim();
+        if (!value || busy) return;
+        setBusy(true);
+        void onAdd({ title: value, ...(thread ? { threadId: thread } : {}) }).then((added) => {
+          setBusy(false);
+          if (added) setTitle('');
+        });
+      }}
+    >
+      <input
+        value={title}
+        maxLength={TASK_LIMITS.cardTitleChars}
+        placeholder={k.cardTitle}
+        aria-label={k.cardTitle}
+        enterKeyHint="done"
+        onChange={(e) => setTitle(e.target.value)}
+      />
+      <select value={thread} aria-label={k.cardThread} onChange={(e) => setThread(e.target.value)}>
+        <option value="">{k.nobody}</option>
+        {threads.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.title}
+          </option>
+        ))}
+      </select>
+      <button type="submit" className="primary" disabled={busy || !title.trim()}>
+        {k.addCard}
+      </button>
+    </form>
+  );
+}
+
+/** Card fields stay read-only until the user opens the editor and saves their changes together. */
+function CardItem({
+  card,
+  onEdit,
+  formatTime,
+  threads,
+  threadTitle,
+  onChange,
+  onDelete,
+}: {
+  card: TaskCard;
+  onEdit: (editing: boolean) => void;
+  formatTime: (ms: number) => string;
+  threads: ConversationSummary[];
+  threadTitle: string | undefined;
+  onChange: (change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) => Promise<boolean>;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const k = t.taskGroup;
+  const [draft, setDraft] = useState<Partial<Pick<TaskCard, 'title' | 'notes' | 'status' | 'threadId'>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const titleField = useId();
+  const notesField = useId();
+  const editId = `edit-${card.id}`;
+  const close = () => {
+    onEdit(false);
+    setDraft(null);
+    // Saving can move the card to a different column and mount a new pencil.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById(editId)?.focus();
+    });
+  };
+
+  if (draft) {
+    const title = draft.title ?? card.title;
+    const notes = draft.notes ?? card.notes ?? '';
+    const status = draft.status ?? card.status;
+    const thread = draft.threadId ?? card.threadId ?? '';
+    return (
+      <article className={`task-card task-status-${card.status}`}>
+        <form
+          className="task-card-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = title.trim();
+            if (!value || busy) return;
+            const change = {
+              ...(value !== card.title ? { title: value } : {}),
+              ...(notes.trim() !== (card.notes ?? '') ? { notes: notes.trim() } : {}),
+              ...(status !== card.status ? { status } : {}),
+              ...(thread !== (card.threadId ?? '') ? { threadId: thread || null } : {}),
+            };
+            if (!Object.keys(change).length) return close();
+            setBusy(true);
+            void onChange(change).then((saved) => {
+              setBusy(false);
+              // Kept open on a failure, with what was typed.
+              if (saved) close();
+            });
+          }}
+          onKeyDown={(e) => {
+            if (!busy && e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              close();
+            }
+          }}
+        >
+          <label htmlFor={titleField} className="visually-hidden">
+            {k.cardTitle}
+          </label>
+          <input
+            id={titleField}
+            autoFocus
+            value={title}
+            maxLength={TASK_LIMITS.cardTitleChars}
+            disabled={busy}
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          />
+          <label htmlFor={notesField} className="visually-hidden">
+            {k.cardNotes}
+          </label>
+          <textarea
+            id={notesField}
+            rows={2}
+            value={notes}
+            placeholder={k.cardNotes}
+            maxLength={TASK_LIMITS.cardNotesChars}
+            disabled={busy}
+            onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+          />
+          <div className="task-card-actions">
+            <label>
+              {k.cardStatus}
+              <select value={status} disabled={busy} onChange={(e) => setDraft({ ...draft, status: e.target.value as TaskCardStatus })}>
+                {TASK_CARD_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {k.columns[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {k.cardAssignee}
+              <select value={thread} disabled={busy} onChange={(e) => setDraft({ ...draft, threadId: e.target.value })}>
+                <option value="">{k.nobody}</option>
+                {threads.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="task-form-actions">
+            <button type="button" className="ghost small-button" onClick={close} disabled={busy}>
+              {t.common.cancel}
+            </button>
+            <button type="submit" className="primary small-button" disabled={busy || !title.trim()}>
+              {t.common.save}
+            </button>
+          </div>
+        </form>
+      </article>
+    );
+  }
+
+  return (
+    <article className={`task-card task-status-${card.status}`}>
+      {/* Edit and Delete at the top right, in the middle of the title's first line (design 10.8). */}
+      <div className="task-card-head">
+        <p className="task-card-title">{card.title}</p>
+        <div className="task-card-tools">
+          <button
+            id={editId}
+            type="button"
+            className="icon-button"
+            aria-label={k.editCard(card.title)}
+            title={k.editCard(card.title)}
+            onClick={() => {
+              onEdit(true);
+              setDraft({});
+            }}
+          >
+            <PencilIcon size={14} />
+          </button>
+          <button
+            type="button"
+            className="icon-button danger task-card-delete"
+            aria-label={k.deleteCard(card.title)}
+            title={k.deleteCard(card.title)}
+            onClick={onDelete}
+          >
+            <TrashIcon size={14} />
+          </button>
+        </div>
+      </div>
+      {card.notes && <p className="task-card-notes muted small">{card.notes}</p>}
+      <p className="task-card-meta">
+        <span className="task-card-credit">
+          {k.columns[card.status]} · {threadTitle ?? k.nobody}
+          {card.author.kind === 'agent' && <> · {k.byAgent(card.author.name)}</>}
+        </span>
+        <span>
+          {k.cardCreated} <time dateTime={new Date(card.createdAt).toISOString()}>{formatTime(card.createdAt)}</time>
+        </span>
+        <span className="task-card-updated">
+          {k.cardUpdated} <time dateTime={new Date(card.updatedAt).toISOString()}>{formatTime(card.updatedAt)}</time>
+        </span>
+      </p>
+    </article>
+  );
+}
+
+/** Send a message to one task or all the tasks in this project. */
+function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (text: string, to?: string) => Promise<boolean> }) {
+  const { t } = useI18n();
+  const k = t.taskGroup;
+  const [text, setText] = useState('');
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const field = useId();
+  if (!threads.length) return <p className="muted small task-composer-empty">{k.noRecipients}</p>;
+  const recipientGone = Boolean(to && !threads.some((thread) => thread.id === to));
+  return (
+    <form
+      className="task-composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = text.trim();
+        if (!value || busy || recipientGone) return;
+        setBusy(true);
+        void onSend(value, to || undefined).then((sent) => {
+          setBusy(false);
+          if (sent) setText('');
+        });
+      }}
+    >
+      <div className="task-composer-to">
+        <label htmlFor={`${field}-to`} className="small">
+          {k.messageTo}
+        </label>
+        <select id={`${field}-to`} disabled={busy} value={to} onChange={(e) => setTo(e.target.value)}>
+          {recipientGone && (
+            <option value={to} disabled>
+              {k.chooseRecipient}
+            </option>
+          )}
+          <option value="">{k.toAll}</option>
+          {threads.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.title}
+            </option>
+          ))}
+        </select>
+      </div>
+      <textarea
+        rows={2}
+        value={text}
+        disabled={busy}
+        maxLength={TASK_LIMITS.messageChars}
+        placeholder={k.messagePlaceholder}
+        aria-label={k.messagePlaceholder}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="task-form-actions">
+        <button type="submit" className="primary" disabled={busy || recipientGone || !text.trim()}>
+          {k.send}
+        </button>
+      </div>
+    </form>
+  );
+}

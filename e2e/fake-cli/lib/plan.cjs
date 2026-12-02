@@ -71,6 +71,16 @@ const DIRECTIVES = {
     'end the reply with a <schedule> block proposing a schedule for the chat: "Check the build" every day at 08:00 (`=mail` for one that waits for a new mail, its account for the user to pick; `=command` for one every hour that only runs the fixed command `e2e-check`)',
   title:
     'as the lead agent naming a new conversation, give it the title `=<words>`, with _ for a space (none by default: it keeps its first line)',
+  taskmsg:
+    "in a task group's thread, end the reply with a <task-message> block sending what the user said (without the directives) to the thread named `=<title>`, with _ for a space (every thread by default)",
+  taskcard:
+    'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread, titled with what the user said',
+  taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
+  adjustments: 'in a project review request or goal: propose weekly-summary changes for available targets; =fail returns an invalid reply',
+  plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
+  share:
+    "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
+  planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
 };
 
 /**
@@ -256,6 +266,69 @@ function organizeReply(prompt) {
 }
 
 /**
+ * The lead agent's plan for a new project's chats: two chats, each answered by Claude Code (`e2e:team=claude`
+ * in their first messages), and a third with `e2e:plan3` in the goal; with `e2e:planfail` there, no plan.
+ */
+function projectReply(prompt) {
+  const goal = tag(prompt, 'goal');
+  if (/e2e:planfail\b/.test(goal)) return 'The fake lead agent has no plan.';
+  const threads = [
+    { title: 'Write the rules', purpose: 'Writes down the rules of the game', message: 'Write down the rules of the game e2e:team=claude' },
+    {
+      title: 'Build the page',
+      purpose: 'Builds the game page from the rules',
+      message: 'Build the game page from the rules e2e:team=claude',
+    },
+  ];
+  if (/e2e:plan3\b/.test(goal))
+    threads.push({ title: 'Test the game', purpose: 'Tests the game', message: 'Test the game e2e:team=claude' });
+  return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', threads });
+}
+
+/** A weekly-summary review, referring to live IDs from the board the lead was given. */
+function adjustmentReply(prompt) {
+  const project = JSON.parse(tag(prompt, 'project_data'));
+  const directive = directivesIn(project.goal + ' ' + JSON.parse(tag(prompt, 'review_request'))).adjustments;
+  if (directive === 'fail') return 'Review unavailable.';
+  if (!directive) return json({ items: [] });
+  const zh = /[\u4e00-\u9fff]/.test(project.goal);
+  const items = [];
+  const title = zh ? '核對決議負責人' : 'Verify decision owners';
+  if (!project.threads.some((t) => t.title === title)) {
+    items.push({
+      kind: 'add',
+      title,
+      purpose: zh ? '與各組確認週四決議的負責人。' : 'Confirm who owns each decision from Thursday.',
+      message: zh
+        ? '逐項核對週四的決議，並列出尚待確認的負責人。'
+        : 'Check Thursday’s decisions and list any owners who still need to confirm.',
+      reason: zh
+        ? '兩項決議仍缺負責人，可以和撰寫摘要同步核對。'
+        : 'Two decisions still need owners. Verification can run while the summary is drafted.',
+    });
+  }
+  const thread = project.threads.find((t) => t.title === (zh ? '撰寫摘要' : 'Write the summary'));
+  const purpose = zh ? '撰寫一頁摘要，列出各項決議的負責人與期限。' : 'Draft one page with an owner and due date for each decision.';
+  if (thread && thread.purpose !== purpose) {
+    items.push({
+      kind: 'purpose',
+      threadId: thread.id,
+      purpose,
+      reason: zh ? '產品團隊希望直接從摘要找到後續行動。' : 'The product team asked for follow-up actions in the summary.',
+    });
+  }
+  const card = project.cards.find((c) => c.status === 'done');
+  if (card) {
+    items.push({
+      kind: 'reopen',
+      cardId: card.id,
+      reason: zh ? '週五的補充筆記在收齊後才送達，需要補進這次摘要。' : 'Friday’s addendum arrived after the notes were collected.',
+    });
+  }
+  return json({ items });
+}
+
+/**
  * The lead agent's answer to "change the team": the team, with a member of each CLI `e2e:add` names;
  * slow with `e2e:slowrevise` (about ten seconds, `=<seconds>` for another time), read from the request.
  */
@@ -374,6 +447,7 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
+  if (prompt.startsWith('Review this ongoing project for adjustments.')) return [{ type: 'text', text: adjustmentReply(prompt) }];
   if (prompt.includes('Harness Relay checked your reply before the user answers it')) return [{ type: 'text', text: repairReply(prompt) }];
   if (prompt.includes(MODEL_CHECK_PROMPT)) {
     const fails = process.env.E2E_FAIL_MODEL_CHECK_CLIS?.split(',').includes(self.cli());
@@ -391,6 +465,8 @@ function plan(prompt, turn) {
     return [{ type: 'text', text: scheduleReply() }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"create"/.test(prompt))
     return [{ type: 'text', text: organizeReply(prompt) }];
+  if (/Reply with only this JSON object, in a ```json code block:\n\{"direction"/.test(prompt))
+    return [{ type: 'text', text: projectReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
@@ -492,6 +568,16 @@ function plan(prompt, turn) {
     text += `\n\n<progress status="${status}">${goal ? `“${goal[1].trim()}”` : 'No goal tracked'}: ${status} (${me}).</progress>`;
   }
   if (d.remember) text += `\n\n<remember scope="everywhere" basis="user">${said}</remember>`;
+  if (d.taskread) {
+    const group = /<task_group name="([^"]*)">/.exec(prompt);
+    const messages = [...prompt.matchAll(/<task_message [^>]*>\n([\s\S]*?)\n<\/task_message>/g)].map((m) => `“${m[1].trim()}”`);
+    text += group ? ` My task group: “${group[1]}”.` : ' I was told of no task group this turn.';
+    text += messages.length ? ` Task messages for me: ${messages.join(', ')}.` : ' No task messages for me.';
+  }
+  if (d.taskmsg)
+    text += `\n\n<task-message to="${typeof d.taskmsg === 'string' ? d.taskmsg.replace(/_/g, ' ') : 'all'}">${said}</task-message>`;
+  if (d.taskcard) text += `\n\n<task-card status="doing">${said}</task-card>`;
+  if (d.share) text += `\n\n<task-share>${said}</task-share>`;
   if (d.secret) {
     const name = typeof d.secret === 'string' ? d.secret : 'E2E_TOKEN';
     const url = typeof d.secreturl === 'string' ? ` url="${d.secreturl}"` : '';

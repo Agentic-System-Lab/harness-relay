@@ -99,6 +99,84 @@ export async function openNewChat(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
 }
 
+/**
+ * The menu a sidebar menu button opened (the ▾ beside New chat, a row's ⋯): drawn over the page, outside
+ * the sidebar, one at a time. Its name is its button's, or Move to…'s once that list took its place.
+ */
+export const openMenu = (page: Page) => page.locator('.menu-pop[role="menu"]');
+
+/** Opens the ▾ beside New chat (**More to create**) and returns its menu. */
+export async function openCreateMenu(page: Page): Promise<Locator> {
+  await page.getByRole('complementary').getByRole('button', { name: 'More to create', exact: true }).click();
+  const menu = openMenu(page);
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** What the ▾ beside New chat offers. */
+export type CreateItem = 'New automation' | 'New project' | 'New group';
+
+/** Chooses one of the ▾'s items, each named by its label and the line under it on what it is for. */
+export async function chooseToCreate(page: Page, item: CreateItem): Promise<void> {
+  const menu = await openCreateMenu(page);
+  await menu.getByRole('menuitem', { name: new RegExp(`^${escape(item)}`) }).click();
+}
+
+/** Opens the New automation page from the ▾ beside New chat. */
+export async function openNewAutomation(page: Page): Promise<void> {
+  await chooseToCreate(page, 'New automation');
+  await expect(page.getByRole('heading', { name: 'New automation', exact: true })).toBeVisible();
+}
+
+/** Opens New chat or New automation from the sidebar, for a test that goes through both. */
+export async function openFromSidebar(page: Page, name: 'New chat' | 'New automation'): Promise<void> {
+  if (name === 'New chat') await openNewChat(page);
+  else await openNewAutomation(page);
+}
+
+/** Makes a group from the ▾ beside New chat (**New group**), as the user does, and returns its section. */
+export async function newGroup(page: Page, name: string): Promise<Locator> {
+  await chooseToCreate(page, 'New group');
+  const field = page.getByRole('textbox', { name: 'Group name' });
+  await field.fill(name);
+  await field.press('Enter');
+  const group = page.getByRole('region', { name, exact: true });
+  await expect(group).toBeVisible();
+  return group;
+}
+
+/** A conversation's row in the sidebar, or in one of its sections, by its whole title. */
+export const sidebarRow = (page: Page, scope: Page | Locator, title: string) =>
+  scope.locator('.conv-item').filter({ has: page.locator('.conv-title-text').getByText(title, { exact: true }) });
+
+/**
+ * Opens the ⋯ menu of a sidebar row and returns the menu: a conversation's (its `.conv-item`) or a group's or
+ * project's (its section). With a mouse the ⋯ shows while the pointer is on the row, so the row is hovered
+ * first; by touch it is always there, and tapped.
+ */
+export async function rowMenu(page: Page, row: Locator): Promise<Locator> {
+  const head = row.locator(':scope > .group-head');
+  const more = row.locator(':scope > .conv-more, :scope > .group-head > .group-more');
+  if (await page.evaluate(() => matchMedia('(hover: none)').matches)) await more.tap();
+  else {
+    await ((await head.count()) ? head : row).hover();
+    await more.click();
+  }
+  const menu = openMenu(page);
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/**
+ * Moves a conversation from its ⋯ menu: **Move to…** (in any language, the item that opens a list), then the
+ * project, group or Chats (no group) named `to`. A move into or out of a project then asks first.
+ */
+export async function moveWithMenu(page: Page, row: Locator, to: string): Promise<void> {
+  const menu = await rowMenu(page, row);
+  await menu.locator('[role="menuitem"][aria-haspopup="menu"]').click();
+  await menu.getByRole('menuitem', { name: to, exact: true }).click();
+}
+
 /** The first question's box on the New chat page. */
 export const firstQuestion = (page: Page) => page.getByRole('textbox', { name: 'What would you like the team to do?' });
 

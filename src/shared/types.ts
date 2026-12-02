@@ -2829,6 +2829,11 @@ export type MessagePart =
     }
   /** What the reply saved to long-term memory (its `<remember>` and `<forget>` blocks, taken out of its text). */
   | { type: 'memory'; notes: MemoryPartNote[] }
+  /**
+   * What the reply did in its task group (its `<task-message>`, `<task-card>` and `<task-purpose>` blocks,
+   * taken out of its text): the group (its id and name then) and each block's outcome.
+   */
+  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[] }
   /** A schedule the agent proposed (its `<schedule>` block, taken out of its text), for the user to create or dismiss. */
   | { type: 'schedule'; proposal: ScheduleProposal; status?: ScheduleProposalStatus }
   /**
@@ -3324,13 +3329,20 @@ export interface ChatMessage {
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
   /**
-   * A user message Harness Relay sent for a suggestion to explore (`Orchestrator.startExploration`): the lead
-   * agent wrote it from what the user said elsewhere, and no one read it first. The lead agent's review of
-   * approvals never takes it for the user's words (`buildApprovalPrompt()`).
+   * A lead-written opening sent by Relay for an exploration or project task. Approval review keeps
+   * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
    */
   suggested?: boolean;
+  /** Only a suggestion to explore requires an exploration worktree after this chat leaves a project. */
+  openingSource?: 'exploration' | 'project';
   /** A user message Relay sent by itself to fix the team checks (`CheckList.autoFix`): which attempt, of how many. */
   autoFix?: { attempt: number; of: number };
+  /**
+   * A user message Relay sent by itself because a project message came for this chat by name while its team
+   * was not at work (docs/architecture.md, "Projects"): which in a row (`attempt`, of `TASK_LIMITS.wakes`),
+   * or, for one the user sent this chat from the board, `byUser`, which the limit never holds back.
+   */
+  taskWake?: { attempt: number; of: number } | { byUser: true };
   /**
    * A scheduled message a program sent through the schedule's webhook: the JSON body it posted (at most
    * `TRACKING_LIMITS.eventBytes`), which the agents get as data in an `<event>` block, never as instructions.
@@ -3799,6 +3811,8 @@ export interface ConversationSummary {
   updatedAt: number;
   agents: Pick<AgentConfig, 'name' | 'provider'>[];
   running: boolean;
+  /** The conversation already has messages queued for delivery. */
+  hasQueuedMessages?: boolean;
   /** An agent is waiting for the user to approve something. */
   waiting?: boolean;
   /** The lead agent's team design waits for the user to confirm it (auto team). */
@@ -3829,6 +3843,8 @@ export interface ConversationSummary {
   pinnedAt?: number;
   /** The lead agent is sorting it into one of the user's groups (by its first message). */
   sorting?: boolean;
+  /** It is a thread of a task group (`ConversationGroup.task`): what it is for in the task, when that was said. */
+  taskPurpose?: string;
   /**
    * It was branched from another conversation: that one's id, its title when it was branched (shown
    * once it has been deleted), and where that one came from once deleted (`ConversationBranch.via`).
@@ -3858,10 +3874,266 @@ export interface ConversationSummary {
 export interface ConversationGroup {
   id: string;
   name: string;
+  /**
+   * The user made it a task group (docs/architecture.md, "Task groups"): its conversations are the
+   * task's threads, whose agents see the task's goal, its other threads and its board, and send each
+   * other messages. Absent: a plain group.
+   */
+  task?: TaskGroupInfo;
+  /**
+   * A plain group that was a task group: the goal it had, kept for when it is made one again (the
+   * dialog offers it, as a task group needs a goal). Absent on a task group (see `task.goal`).
+   */
+  keptGoal?: string;
+  /** The folder it had as a project, offered again when it is made one (a project's folder is set once). */
+  keptRoot?: string;
 }
 
 /** The longest group name, and the most groups there can be. */
 export const GROUP_LIMITS = { maxName: 40, maxGroups: 50 };
+
+// --- Task groups ------------------------------------------------------------------------------
+
+/** A task group's own settings (`ConversationGroup.task`). */
+export interface TaskGroupInfo {
+  /** What the task is for, in the user's words ('' when they wrote none). */
+  goal: string;
+  /** When the user made it a task group. */
+  since: number;
+  /** Its board's cards, done and in all, when it has any (the sidebar's "1/5"). */
+  progress?: { done: number; total: number };
+  /**
+   * The project's folder (its root: docs/architecture.md, "Project folders"): each of its chats works in it, its team in
+   * its own worktree of it. Absent for a project made before folders, until the user sets one.
+   */
+  root?: string;
+}
+
+/** One thread of a task group (a conversation in it), as its agents and the board know it. */
+export interface TaskThread {
+  id: string;
+  /** Its title as it is now. */
+  title: string;
+  /** What it is for in the task, and who said so (an agent's never replaces the user's). */
+  purpose?: string;
+  purposeBy?: 'user' | 'agent';
+  /** It works in the project's folder (docs/architecture.md, "Project folders"): its team's worktree of it can be shared. */
+  folder?: boolean;
+  /**
+   * Its team's worktree holds changes it has not shared (`true`), or none (`false`); absent: not known yet (a chat
+   * from before it was kept). The board offers Share with the project only while it is not `false`.
+   */
+  unshared?: boolean;
+}
+
+/** A task board card's column, in the board's order. */
+export const TASK_CARD_STATUSES = ['todo', 'doing', 'blocked', 'done'] as const;
+export type TaskCardStatus = (typeof TASK_CARD_STATUSES)[number];
+
+/** Who wrote a card or a task message: the user, or an agent of one of the task's threads. */
+export type TaskAuthor = { kind: 'user' } | { kind: 'agent'; name: string; threadId: string };
+
+/** One card of a task board. */
+export interface TaskCard {
+  id: string;
+  title: string;
+  notes?: string;
+  /** Who wrote its notes (with them): an agent's never replace the user's, which only the user changes. */
+  notesBy?: 'user' | 'agent';
+  status: TaskCardStatus;
+  /** The thread (a conversation of the task group) working on it; absent: nobody yet. */
+  threadId?: string;
+  author: TaskAuthor;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * A message to the user, one thread or every thread of a project. A message to the user waits on the board. A thread message waits
+ * for each receiving thread's next turn; one sent to a thread by name starts that turn when its team is
+ * not at work (`Orchestrator.wakeThread()`).
+ */
+export interface TaskMessage {
+  id: string;
+  /** Its place among the task's messages (the order they were sent in). */
+  seq: number;
+  /** The thread an agent sent it from (its title then, and the agent's name); absent: the user sent it. */
+  from?: { threadId: string; title: string; name: string };
+  /** For the user, who can mark it handled from the project board. */
+  toUser?: true;
+  handledAt?: number;
+  /** The specific thread it is for (its title then); without either address it goes to every thread. */
+  to?: { threadId: string; title: string };
+  text: string;
+  createdAt: number;
+}
+
+/** A task group's board (`GET /api/groups/:id/task`); its threads are the group's conversations. */
+export interface TaskBoard {
+  /** The files and folders the user attached to the project's goal. */
+  goalAttachments?: Extract<MessagePart, { type: 'attachment' }>[];
+  groupId: string;
+  name: string;
+  goal: string;
+  since: number;
+  /** Most recent project or thread activity, including removing a card or thread. */
+  updatedAt: number;
+  /** Its threads, the oldest first, with what each one is for. */
+  threads: TaskThread[];
+  cards: TaskCard[];
+  /** The newest messages (at most `TASK_LIMITS.messagesShown`), oldest first. */
+  messages: TaskMessage[];
+  /** All messages awaiting the user's action, oldest first, including those outside the preview. */
+  pendingForUser: TaskMessage[];
+  /** How many messages wait for each thread (by its id): sent to it, or to every thread, since its agents last took theirs. */
+  waiting: Record<string, number>;
+  /** The lead member's plan for its chats, while it is being made, waits for the user, or failed. */
+  plan?: ProjectPlan;
+  adjustmentPlan?: ProjectAdjustmentPlan;
+  /** The project's folder (`TaskGroupInfo.root`). */
+  root?: string;
+}
+
+/**
+ * How a new project starts (New project): the lead member plans its chats and the user reviews them first
+ * (`review`), the lead member plans them and they start at once (`auto`), or the user starts them (`manual`).
+ * In each, the user can start a chat in it or step into one at any time.
+ */
+export const PROJECT_STARTS = ['review', 'auto', 'manual'] as const;
+export type ProjectStart = (typeof PROJECT_STARTS)[number];
+
+/** A chat the lead member plans for a project: its title, what it handles, and its first message. */
+export interface PlannedThread {
+  title: string;
+  purpose: string;
+  message: string;
+}
+
+/**
+ * The lead member's plan for a project's chats, kept with the project until its chats start or the user
+ * sets it aside: being made, proposed (waiting for the user's review), or failed (why, in `error`).
+ */
+export interface ProjectPlan {
+  /** Identifies this proposal even when two plans are made in the same millisecond. */
+  version?: string;
+  /** Its selected chats already exist. Starting again delivers only their outstanding opening messages. */
+  retryStart?: true;
+  /** `starting`: its chats are being started (the user's Start, or at once with `auto`). */
+  state: 'planning' | 'proposed' | 'starting' | 'failed';
+  /** `auto`: its chats start as soon as it is made, without the user's review. */
+  mode: 'review' | 'auto';
+  /** How the lead member would go about the goal, in a few sentences. */
+  direction?: string;
+  threads?: PlannedThread[];
+  error?: string;
+  at: number;
+}
+
+/** One independently selectable change to an ongoing project. IDs are assigned by Relay. */
+export type ProjectAdjustment = { id: string; reason: string } & (
+  | ({ kind: 'add' } & PlannedThread)
+  | { kind: 'purpose'; threadId: string; title: string; previous: string; purpose: string }
+  | { kind: 'reopen'; cardId: string; title: string }
+);
+
+export interface ProjectAdjustmentPlan {
+  version: string;
+  state: 'planning' | 'proposed' | 'applying' | 'failed';
+  at: number;
+  items?: ProjectAdjustment[];
+  error?: string;
+  /** Once accepted, only the outstanding openings for this exact selection may be retried. */
+  retryIds?: string[];
+}
+
+/** A plan's sizes: the most chats it proposes, and how long each part may be. */
+export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
+
+/** What one task block of a reply did (`MessagePart` `task`). */
+export type TaskPartAction =
+  | {
+      kind: 'message';
+      toUser?: true;
+      /** The thread it went to (its title); without either address, every other thread. */
+      to?: string;
+      text: string;
+      /** `skipped`: not sent (`reason`). */
+      status: 'sent' | 'skipped';
+      /** `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text. */
+      reason?: 'unknown-thread' | 'self' | 'empty';
+      /** How many secrets were blanked in it before the other threads saw it (`taskGroups.ts`). */
+      hidden?: number;
+    }
+  | {
+      kind: 'card';
+      /** The card's id (absent when skipped). */
+      id?: string;
+      title: string;
+      op: 'created' | 'updated';
+      status: TaskCardStatus;
+      /** The thread it is on now (its title); absent: nobody. */
+      thread?: string;
+      /** The notes the block gave it. */
+      notes?: string;
+      /** Its notes left as they were: the user wrote them, and only the user changes them. */
+      notesKept?: boolean;
+      /** Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board holds `TASK_LIMITS.cards`. */
+      skipped?: 'unknown-card' | 'unknown-thread' | 'empty' | 'full';
+      /** How many secrets were blanked in its title and notes. */
+      hidden?: number;
+    }
+  | {
+      kind: 'purpose';
+      text: string;
+      /** `user`: the user wrote this thread's purpose, which only they change; `empty`. */
+      skipped?: 'user' | 'empty';
+      /** How many secrets were blanked in it. */
+      hidden?: number;
+    }
+  | {
+      /**
+       * What the chat's team changed in its worktree of the project's folder, shared with it (docs/architecture.md,
+       * "Project folders"): `<task-share>`, or the user's.
+       */
+      kind: 'share';
+      /** What changed and why, as the agent (or nobody, for the user's) wrote it. */
+      text: string;
+      /** `shared`: its changes are in the project's folder; `refused`: not, and why (`reason`); `skipped`: nothing to do. */
+      status: 'shared' | 'refused' | 'skipped';
+      /** The files it changed (a project's path, with `/`). */
+      files?: string[];
+      /**
+       * `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `busy`: another
+       * conversation (one outside the project) was writing in the project's folder; `nothing`; `no-folder`.
+       */
+      reason?: 'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder';
+      /** What was found, a line each (`secret`), git's reason (`conflict`), or the conversation writing there (`busy`). */
+      detail?: string;
+    };
+
+/** Task groups' sizes. */
+export const TASK_LIMITS = {
+  goalChars: 2000,
+  purposeChars: 300,
+  cardTitleChars: 200,
+  cardNotesChars: 2000,
+  /** The most cards a board holds. */
+  cards: 200,
+  messageChars: 4000,
+  /** The most ordinary and handled messages kept. Pending messages for the user are retained separately. */
+  messagesKept: 500,
+  /** The newest messages the board shows. */
+  messagesShown: 100,
+  /** The newest messages an agent is given in one turn (those waiting for its thread). */
+  messagesPerTurn: 20,
+  /** The most task blocks taken from a reply: those past it are taken out of its text too, and dropped. */
+  blocksPerReply: 10,
+  /**
+   * The most turns in a row a chat starts by itself for the project messages other chats sent it by name
+   * (`ChatMessage.taskWake`), with no message of the user's between them; then it waits for the user.
+   */
+  wakes: 3,
+} as const;
 
 /** A conversation that matches a search (`GET /api/search`). */
 export interface SearchResult {

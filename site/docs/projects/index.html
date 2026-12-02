@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Projects · Harness Relay docs</title>
+    <meta
+      name="description"
+      content="Harness Relay docs: Create a project, give its tasks a shared goal, track progress on the board and review changes with the lead member."
+    />
+    <link rel="canonical" href="https://harnessrelay.app/docs/projects/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/projects/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/projects/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/projects/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="Projects · Harness Relay docs" />
+    <meta
+      property="og:description"
+      content="Harness Relay docs: Create a project, give its tasks a shared goal, track progress on the board and review changes with the lead member."
+    />
+    <meta property="og:url" content="https://harnessrelay.app/docs/projects/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="zh_TW" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
+      // so that it does not flash. Until they pick one, the page follows the system's light or dark mode.
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      // Show the language the visitor picked last time. Before they pick one, follow the
+      // browser like the app does: Chinese gets the Traditional Chinese page.
+      try {
+        var lang = localStorage.getItem('harness-relay.lang');
+        var browserZh = /^zh/i.test((navigator.languages || [])[0] || navigator.language || '');
+        if (lang === 'zh-TW' || (!lang && browserZh)) location.replace('../../zh-TW/docs/projects/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../assets/site.js" defer></script>
+    <script type="module" src="../../assets/theme.js"></script>
+    <script type="module" src="../../assets/docs.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/docs/projects/#webpage",
+        "url": "https://harnessrelay.app/docs/projects/",
+        "name": "Projects · Harness Relay docs",
+        "description": "Harness Relay docs: Create a project, give its tasks a shared goal, track progress on the board and review changes with the lead member.",
+        "inLanguage": "en",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay, home">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="site-nav" aria-label="Sections">
+          <a href="../../use-cases/">Use cases</a>
+          <a href="../../#agents">Members</a>
+          <a href="../../#teams">Teams</a>
+          <a href="../../#more">Features</a>
+          <a href="../../#safety">Safety</a>
+          <a href="../../#faq">FAQ</a>
+          <a href="../../#start">Quick start</a>
+          <a href="../" aria-current="true">Docs</a>
+        </nav>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>Explore</summary>
+            <nav aria-label="Explore">
+              <a href="../../use-cases/">Use cases</a>
+              <a href="../../#agents">Members</a>
+              <a href="../../#teams">Teams</a>
+              <a href="../../#more">Features</a>
+              <a href="../../#safety">Safety</a>
+              <a href="../../#faq">FAQ</a>
+              <a href="../../#start">Quick start</a>
+              <a href="../" aria-current="true">Docs</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="Language">
+            <a href="./" hreflang="en" lang="en" aria-current="page" data-lang="en">EN</a>
+            <a href="../../zh-TW/docs/projects/" hreflang="zh-TW" lang="zh-Hant-TW" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> stars</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="Switch to dark theme" data-to-light="Switch to light theme" aria-label="Switch to dark theme">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="Docs" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">Search the docs</label>
+            <input id="doc-q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>Docs</span>
+          <b>Projects</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">Get started</p>
+          <ul>
+            <li><a href="../">Overview</a></li>
+            <li><a href="../install/">Install</a></li>
+            <li><a href="../agents/">Add members</a></li>
+            <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">Work with your team</p>
+          <ul>
+            <li><a href="../teams/">Teams and modes</a></li>
+            <li><a href="../permissions/">Permissions and approvals</a></li>
+            <li><a href="../conversations/">Conversations</a></li>
+            <li><a href="./" aria-current="page">Projects</a></li>
+            <li><a href="../automations/">Automations</a></li>
+            <li><a href="../tools/">Tools</a></li>
+          </ul>
+          <p class="doc-nav-title">More</p>
+          <ul>
+            <li><a href="../phone/">Use it from your phone</a></li>
+            <li><a href="../troubleshooting/">Troubleshooting</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay#documentation">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            Technical docs on GitHub
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Work with your team</li>
+            <li aria-current="page">Projects</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>Projects</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="Copied" data-failed="Could not copy">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>Copy page</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">By the end of this page, you can split a goal into tasks, see what needs your attention and adjust the work as it changes.</p>
+      </header>
+
+      <nav class="doc-toc" aria-label="On this page">
+        <p class="doc-toc-title">On this page</p>
+        <ol>
+          <li><a href="#create">Create a project</a></li>
+          <li><a href="#progress">Read the board</a></li>
+          <li><a href="#tasks">Manage tasks and messages</a></li>
+          <li><a href="#review">Review the division of work</a></li>
+          <li><a href="#membership">Move tasks and manage the project</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="create" aria-labelledby="create-title">
+          <h2 id="create-title">Create a project</h2>
+          <p>
+            A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own
+            team and its own history; together they share the project's goal and a board, and their members can send each
+            other messages. A message sent to one chat starts it carrying on when it isn't at work (at most three times in a row
+            without you); one sent to every chat waits for each one's next turn. A group, by
+            contrast, only sorts chats that aren't in a project.
+          </p>
+          <ul>
+            <li>
+              <b>Make one</b>: choose <b>New project</b> in the <b>▾</b> beside <b>New chat</b>. The dialog says what
+              changes. Write the <b>Project name</b> and the <b>Goal of the
+              project</b> (the members split the work by it; it needs both), optionally attach files or folders, choose apps, or dictate your goal, then click <b>Create project</b>: its board
+              opens. To turn a group you have into a project, choose <b>Make it a project</b> in the group's <b>⋯</b>.
+            </li>
+            <li>
+              <b>In the sidebar</b>, projects are under <b>Projects</b>, each with the board icon before its name and its
+              chats under it. Click its name to open its board; once the board has cards, the row shows how many are done
+              (for example 1/5). Its <b>⋯</b> has <b>Rename project</b>, <b>Make it a plain group</b> and <b>Delete project</b>.
+            </li>
+          </ul>
+          <figure class="doc-figure">
+            <img src="../../assets/media/docs/conversations-project-goal-en.webp" width="448" height="372" loading="lazy" alt="New project with the goal and folder descriptions above their controls, a launch brief attached, and a suggested folder." />
+            <figcaption>Write the outcome you want the team to achieve, then choose the folder where the tasks share their work.</figcaption>
+          </figure>
+        </section>
+
+        <section id="progress" aria-labelledby="progress-title">
+          <h2 id="progress-title">Read the board</h2>
+          <ul>
+            <li>
+              Open a project to see its progress, creation and update times, and requests from members in
+              <b>For me to handle</b>. Open the source task for context or mark a request as handled.
+              Search the board and sort its cards. Use a card’s pencil to change its title, notes, status or assigned task,
+              then choose <b>Save</b>. Each card shows when it was created and last updated.
+            </li>
+          </ul>
+          <figure class="doc-figure">
+            <picture>
+              <source media="(max-width: 600px)" srcset="../../assets/media/docs/conversations-task-board-phone-en.webp" width="390" height="1000" />
+              <img src="../../assets/media/docs/conversations-task-board-en.webp" width="1280" height="1030" loading="lazy" alt="Weekly summary project showing 25% progress across four cards, when the project was created and updated, and a member asking which decisions to include." />
+            </picture>
+            <figcaption>The project overview shows how far the work has progressed and which requests need your answer.</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />
+            <figcaption>Open a card’s editor to change its status or assigned task, then select Save.</figcaption>
+          </figure>
+        </section>
+
+        <section id="tasks" aria-labelledby="tasks-title">
+          <h2 id="tasks-title">Manage tasks and messages</h2>
+          <ul>
+            <li>
+              <b>Tasks</b> lists each task’s purpose and waiting messages. Choose <b>New task</b> to add one.
+              To change what a task covers, choose <b>Edit task purpose</b> in its <b>⋯</b> menu. The current purpose appears in a centered note above the task’s messages. Members read your changes on their next turn.
+              To start an idle task, open its <b>⋯</b> menu and choose <b>Process pending messages now</b>.
+              If it has a question for you, choose <b>Go to answer</b>.
+              In <b>Project messages</b>, search by text, sender or recipient, or open a match in context.
+              Choose <b>Me</b> in the recipient filter to find requests from members. Send a message to one task or all tasks.
+              On a phone, the bottom navigation takes you directly to each section.
+            </li>
+            <li>
+              A chat in a project shows its project at the top, and a reply that sent a message or changed a card says so
+              under its text.
+            </li>
+          </ul>
+          <figure class="doc-figure">
+            <img src="../../assets/media/docs/conversations-project-task-purpose-en.webp" width="1092" height="150" loading="lazy" alt="The task’s current responsibility appears in a centered note below the chat header." />
+            <figcaption>The task’s current purpose appears above its messages.</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <img src="../../assets/media/docs/conversations-project-message-search-en.webp" width="952" height="391" loading="lazy" alt="Project message search shows one result for “decisions” addressed to Me. The matching word is highlighted." />
+            <figcaption>Combine a keyword with the recipient filter to find a request. Select the result to read it in context.</figcaption>
+          </figure>
+        </section>
+
+        <section id="review" aria-labelledby="review-title">
+          <h2 id="review-title">Review the division of work</h2>
+          <p>When a member updates a card or sends a project message, the lead member can review the work. You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review. To change the goal itself, choose <b>⋯ → Edit project goal</b> in the project header. If the project already has tasks, saving a new goal requests a fresh review. Each suggestion explains why it would help. Select the suggestions you want to use, then apply them. For example, you can add a task to verify a new payment method and leave a completed card as it is.</p>
+          <figure class="doc-figure">
+            <img src="../../assets/media/docs/conversations-project-review-request-en.webp" width="952" height="198" loading="lazy" alt="Expanded review under Tasks, with the optional context field and the request button beside it on desktop." />
+            <figcaption>On desktop, request a review beside the context field. On phones and tablets, the button sits below it on the right.</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <img src="../../assets/media/docs/conversations-project-adjustments-en.webp" width="956" height="479" loading="lazy" alt="Three suggestions for Weekly summary under Tasks. The user selects a new task and reopens a completed card while keeping the existing writing task’s purpose." />
+            <figcaption>Review each suggestion’s reason and choose the changes to apply.</figcaption>
+          </figure>
+        </section>
+
+        <section id="membership" aria-labelledby="membership-title">
+          <h2 id="membership-title">Move tasks and manage the project</h2>
+          <ul>
+            <li>
+              <b>Move chats in and out</b> as with any group; over a project, a dragged chat says <b>Drop, then
+              confirm</b>. Each time, a warning says what the move shares or stops sharing. Moved in, the chat's members
+              see the goal, the board, and the other chats' titles and what each one handles, and parts of the chat may
+              reach the others through messages and cards: keep chats with passwords or private data out. Moved out, the
+              cards it handles are left to nobody and messages it has not read no longer reach it. Click <b>Move into the
+              project</b> or <b>Move out of the project</b> to go ahead, or <b>Cancel</b>. A chat's branches move with it,
+              and the lead member never moves a chat into or out of a project. A branch of a chat in a project joins the
+              project (the branch dialog says so first); a new topic and the new chats an automation opens do not: they go
+              to <b>Chats</b>.
+            </li>
+            <li>
+              <b>Make it a plain group</b>, in the project's <b>⋯</b>, stops the sharing and deletes the board’s cards, goal attachments and
+              project messages (asked first); the group keeps its goal. Deleting a project removes its board and messages. By default its chats move back to <b>Chats</b>. Choosing <b>Also delete the chats in it</b> permanently deletes those chats and their unshared changes.
+            </li>
+          </ul>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If a task is waiting for your decision, open it from the board and answer the question there.</p>
+        </section>
+
+        <p class="doc-next"><a href="../automations/">Next → Have it run at a set time</a></p>
+
+        <aside class="doc-more" aria-label="Technical details">
+          <svg aria-hidden="true"><use href="#i-github" /></svg>
+          <div><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#projects">Projects in the user guide</a></div>
+        </aside>
+
+        <nav class="doc-pager" aria-label="Pages">
+          <a href="../conversations/" rel="prev"><span>Previous</span><b>Conversations</b></a>
+          <a href="../automations/" rel="next"><span>Next</span><b>Automations</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay, home">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="../">Docs</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -88,6 +88,8 @@ interface Props {
   layout?: 'cards' | 'rows';
   /** A part of the editor only (a step of the template flow): the members (and how they take turns), or the team checks. */
   only?: 'members' | 'checks';
+  /** A chat of a project with a folder: Full access, which no sandbox holds, asks first (docs/architecture.md, "Project folders"). */
+  inProject?: boolean;
 }
 
 const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -173,6 +175,7 @@ export function TeamEditor({
   onDrafting,
   layout = 'cards',
   only,
+  inProject,
 }: Props) {
   const t = useT();
   /** The team now: the lead agent's checks (or their Undo) land on it, not on the team as it was when they were asked for. */
@@ -609,7 +612,14 @@ export function TeamEditor({
         <div className="settings-grid">
           {showMembers && roundsField}
 
-          {!template && (
+          {!template && inProject && (
+            // A project's chat works in its folder there (made by Harness Relay, its share's source): not changed here.
+            <div className="field grow">
+              <span>{t.team.cwd}</span>
+              <span className="muted small">{t.team.cwdInProject}</span>
+            </div>
+          )}
+          {!template && !inProject && (
             // Give long paths the full row under the field label.
             <div className="field grow">
               <span>
@@ -635,7 +645,11 @@ export function TeamEditor({
                 <button
                   key={p}
                   className={`${level === p ? 'on' : ''} ${p === 'full' ? 'danger' : ''}`}
-                  onClick={() => setSettings(levelSettings(p, settings))}
+                  onClick={() => {
+                    // In a project, Full access bypasses its folders' isolation and its share's checks: asked first.
+                    if (p === 'full' && inProject && level !== 'full' && !confirm(t.team.fullInProject)) return;
+                    setSettings(levelSettings(p, settings));
+                  }}
                   aria-pressed={level === p}
                 >
                   {t.permissions[p].label}

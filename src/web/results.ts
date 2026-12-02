@@ -1,7 +1,7 @@
 // What a reply made (the design language's result card, section 4): the documents a member's turn added
 // or changed, as cards under its reply. Pure, for the tests: which files count, where the Files panel finds
 // each one, and the lines a card previews.
-import type { MessageChanges } from '../shared/types';
+import type { Conversation, FileRoot, MessageChanges } from '../shared/types';
 
 /** The kinds of file a result card is for: what a person opens, not code. */
 export type ResultKind = 'document' | 'sheet' | 'slides' | 'text' | 'image';
@@ -41,8 +41,13 @@ const TEXT_PREVIEW = new Set(['md', 'markdown', 'txt', 'csv', 'tsv']);
 export const RESULT_LIMIT = 4;
 
 export interface ResultFile {
-  /** Absolute, with the separator of its repository's root. */
+  /** Absolute, with the separator of its repository's root: in the working directory (for a worktree's, once applied). */
   path: string;
+  /**
+   * Whose worktrees the turn wrote it in (`Conversation.worktrees`' key: an agent's id, or the team's own),
+   * when its changes are there and not in the working directory yet (`MessageChanges.isolated`).
+   */
+  worktree?: string;
   name: string;
   /** Lower case, without the dot. */
   ext: string;
@@ -59,9 +64,9 @@ export function extensionOf(name: string): string {
 
 /**
  * The results of one reply: each document-like file its turn added or changed (not one it deleted),
- * in the order of its changes, each once.
+ * in the order of its changes, each once. `owner`: whose worktrees its isolated changes are in (`resultOwner()`).
  */
-export function resultFiles(changes: readonly MessageChanges[] | undefined): ResultFile[] {
+export function resultFiles(changes: readonly MessageChanges[] | undefined, owner?: string): ResultFile[] {
   const seen = new Set<string>();
   const out: ResultFile[] = [];
   for (const set of changes ?? []) {
@@ -75,7 +80,7 @@ export function resultFiles(changes: readonly MessageChanges[] | undefined): Res
       const path = set.root.replace(/[\\/]+$/, '') + sep + f.path.split('/').join(sep);
       if (seen.has(path)) continue;
       seen.add(path);
-      out.push({ path, name, ext, kind, lines: TEXT_PREVIEW.has(ext) });
+      out.push({ path, name, ext, kind, lines: TEXT_PREVIEW.has(ext), ...(set.isolated && owner ? { worktree: owner } : {}) });
     }
   }
   return out;
@@ -103,6 +108,31 @@ export function locateFile(roots: readonly { id: string; path: string }[], absol
     best = { root: r.id, path: rest, depth: base.length };
   }
   return best && { root: best.root, path: best.path };
+}
+
+/**
+ * Where the Files panel finds a result: in the working directory holding it, or, for one its turn wrote in
+ * a worktree, in that working directory's place in the worktree while the worktree is there (applying the
+ * result brings the file into the working directory, and the worktree goes).
+ */
+export function locateResult(
+  roots: readonly FileRoot[],
+  file: Pick<ResultFile, 'path' | 'worktree'>,
+): { root: string; path: string } | undefined {
+  const dirs = roots.filter((r) => !r.agentId);
+  const place = locateFile(dirs, file.path);
+  if (!place || !file.worktree) return place;
+  const dir = dirs.find((r) => r.id === place.root);
+  const worktree = roots.find((r) => r.agentId === file.worktree && (r.cwd ?? 0) === (dir?.cwd ?? 0));
+  return worktree ? { root: worktree.id, path: place.path } : place;
+}
+
+/** A conversation's worktrees as one string, which changes only when one comes or goes: result cards look again then. */
+export function worktreesKey(worktrees: Conversation['worktrees'] | undefined): string {
+  return Object.entries(worktrees ?? {})
+    .flatMap(([owner, list]) => list.map((w) => `${owner}\t${w.path}`))
+    .sort()
+    .join('\n');
 }
 
 /** One line of Markdown as it reads: without its heading, list, quote and emphasis marks. */

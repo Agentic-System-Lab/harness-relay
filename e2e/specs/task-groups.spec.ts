@@ -1,0 +1,960 @@
+import { devices, type Page } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard } from '../../src/shared/types';
+import { expect, test } from '../fixtures';
+import {
+  chatId,
+  chooseChatAction,
+  chooseToCreate,
+  finishedReply,
+  moveWithMenu,
+  newGroup,
+  openMenu,
+  openTeamChat,
+  rowMenu,
+  send,
+  settled,
+  sidebarRow,
+  submitFirstQuestion,
+} from '../support/app';
+import type { RelayServer } from '../support/relay';
+
+/** A conversation's row in a part of the sidebar, by its whole title. */
+const row = sidebarRow;
+
+/**
+ * A board column's cards show `visible` of them (two and a half on a desktop, one and a half on a phone):
+ * down to the middle of the card shown in half, the rest scrolling inside the column, its last card reached so.
+ */
+async function expectCardsShown(page: Page, column: string, visible: number) {
+  const list = page.getByRole('region', { name: column, exact: true }).locator('.task-column-cards');
+  const shown = await list.evaluate((el, visible) => {
+    const whole = Math.floor(visible);
+    const half = el.children[whole]!.getBoundingClientRect();
+    return {
+      cut: el.getBoundingClientRect().bottom - half.top,
+      half: half.height * (visible - whole),
+      scrolls: el.scrollHeight > el.clientHeight,
+    };
+  }, visible);
+  expect(shown.scrolls).toBe(true);
+  expect(Math.abs(shown.cut - shown.half)).toBeLessThanOrEqual(1);
+  await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+  const last = list.locator('.task-card').last();
+  await last.evaluate((el) => el.closest('.task-column')!.scrollIntoView({ block: 'nearest', inline: 'start', behavior: 'instant' }));
+  // Whole, but for a scroll position's rounding on a phone's screen (2.625 pixels to a CSS pixel).
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await list.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+}
+
+/*
+ * Projects, task groups inside (docs/architecture.md, "Task groups"): a new project, or a sidebar group made
+ * one, a chat moved in or out only once its warning was confirmed, an agent's task blocks (a message to
+ * another thread, a card) and the board that shows them, and the message reaching the other thread at its
+ * next turn.
+ */
+
+/** The group the server keeps the conversation in (null: Chats, in no group). */
+const groupOf = async (relay: RelayServer, id: string) =>
+  (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.groupId ?? null;
+
+const groupId = async (relay: RelayServer, name: string) =>
+  (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === name)!.id;
+
+test.describe('projects', () => {
+  test('a member can send me an action and I can handle it from the project overview', async ({ page, relay }) => {
+    const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Planning');
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'My actions' } });
+    const base = `/api/groups/${project.id}/task`;
+    await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Review the release' } });
+    const created = (await relay.api<TaskBoard>(base)).since;
+    await relay.api(`/api/conversations/${thread}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
+    await send(page, 'Please choose a release date e2e:taskmsg=user');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply.locator('.task-part')).toContainText('Sent to you');
+    await reply.getByRole('link', { name: 'Board' }).click();
+    const pending = page.getByRole('region', { name: 'For me to handle' });
+    await expect(pending).toContainText('Please choose a release date');
+    await expect(pending.getByRole('link', { name: 'Open source task' })).toHaveAttribute('href', `#/c/${thread}`);
+    await expect(page.locator('.project-dates time').first()).toHaveAttribute('datetime', new Date(created).toISOString());
+    const saved = await relay.api<TaskBoard>(base);
+    await expect(page.locator('.project-dates time').last()).toHaveAttribute('datetime', new Date(saved.updatedAt).toISOString());
+    await expect(page.getByRole('region', { name: 'Project progress' })).toContainText('No cards yet');
+
+    await page.getByRole('combobox', { name: 'Recipient', exact: true }).selectOption({ label: 'Me' });
+    const result = page.locator('.task-message-result');
+    await expect(result).toHaveCount(1);
+    await pending.getByRole('button', { name: 'Mark as handled' }).click();
+    await expect(pending).toContainText('No pending messages');
+    await expect(result).toContainText('Handled');
+    await page.reload();
+    await expect(pending).toContainText('No pending messages');
+    const composer = page.locator('.task-composer');
+    await expect(composer.getByRole('combobox').locator('option')).toHaveText(['All tasks', 'Planning']);
+    await composer.getByRole('combobox').selectOption({ label: 'All tasks' });
+    await composer.getByRole('textbox').fill('Confirm launch time');
+    await composer.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.locator('.task-message').filter({ hasText: 'Confirm launch time' })).toContainText('All tasks');
+    await expect(pending).toContainText('No pending messages');
+  });
+
+  test('processes pending messages from an idle task’s menu and opens a question for a real answer', async ({ page, relay }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Release review');
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } });
+    const base = `/api/groups/${project.id}/task`;
+    await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Prepare the release' } });
+    await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
+    await relay.api(`${base}/messages`, { body: { text: 'The release notes are ready for review.' } });
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const task = page.locator('.task-thread');
+    await expect(task).toContainText('1 message waits for it');
+    const more = task.getByRole('button', { name: 'More for "Release review"' });
+    const process = page.getByRole('menuitem', { name: 'Process pending messages now' });
+    await expect(process).toHaveCount(0);
+    await more.scrollIntoViewIfNeeded();
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await more.focus();
+    await more.press('ArrowDown');
+    await expect(process).toBeFocused();
+    await page.locator('.task-page').dispatchEvent('scroll');
+    await expect(process).toBeFocused();
+    await expect(process.locator('svg')).toBeVisible();
+    await process.press('Escape');
+    await expect(more).toBeFocused();
+    await more.press('Enter');
+    const processed = page.waitForRequest((req) => req.url().endsWith('/task-read'));
+    await process.press('Enter');
+    await expect(task.locator('.task-waiting-count')).toHaveCount(0);
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
+    await expect(process).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    // Replaying an uncertain delivery also succeeds once the messages have been read.
+    const readPath = `/api/conversations/${id}/task-read`;
+    await relay.api(readPath, { body: (await processed).postDataJSON() });
+    await expect(relay.api(readPath, { body: { groupId: project.id } })).rejects.toThrow(/: 409 /);
+    const chat = await settled(relay, id);
+    expect(chat.messages.filter((m) => m.author.kind === 'user')).toHaveLength(1);
+    expect(relay.fakeLog().some((turn) => turn.prompt?.includes('The release notes are ready for review.'))).toBe(true);
+
+    await task.getByRole('link', { name: 'Release review' }).click();
+    await send(page, 'Choose the release date e2e:ask');
+    await expect((await finishedReply(page, 'Claude')).locator('.ask-card')).toContainText('Waiting for your answer');
+    await relay.api(`${base}/messages`, { body: { text: 'The rollout checklist is ready.' } });
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    await expect(task).toContainText('1 message waits for it');
+    const answer = task.getByRole('link', { name: 'Go to answer' });
+    await expect(answer).toHaveAttribute('href', `#/c/${id}`);
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
+    await expect(process).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(relay.api(readPath, { body: { groupId: project.id } })).rejects.toThrow(/: 409 /);
+    await answer.click();
+    await expect(page.locator('.ask-card')).toContainText('Waiting for your answer');
+    await send(page, 'Option B');
+    await expect(await finishedReply(page, 'Claude')).toContainText('Thanks, Claude got your answer: “Option B”.');
+    await expect.poll(async () => (await relay.api<TaskBoard>(base)).waiting).toEqual({});
+  });
+
+  test('searches retained project messages beyond the board preview and opens a match in context', async ({ page, relay }) => {
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Archive' } });
+    const base = `/api/groups/${project.id}/task`;
+    await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Find earlier decisions' } });
+    const needle = '當時約定使用 PostgreSQL 儲存訂單';
+    for (const text of ['First proposal', needle, 'Decision confirmed', ...Array.from({ length: 100 }, (_, i) => `Follow-up ${i}`)]) {
+      await relay.api(`${base}/messages`, { body: { text } });
+    }
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    await expect(page.locator('.task-message')).toHaveCount(100);
+    const search = page.getByRole('searchbox', { name: 'Search messages' });
+    await expect(search).toBeVisible();
+    await expect(page.getByRole('button', { name: /^(Search messages|Close search)$/ })).toHaveCount(0);
+    await search.fill('訂單');
+    const match = page.locator('.task-message-result');
+    await expect(match).toHaveCount(1);
+    await expect(match.locator('mark')).toHaveText('訂單');
+    await page.getByRole('combobox', { name: 'Sender', exact: true }).selectOption({ label: 'You' });
+    await page.getByRole('combobox', { name: 'Recipient', exact: true }).selectOption({ label: 'All tasks' });
+    await search.fill('postgresql');
+    await expect(match.locator('mark')).toHaveText('PostgreSQL');
+    await match.click();
+    await expect(page.locator('.task-message.selected')).toContainText(needle);
+    await expect(page.locator('.task-message').filter({ hasText: 'Decision confirmed' })).toBeAttached();
+    await page.getByRole('button', { name: 'Back to results' }).click();
+    await expect(search).toHaveValue('postgresql');
+    await expect(match).toHaveCount(1);
+    await search.fill('');
+    await page.getByRole('combobox', { name: 'Sender', exact: true }).selectOption('');
+    await page.getByRole('combobox', { name: 'Recipient', exact: true }).selectOption('');
+    await expect(page.locator('.task-message')).toHaveCount(100);
+    await expect(search).toBeVisible();
+  });
+
+  test('filters and sorts project cards while keeping the full board progress and the active search on refresh', async ({
+    page,
+    relay,
+  }) => {
+    const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Release cards' } });
+    const base = `/api/groups/${group.id}/task`;
+    await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Ship the release' } });
+    const first = await relay.api<{ id: string }>(`${base}/cards`, { body: { title: 'Step 10', notes: '等待簽核' } });
+    await relay.api(`${base}/cards`, { body: { title: 'Step 2', notes: 'Approved' } });
+    await relay.api(`${base}/cards`, { body: { title: 'Closeout', status: 'done', notes: '簽核完成' } });
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+
+    const search = page.getByRole('searchbox', { name: 'Search cards' });
+    const sort = page.getByRole('combobox', { name: 'Sort cards' });
+    const todo = page.getByRole('region', { name: 'To do', exact: true });
+    const names = todo.locator('.task-card-title');
+    await expect(names).toHaveText(['Step 10', 'Step 2']);
+    await sort.selectOption('title');
+    await expect(names).toHaveText(['Step 2', 'Step 10']);
+    await search.fill('簽核');
+    await expect(names).toHaveText(['Step 10']);
+    await expect(page.locator('.task-card-match-count')).toHaveText('Showing 2 of 3 cards');
+    await expect(page.getByRole('progressbar')).toHaveAttribute('max', '3');
+    await expect(page.getByRole('progressbar')).toHaveAttribute('value', '1');
+
+    await relay.api(`${base}/cards/${first.id}`, { method: 'PATCH', body: { notes: 'Approved' } });
+    await expect(todo.getByText('No matching cards')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Blocked', exact: true }).getByText('No cards')).toBeAttached();
+    await expect(search).toHaveValue('簽核');
+    await expect(sort).toHaveValue('title');
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(search).toBeFocused();
+    await expect(names).toHaveText(['Step 2', 'Step 10']);
+    await sort.selectOption('updated');
+    await expect(names).toHaveText(['Step 10', 'Step 2']);
+    await sort.selectOption('board');
+    await expect(names).toHaveText(['Step 10', 'Step 2']);
+
+    // A live update moves this card and removes its search match while the user is typing.
+    await search.fill('Step 10');
+    await todo.getByRole('button', { name: 'Edit "Step 10"' }).click();
+    const notes = todo.getByRole('textbox', { name: 'Notes (optional)' });
+    await notes.fill('My draft');
+    await relay.api(`${base}/cards/${first.id}`, { method: 'PATCH', body: { title: 'Renamed by team', status: 'doing' } });
+    await expect(todo.getByRole('combobox', { name: 'Status', exact: true })).toHaveValue('doing');
+    await expect(notes).toHaveValue('My draft');
+    const save = page.waitForRequest((request) => request.method() === 'PATCH' && request.url().endsWith(`/cards/${first.id}`));
+    await todo.getByRole('button', { name: 'Save' }).click();
+    expect((await save).postDataJSON()).toEqual({ notes: 'My draft' });
+    await search.fill('My draft');
+    await expect(page.getByRole('region', { name: 'In progress', exact: true })).toContainText('Renamed by team');
+  });
+
+  test('a group made a project: chats move in only after its warning, agents message each other (one sent a chat by name starts it), and the board shows it all', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const schema = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' }, 'Schema');
+    const apiChat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' }, 'API');
+    const launch = await newGroup(page, 'Launch');
+    const launchId = await groupId(relay, 'Launch');
+    const other = page.getByRole('region', { name: 'Chats', exact: true });
+
+    // Made a project from its ⋯: the dialog says what changes, and takes the goal.
+    await (await rowMenu(page, launch)).getByRole('menuitem', { name: 'Make it a project' }).click();
+    const make = page.getByRole('dialog', { name: 'Make "Launch" a project' });
+    await expect(make).toContainText('A project splits a complex task into several subtasks (chats)');
+    // It needs a goal: the field first, and nothing to confirm until one is written.
+    await expect(make.getByRole('textbox')).toBeFocused();
+    await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
+    await make.getByRole('textbox').fill('Ship the v2 API');
+    await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
+    await make.getByRole('button', { name: 'Make it a project' }).click();
+    await expect(make).toHaveCount(0);
+    // Under Projects now, its name a link to its board.
+    await expect(
+      page.getByRole('group', { name: 'Projects', exact: true }).getByRole('region', { name: 'Launch', exact: true }),
+    ).toBeVisible();
+    await expect(launch.locator('.group-task')).toBeVisible();
+    await expect(launch.getByRole('link', { name: 'Open the project board of "Launch"' })).toBeVisible();
+
+    // Moving a chat in from its ⋯ → Move to… warns first; Cancel leaves it where it was.
+    await moveWithMenu(page, row(page, other, 'Schema'), 'Launch');
+    const warning = page.getByRole('dialog', { name: 'Move "Schema" into the project "Launch"?' });
+    await expect(warning).toContainText('From their next turn, its members see the goal and board of "Launch"');
+    await expect(warning.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await warning.getByRole('button', { name: 'Cancel' }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(row(page, other, 'Schema')).toBeVisible();
+    expect(await groupOf(relay, schema)).toBeNull();
+    // The server refuses the move without the warning confirmed, too.
+    await expect(relay.api(`/api/conversations/${schema}/group`, { method: 'PUT', body: { groupId: launchId } })).rejects.toThrow(/: 409 /);
+
+    await moveWithMenu(page, row(page, other, 'Schema'), 'Launch');
+    await page
+      .getByRole('dialog', { name: 'Move "Schema" into the project "Launch"?' })
+      .getByRole('button', { name: 'Move into the project' })
+      .click();
+    await expect(row(page, launch, 'Schema')).toBeVisible();
+    await expect.poll(() => groupOf(relay, schema)).toBe(launchId);
+
+    // Dragged in, it warns too.
+    await row(page, other, 'API').dragTo(launch);
+    await page
+      .getByRole('dialog', { name: 'Move "API" into the project "Launch"?' })
+      .getByRole('button', { name: 'Move into the project' })
+      .click();
+    await expect.poll(() => groupOf(relay, apiChat)).toBe(launchId);
+
+    // An agent of Schema sends every chat a message and adds a card: its reply shows what it did.
+    await row(page, launch, 'Schema').locator('.conv-link').click();
+    // Schema's chat open first: typed sooner, the words would go into the message box of API, still on screen.
+    await expect(page).toHaveURL(new RegExp(`#/c/${schema}$`));
+    await expect(page.locator('.chat-title')).toHaveText('Schema');
+    await send(page, 'The users table has an email column e2e:taskmsg e2e:taskcard');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply).not.toContainText('<task-message');
+    const card = reply.locator('.task-part');
+    await expect(card).toContainText('Project "Launch"');
+    await expect(card).toContainText('Sent to all tasks');
+    await expect(card).toContainText('Added the card "The users table has an email column" to In progress');
+    await expect(page.locator('.chat-head .task-badge')).toContainText('Launch');
+
+    // The board: the goal, both threads, the card in its column and the message waiting for API (one to
+    // every chat starts none: it waits for each one's next turn).
+    await card.getByRole('link', { name: 'Board' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Launch' })).toBeVisible();
+    await expect(page.locator('.task-goal')).toContainText('Ship the v2 API');
+    const threads = page.locator('.task-thread');
+    await expect(threads).toHaveCount(2);
+    const apiRow = threads.filter({ hasText: 'API' });
+    await expect(apiRow).toContainText('1 message waits for it');
+    await expect(page.getByRole('region', { name: 'In progress' })).toContainText('The users table has an email column');
+    await expect(page.locator('.task-message')).toContainText('Schema · @Claude');
+
+    // What API handles, said by the user, shows on the board.
+    await apiRow.getByRole('button', { name: 'More for "API"' }).click();
+    await page.getByRole('menuitem', { name: 'Edit task purpose' }).click();
+    const purpose = apiRow.getByRole('textbox', { name: 'Edit what "API" handles' });
+    await purpose.fill('Unsaved change');
+    await apiRow.getByRole('button', { name: 'More for "API"' }).click();
+    const cancelPurpose = page.getByRole('menuitem', { name: 'Cancel', exact: true });
+    await expect(cancelPurpose).toBeEnabled();
+    await cancelPurpose.press('Escape');
+    await purpose.click();
+    await expect(purpose).toHaveValue('Unsaved change');
+    await page
+      .locator('.task-section-head')
+      .filter({ has: page.getByRole('heading', { name: 'Tasks', exact: true }) })
+      .getByRole('heading')
+      .click();
+    await expect(purpose).toHaveCount(0);
+    await apiRow.getByRole('button', { name: 'More for "API"' }).click();
+    await page.getByRole('menuitem', { name: 'Edit task purpose' }).click();
+    await expect(purpose).not.toHaveValue('Unsaved change');
+    await purpose.fill('Writes the endpoints');
+    await purpose.press('Enter');
+    await expect(apiRow).toContainText('Writes the endpoints');
+
+    // A card added by the user, assigned and moved to Done together in its editor.
+    await page.getByRole('textbox', { name: 'Card title' }).fill('Write the docs');
+    await page.getByRole('button', { name: 'Add a card' }).click();
+    const todo = page.getByRole('region', { name: 'To do' });
+    await expect(todo).toContainText('Write the docs');
+    const times = todo.locator('.task-card time');
+    const created = await times.first().getAttribute('datetime');
+    expect(created).toBeTruthy();
+    await expect(times.nth(1)).toHaveAttribute('datetime', created!);
+    await expect(todo).toContainText(/Created\s+\S.*Updated\s+\S/s);
+    await expect(todo.getByRole('combobox')).toHaveCount(0);
+    const editCard = todo.getByRole('button', { name: 'Edit "Write the docs"' });
+    await editCard.click();
+    const status = todo.getByRole('combobox', { name: 'Status', exact: true });
+    const assignee = todo.getByRole('combobox', { name: 'Assigned task', exact: true });
+    await status.selectOption('done');
+    await assignee.selectOption(apiChat);
+    await todo.getByRole('button', { name: 'Cancel' }).click();
+    await expect(todo.locator('.task-card-credit')).toContainText('To do · Not assigned to a task');
+    await editCard.click();
+    await expect(status).toHaveValue('todo');
+    await expect(assignee).toHaveValue('');
+    await status.selectOption('done');
+    await assignee.selectOption(apiChat);
+    const patch = page.waitForRequest((req) => req.method() === 'PATCH' && req.url().includes('/task/cards/'));
+    await todo.getByRole('button', { name: 'Save' }).click();
+    expect((await patch).postDataJSON()).toEqual({ status: 'done', threadId: apiChat });
+    const done = page.getByRole('region', { name: 'Done' });
+    await expect(done).toContainText('Write the docs');
+    await expect(done.locator('.task-card-credit')).toContainText('Done · API');
+    // Its pencil edits its title and notes in place; Escape leaves it as it was, Save keeps the change.
+    await done.getByRole('button', { name: 'Edit "Write the docs"' }).click();
+    await done.getByRole('textbox', { name: 'Card title' }).fill('Write the API docs');
+    await done.getByRole('textbox', { name: 'Card title' }).press('Escape');
+    await expect(done).toContainText('Write the docs');
+    await expect(done.getByRole('button', { name: 'Edit "Write the docs"' })).toBeFocused();
+    await done.getByRole('button', { name: 'Edit "Write the docs"' }).click();
+    await done.getByRole('textbox', { name: 'Card title' }).fill('Write the API docs');
+    await done.getByRole('textbox', { name: 'Notes (optional)' }).fill('Endpoints and errors');
+    await done.getByRole('button', { name: 'Save' }).click();
+    await expect(done.locator('.task-card-title')).toHaveText('Write the API docs');
+    await expect(done.locator('.task-card-notes')).toHaveText('Endpoints and errors');
+    const savedCard = (await relay.api<TaskBoard>(`/api/groups/${launchId}/task`)).cards.find((c) => c.title === 'Write the API docs')!;
+    expect(savedCard.updatedAt).toBeGreaterThan(savedCard.createdAt);
+    await expect(done.locator('time').first()).toHaveAttribute('datetime', created!);
+    await expect(done.locator('time').nth(1)).toHaveAttribute('datetime', new Date(savedCard.updatedAt).toISOString());
+
+    // API's member gets the task and the message at its next turn; then it no longer waits.
+    await page.goto(`${relay.base}/#/c/${apiChat}`);
+    const purposeNote = page.locator('.messages-inner > .task-purpose-note');
+    await expect(purposeNote).toHaveText('This task handles: Writes the endpoints');
+    const purposePath = `/api/conversations/${apiChat}/task-purpose`;
+    await relay.api(purposePath, { method: 'PUT', body: { purpose: '' } });
+    await expect(purposeNote).toHaveCount(0);
+    await relay.api(purposePath, { method: 'PUT', body: { purpose: 'Writes and documents the endpoints' } });
+    await expect(purposeNote).toHaveText('This task handles: Writes and documents the endpoints');
+    await send(page, 'What changed? e2e:taskread');
+    const heard = await finishedReply(page, 'Claude');
+    await expect(heard).toContainText('My task group: “Launch”');
+    expect(relay.fakeLog().some((turn) => turn.prompt?.includes('Writes and documents the endpoints'))).toBe(true);
+    await expect(heard).toContainText('Task messages for me: “The users table has an email column”');
+    await page.goto(`${relay.base}/#/task/${launchId}`);
+    await expect(page.locator('.task-thread').filter({ hasText: 'API' })).not.toContainText('waits for it');
+
+    // A message to API by name starts API's turn by itself, once Schema's reply is done: Relay's message,
+    // tagged, then API's reply; nothing waits for API after it.
+    await page.goto(`${relay.base}/#/c/${schema}`);
+    await expect(page.locator('.chat-title')).toHaveText('Schema');
+    await send(page, 'The endpoints can start e2e:taskmsg=API');
+    await expect((await finishedReply(page, 'Claude')).locator('.task-part')).toContainText('Sent to "API"');
+    await page.goto(`${relay.base}/#/c/${apiChat}`);
+    await expect(page.getByText('Relay, for project messages 1/3')).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByText('The project "Launch" has new messages for this chat: read them first, then carry on.', { exact: true }),
+    ).toBeVisible();
+    await expect.poll(async () => (await relay.api<TaskBoard>(`/api/groups/${launchId}/task`)).waiting, { timeout: 15_000 }).toEqual({});
+
+    // Moving a chat out warns of what it leaves behind.
+    await page.goto(`${relay.base}/#/task/${launchId}`);
+    await expect(page.locator('.task-thread')).toHaveCount(2);
+    await moveWithMenu(page, row(page, launch, 'Schema'), 'Chats');
+    const out = page.getByRole('dialog', { name: 'Move "Schema" out of the project "Launch"?' });
+    await expect(out).toContainText('Cards it handles are left to nobody');
+    await out.getByRole('button', { name: 'Move out of the project' }).click();
+    await expect.poll(() => groupOf(relay, schema)).toBeNull();
+    await expect(page.locator('.task-thread')).toHaveCount(1);
+
+    // Made a plain group again from its ⋯ (the board has no button for it): the open board says it is gone.
+    const plainMenu = await rowMenu(page, launch);
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('cannot be undone');
+      void d.accept();
+    });
+    await plainMenu.getByRole('menuitem', { name: 'Make it a plain group' }).click();
+    await expect(page.locator('.task-board')).toContainText('This project is gone', { timeout: 10_000 });
+    await expect(launch.locator('.group-task')).toHaveCount(0);
+    await expect(
+      page.getByRole('group', { name: 'Groups', exact: true }).getByRole('region', { name: 'Launch', exact: true }),
+    ).toBeVisible();
+  });
+
+  test("New project, from the home page's ▾ or the sidebar's, needs a name and a goal, then opens its board; the sidebar shows how far its board is, and its ⋯ makes it a plain group", async ({
+    page,
+    relay,
+  }) => {
+    await page.locator('.home-actions').getByRole('button', { name: 'More to create', exact: true }).click();
+    await openMenu(page)
+      .getByRole('menuitem', { name: /^New project/ })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const name = dialog.getByRole('textbox', { name: 'Project name' });
+    const goal = dialog.getByRole('textbox', { name: 'Goal of the project' });
+    const create = dialog.getByRole('button', { name: 'Create project' });
+    // Its name first; nothing to create until both are written.
+    await expect(name).toBeFocused();
+    await expect(create).toBeDisabled();
+    await name.fill('Launch');
+    await expect(create).toBeDisabled();
+    await goal.fill('Ship the v2 API');
+    await expect(create).toBeEnabled();
+    await create.click();
+    await expect(dialog).toHaveCount(0);
+    // Made a project at once, its board opened.
+    const id = await groupId(relay, 'Launch');
+    expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)?.task?.goal).toBe('Ship the v2 API');
+    await expect(page).toHaveURL(new RegExp(`#/task/${id}$`));
+    await expect(page.getByRole('heading', { level: 1, name: 'Launch' })).toBeVisible();
+    await expect(page.locator('.task-goal')).toContainText('Ship the v2 API');
+    // Under Projects, its name the link to its board, one line while it has no chats.
+    const projects = page.getByRole('group', { name: 'Projects', exact: true });
+    const launch = projects.getByRole('region', { name: 'Launch', exact: true });
+    const board = launch.getByRole('link', { name: 'Open the project board of "Launch"' });
+    await expect(board).toContainText('No tasks yet');
+    await expect(board).toHaveAttribute('href', `#/task/${id}`);
+
+    // With a chat and cards, how many of its cards are done.
+    const chat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Schema');
+    await relay.api(`/api/conversations/${chat}/group`, { method: 'PUT', body: { groupId: id, confirmTask: true } });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the docs', status: 'done' } });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the endpoints', status: 'doing' } });
+    await page.reload();
+    await expect(board.locator('.group-count')).toHaveText('1/2');
+    await expect(row(page, launch, 'Schema')).toBeVisible();
+
+    // On a desktop a column shows two and a half cards, the rest scrolling inside it; one with fewer, all of them.
+    // Every column that scrolls has one height, the lowest of theirs: To do's taller cards show fewer.
+    for (const title of ['Write the schema', 'Write the endpoints, their unit tests and a Dockerfile at the root', 'Review the API'])
+      await relay.api(`/api/groups/${id}/task/cards`, { body: { title, status: 'doing' } });
+    for (const title of [
+      'Write the migration for the users table, with its rollback and a test that runs both',
+      'Document every endpoint with a request and a response example, and each error it returns',
+      'Check the API against the spec endpoint by endpoint, and list everything that differs',
+    ])
+      await relay.api(`/api/groups/${id}/task/cards`, { body: { title, status: 'todo' } });
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await expect(page.getByRole('region', { name: 'In progress', exact: true }).locator('.task-card')).toHaveCount(4);
+    await expect(page.getByRole('region', { name: 'To do', exact: true }).locator('.task-card')).toHaveCount(3);
+    await expectCardsShown(page, 'In progress', 2.5);
+    const heights = await page
+      .locator('.task-column-cards')
+      .evaluateAll((lists) => lists.flatMap((l) => (l.scrollHeight > l.clientHeight ? [l.getBoundingClientRect().height] : [])));
+    expect(heights).toHaveLength(2);
+    expect(Math.abs(heights[0]! - heights[1]!)).toBeLessThanOrEqual(1);
+    const done = page.getByRole('region', { name: 'Done', exact: true }).locator('.task-column-cards');
+    expect(await done.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+
+    // Its ⋯ makes it a plain group, after the board's own warning: under Groups then, its chat still in it.
+    const menu = await rowMenu(page, launch);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New task', 'Rename project', 'Make it a plain group', 'Delete project']);
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('cannot be undone');
+      void d.accept();
+    });
+    await menu.getByRole('menuitem', { name: 'Make it a plain group' }).click();
+    const plain = page.getByRole('group', { name: 'Groups', exact: true }).getByRole('region', { name: 'Launch', exact: true });
+    await expect(plain).toBeVisible();
+    await expect(row(page, plain, 'Schema')).toBeVisible();
+    await expect(projects).toContainText('No projects yet.');
+    await expect.poll(async () => (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)?.task).toBeUndefined();
+
+    // Deleted from its ⋯, its dialog asks whether its chat goes too: unticked, the chat goes back to Chats.
+    await (await rowMenu(page, plain)).getByRole('menuitem', { name: 'Delete group' }).click();
+    const remove = page.getByRole('dialog', { name: 'Delete the group "Launch"?' });
+    await expect(remove.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(remove.getByRole('checkbox', { name: /Also delete the 1 chat in it/ })).not.toBeChecked();
+    await expect(remove).toContainText('Unticked, its chats move back to Chats');
+    await remove.getByRole('button', { name: 'Delete group', exact: true }).click();
+    await expect(remove).toHaveCount(0);
+    await expect(row(page, page.getByRole('region', { name: 'Chats', exact: true }), 'Schema')).toBeVisible();
+    expect((await relay.api<ConversationGroup[]>('/api/groups')).some((g) => g.id === id)).toBe(false);
+
+    // The sidebar's ▾ opens the same dialog.
+    await chooseToCreate(page, 'New project');
+    await expect(dialog.getByRole('textbox', { name: 'Project name' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("the board's New task starts a chat in the project: the heading names the project, and the chat's first turn already knows it", async ({
+    page,
+    relay,
+  }) => {
+    const id = (await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } })).id;
+    await relay.api(`/api/groups/${id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship v2' } });
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await expect(page.getByRole('region', { name: 'Tasks', exact: true })).toContainText('No tasks yet. Choose New task');
+    await expect(page.locator('.task-composer')).toHaveCount(0);
+    await expect(page.getByText('Create a task to send project messages.')).toBeVisible();
+    // No button to make it a plain group on the board: the project's ⋯ has it.
+    await expect(page.getByRole('button', { name: 'Make it a plain group' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'New task in the project “Launch”' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/new/${id}$`));
+    // Its heading names the project; no examples, which are not about the project's work.
+    await expect(page.getByRole('heading', { level: 1, name: 'New task in “Launch”' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Example questions' })).toHaveCount(0);
+    await submitFirstQuestion(page, 'Set up the schema e2e:team=claude e2e:taskread');
+    await expect(await finishedReply(page, 'Claude')).toContainText('My task group: “Launch”');
+    expect(await groupOf(relay, chatId(page))).toBe(id);
+    const project = page.getByRole('group', { name: 'Projects', exact: true }).getByRole('region', { name: 'Launch', exact: true });
+    await expect(project.locator('.conv-item')).toHaveCount(1);
+  });
+
+  test('New project can have the lead member plan its chats: for review first, or started at once; a plan that fails says why', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const newProject = async (name: string, goal: string, start: RegExp) => {
+      await chooseToCreate(page, 'New project');
+      const dialog = page.getByRole('dialog', { name: 'New project' });
+      await dialog.getByRole('textbox', { name: 'Project name' }).fill(name);
+      await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill(goal);
+      await dialog.getByRole('radio', { name: start }).check();
+      await dialog.getByRole('button', { name: 'Create project' }).click();
+      await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+    };
+    const plan = page.getByRole('region', { name: 'The lead member’s plan' });
+
+    // For review: the direction and two chats, one left out, the other started, in the project.
+    await newProject('Minesweeper', 'Build a minesweeper web game', /I look first/);
+    await expect(plan).toContainText('The fake lead agent splits the work: the rules first, then the page.');
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page']);
+    await plan.getByText('First message').first().click();
+    await expect(plan).toContainText('Write down the rules of the game');
+    await plan.getByRole('checkbox', { name: 'Start “Write the rules”' }).uncheck();
+    await plan.getByRole('button', { name: 'Start 1 task' }).click();
+    await expect(plan).toHaveCount(0);
+    await expect(page.locator('.task-thread')).toHaveCount(1);
+    await expect(page.locator('.task-thread')).toContainText('Build the page');
+    await expect(page.locator('.task-thread')).toContainText('Builds the game page from the rules');
+    const mine = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
+    const chats = (await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === mine);
+    expect(chats.map((c) => c.title)).toEqual(['Build the page']);
+
+    // Started at once: every chat of the plan, without a review; the next New project is for review first again.
+    await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
+    await expect(page.locator('.task-thread')).toHaveCount(3, { timeout: 30_000 });
+    await expect(plan).toHaveCount(0);
+    await chooseToCreate(page, 'New project');
+    await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
+    await page.getByRole('dialog', { name: 'New project' }).getByRole('button', { name: 'Cancel' }).click();
+
+    // No plan: why, Plan again and Not now.
+    await newProject('Tetris', 'Build a tetris game e2e:planfail', /I look first/);
+    await expect(plan).toContainText('Couldn’t plan');
+    await expect(plan.getByRole('button', { name: 'Plan again' })).toBeVisible();
+    await plan.getByRole('button', { name: 'Not now' }).click();
+    await expect(plan).toHaveCount(0);
+
+    // Deleted with its chats: ticked, the dialog says what goes and its button counts them; the chats are gone.
+    const snake = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Snake')!.id;
+    const projects = page.getByRole('group', { name: 'Projects', exact: true });
+    await (
+      await rowMenu(page, projects.getByRole('region', { name: 'Snake', exact: true }))
+    )
+      .getByRole('menuitem', { name: 'Delete project' })
+      .click();
+    const remove = page.getByRole('dialog', { name: 'Delete the project "Snake"?' });
+    await expect(remove).toContainText('Its board, project messages and goal attachments are deleted with it');
+    await remove.getByRole('checkbox', { name: /Also delete the 3 chats in it/ }).check();
+    await expect(remove).toContainText('the files in their folders stay');
+    await remove.getByRole('button', { name: 'Delete project and 3 chats' }).click();
+    await expect(remove).toHaveCount(0);
+    await expect(projects.getByRole('region', { name: 'Snake', exact: true })).toHaveCount(0);
+    expect((await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === snake)).toEqual([]);
+    const left = (await relay.api<ConversationSummary[]>('/api/conversations')).map((c) => c.title);
+    expect(left).not.toContain('Test the game');
+    expect(left).not.toContain('Write the rules');
+  });
+
+  test("a project's folder: New project suggests one, the board shows it with its Files, and a chat started in it works in it on Approve for me, its team in its own worktree, which its Files panel lists, and shares its work from a reply or its card", async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    await chooseToCreate(page, 'New project');
+    const dialog = page.getByRole('dialog', { name: 'New project' });
+    await dialog.getByRole('textbox', { name: 'Project name' }).fill('Minesweeper');
+    await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Build a minesweeper game');
+    // Suggested from its name, made when the project is.
+    await expect(dialog.locator('.cwd-chip')).toHaveAttribute('title', /[\\/]Minesweeper$/);
+    await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+    await dialog.getByRole('button', { name: 'Create project' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();
+    const root = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.task!.root!;
+    await expect(page.locator('.task-root')).toContainText(root);
+
+    // The board's Files: the project's folder.
+    await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
+    const files = page.getByRole('dialog', { name: 'Files' });
+    await expect(files.locator('.file-crumbs')).toHaveText('Minesweeper');
+    await page.keyboard.press('Escape');
+    await expect(files).toHaveCount(0);
+
+    // A chat started from the board works in the project's folder, on Approve for me, its team in its own worktree.
+    await page.getByRole('link', { name: 'New task in the project “Minesweeper”' }).click();
+    await submitFirstQuestion(page, 'Write the rules e2e:team=claude');
+    await finishedReply(page, 'Claude');
+    const chat = await relay.api<Conversation>(`/api/conversations/${chatId(page)}`);
+    expect(chat.settings).toMatchObject({ cwd: root, permission: 'edit', approvals: 'auto' });
+    expect(existsSync(join(root, 'chats'))).toBe(false);
+    // Its Files panel opens at the project's folder, and lists the chat's worktree beside it.
+    await chooseChatAction(page, 'Files');
+    await expect(files.locator('.file-crumbs')).toHaveText('Minesweeper');
+    await expect(files.getByRole('combobox', { name: 'Folder' })).toContainText("This chat's worktree");
+    await page.keyboard.press('Escape');
+
+    // Its team settings: its working directory is the project's folder, and Full access asks first (declined: unchanged).
+    await chooseChatAction(page, 'Team settings');
+    const drawer = page.getByRole('dialog', { name: 'Team settings' });
+    await expect(drawer).toContainText('This chat works in the project’s folder');
+    await expect(drawer.getByRole('button', { name: 'Approve for me', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('Full access has no sandbox');
+      void d.dismiss();
+    });
+    await drawer.getByRole('button', { name: 'Full access', exact: true }).click();
+    await expect(drawer.getByRole('button', { name: 'Full access', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+
+    // Its member writes in the team's worktree, not the project's folder, and shares it: checked, then in the project's
+    // folder, said on its card and to the other chats.
+    await send(page, 'Wrote the rules e2e:write=rules.md e2e:share');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply.locator('.task-part')).toContainText('Shared with the project’s folder');
+    await expect(reply.locator('.task-part')).toContainText('rules.md');
+    expect(existsSync(join(root, 'rules.md'))).toBe(true);
+
+    // A reply that only writes: its card shares the team's work with the project (asked first), not applies it.
+    await send(page, 'Took notes e2e:write=notes.md');
+    let notes = await finishedReply(page, 'Claude');
+    expect(existsSync(join(root, 'notes.md'))).toBe(false);
+    // The board says so on the chat's row, with Share with the project; a chat with nothing to share has neither.
+    const chatUrl = page.url();
+    const minesweeper = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
+    await page.goto(`${relay.base}/#/task/${minesweeper}`);
+    const row = page.locator('.task-thread');
+    await expect(row).toHaveCount(1);
+    await expect(row.locator('.task-share-row')).toContainText('Has changes not shared yet');
+    await expect(row.getByRole('button', { name: 'Share with the project' })).toBeVisible();
+    await page.goto(chatUrl);
+    notes = await finishedReply(page, 'Claude');
+    await expect(notes.getByRole('button', { name: 'Apply to folder' })).toHaveCount(0);
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('checks them first');
+      void d.accept();
+    });
+    await notes.getByRole('button', { name: 'Share with the project' }).click();
+    await expect(notes.locator('.changes-card [role="status"]')).toContainText('Shared with the project’s folder: 1 file');
+    expect(existsSync(join(root, 'notes.md'))).toBe(true);
+
+    await page.goto(
+      `${relay.base}/#/task/${(await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id}`,
+    );
+    await expect(page.locator('.task-message').filter({ hasText: 'Wrote the rules' })).toHaveCount(1);
+    // Shared: nothing left, so the row offers no share.
+    await expect(page.locator('.task-thread')).toHaveCount(1);
+    await expect(page.locator('.task-thread .task-share-row')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
+    await expect(files.locator('.file-row').filter({ hasText: 'rules.md' })).toHaveCount(1);
+    await expect(files.locator('.file-row').filter({ hasText: 'notes.md' })).toHaveCount(1);
+  });
+
+  test("a new project is listed first and the sidebar's list goes back to its top to show it; a scroll hint at the list's foot says more is below", async ({
+    page,
+    relay,
+  }) => {
+    // An older project and groups enough to scroll the list.
+    const older = (await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Older' } })).id;
+    await relay.api(`/api/groups/${older}/task`, { method: 'PUT', body: { task: true, goal: 'Something earlier' } });
+    for (let i = 1; i <= 16; i++) await relay.api('/api/groups', { body: { name: `Group ${i}` } });
+    await page.reload();
+    const list = page.locator('.conv-list');
+    const more = page.getByRole('button', { name: 'Scroll the list down' });
+    await expect(page.getByRole('region', { name: 'Group 16', exact: true })).toBeAttached();
+    // More below: the scroll hint, which scrolls the list down; at the list's foot, none.
+    await expect(more).toBeVisible();
+    await more.click();
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+    await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await expect(more).toHaveCount(0);
+
+    // Made from the ▾ while the list is scrolled down: first under Projects, the list back at its top.
+    await chooseToCreate(page, 'New project');
+    const dialog = page.getByRole('dialog', { name: 'New project' });
+    await dialog.getByRole('textbox', { name: 'Project name' }).fill('Newest');
+    await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Show it first');
+    await dialog.getByRole('button', { name: 'Create project' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Newest' })).toBeVisible();
+    const projects = page.getByRole('group', { name: 'Projects', exact: true });
+    await expect(projects.locator('.group-name')).toHaveText(['Newest', 'Older']);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(projects.getByRole('region', { name: 'Newest', exact: true })).toBeInViewport();
+    await expect(more).toBeVisible();
+  });
+
+  test.describe('on a phone, by touch', () => {
+    const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
+    test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
+
+    test("the board keeps its columns in one row that scrolls sideways, nothing scrolls under the menu button, its controls are 44 to tap, and a move from a chat's ⋯ menu warns first", async ({
+      page,
+      relay,
+    }) => {
+      test.setTimeout(60_000);
+      const chat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' }, '整理會議筆記');
+      const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: '本週會議摘要' } });
+      await relay.api(`/api/groups/${group.id}/task`, { method: 'PUT', body: { task: true, goal: '把會議筆記整理成一頁摘要' } });
+      await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title: '收齊週一到週五的筆記', status: 'doing' } });
+
+      // A chat's ⋯ is there without hovering on a touch screen: its Move to… asks first.
+      await page.getByRole('button', { name: '開啟選單' }).click();
+      await moveWithMenu(page, sidebarRow(page, page, '整理會議筆記'), '本週會議摘要');
+      const warning = page.getByRole('dialog', { name: '把「整理會議筆記」移進專案「本週會議摘要」？' });
+      await expect(warning).toBeVisible();
+      await warning.getByRole('button', { name: '移進專案' }).click();
+      await expect.poll(() => groupOf(relay, chat)).toBe(group.id);
+
+      await page.goto(`${relay.base}/#/task/${group.id}`);
+      await expect(page.locator('.task-thread')).toHaveCount(1);
+      await expect(page.getByRole('heading', { name: '任務', exact: true })).toBeVisible();
+      const nav = page.getByRole('navigation', { name: '專案頁區段' });
+      for (const [label, heading] of [
+        ['訊息', '專案訊息'],
+        ['任務', '任務'],
+        ['待處理', '待我處理'],
+        ['總覽', '本週會議摘要'],
+        ['看板', '看板'],
+      ]) {
+        const shortcut = nav.getByRole('button', { name: label, exact: true });
+        await shortcut.tap();
+        await expect(shortcut).toHaveAttribute('aria-current', 'location');
+        const target = page.getByRole('heading', { name: heading, exact: true });
+        await expect(target).toBeFocused();
+        await expect(target).toBeInViewport();
+      }
+      const createCard = page.getByRole('button', { name: '新增卡片', exact: true });
+      const title = page.getByRole('textbox', { name: '卡片標題', exact: true });
+      await expect(title).toBeHidden();
+      await createCard.tap();
+      await title.fill('還沒送出的草稿');
+      await page.getByRole('button', { name: '收合新增卡片' }).tap();
+      await createCard.tap();
+      await expect(title).toHaveValue('還沒送出的草稿');
+      const scroller = page.locator('.task-page');
+      expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      // One row: the four columns side by side, at least 220 wide each; the row scrolls sideways by itself.
+      const columns = page.locator('.task-column');
+      await expect(columns).toHaveCount(4);
+      const [first, second] = await Promise.all([columns.nth(0).boundingBox(), columns.nth(1).boundingBox()]);
+      expect(Math.abs(first!.y - second!.y)).toBeLessThan(1);
+      expect(second!.x).toBeGreaterThan(first!.x + first!.width - 1);
+      expect(first!.width).toBeGreaterThanOrEqual(220);
+      const row = page.locator('.task-columns');
+      expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+      await row.evaluate((el) => el.scrollTo({ left: el.scrollWidth, behavior: 'instant' }));
+      await expect(page.getByRole('region', { name: '完成' })).toBeInViewport();
+      expect(await scroller.evaluate((el) => el.scrollLeft)).toBe(0);
+      await row.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
+      const taskMenu = page
+        .locator('.task-thread')
+        .filter({ has: page.getByRole('link', { name: '整理會議筆記', exact: true }) })
+        .getByRole('button', { name: /整理會議筆記/ });
+      // Every control of the board is 44 to tap.
+      for (const control of [
+        page.getByRole('textbox', { name: '卡片標題' }),
+        page.getByRole('combobox', { name: '由哪個任務負責', exact: true }),
+        taskMenu,
+        page.getByRole('button', { name: '專案選單' }),
+      ]) {
+        expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
+      }
+      await taskMenu.tap();
+      await page.getByRole('menuitem', { name: '編輯任務分工' }).tap();
+      const purpose = page.getByRole('textbox', { name: '編輯「整理會議筆記」負責什麼' });
+      await purpose.fill('未儲存的修改');
+      await page.getByRole('heading', { name: '任務', exact: true }).tap();
+      await expect(purpose).toHaveCount(0);
+      await expect(page.locator('.task-thread').filter({ hasText: '未儲存的修改' })).toHaveCount(0);
+      const projectMenu = page.getByRole('button', { name: '專案選單' });
+      await projectMenu.tap();
+      await page.getByRole('menuitem', { name: '編輯專案目標' }).tap();
+      const goal = page.locator('.task-goal-form textarea');
+      await expect(goal).toBeFocused();
+      await goal.fill('草稿');
+      await goal.press('Escape');
+      await expect(projectMenu).toBeFocused();
+      await expect(page.locator('.task-goal')).not.toContainText('草稿');
+      // A card's Edit and Delete: icons at its top right, 44 each by touch, Delete last at the card's edge,
+      // in the middle of the title's first line without making its row taller; Delete asks first.
+      const edit = page.getByRole('button', { name: '編輯「收齊週一到週五的筆記」' });
+      const del = page.getByRole('button', { name: '刪除「收齊週一到週五的筆記」' });
+      // In the middle of the screen, clear of the band at its top, its column at the row's start (where the
+      // row stops a column at).
+      await del.evaluate((el) => el.closest('.task-column')!.scrollIntoView({ block: 'center', inline: 'start', behavior: 'instant' }));
+      await expect(del).toBeInViewport({ ratio: 1 });
+      const place = await del.evaluate((el) => {
+        const card = el.closest('.task-card')!;
+        const [pencil, trash] = [...card.querySelectorAll('.task-card-tools button')].map((b) => b.getBoundingClientRect());
+        const title = card.querySelector('.task-card-title')!;
+        const t = title.getBoundingClientRect();
+        const line = parseFloat(getComputedStyle(title).lineHeight);
+        const head = card.querySelector('.task-card-head')!.getBoundingClientRect();
+        return {
+          sizes: [pencil!.width, pencil!.height, trash!.width, trash!.height],
+          order: trash!.left >= pencil!.right - 0.5,
+          right: card.getBoundingClientRect().right - trash!.right,
+          middle: trash!.top + trash!.height / 2 - (t.top + line / 2),
+          rowHeight: head.height - t.height,
+        };
+      });
+      expect(place.sizes).toEqual([44, 44, 44, 44]);
+      expect(place.order).toBe(true);
+      expect(Math.abs(place.right)).toBeLessThanOrEqual(4);
+      expect(Math.abs(place.middle)).toBeLessThanOrEqual(1);
+      expect(place.rowHeight).toBeLessThanOrEqual(0.5);
+      await expect(edit).toBeVisible();
+      page.once('dialog', (d) => void d.dismiss());
+      await del.tap();
+      await expect(page.locator('.task-card')).toHaveCount(1);
+      // A card moved to Done by touch.
+      await edit.tap();
+      const form = page.locator('.task-card-form');
+      const status = form.getByRole('combobox', { name: '狀態', exact: true });
+      const assignee = form.getByRole('combobox', { name: '負責任務', exact: true });
+      for (const control of [status, assignee]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await status.selectOption('done');
+      await assignee.selectOption(chat);
+      await form.getByRole('button', { name: '儲存' }).tap();
+      await expect(page.getByRole('region', { name: '完成' })).toContainText('收齊週一到週五的筆記');
+      // On a phone a column shows one and a half cards, the rest scrolling inside it.
+      for (const title of ['寫出摘要的大綱', '請每個人確認自己的部分', '寄給團隊'])
+        await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title, status: 'todo' } });
+      await expect(page.getByRole('region', { name: '待辦', exact: true }).locator('.task-card')).toHaveCount(3, { timeout: 10_000 });
+      await expectCardsShown(page, '待辦', 1.5);
+
+      // Scrolled, nothing passes beneath the menu button: a band of the page's colour is under it, and
+      // once the title has gone, the task's name is in it, in the middle of the button's height.
+      for (const text of ['週一的筆記在 notes/mon.md', '週三的會議改到週四', '摘要請控制在一頁內'])
+        await relay.api(`/api/groups/${group.id}/task/messages`, { body: { text } });
+      await expect(page.locator('.task-message')).toHaveCount(3);
+      const band = page.locator('.task-band');
+      await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect(band).toHaveClass(/\btop\b/);
+      await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+      await expect(band).toHaveClass(/\bnamed\b/);
+      const under = await page.evaluate(() => {
+        const button = document.querySelector('.menu-button')!.getBoundingClientRect();
+        const name = document.querySelector('.task-band-name')!.getBoundingClientRect();
+        const band = document.querySelector('.task-band')!.getBoundingClientRect();
+        // What lies beneath the button at its corners and middle: the band, never the page's content.
+        const points = [
+          [button.left + 2, button.top + 2],
+          [button.right - 2, button.top + 2],
+          [button.left + 2, button.bottom - 2],
+          [button.right - 2, button.bottom - 2],
+          [button.left + button.width / 2, button.top + button.height / 2],
+        ];
+        const beneath = points.map(([x, y]) => {
+          const el = document.elementsFromPoint(x!, y!).find((e) => !e.closest('.menu-button'))!;
+          return el.closest('.task-band') ? 'band' : el.className;
+        });
+        return {
+          beneath,
+          bandTop: band.top,
+          bandBottom: band.bottom,
+          buttonBottom: button.bottom,
+          name: name.top + name.height / 2,
+          button: button.top + button.height / 2,
+          nameLeft: name.left,
+          buttonRight: button.right,
+        };
+      });
+      expect(under.beneath).toEqual(['band', 'band', 'band', 'band', 'band']);
+      expect(under.bandTop).toBe(0);
+      expect(under.bandBottom).toBeGreaterThan(under.buttonBottom);
+      expect(Math.abs(under.name - under.button)).toBeLessThanOrEqual(1);
+      expect(under.nameLeft - under.buttonRight).toBeGreaterThanOrEqual(4);
+      await expect(page.locator('.task-band-name')).toHaveText('本週會議摘要');
+      // Back at the top, the band is empty again: the title says it.
+      await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect(band).toHaveClass(/\btop\b/);
+    });
+  });
+});

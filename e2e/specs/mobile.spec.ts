@@ -18,6 +18,7 @@ import {
   openTeamChat,
   openMoreSettings,
   openSettingsCategory,
+  rowMenu,
   TURN_MS,
 } from '../support/app';
 import { logged, withClis } from '../support/clis';
@@ -286,7 +287,7 @@ test.describe('on a phone', () => {
     await expect(page.locator('.approval-done')).toContainText('Allowed');
     await expect(await finishedReply(page, 'Claude')).toContainText('I wrote report.md.');
     await expect(page.locator('.msg-user')).toHaveCount(1);
-    await page.getByRole('button', { name: 'More' }).tap();
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
     const panel = page.getByRole('dialog', { name: 'Files' });
     await panel.getByTitle('report.md', { exact: true }).click();
@@ -351,7 +352,7 @@ test.describe('on a phone', () => {
     await expect(await finishedReply(page, 'Grok')).toContainText('You said: “Quick question”.');
 
     // The header's actions are under ⋯.
-    await page.getByRole('button', { name: 'More' }).tap();
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
     await expect(page.getByRole('dialog', { name: 'Files' })).toBeVisible();
   });
@@ -495,7 +496,7 @@ test.describe('on a phone', () => {
     await expect(sidebar).not.toBeInViewport();
 
     // A dialog has the page; once it is closed, a swipe opens the sidebar again.
-    await page.getByRole('button', { name: 'More' }).tap();
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
     const files = page.getByRole('dialog', { name: 'Files' });
     await expect(files).toBeVisible();
@@ -657,7 +658,10 @@ test.describe('on a phone', () => {
     await expect(page.locator('.menu-dot')).toHaveCount(0);
   });
 
-  test("a conversation's pin shows without hovering, and a tap pins it above the groups", async ({ page, relay }) => {
+  test("a conversation's ⋯ shows without hovering, 44 to tap, and its Pin lists it above the groups, its corner pin shown from then on", async ({
+    page,
+    relay,
+  }) => {
     await openTeamChat(page, relay, [{ name: 'Grok', provider: 'grok' }], {}, 'Pin me');
     // Somewhere else, so that a tap on the conversation opens it.
     await page.getByRole('button', { name: 'Open menu' }).tap();
@@ -666,13 +670,18 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: 'Open menu' }).tap();
     const item = page.locator('.conv-item', { hasText: 'Pin me' });
     await expect(item).toBeInViewport();
-    // No hover on a touch screen: shown all along, on every conversation.
-    const pin = item.getByRole('button', { name: 'Pin "Pin me"' });
-    await expect(pin).toHaveCSS('opacity', '1');
-    await pin.tap();
+    // No hover on a touch screen: the ⋯ is shown all along, a finger's size; the corner pin only once pinned.
+    const rowMore = item.getByRole('button', { name: 'More for "Pin me"' });
+    await expect(rowMore).toHaveCSS('opacity', '1');
+    const size = (await rowMore.boundingBox())!;
+    expect(size.width).toBeGreaterThanOrEqual(44);
+    expect(size.height).toBeGreaterThanOrEqual(44);
+    await expect(item.getByRole('button', { name: 'Pin "Pin me"' })).toHaveCSS('opacity', '0');
+    await (await rowMenu(page, item)).getByRole('menuitem', { name: 'Pin', exact: true }).tap();
     const pinned = page.getByRole('region', { name: 'Pinned', exact: true });
     await expect(pinned.locator('.conv-title-text')).toHaveText(['Pin me']);
     await expect(page.getByRole('button', { name: 'Unpin "Pin me"' })).toHaveCount(2);
+    for (const corner of await page.getByRole('button', { name: 'Unpin "Pin me"' }).all()) await expect(corner).toHaveCSS('opacity', '1');
     // A tap on the conversation still opens it: the pin is over its corner only.
     await pinned.locator('.conv-link').tap();
     await expect(page.locator('.chat-title')).toHaveText('Pin me');
@@ -684,7 +693,8 @@ test.describe('on a phone', () => {
     await expect(more).toBeFocused();
     await page.getByRole('button', { name: 'Open menu' }).tap();
     await expect(pinned).toHaveCount(0);
-    await expect(item.getByRole('button', { name: 'Pin "Pin me"' })).toBeInViewport();
+    await expect(rowMore).toBeInViewport();
+    await expect(item.getByRole('button', { name: 'Pin "Pin me"' })).toHaveCSS('opacity', '0');
   });
 
   test('a long message keeps the page from scrolling sideways', async ({ page, relay }) => {
@@ -1330,7 +1340,7 @@ test.describe('on a phone', () => {
       'date,text,approved\n2026-11-23,A post that is long enough to go past the edge of a phone,yes\n',
     );
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
-    await page.getByRole('button', { name: 'More' }).tap();
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
     const panel = page.getByRole('dialog', { name: 'Files' });
     // The list offers a new file and uploads (a file picker on a phone).
@@ -1495,7 +1505,7 @@ test.describe('on a phone', () => {
 
     await page.setViewportSize(viewport);
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'relay' });
-    await page.getByRole('button', { name: 'More' }).tap();
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Team settings' }).tap();
     await expect(page.getByRole('dialog', { name: 'Team settings' }).locator('input[value="Claude"]')).toBeVisible();
     /** The tops of a row's buttons: one value when they are on one line. */
@@ -1634,7 +1644,7 @@ test.describe('on a phone', () => {
     // Only the hash changed: load the chat again in English.
     await page.reload();
     await expect(composer(page)).toBeVisible();
-    await page.getByRole('button', { name: 'More' }).tap();
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Automation' }).tap();
     const drawer = page.getByRole('dialog', { name: 'Automation' });
     await drawer.getByRole('textbox', { name: 'Message to send the team' }).fill('Check the build');
@@ -1651,7 +1661,7 @@ test.describe('on a phone', () => {
     expect(await sideways(), 'the drawer, its summary').toEqual([]);
     await drawer.getByRole('button', { name: 'Create', exact: true }).tap();
     await expect(drawer).toBeHidden();
-    await page.getByRole('button', { name: 'More' }).tap();
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Automation' }).tap();
     await changeStep(drawer, 'When');
     await expect(drawer.getByRole('radio', { name: 'No set times', exact: true })).toHaveAttribute('aria-checked', 'true');

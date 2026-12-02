@@ -151,7 +151,13 @@ export function SettingsPage({
   const draftLink = settingsReturn && (
     <a
       className="settings-return-draft"
-      href={hashFor(settingsReturn.createdId ? { page: 'chat', id: settingsReturn.createdId } : { page: settingsReturn.page })}
+      href={hashFor(
+        settingsReturn.createdId
+          ? { page: 'chat', id: settingsReturn.createdId }
+          : settingsReturn.page === 'new'
+            ? { page: 'new', ...(settingsReturn.group ? { group: settingsReturn.group } : {}) }
+            : { page: settingsReturn.page },
+      )}
     >
       <span aria-hidden="true">{settingsReturn.createdId ? '→' : '‹'}</span>{' '}
       <span aria-live="polite">{settingsReturn.createdId ? returnText.openCreated : returnText.returnToDraft}</span>

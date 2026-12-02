@@ -272,6 +272,15 @@ describe("the team's own worktree result", () => {
     expect(applyStates(messages, {}).size).toBe(0);
   });
 
+  it('is offered in a project’s chat whose worktree’s base moved since (a share, the project’s changes brought in)', () => {
+    const messages = [teamResult('a1', 'A', 'S1', 'h1'), teamResult('b1', 'B', 'h1x', 'h2')];
+    // Based on the project as it is now (P2), which no turn started from: the team's latest result all the same.
+    expect(applyStates(messages, { [TEAM_WORKTREE]: [team('P2')] }).size).toBe(0);
+    expect([...applyStates(messages, { [TEAM_WORKTREE]: [team('P2')] }, TEAM_WORKTREE)]).toEqual([['b1', 'available']]);
+    expect(applyStates(messages, { [TEAM_WORKTREE]: [team('P2', true)] }, TEAM_WORKTREE).get('b1')).toBe('stale');
+    expect(applyStates(messages, {}, TEAM_WORKTREE).size).toBe(0);
+  });
+
   it('is not a result changed in the working directory itself, or made in an agent named like it', () => {
     const shared = teamResult('s', 'A', 'S1', 'x');
     shared.changes = [{ ...shared.changes![0]!, isolated: false }];

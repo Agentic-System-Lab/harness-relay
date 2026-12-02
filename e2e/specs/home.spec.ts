@@ -7,6 +7,7 @@ import {
   finishedReply,
   flowNext,
   homePage,
+  openFromSidebar,
   openMoreSettings,
   openNewChat,
   openTeamChat,
@@ -185,7 +186,7 @@ test.describe('the home page', () => {
     const name = automation ? 'New automation' : 'New chat';
     test(name + ' pins its actions and indicates when the form can scroll further', async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1500 });
-      await page.getByRole('button', { name, exact: true }).first().click();
+      await openFromSidebar(page, name);
       const pane = page.locator('.new-chat-body');
       const footer = page.locator('.creation-footer');
       const expectCenteredButtons = async () => {
@@ -239,7 +240,7 @@ test.describe('the home page', () => {
       const fields = (await pane.boundingBox())!;
       expect((await hint.boundingBox())!.y).toBeGreaterThanOrEqual(fields.y + fields.height - 1);
       await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await expect(hint.locator('svg')).toHaveCSS('animation-name', 'creation-scroll-down');
+      await expect(hint.locator('svg')).toHaveCSS('animation-name', 'scroll-hint-down');
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await expect(hint.locator('svg')).toHaveCSS('animation-name', 'none');
       // At rest, the arrow in the middle of its circle, across and down.
@@ -274,7 +275,7 @@ test.describe('the home page', () => {
 
     test(`${name} keeps a failed draft and leaves the current page in place after a background retry`, async ({ page }) => {
       const path = automation ? '/api/schedules' : '/api/conversations';
-      await page.getByRole('button', { name, exact: true }).first().click();
+      await openFromSidebar(page, name);
       const message = page.locator('.first-task .task-input');
       await message.fill('Review this week’s invoices');
       // New automation's on its last step; both keep it under More settings.

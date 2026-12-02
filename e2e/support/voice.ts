@@ -4,7 +4,8 @@ import type { VoiceStatus } from '../../src/shared/types';
 /** A tone stands in for a microphone so the browser records without a physical device. */
 export async function syntheticMicrophone(page: Page, status: VoiceStatus) {
   await page.evaluate(() => {
-    navigator.mediaDevices.getUserMedia = async () => {
+    // WebKit may recreate the mediaDevices wrapper between the file picker and the recording.
+    MediaDevices.prototype.getUserMedia = async () => {
       const ctx = new AudioContext();
       const tone = ctx.createOscillator();
       const dest = ctx.createMediaStreamDestination();

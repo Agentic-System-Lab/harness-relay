@@ -1,5 +1,6 @@
 import Base
 import ./permissions.bend as P
+import ./projects.bend as Pr
 
 # Formal model of Harness Relay Schedules, Event Watchers, Tracked Goals, and Background Jobs.
 # Mirrors src/server/scheduler.ts, src/server/watch.ts, src/server/jobs.ts, src/server/orchestrator.ts.
@@ -132,23 +133,23 @@ def can_start_job(
               Bool.and(Nat.is_lt(chat_running, chat_limit), Nat.is_lt(total_running, server_limit))
 
 # Consecutive job wakes counter (`jobWakesInARow()` in src/server/jobs.ts).
-type WakeMsg is Data:
-  MsgJobWake{}
-  MsgAutoFix{}
-  MsgAgentOrSystem{}
-  MsgHuman{}
-
-def job_wakes_in_a_row(msgs_rev: List<&2, WakeMsg>) -> Nat:
+# Must skip BOTH `AutoFix` AND `AgentTaskWake` so project wakes and job wakes
+# can NEVER reset each other into an unbounded autonomous loop!
+def job_wakes_in_a_row(msgs_rev: List<&2, Pr.WakeMsg>) -> Nat:
   match msgs_rev:
     case Nil{}:
       0n
-    case Con{MsgJobWake{}, rest}:
+    case Con{Pr.MsgJobWake{}, rest}:
       1n+job_wakes_in_a_row(rest)
-    case Con{MsgAutoFix{}, rest}:
+    case Con{Pr.MsgAutoFix{}, rest}:
       job_wakes_in_a_row(rest)
-    case Con{MsgAgentOrSystem{}, rest}:
+    case Con{Pr.MsgAgentTaskWake{}, rest}:
       job_wakes_in_a_row(rest)
-    case Con{MsgHuman{}, _}:
+    case Con{Pr.MsgAgentOrSystem{}, rest}:
+      job_wakes_in_a_row(rest)
+    case Con{Pr.MsgHuman{}, _}:
+      0n
+    case Con{Pr.MsgUserTaskWake{}, _}:
       0n
 
 # Whether a completed background job may wake its member.

@@ -302,7 +302,7 @@ describe('exploring a suggestion', () => {
     const explored = store.get(s.conversationId!)!;
     expect(explored.settings).toMatchObject({ permission: 'edit', approvals: 'auto', autoTeam: true, cwd: project });
     // Its first message is the lead agent's, never taken for the user's words.
-    expect(firstUserMessage(explored)).toMatchObject({ suggested: true });
+    expect(firstUserMessage(explored)).toMatchObject({ suggested: true, openingSource: 'exploration' });
     // Its team worked in a worktree of its own: the folder is as it was, until the user applies the changes.
     expect(explored.agents.length).toBeGreaterThan(0);
     for (const a of explored.agents) expect(existsSync(join(project, `${a.name}.txt`))).toBe(false);

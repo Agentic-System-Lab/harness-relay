@@ -51,7 +51,8 @@ export function FileBrowser({
 }: {
   conv: Conversation;
   onClose: () => void;
-  onPreview: (target: PreviewSelection) => void;
+  /** Absent where there is no chat to preview an app in (a project's board). */
+  onPreview?: (target: PreviewSelection) => void;
 }) {
   const t = useT();
   const dialog = useRef<HTMLDivElement>(null);
@@ -68,7 +69,8 @@ export function FileBrowser({
     go();
   };
   useDialog(dialog, () => leaving(onClose));
-  const start = lastPlace.get(conv.id) ?? { root: 'cwd', dir: '' };
+  const last = lastPlace.get(conv.id);
+  const start = last ?? { root: 'cwd', dir: '' };
   const [root, setRoot] = useState(start.root);
   /** The root on screen now, for what ends after it may have changed. */
   const rootNow = useRef(root);
@@ -96,7 +98,9 @@ export function FileBrowser({
     let live = true;
     setListError('');
     api.listFiles(conv.id, root, dir).then(
-      (l) => live && setListing(l),
+      (l) => {
+        if (live) setListing(l);
+      },
       (e: Error) => {
         if (!live) return;
         // The folder is gone (or the root): fall back to the working directory's top.
@@ -166,7 +170,7 @@ export function FileBrowser({
     if (!listing || listing.root !== root) return;
     const base = listing.canonicalRoot;
     const separator = base.includes('\\') ? '\\' : '/';
-    onPreview({
+    onPreview?.({
       request: { ...target, root },
       label: rootName(root),
       folder: target.folder ? base.replace(/[\\/]+$/, '') + separator + target.folder.split('/').join(separator) : base,
@@ -321,13 +325,15 @@ export function FileBrowser({
             </div>
             {!loading && !listError && (
               <div className="file-actions">
-                <button
-                  className="ghost small-button folder-preview-button"
-                  title={t.appPreview.openFolder}
-                  onClick={() => previewApp({ folder: dir, mode: 'static' })}
-                >
-                  {t.appPreview.openFolder}
-                </button>
+                {onPreview && (
+                  <button
+                    className="ghost small-button folder-preview-button"
+                    title={t.appPreview.openFolder}
+                    onClick={() => previewApp({ folder: dir, mode: 'static' })}
+                  >
+                    {t.appPreview.openFolder}
+                  </button>
+                )}
                 {writes.buttons}
               </div>
             )}
@@ -439,7 +445,7 @@ export function FileBrowser({
                 writable={!loading && Boolean(listing.writable)}
                 readOnly={loading ? undefined : listing.readOnly}
                 startEditing={editOnOpen === file}
-                onPreview={previewApp}
+                onPreview={onPreview ? previewApp : undefined}
                 onBack={() => leaving(() => setFile(undefined))}
                 onDirty={(dirty) => {
                   unsaved.current = dirty;
@@ -569,7 +575,7 @@ function Preview({
   /** Open in the editor once loaded (a file just made). */
   startEditing: boolean;
   onBack: () => void;
-  onPreview: (target: NonNullable<ReturnType<typeof filePreviewTarget>>) => void;
+  onPreview?: (target: NonNullable<ReturnType<typeof filePreviewTarget>>) => void;
   onDirty: (dirty: boolean) => void;
   /** The file was saved: the list shows its new size. */
   onSaved: () => void;
@@ -659,7 +665,7 @@ function Preview({
               <span className="action-label">{t.filesEdit.edit}</span>
             </button>
           )}
-          {app && preview && (
+          {app && preview && onPreview && (
             <button className="ghost small-button" onClick={() => onPreview(app)} title={t.appPreview.open}>
               <PreviewIcon size={14} />
               <span className="action-label">{t.appPreview.open}</span>

@@ -16,6 +16,7 @@ import {
   openMoreSettings,
   openTeamChat,
   send,
+  openNewAutomation,
 } from '../support/app';
 import { syntheticMicrophone } from '../support/voice';
 import { withClis } from '../support/clis';
@@ -296,7 +297,7 @@ test.describe('schedules', () => {
       expect(audio.length).toBeGreaterThan(44);
       await route.fulfill({ json: { text: 'merged pull requests' } });
     });
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
     await expect(task).toHaveAttribute('placeholder', 'For example: give me one useful word and two example sentences every day');
     await expect(task).toBeEmpty();
@@ -392,7 +393,7 @@ test.describe('schedules', () => {
     });
     expect(conv.messages.filter((m) => m.author.kind === 'user')).toHaveLength(0);
     // A new one starts afresh: every day (the suggested time), the last team choice remembered.
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     await expect(task).toHaveValue('');
     await expect(page.getByRole('button', { name: en.composer.removeFile('scope.txt') })).toHaveCount(0);
     await expect(page.locator('.draft-app-selection')).toHaveCount(0);
@@ -405,7 +406,7 @@ test.describe('schedules', () => {
   });
 
   test('New automation keeps a draft left for another page, and offers to continue it or start over', async ({ page }) => {
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
     // An example puts its whole sentence in the box.
     await page.getByRole('button', { name: en.schedule.flow.examples[0].label }).click();
@@ -415,7 +416,7 @@ test.describe('schedules', () => {
     await chooseWhen(page, 'On certain days');
     // Left for a chat: back on the page, the draft is offered first.
     await page.getByRole('button', { name: 'New chat' }).first().click();
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     const draft = page.getByRole('region', { name: en.flow.draftKept });
     await expect(draft).toContainText(en.schedule.flow.examples[0].text);
     await expect(draft).toContainText(en.flow.stoppedAt(2, en.schedule.flow.whenTitle));
@@ -423,7 +424,7 @@ test.describe('schedules', () => {
     await expect(page.getByRole('radio', { name: 'On certain days', exact: true })).toBeChecked();
     // Left again and started over: an empty form, after asking.
     await page.getByRole('button', { name: 'New chat' }).first().click();
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     page.once('dialog', (d) => void d.accept());
     await page.getByRole('button', { name: en.flow.startOver }).click();
     await expect(task).toHaveValue('');
@@ -431,7 +432,7 @@ test.describe('schedules', () => {
   });
 
   test('an event automation keeps its trigger when visiting connector settings', async ({ page, relay }) => {
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
     await task.fill('Review changed files');
     await flowNext(page).click();
@@ -461,7 +462,7 @@ test.describe('schedules', () => {
   test("New automation's Create a webhook too opens the automation's chat with its token shown once, which a program then calls", async ({
     page,
   }) => {
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     await page.getByRole('textbox', { name: en.newSchedule.task }).fill('Deploy finished');
     await flowNext(page).click();
     await chooseWhen(page, 'No set times');

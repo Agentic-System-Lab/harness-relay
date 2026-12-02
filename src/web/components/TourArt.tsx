@@ -284,6 +284,44 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
+  // A task group: three chats, each with its own member, passing a message between them, and the board
+  // they share, a card moving into its last column.
+  tasks: () => (
+    <svg viewBox="0 0 400 280" focusable="false">
+      {[
+        { y: 26, color: 'var(--claude)' },
+        { y: 110, color: 'var(--codex)' },
+        { y: 194, color: 'var(--grok)' },
+      ].map((chat, n) => (
+        <g key={chat.y} className="enter" style={from(n * 0.12, 'translateX(-10px)')}>
+          <rect className="tour-art-card" x="24" y={chat.y} width="130" height="60" rx="14" />
+          <circle cx="48" cy={chat.y + 22} r="9" fill={chat.color} />
+          <rect className="line" x="64" y={chat.y + 18} width="70" height="8" rx="4" />
+          <rect className="line faint" x="40" y={chat.y + 38} width="94" height="7" rx="3.5" />
+        </g>
+      ))}
+      <path className="edge" pathLength={1} d="M120 86C134 96 134 100 120 110" style={at(0.6)} />
+      <path className="edge" pathLength={1} d="M120 170C134 180 134 184 120 194" style={at(0.75)} />
+      <path className="edge" pathLength={1} d="M158 56C190 56 194 140 214 140" style={at(0.9)} />
+      <path className="edge" pathLength={1} d="M158 140H214" style={at(0.95)} />
+      <path className="edge" pathLength={1} d="M158 224C190 224 194 140 214 140" style={at(1.0)} />
+      <g className="enter" style={from(1.1, 'translateX(10px)')}>
+        <rect className="tour-art-card" x="218" y="40" width="160" height="200" rx="14" />
+        <path className="divider" d="M271 54v172M324 54v172" />
+        {[0, 1, 2].map((col) => (
+          <rect key={col} className="line faint" x={230 + col * 53} y="56" width="28" height="6" rx="3" />
+        ))}
+        <rect className="tour-art-card surface" x="228" y="74" width="34" height="26" rx="6" />
+        <rect className="tour-art-card surface" x="228" y="108" width="34" height="26" rx="6" />
+        <rect className="tour-art-card surface" x="281" y="74" width="34" height="26" rx="6" />
+      </g>
+      <g className="enter" style={from(1.6, 'translateX(-40px)')}>
+        <rect className="tour-art-card surface" x="334" y="74" width="34" height="26" rx="6" />
+      </g>
+      <Check cx={351} cy={196} start={2.0} />
+    </svg>
+  ),
+
   // This computer and your phone, linked: an approval given on the phone.
   phone: () => (
     <svg viewBox="0 0 400 280" focusable="false">

@@ -1,5 +1,5 @@
 import { expect, test } from '../fixtures';
-import { acceptNextDialog, chatId, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
+import { acceptNextDialog, chatId, finishedReply, moveWithMenu, openTeamChat, replies, rowMenu, send, settled } from '../support/app';
 import { withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -72,21 +72,21 @@ test.describe("changing a chat's history", () => {
   test('new topics from the sidebar and from a reply keep the selected history as separate roots', async ({ page, relay }) => {
     const id = await openTeamChat(page, relay, [{ name: 'Codex', provider: 'codex' }], {}, 'Customer interviews');
     const source = page.locator('.conv-item').filter({ has: page.locator(`a[href="#/c/${id}"]`) });
-    const sidebarButton = source.getByRole('button', { name: 'Start a new conversation from here' });
+    // From its ⋯ menu in the sidebar; closed, the focus is back on the ⋯.
+    const fromSidebar = async () =>
+      (await rowMenu(page, source)).getByRole('menuitem', { name: 'Start a new conversation from here' }).click();
     const dialog = page.getByRole('dialog');
-    await source.hover();
-    await sidebarButton.click();
+    await fromSidebar();
     await expect(dialog).toContainText('Once a member has finished a reply');
     await page.keyboard.press('Escape');
-    await expect(sidebarButton).toBeFocused();
+    await expect(source.getByRole('button', { name: 'More for "Customer interviews"' })).toBeFocused();
     await send(page, 'Interview findings');
     await finishedReply(page, 'Codex');
     await settled(relay, id);
     await send(page, 'Sales objections');
     await finishedReply(page, 'Codex');
     await settled(relay, id);
-    await source.hover();
-    await sidebarButton.click();
+    await fromSidebar();
     await expect(dialog).toContainText('Sales objections');
     // The choices come with the reply found: the focus on the one picked.
     await expect(dialog.getByRole('radio', { name: /Take the history, ask another way/ })).toBeFocused();
@@ -113,16 +113,15 @@ test.describe("changing a chat's history", () => {
     await expect(page.locator('.conv-children')).toHaveCount(0);
 
     const topicId = chatId(page);
-    const sales = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Sales' } });
+    await relay.api('/api/groups', { body: { name: 'Sales' } });
     await page.reload();
     const topic = page.locator('.conv-item').filter({ has: page.locator(`a[href="#/c/${topicId}"]`) });
-    await topic.hover();
-    await topic.getByRole('combobox').selectOption(sales.id);
+    await moveWithMenu(page, topic, 'Sales');
     await expect(page.getByRole('region', { name: 'Sales', exact: true }).locator('.conv-item')).toHaveCount(1);
-    await expect(page.getByRole('region', { name: 'Other', exact: true }).locator('.conv-item')).toHaveCount(2);
-    await source.hover();
+    await expect(page.getByRole('region', { name: 'Chats', exact: true }).locator('.conv-item')).toHaveCount(2);
+    const menu = await rowMenu(page, source);
     acceptNextDialog(page);
-    await source.getByRole('button', { name: 'Delete conversation' }).click();
+    await menu.getByRole('menuitem', { name: 'Delete conversation' }).click();
     await expect(page.locator('.head-branch')).toContainText('Customer interviews (deleted)');
     await send(page, 'Prepare a sales brief');
     await expect(await finishedReply(page, 'Codex')).toContainText('Prepare a sales brief');

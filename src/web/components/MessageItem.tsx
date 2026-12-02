@@ -21,10 +21,12 @@ import { splitAsk } from '../../shared/ask';
 import { withoutStepsTail } from '../../shared/steps';
 import { withoutProgressTail } from '../../shared/tracking';
 import { withoutMemoryBlocks } from '../../shared/memory';
+import { withoutTaskBlocks } from '../../shared/task';
+import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
 import { cardEntry } from '../memory';
 import { api } from '../api';
-import { settingsHref } from '../route';
+import { hashFor, settingsHref } from '../route';
 import {
   aroundNames,
   activityCounts,
@@ -48,6 +50,7 @@ import {
   type ToolItem,
   type ToolPart,
   type MemoryPart,
+  type TaskPart,
   type SchedulePart,
   type OutboxPart,
 } from '../chat';
@@ -68,6 +71,7 @@ import {
   CopyIcon,
   FolderIcon,
   MemoryIcon,
+  BoardIcon,
   PaperclipIcon,
   PencilIcon,
   FollowUpIcon,
@@ -531,6 +535,95 @@ function ScheduleCard({
 }
 
 /**
+ * What a reply did in its task group: the messages it sent other threads (or why one was not sent), the
+ * cards it added or moved, and what it said this thread handles; a link to the task's board.
+ */
+function TaskPartCard({ part }: { part: TaskPart }) {
+  const t = useT();
+  const k = t.taskGroup;
+  const p = k.part;
+  return (
+    <section className="task-part" aria-label={p.title(part.name)}>
+      <header className="task-part-head">
+        <BoardIcon size={15} />
+        <span>{p.title(part.name)}</span>
+        {part.groupId && (
+          <a className="task-part-board" href={hashFor({ page: 'task', id: part.groupId })}>
+            {p.openBoard}
+          </a>
+        )}
+      </header>
+      <ul>
+        {part.actions.map((a, i) => {
+          // Secrets blanked before the other chats saw it (`taskGroups.ts`): said under its line.
+          const hidden = 'hidden' in a && a.hidden ? <span className="task-part-hidden">{p.hidden(a.hidden)}</span> : null;
+          if (a.kind === 'message') {
+            if (a.status === 'skipped')
+              return (
+                <li key={i} className="skipped">
+                  {p.notSent[a.reason ?? 'empty'](a.to ?? '')}
+                </li>
+              );
+            return (
+              <li key={i}>
+                {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
+                <span className="task-part-quote">{a.text}</span>
+                {hidden}
+              </li>
+            );
+          }
+          if (a.kind === 'card') {
+            if (a.skipped)
+              return (
+                <li key={i} className="skipped">
+                  {p.cardSkipped[a.skipped](a.title)}
+                </li>
+              );
+            const line = a.op === 'created' ? p.cardCreated(a.title, k.columns[a.status]) : p.cardUpdated(a.title, k.columns[a.status]);
+            return (
+              <li key={i}>
+                {a.thread ? `${line} · ${p.cardOn(a.thread)}` : line}
+                {a.notes && <span className="task-part-quote">{a.notes}</span>}
+                {a.notesKept && <span className="task-part-hidden">{p.notesKept}</span>}
+                {hidden}
+              </li>
+            );
+          }
+          if (a.kind === 'share') {
+            // The chat's folder shared with the project's: which files, or why not (what looked like a secret, a
+            // line each, or the conflict); nothing to say of a share that had nothing to do but that.
+            if (a.status === 'shared')
+              return (
+                <li key={i}>
+                  {p.shared(a.files?.length ?? 0)}
+                  {a.text && <span className="task-part-quote">{a.text}</span>}
+                  {a.files?.length ? <span className="task-part-hidden">{a.files.join(', ')}</span> : null}
+                </li>
+              );
+            return (
+              <li key={i} className="skipped">
+                {p.notShared[a.reason ?? 'nothing']}
+                {a.detail && <span className="task-part-quote">{a.detail}</span>}
+              </li>
+            );
+          }
+          return a.skipped ? (
+            <li key={i} className="skipped">
+              {p.purposeSkipped[a.skipped]()}
+            </li>
+          ) : (
+            <li key={i}>
+              {p.purpose(a.text)}
+              {hidden}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * What a reply saved to long-term memory: each note, where it stands now (the server updates the card
  * when the note changes), and what the user can do with it here; the rest is in Settings.
  */
@@ -853,13 +946,21 @@ interface Props {
   /** Label replies with their round (roundtable / parallel with more than one round). */
   showRound: boolean;
   applyState?: ApplyState;
+  /**
+   * A project's chat working in the project's folder: its team's result is shared with the project (checked
+   * first) rather than applied (docs/architecture.md, "Project folders").
+   */
+  sharesTeam?: boolean;
   /** The team is replying: messages cannot be edited until it stops. */
   running: boolean;
   onPreview?: (messageId: string, agentName: string, path: string) => void;
   onDiff: (msg: ChatMessage, scope: 'turn' | 'agent') => void;
-  onApply: (agentId: string) => Promise<void>;
+  /** Applies (or, `sharesTeam`, shares) a result; what became of it, to show on its card. */
+  onApply: (agentId: string) => Promise<string | void>;
   /** Opens the Files panel on a file a reply made (its result card's Open). */
   onOpenFile?: (place: FilePlace) => void;
+  /** The conversation's worktrees, as one string (`worktreesKey()`): where a result card looks for its file. */
+  worktreesKey?: string;
   /** Replace a user message and run the team again from it; resolves true once sent. */
   onResend: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
@@ -1568,6 +1669,10 @@ function UserMessage({
             <span className="queued-tag" title={t.checks.autoFixTagTitle}>
               {t.checks.autoFixTag(msg.autoFix.attempt, msg.autoFix.of)}
             </span>
+          ) : msg.taskWake ? (
+            <span className="queued-tag" title={t.taskGroup.wakeTagTitle}>
+              {'byUser' in msg.taskWake ? t.taskGroup.wakeByUserTag : t.taskGroup.wakeTag(msg.taskWake.attempt, msg.taskWake.of)}
+            </span>
           ) : msg.eventSource === 'job' ? (
             <span className="queued-tag job-tag" title={t.job.tagTitle}>
               <ClockIcon size={11} />
@@ -1650,10 +1755,12 @@ export const MessageItem = memo(function MessageItem({
   mentionNames,
   showRound,
   applyState,
+  sharesTeam,
   running,
   onDiff,
   onApply,
   onOpenFile,
+  worktreesKey,
   onResend,
   onConfirmPlan,
   onDeclinePlan,
@@ -1768,10 +1875,12 @@ export const MessageItem = memo(function MessageItem({
       mentionNames={mentionNames}
       showRound={showRound}
       applyState={applyState}
+      sharesTeam={sharesTeam}
       running={running}
       onDiff={onDiff}
       onApply={onApply}
       onOpenFile={onOpenFile}
+      worktreesKey={worktreesKey}
       onApproval={onApproval}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
@@ -1798,6 +1907,7 @@ function AgentMessage({
   mentionNames,
   showRound,
   applyState,
+  sharesTeam,
   running,
   onDiff,
   onApply,
@@ -1816,6 +1926,7 @@ function AgentMessage({
   hasSchedule,
   commandsKey,
   onOpenFile,
+  worktreesKey,
 }: Pick<
   Props,
   | 'msg'
@@ -1824,10 +1935,12 @@ function AgentMessage({
   | 'mentionNames'
   | 'showRound'
   | 'applyState'
+  | 'sharesTeam'
   | 'running'
   | 'onDiff'
   | 'onApply'
   | 'onOpenFile'
+  | 'worktreesKey'
   | 'onApproval'
   | 'onRetry'
   | 'waitingAnswer'
@@ -1902,8 +2015,10 @@ function AgentMessage({
                   key={s.key}
                   text={
                     live
-                      ? withoutScheduleBlocks(
-                          withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                      ? withoutTaskBlocks(
+                          withoutScheduleBlocks(
+                            withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                          ),
                         )
                       : s.text
                   }
@@ -1937,6 +2052,8 @@ function AgentMessage({
               );
             case 'memory':
               return <MemoryCard key={s.key} part={s.part} />;
+            case 'task':
+              return <TaskPartCard key={s.key} part={s.part} />;
             case 'secrets':
               return <SecretsCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
             case 'command':
@@ -1993,12 +2110,15 @@ function AgentMessage({
           </div>
         )}
         {/* What the reply made: a card for each document its turn added or changed (not while it streams). */}
-        {msg.status === 'done' && onOpenFile && <ResultCards convId={convId} changes={msg.changes} onOpen={onOpenFile} />}
+        {msg.status === 'done' && onOpenFile && (
+          <ResultCards convId={convId} changes={msg.changes} owner={resultOwner(msg)} worktrees={worktreesKey ?? ''} onOpen={onOpenFile} />
+        )}
         {msg.changes?.some((c) => c.files.length > 0) && (
           <ChangesCard
             changes={msg.changes}
             agentName={name}
             team={isTeamResult(msg.changes)}
+            shares={Boolean(sharesTeam) && isTeamResult(msg.changes)}
             applyState={applyState}
             onDiff={(scope) => onDiff(msg, scope)}
             onApply={() => onApply(resultOwner(msg) ?? agentId)}

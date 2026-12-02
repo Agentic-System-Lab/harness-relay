@@ -91,21 +91,21 @@ export const GROK_PROFILE = 'harness-relay';
 
 /**
  * The profile per permission (`GROK_SANDBOX`): none with full access; on Windows, where Grok has no
- * sandbox, `workspace` as before. A run that may also write other folders (`readWrite`: the
- * conversation's other working directories) has a profile of its own for them, named after them
- * (`harness-relay-` and a hash), so that runs of other conversations at the same time, which write
- * their own into the same `sandbox.toml`, never change it under it.
+ * sandbox, `workspace` as before. Hash the extra writable directories and any run-specific denied
+ * paths into its name. Concurrent runs write into the same `sandbox.toml`, and each CLI must
+ * keep its own rules for the lifetime of the process.
  */
 export function grokSandboxProfile(
   permission: Permission,
   platform: NodeJS.Platform = process.platform,
   readWrite: readonly string[] = [],
+  protectedPaths: readonly string[] = [],
 ): string | undefined {
   if (permission === 'full') return undefined;
   if (platform === 'win32') return 'workspace';
-  if (!readWrite.length) return GROK_PROFILE;
+  if (!readWrite.length && !protectedPaths.length) return GROK_PROFILE;
   return `${GROK_PROFILE}-${createHash('sha256')
-    .update(JSON.stringify([...readWrite].sort()))
+    .update(JSON.stringify(protectedPaths.length ? [[...readWrite].sort(), [...protectedPaths].sort()] : [...readWrite].sort()))
     .digest('hex')
     .slice(0, 12)}`;
 }
@@ -1329,10 +1329,10 @@ export const GROK_SUBAGENT_CAPS = { GROK_MAX_CONCURRENT_SUBAGENTS: '4', GROK_SUB
 
 /** The environment of one run: the user's, what leaves out Grok's own setup, and the sandbox for the permission. */
 export function grokEnv(
-  o: Pick<RunOptions, 'env' | 'nativeOff' | 'nativeOn' | 'permission' | 'addDirs'>,
+  o: Pick<RunOptions, 'env' | 'nativeOff' | 'nativeOn' | 'permission' | 'addDirs' | 'protectedPaths'>,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const sandbox = grokSandboxProfile(o.permission, platform, grokReadWrite(o.addDirs));
+  const sandbox = grokSandboxProfile(o.permission, platform, grokReadWrite(o.addDirs), o.protectedPaths);
   const caps = o.nativeOff?.includes('subagents') ? {} : GROK_SUBAGENT_CAPS;
   return { ...o.env, ...grokNativeEnv(o.nativeOff, o.nativeOn), ...caps, ...(sandbox ? { GROK_SANDBOX: sandbox } : {}) };
 }
@@ -1386,7 +1386,7 @@ export const grokRunner: AgentRunner = {
     // Model and effort are set per session below: `grok agent --reasoning-effort` does not reach ACP sessions.
     const args = ['agent', '--no-leader', 'stdio'];
     const readWrite = grokReadWrite(o.addDirs);
-    const sandbox = grokSandboxProfile(o.permission, process.platform, readWrite);
+    const sandbox = grokSandboxProfile(o.permission, process.platform, readWrite, o.protectedPaths);
     const env = endpoint ? endpointKeyEnv(grokEnv(o), endpoint) : grokEnv(o);
     // A model typed for an endpoint (Custom…) that its list leaves out gets a table too, or Grok would
     // refuse it (Claude Code and Codex run any model named on an endpoint). It is held for the whole

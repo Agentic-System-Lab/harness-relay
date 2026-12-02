@@ -12,6 +12,7 @@ import {
   type ChatMessage,
   type Conversation,
   type ConversationBranch,
+  type ConversationGroup,
   type ConversationSummary,
   type LeadAgentSettings,
   type ProviderModels,
@@ -66,9 +67,11 @@ import {
   statusTail,
   type MemberState,
 } from '../chat';
+import { chatProjectFolder } from '../taskGroups';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
+import { worktreesKey } from '../results';
 import {
   describeRepeat,
   handedHook,
@@ -85,6 +88,7 @@ import { Deferred, lazyPart } from './Deferred';
 import { pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
+  BoardIcon,
   BranchIcon,
   CheckIcon,
   ClockIcon,
@@ -201,6 +205,8 @@ interface Props {
   catalog: ProviderModels[];
   /** The sidebar's conversations (undefined until loaded): a branch names the one it comes from by its title now. */
   conversations?: ConversationSummary[];
+  /** The sidebar's groups: the task group this chat is a thread of shows in its head. */
+  groups?: ConversationGroup[];
   pins: PendingPins;
   onPin: (id: string, pinned: boolean) => void;
   onChanged: () => void;
@@ -426,7 +432,7 @@ function useAnyInView(ids: string): boolean {
   return inView;
 }
 
-export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, conversations, pins, onPin, onChanged }: Props) {
+export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, conversations, groups, pins, onPin, onChanged }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
@@ -736,6 +742,10 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   convRef.current = state.conv;
   const tRef = useRef(t);
   tRef.current = t;
+  // A project's chat working in its folder: its team's result is shared with the project, not applied.
+  const projectFolder = chatProjectFolder(state.conv ?? undefined, conversations, groups);
+  const projectFolderRef = useRef(projectFolder);
+  projectFolderRef.current = projectFolder;
 
   const onDiff = useCallback((msg: ChatMessage, scope: 'turn' | 'agent') => {
     const c = convRef.current;
@@ -751,10 +761,18 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     }
   }, []);
 
-  const onApply = useCallback(async (agentId: string) => {
+  const onApply = useCallback(async (agentId: string): Promise<string | void> => {
     const c = convRef.current;
     if (!c) return;
     try {
+      if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
+        // Shared as the board's Share is: what looked like a secret shown first, and shared only if the user says so.
+        const k = tRef.current.taskGroup;
+        let r = await api.shareWithProject(c.id);
+        if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? '')))
+          r = await api.shareWithProject(c.id, true);
+        return r.status === 'shared' ? k.part.shared(r.files?.length ?? 0) : k.part.notShared[r.reason ?? 'nothing'];
+      }
       await api.applyAgent(c.id, agentId);
     } catch (e) {
       setError((e as Error).message);
@@ -874,9 +892,14 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   // Only each agent's (or the team's) latest result from its current worktree can be applied.
   const messages = state.conv?.messages;
   const worktrees = state.conv?.worktrees;
-  const applyStates = useMemo(() => findApplyStates(messages ?? [], worktrees ?? {}), [messages, worktrees]);
+  const applyStates = useMemo(
+    () => findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
+    [messages, worktrees, projectFolder],
+  );
   // A string, so that it changes only when a card saves a command: a proposed schedule reads the commands again then.
   const commandsKey = useMemo(() => savedCommandsKey(messages ?? []), [messages]);
+  // A string, so that it changes only when a worktree comes or goes: result cards look for their files again then.
+  const resultWorktrees = useMemo(() => worktreesKey(worktrees), [worktrees]);
 
   // Stable while messages stream, so MessageItem (memoised) only re-renders the message that changed.
   const agents = state.conv?.agents;
@@ -1058,6 +1081,10 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   };
   const hasUserMessage = conv.messages.some((m) => m.author.kind === 'user');
   const waitingForTeam = autoTeam && conv.agents.length === 0;
+  // The task group this chat is a thread of (the sidebar's list says which group it is in), and what it handles there.
+  const listed = conversations?.find((c) => c.id === conv.id);
+  const taskGroup = listed?.groupId ? groups?.find((g) => g.id === listed.groupId && g.task) : undefined;
+  const task = taskGroup ? { group: taskGroup, purpose: listed?.taskPurpose } : undefined;
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
@@ -1283,6 +1310,16 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
             ))}
           </div>
           <div className="chat-head-badges">
+            {task && (
+              <a
+                className="badge task-badge"
+                href={hashFor({ page: 'task', id: task.group.id })}
+                title={t.taskGroup.openBoard(task.group.name)}
+              >
+                <BoardIcon size={12} />
+                <span>{task.group.name}</span>
+              </a>
+            )}
             {!waitingForTeam && (
               <span className="badge" title={t.modes[conv.settings.mode].hint}>
                 {t.modes[conv.settings.mode].label} ·{' '}
@@ -1340,6 +1377,11 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
         }}
       >
         <div className="messages-inner">
+          {task?.purpose && (
+            <div className="msg-system task-purpose-note">
+              <span>{t.taskGroup.part.purpose(task.purpose)}</span>
+            </div>
+          )}
           {conv.messages.length === 0 && conv.agents.length > 0 && <TeamIntro conv={conv} />}
           {conv.messages.map((m, i) => {
             const item = (
@@ -1352,11 +1394,13 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
                 mentionNames={mentionNames}
                 showRound={conv.settings.mode !== 'relay' && conv.settings.rounds > 1}
                 applyState={running ? undefined : applyStates.get(m.id)}
+                sharesTeam={Boolean(projectFolder)}
                 running={running}
                 onPreview={openReplyPreview}
                 onDiff={onDiff}
                 onApply={onApply}
                 onOpenFile={openFileInPanel}
+                worktreesKey={resultWorktrees}
                 onResend={onResend}
                 onConfirmPlan={onConfirmPlan}
                 onDeclinePlan={onDeclinePlan}
@@ -1595,6 +1639,7 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
       {teamOpen && (
         <TeamDrawer
           conv={conv}
+          inProject={Boolean(taskGroup?.task?.root)}
           providers={providers}
           catalog={catalog}
           running={running}
@@ -1750,11 +1795,14 @@ function TeamDrawer({
   leadText,
   onClose,
   onError,
+  inProject,
 }: {
   conv: Conversation;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   running: boolean;
+  /** The chat works in a folder of a project's: Full access asks first. */
+  inProject?: boolean;
   /** The team has answered and the lead agent reviews its replies. */
   reviewing: boolean;
   leadText: string;
@@ -1871,6 +1919,7 @@ function TeamDrawer({
             leadLabel={leadText}
             schedule={conv.schedule}
             convId={conv.id}
+            inProject={inProject}
             onDrafting={setChecksDrafting}
             checksEditorVersion={checksEditorVersion}
           />

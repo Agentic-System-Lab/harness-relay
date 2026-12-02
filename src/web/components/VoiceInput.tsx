@@ -24,10 +24,12 @@ export function VoiceButton({
   onText,
   onError,
   fixedButton = false,
+  settingsInNewTab,
 }: {
   onText: (text: string) => void;
   onError: (message: string) => void;
   fixedButton?: boolean;
+  settingsInNewTab?: boolean;
 }) {
   const t = useT();
   const { status, setStatus, refresh } = useVoiceStatus();
@@ -201,17 +203,21 @@ export function VoiceButton({
           {cancelButton}
         </>
       )}
-      {dialog && <VoiceSetupDialog status={status} onStatus={setStatus} onClose={() => setDialog(false)} />}
+      {dialog && (
+        <VoiceSetupDialog settingsInNewTab={settingsInNewTab} status={status} onStatus={setStatus} onClose={() => setDialog(false)} />
+      )}
     </>
   );
 }
 
 /** What voice input installs, and the install's progress once it runs. */
 function VoiceSetupDialog({
+  settingsInNewTab,
   status,
   onStatus,
   onClose,
 }: {
+  settingsInNewTab?: boolean;
   status: VoiceStatus | null;
   onStatus: (s: VoiceStatus) => void;
   onClose: () => void;
@@ -248,7 +254,8 @@ function VoiceSetupDialog({
 
   const openSettings = () => {
     onClose();
-    window.location.hash = settingsHref('voice');
+    if (settingsInNewTab) window.open(settingsHref('voice'), '_blank', 'noopener');
+    else window.location.hash = settingsHref('voice');
   };
 
   return (

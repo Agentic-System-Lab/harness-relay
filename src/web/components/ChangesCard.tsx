@@ -14,10 +14,13 @@ interface Props {
   agentName: string;
   /** Made in the team's own worktrees, which every member works in: the result is the team's. */
   team?: boolean;
+  /** The team's result is shared with the project rather than applied (a project's chat working in its folder). */
+  shares?: boolean;
   /** Only the agent's (or the team's) latest isolated result can be applied. */
   applyState: ApplyState;
   onDiff: (scope: 'turn' | 'agent') => void;
-  onApply: () => Promise<void>;
+  /** What became of it, when there is something to say (a share's outcome). */
+  onApply: () => Promise<string | void>;
 }
 
 /**
@@ -25,10 +28,12 @@ interface Props {
  * changed more than one repository (the conversation has several working directories) lists the
  * files under each one's folder.
  */
-export function ChangesCard({ changes, agentName, team, applyState, onDiff, onApply }: Props) {
+export function ChangesCard({ changes, agentName, team, shares, applyState, onDiff, onApply }: Props) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** What the last share said, beside its button. */
+  const [outcome, setOutcome] = useState('');
   const sets = changes.filter((c) => c.files.length);
   const files = sets.flatMap((c) => c.files);
   const added = files.reduce((n, f) => n + (f.added ?? 0), 0);
@@ -45,10 +50,11 @@ export function ChangesCard({ changes, agentName, team, applyState, onDiff, onAp
     .filter((g) => g.shown.length);
 
   const apply = async () => {
-    if (!confirm(team ? t.changes.confirmApplyTeam : t.changes.confirmApply(agentName))) return;
+    if (!confirm(shares ? t.changes.confirmShare : team ? t.changes.confirmApplyTeam : t.changes.confirmApply(agentName))) return;
     setBusy(true);
+    setOutcome('');
     try {
-      await onApply();
+      setOutcome((await onApply()) ?? '');
     } finally {
       setBusy(false);
     }
@@ -90,9 +96,14 @@ export function ChangesCard({ changes, agentName, team, applyState, onDiff, onAp
               {team ? t.changes.teamResult : t.changes.agentResult(agentName)}
             </button>
             <button className="primary small-button" onClick={apply} disabled={busy}>
-              {busy ? t.changes.applying : t.changes.apply}
+              {shares ? (busy ? t.changes.sharing : t.changes.share) : busy ? t.changes.applying : t.changes.apply}
             </button>
           </>
+        )}
+        {outcome && (
+          <span className="muted small" role="status">
+            {outcome}
+          </span>
         )}
         {applyState === 'stale' && <span className="muted small">{t.changes.stale}</span>}
       </div>

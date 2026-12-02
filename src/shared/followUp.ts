@@ -40,6 +40,7 @@ export function followUpSources(conv: History): FollowUpSource[] {
     question.queued ||
     question.scheduled ||
     question.autoFix ||
+    question.taskWake ||
     question.eventSource === 'job' ||
     start <= topicCutoff(conv)
   )

@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolLibraryView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { changeStep, flowNext } from '../support/app';
+import { changeStep, flowNext, openFromSidebar } from '../support/app';
 import { appStates } from '../support/draft-apps';
 import { withClis } from '../support/clis';
 
@@ -37,9 +37,9 @@ test('signed-in startup checks common apps before either composer opens and shar
     await expect.poll(() => requests.slice().sort()).toEqual(expected);
     await expect(page.locator('.draft-app-toggle')).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    for (const name of ['New chat', 'New automation']) {
+    for (const name of ['New chat', 'New automation'] as const) {
       // Navigate through the signed-in shell so both composers use the same window and session.
-      await page.getByRole('button', { name, exact: true }).click();
+      await openFromSidebar(page, name);
       await page.locator('.draft-app-toggle').click();
       await expect(page.getByRole('checkbox', { name: 'Mail', exact: true })).toBeEnabled();
       await expect(page.getByRole('checkbox', { name: 'Microsoft Teams', exact: true })).toBeDisabled();

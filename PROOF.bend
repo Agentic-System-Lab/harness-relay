@@ -1,5 +1,6 @@
 import Base
 import ./bend/permissions.bend as Perm
+import ./bend/projects.bend as Proj
 import ./bend/orchestrator.bend as Orch
 import ./bend/checks.bend as Chk
 import ./bend/security.bend as Sec
@@ -83,6 +84,12 @@ def Laws.never_auto_approve_opaque(p, g, u, r):
 def Laws.suggested_never_authorizes():
   {==}
 
+def Laws.agent_task_wake_never_authorizes():
+  {==}
+
+def Laws.user_task_wake_never_authorizes():
+  {==}
+
 def Laws.auto_fix_never_authorizes():
   {==}
 
@@ -140,7 +147,221 @@ def Laws.edit_refused_in_user_home():
 def Laws.edit_refused_in_agent_config():
   {==}
 
-# --- 2. Turn Orchestration, Steering, Passes & Pause ------------------------
+# --- 2. Projects / Task Groups ----------------------------------------------
+
+def Laws.plan_retry_never_repeats_received_opening(in_project):
+  match in_project:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.plan_retry_never_sends_outside_project(received):
+  {==}
+
+def Laws.project_opening_does_not_force_exploration_worktree():
+  {==}
+
+def Laws.exploration_opening_keeps_its_worktree():
+  {==}
+
+def Laws.stale_adjustment_version_changes_nothing(chosen, current):
+  {==}
+
+def Laws.unselected_adjustment_changes_nothing(version, current):
+  match version:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.stale_adjustment_target_blocks_the_batch(chosen):
+  match chosen:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.chosen_current_adjustment_applies():
+  {==}
+
+def Laws.manual_processing_never_answers_a_pending_decision(member, unread, idle):
+  {==}
+
+def Laws.manual_processing_requires_unread_messages(idle):
+  {==}
+
+def Laws.manual_processing_never_targets_a_moved_task(unread, idle):
+  {==}
+
+def Laws.manual_processing_never_queues_another_run():
+  {==}
+
+def Laws.move_into_project_requires_confirm(from_g, busy):
+  match from_g busy:
+    case _ True{}:
+      {==}
+    case Proj.NoGroup{} False{}:
+      {==}
+    case Proj.PlainGroup{} False{}:
+      {==}
+    case Proj.ProjectGroup{} False{}:
+      {==}
+
+def Laws.move_out_of_project_requires_confirm(to_g, busy):
+  match to_g busy:
+    case _ True{}:
+      {==}
+    case Proj.NoGroup{} False{}:
+      {==}
+    case Proj.PlainGroup{} False{}:
+      {==}
+    case Proj.ProjectGroup{} False{}:
+      {==}
+
+def Laws.lead_never_sorts_into_project():
+  {==}
+
+def Laws.reorganize_never_moves_from_project(to_g):
+  match to_g:
+    case Proj.NoGroup{}:
+      {==}
+    case Proj.PlainGroup{}:
+      {==}
+    case Proj.ProjectGroup{}:
+      {==}
+
+def Laws.reorganize_never_moves_into_project(from_g):
+  match from_g:
+    case Proj.NoGroup{}:
+      {==}
+    case Proj.PlainGroup{}:
+      {==}
+    case Proj.ProjectGroup{}:
+      {==}
+
+def Laws.reorganize_never_renames_project():
+  {==}
+
+def Laws.new_topic_never_joins_project():
+  {==}
+
+def Laws.scheduled_new_chat_never_joins_project():
+  {==}
+
+def Laws.agent_never_overwrites_user_owned_field():
+  {==}
+
+def Laws.project_chat_never_writes_root():
+  {==}
+
+def Laws.project_chat_cwd_fixed(extra):
+  match extra:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_chat_extra_cwds_refused(changed):
+  match changed:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.secret_segment_detected_anywhere(pre, post):
+  match pre:
+    case Nil{}:
+      {==}
+    case Con{Proj.SecretSeg{}, _}:
+      {==}
+    case Con{Proj.NormalSeg{}, tail}:
+      Laws.secret_segment_detected_anywhere(tail, post)
+
+def Laws.share_preserves_project_and_membership():
+  {==}
+
+def Laws.agent_share_never_bypasses_secret(force, busy, conflict):
+  match force:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.user_share_without_force_refuses_secret(busy, conflict):
+  {==}
+
+def Laws.broadcast_never_wakes(by_user, w, r, p, q, s, t):
+  {==}
+
+def Laws.pending_user_request_survives_history_pruning(within):
+  {==}
+
+def Laws.handled_user_request_follows_history_limit(within):
+  {==}
+
+def Laws.user_address_never_wakes_a_thread(by_user, w, r, p, q, s, t):
+  {==}
+
+def Laws.consumed_user_wake_cannot_bypass_the_cap():
+  {==}
+
+def Laws.fresh_user_message_wakes_an_idle_task_at_any_count(w):
+  {==}
+
+def Laws.agent_wake_bounded_at_three(extra, r, p, q, s, t):
+  match extra:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.job_wake_never_resets_task_wakes(rest):
+  {==}
+
+def Laws.autofix_never_resets_task_wakes(rest):
+  {==}
+
+def Laws.failed_family_move_mutates_nothing():
+  {==}
+
+def Laws.ordinary_run_never_reads_goal_copy(same):
+  {==}
+
+def Laws.other_slot_never_reads_goal_copy(reader):
+  and_false_r(reader)
+
+def Laws.rollback_preserves_the_original_file(original, staged):
+  {==}
+
+def Laws.committed_import_keeps_the_staged_file(original, staged):
+  {==}
+
+def Laws.invalid_goal_never_inits_project_root(fv, rc, rt, ir):
+  {==}
+
+def Laws.invalid_goal_files_never_init_project_root(gv, rc, rt, ir):
+  and_false_r(gv)
+
+def Laws.conflicting_root_never_inits_project_root(gv, fv, rt, ir):
+  match gv:
+    case False{}:
+      {==}
+    case True{}:
+      and_false_r(fv)
+
+def Laws.taken_root_never_inits_project_root(gv, fv, rc, ir):
+  match gv fv rc:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+# --- 3. Turn Orchestration, Steering, Passes & Pause ------------------------
 
 def Laws.synthetic_scheduled_not_by_user():
   {==}
@@ -148,11 +369,23 @@ def Laws.synthetic_scheduled_not_by_user():
 def Laws.synthetic_job_not_by_user():
   {==}
 
+def Laws.synthetic_agent_task_wake_not_by_user():
+  {==}
+
 def Laws.synthetic_auto_fix_not_by_user():
   {==}
 
 def Laws.synthetic_suggested_not_by_user():
   {==}
+
+def Laws.task_part_prevents_pass(txt, tools, other):
+  match txt tools:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
 
 def Laws.action_part_prevents_pass(txt, tools):
   match txt tools:
@@ -223,7 +456,7 @@ def Laws.auto_team_never_designs_for_pause_answer(auto_t, keep, sch, ment):
     case True{} False{} False{}:
       {==}
 
-# --- 3. Team Checks, Hooks & Auto-Fix ---------------------------------------
+# --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 def Laws.sandbox_denial_never_team_failure():
   {==}
@@ -303,7 +536,7 @@ def Laws.before_hook_oversize_denies():
 def Laws.parallel_apply_held_when_failed():
   {==}
 
-# --- 4. Security: Auth, CSRF, Push, Fixed Commands & Paths ------------------
+# --- 5. Security: Auth, CSRF, Push, Fixed Commands & Paths ------------------
 
 def Laws.api_write_requires_key(h, o, j, ck, ht, os):
   match h o j ck:
@@ -391,7 +624,7 @@ def Laws.outside_root_never_served(nul, dg, wh, reg):
     case False{}:
       {==}
 
-# --- 5. Automations, Watchers, Tracked Goals & Background Jobs --------------
+# --- 6. Automations, Watchers, Tracked Goals & Background Jobs --------------
 
 def Laws.schedule_without_team_skips(p, q, d, f, r, b):
   {==}
@@ -451,10 +684,13 @@ def Laws.job_never_starts_on_native_windows(en, perm, cr, cl, tr, sl):
 def Laws.job_wake_never_after_stop(wq, del, w, lim):
   and_false_r(wq)
 
+def Laws.task_wake_never_resets_job_wakes(rest):
+  {==}
+
 def Laws.autofix_never_resets_job_wakes(rest):
   {==}
 
-# --- 6. Lead Review, Memory, Suggestions, Notifications & Publish -----------
+# --- 7. Lead Review, Memory, Suggestions, Notifications & Publish -----------
 
 def Laws.lead_design_never_toggles_review(cur, prop):
   {==}

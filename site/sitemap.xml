@@ -109,6 +109,18 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/conversations/" />
   </url>
   <url>
+    <loc>https://harnessrelay.app/docs/projects/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/projects/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/projects/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/projects/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/docs/projects/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/projects/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/projects/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/projects/" />
+  </url>
+  <url>
     <loc>https://harnessrelay.app/docs/automations/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/automations/" />
     <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/automations/" />

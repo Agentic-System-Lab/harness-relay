@@ -1,0 +1,1534 @@
+/* Task groups: the board page (#/task/<id>, components/TaskBoard.tsx), its dialogs (TaskDialogs.tsx), the
+   sidebar's task mark and the reply's task card. The design language's tokens, a 4px grid, 44px to tap on
+   touch screens (design §3, §10.8 "任務群組"). */
+
+/* Sidebar: the board mark before a task group's name, and its board link. ------------------------- */
+
+.group-task {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--info);
+}
+
+a.group-board {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+/* A task group's board link is always there (it is the way to its board), not only on hover. */
+.group-head .group-board {
+  opacity: 1;
+}
+
+/* Dialogs --------------------------------------------------------------------------------------- */
+
+.task-dialog-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.6;
+}
+
+.task-dialog-risk {
+  border-left: 3px solid var(--warn);
+  background: var(--surface);
+  border-radius: 0 12px 12px 0;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.task-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-dialog-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.task-dialog-field textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+
+/* The board page ---------------------------------------------------------------------------------- */
+
+.task-board {
+  max-width: 1120px;
+  gap: 32px;
+}
+
+/* The band at the top of the page under a phone's menu button (TaskBoard's `band`): only where that button is. */
+.task-band {
+  display: none;
+}
+
+.task-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info);
+}
+
+.task-head h1 {
+  overflow-wrap: anywhere;
+}
+
+.project-dates,
+.project-dates > div,
+.project-status-counts,
+.project-status-counts li,
+.project-progress-head {
+  display: flex;
+  align-items: baseline;
+}
+
+.project-dates,
+.project-status-counts {
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.project-dates > div {
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+
+.project-dates dd {
+  margin: 0;
+}
+
+.project-progress {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 36rem);
+  margin-top: 4px;
+}
+
+.project-progress-head {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.project-progress-head h2,
+.project-progress-head strong {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.project-progress progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.project-progress progress::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.project-progress progress::-webkit-progress-value {
+  background: var(--ok);
+}
+
+.project-progress progress::-moz-progress-bar {
+  background: var(--ok);
+}
+
+.project-status-counts li {
+  align-items: center;
+  gap: 5px;
+}
+
+.project-status-counts b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-pending {
+  display: grid;
+  gap: 8px;
+}
+
+.project-pending-head,
+.project-pending-meta,
+.project-pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.project-pending-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.project-pending ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-pending li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border-inline-start: 3px solid var(--warn);
+  padding: 6px 12px;
+}
+
+.project-pending-meta {
+  overflow-wrap: anywhere;
+}
+
+.project-pending-actions {
+  justify-content: flex-end;
+  font-size: 13px;
+}
+
+.project-pending > .link-button {
+  justify-self: start;
+}
+
+@media (pointer: coarse) {
+  .project-pending button,
+  .project-pending-actions a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+.task-goal-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (pointer: coarse) {
+  .task-goal-files button {
+    min-height: 44px;
+  }
+}
+
+.task-goal-text {
+  margin: 0;
+  min-width: 0;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-goal-label {
+  font-weight: 600;
+  margin-right: 8px;
+  color: var(--text);
+}
+
+.task-goal-form,
+.task-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-goal-form textarea,
+.task-composer textarea {
+  resize: vertical;
+  width: 100%;
+}
+
+.task-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.task-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.task-section-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.task-section-head p {
+  margin: 4px 0 0;
+}
+
+/* A section's head with its action on the right (the chats' New chat), vertically on its title. */
+.task-section-head-action {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+a.task-new-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.task-new-chat:hover {
+  background: var(--surface);
+}
+
+@media (hover: none) {
+  a.task-new-chat {
+    min-height: 44px;
+  }
+}
+
+.task-empty {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Threads: one row each, its purpose under its title, what waits for it below. */
+.task-threads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.task-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  min-height: 44px;
+}
+
+.task-thread + .task-thread {
+  border-top: 1px solid var(--border);
+}
+
+.task-thread-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-thread-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.task-thread-title:hover .conv-title-text {
+  text-decoration: underline;
+}
+
+.task-thread-title .conv-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-purpose {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.task-tag {
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+
+.task-purpose-form {
+  display: flex;
+  gap: 8px;
+}
+
+.task-purpose-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-waiting {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.task-waiting a {
+  display: inline-flex;
+  align-items: center;
+}
+
+.task-waiting-count {
+  color: var(--info);
+  font-weight: 600;
+}
+
+/* A new card: its title, its thread and Add a card in one row, wrapping on a narrow screen. */
+.task-new-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-new-card input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.task-new-card select {
+  flex: 0 1 14rem;
+  min-width: 0;
+}
+
+/* Search and ordering apply to every column; the add-card form stays independent. */
+.task-card-tools-row,
+.task-card-search,
+.task-card-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-card-tools-row {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.task-card-search {
+  flex: 1 1 16rem;
+}
+
+.task-card-search input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.task-card-sort select {
+  width: auto;
+  max-width: 100%;
+}
+
+.task-card-match-count {
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .task-card-tools-row input,
+  .task-card-tools-row select,
+  .task-card-tools-row button {
+    min-height: 44px;
+  }
+}
+
+/*
+ * The columns: always side by side in one row. Where the four do not fit (each at least 220 wide), the
+ * row scrolls sideways on its own, a column at a time by touch; the page itself never does.
+ */
+.task-columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: start;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+}
+
+.task-column {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+.task-column h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.task-column-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.task-column-dot.task-status-doing {
+  background: var(--info);
+}
+
+.task-column-dot.task-status-blocked {
+  background: var(--danger);
+}
+
+.task-column-dot.task-status-done {
+  background: var(--ok);
+}
+
+.task-column-empty {
+  margin: 0;
+}
+
+/* A column's cards: two and a half shown on a desktop, one and a half on phones and tablets (the height set
+   by ColumnCards from the cards themselves), the rest scrolling inside the column, the half card showing
+   that there are more. At its end a scroll goes on to the page. As wide as the column, through its padding,
+   so that what reaches past a card (Delete's 44 to tap, by touch) is not cut where the list scrolls. */
+.task-column-cards {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin-inline: -12px;
+  padding-inline: 12px;
+  overflow-y: auto;
+}
+
+.task-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The title, and Edit and Delete at the top right, in the middle of the title's first line: the icon
+   buttons (28) half their 5.5px over the title's 22.5px line on each side, which keeps the row the
+   line's height; the last icon's drawing lines up with the card's content edge. */
+.task-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.task-card-head .task-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.task-card-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-block: -2.75px;
+  margin-right: -7px;
+}
+
+.task-card-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-card-form input,
+.task-card-form textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.task-card-form textarea {
+  resize: vertical;
+}
+
+.task-card-title {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.task-card.task-status-done .task-card-title {
+  color: var(--muted);
+}
+
+.task-card-notes,
+.task-card-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-card-meta {
+  display: grid;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.task-card-credit {
+  color: color-mix(in srgb, var(--text) 30%, var(--muted));
+}
+
+.task-card-updated {
+  color: color-mix(in srgb, var(--info) 70%, var(--muted));
+}
+
+.task-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-card-actions label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 7rem;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.task-card-actions select {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* Project message search and the chronological feed. */
+.task-history-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-message-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.task-message-search > input {
+  flex: 2 1 240px;
+  min-width: 0;
+}
+
+.task-party-filter {
+  flex: 1 1 144px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.task-party-filter select {
+  min-width: 0;
+  width: 100%;
+}
+
+.task-search-status,
+.task-messages,
+.task-message-results {
+  margin: 0;
+}
+
+.task-message-feed,
+.task-message-results {
+  max-height: min(65vh, 36rem);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  scroll-padding: 8px;
+}
+
+.task-message-day h3 {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.task-messages,
+.task-message-results {
+  padding: 0;
+  list-style: none;
+}
+
+.task-message,
+.task-message-result {
+  padding: 10px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.task-message + .task-message,
+.task-message-results li + li {
+  border-top: 1px solid var(--border);
+}
+
+.task-message.selected {
+  box-shadow: inset 3px 0 var(--info);
+  background: color-mix(in srgb, var(--info) 8%, var(--bg));
+}
+
+.task-message.selected button {
+  align-self: flex-start;
+}
+
+.task-message-result {
+  width: 100%;
+  height: auto;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+}
+
+.task-message-result:hover,
+.task-message-result:focus-visible {
+  background: var(--surface);
+}
+
+.task-message-result:focus-visible,
+.task-message:focus-visible {
+  outline-offset: -3px;
+}
+
+.project-messages mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 3px;
+}
+
+.task-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.task-message-from,
+.task-message-to {
+  overflow-wrap: anywhere;
+}
+
+.task-message-from {
+  font-weight: 600;
+}
+
+.task-message-agent {
+  color: var(--info);
+}
+
+.task-message-head time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-message-text,
+.task-message-snippet {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.task-message-text {
+  white-space: pre-wrap;
+}
+
+.task-message-snippet {
+  font-size: 14px;
+}
+
+@media (pointer: coarse) {
+  .project-messages .small-button,
+  .task-message-search input,
+  .task-message-search select,
+  .task-message-result {
+    min-height: 44px;
+  }
+}
+
+.task-composer-empty {
+  margin: 0;
+}
+
+.task-composer-to {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-composer-to label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.task-composer-to select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 24rem;
+}
+
+/* A reply's task card: what its blocks did, under its text. */
+.task-part {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: 0 12px 12px 0;
+  padding: 8px 12px;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.task-part-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.task-part-board {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.task-part ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-part li {
+  overflow-wrap: anywhere;
+}
+
+.task-part .skipped {
+  color: var(--muted);
+}
+
+.task-part-quote {
+  display: block;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+/* Secrets blanked before the other chats saw it: a muted line of its own, small. */
+.task-part-hidden {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The chat's head: the task group it is a thread of. */
+a.task-badge {
+  text-decoration: none;
+  color: var(--info);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 16rem;
+}
+
+a.task-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Where the menu button floats (820 and narrower, as in styles.css): the band under it, of the page's
+   colour from edge to edge and as high as the button with its margins, so that nothing scrolls beneath
+   the button; its words in the middle of the button's height, beside it. */
+@media (max-width: 820px) {
+  .task-band {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 56px;
+    margin-bottom: -56px;
+    padding: 0 16px 0 56px;
+    background: var(--bg);
+  }
+
+  .task-band.scrolled,
+  .task-band.named {
+    box-shadow: 0 1px 0 var(--border);
+  }
+
+  .task-band > * {
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .task-band.named > * {
+    opacity: 1;
+  }
+
+  .task-band-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 560px) {
+  .task-thread {
+    padding: 12px;
+  }
+}
+
+/* Touch: 44 to tap, also the board's small controls (the reach goes past the control without taking room). */
+@media (pointer: coarse) {
+  .task-card-actions select,
+  .task-new-card select,
+  .task-new-card input,
+  .task-composer-to select,
+  .task-purpose-form input,
+  .task-card-form input,
+  .task-card-form .small-button {
+    min-height: 44px;
+  }
+
+  .task-board .task-thread-more,
+  .task-board .task-project-more {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* A card's Edit and Delete, 44 each, reaching into the card's padding above and beside them rather
+     than making the title's row taller. */
+  .task-card-tools .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .task-card-tools {
+    gap: 0;
+    margin-block: -10.75px;
+    margin-right: -15px;
+  }
+
+  .task-waiting a,
+  .task-purpose-form .small-button,
+  .task-thread-title {
+    min-height: 44px;
+  }
+
+  /* The reply card's Board link and the chat head's task badge: 44 to tap, reaching past them without taking room. */
+  .task-part-board,
+  a.task-badge {
+    position: relative;
+  }
+
+  .task-part-board::after,
+  a.task-badge::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: 50%;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}
+
+/* New project's choice of how it starts: a radio, its label and a line under it, each. */
+.task-start-choice {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-start-choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.task-start-choice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.task-start-choice input {
+  flex: none;
+  margin: 3px 0 0;
+}
+
+.task-start-choice label > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-start-label {
+  font-weight: 500;
+}
+
+/* The lead member's plan on the board: as a reply's project card, an info border on its left. */
+.task-plan {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: 0 12px 12px 0;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-plan h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.task-plan.working {
+  flex-direction: row;
+  align-items: center;
+}
+
+.task-plan.working p {
+  margin: 0;
+  flex: 1;
+  color: var(--muted);
+}
+
+.task-plan-direction {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.task-plan-threads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-plan-threads li {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.task-plan-threads li.left-out {
+  opacity: 0.55;
+}
+
+.task-plan-threads p {
+  margin: 0;
+}
+
+.task-plan-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.task-plan-title {
+  font-weight: 600;
+}
+
+.task-plan-message summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.task-plan-message p {
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+
+.task-plan-again {
+  display: flex;
+  gap: 8px;
+}
+
+.task-plan-again input {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (hover: none) {
+  .task-start-choice label,
+  .task-plan-pick {
+    min-height: 44px;
+  }
+
+  /* Taller by its padding: a flex summary would lose its disclosure triangle. */
+  .task-plan-message summary {
+    padding-block: 12px;
+  }
+}
+
+/* The board's head: its kind on the left, the project's Files at the right. */
+.task-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.task-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-files {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The project's folder, under its goal: a path breaks anywhere rather than run off. */
+.task-root {
+  margin: 4px 0 0;
+}
+
+.task-root code {
+  overflow-wrap: anywhere;
+}
+
+@media (hover: none) {
+  .task-files {
+    min-height: 44px;
+  }
+}
+
+/* A chat's Share with the project, and what became of the last one. */
+.task-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+@media (hover: none) {
+  .task-share-row .small-button {
+    min-height: 44px;
+  }
+}
+
+.task-card-disclosure,
+.task-section-nav {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .task-page {
+    flex: 1 1 0;
+    min-height: 0;
+    scroll-padding-top: 64px;
+  }
+
+  .task-board.page-inner {
+    gap: 24px;
+    padding-bottom: 24px;
+  }
+
+  .task-head .task-root,
+  .task-head .task-goal-files {
+    order: 1;
+  }
+
+  .project-dates {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .project-dates > div {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+  }
+
+  .project-dates dd {
+    color: var(--text);
+  }
+
+  .project-progress {
+    margin-block: 8px;
+    gap: 10px;
+  }
+
+  .project-status-counts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 16px;
+  }
+
+  .project-status-counts li {
+    padding: 2px 0;
+  }
+
+  .project-status-counts b {
+    margin-inline-start: auto;
+  }
+
+  .task-section-nav {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left));
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .task-section-nav button {
+    min-width: 0;
+    min-height: 48px;
+    padding: 4px 2px;
+    border: 0;
+    border-top: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  .task-section-nav button[aria-current] {
+    border-top-color: var(--info);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .task-section-nav button:focus-visible {
+    outline-offset: -4px;
+  }
+
+  .task-card-section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .task-card-disclosure {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+  }
+
+  .task-card-form-folded {
+    display: none;
+  }
+
+  .task-new-card,
+  .task-message-search {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .task-new-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .task-new-card input,
+  .task-message-search > input {
+    grid-column: 1 / -1;
+  }
+
+  .task-new-card select,
+  .task-card-search,
+  .task-message-search input {
+    width: 100%;
+  }
+
+  .task-card-tools-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .task-card-search {
+    flex: none;
+  }
+
+  .task-card-sort select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .task-columns {
+    grid-template-columns: repeat(4, minmax(220px, calc(100% - 32px)));
+  }
+
+  .task-board :is(input:not([type='checkbox']), textarea, select) {
+    font-size: 16px;
+  }
+
+  .task-message,
+  .task-message-result {
+    padding-inline: 12px;
+  }
+
+  .task-message-feed,
+  .task-message-results {
+    max-height: min(50dvh, 26rem);
+  }
+}
+
+/* The lead member's review of a project in progress. Each change has its own reason and checkbox. */
+.project-task-actions,
+.project-adjustment-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.project-task-actions {
+  flex: none;
+  gap: 12px;
+}
+
+.project-adjustment-toggle {
+  background: transparent;
+  border: 0;
+  padding: 6px 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.project-adjustment-toggle:hover,
+.project-adjustment-toggle[aria-expanded='true'] {
+  color: var(--text);
+}
+
+.project-adjustment-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.project-adjustments {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.project-adjustments[hidden] {
+  display: none;
+}
+
+.project-adjustments h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.project-adjustments p,
+.project-adjustment-list {
+  margin: 0;
+}
+
+.project-adjustment-status,
+.project-adjustment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-adjustment-status:empty {
+  display: none;
+}
+
+.project-adjustment-request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* Match the board's desktop layout (DESKTOP in taskGroups.ts). */
+@media (hover: hover) and (pointer: fine) and (min-width: 821px) {
+  .project-adjustment-request {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+}
+
+.project-adjustment-request button {
+  justify-self: end;
+}
+
+.project-adjustment-actions {
+  justify-content: flex-end;
+}
+
+.project-adjustment-list {
+  list-style: none;
+  padding: 0;
+  border-block: 1px solid var(--border);
+}
+
+.project-adjustment-list li {
+  padding-block: 10px;
+}
+
+.project-adjustment-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.project-adjustment-pick {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.project-adjustment-pick input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  align-self: flex-start;
+  margin-top: 3px;
+  accent-color: var(--info);
+}
+
+.project-adjustment-pick input:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.project-adjustment-kind {
+  color: var(--info);
+  font-size: 13px;
+  font-weight: 600;
+  margin-inline-end: 8px;
+}
+
+.project-adjustment-detail {
+  margin: 4px 0 0 26px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.project-adjustment-detail p span {
+  margin-inline-end: 4px;
+}
+
+@media (pointer: coarse), (max-width: 600px) {
+  .project-adjustment-toggle,
+  .project-adjustments :is(button, input:not([type='checkbox']), summary),
+  .project-adjustment-pick {
+    min-height: 44px;
+  }
+
+  .project-adjustment-pick {
+    align-items: center;
+  }
+
+  .project-adjustment-pick input {
+    align-self: center;
+    margin-top: 0;
+  }
+
+  .project-adjustment-detail {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .task-section-head-action:has(.project-task-actions) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .project-task-actions {
+    justify-content: space-between;
+  }
+}

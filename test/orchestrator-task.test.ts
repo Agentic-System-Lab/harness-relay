@@ -1,0 +1,891 @@
+/*
+ * Task groups in team runs: a reply's task blocks taken out and done, the card they leave, the task told
+ * to the members of the other thread with the message waiting for them, blocks left alone outside a task
+ * group, and a chat that left its task told so once.
+ *
+ * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
+ */
+// The harness first: it sets the data folder (where team worktrees go) before any server module reads it.
+import { agentMessages, calls, conversation, fake, finish, orchestrator, project, settings, store, textOf } from './orchestrator-harness';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { AgentRunError } from '../src/server/agents';
+import { withLang } from '../src/server/i18n';
+import { decodeAttachments } from '../src/server/attachments';
+import { projectRoot } from '../src/server/projectFolders';
+import { createWorktree, repoStore, snapshot } from '../src/server/workspace';
+import { TASK_LIMITS, TEAM_WORKTREE } from '../src/shared/types';
+
+const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
+const PLAN = {
+  direction: 'Rules first, then the page.',
+  threads: [
+    { title: 'Write the rules', purpose: 'Writes the rules down', message: 'Write down the rules' },
+    { title: 'Build the page', purpose: 'Builds the game page', message: 'Build the page from the rules' },
+  ],
+};
+
+function taskGroup(): string {
+  store.createGroup({ id: 'g', name: 'Launch' });
+  store.setTaskGroup('g', true, 'Ship v2');
+  return 'g';
+}
+
+describe('task groups in team runs', () => {
+  it('does what a reply’s task blocks say; the thread it messaged by name starts a turn for it by itself, its members given the task and the message', async () => {
+    const g = taskGroup();
+    const schema = conversation({ mode: 'relay', permission: 'read-only' });
+    const api = conversation({ mode: 'relay', permission: 'read-only' });
+    for (const [conv, title] of [
+      [schema, 'Schema'],
+      [api, 'API'],
+    ] as const) {
+      conv.title = title;
+      store.saveMeta(conv);
+    }
+    store.moveToGroup(schema.id, g);
+    store.moveToGroup(api.id, g);
+
+    let replied = false;
+    fake.reply = (name) => {
+      if (name !== 'Alice' || replied) return undefined;
+      replied = true;
+      return 'Schema done.\n\n<task-message to="API">The users table has an email column.</task-message>\n<task-card status="done">Design the schema</task-card>\n<task-purpose>Designs the database</task-purpose>';
+    };
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+
+    const [reply] = agentMessages(store.get(schema.id)!);
+    expect(textOf(reply!)).toBe('Schema done.');
+    const part = reply!.parts.find((p) => p.type === 'task');
+    expect(part).toMatchObject({
+      type: 'task',
+      groupId: g,
+      name: 'Launch',
+      actions: [
+        { kind: 'message', to: 'API', status: 'sent' },
+        { kind: 'card', title: 'Design the schema', op: 'created', status: 'done', thread: 'Schema' },
+        { kind: 'purpose', text: 'Designs the database' },
+      ],
+    });
+    // Its first turn in the task told it the task.
+    const first = calls.find((c) => c.name === 'Alice')!;
+    expect(first.prompt).toContain('This chat is one thread of the user\'s task group "Launch"');
+    // Told that a message by name starts the other thread's turn.
+    expect(first.prompt).toContain("Sent to a thread by name, it starts that thread's turn once your reply is done");
+
+    // Sent to API by name while its team was not at work: API starts a turn for it by itself, as Relay.
+    await finish(api.id);
+    const wake = store.get(api.id)!.messages.find((m) => m.author.kind === 'user')!;
+    expect(wake.taskWake).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
+    expect(textOf(wake)).toContain('Launch');
+    const turn = calls.find((c) => c.name === 'Alice' && c.prompt.includes('The users table has an email column.'))!;
+    expect(turn.prompt).toContain('- "Schema" (id ' + schema.id + '): Designs the database (said by its agents)');
+    expect(turn.prompt).toContain('done: Design the schema (on "Schema")');
+    expect(turn.prompt).toContain('<task_messages>');
+    expect(turn.prompt).toContain('The users table has an email column.');
+    // Taken: no longer waiting, and not given again to the same session.
+    expect(store.taskWaiting(g)).toEqual({});
+    calls.length = 0;
+    await orchestrator.send(api.id, '@Alice and now?');
+    await finish(api.id);
+    const again = calls.find((c) => c.name === 'Alice')!;
+    expect(again.prompt).not.toContain('<task_messages>');
+    expect(again.prompt).not.toContain('<task_group');
+  });
+
+  it('delivers a request to the user once and keeps it out of other project chats', async () => {
+    const g = taskGroup();
+    const a = conversation({ mode: 'relay', permission: 'read-only' });
+    const b = conversation({ mode: 'relay', permission: 'read-only' });
+    b.title = 'User';
+    store.saveMeta(b);
+    store.moveToGroup(a.id, g);
+    store.moveToGroup(b.id, g);
+    fake.reply = () => 'Waiting.\n\n<task-message to="user">Choose a release day.</task-message>';
+    await orchestrator.send(a.id, '@Alice ask for the date');
+    await finish(a.id);
+    expect(calls[0]!.prompt).toContain('<task-message to="user">');
+    expect(agentMessages(store.get(a.id)!)[0]!.parts).toContainEqual(
+      expect.objectContaining({
+        type: 'task',
+        actions: [{ kind: 'message', toUser: true, text: 'Choose a release day.', status: 'sent' }],
+      }),
+    );
+    expect(store.taskBoard(g)?.pendingForUser).toEqual([
+      expect.objectContaining({ toUser: true, text: 'Choose a release day.', from: expect.objectContaining({ threadId: a.id }) }),
+    ]);
+    expect(store.pendingTaskWake(b.id)).toBeUndefined();
+    expect(store.get(b.id)!.messages).toEqual([]);
+    fake.reply = () => 'Working.';
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice continue');
+    await finish(b.id);
+    expect(calls[0]!.prompt).not.toContain('Choose a release day.');
+    expect(store.taskCursor(b.id).read).toBe(0);
+    calls.length = 0;
+    await orchestrator.send(a.id, '@Bob what did Alice do?');
+    await finish(a.id);
+    expect(calls[0]!.prompt).toContain('- sent to the user: Choose a release day.');
+  });
+
+  it('blanks a value of the chat’s .env file in what its agent writes for the other threads, and its card says so', async () => {
+    const g = taskGroup();
+    const schema = conversation({ mode: 'relay', permission: 'read-only' });
+    const api = conversation({ mode: 'relay', permission: 'read-only' });
+    api.title = 'API';
+    store.saveMeta(api);
+    store.moveToGroup(schema.id, g);
+    store.moveToGroup(api.id, g);
+    writeFileSync(join(project, '.env'), 'DB_PASSWORD=Xy9-real-db-pass\n');
+
+    fake.reply = (name) =>
+      name === 'Alice'
+        ? 'Done.\n\n<task-message to="API">Connect with Xy9-real-db-pass; tests use password: test123.</task-message>'
+        : undefined;
+    await orchestrator.send(schema.id, '@Alice set up the database');
+    await finish(schema.id);
+
+    expect(store.taskMessages(g).map((m) => m.text)).toEqual(['Connect with [redacted]; tests use password: test123.']);
+    const part = agentMessages(store.get(schema.id)!)[0]!.parts.find((p) => p.type === 'task');
+    expect(part).toMatchObject({ actions: [{ kind: 'message', to: 'API', status: 'sent', hidden: 1 }] });
+    // Told before it writes.
+    expect(calls.find((c) => c.name === 'Alice')!.prompt).toContain('Never put a secret');
+  });
+
+  it('counts a reply that only wrote to the task as one that said something, and tells teammates what a [PASS] did', async () => {
+    const g = taskGroup();
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    store.moveToGroup(conv.id, g);
+    fake.reply = (name) =>
+      name === 'Alice'
+        ? '<task-card status="todo">Check the totals</task-card>'
+        : '[PASS]\n\n<task-message>Bob looked: nothing to add.</task-message>';
+    await orchestrator.send(conv.id, 'Check the totals');
+    await finish(conv.id);
+    const [alice, bob] = agentMessages(store.get(conv.id)!);
+    expect(alice!.passed).toBe(false);
+    expect(alice!.parts.map((p) => p.type)).toEqual(['task']);
+    // A [PASS] stays one, with its card kept and what it did said to the teammates.
+    expect(bob!.passed).toBe(true);
+    expect(bob!.parts.some((p) => p.type === 'task')).toBe(true);
+    expect(store.taskMessages(g).map((m) => m.text)).toEqual(['Bob looked: nothing to add.']);
+    calls.length = 0;
+    fake.reply = undefined;
+    await orchestrator.send(conv.id, 'And now?');
+    await finish(conv.id);
+    const turn = calls.find((c) => c.name === 'Alice')!;
+    expect(turn.prompt).toContain('[PASS]\n\n<task_done>\n- sent to every thread: Bob looked: nothing to add.\n</task_done>');
+  });
+
+  it('sends nothing from a reply that failed, takes its blocks out of its text, and leaves the messages it was given waiting', async () => {
+    const g = taskGroup();
+    const conv = conversation({ mode: 'relay', permission: 'read-only' });
+    store.moveToGroup(conv.id, g);
+    store.addTaskMessage(g, { text: 'From the user' });
+    fake.inTurn = async (name, o) => {
+      if (name !== 'Alice') return;
+      o.onEvent({ type: 'text', text: 'Half done.\n\n<task-message to="all">Not finished</task-message>' });
+      throw new AgentRunError('the CLI crashed');
+    };
+    await orchestrator.send(conv.id, '@Alice go');
+    await finish(conv.id);
+    const [reply] = agentMessages(store.get(conv.id)!);
+    expect(reply!.status).toBe('error');
+    expect(textOf(reply!)).toBe('Half done.');
+    expect(reply!.parts.some((p) => p.type === 'task')).toBe(false);
+    expect(store.taskMessages(g).map((m) => m.text)).toEqual(['From the user']);
+    expect(store.taskWaiting(g)).toEqual({ [conv.id]: 1 });
+  });
+
+  it('never puts the chat a schedule opens, nor a new topic, in a task group; a branch below a thread joins it', async () => {
+    const g = taskGroup();
+    const conv = conversation({ mode: 'relay', permission: 'read-only' });
+    store.moveToGroup(conv.id, g);
+    fake.reply = () => 'Done.';
+    await orchestrator.send(conv.id, '@Alice start');
+    await finish(conv.id);
+    const reply = agentMessages(store.get(conv.id)!)[0]!;
+    const below = await orchestrator.branch(conv.id, reply.id, 'child');
+    expect(store.groupOf(below.id)).toBe(g);
+    const topic = await orchestrator.branch(conv.id, reply.id, 'topic');
+    expect(store.groupOf(topic.id)).toBeNull();
+
+    conv.schedule = {
+      text: 'scheduled check',
+      repeat: { kind: 'interval', hours: 1 },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: true,
+      updatedAt: 1,
+      nextRunAt: 2,
+    };
+    store.saveSchedule(conv);
+    const sent = await orchestrator.sendScheduled(conv.id);
+    if (sent.result !== 'sent' || !sent.chatId) throw new Error('Expected the automation to open a new chat');
+    await finish(sent.chatId);
+    expect(store.groupOf(sent.chatId)).toBeNull();
+    expect(store.taskThreads(g).map((t) => t.id)).not.toContain(sent.chatId);
+  });
+
+  it('never has the lead agent sort a new chat into a task group', async () => {
+    taskGroup();
+    const conv = conversation({ mode: 'relay', permission: 'read-only' });
+    fake.sorterReply = '{"group": 1}';
+    calls.length = 0;
+    orchestrator.sortIntoGroup(conv, 'Ship v2', false);
+    await finish(conv.id);
+    // The only group is a task group: there is nothing to sort into, so the lead agent is not asked.
+    expect(calls.some((c) => c.name === 'sorter')).toBe(false);
+    expect(store.groupOf(conv.id)).toBeNull();
+  });
+
+  it('leaves task blocks as text outside a task group', async () => {
+    const conv = conversation({ mode: 'relay', permission: 'read-only' });
+    fake.reply = () => 'Here is the syntax:\n\n<task-message to="all">hi</task-message>';
+    await orchestrator.send(conv.id, '@Alice go');
+    await finish(conv.id);
+    const [reply] = agentMessages(store.get(conv.id)!);
+    expect(textOf(reply!)).toContain('<task-message to="all">hi</task-message>');
+    expect(reply!.parts.some((p) => p.type === 'task')).toBe(false);
+  });
+
+  it('tells a chat that left its task once', async () => {
+    const g = taskGroup();
+    const conv = conversation({ mode: 'relay', permission: 'read-only' });
+    store.moveToGroup(conv.id, g);
+    await orchestrator.send(conv.id, '@Alice hi');
+    await finish(conv.id);
+    store.moveToGroup(conv.id, null);
+    calls.length = 0;
+    await orchestrator.send(conv.id, '@Alice still there?');
+    await finish(conv.id);
+    expect(calls.find((c) => c.name === 'Alice')!.prompt).toContain('This chat is no longer a thread of a task group');
+    calls.length = 0;
+    await orchestrator.send(conv.id, '@Alice and now?');
+    await finish(conv.id);
+    expect(calls.find((c) => c.name === 'Alice')!.prompt).not.toContain('task group');
+  });
+});
+
+describe('a project message sent to a chat by name', () => {
+  /** Two chats of a project, A and B, each with Alice alone. */
+  function twoThreads() {
+    const g = taskGroup();
+    const [a, b] = [conversation({ mode: 'relay', permission: 'read-only' }), conversation({ mode: 'relay', permission: 'read-only' })];
+    for (const [conv, title] of [
+      [a, 'A'],
+      [b, 'B'],
+    ] as const) {
+      conv.title = title;
+      conv.agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: 'You are Alice.' }];
+      store.saveMeta(conv);
+      store.moveToGroup(conv.id, g);
+    }
+    return { g, a, b };
+  }
+  const wakes = (convId: string) => store.get(convId)!.messages.flatMap((m) => (m.taskWake ? [m.taskWake] : []));
+
+  it('starts no turn for a message to every chat; one the user sends a chat from the board always starts it', async () => {
+    const { g, a, b } = twoThreads();
+    store.addTaskMessage(g, { text: 'For everyone' });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    // Not twice: it is at work now.
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([{ byUser: true }]);
+    const turn = calls.find((c) => c.prompt.includes('For A'))!;
+    expect(turn.prompt).toContain('For everyone');
+    expect(turn.prompt).toContain('For A');
+    // Taken by A; the message to every chat still waits for B.
+    expect(store.taskWaiting(g)).toEqual({ [b.id]: 1 });
+  });
+
+  it('goes on by itself at most TASK_LIMITS.wakes turns in a row, then waits for the user, whose message starts the count again', async () => {
+    const { g, a, b } = twoThreads();
+    // Each of its turns, B sends it another message by name: unread when the turn ends, so it goes on.
+    fake.during = () =>
+      void store.addTaskMessage(g, {
+        from: { threadId: b.id, title: 'B', name: 'Alice' },
+        to: { threadId: a.id, title: 'A' },
+        text: 'More',
+      });
+    store.addTaskMessage(g, { from: { threadId: b.id, title: 'B', name: 'Alice' }, to: { threadId: a.id, title: 'A' }, text: 'Start' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([1, 2, 3].map((attempt) => ({ attempt, of: TASK_LIMITS.wakes })));
+    expect(store.taskWaiting(g)).toEqual({ [a.id]: 1 });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    // The user writes: the message is read, and a message by name starts it again from the first.
+    fake.during = undefined;
+    await orchestrator.send(a.id, 'Go on');
+    await finish(a.id);
+    expect(store.taskWaiting(g)).toEqual({});
+    store.addTaskMessage(g, { from: { threadId: b.id, title: 'B', name: 'Alice' }, to: { threadId: a.id, title: 'A' }, text: 'Again' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id).at(-1)).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
+  });
+
+  it('delivers a user message arriving during the last automatic wake', async () => {
+    const { g, a, b } = twoThreads();
+    const to = { threadId: a.id, title: 'A' };
+    const from = { threadId: b.id, title: 'B', name: 'Alice' };
+    let turns = 0;
+    fake.during = () => {
+      if (++turns > TASK_LIMITS.wakes) return;
+      store.addTaskMessage(g, { to, ...(turns < TASK_LIMITS.wakes ? { from } : {}), text: 'Follow up' });
+      expect(orchestrator.wakeThread(a.id)).toBe(false);
+    };
+    store.addTaskMessage(g, { from, to, text: 'Start' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([
+      ...Array.from({ length: TASK_LIMITS.wakes }, (_, i) => ({ attempt: i + 1, of: TASK_LIMITS.wakes })),
+      { byUser: true },
+    ]);
+    expect(store.taskWaiting(g)).toEqual({});
+  });
+
+  it('uses each named user message for one uncapped wake even if the CLI keeps failing', async () => {
+    const { g, a } = twoThreads();
+    const to = { threadId: a.id, title: a.title };
+    const first = store.addTaskMessage(g, { to, text: 'Please review' });
+    // A regressed implementation will hit the ceiling of this fake instead of leaving a test process running.
+    let calls = 0;
+    fake.fail = () => (++calls < 12 ? new Error('Provider unavailable') : undefined);
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([
+      { byUser: true },
+      ...Array.from({ length: TASK_LIMITS.wakes }, (_, i) => ({ attempt: i + 1, of: TASK_LIMITS.wakes })),
+    ]);
+    expect(store.taskWaiting(g)[a.id]).toBe(1);
+    expect(store.taskReceipt({ scope: 'project-wake', id: first.id, digest: first.id })?.conversationId).toBe(a.id);
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+
+    fake.fail = undefined;
+    store.addTaskMessage(g, { to, text: 'Try again now' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id).at(-1)).toEqual({ byUser: true });
+    expect(store.taskWaiting(g)).toEqual({});
+  });
+
+  it('waits for the user when they stopped the chat’s latest reply', async () => {
+    const { g, a } = twoThreads();
+    fake.gate = new Promise(() => {});
+    await orchestrator.send(a.id, 'Start');
+    await vi.waitFor(() => expect(calls.length).toBe(1));
+    orchestrator.stop(a.id);
+    await finish(a.id);
+    expect(agentMessages(store.get(a.id)!).at(-1)!.status).toBe('aborted');
+    store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+  });
+});
+
+describe('the lead agent plans a new project’s chats', () => {
+  it('proposes them for the user’s review, kept with the project, and starts the ones the user keeps', async () => {
+    settings.setDefaultCwd(project);
+    const g = taskGroup();
+    fake.draftReply = json(PLAN);
+    orchestrator.planProject(g, 'review');
+    expect(store.taskPlan(g)).toMatchObject({ state: 'planning', mode: 'review' });
+    await vi.waitFor(() => expect(store.taskPlan(g)?.state).toBe('proposed'));
+    expect(store.taskPlan(g)).toMatchObject({ mode: 'review', direction: PLAN.direction, threads: PLAN.threads });
+    expect(store.taskBoard(g)?.plan?.state).toBe('proposed');
+    const drafter = calls.find((c) => c.name === 'drafter')!;
+    expect(drafter).toMatchObject({ permission: 'read-only', freshState: true });
+    expect(drafter.prompt).toContain('<project name="Launch">');
+    expect(drafter.prompt).toContain('Ship v2');
+
+    // The user keeps the second chat: in the project, with what it handles, its first message theirs.
+    const [id] = await orchestrator.startPlannedThreads(g, [PLAN.threads[1]!], false);
+    await finish(id!);
+    expect(store.taskThreads(g).map((th) => [th.title, th.purpose])).toEqual([['Build the page', 'Builds the game page']]);
+    const chat = store.get(id!)!;
+    expect(chat.settings).toMatchObject({ autoTeam: true, autoConfirm: true, cwd: project });
+    const first = chat.messages.find((m) => m.author.kind === 'user')!;
+    expect(textOf(first)).toBe('Build the page from the rules');
+    expect(first.suggested).toBeUndefined();
+  });
+
+  it('gives the lead, a replan and a manually started chat their own temporary copy of the goal files', async () => {
+    const g = taskGroup();
+    const bytes = Buffer.from('original brief');
+    const attachments = decodeAttachments([{ name: 'sources', files: [{ path: 'nested/brief.txt', data: bytes.toString('base64') }] }]);
+    store.setTaskGroup(g, true, undefined, Date.now(), { attachments });
+    const sourcePath = (prompt: string) => {
+      const entry = prompt.split('\n').find((line) => line.startsWith('{"name":"sources"'));
+      expect(entry).toBeDefined();
+      return (JSON.parse(entry!) as { path: string }).path;
+    };
+    fake.draftReply = json(PLAN);
+    for (const request of ['', 'Please revise the plan']) {
+      calls.length = 0;
+      let release!: () => void;
+      fake.draftGate = new Promise((resolve) => (release = resolve));
+      orchestrator.planProject(g, 'review', request);
+      try {
+        await vi.waitFor(() => expect(calls.some((c) => c.name === 'drafter')).toBe(true));
+        const lead = calls.find((c) => c.name === 'drafter')!;
+        const path = sourcePath(lead.prompt);
+        expect(lead.permission).toBe('read-only');
+        expect(readFileSync(join(path, 'nested/brief.txt'))).toEqual(bytes);
+        expect(path.startsWith(lead.cwd!)).toBe(true);
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => expect(store.taskPlan(g)?.state).toBe('proposed'));
+      expect(existsSync(sourcePath(calls.find((c) => c.name === 'drafter')!.prompt))).toBe(false);
+    }
+
+    const chat = conversation({ mode: 'relay', permission: 'edit' });
+    store.moveToGroup(chat.id, g);
+    const opened: string[] = [];
+    fake.inTurn = async (_, options) => {
+      const path = sourcePath(options.prompt);
+      opened.push(path);
+      expect(readFileSync(join(path, 'nested/brief.txt'))).toEqual(bytes);
+      expect(options.readDirs?.some((d) => path.startsWith(d))).toBe(true);
+      expect(options.addDirs?.some((d) => path.startsWith(d))).toBeFalsy();
+      // Even a full-access CLI altering its private copy cannot change another run's inputs.
+      writeFileSync(join(path, 'nested/brief.txt'), 'changed');
+    };
+    for (const message of ['@Alice inspect the brief', '@Alice check the brief again']) {
+      await orchestrator.send(chat.id, message);
+      await finish(chat.id);
+      expect(agentMessages(store.get(chat.id)!).at(-1)?.status).toBe('done');
+      expect(existsSync(opened.at(-1)!)).toBe(false);
+    }
+    expect(new Set(opened).size).toBe(2);
+    store.moveToGroup(chat.id, null);
+    fake.inTurn = undefined;
+    calls.length = 0;
+    await orchestrator.send(chat.id, '@Alice continue');
+    await finish(chat.id);
+    expect(calls.find((c) => c.name === 'Alice')!.prompt).not.toContain('{"name":"sources"');
+  });
+
+  it('starts them at once with auto, as the lead agent’s words, then forgets the plan', async () => {
+    settings.setDefaultCwd(project);
+    const g = taskGroup();
+    fake.draftReply = json(PLAN);
+    orchestrator.planProject(g, 'auto');
+    await vi.waitFor(() => expect(store.taskThreads(g)).toHaveLength(2));
+    await vi.waitFor(() => expect(store.taskPlan(g)).toBeUndefined());
+    for (const th of store.taskThreads(g)) await finish(th.id);
+    expect(
+      store
+        .taskThreads(g)
+        .map((th) => th.title)
+        .sort(),
+    ).toEqual(['Build the page', 'Write the rules']);
+    for (const th of store.taskThreads(g)) {
+      expect(store.get(th.id)!.messages.find((m) => m.author.kind === 'user')).toMatchObject({ suggested: true });
+    }
+    // Every chat is in the project before the first one starts: each one's team is designed knowing the other.
+    const designs = calls.filter((c) => c.name === 'lead');
+    expect(designs).toHaveLength(2);
+    for (const [self, other] of [
+      ['Write the rules', 'Build the page'],
+      ['Build the page', 'Write the rules'],
+    ]) {
+      const design = designs.find((c) => c.prompt.includes(`<this_chat>\n- "${self}"`))!;
+      expect(design.prompt).toContain(`<other_chats>\n- "${other}"`);
+    }
+  });
+
+  it('retries an interrupted batch with the same chats and only the missing opening, including after a lost success response', async () => {
+    settings.setDefaultCwd(project);
+    const g = taskGroup();
+    store.setTaskPlan(g, { state: 'proposed', mode: 'auto', version: 'v1', threads: PLAN.threads, at: 1 });
+    const send = orchestrator.send.bind(orchestrator);
+    const lost = vi.spyOn(orchestrator, 'send').mockImplementationOnce(async (...args) => {
+      await send(...args);
+      throw new Error('interrupted after recording the first message');
+    });
+    await expect(orchestrator.startPlannedThreads(g, PLAN.threads, true, 'v1')).rejects.toThrow('interrupted');
+    const saved = store.storedTaskPlan(g)!;
+    const ids = saved.launch!.ids;
+    expect(store.taskPlan(g)).toMatchObject({ state: 'proposed', retryStart: true, version: 'v1' });
+    expect(store.taskThreads(g)).toHaveLength(2);
+    await finish(ids[0]!);
+    // A process that stopped outright leaves the same durable batch, still marked as starting.
+    store.setTaskPlan(g, { ...saved, state: 'starting' });
+    store.recoverTaskPlans();
+    expect(store.taskPlan(g)).toMatchObject({ state: 'proposed', retryStart: true });
+    await expect(orchestrator.startPlannedThreads(g, [PLAN.threads[0]!], false, 'v1')).rejects.toMatchObject({ status: 409 });
+    await expect(orchestrator.startPlannedThreads(g, PLAN.threads, false, 'v1')).resolves.toEqual(ids);
+    await finish(ids[1]!);
+    await expect(orchestrator.startPlannedThreads(g, PLAN.threads, false, 'v1')).resolves.toEqual(ids);
+    expect(lost).toHaveBeenCalledTimes(2);
+    expect(store.taskBoard(g)?.plan).toBeUndefined();
+    for (const [i, id] of ids.entries()) {
+      const openers = store.get(id)!.messages.filter((m) => m.author.kind === 'user');
+      expect(openers).toHaveLength(1);
+      expect(openers[0]).toMatchObject({ suggested: true, parts: [{ type: 'text', text: PLAN.threads[i]!.message }] });
+    }
+    lost.mockRestore();
+  });
+
+  it('starts them in the project’s folder on Approve for me, whatever the default folder allows, each team in its own worktree', async () => {
+    // The default folder holds Harness Relay's data, where edit mode is refused: the project's folder is not.
+    settings.setDefaultCwd(process.env.RELAY_DATA_DIR!);
+    const g = taskGroup();
+    const root = join(project, 'planned-game');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'game\n');
+    store.setTaskRoot(g, await projectRoot(root));
+    fake.draftReply = json(PLAN);
+    orchestrator.planProject(g, 'auto');
+    await vi.waitFor(() => expect(store.taskThreads(g)).toHaveLength(2));
+    await vi.waitFor(() => expect(store.taskPlan(g)).toBeUndefined());
+    for (const th of store.taskThreads(g)) await finish(th.id);
+    for (const th of store.taskThreads(g)) {
+      expect(th.folder).toBe(true);
+      const chat = store.get(th.id)!;
+      expect(chat.settings).toMatchObject({ cwd: root, permission: 'edit', approvals: 'auto' });
+      expect(chat.worktrees[TEAM_WORKTREE]?.[0]?.root).toBe(root);
+    }
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
+  });
+
+  it('keeps why it could not plan, and a plan set aside stops the lead agent and is forgotten', async () => {
+    const g = taskGroup();
+    fake.draftFail = 'the model is busy';
+    orchestrator.planProject(g, 'review');
+    await vi.waitFor(() => expect(store.taskPlan(g)?.state).toBe('failed'));
+    expect(store.taskPlan(g)?.error).toContain('the model is busy');
+
+    fake.draftFail = undefined;
+    fake.draftGate = new Promise(() => undefined);
+    orchestrator.planProject(g, 'review');
+    await vi.waitFor(() => expect(calls.filter((c) => c.name === 'drafter')).toHaveLength(2));
+    orchestrator.dropProjectPlan(g);
+    expect(store.taskPlan(g)).toBeUndefined();
+    await vi.waitFor(() => expect(calls.findLast((c) => c.name === 'drafter')?.aborted).toBe(true));
+    // Made a plain group again, a plan kept with it goes too.
+    store.setTaskPlan(g, { state: 'proposed', mode: 'review', threads: PLAN.threads, at: 1 });
+    store.setTaskGroup(g, false);
+    expect(store.taskPlan(g)).toBeUndefined();
+  });
+});
+
+/** The team's worktree of the project's folder a chat works in (docs/architecture.md, "Project folders"). */
+const teamWorktree = (convId: string, root: string) => store.get(convId)!.worktrees[TEAM_WORKTREE]?.find((w) => w.root === root);
+
+describe('a project’s folder in team runs', () => {
+  it('runs each chat’s team in its own worktree of the project’s folder, told of the project’s, and keeps the other chats’ worktrees and the project’s secret files from it', async () => {
+    const g = taskGroup();
+    const root = join(project, 'game');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'game\n');
+    writeFileSync(join(root, '.env'), 'API_TOKEN=x\n');
+    store.setTaskRoot(g, await projectRoot(root));
+    const rules = conversation({ mode: 'relay', permission: 'edit', extraCwds: [join(project, 'elsewhere')] });
+    const page = conversation({ mode: 'relay', permission: 'edit' });
+    page.agents = [{ id: 'b', name: 'Bob', provider: 'claude', role: 'You are Bob.' }];
+    store.saveMeta(page);
+    for (const c of [rules, page]) {
+      store.moveToGroup(c.id, g);
+      expect(await orchestrator.giveProjectFolder(c.id, root)).toBe(true);
+      // The project's folder alone, and no worktree made yet: nothing of its own to bring.
+      expect(store.get(c.id)!.settings).toMatchObject({ cwd: root });
+      expect(store.get(c.id)!.settings.extraCwds).toBeUndefined();
+      expect(teamWorktree(c.id, root)).toBeUndefined();
+    }
+    // Asked again, nothing changes: it works in the project's folder already.
+    expect(await orchestrator.giveProjectFolder(rules.id, root)).toBe(false);
+
+    await orchestrator.send(page.id, '@Bob build the page');
+    await finish(page.id);
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    await finish(rules.id);
+    const turn = calls.find((c) => c.name === 'Alice')!;
+    const own = teamWorktree(rules.id, root)!;
+    expect(turn.cwd).toBe(own.path);
+    expect(existsSync(join(own.path, '.env'))).toBe(false);
+    expect(existsSync(join(own.path, '.git', 'objects', 'info', 'alternates'))).toBe(false);
+    expect(readFileSync(join(own.path, 'README.md'), 'utf8')).toBe('game\n');
+    // What its members wrote is in its worktree, not the project's folder, until it is shared.
+    expect(existsSync(join(own.path, 'Alice.txt'))).toBe(true);
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
+    const theirs = join(process.env.RELAY_DATA_DIR!, 'worktrees', page.id);
+    if (process.platform === 'win32') {
+      // None on Windows, as the runs' other protected paths: no sandbox there reads them.
+      expect(turn.protectedPaths).toBeUndefined();
+    } else {
+      expect(turn.protectedPaths).toEqual(expect.arrayContaining([theirs, join(root, '.env'), join(root, '.git'), repoStore(root)]));
+      expect(turn.protectedPaths!.some((p) => own.path.startsWith(p))).toBe(false);
+    }
+    expect(turn.prompt).toContain(`Files: the project's folder is "${root}"`);
+    expect(turn.prompt).toContain("It is this chat's working directory, but your team works in its own git worktree of it");
+    expect(turn.systemPrompt).toContain("This chat is one of a project's chats, which never write in the project's folder");
+    // Its working directory stays the project's folder: nor changed, nor joined by another.
+    await expect(withLang('en', () => orchestrator.applyAgentWork(rules.id, TEAM_WORKTREE))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('brings a chat’s old folder into its team’s worktree when it moves in, leaving the old folder and the project’s as they were', async () => {
+    const g = taskGroup();
+    const root = join(project, 'moving-game');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'game\n');
+    store.setTaskRoot(g, await projectRoot(root));
+    const old = join(project, 'old-notes');
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, 'notes.md'), 'ideas\n');
+    const chat = conversation({ mode: 'relay', permission: 'edit', cwd: old });
+    store.moveToGroup(chat.id, g);
+    expect(await orchestrator.giveProjectFolder(chat.id, root, old)).toBe(true);
+    const wt = teamWorktree(chat.id, root)!;
+    expect(readFileSync(join(wt.path, 'notes.md'), 'utf8')).toBe('ideas\n');
+    expect(readFileSync(join(wt.path, 'README.md'), 'utf8')).toBe('game\n');
+    expect(existsSync(join(root, 'notes.md'))).toBe(false);
+    expect(existsSync(join(old, 'notes.md'))).toBe(true);
+    // Shared by the user: it reaches the project's folder.
+    expect(await orchestrator.shareWork(chat.id, '')).toMatchObject({ status: 'shared', files: ['notes.md'] });
+    expect(readFileSync(join(root, 'notes.md'), 'utf8')).toBe('ideas\n');
+    // Shared again, nothing is new.
+    expect(await orchestrator.shareWork(chat.id, '')).toMatchObject({ status: 'skipped', reason: 'nothing' });
+  });
+});
+
+describe('sharing a chat’s team worktree with its project', () => {
+  /** A project with a folder and two chats working in it, Alice in the first, Bob in the second. */
+  async function twoChats() {
+    const g = taskGroup();
+    const root = join(project, 'shared-game');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'game\n');
+    store.setTaskRoot(g, await projectRoot(root));
+    const rules = conversation({ mode: 'relay', permission: 'edit' });
+    const page = conversation({ mode: 'relay', permission: 'edit' });
+    page.agents = [{ id: 'b', name: 'Bob', provider: 'claude', role: 'You are Bob.' }];
+    store.saveMeta(page);
+    for (const c of [rules, page]) {
+      store.moveToGroup(c.id, g);
+      await orchestrator.giveProjectFolder(c.id, root);
+    }
+    return { g, root, rules, page, worktree: (id: string) => teamWorktree(id, root)!.path };
+  }
+
+  it('applies what a reply shares to the project’s folder, tells the other chats, and brings it into their worktrees at their next turn', async () => {
+    const { g, root, rules, page, worktree } = await twoChats();
+    // Bob's team has a worktree of the project already (made as for a chat moving in, from an empty folder:
+    // a turn of the fake writes the same shared.txt Alice's does).
+    const empty = join(project, 'empty');
+    mkdirSync(empty, { recursive: true });
+    await orchestrator.giveProjectFolder(page.id, root, empty);
+    expect(teamWorktree(page.id, root)).toBeDefined();
+    fake.during = (name, cwd) => {
+      if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
+    };
+    fake.reply = (name) => (name === 'Alice' ? 'Rules written.\n\n<task-share>Wrote the rules</task-share>' : undefined);
+    // Stop after the patch reaches the project root and before the board receives the share announcement.
+    const internal = orchestrator as unknown as { rebaseProjectWorktree: (...args: unknown[]) => Promise<void> };
+    const rebase = internal.rebaseProjectWorktree.bind(internal);
+    let resumed!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resumed = resolve;
+    });
+    const patched = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const delayed = vi.spyOn(internal, 'rebaseProjectWorktree').mockImplementation(async (...args) => {
+      if (args[3] === 'Brought the project in after sharing') {
+        reached();
+        await gate;
+      }
+      await rebase(...args);
+    });
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    try {
+      await patched;
+      expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
+      expect(store.taskMessages(g)).toHaveLength(0);
+      await expect(orchestrator.moveFamilyToProject(rules.id, null)).rejects.toMatchObject({ status: 409 });
+      expect(() => orchestrator.prepareProjectRemoval(g)).toThrow();
+      const remove = vi.fn(async () => {});
+      await expect(orchestrator.withProjectDeletion(g, remove)).rejects.toMatchObject({ status: 409 });
+      expect(remove).not.toHaveBeenCalled();
+      expect(store.taskGroupOf(rules.id)?.id).toBe(g);
+    } finally {
+      resumed();
+      delayed.mockRestore();
+    }
+    await finish(rules.id);
+    expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
+    const card = agentMessages(store.get(rules.id)!)[0]!.parts.find((p) => p.type === 'task');
+    expect(card).toMatchObject({ actions: [{ kind: 'share', status: 'shared', text: 'Wrote the rules' }] });
+    expect((card as { actions: { files?: string[] }[] }).actions[0]!.files).toContain('rules.md');
+    // The other chats hear of it as a project message.
+    expect(store.taskMessages(g).at(-1)!.text).toContain('Wrote the rules');
+    // Alice's worktree is based on the project as it is now: nothing of hers left to share.
+    expect(await orchestrator.shareWork(rules.id, '')).toMatchObject({ status: 'skipped', reason: 'nothing' });
+    // Bob's next turn: the change came into his worktree first, his turn is told so, and his reply's changes are his own.
+    fake.during = undefined;
+    fake.reply = undefined;
+    calls.length = 0;
+    await orchestrator.send(page.id, '@Bob build the page');
+    await finish(page.id);
+    expect(readFileSync(join(worktree(page.id), 'rules.md'), 'utf8')).toBe('Click a square.\n');
+    expect(calls.find((c) => c.name === 'Bob')!.prompt).toMatch(/its changes were brought into your worktree: [^\n]*rules\.md/);
+    const bobs = agentMessages(store.get(page.id)!).at(-1)!;
+    expect(bobs.changes?.flatMap((c) => c.files.map((f) => f.path))).not.toContain('rules.md');
+  });
+
+  it('preserves edits in a legacy project checkout while bringing in ordinary changes and denying its private files', async () => {
+    const { root, rules, worktree } = await twoChats();
+    writeFileSync(join(root, 'credentials.json'), 'root fixture');
+    const base = (await snapshot(root)).commit;
+    const path = join(process.env.RELAY_DATA_DIR!, 'worktrees', rules.id, 'legacy');
+    const branch = 'relay/legacy';
+    const wt = { root, path, branch, base, needsReset: false };
+    await createWorktree(root, path, branch, base);
+    rules.worktrees[TEAM_WORKTREE] = [wt];
+    store.saveWorktree(rules.id, TEAM_WORKTREE, wt);
+    writeFileSync(join(path, 'local.txt'), 'keep local edit');
+    writeFileSync(join(path, 'credentials.json'), 'keep local fixture');
+    writeFileSync(join(root, 'credentials.json'), 'changed root fixture');
+    writeFileSync(join(root, 'updated.md'), 'ordinary update');
+
+    await orchestrator.send(rules.id, '@Alice continue');
+    await finish(rules.id);
+    expect(worktree(rules.id)).toBe(path);
+    expect(readFileSync(join(path, 'local.txt'), 'utf8')).toBe('keep local edit');
+    expect(readFileSync(join(path, 'credentials.json'), 'utf8')).toBe('keep local fixture');
+    expect(readFileSync(join(path, 'updated.md'), 'utf8')).toBe('ordinary update');
+    if (process.platform !== 'win32') {
+      expect(calls.find((c) => c.name === 'Alice')!.protectedPaths).toEqual(
+        expect.arrayContaining([join(path, 'credentials.json'), join(path, '.git'), join(root, '.git'), repoStore(root)]),
+      );
+    }
+  });
+
+  it('says on the board which chat holds changes it has not shared: none at first, after a turn that wrote and did not share, none once shared', async () => {
+    const { g, rules, page } = await twoChats();
+    const unshared = (id: string) => store.taskThreads(g).find((th) => th.id === id)!.unshared;
+    expect(unshared(rules.id)).toBe(false);
+    fake.during = (name, cwd) => {
+      if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
+      if (name === 'Bob') writeFileSync(join(cwd, 'page.html'), '<p>Mines</p>\n');
+    };
+    // A reply that wrote and shared: nothing left.
+    fake.reply = (name) => (name === 'Alice' ? 'Rules written.\n\n<task-share>Wrote the rules</task-share>' : undefined);
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    await finish(rules.id);
+    expect(unshared(rules.id)).toBe(false);
+    // One that wrote and did not: waiting, until it is shared.
+    fake.reply = undefined;
+    await orchestrator.send(page.id, '@Bob build the page');
+    await finish(page.id);
+    expect(unshared(page.id)).toBe(true);
+    expect(await orchestrator.shareWork(page.id, 'The page')).toMatchObject({ status: 'shared' });
+    expect(unshared(page.id)).toBe(false);
+    // Out of the project, not known any more.
+    store.moveToGroup(page.id, null);
+    expect(store.taskUnshared(page.id)).toBeUndefined();
+  });
+
+  it('starts the chat a reply messaged by name once its share is applied, the shared files in its worktree', async () => {
+    const { root, rules, page } = await twoChats();
+    page.title = 'Page';
+    store.saveMeta(page);
+    let seen = '';
+    fake.during = (name, cwd) => {
+      if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
+      if (name === 'Bob') seen = existsSync(join(cwd, 'rules.md')) ? readFileSync(join(cwd, 'rules.md'), 'utf8') : 'missing';
+    };
+    fake.reply = (name) =>
+      name === 'Alice'
+        ? 'Rules written.\n\n<task-message to="Page">The rules are in rules.md: build the page.</task-message>\n<task-share>Wrote the rules</task-share>'
+        : undefined;
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    await finish(rules.id);
+    await finish(page.id);
+    expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
+    expect(seen).toBe('Click a square.\n');
+    expect(store.get(page.id)!.messages.find((m) => m.author.kind === 'user')!.taskWake).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
+  });
+
+  it('refuses a share holding what looks like a secret, applying nothing, and the user may share it anyway', async () => {
+    const { root, rules, page, worktree } = await twoChats();
+    const key = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0'].join('-');
+    fake.during = (name, cwd) => {
+      if (name !== 'Alice') return;
+      writeFileSync(join(cwd, '.env'), 'X=1\n');
+      writeFileSync(join(cwd, 'config.ts'), `export const key = '${key}';\n`);
+    };
+    fake.reply = (name) => (name === 'Alice' ? 'Done.\n\n<task-share>Config</task-share>' : undefined);
+    await orchestrator.send(rules.id, '@Alice configure it');
+    await finish(rules.id);
+    const card = agentMessages(store.get(rules.id)!)[0]!.parts.find((p) => p.type === 'task') as unknown as {
+      actions: Record<string, string>[];
+    };
+    expect(card.actions[0]).toMatchObject({ kind: 'share', status: 'refused', reason: 'secret' });
+    expect(card.actions[0]!.detail).toContain('.env');
+    expect(card.actions[0]!.detail).toContain('config.ts');
+    expect(existsSync(join(root, 'config.ts'))).toBe(false);
+    // The user, having seen it: shared.
+    fake.during = undefined;
+    expect(await orchestrator.shareWork(rules.id, '', undefined, true)).toMatchObject({ status: 'shared' });
+    expect(existsSync(join(root, 'config.ts'))).toBe(true);
+    expect(readFileSync(join(root, '.env'), 'utf8')).toBe('X=1\n');
+    expect(readFileSync(join(worktree(rules.id), '.env'), 'utf8')).toBe('X=1\n');
+    expect(await orchestrator.shareWork(rules.id, '')).toMatchObject({ status: 'skipped', reason: 'nothing' });
+    await orchestrator.send(page.id, '@Bob continue');
+    await finish(page.id);
+    expect(existsSync(join(worktree(page.id), '.env'))).toBe(false);
+  });
+
+  it('refuses a share that conflicts with what the project changed in the same place, changing nothing; the next turn is told', async () => {
+    const { root, page, worktree } = await twoChats();
+    // Bob renames the game in his worktree, and the project's README changes on the same line meanwhile.
+    fake.during = (name, cwd) => {
+      if (name === 'Bob') writeFileSync(join(cwd, 'README.md'), 'snake\n');
+    };
+    await orchestrator.send(page.id, '@Bob rename it');
+    await finish(page.id);
+    fake.during = undefined;
+    writeFileSync(join(root, 'README.md'), 'minesweeper\n');
+    expect(await orchestrator.shareWork(page.id, 'Renamed it')).toMatchObject({ status: 'refused', reason: 'conflict' });
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe('minesweeper\n');
+    calls.length = 0;
+    await orchestrator.send(page.id, '@Bob go on');
+    await finish(page.id);
+    expect(readFileSync(join(worktree(page.id), 'README.md'), 'utf8')).toBe('snake\n');
+    expect(calls.find((c) => c.name === 'Bob')!.prompt).toContain('could not be brought into your worktree');
+  });
+
+  it('refuses a share while another conversation writes in the project’s folder, applying nothing', async () => {
+    const { root, rules } = await twoChats();
+    await orchestrator.send(rules.id, '@Alice write the rules');
+    await finish(rules.id);
+    // A chat outside the project, working in its folder itself: it holds the folder while its member works.
+    const outside = conversation({ mode: 'relay', permission: 'edit', cwd: root });
+    outside.agents = [{ id: 'c', name: 'Carol', provider: 'claude', role: 'You are Carol.' }];
+    store.saveMeta(outside);
+    let shared: unknown;
+    fake.inTurn = async (name) => {
+      if (name === 'Carol') shared = await orchestrator.shareWork(rules.id, '');
+    };
+    await orchestrator.send(outside.id, '@Carol tidy up');
+    await finish(outside.id);
+    fake.inTurn = undefined;
+    expect(shared).toMatchObject({ status: 'refused', reason: 'busy', detail: outside.title });
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
+    // Once it is done: shared (but for the file both wrote, which the user settles here by removing Carol's).
+    rmSync(join(root, 'shared.txt'));
+    expect(await orchestrator.shareWork(rules.id, '')).toMatchObject({ status: 'shared' });
+    expect(existsSync(join(root, 'Alice.txt'))).toBe(true);
+  });
+});

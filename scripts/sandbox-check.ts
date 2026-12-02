@@ -154,6 +154,49 @@ async function main() {
     if (!a.ok) return;
   }
 
+  if (want('project-inputs')) {
+    const { projectInputsRoot, protectedReads } = await import('../src/server/protect');
+    const { prepareProjectInputs, ProjectInputReaders } = await import('../src/server/projectInputs');
+    const root = projectInputsRoot(dataDir);
+    prepareProjectInputs(root);
+    // Start the unrelated process and first reader before the second reader even has a folder.
+    const release = join(state, 'inputs-ready');
+    const checkRead = (path: string, text: string) => `test "$(cat ${shq(path)} 2>/dev/null)" = ${shq(text)}`;
+    const afterRelease = (marker: string) => `touch ${shq(join(state, marker))}; while test ! -f ${shq(release)}; do sleep 0.05; done; `;
+    const ordinary = run(
+      afterRelease('ordinary-running') + `! cat "$(cat ${shq(release)})" >/dev/null 2>&1`,
+      baseSpec('edit', { protectedPaths: protectedReads() }),
+    );
+    const readers = new ProjectInputReaders(root, 1);
+    const a = readers.next();
+    writeFileSync(join(a.files, 'brief'), 'first');
+    const first = run(
+      afterRelease('first-running') + checkRead(join(a.files, 'brief'), 'first') + ` && ! cat "$(cat ${shq(release)})" >/dev/null 2>&1`,
+      baseSpec('read-only', { cwd: a.files, protectedPaths: protectedReads({ projectInputDenials: a.denied }) }),
+    );
+    await waitFor(() => existsSync(join(state, 'ordinary-running')) && existsSync(join(state, 'first-running')));
+    const started = existsSync(join(state, 'ordinary-running')) && existsSync(join(state, 'first-running'));
+    const b = readers.next();
+    const secondFile = join(b.files, 'brief');
+    writeFileSync(secondFile, 'second');
+    writeFileSync(release, secondFile);
+    const second = run(
+      checkRead(secondFile, 'second') + ` && ! cat ${shq(join(a.files, 'brief'))} >/dev/null 2>&1`,
+      baseSpec('edit', { protectedPaths: protectedReads({ projectInputDenials: b.denied }) }),
+    );
+    const [outside, one, two] = await Promise.all([ordinary, first, second]);
+    check(
+      'project inputs: an ordinary running sandbox cannot read a later upload',
+      started && outside.code === 0,
+      outside.err.trim().slice(0, 150),
+    );
+    check(
+      'project inputs: simultaneous readers can read only their own files',
+      started && one.code === 0 && two.code === 0,
+      [one.err, two.err].join(' ').trim().slice(0, 150),
+    );
+  }
+
   // Filesystem: read-only.
   if (want('ro-cwd-write')) {
     const probe = join(cwdRo, `w-${uniq()}`);

@@ -1,0 +1,616 @@
+/*
+ * Task groups' HTTP API (src/server/app.ts): making a group a task group and back, its board, cards and
+ * messages, a thread's purpose, and a move into or out of a task group refused until the user confirmed
+ * its warning.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { readZip } from './zipReader';
+import { join } from 'node:path';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TASK_LIMITS } from '../src/shared/types';
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationGroup,
+  ConversationSummary,
+  TaskBoard,
+  TaskCard,
+  TaskMessage,
+} from '../src/shared/types';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-task-api-')));
+process.env.RELAY_DATA_DIR = join(root, 'data');
+
+const { createApp } = await import('../src/server/app');
+const { openDatabase } = await import('../src/server/db');
+const { Hub } = await import('../src/server/hub');
+const { Orchestrator } = await import('../src/server/orchestrator');
+const { ProviderService } = await import('../src/server/providers');
+const { SettingsStore } = await import('../src/server/settings');
+const { Store } = await import('../src/server/store');
+const { removeTree } = await import('../src/server/fsRemove');
+
+afterAll(() => removeTree(root, { restore: true }));
+
+let app: ReturnType<typeof createApp>;
+let store: InstanceType<typeof Store>;
+let orchestrator: InstanceType<typeof Orchestrator>;
+const noPicker = { available: () => false, pick: async () => [] };
+
+beforeEach(() => {
+  const db = openDatabase(':memory:');
+  const settings = new SettingsStore(db);
+  store = new Store(db);
+  const hub = new Hub();
+  orchestrator = new Orchestrator(store, hub, settings);
+  app = createApp({
+    auth: null,
+    store,
+    settings,
+    hub,
+    orchestrator,
+    providers: new ProviderService(settings),
+    folderPicker: noPicker,
+  });
+});
+
+const HOST = { host: '127.0.0.1:8787' };
+const send = (method: string, path: string, body?: unknown) =>
+  app.request(path, {
+    method,
+    headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+    body: JSON.stringify(body ?? {}),
+  });
+const get = (path: string) => app.request(path, { headers: { ...HOST, 'x-relay-lang': 'en' } });
+const json = async <T>(res: Response, status = 200): Promise<T> => {
+  expect(res.status, await res.clone().text()).toBe(status);
+  return (await res.json()) as T;
+};
+
+const conv = (id: string, title = id): Conversation => {
+  const c: Conversation = {
+    id,
+    title,
+    createdAt: 1,
+    updatedAt: 1,
+    agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+    settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root },
+    messages: [],
+    agentState: {},
+    worktrees: {},
+  };
+  store.create(c);
+  return c;
+};
+
+async function taskGroup(name = 'Launch'): Promise<ConversationGroup> {
+  const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name }));
+  return json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '  Ship v2  ' }));
+}
+
+describe('task groups API', () => {
+  it('makes a group a task group, lists it as one, and makes it a plain group again', async () => {
+    const group = await taskGroup();
+    expect(group.task).toMatchObject({ goal: 'Ship v2' });
+    expect(await json<ConversationGroup[]>(await get('/api/groups'))).toEqual([group]);
+    const board = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(board).toMatchObject({ groupId: group.id, name: 'Launch', goal: 'Ship v2', cards: [], messages: [], waiting: {} });
+    const plain = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }));
+    expect(plain.task).toBeUndefined();
+    // A plain group again keeps the goal it had, which the dialog offers when it is made one again.
+    expect(plain.keptGoal).toBe('Ship v2');
+    // A task group needs a goal: none given (an empty field), it stays a plain group.
+    const none = await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' });
+    expect(none.status).toBe(400);
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task).toBeUndefined();
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true })).status).toBe(400);
+    const again = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship v2' }));
+    expect(again.task?.goal).toBe('Ship v2');
+    // On a task group, an empty goal is refused: changed, never cleared; none given keeps it.
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: '' })).status).toBe(400);
+    expect((await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true }))).task?.goal).toBe('Ship v2');
+    await send('PUT', `/api/groups/${group.id}/task`, { task: false });
+    expect((await get(`/api/groups/${group.id}/task`)).status).toBe(409);
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: 'yes' })).status).toBe(400);
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'x'.repeat(5000) })).status).toBe(400);
+    expect((await send('PUT', '/api/groups/missing/task', { task: true })).status).toBe(404);
+  });
+
+  it('replaces an outdated review immediately when an active project goal changes and coalesces unchanged saves', async () => {
+    const draft = vi.spyOn(orchestrator.drafts, 'adjustments').mockImplementation(async (board) => [
+      {
+        id: 'idea',
+        kind: 'add',
+        title: 'New task',
+        message: board.goal,
+        purpose: 'Plan work',
+        reason: 'Updated scope',
+      },
+    ]);
+    const group = await taskGroup();
+    const path = `/api/groups/${group.id}/task`;
+    const edit = (goal: string) => send('PUT', path, { task: true, goal });
+    const manual = (version: string | null) => send('POST', path + '/adjustments', { version });
+    await json(await edit('Review the old export'));
+    expect(draft).not.toHaveBeenCalled(); // Project creation and editing before the first task.
+    store.moveToGroup(conv('writer').id, group.id);
+    await json(await manual(null));
+    await orchestrator.adjustments.settled();
+    const old = store.taskBoard(group.id)!.adjustmentPlan!;
+    await json(await edit(' Review the old export '));
+    expect(store.taskBoard(group.id)?.adjustmentPlan).toEqual(old);
+    expect(draft).toHaveBeenCalledTimes(1);
+
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    draft.mockImplementationOnce(async (board) => {
+      await wait;
+      return [
+        { id: 'outdated', kind: 'add', title: 'Discarded work', message: board.goal, purpose: 'Previous goal', reason: 'Earlier review' },
+      ];
+    });
+    try {
+      await json(await edit('Ship revised export'));
+      const pending = store.taskBoard(group.id)!.adjustmentPlan!;
+      expect(pending.state).toBe('planning');
+      expect(pending.version).not.toBe(old.version);
+      await json(await send('POST', path + '/adjustments/apply', { version: old.version, ids: ['idea'] }), 409);
+      await json(await manual(old.version), 409);
+      await json(await edit('Ship revised export'));
+      expect(draft).toHaveBeenCalledTimes(2);
+      await json(await edit('Ship final export'));
+      expect(draft.mock.calls.at(-1)![0].goal).toBe('Ship final export');
+    } finally {
+      release();
+    }
+    await orchestrator.adjustments.settled();
+    const fresh = (await json<TaskBoard>(await get(path))).adjustmentPlan!;
+    expect(fresh.items).toMatchObject([{ id: 'idea', message: 'Ship final export' }]);
+    expect(store.taskThreads(group.id)).toHaveLength(1);
+    expect(draft).toHaveBeenCalledTimes(3);
+    await json(await send('PUT', path, { task: false }));
+    expect(store.goalReviewPending(group.id)).toBe(false);
+    expect(draft).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps goal files across retries and goal edits, downloads originals only through their project, and drops them on removal', async () => {
+    const group = await taskGroup();
+    const other = await taskGroup('Other project');
+    const route = `/api/groups/${group.id}/task`;
+    const bytes = Buffer.from([0, 127, 255]);
+    const attachments = [
+      { name: 'brief.bin', data: bytes.toString('base64') },
+      {
+        name: 'sources',
+        files: [
+          { path: 'nested/brief.bin', data: bytes.toString('base64') },
+          { path: '.git/config', data: '' },
+        ],
+      },
+    ];
+    const put = (input: unknown) => send('PUT', route, input);
+    await json(await put({ task: true, attachments }));
+    const { goalAttachments: originals } = await json<TaskBoard>(await get(route));
+    expect(originals).toMatchObject([
+      { name: 'brief.bin', size: 3 },
+      { name: 'sources', size: 3, files: 1 },
+    ]);
+    await json(await put({ task: true, attachments }));
+    await json(await put({ task: true, goal: 'Use the brief' }));
+    expect((await json<TaskBoard>(await get(route))).goalAttachments).toEqual(originals);
+    const download = (id: string) => get(route + '/attachments/' + id);
+    const file = await download(originals![0]!.id);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-disposition')).toContain('attachment');
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+    const folder = await download(originals![1]!.id);
+    expect(folder.headers.get('content-type')).toBe('application/zip');
+    expect(readZip(Buffer.from(await folder.arrayBuffer()))).toMatchObject([{ name: 'sources/nested/brief.bin', data: bytes }]);
+    expect((await get(`/api/groups/${other.id}/task/attachments/${originals![0]!.id}`)).status).toBe(404);
+    expect((await download('missing')).status).toBe(404);
+
+    // An invalid upload is refused before creating the root or replacing the previously saved goal and files.
+    const missing = join(root, 'invalid-goal-upload');
+    await json(
+      await put({ task: true, goal: 'Different', root: missing, createRoot: true, attachments: [{ name: 'bad', files: [] }] }),
+      400,
+    );
+    expect(existsSync(missing)).toBe(false);
+    expect(await json<TaskBoard>(await get(route))).toMatchObject({ goal: 'Use the brief', goalAttachments: originals });
+
+    await json(await put({ task: false }));
+    expect((await download(originals![0]!.id)).status).toBe(409);
+    await json(await put({ task: true, goal: 'Restart' }));
+    expect((await download(originals![0]!.id)).status).toBe(404);
+    await json(await put({ task: true, attachments }));
+    await json(await send('DELETE', `/api/groups/${group.id}`));
+    expect([...store.storedFileData('project', group.id)]).toEqual([]);
+  });
+
+  it('starts a new chat in a project (its board’s New chat): in it before its first turn, with no warning, and placed by the user', async () => {
+    const group = await taskGroup();
+    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root };
+    const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+    const made = await json<Conversation>(
+      await send('POST', '/api/conversations', { title: 'Schema', agents, settings, groupId: group.id }),
+    );
+    expect(store.taskGroupOf(made.id)?.id).toBe(group.id);
+    expect(store.taskThreads(group.id).map((th) => th.id)).toEqual([made.id]);
+    // The lead agent never sorts it elsewhere: the user placed it.
+    expect(store.isSorted(made.id)).toBe(true);
+    // A group that is not there: nothing made.
+    await json(await send('POST', '/api/conversations', { title: 'Lost', agents, settings, groupId: 'nope' }), 404);
+    expect((await json<{ title: string }[]>(await get('/api/conversations'))).map((c) => c.title)).toEqual(['Schema']);
+  });
+
+  it('plans a project’s chats only for a project, in a mode it knows, starts only chats with a title and a first message, and sets a plan aside', async () => {
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
+    await json(await send('POST', `/api/groups/${plain.id}/task/plan`, { mode: 'review' }), 409);
+    const group = await taskGroup();
+    await json(await send('POST', `/api/groups/${group.id}/task/plan`, { mode: 'later' }), 400);
+    await json(await send('POST', `/api/groups/${group.id}/task/plan/start`, { threads: [{ title: 'No message' }] }), 400);
+    await json(await send('POST', `/api/groups/${group.id}/task/plan/start`, { threads: 'nope' }), 400);
+    // A plan whose chats are starting already is not started twice.
+    store.setTaskPlan(group.id, { state: 'starting', mode: 'review', threads: [{ title: 'A', purpose: '', message: 'Do A' }], at: 1 });
+    await json(await send('POST', `/api/groups/${group.id}/task/plan/start`, { threads: [{ title: 'A', message: 'Do A' }] }), 409);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).plan).toMatchObject({ state: 'starting' });
+    expect(await json(await send('DELETE', `/api/groups/${group.id}/task/plan`))).toEqual({ ok: true });
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).plan).toBeUndefined();
+  });
+
+  it('rejects stale plan starts and serializes matching retries against replans, dismissals, demotion and deletion', async () => {
+    const group = await taskGroup();
+    const path = `/api/groups/${group.id}`;
+    const threads = [{ title: 'Write', purpose: '', message: 'Write the notes' }];
+    store.setTaskPlan(group.id, { state: 'proposed', mode: 'review', version: 'current', at: 1, threads });
+    const start = (version?: string) => send('POST', `${path}/task/plan/start`, { threads, version });
+    await json(await start('old'), 409);
+    expect(store.taskThreads(group.id)).toHaveLength(0);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const launch = vi.spyOn(orchestrator, 'send').mockImplementation(async (id, _text, _uploads, _interrupt, request) => {
+      await gate;
+      store.recordTask(request!, id, false);
+      return { queued: false };
+    });
+    const first = start('current');
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    const again = start('current');
+    await json(await send('POST', `${path}/task/plan`, { mode: 'auto' }), 409);
+    await json(await send('DELETE', `${path}/task/plan`), 409);
+    await json(await send('PUT', `${path}/task`, { task: false }), 409);
+    await json(await send('DELETE', path), 409);
+    release();
+    const result = await json<{ ids: string[] }>(await first);
+    expect(await json(await again)).toEqual(result);
+    expect(await json(await start())).toEqual(result);
+    await json(await send('DELETE', `${path}/task/plan`));
+    expect(await json(await start('current'))).toEqual(result);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(store.taskThreads(group.id).map((c) => c.id)).toEqual(result.ids);
+    expect(store.taskBoard(group.id)?.plan).toBeUndefined();
+
+    // Legacy clients can still start a different batch directly after the first one finished.
+    const direct = await json<{ ids: string[] }>(
+      await send('POST', `${path}/task/plan/start`, { threads: [{ title: 'Next', message: 'Continue' }] }),
+    );
+    expect(direct.ids).toHaveLength(1);
+    expect(direct.ids).not.toEqual(result.ids);
+    await json(await start('current'), 409);
+  });
+
+  it('makes interrupted planning and pre-receipt starts recoverable on server startup without creating chats', async () => {
+    const plain = await taskGroup();
+    store.setTaskPlan(plain.id, { state: 'planning', mode: 'review', at: 1 });
+    const older = await taskGroup('Old launch');
+    store.setTaskPlan(older.id, { state: 'starting', mode: 'auto', at: 2, threads: [{ title: 'Task', purpose: '', message: 'Read it' }] });
+    new Orchestrator(store, new Hub(), new SettingsStore(openDatabase(':memory:')));
+    for (const { id } of [plain, older]) {
+      expect(store.taskBoard(id)?.plan).toMatchObject({ state: 'failed', error: expect.any(String) });
+      expect(store.taskThreads(id)).toEqual([]);
+    }
+  });
+
+  it('sets a project’s folder once: a repository’s own top folder, made when asked, used by no other project', async () => {
+    const group = await taskGroup();
+    const folder = join(root, 'proj-a');
+    // Missing: said so (the dialog asks), then made.
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: folder }), 404);
+    const made = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: folder, createRoot: true }),
+    );
+    expect(made.task?.root).toBe(realpathSync(folder));
+    expect(existsSync(join(folder, '.git'))).toBe(true);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).root).toBe(realpathSync(folder));
+    // Set once.
+    mkdirSync(join(root, 'proj-b'));
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: join(root, 'proj-b') }), 409);
+    // Not a folder inside another repository, nor another project's.
+    const other = await taskGroup('Second');
+    mkdirSync(join(folder, 'sub'));
+    await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: join(folder, 'sub') }), 400);
+    await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: folder }), 409);
+    // Made a plain group, it keeps its folder for when it is a project again.
+    expect((await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }))).keptRoot).toBe(
+      realpathSync(folder),
+    );
+    await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: folder }));
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Reopen' }), 409);
+    expect(store.getGroup(group.id)?.task).toBeUndefined();
+  });
+
+  it('puts a chat started in the project, and one moved in, in the project’s folder, its old files in its team’s worktree; one moved out keeps it', async () => {
+    const group = await taskGroup();
+    const folder = join(root, 'proj-c');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'README.md'), 'game\n');
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: folder }));
+    const real = realpathSync(folder);
+    const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+    // Sent for other folders: started in the project's folder alone, no chats/ folder made in it.
+    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root, extraCwds: [folder] };
+    const started = await json<Conversation>(
+      await send('POST', '/api/conversations', { title: 'Write the rules', agents, settings, groupId: group.id }),
+    );
+    expect(started.settings.cwd).toBe(real);
+    expect(started.settings.extraCwds).toBeUndefined();
+    expect(existsSync(join(real, 'chats'))).toBe(false);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).threads[0]).toMatchObject({ folder: true });
+
+    // Moved in: its old folder's files in its team's own worktree of the project; the old one as it was.
+    const old = join(root, 'old-chat');
+    mkdirSync(old);
+    writeFileSync(join(old, 'notes.md'), 'mine\n');
+    const moving = conv('mover', 'Notes');
+    moving.settings.cwd = old;
+    store.saveMeta(moving);
+    await json(await send('PUT', `/api/conversations/mover/group`, { groupId: group.id, confirmTask: true }));
+    const moved = store.get('mover')!;
+    expect(moved.settings.cwd).toBe(real);
+    const wt = moved.worktrees['@team']!.find((w) => w.root === real)!;
+    expect(readFileSync(join(wt.path, 'notes.md'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(wt.path, 'README.md'), 'utf8')).toBe('game\n');
+    expect(existsSync(join(real, 'notes.md'))).toBe(false);
+    expect(existsSync(join(old, 'notes.md'))).toBe(true);
+
+    // Its working directory is the project's folder alone: never changed to another, nor joined by one.
+    await json(await send('PATCH', `/api/conversations/mover`, { settings: { ...moved.settings, cwd: old } }), 409);
+    await json(await send('PATCH', `/api/conversations/mover`, { settings: { ...moved.settings, extraCwds: [old] } }), 409);
+    // Its team's result is shared, not applied.
+    await json(await send('POST', `/api/conversations/mover/agents/@team/apply`, {}), 409);
+    // While Git is sharing, the conversation is reserved; a failed attempt releases both locks.
+    const share = orchestrator as unknown as { shareInProject: (...args: unknown[]) => Promise<unknown> };
+    let fail!: (reason: Error) => void;
+    const failing = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    const delayed = vi.spyOn(share, 'shareInProject').mockImplementationOnce(() => failing);
+    const firstShare = send('POST', '/api/conversations/mover/task-share', {});
+    await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce());
+    await json(await send('POST', '/api/conversations/mover/task-share', {}), 409);
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Ordinary chats' }));
+    const noFolder = await taskGroup('No folder');
+    for (const destination of [null, plain.id, noFolder.id]) {
+      await json(await send('PUT', '/api/conversations/mover/group', { groupId: destination, confirmTask: true }), 409);
+    }
+    const path = `/api/groups/${group.id}`;
+    await json(await send('PUT', `${path}/task`, { task: false }), 409);
+    await json(await send('DELETE', path), 409);
+    await json(await send('DELETE', `${path}?chats=delete`), 409);
+    expect(store.taskGroupOf(moved.id)?.id).toBe(group.id);
+    expect(existsSync(join(real, 'notes.md'))).toBe(false);
+    fail(new Error('The project is unavailable'));
+    expect((await firstShare).status).toBe(500);
+    delayed.mockRestore();
+    // The user shares it: its notes reach the project's folder.
+    expect(await json(await send('POST', `/api/conversations/mover/task-share`, {}))).toMatchObject({
+      status: 'shared',
+      files: ['notes.md'],
+    });
+    expect(readFileSync(join(real, 'notes.md'), 'utf8')).toBe('mine\n');
+    // Once group deletion begins, shares cannot start during its asynchronous chat cleanup.
+    let finishCleanup!: () => void;
+    const cleanup = new Promise<void>((resolve) => {
+      finishCleanup = resolve;
+    });
+    const deleting = orchestrator.withProjectDeletion(group.id, () => cleanup);
+    await json(await send('POST', '/api/conversations/mover/task-share', {}), 409);
+    finishCleanup();
+    await deleting;
+    // Moved out: it keeps working in that folder, no longer the project's chat.
+    await json(await send('PUT', `/api/conversations/mover/group`, { groupId: null, confirmTask: true }));
+    expect(store.get('mover')!.settings.cwd).toBe(real);
+    // Not a project's chat: nothing to share.
+    await json(await send('POST', `/api/conversations/mover/task-share`, {}), 409);
+  });
+
+  it('refuses a move into or out of a task group until the warning was confirmed', async () => {
+    const group = await taskGroup();
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
+    conv('c1');
+    expect((await send('PUT', '/api/conversations/c1/group', { groupId: plain.id })).status).toBe(200);
+    const refused = await send('PUT', '/api/conversations/c1/group', { groupId: group.id });
+    expect(refused.status).toBe(409);
+    expect(store.groupOf('c1')).toBe(plain.id);
+    expect((await send('PUT', '/api/conversations/c1/group', { groupId: group.id, confirmTask: true })).status).toBe(200);
+    expect(store.groupOf('c1')).toBe(group.id);
+    expect((await send('PUT', '/api/conversations/c1/group', { groupId: null })).status).toBe(409);
+    expect((await send('PUT', '/api/conversations/c1/group', { groupId: null, confirmTask: true })).status).toBe(200);
+    // The suggestions' reorganize cannot move it in either.
+    expect((await send('POST', '/api/groups/reorganize', { move: [{ convId: 'c1', to: group.id }] })).status).toBe(409);
+  });
+
+  it('adds, changes and deletes cards, on threads of the task only', async () => {
+    const group = await taskGroup();
+    conv('c1', 'Schema');
+    conv('c2', 'Elsewhere');
+    await send('PUT', '/api/conversations/c1/group', { groupId: group.id, confirmTask: true });
+    const card = await json<TaskCard>(await send('POST', `/api/groups/${group.id}/task/cards`, { title: ' Write tests ', threadId: 'c1' }));
+    expect(card).toMatchObject({ title: 'Write tests', status: 'todo', threadId: 'c1', author: { kind: 'user' } });
+    expect((await send('POST', `/api/groups/${group.id}/task/cards`, { title: '' })).status).toBe(400);
+    expect((await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'x', status: 'later' })).status).toBe(400);
+    expect((await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'x', threadId: 'c2' })).status).toBe(400);
+    const moved = await json<TaskCard>(
+      await send('PATCH', `/api/groups/${group.id}/task/cards/${card.id}`, { status: 'done', threadId: null, notes: 'Merged' }),
+    );
+    expect(moved).toMatchObject({ status: 'done', notes: 'Merged' });
+    expect(moved.threadId).toBeUndefined();
+    expect((await send('PATCH', `/api/groups/${group.id}/task/cards/c_missing`, { status: 'done' })).status).toBe(404);
+    expect((await send('DELETE', `/api/groups/${group.id}/task/cards/${card.id}`)).status).toBe(200);
+    expect((await send('DELETE', `/api/groups/${group.id}/task/cards/${card.id}`)).status).toBe(404);
+  });
+
+  it('sends the threads a message from the user, to one thread or all, says what waits for each, and starts the thread it names', async () => {
+    const group = await taskGroup();
+    conv('c1', 'Schema');
+    conv('c2', 'API');
+    await send('PUT', '/api/conversations/c1/group', { groupId: group.id, confirmTask: true });
+    await send('PUT', '/api/conversations/c2/group', { groupId: group.id, confirmTask: true });
+    // No run here: whether the route asks the orchestrator to start the thread is what is checked.
+    const wake = vi.spyOn(orchestrator, 'wakeThread').mockReturnValue(false);
+    const one = await json<TaskMessage>(await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'Use Postgres', to: 'c2' }));
+    expect(one).toMatchObject({ text: 'Use Postgres', to: { threadId: 'c2', title: 'API' } });
+    expect(one.from).toBeUndefined();
+    expect(wake.mock.calls).toEqual([['c2']]);
+    expect(store.pendingTaskWake('c2')?.request?.id).toBe(one.id);
+    await json<TaskMessage>(await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'Status?' }));
+    // A message to every thread starts none.
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect((await send('POST', `/api/groups/${group.id}/task/messages`, { text: '  ' })).status).toBe(400);
+    expect((await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'x', to: 'c9' })).status).toBe(400);
+    const board = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(board.messages.map((m) => m.text)).toEqual(['Use Postgres', 'Status?']);
+    expect(board.waiting).toEqual({ c1: 1, c2: 2 });
+  });
+
+  it('refuses stale manual starts after a move, while work is queued or running, and for decisions pending in the chat', async () => {
+    const group = await taskGroup();
+    const thread = conv('c1');
+    store.moveToGroup(thread.id, group.id);
+    store.addTaskMessage(group.id, { to: { threadId: thread.id, title: thread.title }, text: 'Review the release notes' });
+    const read = (groupId = group.id) => send('POST', '/api/conversations/c1/task-read', { groupId });
+    expect((await read('different-project')).status).toBe(409);
+    const user: ChatMessage = { id: 'm1', author: { kind: 'user' }, createdAt: 1, parts: [], status: 'done' };
+    thread.queue = [user];
+    store.saveQueue(thread);
+    expect(store.list(() => false)[0]?.hasQueuedMessages).toBe(true);
+    expect((await read()).status).toBe(409);
+    thread.queue = undefined;
+    store.saveQueue(thread);
+    expect(store.list(() => false)[0]?.hasQueuedMessages).toBeUndefined();
+    const running = vi.spyOn(orchestrator, 'isRunning').mockReturnValue(true);
+    expect((await read()).status).toBe(409);
+    running.mockRestore();
+    const approval = vi.spyOn(orchestrator, 'isWaiting').mockReturnValue(true);
+    expect((await read()).status).toBe(409);
+    expect(orchestrator.wakeThread(thread.id)).toBe(false);
+    approval.mockRestore();
+    thread.messages.push({ ...user, plan: { status: 'ready', lead: { provider: 'claude' }, awaitingConfirmation: true } });
+    expect((await read()).status).toBe(409);
+    thread.messages.pop();
+    thread.messages.push({
+      ...user,
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'progress', status: 'blocked', text: 'Needs a date' }],
+    });
+    expect((await read()).status).toBe(409);
+    expect(orchestrator.wakeThread(thread.id)).toBe(false);
+    expect(thread.messages).toHaveLength(1);
+    expect(store.taskWaiting(group.id)).toEqual({ c1: 1 });
+  });
+
+  it('keeps requests for the user pending across history limits, handles them once and isolates them by project', async () => {
+    const group = await taskGroup();
+    const other = await taskGroup('Another project');
+    const base = `/api/groups/${group.id}/task`;
+    const otherBase = `/api/groups/${other.id}/task`;
+    conv('c1', 'API');
+    await send('PUT', '/api/conversations/c1/group', { groupId: group.id, confirmTask: true });
+    const wake = vi.spyOn(orchestrator, 'wakeThread').mockReturnValue(false);
+    const pending = store.addTaskMessage(group.id, {
+      from: { threadId: 'c1', title: 'API', name: 'Alice' },
+      text: 'Pick a date',
+      toUser: true,
+    });
+    expect(pending).toMatchObject({ toUser: true, text: 'Pick a date' });
+    expect(pending.to).toBeUndefined();
+    expect(wake).not.toHaveBeenCalled();
+    expect(store.taskWaiting(group.id)).toEqual({});
+    expect(store.taskMessagesFor(group.id, 'c1', 0, 10)).toEqual({ messages: [], total: 0 });
+    for (const bad of [{ toUser: true }, { toUser: true, to: 'c1' }, { toUser: 'user' }]) {
+      expect((await send('POST', base + '/messages', { text: 'Ambiguous', ...bad })).status).toBe(400);
+    }
+    for (let i = 0; i <= TASK_LIMITS.messagesKept; i++) store.addTaskMessage(group.id, { text: String(i) });
+    const board = await json<TaskBoard>(await get(base));
+    expect(board.messages).toHaveLength(TASK_LIMITS.messagesShown);
+    expect(board.messages).not.toContainEqual(pending);
+    expect(board.pendingForUser).toEqual([pending]);
+    expect(store.taskMessages(group.id, 'all')).toHaveLength(TASK_LIMITS.messagesKept + 1);
+    expect((await json<TaskMessage[]>(await get(base + '/messages')))[0]).toEqual(pending);
+    expect((await json<TaskBoard>(await get(otherBase))).pendingForUser).toEqual([]);
+    const path = '/messages/' + pending.id;
+    expect((await send('PATCH', otherBase + path, { handled: true })).status).toBe(404);
+    expect((await send('PATCH', base + path, { handled: false })).status).toBe(400);
+    expect((await send('PATCH', base + '/messages/' + board.messages[0]!.id, { handled: true })).status).toBe(404);
+    await json(await send('PATCH', base + path, { handled: true }));
+    const handled = (await json<TaskMessage[]>(await get(base + '/messages')))[0]!;
+    expect(handled).toMatchObject({ ...pending, handledAt: expect.any(Number) });
+    const updatedAt = store.taskBoard(group.id)!.updatedAt;
+    await json(await send('PATCH', base + path, { handled: true }));
+    expect(store.taskBoard(group.id)).toMatchObject({ pendingForUser: [], updatedAt });
+    const history = await json<TaskMessage[]>(await get(base + '/messages'));
+    expect(history).toHaveLength(TASK_LIMITS.messagesKept);
+    expect(history[0]).toEqual(handled);
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it('returns the retained message history for this project in order, including older messages outside the board preview', async () => {
+    const project = await taskGroup();
+    const other = await taskGroup('Other project');
+    const { messagesKept, messagesShown } = TASK_LIMITS;
+    for (let seq = 0; seq <= messagesKept; seq++) store.addTaskMessage(project.id, { text: String(seq) });
+    store.addTaskMessage(other.id, { text: 'Another project' });
+    const base = `/api/groups/${project.id}/task`;
+    const history = await json<TaskMessage[]>(await get(`${base}/messages`));
+    expect(history.map((m) => m.text)).toEqual(Array.from({ length: messagesKept }, (_, index) => String(index + 1)));
+    expect((await json<TaskBoard>(await get(base))).messages).toEqual(history.slice(-messagesShown));
+  });
+
+  it('deletes a project with its chats only when asked: else they go back to Chats', async () => {
+    const kept = await taskGroup('Kept');
+    const gone = await taskGroup('Gone');
+    conv('c1', 'Schema');
+    conv('c2', 'API');
+    conv('c3', 'Docs');
+    await send('PUT', '/api/conversations/c1/group', { groupId: kept.id, confirmTask: true });
+    await send('PUT', '/api/conversations/c2/group', { groupId: gone.id, confirmTask: true });
+    await send('PUT', '/api/conversations/c3/group', { groupId: gone.id, confirmTask: true });
+    expect((await send('DELETE', `/api/groups/${gone.id}?chats=maybe`)).status).toBe(400);
+    await json(await send('DELETE', `/api/groups/${kept.id}`));
+    await json(await send('DELETE', `/api/groups/${gone.id}?chats=delete`));
+    const left = await json<ConversationSummary[]>(await get('/api/conversations'));
+    expect(left.map((c) => [c.id, c.groupId])).toEqual([['c1', undefined]]);
+    expect(store.get('c2')).toBeUndefined();
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).map((g) => g.id)).toEqual([]);
+  });
+
+  it('sets a thread’s purpose, only in a task group', async () => {
+    const group = await taskGroup();
+    conv('c1');
+    expect((await send('PUT', '/api/conversations/c1/task-purpose', { purpose: 'Tests' })).status).toBe(409);
+    await send('PUT', '/api/conversations/c1/group', { groupId: group.id, confirmTask: true });
+    expect((await send('PUT', '/api/conversations/c1/task-purpose', { purpose: '  Writes   the tests ' })).status).toBe(200);
+    expect(store.taskThreads(group.id)[0]).toMatchObject({ purpose: 'Writes the tests', purposeBy: 'user' });
+    expect((await send('PUT', '/api/conversations/c1/task-purpose', { purpose: 'x'.repeat(400) })).status).toBe(400);
+  });
+
+  it('refuses the board of a plain group', async () => {
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
+    expect((await send('POST', `/api/groups/${plain.id}/task/cards`, { title: 'x' })).status).toBe(409);
+    expect((await send('POST', `/api/groups/${plain.id}/task/messages`, { text: 'x' })).status).toBe(409);
+    expect((await get(`/api/groups/${plain.id}/task/messages`)).status).toBe(409);
+  });
+});

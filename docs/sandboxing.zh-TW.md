@@ -138,6 +138,7 @@ Harness Relay 啟動真正的 `claude`、`codex`、`grok`、`cursor-agent`、`ag
 - **Cua 的家目錄**（`~/.cua`，或 `CUA_HOME` 指定的位置：`cuaHomeDir()`），Cua 在這裡保存對話的電腦和它們的權杖，拿到權杖就能繞過電腦工具（它的層級、使用者的接手）操作電腦。只在它存在時保護。
 - **Harness Relay 自己的沙箱每次執行的資料夾**（`data/relay-sandbox` 和 `data/srt`：`relaySandboxDirs()`），不讓不在這個沙箱裡執行的 CLI 讀取（Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 和 Muse Code：`agentProtectedReads()`），因為[固定指令](architecture.zh-TW.md#密鑰與固定指令)執行時，把密鑰放在那裡它這次執行的資料夾的檔案裡。開源 agent 和在這個沙箱裡的執行之間，是由沙箱本身互相隔開（`privateRoots()`），不是靠這份清單：沙箱把受保護路徑當成任何執行都不能讀寫的地方，連它自己的資料夾也是。伺服器啟動時就建立。
 - **在 GitHub codespace 裡**（[在 GitHub Codespaces 試用](codespaces.zh-TW.md)），以明文存放 GitHub token 的檔案：`/workspaces/.codespaces`，Codespaces 在那裡存放 codespace 的 token、它登入各 registry 的憑證與使用者的 Codespaces secret，codespace 裡的每個程式都讀得到；以及 gh 自己的資料夾（`~/.config/gh`，或 `GH_CONFIG_DIR`、`XDG_CONFIG_HOME` 指定的位置），沒有金鑰圈時，為了分享而做的登入就存成那裡的一個檔案；這個資料夾不存在時，伺服器會在啟動時建立它，所以 gh 第一次登入時已經在跑的那幾輪也讀不到它。agent 自己的 `gh` 與 `git` 仍用 Codespaces 給每個程式的 token（`GITHUB_TOKEN`）。只在 `CODESPACES=true` 時如此（`codespaceSecretDirs()`）：在其他地方，gh 的資料夾就是 agent 自己的 `gh` 登入的方式。
+- **其他對話的 worktree，以及專案的密鑰檔案**（[專案資料夾](architecture.zh-TW.md#專案資料夾)）：其他每個對話的 worktree（`data/worktrees/<對話>`，專案裡其他的對話在這裡工作，每個團隊在自己對專案資料夾的 worktree 裡），以及這個對話自己專案資料夾裡檔名表示存著密鑰的檔案（`secretFilesIn()`：資料夾自己的 `.env` 檔，但不含它們的範本；金鑰與憑證、SSH 金鑰、工具存憑證的檔案如 `.npmrc` 與 `.netrc`，以及名稱含 secret、credential、password、private key、API key 的），讓對話讀得到專案的資料夾，卻讀不到其他對話正在做的東西和專案的密鑰。它們每次執行都可能不同，所以由 orchestrator 加進每次執行的受保護路徑（`projectDenials()`、`RunOptions.protectedPaths`），完全存取以外每位成員的執行都有，在不在專案裡都一樣；各 CLI 和處理其他路徑一樣處理它們，見下面。
 
 各 CLI 的做法：
 

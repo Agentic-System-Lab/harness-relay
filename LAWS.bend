@@ -1,5 +1,6 @@
 import Base
 import ./bend/permissions.bend as Perm
+import ./bend/projects.bend as Proj
 import ./bend/orchestrator.bend as Orch
 import ./bend/checks.bend as Chk
 import ./bend/security.bend as Sec
@@ -47,6 +48,12 @@ law never_auto_approve_opaque:
 law suggested_never_authorizes:
   {Perm.is_user_message_for_approval(Perm.OriginSuggested{}) == False{} : Bool}
 
+law agent_task_wake_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginAgentTaskWake{}) == False{} : Bool}
+
+law user_task_wake_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginUserTaskWake{}) == False{} : Bool}
+
 law auto_fix_never_authorizes:
   {Perm.is_user_message_for_approval(Perm.OriginAutoFix{}) == False{} : Bool}
 
@@ -89,7 +96,222 @@ law edit_refused_in_user_home:
 law edit_refused_in_agent_config:
   {Perm.edit_allowed_in_folder(Perm.Edit{}, Perm.AgentConfig{}) == False{} : Bool}
 
-# --- 2. Turn Orchestration, Steering, Passes & Pause ------------------------
+# --- 2. Projects / Task Groups ----------------------------------------------
+
+law plan_retry_never_repeats_received_opening:
+  for in_project: Bool
+  {Proj.needs_plan_opening(in_project, True{}) == False{} : Bool}
+
+law plan_retry_never_sends_outside_project:
+  for received: Bool
+  {Proj.needs_plan_opening(False{}, received) == False{} : Bool}
+
+law project_opening_does_not_force_exploration_worktree:
+  {Proj.forces_exploration_worktree(Proj.ProjectOpening{}) == False{} : Bool}
+
+law exploration_opening_keeps_its_worktree:
+  {Proj.forces_exploration_worktree(Proj.ExplorationOpening{}) == True{} : Bool}
+
+law stale_adjustment_version_changes_nothing:
+  for chosen: Bool
+  for current: Bool
+  {Proj.applies_adjustment(False{}, chosen, current) == False{} : Bool}
+
+law unselected_adjustment_changes_nothing:
+  for version: Bool
+  for current: Bool
+  {Proj.applies_adjustment(version, False{}, current) == False{} : Bool}
+
+law stale_adjustment_target_blocks_the_batch:
+  for chosen: Bool
+  {Proj.applies_adjustment(True{}, chosen, False{}) == False{} : Bool}
+
+law chosen_current_adjustment_applies:
+  {Proj.applies_adjustment(True{}, True{}, True{}) == True{} : Bool}
+
+law manual_processing_never_answers_a_pending_decision:
+  for member: Bool
+  for unread: Bool
+  for idle: Bool
+  {Proj.can_process_pending(True{}, member, unread, idle) == False{} : Bool}
+
+law manual_processing_requires_unread_messages:
+  for idle: Bool
+  {Proj.can_process_pending(False{}, True{}, False{}, idle) == False{} : Bool}
+
+law manual_processing_never_targets_a_moved_task:
+  for unread: Bool
+  for idle: Bool
+  {Proj.can_process_pending(False{}, False{}, unread, idle) == False{} : Bool}
+
+law manual_processing_never_queues_another_run:
+  {Proj.can_process_pending(False{}, True{}, True{}, False{}) == False{} : Bool}
+
+law move_into_project_requires_confirm:
+  for from_g: Proj.GroupKind
+  for busy: Bool
+  {Proj.can_move_group(from_g, Proj.ProjectGroup{}, False{}, False{}, busy) == False{} : Bool}
+
+law move_out_of_project_requires_confirm:
+  for to_g: Proj.GroupKind
+  for busy: Bool
+  {Proj.can_move_group(Proj.ProjectGroup{}, to_g, False{}, False{}, busy) == False{} : Bool}
+
+law lead_never_sorts_into_project:
+  {Proj.can_auto_sort(Proj.ProjectGroup{}) == False{} : Bool}
+
+law reorganize_never_moves_from_project:
+  for to_g: Proj.GroupKind
+  {Proj.can_reorganize_move(Proj.ProjectGroup{}, to_g) == False{} : Bool}
+
+law reorganize_never_moves_into_project:
+  for from_g: Proj.GroupKind
+  {Proj.can_reorganize_move(from_g, Proj.ProjectGroup{}) == False{} : Bool}
+
+law reorganize_never_renames_project:
+  {Proj.can_reorganize_rename(Proj.ProjectGroup{}) == False{} : Bool}
+
+law new_topic_never_joins_project:
+  {Proj.place_branch_group(True{}, Proj.ProjectGroup{}) == Proj.NoGroup{} : Proj.GroupKind}
+
+law scheduled_new_chat_never_joins_project:
+  {Proj.place_scheduled_chat_group(Proj.ProjectGroup{}) == Proj.NoGroup{} : Proj.GroupKind}
+
+law agent_never_overwrites_user_owned_field:
+  {Proj.write_owned_field(Proj.OwnerUser{}, Proj.ActorAgent{}) == Proj.KeptUser{} : Proj.WriteOutcome}
+
+law project_chat_never_writes_root:
+  {Proj.project_writes_in_root(True{}) == False{} : Bool}
+
+law project_chat_cwd_fixed:
+  for extra: Bool
+  {Proj.can_change_project_cwd(True{}, True{}, extra) == False{} : Bool}
+
+law project_chat_extra_cwds_refused:
+  for changed: Bool
+  {Proj.can_change_project_cwd(True{}, changed, True{}) == False{} : Bool}
+
+law secret_segment_detected_anywhere:
+  for pre: List<&2, Proj.PathSeg>
+  for post: List<&2, Proj.PathSeg>
+  {Proj.path_has_secret_segment(List.append(&2, Proj.PathSeg, pre, Con{Proj.SecretSeg{}, post})) == True{} : Bool}
+
+law share_preserves_project_and_membership:
+  {Proj.share_allows_lifecycle(True{}, True{}) == False{} : Bool}
+
+law agent_share_never_bypasses_secret:
+  for force: Bool
+  for busy: Bool
+  for conflict: Bool
+  {Proj.share_work_decision(True{}, True{}, True{}, False{}, force, busy, conflict) == Proj.ShareRefusedSecret{} : Proj.ShareResult}
+
+law user_share_without_force_refuses_secret:
+  for busy: Bool
+  for conflict: Bool
+  {Proj.share_work_decision(True{}, True{}, True{}, True{}, False{}, busy, conflict) == Proj.ShareRefusedSecret{} : Proj.ShareResult}
+
+law broadcast_never_wakes:
+  for by_user: Bool
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(Proj.ToAllThreads{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+
+law pending_user_request_survives_history_pruning:
+  for within: Bool
+  {Proj.keep_message(Proj.PendingRequest{}, within) == True{} : Bool}
+
+law handled_user_request_follows_history_limit:
+  for within: Bool
+  {Proj.keep_message(Proj.HistoryEntry{}, within) == within : Bool}
+
+law user_address_never_wakes_a_thread:
+  for by_user: Bool
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+
+law consumed_user_wake_cannot_bypass_the_cap:
+  {Proj.fresh_user_wake(True{}, True{}) == False{} : Bool}
+
+law fresh_user_message_wakes_an_idle_task_at_any_count:
+  for w: Nat
+  {Proj.can_wake_thread(Proj.ToThread{}, Proj.fresh_user_wake(True{}, False{}), w, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law agent_wake_bounded_at_three:
+  for extra: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(Proj.ToThread{}, False{}, 3n+extra, r, p, q, s, t) == False{} : Bool}
+
+law job_wake_never_resets_task_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgJobWake{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law autofix_never_resets_task_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgAutoFix{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law failed_family_move_mutates_nothing:
+  {Proj.family_move_outcome(False{}) == Proj.MoveAbortedNoMutation{} : Proj.FamilyMoveOutcome}
+
+law ordinary_run_never_reads_goal_copy:
+  for same: Bool
+  {Proj.may_read_goal_copy(False{}, same) == False{} : Bool}
+
+law other_slot_never_reads_goal_copy:
+  for reader: Bool
+  {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
+
+law rollback_preserves_the_original_file:
+  for original: Proj.ImportFile
+  for staged: Proj.ImportFile
+  {Proj.finish_import(original, staged, False{}) == original : Proj.ImportFile}
+
+law committed_import_keeps_the_staged_file:
+  for original: Proj.ImportFile
+  for staged: Proj.ImportFile
+  {Proj.finish_import(original, staged, True{}) == staged : Proj.ImportFile}
+
+law invalid_goal_never_inits_project_root:
+  for fv: Bool
+  for rc: Bool
+  for rt: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(False{}, fv, rc, rt, ir) == False{} : Bool}
+
+law invalid_goal_files_never_init_project_root:
+  for gv: Bool
+  for rc: Bool
+  for rt: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(gv, False{}, rc, rt, ir) == False{} : Bool}
+
+law conflicting_root_never_inits_project_root:
+  for gv: Bool
+  for fv: Bool
+  for rt: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(gv, fv, True{}, rt, ir) == False{} : Bool}
+
+law taken_root_never_inits_project_root:
+  for gv: Bool
+  for fv: Bool
+  for rc: Bool
+  for ir: Bool
+  {Proj.may_init_project_root(gv, fv, rc, True{}, ir) == False{} : Bool}
+
+# --- 3. Turn Orchestration, Steering, Passes & Pause ------------------------
 
 law synthetic_scheduled_not_by_user:
   {Orch.is_by_user(Perm.OriginScheduled{}) == False{} : Bool}
@@ -97,16 +319,25 @@ law synthetic_scheduled_not_by_user:
 law synthetic_job_not_by_user:
   {Orch.is_by_user(Perm.OriginJobWake{}) == False{} : Bool}
 
+law synthetic_agent_task_wake_not_by_user:
+  {Orch.is_by_user(Perm.OriginAgentTaskWake{}) == False{} : Bool}
+
 law synthetic_auto_fix_not_by_user:
   {Orch.is_by_user(Perm.OriginAutoFix{}) == False{} : Bool}
 
 law synthetic_suggested_not_by_user:
   {Orch.is_by_user(Perm.OriginSuggested{}) == False{} : Bool}
 
+law task_part_prevents_pass:
+  for txt: Bool
+  for tools: Bool
+  for other: Bool
+  {Orch.is_reply_passed(Orch.ReplyParts{txt, False{}, tools, True{}, other}) == False{} : Bool}
+
 law action_part_prevents_pass:
   for txt: Bool
   for tools: Bool
-  {Orch.is_reply_passed(Orch.ReplyParts{txt, False{}, tools, True{}}) == False{} : Bool}
+  {Orch.is_reply_passed(Orch.ReplyParts{txt, False{}, tools, False{}, True{}}) == False{} : Bool}
 
 law steer_off_never_steers:
   for sch: Bool
@@ -174,7 +405,7 @@ law auto_team_never_designs_for_pause_answer:
   for ment: Bool
   {Orch.should_design_team(auto_t, True{}, keep, sch, True{}, ment) == False{} : Bool}
 
-# --- 3. Team Checks, Hooks & Auto-Fix ---------------------------------------
+# --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 law sandbox_denial_never_team_failure:
   {Chk.is_check_failed(Chk.classify_command_check(Chk.CmdSandboxDenied{})) == False{} : Bool}
@@ -233,7 +464,7 @@ law before_hook_oversize_denies:
 law parallel_apply_held_when_failed:
   {Chk.can_apply_parallel(Chk.CheckFailed{}, False{}, False{}) == False{} : Bool}
 
-# --- 4. Security: Auth, CSRF, Push, Fixed Commands & Paths ------------------
+# --- 5. Security: Auth, CSRF, Push, Fixed Commands & Paths ------------------
 
 law api_write_requires_key:
   for h: Bool
@@ -325,7 +556,7 @@ law outside_root_never_served:
   for reg: Bool
   {Sec.path_allowed_in_root(nul, False{}, dg, wh, reg) == False{} : Bool}
 
-# --- 5. Automations, Watchers, Tracked Goals & Background Jobs --------------
+# --- 6. Automations, Watchers, Tracked Goals & Background Jobs --------------
 
 law schedule_without_team_skips:
   for p: Bool
@@ -416,11 +647,15 @@ law job_wake_never_after_stop:
   for lim: Nat
   {Auto.can_wake_after_job(wq, True{}, del, w, lim) == False{} : Bool}
 
-law autofix_never_resets_job_wakes:
-  for rest: List<&2, Auto.WakeMsg>
-  {Auto.job_wakes_in_a_row(Con{Auto.MsgAutoFix{}, rest}) == Auto.job_wakes_in_a_row(rest) : Nat}
+law task_wake_never_resets_job_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Auto.job_wakes_in_a_row(Con{Proj.MsgAgentTaskWake{}, rest}) == Auto.job_wakes_in_a_row(rest) : Nat}
 
-# --- 6. Lead Review, Memory, Suggestions, Notifications & Publish -----------
+law autofix_never_resets_job_wakes:
+  for rest: List<&2, Proj.WakeMsg>
+  {Auto.job_wakes_in_a_row(Con{Proj.MsgAutoFix{}, rest}) == Auto.job_wakes_in_a_row(rest) : Nat}
+
+# --- 7. Lead Review, Memory, Suggestions, Notifications & Publish -----------
 
 law lead_design_never_toggles_review:
   for cur: Bool

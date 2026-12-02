@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import type { OutsideCli, OutsideFolder } from '../shared/types';
+import { redactSecrets } from './redact';
 
 /*
  * The user's own sessions with the coding-agent CLIs outside Harness Relay, read for suggestions to explore
@@ -299,25 +300,7 @@ export function outsideFolders(
   return readers.flatMap((r) => r.folders(env, home, platform).map((path) => ({ cli: r.cli, path, found: there(path) })));
 }
 
-/**
- * Secrets in text the user typed, blanked before anything is given to a model: API keys and tokens of
- * the common services, private keys, a bearer token, a URL's password, and a value given as a key,
- * token, secret or password.
- */
-export function redactSecrets(text: string): string {
-  return text
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted]')
-    .replace(
-      /\b(sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{20,})/g,
-      '[redacted]',
-    )
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{16,}/gi, '$1 [redacted]')
-    .replace(/(\/\/[^/\s:@]+:)[^@\s/]+@/g, '$1[redacted]@')
-    .replace(
-      /\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd)(\s*[:=]\s*)(["']?)[^\s"']{6,}\3/gi,
-      '$1$2$3[redacted]$3',
-    );
-}
+export { redactSecrets };
 
 /** A prompt as given: one line of runs of space, cut at `PROMPT_CHARS`, secrets blanked. */
 export function promptLine(text: string): string {

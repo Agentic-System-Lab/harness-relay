@@ -113,9 +113,15 @@ export function resultOwner(m: ChatMessage): string | undefined {
  * recreated from new snapshots (`base`) under the same branch name; the first result made in one starts
  * from its base, so an agent with no result starting there has nothing in its current worktrees yet.
  * A result changes one or more repositories (one worktree of the agent's each): each must be current.
- * Applying applies all of the agent's worktrees; it is stale once any of them needs a reset.
+ * Applying applies all of the agent's worktrees; it is stale once any of them needs a reset. `rebased`: the owner
+ * whose worktrees are brought up to date in place (a project's chat's team, whose worktree's base moves each time
+ * it shares or the project's changes come in): its latest result is in its current worktrees until they need a reset.
  */
-export function applyStates(messages: ChatMessage[], worktrees: Record<string, AgentWorktree[]>): Map<string, ApplyState> {
+export function applyStates(
+  messages: ChatMessage[],
+  worktrees: Record<string, AgentWorktree[]>,
+  rebased?: string,
+): Map<string, ApplyState> {
   const latest = new Map<string, string>(); // owner (agent id, or the team's) → message id
   const current = new Set<string>(); // owners with a result made in their current worktrees
   for (const m of messages) {
@@ -125,7 +131,7 @@ export function applyStates(messages: ChatMessage[], worktrees: Record<string, A
     const wts = worktrees[owner] ?? [];
     if (!wts.length) continue;
     latest.set(owner, m.id);
-    if (sets.every((c) => wts.some((w) => w.root === c.root && w.base === c.base))) current.add(owner);
+    if (owner === rebased || sets.every((c) => wts.some((w) => w.root === c.root && w.base === c.base))) current.add(owner);
   }
   const out = new Map<string, ApplyState>();
   for (const [owner, messageId] of latest) {
@@ -398,6 +404,8 @@ export type Segment =
   | { kind: 'handover'; part: HandoverPart; key: number }
   /** What the reply saved to long-term memory. */
   | { kind: 'memory'; part: MemoryPart; key: number }
+  /** What the reply did in its task group (messages to other threads, cards, its thread's purpose). */
+  | { kind: 'task'; part: TaskPart; key: number }
   /** A schedule the reply proposed, for the user to create or dismiss. */
   | { kind: 'schedule'; part: SchedulePart; key: number }
   /** What Harness Relay noted about the turn (an MCP server left out of it), not the agent's words. */
@@ -416,6 +424,7 @@ export type Segment =
 
 export type OutboxPart = Extract<MessagePart, { type: 'outbox' }>;
 export type MemoryPart = Extract<MessagePart, { type: 'memory' }>;
+export type TaskPart = Extract<MessagePart, { type: 'task' }>;
 export type SchedulePart = Extract<MessagePart, { type: 'schedule' }>;
 
 /**
@@ -477,6 +486,9 @@ export function segments(parts: MessagePart[]): Segment[] {
       case 'memory':
         if (p.notes.length) out.push({ kind: 'memory', part: p, key: i });
         break;
+      case 'task':
+        if (p.actions.length) out.push({ kind: 'task', part: p, key: i });
+        break;
       case 'schedule':
         // A part a server kept that this one could not read again has no message: nothing to create.
         if (p.proposal.text) out.push({ kind: 'schedule', part: p, key: i });
@@ -517,7 +529,9 @@ export function segments(parts: MessagePart[]): Segment[] {
  */
 export function shownSegments(segs: Segment[], passed: boolean, live: boolean): { shown: Segment[]; typing: boolean } {
   return {
-    shown: passed ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'schedule' || s.kind === 'job') : segs,
+    shown: passed
+      ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'task' || s.kind === 'schedule' || s.kind === 'job')
+      : segs,
     typing: live && segs.every((s) => s.kind === 'notice'),
   };
 }

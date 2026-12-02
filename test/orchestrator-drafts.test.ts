@@ -333,7 +333,7 @@ describe('the sidebar groups the lead agent suggests', () => {
     // Newest first: b was saved last.
     const prompt = drafter()[0]!.prompt;
     expect(prompt).toContain('1. "Work" (1 of the conversations below)');
-    expect(prompt).toMatch(/1\. "Fix the build": group 1\n2\. "Invoice for ACME": Other/);
+    expect(prompt).toMatch(/1\. "Fix the build": group 1\n2\. "Invoice for ACME": Chats/);
     expect(drafter()[0]).toMatchObject({ systemPrompt: ORGANIZER_BRIEFING, stateKey: 'draft.groups' });
     // "work" is the name of a group (renamed or not), conversation 1 is in group 1 already, 7 is not there.
     expect(r.create).toEqual([{ key: 'new-1', name: 'Clients' }]);
@@ -436,7 +436,7 @@ describe('naming new conversations', () => {
     settings.setChatTitles(true);
     fake.sorterReply = '{"title": "Check the build"}';
     const conv = newChat();
-    orchestrator['postUserMessage'](conv, 'Automatic fix', [], false, {}, undefined, { attempt: 1, of: 3 });
+    orchestrator['postUserMessage'](conv, 'Automatic fix', [], false, {}, undefined, { autoFix: { attempt: 1, of: 3 } });
     expect(conv.title).toBe('New chat');
     expect(sorter()).toHaveLength(0);
     await orchestrator.send(conv.id, 'Which build failed?');

@@ -1,4 +1,11 @@
-import { PROGRESS_STATUSES, TRACKING_LIMITS, type ProgressNote, type ProgressStatus, type ScheduleTracking } from './types';
+import {
+  PROGRESS_STATUSES,
+  TRACKING_LIMITS,
+  type ChatMessage,
+  type ProgressNote,
+  type ProgressStatus,
+  type ScheduleTracking,
+} from './types';
 
 /*
  * A schedule that tracks a goal (`ConversationSchedule.goal`): what the agents say about it. An agent
@@ -46,6 +53,10 @@ function lastBlockStart(text: string): number {
     if (!/[a-z0-9_]/.test(lower[i + 9] ?? '')) return i;
   }
   return -1;
+}
+
+export function replyBlocksGoal(reply: ChatMessage | undefined): boolean {
+  return Boolean(reply && reply.status !== 'streaming' && reply.parts.some((p) => p.type === 'progress' && p.status === 'blocked'));
 }
 
 /** A new tracking state: nothing said yet. */

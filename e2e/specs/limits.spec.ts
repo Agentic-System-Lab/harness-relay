@@ -9,6 +9,7 @@ import {
   replies,
   settled,
   startChat,
+  openNewAutomation,
 } from '../support/app';
 import { withClis } from '../support/clis';
 
@@ -73,7 +74,7 @@ test.describe('limits the environment sets', () => {
   });
 
   test("a schedule's hint gives the turn timeout RELAY_TURN_TIMEOUT_MIN sets", async ({ page }) => {
-    await page.getByRole('button', { name: 'New automation' }).click();
+    await openNewAutomation(page);
     await page.getByRole('textbox', { name: 'What should the team do?' }).fill('Check the build');
     await flowNext(page).click();
     await flowNext(page).click();

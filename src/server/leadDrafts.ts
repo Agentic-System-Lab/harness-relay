@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { validTimeZone } from '../shared/schedule';
 import {
   PROVIDERS,
+  NATIVE_OFF_SUPPORT,
+  isSubModelCli,
+  isOpenProvider,
   REVISE_REQUEST_MAX,
   cwdsOf,
   type ChecksDraftRequest,
@@ -10,6 +13,7 @@ import {
   type GroupSuggestion,
   type GroupSuggestionRequest,
   type MessageMeta,
+  type PlannedThread,
   type Provider,
   type ScheduleDraftRequest,
   type ScheduleRevision,
@@ -35,7 +39,23 @@ import {
   teamSettings,
   type PlannerContext,
 } from './planner';
-import { RUN_TMP_PREFIXES } from './protect';
+import { RUN_TMP_PREFIXES, agentProtectedReads, protectedReads } from './protect';
+import {
+  ADJUSTMENT_BRIEFING,
+  ADJUSTMENT_SCHEMA,
+  adjustmentContext,
+  adjustmentPrompt,
+  decideAdjustments,
+  type AdjustmentBoard,
+} from './projectAdjustments';
+import { projectInputs } from './projectInputs';
+import {
+  PROJECT_FILES_PLAN_BRIEFING,
+  PROJECT_PLAN_BRIEFING,
+  PROJECT_PLAN_SCHEMA,
+  buildProjectPlanPrompt,
+  decideProjectPlan,
+} from './projectPlan';
 import { SCHEDULE_BRIEFING, SCHEDULE_SCHEMA, buildSchedulePrompt, decideSchedule } from './scheduleDraft';
 import { DATA_DIR, type SettingsStore } from './settings';
 import type { Store } from './store';
@@ -55,7 +75,7 @@ import { serverTimeZone, validDirectories, validateAgents, validateChecks } from
  * stops it too.
  */
 
-export type DraftKind = 'template' | 'checks' | 'schedule' | 'groups';
+export type DraftKind = 'template' | 'checks' | 'schedule' | 'groups' | 'project';
 
 /** What the drafts need of the planner: what the lead may staff a team with (`PlannerSource.context`). */
 export interface DraftPlanner {
@@ -70,7 +90,17 @@ interface DraftRun {
   outputSchema: OutputSchema;
   /** The folders it reads (team checks' project; the first is where it runs); none: an empty one of its own. */
   cwds?: string[];
+  projectGroup?: string;
+  /** A board review reads only the supplied data in an empty folder. */
+  dataOnly?: boolean;
   signal?: AbortSignal;
+}
+
+/** A project's plan as the lead agent made it, and what its run cost. */
+export interface ProjectPlanDraft {
+  direction: string;
+  threads: PlannedThread[];
+  meta: MessageMeta;
 }
 
 interface DraftAnswer {
@@ -215,7 +245,8 @@ export class LeadDrafts {
   async groups(input: Partial<Record<keyof GroupSuggestionRequest, unknown>>, signal?: AbortSignal): Promise<GroupSuggestion> {
     const request = input.request === undefined || input.request === null || input.request === '' ? '' : requestOf(input.request);
     const groups = this.store.listGroups();
-    const heads = this.store.familyHeads(ORGANIZE_LIMITS.conversations);
+    // A task group's threads stay where they are: only the user moves them, with its warning.
+    const heads = this.store.familyHeads(ORGANIZE_LIMITS.conversations).filter((h) => !groups.find((g) => g.id === h.groupId)?.task);
     if (!heads.length) throw new HttpError(400, t().groupsNothingToOrganize);
     const conversations = heads.map((h) => ({ id: h.id, title: h.title, group: groups.findIndex((g) => g.id === h.groupId) }));
     const answer = await this.run({
@@ -226,6 +257,34 @@ export class LeadDrafts {
       signal,
     });
     return this.decide(() => ({ ...decideOrganize(answer.raw, groups, conversations), meta: answer.meta }));
+  }
+
+  /**
+   * A new project's chats: the direction the lead agent would take and the chats it plans, each with its
+   * title, what it handles and its first message (`projectPlan.ts`), in a fresh folder with the goal's attachments.
+   */
+  async project(o: { groupId: string; name: string; goal: string; request?: string }, signal?: AbortSignal): Promise<ProjectPlanDraft> {
+    const answer = await this.run({
+      key: `project.${o.groupId}`,
+      projectGroup: o.groupId,
+      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request),
+      systemPrompt: PROJECT_PLAN_BRIEFING,
+      outputSchema: PROJECT_PLAN_SCHEMA,
+      signal,
+    });
+    return this.decide(() => ({ ...decideProjectPlan(answer.raw), meta: answer.meta }));
+  }
+
+  async adjustments(board: AdjustmentBoard, request: string, signal: AbortSignal) {
+    const answer = await this.run({
+      key: `adjustments.${board.groupId}`,
+      dataOnly: true,
+      prompt: adjustmentPrompt(adjustmentContext(board), request),
+      systemPrompt: ADJUSTMENT_BRIEFING,
+      outputSchema: ADJUSTMENT_SCHEMA,
+      signal,
+    });
+    return this.decide(() => decideAdjustments(answer.raw, board));
   }
 
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */
@@ -268,7 +327,8 @@ export class LeadDrafts {
     const stopped = () => new HttpError(409, t().draftStopped);
     if (signal.aborted) throw stopped();
     const lead = this.settings.lead;
-    const own = d.cwds?.length ? undefined : questionDir(this.tmp);
+    const inputs = d.projectGroup ? projectInputs(this.store, d.projectGroup) : undefined;
+    const own = inputs ?? (d.cwds?.length ? undefined : questionDir(this.tmp));
     const started = Date.now();
     let reply = '';
     try {
@@ -276,11 +336,21 @@ export class LeadDrafts {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...(d.dataOnly
+          ? { nativeOff: [...NATIVE_OFF_SUPPORT[lead.provider]], nativeItems: {}, nativeOn: [] }
+          : this.settings.runNative(lead.provider, lead.account, 'read-only')),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: d.prompt,
-        systemPrompt: d.systemPrompt,
-        outputSchema: d.outputSchema,
+        prompt: d.prompt + (inputs?.prompt ?? ''),
+        ...(inputs
+          ? {
+              protectedPaths: (isOpenProvider(lead.provider) ? protectedReads : agentProtectedReads)({
+                projectInputDenials: inputs.denied,
+              }),
+            }
+          : {}),
+        ...(inputs?.images.length ? { images: inputs.images } : {}),
+        systemPrompt: inputs ? PROJECT_FILES_PLAN_BRIEFING : d.systemPrompt,
+        ...(d.dataOnly && isSubModelCli(lead.provider) ? { toolless: true } : { outputSchema: d.outputSchema }),
         cwd: d.cwds?.[0] ?? own!.cwd,
         ...(d.cwds && d.cwds.length > 1 ? { addDirs: d.cwds.slice(1) } : {}),
         stateKey: stateKeys.draft(d.key),
