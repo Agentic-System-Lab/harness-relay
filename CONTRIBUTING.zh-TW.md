@@ -79,6 +79,19 @@ npm run dev        # API 在 :8789（檔案變更時重啟）+ 介面在 http://
 - 專案裡的對話在專案資料夾裡工作，每個團隊在自己對它的 worktree 裡（`src/server/projectFolders.ts`）：完全存取以外，它們的執行都不寫入專案資料夾，每次執行也都讀不到其他對話的 worktree，以及專案裡檔名表示存著密鑰的檔案（`projectDenials()`）。對話的成果只能經過 Harness Relay 的分享進到專案資料夾（`Orchestrator.shareWork()`），看起來含有密鑰（只有使用者能越過，成員永遠不行）、另一個對話正在那裡寫入時，或和專案衝突的變更會被拒絕；Harness Relay 在專案資料夾和對話的 worktree 裡只寫檔案，從不寫它們的 `.git`，除了它自己新建的 repository 的 `info/exclude`。
 - Harness Relay 自己的 git 指令（`src/server/workspace.ts` 的 `git()`）在任何沙箱之外執行，而 agent 可能寫得到工作 repository 的 `.git`：所以 Harness Relay 不在那裡寫入任何東西。它的快照、保留快照的 ref 與平行 worktree 的結果，都寫進它資料夾裡自己的 repository（`repoStore()`，`data/repos/`），那個 repository 讀取工作 repository 的 objects；平行 worktree 或檢查樹是給在那裡工作的人自己的 repository，由 Harness Relay 建立，之後不再寫入。請保持這樣，並在 `test/workspace.test.ts` 測試。
 
+### 形式化驗證（Bend）
+
+Harness Relay 使用 [Bend 2](https://github.com/bendlang/bend) 維護安全性邊界與狀態機不變量的形式化模型（`bend/*.bend`）、定律（`LAWS.bend`）與機械證明（`PROOF.bend`）。只要你的修改新增或調整以下任一類行為，請在同一個 pull request 一併更新 Bend 規格與證明：
+
+- **權限、核准與沙箱**：權限等級、「替我核准」的排除與審查規則、`allowRules`、沙箱要求、受保護資料夾，或 worktree／路徑隔離；
+- **安全性、驗證、密鑰與路徑邊界**：`/api/` 的 Host／Origin／JSON／登入／`BROWSER_LOADS` 規則、webhook／OAuth／推播驗證、固定指令的釘選與密鑰、密鑰掃描與遮蔽，或路徑／符號連結／`.git` 隔離；
+- **自主執行上限與訊息來源**：由 Harness Relay 自行產生的訊息種類（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 判定，或連續喚醒／重試／自動修復上限（確保不同自主來源不會互相重置計數器造成無限迴圈）；
+- **多實體狀態機、擁有權與原子性**：專案進出確認（`confirmTask`）與群組整理限制、使用者與 agent 的欄位擁有權（`task_purpose`、卡片 `notes`、長期記憶筆記）、多步驟還原與先驗證再產生副作用的規則、回合排程／引導／佇列／暫停／`[PASS]` 規則、團隊檢查狀態與設定變更閘門，或通知／發布轉換規則。
+
+純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全與狀態機不變量的調整，**不需要**加上 Bend。
+
+需要 Bend 時：更新對應的 `bend/*.bend`、`LAWS.bend`、`PROOF.bend`（不可含 `@unsafe` 或 `?TODO`），並在 `test/bend-verify.test.ts` 補上編譯後 `.mjs` 與 TypeScript 實作的交叉比對，然後執行 `npm run bend:check`（在 macOS／Linux／WSL 可用 `curl -fsSL https://bend-lang.com/install.sh | sh` 安裝 Bend 2；詳見[開發者說明 → 形式化驗證（Bend）](docs/developer-guide.zh-TW.md#形式化驗證bend)）。
+
 ### 資料庫
 
 要修改 schema，請在 `src/server/db.ts` 的 `MIGRATIONS` 最後新增一段 SQL；不要修改已發布的遷移。接著更新 `store.ts` / `settings.ts` 中的資料列型別與查詢，以及 `test/store.test.ts` 的測試。
@@ -128,6 +141,7 @@ npm run format:check   # npm run format 會修正它找到的地方
 npm run typecheck
 npm test
 npm run build
+npm run bend:check     # 修改到 Bend 涵蓋的不變量或 *.bend 檔時（macOS／Linux／WSL 且已安裝 Bend 2）
 ```
 
 如果修改了介面、HTTP API、協調器或轉接器，也請執行端對端測試：`npm run test:e2e`（第一次先執行 `npm run test:e2e:install`）。如果修改了轉接器、沙箱或模型來源，而且你有自己的模型伺服器，也請盡量在各系統上用真正的 CLI 執行實機測試（`npm run test:e2e:live`；見開發者指南「實機測試」）。

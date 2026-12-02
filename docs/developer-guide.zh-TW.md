@@ -18,6 +18,10 @@
 ## 專案結構
 
 ```text
+LAWS.bend                  涵蓋 Harness Relay 各子系統的 Bend 2 形式化不變量定律
+PROOF.bend                 對應 LAWS.bend 每一條定律的機械證明（不含 @unsafe 與 ?TODO）
+bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features）
+scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將每個 `bend/*.bend` 模組編譯為 `.mjs`
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
   shared/apps.ts           常用 App 目錄、託管連接器識別碼與草稿可用狀態
@@ -935,6 +939,28 @@ Teams 列使用 Microsoft Graph PowerShell 官方的裝置登入，與 Outlook �
 
 Notion 和 Heptabase 的官方 MCP 位址固定在 `src/shared/apps.ts`，沿用伺服器探索、動態註冊、PKCE 與憑證儲存。目錄中的伺服器成功登入後才提供給支援的助理；重試與改名會保留同一筆。Teams 的 Graph PowerShell 權杖保存在登入程序內。Windows 上，SDK 會共用 PowerShell 設定檔的帳號提示，可能保留帳號名稱及租用戶 ID，登入時會保護原有的提示檔。GitHub 沿用 gh 裝置登入，Obsidian 在工具庫儲存每個筆記庫的 ID 和解析後的完整路徑。獲准使用 Obsidian 工具組的助理都可存取所有已連結的筆記庫。Drive、Teams、GitHub 與 Obsidian 的查詢使用 gateway 的讀取等級。`obsidian_list_vaults` 回傳 `{ vaults: [{ id, path, available }] }`；若仍有下一頁，回應會帶有 `nextOffset`，下次以 `offset` 傳回即可續讀。`GET /api/tools` 包含所有已連結筆記庫的清單。列出資料夾、讀取筆記與提議變更都以 `vault` 傳入所選的 ID。只有一個連線時可省略；已連結多個筆記庫時必填。`obsidian_create` 與 `obsidian_edit` 還須傳入相對於筆記庫的 `path` 和完整的 Markdown `content`。這兩個工具在所有權限模式下都會將預覽加入待送出匣。使用者確認時，伺服器會依預覽再次檢查筆記庫、資料夾與目標檔案。驗證涵蓋 `test/teams-graph.test.ts`、`test/oauth-mail.test.ts`、`test/mcp-oauth.test.ts`、`test/tools.test.ts`、`test/app.test.ts`，以及 `e2e/specs/oauth.spec.ts`、`e2e/specs/teams.spec.ts` 和 `e2e/specs/mcp-oauth.spec.ts` 的設定頁流程。
 
+## 形式化驗證（Bend）
+
+Harness Relay 將 TypeScript 測試搭配 [Bend 2](https://github.com/bendlang/bend) 形式化規格（`bend/*.bend`）、定律（`LAWS.bend`）與機械證明（`PROOF.bend`）一起使用。
+
+```bash
+npm run bend:check                          # 檢查 PROOF.bend（ALL PROOFS CHECK）並將 bend/*.bend 編譯為 .mjs
+npx tsx scripts/bend-check.ts --verdict     # 以 Lean 驗證過的 BendTT 核心再次驗算證明（需安裝 Lean 4）
+```
+
+在 macOS、Linux 或 WSL 可用 `curl -fsSL https://bend-lang.com/install.sh | sh` 安裝 Bend 2（執行 `bend guide` 可閱讀完整語言指南）。
+
+**哪些改動必須補上或更新 Bend：**
+
+- 權限等級、「替我核准」規則、`allowRules`、沙箱強制條件、受保護資料夾或 worktree 隔離（`bend/permissions.bend`、`bend/projects.bend`）。
+- HTTP 登入／Host／Origin／JSON／`BROWSER_LOADS` 閘門、推播／OAuth／webhook 驗證、固定指令釘選與密鑰、密鑰掃描與遮蔽，或路徑／`.git`／符號連結隔離（`bend/security.bend`、`bend/projects.bend`）。
+- Harness Relay 自行產生的訊息來源（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 規則，或連續喚醒／重試／自動修復上限（`bend/permissions.bend`、`bend/projects.bend`、`bend/orchestrator.bend`、`bend/automations.bend`）。
+- 多實體狀態機、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`[PASS]` 規則、團隊檢查狀態與設定閘門，或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
+
+**哪些改動不需要 Bend：** 純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全性或狀態機不變量的排版調整。
+
+維持 Bend 模型與 TypeScript 程式碼一致：`LAWS.bend` 中的每條定律都必須在 `PROOF.bend` 中完成證明（不可使用 `@unsafe` 或 `?TODO`），並由 `test/bend-verify.test.ts` 將 Bend 模組編譯成 `.mjs` 後與真實 TypeScript 函式做執行期交叉比對（在沒有安裝 `bend` 的 CI 或 Windows 環境會自動略過）。
+
 ## 測試
 
 ```bash
@@ -1233,6 +1259,8 @@ npx vitest test/store.test.ts
 - `test/e2e-fakes.test.ts`：端對端測試的假 CLI（`e2e/fake-cli/`），照 `e2e/support/fake-cli.ts` 的方式打包，並依檔名以每個 CLI 的身分執行：十二個 CLI 各有一個模組，名稱、標籤與版本和 Harness Relay 及 spec 的資料（`e2e/support/clis/`）一致，也會回答 `--version`（照 Harness Relay 的讀法讀取，略過版本後面的句點，Copilot 就會印出一個），或用 CLI 自己的說法回答測試寫在紀錄檔旁 `fake-version/<cli>` 的版本；拒絕以不是 CLI 的名稱執行；每次啟動都以 provider id 記下，並附上家目錄；慢回覆分散在它的時間內串流，好幾段的回覆一段接一段（段落比片段多時，多的放在第一個片段，一個都不少）；假首席 agent 為每個 CLI 取的成員名稱和測試用的一樣；不能寫紀錄檔的地方（像在 Harness Relay 自己的沙箱裡），改把紀錄送到假端點（`E2E_FAKE_LOG_URL`）；`e2e/specs/windows.spec.ts` 的 Windows 啟動器照 `src/server/winLaunch.ts` 的方式啟動（Cursor 的是它的 Node 與腳本，Cline 與 Pi 給 Node 腳本的 npm shim 是 PATH 上的 Node 加上它的腳本，OpenCode 的是它指向的程式）；以及測試伺服器的資料資料夾短到放得下沙箱的 socket，照伺服器的算法（`DATA_DIR_MAX` 對照 `hostTmpRefusal()`）。
 - `test/quickstart.test.ts`：使用者複製的指令在任何 shell 都能執行：npm scripts 不用 Unix 的方式設定環境變數（npm 在 Windows 上用 cmd.exe 執行），首頁、README 與使用指南不用 `&&` 串接指令（Windows PowerShell 5.1 不接受），README 的快速開始從 clone 開始並執行建置好的 app（先 `npm run build` 再 `npm start`，登入連結在 <http://127.0.0.1:8787>）。首頁安裝的是桌面 app：各系統的下載按鈕，沒有指令區塊也沒有 `git clone`，`npm run dev` 與 `npm start` 各出現一次，並連到 README 的快速開始。也測試中文文件裡沒有網址直接接著中文字，否則 GitHub 會把後面的字一起變成連結（請寫成 `<http://…>`）。
 - `test/devcontainer.test.ts`：GitHub Codespaces 的 dev container（`.devcontainer/`）：轉發 `npm start` 聽的 port 並執行它自己的 script；容器選項正好是 bubblewrap 需要的、沒有多給（沒有 `privileged`、capability、mount 或 `init`；feature 只有 sshd 與 GitHub CLI）；`setup.sh` 在 `updateContentCommand` 裡執行（所以 prebuild 每次更新時也會執行），安裝七個非開源的 CLI（npm 的，以及各家自己的安裝程式：先完整下載、失敗時再試、不給它任何輸入，再連結到 `/usr/local/bin`），不裝任何開源 agent；用替身 `sudo`、`curl`、`npm` 與 `mktemp` 執行 `setup.sh`：它在第一個安裝程式之前就開始 npm 的安裝，讓它在各家的安裝程式一個接一個執行時同時進行，npm 的輸出在它們之後印出；npm 安裝失敗時（其餘都裝好之後）它也失敗，某個安裝程式下載不到或失敗時它也失敗並停掉 npm 的安裝（結束狀態是那個安裝程式的，npm 已經裝完時也一樣），而且不在 `TMPDIR` 留下任何東西；用替身 `npm` 與 `curl` 執行 `start.sh`：它向伺服器的預設位址（`DEFAULT_HOST`）確認是否已有伺服器在執行，沒有就啟動它，把 codespace 的網址加進 `RELAY_ALLOWED_HOSTS`，並把登入連結（以及伺服器的 stderr）印成那個網址、旁邊附上登入碼，已在執行則印出 `npm run login` 改寫後的連結、不含 Vite 的；它保留原有的允許主機、在沒有載入設定檔的 shell 裡只從 Codespaces 的檔案讀它要的名稱，不在 codespace 時什麼都不改。建立頁不列出建議的 secret。`count.sh`（它的 `postCreateCommand`，prebuild 裡從不執行）在自己的 checkout 裡用替身 `curl` 執行：對網站的鏡像的 `/codespaces` 送一個空的 `POST`（連線最多 3 秒、總共最多 5 秒），並在 `data/`（git 忽略）留下記號，重建時就不再計數；只算這個 repo（`GITHUB_REPOSITORY`）在 `latest-release`（發佈 workflow 的 `CODESPACES_BRANCH`）上的，fork 或其他分支的都不算，`MIRROR` 是空的時也不送；鏡像沒能計數時下次再試，而且從不失敗；`DO_NOT_TRACK` 有設（`0` 除外）時什麼都不送並說明，不在 codespace 時也什麼都不送（用 `bash`；Windows 上略過）。
+- `test/bend-verify.test.ts`：Bend 2 形式化驗證（`LAWS.bend`、`PROOF.bend`、`bend/*.bend`、`scripts/bend-check.ts`）：執行 `bend PROOF.bend`（`ALL PROOFS CHECK`），將全部 7 個 Bend 模組編譯為 `.mjs`，並將編譯出的 JS 結果與真實 TypeScript 實作（`permissionLevel`、`levelSettings`、`approvalsOf`、`neverReviewed`、`nothingToReview`、`userMessages`、`notesKept`、`checkReorganize`、`wakesInARow`、`jobWakesInARow`）逐一交叉比對；未安裝 `bend` 時自動略過。
+- `test/bend-security-regressions.test.ts`：Bend 2 審計查出的 8 項安全性與正確性漏洞回歸測試：合成 `taskWake`／`autoFix`／`job` 訊息在 `approvalReview`、`reviewer`、`planner`、`prompt`、`followUp` 與 `suggestions` 中的歸屬；`wakesInARow` 與 `jobWakesInARow` 互不重置計數；`secretsInChange` 的目錄段、C-quoted 路徑、超過 1 MB 的 diff、`++ ` hunk 偽造與二進位 NUL 位元組掃描；`checkReorganize` 拒絕重新命名專案；兩階段原子移動（`moveFamilyToProject`）；`ENV_FILE`／`.git` 不分大小寫與 `copyChatFiles` 的懸空符號連結防護；`projectDenials`／`jobPlace` 的同專案 worktree 預先保留與 `privateRoots` 隔離；以及 `PUT /api/groups/:id/task` 先驗證再建立資料夾或執行 `git init`。
 
 接下來適合補上的：
 

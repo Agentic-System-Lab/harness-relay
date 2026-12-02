@@ -442,6 +442,8 @@ export function checkReorganize(
     const id = String(r.id ?? '');
     const g = taken.find((x) => x.id === id && groups.some((o) => o.id === id));
     if (!g) throw new HttpError(404, t().groupNotFound);
+    // A project's name is the user's to change directly, not through Organize groups.
+    if (g.task) throw new HttpError(409, t().taskReorganizeRefused);
     const name = validGroupName(r.name, taken, id);
     g.name = name;
     rename.push({ id, name });

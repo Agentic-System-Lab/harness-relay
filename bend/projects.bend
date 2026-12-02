@@ -1,0 +1,260 @@
+import Base
+
+# Formal model of Harness Relay Projects / Task Groups (`claude/awesome-fermi-s0qm50`).
+# Mirrors src/server/taskGroups.ts, src/server/projectFolders.ts, src/server/grouping.ts,
+# src/server/store.ts, and src/server/orchestrator.ts project operations.
+
+type GroupKind is Data:
+  NoGroup{}
+  PlainGroup{}
+  ProjectGroup{}
+
+def is_project(g: GroupKind) -> Bool:
+  match g:
+    case ProjectGroup{}:
+      True{}
+    case PlainGroup{}:
+      False{}
+    case NoGroup{}:
+      False{}
+
+# Whether moving a conversation family from `from_g` to `to_g` crosses a project boundary.
+# Mirrors `changesTask()` in src/server/taskGroups.ts.
+def changes_task(from_g: GroupKind, to_g: GroupKind, same_id: Bool) -> Bool:
+  match from_g to_g same_id:
+    case _ _ True{}:
+      False{}
+    case ProjectGroup{} _ False{}:
+      True{}
+    case _ ProjectGroup{} False{}:
+      True{}
+    case _ _ False{}:
+      False{}
+
+# Server gate for `PUT /api/conversations/:id/group`.
+def can_move_group(from_g: GroupKind, to_g: GroupKind, same_id: Bool, confirm_task: Bool, family_running_into_root: Bool) -> Bool:
+  match confirm_task family_running_into_root:
+    case _ True{}:
+      False{}
+    case True{} False{}:
+      True{}
+    case False{} False{}:
+      Bool.not(changes_task(from_g, to_g, same_id))
+
+# Lead auto-sorter (`AutoGrouper` + `Store.sortIntoGroup`) NEVER places a chat into a project.
+def can_auto_sort(target: GroupKind) -> Bool:
+  match target:
+    case ProjectGroup{}:
+      False{}
+    case PlainGroup{}:
+      True{}
+    case NoGroup{}:
+      True{}
+
+# Reorganize (`checkReorganize` + `decideOrganize`) NEVER moves into/out of a project
+# AND NEVER renames a project.
+def can_reorganize_move(from_g: GroupKind, to_g: GroupKind) -> Bool:
+  match from_g to_g:
+    case ProjectGroup{} _:
+      False{}
+    case _ ProjectGroup{}:
+      False{}
+    case _ _:
+      True{}
+
+def can_reorganize_rename(target: GroupKind) -> Bool:
+  match target:
+    case ProjectGroup{}:
+      False{}
+    case PlainGroup{}:
+      True{}
+    case NoGroup{}:
+      False{}
+
+# Group placement for a new branch vs a new topic (`Store.placeBranch`).
+# A new topic NEVER joins a project by itself; an ordinary branch stays in its family's group.
+def place_branch_group(is_topic: Bool, source_group: GroupKind) -> GroupKind:
+  match is_topic source_group:
+    case True{} ProjectGroup{}:
+      NoGroup{}
+    case True{} g:
+      g
+    case False{} g:
+      g
+
+# Group placement for a new chat opened by a schedule (`Orchestrator.sendInNewChat`).
+# Unattended automation chats NEVER join a project by themselves.
+def place_scheduled_chat_group(source_group: GroupKind) -> GroupKind:
+  match source_group:
+    case ProjectGroup{}:
+      NoGroup{}
+    case PlainGroup{}:
+      PlainGroup{}
+    case NoGroup{}:
+      NoGroup{}
+
+# Ownership of task purpose and task card notes (`user` vs `agent`).
+type Owner is Data:
+  OwnerNone{}
+  OwnerAgent{}
+  OwnerUser{}
+
+type Actor is Data:
+  ActorUser{}
+  ActorAgent{}
+
+type WriteOutcome is Data:
+  Written{}
+  KeptUser{}
+
+# Mirrors `Store.setTaskPurpose()` and `notesKept()` in src/server/store.ts:
+# An agent NEVER overwrites user-written purpose or user-written card notes.
+def write_owned_field(current: Owner, actor: Actor) -> WriteOutcome:
+  match current actor:
+    case OwnerUser{} ActorAgent{}:
+      KeptUser{}
+    case _ _:
+      Written{}
+
+# Project folder isolation: a chat working in a project's folder NEVER writes directly
+# to the project root, and its working directory is fixed.
+def project_writes_in_root(in_project_folder: Bool) -> Bool:
+  Bool.not(in_project_folder)
+
+def can_change_project_cwd(in_project_folder: Bool, cwd_changed: Bool, has_extra_cwds: Bool) -> Bool:
+  match in_project_folder cwd_changed has_extra_cwds:
+    case True{} True{} _:
+      False{}
+    case True{} _ True{}:
+      False{}
+    case _ _ _:
+      True{}
+
+# Secret path segment detection across ALL segments of a relative path
+# (catches both secret filenames like `.env` and files inside secret directories like `secrets/app.json`).
+type PathSeg is Data:
+  NormalSeg{}
+  SecretSeg{}
+
+def path_has_secret_segment(segs: List<&2, PathSeg>) -> Bool:
+  match segs:
+    case Nil{}:
+      False{}
+    case Con{SecretSeg{}, _}:
+      True{}
+    case Con{NormalSeg{}, rest}:
+      path_has_secret_segment(rest)
+
+# Sharing a chat's worktree back into the project root (`Orchestrator.shareWork()`).
+type ShareResult is Data:
+  ShareShared{}
+  ShareSkippedNothing{}
+  ShareSkippedNoFolder{}
+  ShareRefusedSecret{}
+  ShareRefusedBusy{}
+  ShareRefusedConflict{}
+
+def share_after_secret(has_conflict: Bool, root_busy: Bool) -> ShareResult:
+  match has_conflict root_busy:
+    case _ True{}:
+      ShareRefusedBusy{}
+    case True{} False{}:
+      ShareRefusedConflict{}
+    case False{} False{}:
+      ShareShared{}
+
+# An agent share (`by_user = False{}`) NEVER passes `force`: detected secrets ALWAYS refuse.
+def share_work_decision(
+  in_project_folder: Bool,
+  has_changes: Bool,
+  has_secret: Bool,
+  by_user: Bool,
+  user_force: Bool,
+  root_busy: Bool,
+  has_conflict: Bool
+) -> ShareResult:
+  match in_project_folder has_changes has_secret by_user user_force:
+    case False{} _ _ _ _:
+      ShareSkippedNoFolder{}
+    case True{} False{} _ _ _:
+      ShareSkippedNothing{}
+    case True{} True{} True{} False{} _:
+      ShareRefusedSecret{}
+    case True{} True{} True{} True{} False{}:
+      ShareRefusedSecret{}
+    case True{} True{} True{} True{} True{}:
+      share_after_secret(has_conflict, root_busy)
+    case True{} True{} False{} _ _:
+      share_after_secret(has_conflict, root_busy)
+
+# Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
+# Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting
+# consecutive agent task wakes so they can never reset the cap.
+type WakeMsg is Data:
+  MsgHuman{}
+  MsgUserTaskWake{}
+  MsgAgentTaskWake{}
+  MsgJobWake{}
+  MsgAutoFix{}
+  MsgAgentOrSystem{}
+
+# Messages ordered newest-first (tail-to-head scan, matching `wakesInARow`).
+def wakes_in_a_row(msgs_rev: List<&2, WakeMsg>) -> Nat:
+  match msgs_rev:
+    case Nil{}:
+      0n
+    case Con{MsgAgentTaskWake{}, rest}:
+      1n+wakes_in_a_row(rest)
+    case Con{MsgJobWake{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgAutoFix{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgAgentOrSystem{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgHuman{}, _}:
+      0n
+    case Con{MsgUserTaskWake{}, _}:
+      0n
+
+# Two-phase family move into a project with a folder (`Orchestrator.moveFamilyToProject()`):
+# DB group/task metadata and settings are committed ONLY if every moving chat prepared cleanly.
+type FamilyMoveOutcome is Data:
+  MoveCommitted{}
+  MoveAbortedNoMutation{}
+
+def family_move_outcome(all_prepared_ok: Bool) -> FamilyMoveOutcome:
+  match all_prepared_ok:
+    case True{}:
+      MoveCommitted{}
+    case False{}:
+      MoveAbortedNoMutation{}
+
+# `PUT /api/groups/:id/task` side-effect gate: mkdirSync / git init NEVER execute
+# if `goal` is invalid/missing or `root` conflicts with an existing root or another project.
+def may_init_project_root(goal_valid: Bool, root_conflict: Bool, root_taken: Bool, inside_other_repo: Bool) -> Bool:
+  Bool.and(goal_valid,
+    Bool.and(Bool.not(root_conflict),
+      Bool.and(Bool.not(root_taken), Bool.not(inside_other_repo))))
+
+# Whether a project message wakes a target chat.
+# Broadcast messages (`is_direct = False{}`) NEVER wake.
+# Agent wakes are capped at 3 in a row (`wakes < 3n`).
+def can_wake_thread(
+  is_direct: Bool,
+  by_user: Bool,
+  wakes: Nat,
+  is_running: Bool,
+  is_paused: Bool,
+  has_queue: Bool,
+  stopped_last: Bool,
+  has_team: Bool
+) -> Bool:
+  match is_direct:
+    case False{}:
+      False{}
+    case True{}:
+      match by_user:
+        case True{}:
+          Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))
+        case False{}:
+          Bool.and(Nat.is_lt(wakes, 3n), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team)))))

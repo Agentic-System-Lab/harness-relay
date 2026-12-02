@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type {
@@ -560,10 +560,12 @@ type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
 
 /**
  * Whether the user sent a message themselves (typed it, or answered a card): not their automation's
- * (`scheduled`), nor what Harness Relay sent for a background job's end. One of these reaching a run says
- * they are here.
+ * (`scheduled`), nor what Harness Relay sent by itself (a background job's end, an automatic team-check
+ * fix, an agent-initiated project wake, or a lead-written exploration prompt). One of these reaching a
+ * run says they are here.
  */
-const byUser = (m: ChatMessage): boolean => !m.scheduled && m.eventSource !== 'job';
+const byUser = (m: ChatMessage): boolean =>
+  !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !m.suggested && !(m.taskWake && !('byUser' in m.taskWake));
 
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
 function sendFailure(err: unknown): ScheduledSend {
@@ -2118,12 +2120,16 @@ export class Orchestrator {
    */
   private jobPlace(conv: Conversation, cwd: string, addDirs: string[]): JobPlace {
     const unsandboxed = conv.settings.permission === 'full';
+    const worktreesDir = join(DATA_DIR, 'worktrees');
+    if (!unsandboxed) mkdirSync(worktreesDir, { recursive: true, mode: 0o700 });
     return {
       cwd,
       extraCwds: addDirs,
       unsandboxed,
       protectedPaths: unsandboxed ? [] : [...protectedReads({ platform: this.jobs.platform }), ...this.projectDenials(conv)],
-      privateRoots: unsandboxed ? [] : privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()),
+      privateRoots: unsandboxed
+        ? []
+        : [...privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()), worktreesDir],
     };
   }
 
@@ -3661,6 +3667,84 @@ export class Orchestrator {
     return chat.id;
   }
 
+  /** Reserves a chat's own directory under `data/worktrees/` so sibling runs can deny it before its first write turn. */
+  private ensureWorktreeSlot(convId: string): void {
+    mkdirSync(join(DATA_DIR, 'worktrees', convId), { recursive: true, mode: 0o700 });
+  }
+
+  /**
+   * Moves a conversation family to `groupId` (`null`: Chats). When entering a project with a folder (`root`),
+   * prepares every moving chat's worktree and copies its files FIRST so any failure (e.g. 413 copy limit)
+   * leaves the database group, prior project metadata, and every chat's settings untouched.
+   */
+  async moveFamilyToProject(convId: string, groupId: string | null, root?: string): Promise<void> {
+    if (!root) {
+      this.store.moveToGroup(convId, groupId);
+      return;
+    }
+    const family = this.store.family(convId);
+    const moving = family.filter((id) => {
+      const s = this.store.get(id)?.settings;
+      return Boolean(s && (s.cwd !== root || s.extraCwds?.length));
+    });
+    if (moving.some((id) => this.isBusy(id) || this.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
+    // Reserve every moving chat for the full async preparation + commit window so no run, settings change,
+    // or deletion can interleave between copying files and committing the group move.
+    const releases = moving.map((id) => this.reserve(id));
+    const prepared: { conv: Conversation; createdWt?: AgentWorktree; copied: number }[] = [];
+    const rollback = async () => {
+      for (const p of prepared) {
+        if (p.createdWt) await this.dropProjectWorktree(p.conv, p.createdWt).catch(() => undefined);
+      }
+    };
+    try {
+      // Prepare chats that need a fresh worktree first so a failure never dirties an existing project worktree.
+      const ordered = [...moving].sort((a, b) => {
+        const ca = this.store.get(a);
+        const cb = this.store.get(b);
+        const ha = ca && this.projectWorktree(ca, root) ? 1 : 0;
+        const hb = cb && this.projectWorktree(cb, root) ? 1 : 0;
+        return ha - hb;
+      });
+      for (const id of ordered) {
+        const conv = this.store.get(id);
+        if (!conv) continue;
+        const copyFrom = conv.settings.cwd;
+        let createdWt: AgentWorktree | undefined;
+        let copied = 0;
+        if (copyFrom && existsSync(copyFrom) && realOf(copyFrom) !== realOf(root)) {
+          const had = this.projectWorktree(conv, root);
+          const wt = await this.makeProjectWorktree(conv, root);
+          if (!had) createdWt = wt;
+          try {
+            copied = await copyChatFiles(copyFrom, wt.path, [wt.path, root]);
+          } catch (err) {
+            if (createdWt) await this.dropProjectWorktree(conv, createdWt);
+            throw err;
+          }
+        }
+        prepared.push({ conv, createdWt, copied });
+      }
+      if (moving.some((id) => this.isRunning(id) || this.deleting.has(id) || !this.store.get(id))) {
+        throw new HttpError(409, t().projectBusyMove);
+      }
+      this.store.moveToGroup(convId, groupId);
+      for (const id of family) this.ensureWorktreeSlot(id);
+      for (const p of prepared) {
+        const { extraCwds: _extra, ...rest } = p.conv.settings;
+        p.conv.settings = { ...rest, cwd: root };
+        this.store.saveMeta(p.conv);
+        if (p.copied || this.store.taskUnshared(p.conv.id) === undefined) this.store.setTaskUnshared(p.conv.id, p.copied > 0);
+        this.emitConversation(p.conv);
+      }
+    } catch (err) {
+      await rollback();
+      throw err;
+    } finally {
+      for (const release of releases) release();
+    }
+  }
+
   /**
    * Puts a chat of a project that has a folder to work in it (docs/architecture.md, "Project folders"): the
    * project's folder becomes its only working directory, where its team never writes: it works
@@ -3673,6 +3757,7 @@ export class Orchestrator {
   async giveProjectFolder(convId: string, root: string, copyFrom?: string): Promise<boolean> {
     const conv = this.store.get(convId);
     if (!conv) return false;
+    this.ensureWorktreeSlot(conv.id);
     const moves = conv.settings.cwd !== root || Boolean(conv.settings.extraCwds?.length);
     // The project's folder alone: its team's worktree of it is the one it shares back.
     const { extraCwds: _extra, ...rest } = conv.settings;
@@ -3721,6 +3806,7 @@ export class Orchestrator {
     this.store.deleteWorktree(conv.id, TEAM_WORKTREE, wt.root);
     conv.worktrees[TEAM_WORKTREE] = (conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => w !== wt);
     if (!conv.worktrees[TEAM_WORKTREE]!.length) delete conv.worktrees[TEAM_WORKTREE];
+    this.emitConversation(conv);
   }
 
   /**
@@ -3734,6 +3820,14 @@ export class Orchestrator {
       .map((w) => w.path);
     const holds = (dir: string, path: string) => path === dir || path.startsWith(dir + sep);
     const worktrees = join(DATA_DIR, 'worktrees');
+    const group = this.store.taskGroupOf(conv.id);
+    const root = group?.task?.root;
+    // Reserve sibling project threads' worktree directories now so sandboxes deny them even before their first write turn.
+    if (group && root) {
+      for (const th of this.store.taskThreads(group.id)) {
+        if (th.id !== conv.id) this.ensureWorktreeSlot(th.id);
+      }
+    }
     let theirs: string[] = [];
     try {
       theirs = readdirSync(worktrees)
@@ -3743,7 +3837,6 @@ export class Orchestrator {
     } catch {
       // No worktrees yet.
     }
-    const root = this.store.taskGroupOf(conv.id)?.task?.root;
     return [...theirs, ...(root ? secretFilesIn(root) : [])];
   }
 
@@ -4006,7 +4099,12 @@ export class Orchestrator {
       }
     } catch (err) {
       // The chats that did not start are not kept: nothing was sent in them.
-      for (const chat of made) if (!ids.includes(chat.id) && !this.runs.has(chat.id)) this.store.delete(chat.id);
+      for (const chat of made) {
+        if (!ids.includes(chat.id) && !this.runs.has(chat.id)) {
+          this.store.delete(chat.id);
+          rmSync(join(DATA_DIR, 'worktrees', chat.id), { recursive: true, force: true });
+        }
+      }
       throw err;
     }
     return ids;
@@ -4939,10 +5037,13 @@ export class Orchestrator {
         throw err;
       }
       this.hub.emit(conv.id, { type: 'message', message: msg });
-      const named = this.nameAfter(conv, msg);
-      // The first message says what the conversation is about: sort it into one of the user's groups,
-      // and name it in a few words when its title is that message's first line.
-      if (conv.messages.filter((m) => m.author.kind === 'user').length === 1) this.grouper.start(conv, questionOf(msg), named);
+      if (!marks.taskWake && !marks.autoFix) {
+        const named = this.nameAfter(conv, msg);
+        // The first message says what the conversation is about: sort it into one of the user's groups,
+        // and name it in a few words when its title is that message's first line.
+        if (conv.messages.filter((m) => m.author.kind === 'user' && !m.taskWake && !m.autoFix).length === 1)
+          this.grouper.start(conv, questionOf(msg), named);
+      }
     }
     conv.updatedAt = Date.now();
     this.store.saveMeta(conv);

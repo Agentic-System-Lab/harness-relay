@@ -17,7 +17,8 @@ import { HttpError } from './errors';
 import { t } from './i18n';
 import type { FileChange } from '../shared/types';
 import { redactKeyFormats } from './redact';
-import { DEFAULT_EXCLUDES, diffText, ensureRepo, snapshot, unignoredFiles } from './workspace';
+import { foldCase } from './validate';
+import { DEFAULT_EXCLUDES, addedLinesIn, ensureRepo, snapshot, unignoredFiles } from './workspace';
 
 /*
  * Project folders (docs/architecture.md, "Project folders"): a project's folder, its root, is a git repository and
@@ -58,7 +59,7 @@ export function secretFile(name: string): boolean {
 export async function projectRoot(dir: string): Promise<string> {
   const { root } = await ensureRepo(dir);
   const real = realpathSync(dir);
-  if (root !== real) throw new HttpError(400, t().projectRootInRepo(root));
+  if (foldCase(root) !== foldCase(real)) throw new HttpError(400, t().projectRootInRepo(root));
   return root;
 }
 
@@ -102,39 +103,68 @@ export async function copyChatFiles(from: string, to: string, skip: readonly str
       continue;
     }
     if (!st.isFile()) continue;
-    if (++count > PROJECT_COPY_LIMITS.files || (bytes += st.size) > PROJECT_COPY_LIMITS.bytes) {
+    if (count + 1 > PROJECT_COPY_LIMITS.files || bytes + st.size > PROJECT_COPY_LIMITS.bytes) {
       throw new HttpError(413, t().projectCopyTooBig(PROJECT_COPY_LIMITS.files));
     }
-    copyOne(src, to, parts, st.mode & 0o777);
+    if (copyOne(src, to, parts, st.mode & 0o777)) {
+      count++;
+      bytes += st.size;
+    }
   }
   return count;
+}
+
+function lstatOrUndefined(path: string) {
+  try {
+    return lstatSync(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
 }
 
 /**
  * One file copied without following a link on either side: the source opened as it is (`O_NOFOLLOW`: a link
  * put there since it was listed is refused), and the destination's folders made one by one inside `to`, each
- * checked to be a folder and no link (a link the project holds would lead the copy elsewhere), the file made new.
+ * checked via `lstat` to be a folder and no link (including dangling symlinks), the file made new.
+ * Returns whether a destination file was written.
  */
-function copyOne(src: string, to: string, parts: readonly string[], mode: number): void {
+function copyOne(src: string, to: string, parts: readonly string[], mode: number): boolean {
   let dir = to;
   for (const part of parts.slice(0, -1)) {
     dir = join(dir, part);
-    if (!existsSync(dir)) mkdirSync(dir);
-    if (!lstatSync(dir).isDirectory()) return;
+    const st = lstatOrUndefined(dir);
+    if (!st) mkdirSync(dir);
+    else if (!st.isDirectory()) return false;
+    if (!lstatSync(dir).isDirectory()) return false;
   }
   const dest = join(dir, parts[parts.length - 1]!);
-  if (existsSync(dest) && !lstatSync(dest).isFile()) return;
+  const destSt = lstatOrUndefined(dest);
+  if (destSt && !destSt.isFile()) return false;
   const nofollow = constants.O_NOFOLLOW ?? 0;
-  const from = openSync(src, constants.O_RDONLY | nofollow | (constants.O_NONBLOCK ?? 0));
+  let from: number;
   try {
-    if (!fstatSync(from).isFile()) return;
-    const into = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | nofollow, mode);
+    from = openSync(src, constants.O_RDONLY | nofollow | (constants.O_NONBLOCK ?? 0));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ELOOP') return false;
+    throw err;
+  }
+  try {
+    if (!fstatSync(from).isFile()) return false;
+    let into: number;
+    try {
+      into = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | nofollow, mode);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ELOOP') return false;
+      throw err;
+    }
     try {
       const buf = Buffer.alloc(1024 * 1024);
       for (let n = readSync(from, buf); n > 0; n = readSync(from, buf)) writeSync(into, buf, 0, n);
     } finally {
       closeSync(into);
     }
+    return true;
   } finally {
     closeSync(from);
   }
@@ -154,7 +184,7 @@ function walk(root: string, limit = PROJECT_COPY_LIMITS.files + 1): string[] {
       if (out.length >= limit) return;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (e.name === '.git' || SKIPPED_DIRS.has(e.name)) continue;
+        if (e.name.toLowerCase() === '.git' || SKIPPED_DIRS.has(e.name)) continue;
         go(join(dir, e.name), r);
       } else if (e.isFile() && !(ENV_NAME.test(e.name) && !ENV_TEMPLATE.test(e.name))) out.push(r);
     }
@@ -187,7 +217,7 @@ export function secretFilesIn(root: string): string[] {
         out.push(path);
         continue;
       }
-      if (!e.isDirectory() || depth >= SECRET_WALK.depth || e.name === '.git' || SKIPPED_DIRS.has(e.name)) continue;
+      if (!e.isDirectory() || depth >= SECRET_WALK.depth || e.name.toLowerCase() === '.git' || SKIPPED_DIRS.has(e.name)) continue;
       go(path, depth + 1);
     }
   };
@@ -197,10 +227,14 @@ export function secretFilesIn(root: string): string[] {
 
 /**
  * What in a chat's change looks like it holds a secret, a line for each file (for the user, in their
- * language): a file added or changed whose name says so (`secretFile()`), or an added line holding a key in its
+ * language): a file added or changed whose path has any segment saying so (`secretFile()`, matching both
+ * filenames and secret directories like `secrets/` or `credentials/`), or an added line holding a key in its
  * maker's format, a private key or a bearer token (`redactKeyFormats()`), or one of `known` (the values the chat
- * knows are secret). The diff is read as git cuts it (`diffText()`): what lies past its end is not looked at.
+ * knows are secret). Each changed file is scanned on its own with `--text -U0` (`addedLinesIn()`), so neither
+ * another file's size, binary NUL bytes, git C-quoting nor `+++ ` lines inside a hunk can hide a secret.
  */
+const SECRET_SCAN_CONCURRENCY = 8;
+
 export async function secretsInChange(
   root: string,
   base: string,
@@ -209,21 +243,29 @@ export async function secretsInChange(
   known: readonly string[],
 ): Promise<string[]> {
   const found = new Map<string, string>();
+  const toScan: FileChange[] = [];
   for (const f of changed) {
-    if (f.status !== 'D' && secretFile(f.path.split('/').pop() ?? '')) found.set(f.path, t().projectSecretName(f.path));
+    if (f.status === 'D') continue;
+    if (f.path.split('/').some(secretFile)) found.set(f.path, t().projectSecretName(f.path));
+    else toScan.push(f);
   }
   const values = known.filter((v) => v.length > 0);
-  let file = '';
-  for (const line of (await diffText(root, base, head)).split('\n')) {
-    if (line.startsWith('+++ ')) {
-      file = line.startsWith('+++ b/') ? line.slice(6) : '';
-      continue;
+  let next = 0;
+  const worker = async () => {
+    while (next < toScan.length) {
+      const f = toScan[next++]!;
+      const { lines, truncated } = await addedLinesIn(root, base, head, f.path);
+      // Fail-closed if a single file's diff exceeds git capture cap (256 MB) so uninspected lines cannot slip through.
+      if (truncated || lines.some((added) => redactKeyFormats(added).hidden > 0 || values.some((v) => added.includes(v)))) {
+        found.set(f.path, t().projectSecretLine(f.path));
+      }
     }
-    if (!file || !line.startsWith('+') || found.has(file)) continue;
-    const added = line.slice(1);
-    if (redactKeyFormats(added).hidden > 0 || values.some((v) => added.includes(v))) found.set(file, t().projectSecretLine(file));
-  }
-  return [...found.values()];
+  };
+  await Promise.all(Array.from({ length: Math.min(SECRET_SCAN_CONCURRENCY, toScan.length) }, worker));
+  return changed.flatMap((f) => {
+    const note = found.get(f.path);
+    return note ? [note] : [];
+  });
 }
 
 /** What a chat's turn is told when the project's changes were brought into its team's worktree. */
