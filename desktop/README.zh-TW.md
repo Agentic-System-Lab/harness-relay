@@ -26,7 +26,7 @@ npm install --prefix desktop     # Electron、electron-builder 與 esbuild，一
 | `npm run desktop:typecheck` | 檢查 app 的型別（`desktop/tsconfig.json`） |
 | `npm --prefix desktop run format` | 用 Prettier 排版 app 的程式碼，設定和 repository 相同（`.prettierrc.json`；`desktop/.prettierignore`：它不動的檔案）；`format:check` 只檢查。根目錄的 `npm run format` 也會排版它 |
 | `npx tsx desktop/scripts/smoke.ts` | 用 app 的方式執行打包好的伺服器（以一般的 Node 代替 Electron），檢查 app 需要它做到的事，包括由 e2e 的假 CLI 回答一個問題 |
-| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行）；在 Windows 上設定 `RELAY_CHECK_WSL=1` 時，還會跑 `--smoke-test-wsl`，讓伺服器在 WSL2 中執行（用檢查自己的發行版，下載 Ubuntu 與 Node.js，結束後移除；也檢查以小寫拼寫的 Windows AppData 會拒絕編輯模式，以及那裡啟動不了 Windows 程式）。兩者都要寫出報告才算通過 |
+| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行）；在 Windows 上設定 `RELAY_CHECK_WSL=1` 時，還會跑 `--smoke-test-wsl`，讓伺服器在 WSL2 中執行（用檢查自己的發行版，下載 Ubuntu 與 Node.js，結束後移除；也檢查以小寫與短檔名拼寫的 Windows AppData 都會拒絕編輯模式，以及那裡關掉了 interop、`cmd.exe` 啟動不了）。兩者都要寫出報告才算通過 |
 
 有 Harness Relay 從 `desktop/release/` 執行時，`npm run desktop:dist` 會拒絕開始：請先結束它，或用 `-- --output <資料夾>` 建置。要和自己的資料分開試用建置結果，見[開發者說明](../docs/developer-guide.zh-TW.md#桌面-app)中「和自己的資料分開試用」的說明。
 

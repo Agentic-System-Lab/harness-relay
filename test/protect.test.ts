@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   driveFolderId,
@@ -521,6 +521,45 @@ describe("Windows' own folders, for a server the desktop app runs in WSL2", () =
       expect(agentFolderOverlap(join(drive, 'users/ann/Projects/app'), o)).toBeUndefined();
       // Off the drives, a spelling is the folder's own.
       expect(agentFolderOverlap(join(root, 'elsewhere/Users/ann'), o)).toBeUndefined();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a protected folder not made yet under another spelling too, asking for each folder once',
+    () => {
+      const drive = join(root, 'mnt/c');
+      const documents = join(winHome, 'Documents');
+      mkdirSync(join(documents, 'projects/app'), { recursive: true });
+      // PowerShell 7 never used: its folder is not there.
+      const powershell = join(documents, 'PowerShell');
+      // Windows' lookup: each name found in any letter case, a folder's real path its identity, none for what is not there.
+      const windows = (p: string) => {
+        if (!p.startsWith(drive)) return undefined;
+        let at = drive;
+        for (const name of relative(drive, p).split(sep).filter(Boolean)) {
+          const found = readdirSync(at).find((n) => n.toLowerCase() === name.toLowerCase());
+          if (!found) return undefined;
+          at = join(at, found);
+        }
+        return at;
+      };
+      const asked: string[] = [];
+      const o = {
+        home: join(root, 'linux-home'),
+        env: { RELAY_WINDOWS_PROTECTED: JSON.stringify([appData, powershell]) },
+        agentHome: join(root, 'linux-home/relay-agents'),
+        folderId: (p: string) => {
+          asked.push(p);
+          return windows(p);
+        },
+      };
+      expect(agentFolderOverlap(join(drive, 'users/ann/documents/powershell'), o)).toBe(powershell);
+      expect(agentFolderOverlap(join(drive, 'USERS/Ann/Documents/POWERSHELL/Modules'), o)).toBe(powershell);
+      expect(agentFolderOverlap(join(drive, 'users/ann/documents'), o)).toBe(powershell);
+      asked.length = 0;
+      expect(agentFolderOverlap(join(drive, 'users/ann/documents/projects/app'), o)).toBeUndefined();
+      // Over 9P each look takes about a millisecond: each folder once in a check.
+      expect(new Set(asked).size).toBe(asked.length);
     },
   );
 

@@ -352,25 +352,53 @@ export function overlaps(a: string, b: string): boolean {
 export function driveFolderId(path: string, drives: readonly string[] = wslDrives()): string | undefined {
   if (!drives.length || !onWindowsDrive(path, drives)) return undefined;
   try {
-    const s = statSync(path);
+    // As big integers: an NTFS file ID may not fit a number whole.
+    const s = statSync(path, { bigint: true });
     return `${s.dev}:${s.ino}`;
   } catch {
     return undefined;
   }
 }
 
+/** `folderId`, each path asked once: a check walks the same folders above its paths again and again (9P, about a millisecond each). */
+function onceEach(folderId: (path: string) => string | undefined): (path: string) => string | undefined {
+  const known = new Map<string, string | undefined>();
+  return (path) => {
+    if (!known.has(path)) known.set(path, folderId(path));
+    return known.get(path);
+  };
+}
+
+/**
+ * A folder on a Windows drive as one key however it is spelled: its identity (`folderId`) when it
+ * exists, else the nearest folder above it that does, followed by the rest in lower case (Windows'
+ * letter case is no part of a name there, and only what exists has a short name). Undefined off the
+ * drives.
+ */
+function folderKey(path: string, folderId: (path: string) => string | undefined): string | undefined {
+  const rest: string[] = [];
+  for (let p = path; ; p = dirname(p)) {
+    const id = folderId(p);
+    if (id !== undefined) return rest.length ? `${id}/${rest.reverse().join('/').toLowerCase()}` : id;
+    if (dirname(p) === p) return undefined;
+    rest.push(basename(p));
+  }
+}
+
 /**
  * Whether `path` is `dir` or inside it (real paths, letter case as the file system gives it). On a
- * Windows drive in WSL, also when it is so under another spelling: by the folders' identity
- * (`folderId`, `driveFolderId`), `dir`'s compared with `path`'s and each folder's above it.
+ * Windows drive in WSL, also when it is so under another spelling: by the folders' keys (`folderKey`,
+ * from `folderId`, `driveFolderId`), also for a folder not made yet, `dir`'s compared with `path`'s and
+ * each folder's above it.
  */
 function within(path: string, dir: string, folderId: (path: string) => string | undefined = driveFolderId): boolean {
   const rel = relative(dir, path);
   if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return true;
-  const target = folderId(dir);
+  const id = onceEach(folderId);
+  const target = folderKey(dir, id);
   if (target === undefined) return false;
   for (let p = path; ; p = dirname(p)) {
-    if (folderId(p) === target) return true;
+    if (folderKey(p, id) === target) return true;
     if (dirname(p) === p) return false;
   }
 }
@@ -500,7 +528,8 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
 export function agentFolderOverlap(cwd: string, o: AgentFolderOptions = {}): string | undefined {
   const dir = real(resolve(cwd));
   const home = o.home ?? homedir();
-  const id = o.folderId ?? driveFolderId;
+  // Each folder's identity asked once for the whole check.
+  const id = onceEach(o.folderId ?? driveFolderId);
   if (within(real(home), dir, id)) return home;
   return agentFolders(o).find((folder) => {
     const f = real(folder);

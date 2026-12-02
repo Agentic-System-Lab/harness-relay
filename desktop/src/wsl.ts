@@ -163,15 +163,17 @@ export function wslProblem(out: string): WslProblem {
 
 /**
  * Run as root in the app's distribution, fixed text; what it works on in its environment. Refuses a
- * distribution that runs as WSL1 (exit 4: no user namespaces for the sandboxes). Sets it up once per
+ * distribution that runs as WSL1 (exit 4: no user namespaces for the sandboxes). Once per
  * `PROVISION_VERSION` (kept in /etc/harness-relay-provisioned): a package setup a stopped run left
- * half done finished first (and packages it left broken mended), then the sandboxes' packages and what the server and the CLIs' installs
- * take (git, curl, bzip2, xz), the app's user (the default one), and wsl.conf (that user; no interop,
- * so that nothing in the distribution starts a Windows program outside its sandbox, and no Windows
- * PATH; no systemd, which the server does not need). Then Node.js's build for this processor, when the
- * one there is not `RELAY_NODE_VERSION`: downloaded (tried again), its checksum checked before it is
- * unpacked, its download removed whatever happens. Prints `provisioned` when it changed something (the
- * distribution then restarts, for wsl.conf to hold), else `ready`.
+ * half done finished and broken packages mended first (keeping configuration files as they are, never
+ * asking), then the sandboxes' packages and what the server and the CLIs' installs take (git, curl,
+ * bzip2, xz), and the app's user (the default one). At every start, whatever changed since: those
+ * packages put back when one is gone, and wsl.conf written again when it is not the app's (that user;
+ * no interop, so that nothing in the distribution starts a Windows program outside its sandbox; no
+ * Windows PATH; no systemd, which the server does not need). Then Node.js's build for this processor,
+ * when the one there is not `RELAY_NODE_VERSION`: downloaded (tried again), its checksum checked before
+ * it is unpacked, its download removed whatever happens. Prints `provisioned` when it changed
+ * something that needs the distribution restarted (wsl.conf, a new setup or Node.js), else `ready`.
  */
 export const PROVISION_SCRIPT = [
   'set -eu',
@@ -179,17 +181,36 @@ export const PROVISION_SCRIPT = [
   '  *-microsoft-standard*|*WSL2*) ;;',
   '  *) echo "This distribution runs as WSL1" >&2; exit 4 ;;',
   'esac',
+  'export DEBIAN_FRONTEND=noninteractive',
+  'apt_get() { apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold "$@"; }',
+  "packages='ca-certificates curl git bzip2 xz-utils bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux'",
   'marker=/etc/harness-relay-provisioned',
   'changed=',
   'if [ "$(cat "$marker" 2>/dev/null)" != "$RELAY_PROVISION_VERSION" ]; then',
-  '  export DEBIAN_FRONTEND=noninteractive',
-  '  dpkg --configure -a || true',
-  '  apt-get -o DPkg::Lock::Timeout=120 update -q',
-  '  apt-get -o DPkg::Lock::Timeout=120 -f install -y -q',
-  '  apt-get -o DPkg::Lock::Timeout=120 install -y -q --no-install-recommends ca-certificates curl git bzip2 xz-utils bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux',
+  '  dpkg --force-confold --configure -a || true',
+  '  apt_get update -q',
+  '  apt_get -f install -y -q',
+  '  apt_get install -y -q --no-install-recommends $packages',
   '  id -u "$RELAY_WSL_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$RELAY_WSL_USER"',
-  '  printf \'[user]\\ndefault=%s\\n\\n[interop]\\nenabled=false\\nappendWindowsPath=false\\n\\n[boot]\\nsystemd=false\\n\' "$RELAY_WSL_USER" > /etc/wsl.conf',
   '  printf "%s\\n" "$RELAY_PROVISION_VERSION" > "$marker"',
+  '  changed=1',
+  'fi',
+  'missing=',
+  'for p in $packages; do',
+  '  case "$(dpkg-query -W -f=\'${Status}\' "$p" 2>/dev/null || true)" in',
+  '    *" installed") ;;',
+  '    *) missing="$missing $p" ;;',
+  '  esac',
+  'done',
+  'if [ -n "$missing" ]; then',
+  '  apt_get update -q',
+  '  apt_get install -y -q --no-install-recommends $missing',
+  'fi',
+  'printf \'[user]\\ndefault=%s\\n\\n[interop]\\nenabled=false\\nappendWindowsPath=false\\n\\n[boot]\\nsystemd=false\\n\' "$RELAY_WSL_USER" > /etc/wsl.conf.harness-relay',
+  'if cmp -s /etc/wsl.conf.harness-relay /etc/wsl.conf; then',
+  '  rm -f /etc/wsl.conf.harness-relay',
+  'else',
+  '  mv /etc/wsl.conf.harness-relay /etc/wsl.conf',
   '  changed=1',
   'fi',
   'if [ "$("$RELAY_NODE_DIR/bin/node" --version 2>/dev/null || true)" != "v$RELAY_NODE_VERSION" ]; then',
@@ -217,18 +238,20 @@ export const PROVISION_SCRIPT = [
  * its packages brought up to date once a week (`/var/lib/harness-relay/upgraded`'s time), as no
  * unattended upgrade runs there without systemd: git and curl among them, which Harness Relay's own
  * git and the installs use. An upgrade a stopped distribution cut short (the server killed, Windows
- * shutting down) is finished and its broken packages mended first; one that needs new packages takes
- * them (`--with-new-pkgs`), none removed. Prints `current` or `upgraded`.
+ * shutting down) is finished and its broken packages mended first (which may remove one that cannot
+ * be mended), configuration files kept as they are without asking; the upgrade takes the new packages
+ * an upgrade needs (`--with-new-pkgs`) and removes none. Prints `current` or `upgraded`.
  */
 export const UPGRADE_SCRIPT = [
   'set -eu',
   'stamp=/var/lib/harness-relay/upgraded',
   'if [ -f "$stamp" ] && [ -n "$(find "$stamp" -mtime -7 2>/dev/null)" ]; then echo current; exit 0; fi',
   'export DEBIAN_FRONTEND=noninteractive',
-  'dpkg --configure -a || true',
-  'apt-get -o DPkg::Lock::Timeout=120 update -q',
-  'apt-get -o DPkg::Lock::Timeout=120 -f install -y -q',
-  'apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold upgrade -y -q --with-new-pkgs',
+  'apt_get() { apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold "$@"; }',
+  'dpkg --force-confold --configure -a || true',
+  'apt_get update -q',
+  'apt_get -f install -y -q',
+  'apt_get upgrade -y -q --with-new-pkgs',
   'mkdir -p /var/lib/harness-relay',
   'touch "$stamp"',
   'echo upgraded',

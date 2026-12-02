@@ -74,7 +74,7 @@ const zhTW = {
     '請選這台電腦磁碟上的資料夾（例如 C:\\…），或 Harness Relay 自己的 WSL2 裡的資料夾；其他電腦的共用資料夾與其他 WSL 發行版裡的資料夾，在那裡都讀不到。',
   wslOn: '要在 WSL2 中執行 Harness Relay 嗎？',
   wslOnDetail:
-    '在 WSL2 裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱中執行（Cursor 與 Antigravity 在哪裡都沒有沙箱，OpenCode 在 Linux 上只能用完全存取）；在 Windows 上只有 Codex 與 Copilot 有沙箱：Claude Code 與 Grok 的指令不在沙箱裡執行，Muse Code 的指令與開源成員只能在完全存取下執行。第一次會下載 Ubuntu 與 Node.js（約 500 MB），需要幾分鐘。成員的程式、它們的登入與對話都和 Windows 上的分開：請在設定頁重新安裝與登入。Windows 上的資料夾仍然讀得到（C:\\ 是 /mnt/c）。伺服器會重新啟動，正在工作的成員會停下來。',
+    '在 WSL2 裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱中執行（Cursor 與 Antigravity 在哪裡都沒有沙箱，OpenCode 在 Linux 上只能用完全存取，Grok 的還沒在 WSL2 試過）；在 Windows 上只有 Codex 與 Copilot 有沙箱：Claude Code 與 Grok 的指令不在沙箱裡執行，Muse Code 的指令與開源成員只能在完全存取下執行。第一次會下載 Ubuntu 與 Node.js（約 500 MB），需要幾分鐘。成員的程式、它們的登入與對話都和 Windows 上的分開：請在設定頁重新安裝與登入。Windows 上的資料夾仍然讀得到（C:\\ 是 /mnt/c）。伺服器會重新啟動，正在工作的成員會停下來。',
   wslOnButton: '在 WSL2 中執行',
   wslOff: '要改在 Windows 上執行 Harness Relay 嗎？',
   wslOffDetail:
@@ -230,7 +230,7 @@ const en: DesktopMessages = {
     "Choose a folder on one of this computer's drives (such as C:\\…) or in Harness Relay's own WSL2: another computer's shared folders and other WSL distributions' folders are out of its reach.",
   wslOn: 'Run Harness Relay in WSL2?',
   wslOnDetail:
-    "In WSL2, below full access, the members' commands run in Linux's sandboxes, as on Linux (where Cursor and Antigravity have none, as anywhere, and OpenCode runs only with full access); on Windows only Codex and Copilot have one: Claude Code's and Grok's commands run outside any, and Muse Code's commands and the open-source members run only with full access. The first time, it downloads Ubuntu and Node.js (about 500 MB): a few minutes. The members' programs, their sign-ins and the conversations are apart from those on Windows: install them and sign in again in Settings. Your folders on Windows stay reachable (C:\\ is /mnt/c). The server restarts, stopping the members at work.",
+    "In WSL2, below full access, the members' commands run in Linux's sandboxes, as on Linux (where Cursor and Antigravity have none, as anywhere, and OpenCode runs only with full access; Grok's was not tried in WSL2 yet); on Windows only Codex and Copilot have one: Claude Code's and Grok's commands run outside any, and Muse Code's commands and the open-source members run only with full access. The first time, it downloads Ubuntu and Node.js (about 500 MB): a few minutes. The members' programs, their sign-ins and the conversations are apart from those on Windows: install them and sign in again in Settings. Your folders on Windows stay reachable (C:\\ is /mnt/c). The server restarts, stopping the members at work.",
   wslOnButton: 'Run in WSL2',
   wslOff: 'Run Harness Relay on Windows?',
   wslOffDetail:

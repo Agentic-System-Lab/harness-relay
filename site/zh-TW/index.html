@@ -1075,7 +1075,7 @@
               </tbody>
             </table>
             <p class="excerpt-note">
-              允許修改檔案時，測試與腳本執行的程式碼，成員也能修改。Codex 的沙箱讓它無法連網；Claude Code 的沙箱，以及 Harness Relay 包住開源成員的沙箱，會在它連到每個主機時詢問你（開源成員連到它的模型來源不必詢問），Muse Code 的沙箱則會在指令要連網前詢問你；Grok 與 Copilot 執行的指令仍能連網，Cursor 與 Antigravity 則沒有沙箱（你允許的指令以你的權限執行）。原生 Windows 上只有 Codex 與 Copilot 有沙箱（Muse Code 在那裡、完全存取以外不執行任何指令），所以 Windows 上的桌面 app 預設讓 Harness Relay 在 WSL2 中執行，在那裡成員和在 Linux 上一樣有它們的 Linux 沙箱（Cursor 與 Antigravity 在哪裡都沒有，OpenCode 在那裡要用完全存取）。面對不信任的程式碼或指示，請使用唯讀。
+              允許修改檔案時，測試與腳本執行的程式碼，成員也能修改。Codex 的沙箱讓它無法連網；Claude Code 的沙箱，以及 Harness Relay 包住開源成員的沙箱，會在它連到每個主機時詢問你（開源成員連到它的模型來源不必詢問），Muse Code 的沙箱則會在指令要連網前詢問你；Grok 與 Copilot 執行的指令仍能連網，Cursor 與 Antigravity 則沒有沙箱（你允許的指令以你的權限執行）。原生 Windows 上只有 Codex 與 Copilot 有沙箱（Muse Code 在那裡、完全存取以外不執行任何指令），所以 Windows 上的桌面 app 預設讓 Harness Relay 在 WSL2 中執行，在那裡成員和在 Linux 上一樣有它們的 Linux 沙箱（Cursor 與 Antigravity 在哪裡都沒有，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。面對不信任的程式碼或指示，請使用唯讀。
               <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.zh-TW.md">各平台的作業系統沙箱涵蓋什麼</a>
             </p>
           </div>

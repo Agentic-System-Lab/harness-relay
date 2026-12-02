@@ -546,7 +546,7 @@ describe('setting the distribution up', () => {
     expect(PROVISION_SCRIPT).toContain('else echo ready; fi');
     // A WSL1 distribution refused; a half-done package setup finished; a download tried again and removed after.
     expect(PROVISION_SCRIPT).toContain('runs as WSL1" >&2; exit 4');
-    expect(PROVISION_SCRIPT).toContain('dpkg --configure -a');
+    expect(PROVISION_SCRIPT).toContain('dpkg --force-confold --configure -a');
     expect(PROVISION_SCRIPT).toContain('--retry 3');
     expect(PROVISION_SCRIPT).toMatch(/trap 'rm -rf "\$tmp"/);
     // Node.js put in again when it is not the version wanted, whatever the setup's version.
@@ -567,10 +567,18 @@ describe('setting the distribution up', () => {
     }
     expect(UPGRADE_SCRIPT).toContain('-mtime -7');
     // What a stopped upgrade left half done is mended before the next one, in both scripts.
+    // Configuration files kept as they are, never asked about (no answer would come): every apt-get and dpkg.
     for (const script of [PROVISION_SCRIPT, UPGRADE_SCRIPT]) {
-      expect(script.indexOf('dpkg --configure -a')).toBeLessThan(script.indexOf('-f install -y'));
+      expect(script.indexOf('dpkg --force-confold --configure -a')).toBeLessThan(script.indexOf('apt_get -f install -y'));
+      expect(script).toContain('apt_get() { apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold "$@"; }');
+      expect(script.match(/apt-get /g)).toHaveLength(1);
     }
     expect(UPGRADE_SCRIPT.indexOf('-f install -y')).toBeLessThan(UPGRADE_SCRIPT.indexOf('upgrade -y -q --with-new-pkgs'));
+    // At every start, after the once-per-version setup: the packages put back when one is gone, and
+    // wsl.conf (no interop) written again when it is not the app's.
+    const setupEnd = PROVISION_SCRIPT.indexOf('\nfi\n', PROVISION_SCRIPT.indexOf('RELAY_PROVISION_VERSION" ]; then'));
+    expect(PROVISION_SCRIPT.indexOf("dpkg-query -W -f='${Status}'")).toBeGreaterThan(setupEnd);
+    expect(PROVISION_SCRIPT.indexOf('cmp -s /etc/wsl.conf.harness-relay /etc/wsl.conf')).toBeGreaterThan(setupEnd);
   });
 
   it.skipIf(process.platform === 'win32')('copies the server once for a build, whole, and removes the copies of other builds', () => {

@@ -32,6 +32,7 @@ import {
 import { autostartFile, desktopEntry, isAutostartOn, setAutostart } from './autostart';
 import { allowedHostsOf, loginShell, loginShellEnv, mergeShellEnv, mergeWindowsEnv, serverEnv, windowsEnv, withCommonPaths } from './env';
 import { capture, spawnDetached } from '../../src/server/process';
+import { RELAY_FOLDER } from '../../src/shared/auth';
 import { appLang, messages } from './i18n';
 import {
   chatAddress,
@@ -355,31 +356,42 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
         const r = await fetch(`${url}/api/sandbox-setup`, { headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url } });
         const needs = r.ok ? ((await r.json()) as { needs?: unknown[] }).needs : undefined;
         check(Array.isArray(needs) && needs.length === 0, `finds nothing missing for the sandboxes in WSL2 (${JSON.stringify(needs)})`);
-        // Windows' own folders: edit mode refused in AppData, also spelled in another letter case, which
-        // Windows finds as well (the server tells the folder by its file ID).
+        // Windows' own folders: edit mode refused in AppData, also spelled in another letter case and by
+        // its short name (as the runner's TEMP has it), which Windows finds as well: the server tells
+        // a folder by its file ID there.
+        const refuses = async (cwd: string) => {
+          const r = await fetch(`${url}/api/conversations`, {
+            method: 'POST',
+            headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settings: { autoTeam: true, permission: 'edit', cwd } }),
+          });
+          const code = ((await r.json().catch(() => ({}))) as { code?: unknown }).code;
+          check(r.status === 400 && code === RELAY_FOLDER, `refuses edit mode in ${cwd} (${r.status} ${String(code)})`);
+        };
         const appData = wslPathOf(join(process.env.USERPROFILE ?? homedir(), 'AppData'), SMOKE_DISTRO);
-        const spelled = appData && `${appData.slice(0, '/mnt/c/'.length)}${appData.slice('/mnt/c/'.length).toLowerCase()}/local`;
-        const refused = spelled
-          ? await fetch(`${url}/api/conversations`, {
-              method: 'POST',
-              headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ settings: { autoTeam: true, permission: 'edit', cwd: spelled } }),
-            }).then(async (r) => ({ status: r.status, code: ((await r.json().catch(() => ({}))) as { code?: unknown }).code }))
-          : undefined;
+        check(appData?.startsWith('/mnt/'), `finds Windows' AppData in WSL2 (${appData})`);
+        const drive = (appData as string).slice(0, '/mnt/c/'.length);
+        await refuses(`${drive}${(appData as string).slice(drive.length).toLowerCase()}/local`);
+        const shortAppData = /^(.*~\d[^\\]*\\AppData)\\/i.exec(process.env.TEMP ?? '')?.[1];
+        const shortInWsl = shortAppData && wslPathOf(shortAppData, SMOKE_DISTRO);
+        if (shortInWsl) await refuses(`${shortInWsl}/Roaming`);
+        else lines.push(`- no short name in TEMP to try (${process.env.TEMP})`);
+        // No interop there: wsl.conf as the app writes it, and a Windows program that is there does not start.
+        const wsl = (args: string[]) =>
+          capture(wslExe(process.env), ['-d', SMOKE_DISTRO, '-u', 'relay', '--exec', ...args], wslEnv(process.env, {}), {
+            timeoutMs: 60_000,
+          }).catch((err: Error) => ({ code: null, stdout: '', stderr: err.message }));
+        const conf = await wsl(['/bin/cat', '/etc/wsl.conf']);
         check(
-          refused?.status === 400 && refused.code === 'relay-folder',
-          `refuses edit mode in Windows' AppData spelled ${spelled} (${JSON.stringify(refused)})`,
+          /\[interop\]\s*enabled=false/.test(conf.stdout),
+          `turns WSL's interop off in wsl.conf (${conf.stdout.trim().replace(/\s+/g, ' ')})`,
         );
-        // No interop there: nothing in the distribution starts a Windows program.
-        const windowsProgram = await capture(
-          wslExe(process.env),
-          ['-d', SMOKE_DISTRO, '-u', 'relay', '--exec', '/mnt/c/Windows/System32/cmd.exe', '/c', 'ver'],
-          wslEnv(process.env, {}),
-          { timeoutMs: 60_000 },
-        ).catch((err: Error) => ({ code: null, stdout: '', stderr: err.message }));
+        const cmd = '/mnt/c/Windows/System32/cmd.exe';
+        check((await wsl(['/usr/bin/test', '-f', cmd])).code === 0, `finds ${cmd} from WSL2`);
+        const windowsProgram = await wsl([cmd, '/c', 'ver']);
         check(
-          windowsProgram.code !== 0 && !/Microsoft Windows/i.test(windowsProgram.stdout),
-          `starts no Windows program in WSL2 (interop off: exit ${windowsProgram.code}, ${windowsProgram.stderr.trim().slice(0, 120)})`,
+          typeof windowsProgram.code === 'number' && windowsProgram.code !== 0 && !/Microsoft Windows/i.test(windowsProgram.stdout),
+          `starts no Windows program in WSL2 (cmd.exe: exit ${windowsProgram.code}, ${windowsProgram.stderr.trim().slice(0, 120)})`,
         );
       }
       if (fakes) await checkTurn(url, auth, check, { cwd: fakes.cwd });
@@ -511,8 +523,8 @@ function run(): void {
   let forkNow: (childEnv: NodeJS.ProcessEnv) => ServerChild = forkServer;
   /** WSL2 being set up (the first time: Ubuntu downloading), before the server starts in it. */
   let wslPreparing = false;
-  /** Why the server last ran on Windows when it was to run in WSL2, told once per run of the app. */
-  let wslToldProblem: WslProblem | undefined;
+  /** Why the server last ran on Windows when it was to run in WSL2, and what comes next (`problem:next`), told once per run of the app. */
+  let wslToldProblem: string | undefined;
   /** Whether the server is to run in WSL2 (`serverRuntime`: the user's choice, else WSL2 for a new install). */
   const wantsWsl = () =>
     serverRuntime({
@@ -745,8 +757,10 @@ function run(): void {
         /* kept for this run */
       }
     }
-    if (wslToldProblem === problem) return;
-    wslToldProblem = problem;
+    // Once per run for each problem and what comes next (told again when the tries run out).
+    const told = `${problem}:${after.next}`;
+    if (wslToldProblem === told) return;
+    wslToldProblem = told;
     const text = `${t.wslProblem[problem]} ${t.wslNext[after.next]}`;
     if (prefs.runtime !== 'wsl') {
       notify(t.wslUnavailable, text);
