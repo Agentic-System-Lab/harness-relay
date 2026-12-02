@@ -20,6 +20,21 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   const mic = dialog.getByRole('button', { name: en.voice.start });
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
+    for (const [label, help] of [
+      [en.taskGroup.goalLabel, en.taskGroup.goalHelp],
+      [en.taskGroup.rootLabel, en.taskGroup.rootHelp],
+    ]) {
+      const field = dialog.getByLabel(label, { exact: true });
+      const description = dialog.getByText(help, { exact: true });
+      await expect(field).toHaveAccessibleDescription(help);
+      const [heading, hint, input] = await Promise.all([
+        dialog.getByText(label, { exact: true }).boundingBox(),
+        description.boundingBox(),
+        field.boundingBox(),
+      ]);
+      expect(heading!.y + heading!.height).toBeLessThanOrEqual(hint!.y + 1);
+      expect(hint!.y + hint!.height).toBeLessThanOrEqual(input!.y + 1);
+    }
     await apps.scrollIntoViewIfNeeded();
     await expect(mic).toBeInViewport();
     const [a, b, c] = await Promise.all([apps, attach, mic].map((button) => button.boundingBox()));

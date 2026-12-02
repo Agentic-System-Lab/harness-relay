@@ -34,6 +34,7 @@ interface Props {
   id?: string;
   /** The text box's name when no label names it. */
   ariaLabel?: string;
+  ariaDescribedBy?: string;
 }
 
 /**
@@ -49,7 +50,7 @@ interface Props {
  * label, not inside one: a `<label>` may hold neither the list nor the buttons, whose names would
  * become part of the box's.
  */
-export function CwdInput({ value, onChange, placeholder, id, ariaLabel, single }: Props) {
+export function CwdInput({ value, onChange, placeholder, id, ariaLabel, ariaDescribedBy, single }: Props) {
   const t = useT();
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -208,6 +209,7 @@ export function CwdInput({ value, onChange, placeholder, id, ariaLabel, single }
           <input
             ref={input}
             id={id}
+            aria-describedby={ariaDescribedBy}
             aria-label={ariaLabel}
             value={text}
             placeholder={full ? t.team.cwdFull(MAX_CWDS) : value.length ? (single ? t.team.cwdReplace : t.team.cwdAddMore) : placeholder}

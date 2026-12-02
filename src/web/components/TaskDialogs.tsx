@@ -177,6 +177,9 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
         <label className="task-dialog-label" htmlFor={goalId}>
           {k.goalLabel}
         </label>
+        <span className="muted small" id={goalId + '-help'}>
+          {k.goalHelp}
+        </span>
         <TaskInput
           id={goalId}
           data-autofocus={group ? true : undefined}
@@ -200,32 +203,21 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
           }}
           apps={appChoices.selection}
         />
-        <span className="muted small" id={goalId + '-help'}>
-          {k.goalHelp}
-        </span>
         {overLimit && (
           <p className="group-error" role="alert" id={goalId + '-limit'}>
             {k.goalTooLong(TASK_LIMITS.goalChars)}
           </p>
         )}
       </div>
-      <div className="task-dialog-field">
-        <label className="task-dialog-label" htmlFor="project-root">
-          {k.rootLabel}
-        </label>
-        <CwdInput
-          single
-          id="project-root"
-          value={folder ? [folder] : []}
-          placeholder={k.rootPlaceholder}
-          onChange={(v) => {
-            setRoot(v.slice(-1));
-            setChosen(true);
-            setError('');
-          }}
-        />
-        <span className="muted small">{k.rootHelp}</span>
-      </div>
+      <ProjectFolderField
+        id="project-root"
+        value={folder ? [folder] : []}
+        onChange={(next) => {
+          setRoot(next);
+          setChosen(true);
+          setError('');
+        }}
+      />
       {!group && (
         <fieldset className="task-start-choice">
           <legend className="task-dialog-label">{k.start.legend}</legend>
@@ -405,6 +397,29 @@ export function DeleteGroupDialog({
   );
 }
 
+function ProjectFolderField({ id, value, onChange }: { id: string; value: string[]; onChange: (value: string[]) => void }) {
+  const k = useT().taskGroup;
+  const helpId = id + '-help';
+  return (
+    <div className="task-dialog-field">
+      <label className="task-dialog-label" htmlFor={id}>
+        {k.rootLabel}
+      </label>
+      <span className="muted small" id={helpId}>
+        {k.rootHelp}
+      </span>
+      <CwdInput
+        single
+        id={id}
+        ariaDescribedBy={helpId}
+        value={value}
+        placeholder={k.rootPlaceholder}
+        onChange={(next) => onChange(next.slice(-1))}
+      />
+    </div>
+  );
+}
+
 /** Sets the folder of a project made before projects had folders (its board's "Set the project folder"). */
 export function ProjectFolderDialog({ groupId, onClose, onDone }: { groupId: string; onClose: () => void; onDone: () => void }) {
   const t = useT();
@@ -448,13 +463,7 @@ export function ProjectFolderDialog({ groupId, onClose, onDone }: { groupId: str
         </>
       )}
     >
-      <div className="task-dialog-field">
-        <label className="task-dialog-label" htmlFor="project-root-set">
-          {k.rootLabel}
-        </label>
-        <CwdInput single id="project-root-set" value={root} placeholder={k.rootPlaceholder} onChange={(v) => setRoot(v.slice(-1))} />
-        <span className="muted small">{k.rootHelp}</span>
-      </div>
+      <ProjectFolderField id="project-root-set" value={root} onChange={setRoot} />
       {error && (
         <p className="group-error" role="alert">
           {error}
