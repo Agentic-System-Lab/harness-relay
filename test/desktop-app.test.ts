@@ -96,6 +96,9 @@ describe("the desktop app's settings", () => {
     expect(parsePrefs('{"runtime": "native"}').runtime).toBe('native');
     for (const bad of ['"WSL"', '"docker"', 'true', '1']) expect(parsePrefs(`{"runtime": ${bad}}`).runtime, bad).toBeUndefined();
     expect('runtime' in parsePrefs('{}')).toBe(false);
+    // That the server ran in WSL2 here, and nothing but true.
+    expect(parsePrefs('{"wslRan": true}').wslRan).toBe(true);
+    expect('wslRan' in parsePrefs('{"wslRan": "yes"}')).toBe(false);
   });
 
   it("keeps this computer's tailnet name, when it is a host name", () => {

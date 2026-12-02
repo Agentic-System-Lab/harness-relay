@@ -48,7 +48,7 @@ const zhTW = {
   restart: '重新啟動伺服器…',
   quit: '結束 Harness Relay',
 
-  runInWsl: '在 WSL2 中執行（每位成員都有沙箱）',
+  runInWsl: '在 WSL2 中執行（建議）',
   runningInWsl: (url: string) => `在 WSL2 中執行：${url}`,
   wslPreparing: '正在準備 WSL2…',
   wslSettingUp: '正在為 Harness Relay 準備 WSL2',
@@ -61,6 +61,7 @@ const zhTW = {
     virtualization:
       '這台電腦無法啟動 WSL2 的虛擬機：韌體裡的虛擬化沒有打開，或這是沒有巢狀虛擬化的虛擬機。成員照常可以用，但在 Windows 上，Claude Code、Grok 與開源成員沒有沙箱。',
     'not-enabled': '「虛擬機器平台」功能沒有打開。請用系統管理員身分執行 wsl --install --no-distribution，再重新開機。',
+    wsl1: 'app 的 WSL 發行版以 WSL1 執行，沒有沙箱需要的 user namespace。請在終端機執行 wsl --set-version HarnessRelay 2，再從選單的「在 WSL2 中執行」再試一次。',
     failed: '準備 WSL2 沒有成功，原因寫在記錄檔裡。可以從選單的「在 WSL2 中執行」再試一次。',
   } satisfies Record<WslProblem, string>,
   wslFolderUnreachable: 'WSL2 讀不到這個資料夾',
@@ -68,7 +69,7 @@ const zhTW = {
     '請選這台電腦磁碟上的資料夾（例如 C:\\…），或 Harness Relay 自己的 WSL2 裡的資料夾；其他電腦的共用資料夾與其他 WSL 發行版裡的資料夾，在那裡都讀不到。',
   wslOn: '要在 WSL2 中執行 Harness Relay 嗎？',
   wslOnDetail:
-    '在 WSL2 裡，每位成員的指令都在 Linux 沙箱中執行；在 Windows 上，Claude Code、Grok 與開源成員沒有沙箱。第一次會下載 Ubuntu 與 Node.js（約 500 MB），需要幾分鐘。成員的程式、它們的登入與對話都和 Windows 上的分開：請在設定頁重新安裝與登入。Windows 上的資料夾仍然讀得到（C:\\ 是 /mnt/c）。伺服器會重新啟動，正在工作的成員會停下來。',
+    '在 WSL2 裡，完全存取以外，除了 Cursor 與 Antigravity（它們在哪裡都沒有沙箱），每位成員的指令都在 Linux 沙箱中執行；在 Windows 上，Claude Code、Grok 與開源成員沒有沙箱。第一次會下載 Ubuntu 與 Node.js（約 500 MB），需要幾分鐘。成員的程式、它們的登入與對話都和 Windows 上的分開：請在設定頁重新安裝與登入。Windows 上的資料夾仍然讀得到（C:\\ 是 /mnt/c）。伺服器會重新啟動，正在工作的成員會停下來。',
   wslOnButton: '在 WSL2 中執行',
   wslOff: '要改在 Windows 上執行 Harness Relay 嗎？',
   wslOffDetail:
@@ -196,7 +197,7 @@ const en: DesktopMessages = {
   restart: 'Restart server…',
   quit: 'Quit Harness Relay',
 
-  runInWsl: 'Run in WSL2 (a sandbox for every member)',
+  runInWsl: 'Run in WSL2 (recommended)',
   runningInWsl: (url) => `Running in WSL2: ${url}`,
   wslPreparing: 'Getting WSL2 ready…',
   wslSettingUp: 'Getting WSL2 ready for Harness Relay',
@@ -209,6 +210,7 @@ const en: DesktopMessages = {
     virtualization:
       "WSL2's virtual machine cannot start on this computer: virtualization is off in its firmware, or this is a virtual machine without nested virtualization. The members work as before, but on Windows Claude Code, Grok and the open-source members have no sandbox.",
     'not-enabled': 'The Virtual Machine Platform feature is off. Run wsl --install --no-distribution as administrator, then restart.',
+    wsl1: "The app's WSL distribution runs as WSL1, which has none of the user namespaces the sandboxes need. Run wsl --set-version HarnessRelay 2 in a terminal, then try again with Run in WSL2 in the menu.",
     failed: 'Getting WSL2 ready did not work: the log says why. Try again with Run in WSL2 in the menu.',
   },
   wslFolderUnreachable: 'WSL2 cannot reach that folder',
@@ -216,7 +218,7 @@ const en: DesktopMessages = {
     "Choose a folder on one of this computer's drives (such as C:\\…) or in Harness Relay's own WSL2: another computer's shared folders and other WSL distributions' folders are out of its reach.",
   wslOn: 'Run Harness Relay in WSL2?',
   wslOnDetail:
-    "In WSL2, every member's commands run in a Linux sandbox; on Windows, Claude Code, Grok and the open-source members have none. The first time, it downloads Ubuntu and Node.js (about 500 MB): a few minutes. The members' programs, their sign-ins and the conversations are apart from those on Windows: install them and sign in again in Settings. Your folders on Windows stay reachable (C:\\ is /mnt/c). The server restarts, stopping the members at work.",
+    "In WSL2, below full access, every member's commands run in a Linux sandbox but Cursor's and Antigravity's (which have none anywhere); on Windows, Claude Code, Grok and the open-source members have none. The first time, it downloads Ubuntu and Node.js (about 500 MB): a few minutes. The members' programs, their sign-ins and the conversations are apart from those on Windows: install them and sign in again in Settings. Your folders on Windows stay reachable (C:\\ is /mnt/c). The server restarts, stopping the members at work.",
   wslOnButton: 'Run in WSL2',
   wslOff: 'Run Harness Relay on Windows?',
   wslOffDetail:

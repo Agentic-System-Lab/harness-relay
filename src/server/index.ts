@@ -336,6 +336,8 @@ hub.subscribeAll(() => {
 
 // The desktop app, when it started this server (desktop/); undefined for `npm start` and `npm run dev`.
 const parent = desktopParent();
+// Read once: the agents' CLIs, which take this environment, must not take their stdin for the app's.
+delete process.env.RELAY_PARENT;
 const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
   .split(',')
   .map((h) => h.trim())

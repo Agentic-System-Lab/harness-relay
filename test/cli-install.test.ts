@@ -266,17 +266,17 @@ describe('the recipes', () => {
 
   it('says what each runs, as one would type it', () => {
     expect(installCommand(CLI_RECIPES.codex)).toBe(`npm install -g ${CODEX}`);
-    expect(installCommand(CLI_RECIPES.openhands, 'linux')).toBe('uv tool install --with authlib openhands==1.16.0');
+    expect(installCommand(CLI_RECIPES.openhands, 'linux')).toBe('uv tool install --with authlib==1.9.10 openhands==1.16.0');
     // Without uv, uv's own installer first.
     expect(installCommand(CLI_RECIPES.openhands, 'darwin', true)).toBe(
-      'curl -fsSL https://astral.sh/uv/install.sh | bash; uv tool install --with authlib openhands==1.16.0',
+      'curl -fsSL https://astral.sh/uv/install.sh | bash; uv tool install --with authlib==1.9.10 openhands==1.16.0',
     );
     // On Windows, the x64 Python, which also Windows on Arm runs (its own lacks wheels for OpenHands' packages).
     expect(installCommand(CLI_RECIPES.openhands, 'win32', true)).toBe(
-      'irm https://astral.sh/uv/install.ps1 | iex; uv tool install --python cpython-3.12-windows-x86_64-none --with authlib openhands==1.16.0',
+      'irm https://astral.sh/uv/install.ps1 | iex; uv tool install --python cpython-3.12-windows-x86_64-none --with authlib==1.9.10 openhands==1.16.0',
     );
     expect(installCommand(CLI_RECIPES.openhands, 'win32')).toBe(
-      'uv tool install --python cpython-3.12-windows-x86_64-none --with authlib openhands==1.16.0',
+      'uv tool install --python cpython-3.12-windows-x86_64-none --with authlib==1.9.10 openhands==1.16.0',
     );
     expect(installCommand(CLI_RECIPES.grok, 'linux')).toBe('curl -fsSL https://x.ai/cli/install.sh | bash');
     // On Windows, the makers' PowerShell installers; Goose's bash script under Git Bash.
@@ -535,10 +535,12 @@ describe('CliInstaller', () => {
     expect(noBzip2.view('grok').blocked).toBeUndefined();
     const noUv = installer({ tools: ['/fake/bin/curl', '/fake/bin/bash'] }).clis.view('openhands');
     expect(noUv.blocked).toBeUndefined();
-    expect(noUv.command).toBe('curl -fsSL https://astral.sh/uv/install.sh | bash; uv tool install --with authlib openhands==1.16.0');
+    expect(noUv.command).toBe(
+      'curl -fsSL https://astral.sh/uv/install.sh | bash; uv tool install --with authlib==1.9.10 openhands==1.16.0',
+    );
     // Where uv's own installer puts it counts as having uv.
     expect(installer({ tools: ['/fake/home/.local/bin/uv'] }).clis.view('openhands').command).toBe(
-      'uv tool install --with authlib openhands==1.16.0',
+      'uv tool install --with authlib==1.9.10 openhands==1.16.0',
     );
     // Anything but macOS, Linux and Windows: no maker's script runs there.
     expect(installer({ platform: 'freebsd' }).clis.view('grok').blocked).toBe('system');
@@ -549,7 +551,7 @@ describe('CliInstaller', () => {
     for (const p of PROVIDERS) expect(win.view(p).blocked, p).toBeUndefined();
     expect(win.view('grok').command).toBe('irm https://x.ai/cli/install.ps1 | iex');
     expect(win.view('openhands').command).toBe(
-      'irm https://astral.sh/uv/install.ps1 | iex; uv tool install --python cpython-3.12-windows-x86_64-none --with authlib openhands==1.16.0',
+      'irm https://astral.sh/uv/install.ps1 | iex; uv tool install --python cpython-3.12-windows-x86_64-none --with authlib==1.9.10 openhands==1.16.0',
     );
     // MinGit, or no Git: Goose's bash script has no bash to run in; the PowerShell ones still do.
     const noGitBash = installer({ platform: 'win32', tools: WIN_TOOLS.filter((t) => !/\\Git\\/.test(t)) }).clis;
@@ -619,7 +621,7 @@ describe('CliInstaller', () => {
     const v = await ended(clis, 'openhands');
     const dir = clis.folder('openhands');
     expect(v.job?.state).toBe('success');
-    expect(calls[0]).toMatchObject({ bin: '/fake/bin/uv', args: ['tool', 'install', '--with', 'authlib', 'openhands==1.16.0'] });
+    expect(calls[0]).toMatchObject({ bin: '/fake/bin/uv', args: ['tool', 'install', '--with', 'authlib==1.9.10', 'openhands==1.16.0'] });
     expect(calls[0]!.env).toMatchObject({
       UV_TOOL_DIR: join(dir, 'uv', 'tools'),
       UV_TOOL_BIN_DIR: join(dir, 'bin'),
@@ -674,8 +676,8 @@ describe('CliInstaller', () => {
     expect(calls[0]!.args).toContain('https://astral.sh/uv/install.sh');
     // Into the folder, changing no PATH (`UV_UNMANAGED_INSTALL`), with the folder as its home.
     expect(calls[1]!.env).toMatchObject({ UV_UNMANAGED_INSTALL: join(dir, 'uv', 'bin'), HOME: join(dir, 'home') });
-    expect(calls[2]).toMatchObject({ bin: uv, args: ['tool', 'install', '--with', 'authlib', 'openhands==1.16.0'] });
-    expect(v.job?.log).toContain('$ uv tool install --with authlib openhands==1.16.0');
+    expect(calls[2]).toMatchObject({ bin: uv, args: ['tool', 'install', '--with', 'authlib==1.9.10', 'openhands==1.16.0'] });
+    expect(v.job?.log).toContain('$ uv tool install --with authlib==1.9.10 openhands==1.16.0');
   });
 
   it('on Windows, installs uv with its PowerShell installer, then OpenHands on the x64 Python', async () => {
@@ -685,7 +687,7 @@ describe('CliInstaller', () => {
     const dir = clis.folder('openhands');
     expect(v.job?.state).toBe('success');
     expect(calls.map((c) => basename(c.bin.replace(/\\/g, '/')).toLowerCase())).toEqual(['curl.exe', 'powershell.exe', 'uv.exe']);
-    const args = ['tool', 'install', '--python', 'cpython-3.12-windows-x86_64-none', '--with', 'authlib', 'openhands==1.16.0'];
+    const args = ['tool', 'install', '--python', 'cpython-3.12-windows-x86_64-none', '--with', 'authlib==1.9.10', 'openhands==1.16.0'];
     expect(calls[2]).toMatchObject({ bin: join(dir, 'uv', 'bin', 'uv.exe'), args });
     expect(v.job?.log).toContain(`$ uv ${args.join(' ')}`);
     expect(v.installed?.bin).toBe(join(dir, 'bin', 'openhands.exe'));

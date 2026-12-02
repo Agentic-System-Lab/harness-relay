@@ -57,7 +57,11 @@ export function stdioParentPort(input: NodeJS.ReadableStream, write: (line: stri
   input.on('error', end);
   return {
     postMessage: (message) => write(`${PARENT_LINE}${JSON.stringify(message)}\n`),
-    on: (_event, listener) => listeners.push(listener),
+    on: (_event, listener) => {
+      listeners.push(listener);
+      // Stdin ended before this listener came (while the server was starting): it hears the shutdown too.
+      if (ended) queueMicrotask(() => listener({ data: { type: 'shutdown' } satisfies DesktopToServer }));
+    },
   };
 }
 

@@ -26,6 +26,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { posix, win32 } from 'node:path';
 import { PARENT_LINE } from '../../src/server/parent';
 import type { DesktopToServer } from '../../src/shared/types';
@@ -73,6 +74,8 @@ export type WslProblem =
   | 'virtualization'
   /** The Virtual Machine Platform feature is not turned on. */
   | 'not-enabled'
+  /** The app's distribution runs as WSL1 (the user's default version), which has no user namespaces for the sandboxes. */
+  | 'wsl1'
   /** Anything else: the output says what. */
   | 'failed';
 
@@ -90,6 +93,8 @@ export function wslPathOf(path: string, distro = WSL_DISTRO): string | undefined
   let p = path.trim();
   if (p.startsWith('\\\\?\\') && /^[A-Za-z]:/.test(p.slice(4))) p = p.slice(4);
   p = p.replace(/\//g, '\\');
+  // A path that climbs (`..`) is no folder Windows' dialog gives: refused rather than resolved.
+  if (p.split('\\').includes('..')) return undefined;
   const drive = /^([A-Za-z]):(\\.*)?$/.exec(p);
   if (drive) {
     const rest = (drive[2] ?? '').split('\\').filter(Boolean);
@@ -157,38 +162,72 @@ export function wslProblem(out: string): WslProblem {
 // --- Setting it up ------------------------------------------------------------------------------
 
 /**
- * Run as root in the app's distribution, fixed text; what it works on in its environment. Sets it up
- * once (`PROVISION_VERSION`, kept in /etc/harness-relay-provisioned), and says `ready` without
- * changing anything when that is done: the sandboxes' packages and what the server and the CLIs'
- * installs take (git, curl, bzip2, xz), the app's user (the default one), wsl.conf (that user; no
- * Windows PATH, whose folders a look for a program would wait on over 9P; no systemd, which the server
- * does not need), and Node.js's build for this processor, its checksum checked. Prints `provisioned`
- * when it set something up: the distribution then restarts, for wsl.conf to hold.
+ * Run as root in the app's distribution, fixed text; what it works on in its environment. Refuses a
+ * distribution that runs as WSL1 (exit 4: no user namespaces for the sandboxes). Sets it up once per
+ * `PROVISION_VERSION` (kept in /etc/harness-relay-provisioned): a package setup a stopped run left
+ * half done finished first, then the sandboxes' packages and what the server and the CLIs' installs
+ * take (git, curl, bzip2, xz), the app's user (the default one), and wsl.conf (that user; no interop,
+ * so that nothing in the distribution starts a Windows program outside its sandbox, and no Windows
+ * PATH; no systemd, which the server does not need). Then Node.js's build for this processor, when the
+ * one there is not `RELAY_NODE_VERSION`: downloaded (tried again), its checksum checked before it is
+ * unpacked, its download removed whatever happens. Prints `provisioned` when it changed something (the
+ * distribution then restarts, for wsl.conf to hold), else `ready`.
  */
 export const PROVISION_SCRIPT = [
   'set -eu',
-  'marker=/etc/harness-relay-provisioned',
-  'if [ "$(cat "$marker" 2>/dev/null)" = "$RELAY_PROVISION_VERSION" ] && [ -x "$RELAY_NODE_DIR/bin/node" ]; then echo ready; exit 0; fi',
-  'export DEBIAN_FRONTEND=noninteractive',
-  'apt-get -o DPkg::Lock::Timeout=120 update -q',
-  'apt-get -o DPkg::Lock::Timeout=120 install -y -q --no-install-recommends ca-certificates curl git bzip2 xz-utils bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux',
-  'id -u "$RELAY_WSL_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$RELAY_WSL_USER"',
-  'printf \'[user]\\ndefault=%s\\n\\n[interop]\\nappendWindowsPath=false\\n\\n[boot]\\nsystemd=false\\n\' "$RELAY_WSL_USER" > /etc/wsl.conf',
-  'case "$(uname -m)" in',
-  '  x86_64) url=$RELAY_NODE_URL_X64; sum=$RELAY_NODE_SHA256_X64 ;;',
-  '  aarch64) url=$RELAY_NODE_URL_ARM64; sum=$RELAY_NODE_SHA256_ARM64 ;;',
-  '  *) echo "No Node.js build for $(uname -m)" >&2; exit 3 ;;',
+  'case "$(uname -r)" in',
+  '  *-microsoft-standard*|*WSL2*) ;;',
+  '  *) echo "This distribution runs as WSL1" >&2; exit 4 ;;',
   'esac',
-  'tmp=$(mktemp -d)',
-  'curl -fsSL "$url" -o "$tmp/node.tar.gz"',
-  'echo "$sum  $tmp/node.tar.gz" | sha256sum -c - >/dev/null',
-  'rm -rf "$RELAY_NODE_DIR.new"',
-  'mkdir -p "$RELAY_NODE_DIR.new"',
-  'tar -xzf "$tmp/node.tar.gz" -C "$RELAY_NODE_DIR.new" --strip-components=1',
-  'rm -rf "$RELAY_NODE_DIR" "$tmp"',
-  'mv "$RELAY_NODE_DIR.new" "$RELAY_NODE_DIR"',
-  'printf "%s\\n" "$RELAY_PROVISION_VERSION" > "$marker"',
-  'echo provisioned',
+  'marker=/etc/harness-relay-provisioned',
+  'changed=',
+  'if [ "$(cat "$marker" 2>/dev/null)" != "$RELAY_PROVISION_VERSION" ]; then',
+  '  export DEBIAN_FRONTEND=noninteractive',
+  '  dpkg --configure -a || true',
+  '  apt-get -o DPkg::Lock::Timeout=120 update -q',
+  '  apt-get -o DPkg::Lock::Timeout=120 install -y -q --no-install-recommends ca-certificates curl git bzip2 xz-utils bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux',
+  '  id -u "$RELAY_WSL_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$RELAY_WSL_USER"',
+  '  printf \'[user]\\ndefault=%s\\n\\n[interop]\\nenabled=false\\nappendWindowsPath=false\\n\\n[boot]\\nsystemd=false\\n\' "$RELAY_WSL_USER" > /etc/wsl.conf',
+  '  printf "%s\\n" "$RELAY_PROVISION_VERSION" > "$marker"',
+  '  changed=1',
+  'fi',
+  'if [ "$("$RELAY_NODE_DIR/bin/node" --version 2>/dev/null || true)" != "v$RELAY_NODE_VERSION" ]; then',
+  '  case "$(uname -m)" in',
+  '    x86_64) url=$RELAY_NODE_URL_X64; sum=$RELAY_NODE_SHA256_X64 ;;',
+  '    aarch64) url=$RELAY_NODE_URL_ARM64; sum=$RELAY_NODE_SHA256_ARM64 ;;',
+  '    *) echo "No Node.js build for $(uname -m)" >&2; exit 3 ;;',
+  '  esac',
+  '  tmp=$(mktemp -d)',
+  '  trap \'rm -rf "$tmp" "$RELAY_NODE_DIR.new"\' EXIT',
+  '  curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$tmp/node.tar.gz"',
+  '  echo "$sum  $tmp/node.tar.gz" | sha256sum -c - >/dev/null',
+  '  rm -rf "$RELAY_NODE_DIR.new"',
+  '  mkdir -p "$RELAY_NODE_DIR.new"',
+  '  tar -xzf "$tmp/node.tar.gz" -C "$RELAY_NODE_DIR.new" --strip-components=1',
+  '  rm -rf "$RELAY_NODE_DIR"',
+  '  mv "$RELAY_NODE_DIR.new" "$RELAY_NODE_DIR"',
+  '  changed=1',
+  'fi',
+  'if [ -n "$changed" ]; then echo provisioned; else echo ready; fi',
+].join('\n');
+
+/**
+ * Run as root in the app's distribution, fixed text, after the server started (in the background):
+ * its packages brought up to date once a week (`/var/lib/harness-relay/upgraded`'s time), as no
+ * unattended upgrade runs there without systemd: git and curl among them, which Harness Relay's own
+ * git and the installs use. Prints `current` or `upgraded`.
+ */
+export const UPGRADE_SCRIPT = [
+  'set -eu',
+  'stamp=/var/lib/harness-relay/upgraded',
+  'if [ -f "$stamp" ] && [ -n "$(find "$stamp" -mtime -7 2>/dev/null)" ]; then echo current; exit 0; fi',
+  'export DEBIAN_FRONTEND=noninteractive',
+  'dpkg --configure -a || true',
+  'apt-get -o DPkg::Lock::Timeout=120 update -q',
+  'apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold upgrade -y -q',
+  'mkdir -p /var/lib/harness-relay',
+  'touch "$stamp"',
+  'echo upgraded',
 ].join('\n');
 
 /**
@@ -252,13 +291,21 @@ const windowsPath = (v: string) => /^[A-Za-z]:[\\/]/.test(v) || v.startsWith('\\
  */
 export function wslServerLaunch(
   serverEnv: NodeJS.ProcessEnv,
-  o: { windowsEnv: NodeJS.ProcessEnv; serverDir: string; dataDir?: string; distro?: string },
+  o: {
+    windowsEnv: NodeJS.ProcessEnv;
+    serverDir: string;
+    dataDir?: string;
+    distro?: string;
+    /** Windows folders agents in WSL2 may not reach (the user's AppData, the app's own): RELAY_WINDOWS_PROTECTED. */
+    protectedDirs?: readonly string[];
+  },
 ): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
   const distro = o.distro ?? WSL_DISTRO;
   const vars: Record<string, string> = {};
   for (const [k, v] of Object.entries(serverEnv)) {
     if (v === undefined || !(k.startsWith('RELAY_') || k === 'PORT' || k === 'HOST')) continue;
-    if (k === 'RELAY_KEYRING_SERVICE' || k === 'RELAY_SECRETS_KEY_FILE' || k === 'RELAY_PARENT') continue;
+    if (k === 'RELAY_KEYRING_SERVICE' || k === 'RELAY_SECRETS_KEY_FILE' || k === 'RELAY_PARENT' || k === 'RELAY_WINDOWS_PROTECTED')
+      continue;
     if (windowsPath(v)) {
       const inWsl = wslPathOf(v, distro);
       if (inWsl) vars[k] = inWsl;
@@ -267,6 +314,8 @@ export function wslServerLaunch(
   vars.RELAY_DATA_DIR = o.dataDir ?? WSL_DATA_DIR;
   vars.RELAY_WEB_DIR = posix.join(o.serverDir, 'web');
   vars.RELAY_PARENT = 'stdio';
+  const kept = [...new Set((o.protectedDirs ?? []).map((d) => wslPathOf(d, distro)).filter((d): d is string => Boolean(d)))];
+  if (kept.length) vars.RELAY_WINDOWS_PROTECTED = JSON.stringify(kept);
   const path = [`${WSL_NODE_DIR}/bin`, '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'].join(':');
   return {
     file: wslExe(o.windowsEnv),
@@ -363,6 +412,9 @@ export function spawnWslServer(
 ): ServerChild {
   const child = start(launch.file, launch.args, { env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const lines = new ParentLines();
+  // A character cut between two chunks (a Chinese title, a path) is decoded whole.
+  const outText = new StringDecoder('utf8');
+  const errText = new StringDecoder('utf8');
   const messageFns: ((m: unknown) => void)[] = [];
   const outputFns: ((chunk: string) => void)[] = [];
   /** Messages after `listening`, held until Windows reaches its port. */
@@ -380,8 +432,13 @@ export function spawnWslServer(
     held = [];
     const port = listening.port;
     void reachable(port).then((ok) => {
-      if (!ok)
+      if (!ok) {
+        // A server the window cannot reach is no use: stopped, its start failing with this in its log.
         for (const fn of outputFns) fn(`[app] Windows does not reach port ${port} of WSL2 (is localhostForwarding off in .wslconfig?)\n`);
+        child.kill();
+        stopDistro();
+        return;
+      }
       const after = held ?? [];
       held = undefined;
       hand(m);
@@ -389,12 +446,13 @@ export function spawnWslServer(
     });
   };
   child.stdout?.on('data', (b: Buffer) => {
-    const { messages, log } = lines.push(b.toString('utf8'));
+    const { messages, log } = lines.push(outText.write(b));
     if (log) for (const fn of outputFns) fn(log);
     for (const m of messages) receive(m);
   });
   child.stderr?.on('data', (b: Buffer) => {
-    for (const fn of outputFns) fn(b.toString('utf8'));
+    const text = errText.write(b);
+    if (text) for (const fn of outputFns) fn(text);
   });
   child.stdin?.on('error', () => {});
   return {
@@ -462,9 +520,12 @@ export async function prepareWsl(o: {
   if (!present) {
     o.installing?.();
     log(`[app] WSL2: installing ${WSL_IMAGE} as ${distro} in ${o.location}`);
-    const r = await o.host.run(['--install', WSL_IMAGE, '--name', distro, '--location', o.location, '--no-launch', '--web-download'], {
-      timeoutMs: 30 * 60_000,
-    });
+    const r = await o.host.run(
+      ['--install', WSL_IMAGE, '--name', distro, '--location', o.location, '--version', '2', '--no-launch', '--web-download'],
+      {
+        timeoutMs: 30 * 60_000,
+      },
+    );
     if (r.code !== 0) return fail(wslProblem(`${r.stdout}\n${r.stderr}`), r);
     installed = true;
   }
@@ -473,6 +534,7 @@ export async function prepareWsl(o: {
       RELAY_PROVISION_VERSION: PROVISION_VERSION,
       RELAY_WSL_USER: WSL_USER,
       RELAY_NODE_DIR: WSL_NODE_DIR,
+      RELAY_NODE_VERSION: WSL_NODE.version,
       RELAY_NODE_URL_X64: wslNodeUrl('x64'),
       RELAY_NODE_SHA256_X64: WSL_NODE.sha256.x64,
       RELAY_NODE_URL_ARM64: wslNodeUrl('arm64'),
@@ -480,7 +542,10 @@ export async function prepareWsl(o: {
     },
     timeoutMs: 30 * 60_000,
   });
-  if (provision.code !== 0) return fail(wslProblem(`${provision.stdout}\n${provision.stderr}`), provision);
+  if (provision.code !== 0) {
+    const said = `${provision.stdout}\n${provision.stderr}`;
+    return fail(provision.code === 4 && /runs as WSL1/.test(said) ? 'wsl1' : wslProblem(said), provision);
+  }
   if (/\bprovisioned\b/.test(provision.stdout)) {
     log(`[app] WSL2: ${distro} set up; restarting it`);
     await o.host.run(['--terminate', distro], { timeoutMs: 60_000 });
@@ -502,7 +567,32 @@ export async function prepareWsl(o: {
  * where it ran, so an app that has some keeps running there until the user moves it); on Windows
  * itself otherwise, and on macOS and Linux always as it is.
  */
-export function serverRuntime(o: { platform: NodeJS.Platform; choice?: 'wsl' | 'native'; nativeData: boolean }): 'wsl' | 'native' {
+export function serverRuntime(o: {
+  platform: NodeJS.Platform;
+  choice?: 'wsl' | 'native';
+  /** The server ran in WSL2 here before (`wslRan` in desktop.json): a start on Windows since, as when WSL2 could not start once, does not move it. */
+  wslRan?: boolean;
+  /** Data of a server that ran on Windows: the default folder's database, or a folder of the user's own (RELAY_DATA_DIR), which WSL2 would not use. */
+  nativeData: boolean;
+}): 'wsl' | 'native' {
   if (o.platform !== 'win32') return 'native';
-  return o.choice ?? (o.nativeData ? 'native' : 'wsl');
+  if (o.choice) return o.choice;
+  if (o.wslRan) return 'wsl';
+  return o.nativeData ? 'native' : 'wsl';
+}
+
+/**
+ * The folders Windows' dialog gave, as the server in WSL2 reads them, and whether one could not be (a
+ * share of another computer or another distribution, which the app then says).
+ */
+export function pickedForServer(paths: readonly string[], distro = WSL_DISTRO): { folders: string[]; unreachable: boolean } {
+  const folders = paths.map((p) => wslPathOf(p, distro)).filter((p): p is string => Boolean(p));
+  return { folders, unreachable: folders.length < paths.length };
+}
+
+/** Brings the distribution's packages up to date once a week (`UPGRADE_SCRIPT`), as root; what it said, for the log. */
+export async function upgradeWsl(host: WslHost, distro = WSL_DISTRO): Promise<string> {
+  const r = await host.run(['-d', distro, '-u', 'root', '--exec', '/bin/sh', '-c', UPGRADE_SCRIPT], { timeoutMs: 30 * 60_000 });
+  const said = wslText(`${r.stdout}\n${r.stderr}`).trim();
+  return r.code === 0 ? (said.split('\n').at(-1) ?? '') : `failed (${r.code}): ${said.slice(-600)}`;
 }

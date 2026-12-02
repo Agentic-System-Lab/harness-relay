@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -53,6 +53,7 @@ import { checkServer, checkTurn, printsNoCode, withFakeClis, withoutOwnSettings 
 import { portFree, Supervisor, type ServerChild, type ServerRequest, type ServerState, type StartError } from './supervisor';
 import { LiveMenu, menuText, patchMenu, REOPEN_DELAY_MS } from './traymenu';
 import {
+  pickedForServer,
   prepareWsl,
   serverKey,
   serverRuntime,
@@ -62,8 +63,8 @@ import {
   WSL_DISTRO,
   wslEnv,
   wslExe,
-  wslPathOf,
   wslServerLaunch,
+  upgradeWsl,
   type WslHost,
   type WslProblem,
 } from './wsl';
@@ -169,9 +170,12 @@ function wslHost(env: NodeJS.ProcessEnv): WslHost {
   };
 }
 
-/** Stops everything in a distribution of the app's (the server, when wsl.exe went without it). */
-function stopDistro(env: NodeJS.ProcessEnv, distro = WSL_DISTRO): void {
-  void capture(wslExe(env), ['--terminate', distro], wslEnv(env, {}), { timeoutMs: 60_000 }).catch(() => undefined);
+/** Stops everything in a distribution of the app's (the server, when wsl.exe went without it); resolves once it did. */
+function stopDistro(env: NodeJS.ProcessEnv, distro = WSL_DISTRO): Promise<void> {
+  return capture(wslExe(env), ['--terminate', distro], wslEnv(env, {}), { timeoutMs: 60_000 }).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /** Where the app's distribution keeps its disk: %LOCALAPPDATA%\Harness Relay\wsl (not the roaming folder). */
@@ -320,6 +324,12 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
       check(state.kind === 'running', `starts the server ${wsl ? 'in WSL2' : 'in a utility process'} (${state.kind})`);
       const url = (state as Extract<ServerState, { kind: 'running' }>).url;
       const auth = await checkServer(url, () => supervisor.signInLink(), check);
+      if (wsl) {
+        // The setup put in everything Settings looks for: no sandbox lacks anything there.
+        const r = await fetch(`${url}/api/sandbox-setup`, { headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url } });
+        const needs = r.ok ? ((await r.json()) as { needs?: unknown[] }).needs : undefined;
+        check(Array.isArray(needs) && needs.length === 0, `finds nothing missing for the sandboxes in WSL2 (${JSON.stringify(needs)})`);
+      }
       if (fakes) await checkTurn(url, auth, check, { cwd: fakes.cwd });
       else
         lines.push(
@@ -447,8 +457,16 @@ function run(): void {
   let wslToldProblem: WslProblem | undefined;
   /** Whether the server is to run in WSL2 (`serverRuntime`: the user's choice, else WSL2 for a new install). */
   const wantsWsl = () =>
-    serverRuntime({ platform: process.platform, choice: prefs.runtime, nativeData: existsSync(join(userData, 'data', 'relay.db')) }) ===
-    'wsl';
+    serverRuntime({
+      platform: process.platform,
+      choice: prefs.runtime,
+      wslRan: prefs.wslRan,
+      nativeData: existsSync(join(userData, 'data', 'relay.db')) || Boolean(env.RELAY_DATA_DIR?.trim()),
+    }) === 'wsl';
+  /** A `wsl --terminate` after the server in WSL2 was killed: the next setup waits for it, which would stop it otherwise. */
+  let terminating: Promise<void> = Promise.resolve();
+  /** Windows' folder dialog is open for the server: one at a time. */
+  let picking = false;
 
   // Three minutes to start: after an update, macOS may ask for the keychain before the server listens.
   const supervisor = new Supervisor({ fork: (childEnv) => forkNow(childEnv), portFree, startTimeoutMs: 180_000 });
@@ -564,6 +582,7 @@ function run(): void {
       const state = await supervisor.start(childEnv, prefs.port);
       if (state.kind !== 'running') return state;
       started = runtime === 'wsl' ? { ...childEnv, RELAY_DATA_DIR: windowsPathOf(WSL_DATA_DIR) } : childEnv;
+      if (runtime === 'wsl') ranInWsl();
       phoneUrl = net.tailscale && net.running ? await net.tailscale.servedUrl(prefs.port) : undefined;
       return state;
     })();
@@ -599,6 +618,7 @@ function run(): void {
     updateTray();
     let prepared: Awaited<ReturnType<typeof prepareWsl>>;
     try {
+      await terminating;
       prepared = await prepareWsl({
         host: wslHost(env),
         serverSrc: serverDir(),
@@ -619,9 +639,32 @@ function run(): void {
       return;
     }
     wslToldProblem = undefined;
-    const launch = wslServerLaunch(childEnv, { windowsEnv: env, serverDir: prepared.serverDir });
+    const launch = wslServerLaunch(childEnv, {
+      windowsEnv: env,
+      serverDir: prepared.serverDir,
+      // Windows' own folders, out of the agents' reach in WSL2: the user's AppData (the browsers'
+      // profiles, the Startup folder, other programs' sign-ins), the app's install (whose server is
+      // copied in and run), its data and its distribution's disk.
+      protectedDirs: [join(env.USERPROFILE ?? homedir(), 'AppData'), dirname(process.execPath), userData, wslLocation(env)],
+    });
     runtime = 'wsl';
-    forkNow = () => spawnWslServer(launch, () => stopDistro(env));
+    forkNow = () =>
+      spawnWslServer(launch, () => {
+        terminating = stopDistro(env);
+      });
+  }
+
+  /** The server runs in WSL2: remembered (a start on Windows later does not move it for good), and its packages kept up to date. */
+  function ranInWsl(): void {
+    if (!prefs.wslRan) {
+      prefs = { ...prefs, wslRan: true };
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* kept for this run */
+      }
+    }
+    void upgradeWsl(wslHost(env)).then((said) => log.write(`[app] WSL2's packages: ${said}\n`));
   }
 
   function notify(title: string, body: string): void {
@@ -651,6 +694,9 @@ function run(): void {
 
   /** The server in WSL2 asks for a folder (WSL has no dialog): Windows' own, its folders as WSL reads them. */
   async function pickFolderForServer(request: Extract<ServerRequest, { type: 'pick-folder' }>): Promise<void> {
+    // One dialog at a time: a second ask while one is open (its request gone meanwhile) gets no folder.
+    if (picking) return supervisor.tell({ type: 'picked-folder', id: request.id, folders: [] });
+    picking = true;
     const options: Electron.OpenDialogOptions = {
       title: request.title,
       defaultPath: windowsPathOf(request.start),
@@ -660,10 +706,10 @@ function run(): void {
     let folders: string[] = [];
     try {
       const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
-      const chosen = picked.canceled ? [] : picked.filePaths;
-      folders = chosen.map((path) => wslPathOf(path)).filter((path): path is string => Boolean(path));
+      const mapped = pickedForServer(picked.canceled ? [] : picked.filePaths);
+      folders = mapped.folders;
       // A share of another computer or another WSL distribution: the server in WSL2 cannot reach it.
-      if (folders.length < chosen.length) {
+      if (mapped.unreachable) {
         void dialog.showMessageBox({
           type: 'info',
           message: t.wslFolderUnreachable,
@@ -672,6 +718,7 @@ function run(): void {
         });
       }
     } finally {
+      picking = false;
       supervisor.tell({ type: 'picked-folder', id: request.id, folders });
     }
   }

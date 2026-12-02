@@ -52,7 +52,7 @@ export function artifactFor(p: Provider, v: string, os: Os, arch: Arch): Artifac
       // On Python 3.12, as Settings installs it: on a newer one uv may build its packages from source.
       // With what Settings installs it with besides (`CLI_RECIPES.openhands.with` in src/server/cliInstall.ts,
       // not imported: the server's modules read the environment as they load, before `isolate()`).
-      return { kind: 'uv', spec: `openhands==${v}`, command: 'openhands', python: '3.12', with: ['authlib'] };
+      return { kind: 'uv', spec: `openhands==${v}`, command: 'openhands', python: '3.12', with: ['authlib==1.9.10'] };
     case 'goose':
       return {
         kind: 'download',

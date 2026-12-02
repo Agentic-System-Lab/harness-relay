@@ -47,7 +47,7 @@ Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh 
 | [OpenCode](https://www.npmjs.com/package/opencode-ai)（`opencode`） | `npm install -g opencode-ai@1.19.5` | 1.19.5 | 1.4.8 |
 | [Goose](https://formulae.brew.sh/formula/block-goose-cli)（`goose`） | `brew install block-goose-cli` | 1.61.1 | 1.38.0 |
 | [Cline](https://www.npmjs.com/package/cline)（`cline`） | `npm install -g cline@3.0.74` | 3.0.74 | 3.0.0 |
-| [OpenHands](https://pypi.org/project/openhands/)（`openhands`） | `uv tool install --with authlib openhands==1.16.0`（需要 [uv](https://docs.astral.sh/uv/)） | 1.16.0 | 1.12.0 |
+| [OpenHands](https://pypi.org/project/openhands/)（`openhands`） | `uv tool install --with authlib==1.9.10 openhands==1.16.0`（需要 [uv](https://docs.astral.sh/uv/)） | 1.16.0 | 1.12.0 |
 | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`pi`） | `npm install -g @earendil-works/pi-coding-agent@1.5.1`（需要 Node.js 22.19 以上） | 1.5.1 | 1.0.4 |
 
 #### 從設定頁安裝 CLI
@@ -134,20 +134,20 @@ npm run desktop:dist
 | 「版本」 | App 的版本（見[版本](#版本)）。 |
 | **更新到 2026-11-12…** | 有更新的版本時出現（正式版本只看正式版本；候選版本看正式版本與候選版本）：更新 app（見下方 **更新**）。更新進行中，這一項會顯示下載進度（選單開著時也會即時更新）；還有對話在回覆時，則顯示「更新已就緒，等回答結束後切換」。 |
 | **立即切換到新版…** | 更新在等回覆結束時出現：詢問後立即切換，正在回覆的對話會被中斷。 |
-| **在 WSL2 中執行（每位成員都有沙箱）** | 只在 Windows 上：伺服器在哪裡執行，在 WSL2 裡（新安裝預設開啟）或在 Windows 上。切換前會先詢問，再讓伺服器在那裡重新啟動（見下方[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)）。 |
+| **在 WSL2 中執行（建議）** | 只在 Windows 上：伺服器在哪裡執行，在 WSL2 裡（新安裝預設開啟）或在 Windows 上。切換前會先詢問，再讓伺服器在那裡重新啟動（見下方[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)）。 |
 | **結束 Harness Relay** | 停止伺服器（它會先停止所有 agent），然後結束。 |
 
 有些 Linux 桌面會隱藏系統匣圖示（例如沒有 AppIndicator 擴充套件的 GNOME）。在那裡，再次打開 app 會顯示視窗（或啟動已停止的伺服器），視窗的選單列（Alt）除了編輯、縮放與視窗之外，還有 **在瀏覽器打開** 與 **結束**。選單的其他項目（**分享到手機**、**登入時自動啟動**、**執行時不讓電腦睡著**、**重新啟動伺服器…**、記錄檔、資料夾與更新）在那裡都用不到：請安裝 AppIndicator 擴充套件，或改用終端機（`tailscale serve`，見[用手機連線](remote-access.zh-TW.md)）。
 
 <a id="它的伺服器在-wsl2-中執行windows"></a>
 
-**它的伺服器在 WSL2 中執行（Windows）。** 在 Windows 上，Claude Code、Grok、Muse Code 與開源 agent 都沒有沙箱（[各平台的作業系統沙箱](sandboxing.zh-TW.md#各平台)），所以 app 預設讓它的伺服器在 WSL2 裡執行，在那裡，除了 Cursor 與 Antigravity，每個 agent 都有它的 Linux 沙箱。它用一個自己的 WSL 發行版 `HarnessRelay`，第一次會先設定好（需要幾分鐘，會有通知告訴你）：Ubuntu 24.04（用 `wsl --install` 安裝）、沙箱需要的套件、一個自己的使用者，以及 Node.js 24（核對過檢查碼）。它的磁碟在 `%LOCALAPPDATA%\Harness Relay\wsl`。視窗、選單與更新仍然在 Windows 上；選單會顯示「在 WSL2 中執行」。
+**它的伺服器在 WSL2 中執行（Windows）。** 在 Windows 上，Claude Code、Grok、Muse Code 與開源 agent 都沒有沙箱（[各平台的作業系統沙箱](sandboxing.zh-TW.md#各平台)），所以 app 預設讓它的伺服器在 WSL2 裡執行，在那裡，除了 Cursor 與 Antigravity，每個 agent 都有它的 Linux 沙箱。它用一個自己的 WSL 發行版 `HarnessRelay`，第一次會先設定好（需要幾分鐘，會有通知告訴你）：Ubuntu 24.04（用 `wsl --install` 安裝，不論你預設的版本是什麼都裝成 WSL2）、沙箱需要的套件、一個自己的使用者，以及 Node.js 24（核對過檢查碼）；之後每週更新一次它的套件。裡面的任何東西都無法啟動 Windows 的程式（那裡關掉了 WSL 的 interop）。它的磁碟在 `%LOCALAPPDATA%\Harness Relay\wsl`。視窗、選單與更新仍然在 Windows 上；選單會顯示「在 WSL2 中執行」。
 
-- **什麼時候。** 新安裝會在 WSL2 中執行。伺服器已經在 Windows 上執行過的 app 會繼續在那裡執行（對話也在那裡），直到你在選單打開 **在 WSL2 中執行**；關掉它，伺服器就回到 Windows 上執行。兩種切換都會先詢問，再重新啟動伺服器。
+- **什麼時候。** 新安裝會在 WSL2 中執行，在那裡執行過之後就一直在那裡，即使 WSL2 有一次無法啟動、改在 Windows 上執行過也一樣。伺服器已經在 Windows 上執行過（或設定了 `RELAY_DATA_DIR`）的 app 會繼續在那裡執行（對話也在那裡），直到你在選單打開 **在 WSL2 中執行**；關掉它，伺服器就回到 Windows 上執行。兩種切換都會先詢問，再重新啟動伺服器。
 - **需要什麼。** WSL 2.4.4 以上（`wsl --version`；用 `wsl --update` 更新），以及虛擬化：沒有巢狀虛擬化的虛擬機不行（例如 Apple silicon 上 Parallels 裡的 Windows 11 on Arm）。它不會要求系統管理員權限：沒有安裝 WSL（請用系統管理員身分執行 `wsl --install --no-distribution`，再重新開機）、WSL 太舊或無法啟動時，伺服器會在 Windows 上執行，app 會說明原因（用通知；如果是你自己打開 **在 WSL2 中執行**，則用對話框）。
 - **分開的東西。** 對 agent 來說，WSL2 是另一台電腦：請在那裡從設定頁重新安裝 CLI 並登入，API key 也要重新設定（加密存在資料庫裡：WSL 沒有金鑰儲存區）。它的對話與設定在發行版裡（`/home/relay/.harness-relay/data`；**打開資料夾** 會打開它），和 Windows 上那個伺服器的分開，你切回去時那些都還在。你的 Windows 環境變數不會傳過去，只有 Harness Relay 自己的（`RELAY_…`）。
-- **你的資料夾。** Windows 磁碟上的資料夾照常可用（`C:\Users\你\project` 在那裡是 `/mnt/c/Users/你/project`，沙箱在上面一樣守得住）；選擇資料夾的按鈕會打開 Windows 自己的對話框。git 在 WSL 自己的檔案系統裡比較快（在檔案總管是 `\\wsl.localhost\HarnessRelay\home\relay`）。
-- **還不支援的。** 對話的電腦（Cua）與 app 預覽的 Docker 執行環境，需要那個發行版裡有 Docker（Docker Desktop 對 `HarnessRelay` 的 WSL 整合）。
+- **你的資料夾。** Windows 磁碟上的資料夾照常可用（`C:\Users\你\project` 在那裡是 `/mnt/c/Users/你/project`，沙箱在上面一樣守得住）；選擇資料夾的按鈕會打開 Windows 自己的對話框。你 Windows 上的 `AppData`（瀏覽器的設定檔、其他程式的登入、「啟動」資料夾）與 app 在 Windows 上自己的資料夾，完全存取以外的 agent 都碰不到，就像任何系統上的瀏覽器資料夾一樣；**允許修改檔案** 也會拒絕你的 Windows 家目錄本身，就像在任何地方拒絕家目錄一樣：請選它裡面的專案資料夾。git 在 WSL 自己的檔案系統裡比較快（在檔案總管是 `\\wsl.localhost\HarnessRelay\home\relay`）。
+- **還不支援的。** 對話的電腦（Cua）與 app 預覽的 Docker 執行環境，需要那個發行版裡有 Docker（Docker Desktop 對 `HarnessRelay` 的 WSL 整合）。Harness Relay 的瀏覽器工具需要那裡有 Chromium，而設定頁在那裡要用 `sudo` 安裝的東西需要 root：請在終端機用 `wsl -d HarnessRelay -u root -- <去掉 sudo 的指令>` 執行（Ubuntu 的 `chromium-browser` 是 snap，在那裡無法執行：請改裝 Google Chrome 的 `.deb`）。設定頁的 **在其他裝置打開** 在那裡不會給手機網址：請用選單的 **分享到手機**。Windows on Arm 沒有試過。
 - **移除它。** 解除安裝 app 不會移除發行版：`wsl --unregister HarnessRelay` 會刪除它，連同裡面的對話。
 
 **跟 `npm start` 不同的地方：**
@@ -178,7 +178,7 @@ Harness Relay 更新時開著的聊天頁面，會在一分鐘內（或你回到
 
 1. 關掉 **登入時自動啟動**；如果分享過到手機，停止分享（`tailscale serve --https=443 off`，或 app 說它用的那個 HTTPS port：見[用手機連線](remote-access.zh-TW.md#安全性)），再結束 app。
 2. 移除 app：把 Harness Relay 從「應用程式」拖到垃圾桶（macOS）；**設定 → 應用程式**（**已安裝的應用程式**，Windows 10 是 **應用程式與功能**）→ Harness Relay → **解除安裝**（Windows）；刪除 AppImage（Linux）。
-3. 要連資料一起移除：刪除 app 的資料夾，在 macOS 上還有 `~/Library/Logs/Harness Relay`；在 Windows 上，`wsl --unregister HarnessRelay` 會刪除 app 的 WSL2 發行版，連同它的伺服器存在裡面的對話，`%LOCALAPPDATA%\Harness Relay` 則是它磁碟所在的資料夾。API key 與 MCP 伺服器的祕密值在金鑰儲存區的 `harness-relay-desktop` 名下（macOS 的「鑰匙圈存取」、Windows 的認證管理員，或 Linux 的 keyring）：刪除這些項目。在 Linux 上，關掉 **登入時自動啟動** 後，`~/.config/autostart/harness-relay.desktop` 就會被刪除。
+3. 要連資料一起移除：刪除 app 的資料夾，在 macOS 上還有 `~/Library/Logs/Harness Relay`；在 Windows 上，`wsl --unregister HarnessRelay` 會刪除 app 的 WSL2 發行版，連同它的伺服器存在裡面的對話與 API key（存在那裡的資料庫裡），`%LOCALAPPDATA%\Harness Relay` 則是它磁碟所在的資料夾。API key 與 MCP 伺服器的祕密值在金鑰儲存區的 `harness-relay-desktop` 名下（macOS 的「鑰匙圈存取」、Windows 的認證管理員，或 Linux 的 keyring）：刪除這些項目。在 Linux 上，關掉 **登入時自動啟動** 後，`~/.config/autostart/harness-relay.desktop` 就會被刪除。
 
 ### 版本
 

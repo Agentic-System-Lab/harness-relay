@@ -1,9 +1,16 @@
+import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { PARENT_LINE } from '../src/server/parent';
 import {
   atLeast,
+  pickedForServer,
+  UPGRADE_SCRIPT,
+  upgradeWsl,
   COPY_SCRIPT,
   forwarded,
   ParentLines,
@@ -44,6 +51,8 @@ describe('paths between Windows and the app’s WSL2 distribution', () => {
     expect(wslPathOf('\\\\wsl.localhost\\Ubuntu\\home\\ann')).toBeUndefined();
     expect(wslPathOf('\\\\server\\share\\x')).toBeUndefined();
     expect(wslPathOf('relative\\path')).toBeUndefined();
+    // A path that climbs is refused, not resolved out of where it points.
+    expect(wslPathOf('C:\\a\\..\\..\\etc')).toBeUndefined();
   });
 
   it('gives Windows a path of the distribution', () => {
@@ -53,6 +62,17 @@ describe('paths between Windows and the app’s WSL2 distribution', () => {
     expect(windowsPathOf('/')).toBe(`\\\\wsl.localhost\\${WSL_DISTRO}\\`);
     // Both ways round.
     for (const p of ['/mnt/c/a/b c', '/home/relay/x']) expect(wslPathOf(windowsPathOf(p))).toBe(p);
+  });
+});
+
+describe("Windows' folder dialog, for the server in WSL2", () => {
+  it('gives the server the folders as it reads them, and says when one is out of its reach', () => {
+    expect(pickedForServer(['C:\\Users\\Ann\\work', `\\\\wsl.localhost\\${WSL_DISTRO}\\home\\relay\\p`])).toEqual({
+      folders: ['/mnt/c/Users/Ann/work', '/home/relay/p'],
+      unreachable: false,
+    });
+    expect(pickedForServer(['\\\\server\\share', 'D:\\x'])).toEqual({ folders: ['/mnt/d/x'], unreachable: true });
+    expect(pickedForServer([])).toEqual({ folders: [], unreachable: false });
   });
 });
 
@@ -88,6 +108,11 @@ describe('what wsl.exe says', () => {
 });
 
 describe('where the server runs', () => {
+  it('keeps running in WSL2 once it did, also after a start on Windows made data there', () => {
+    expect(serverRuntime({ platform: 'win32', wslRan: true, nativeData: true })).toBe('wsl');
+    expect(serverRuntime({ platform: 'win32', wslRan: true, nativeData: true, choice: 'native' })).toBe('native');
+  });
+
   it('runs in WSL2 on Windows for a new install, or as the user chose; elsewhere as it is', () => {
     expect(serverRuntime({ platform: 'win32', nativeData: false })).toBe('wsl');
     // An app whose server ran on Windows keeps its conversations there until the user moves.
@@ -170,6 +195,28 @@ describe('starting the server in WSL2', () => {
     expect(env.Path).toBe('C:\\Windows\\System32');
     expect(names).not.toContain('ANTHROPIC_API_KEY');
     expect(names).not.toContain('MINE');
+  });
+
+  it("names Windows' folders the agents may not reach, as WSL reads them, and no list of the user's own", () => {
+    const env = wslServerLaunch(
+      { ...serverEnv, RELAY_WINDOWS_PROTECTED: '["/"]' },
+      {
+        windowsEnv,
+        serverDir: '/s',
+        protectedDirs: [
+          'C:\\Users\\Ann\\AppData',
+          'C:\\Users\\Ann\\AppData',
+          '\\\\server\\share',
+          'C:\\Users\\Ann\\AppData\\Local\\Harness Relay\\wsl',
+        ],
+      },
+    ).env;
+    expect(JSON.parse(env.RELAY_WINDOWS_PROTECTED!)).toEqual([
+      '/mnt/c/Users/Ann/AppData',
+      '/mnt/c/Users/Ann/AppData/Local/Harness Relay/wsl',
+    ]);
+    expect(env.WSLENV!.split(':')).toContain('RELAY_WINDOWS_PROTECTED/u');
+    expect('RELAY_WINDOWS_PROTECTED' in wslServerLaunch(serverEnv, { windowsEnv, serverDir: '/s' }).env).toBe(false);
   });
 
   it('a data folder of its own, when given (the app’s check)', () => {
@@ -297,11 +344,12 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     expect(output).toEqual([]);
   });
 
-  it('says so when Windows never reaches the port, and hands it on all the same', async () => {
+  it('stops a server Windows never reaches, saying why, so that its start fails rather than show an empty window', async () => {
     const { start, made } = fakeSpawn();
+    let stopped = 0;
     const server = spawnWslServer(
       { file: 'wsl.exe', args: [], env: {} },
-      () => {},
+      () => stopped++,
       start,
       async () => false,
     );
@@ -312,8 +360,34 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     made[0]!.child.stdout.write(`${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":9}\n`);
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
-    expect(messages).toEqual([{ type: 'listening', host: '127.0.0.1', port: 9 }]);
+    expect(messages).toEqual([]);
     expect(output.join('')).toContain('Windows does not reach port 9 of WSL2');
+    expect(made[0]!.child.killed).toBe(true);
+    expect(stopped).toBe(1);
+  });
+
+  it('decodes a character cut between two chunks whole', async () => {
+    const { start, made } = fakeSpawn();
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: [], env: {} },
+      () => {},
+      start,
+      async () => true,
+    );
+    const messages: unknown[] = [];
+    const output: string[] = [];
+    server.onMessage((m) => messages.push(m));
+    server.onOutput((o) => output.push(o));
+    const line = Buffer.from(`${PARENT_LINE}{"type":"pick-folder","id":1,"title":"選擇資料夾","start":"/mnt/c/Users/陳"}\n`);
+    const cut = line.indexOf(Buffer.from('擇')) + 1;
+    made[0]!.child.stdout.write(line.subarray(0, cut));
+    made[0]!.child.stdout.write(line.subarray(cut));
+    const log = Buffer.from('中文記錄\n');
+    made[0]!.child.stderr.write(log.subarray(0, 2));
+    made[0]!.child.stderr.write(log.subarray(2));
+    await new Promise((r) => setImmediate(r));
+    expect(messages).toEqual([{ type: 'pick-folder', id: 1, title: '選擇資料夾', start: '/mnt/c/Users/陳' }]);
+    expect(output.join('')).toBe('中文記錄\n');
   });
 
   it('asks the port until the forwarding answers, or gives up after its time', async () => {
@@ -360,13 +434,62 @@ describe('setting the distribution up', () => {
     // Node.js's download checked before it is used; set up once (its version kept).
     expect(PROVISION_SCRIPT).toContain('sha256sum -c -');
     expect(PROVISION_SCRIPT.indexOf('sha256sum -c -')).toBeLessThan(PROVISION_SCRIPT.indexOf('tar -xzf'));
-    expect(PROVISION_SCRIPT).toContain('echo ready; exit 0');
+    expect(PROVISION_SCRIPT).toContain('else echo ready; fi');
+    // A WSL1 distribution refused; a half-done package setup finished; a download tried again and removed after.
+    expect(PROVISION_SCRIPT).toContain('runs as WSL1" >&2; exit 4');
+    expect(PROVISION_SCRIPT).toContain('dpkg --configure -a');
+    expect(PROVISION_SCRIPT).toContain('--retry 3');
+    expect(PROVISION_SCRIPT).toMatch(/trap 'rm -rf "\$tmp"/);
+    // Node.js put in again when it is not the version wanted, whatever the setup's version.
+    expect(PROVISION_SCRIPT).toContain('!= "v$RELAY_NODE_VERSION"');
+    // Nothing in the distribution starts a Windows program.
+    expect(PROVISION_SCRIPT).toContain('[interop]\\nenabled=false');
     // What Settings' sandbox setup looks for on Linux, so that nothing is missing there.
     for (const pkg of ['bubblewrap', 'socat', 'ripgrep', 'slirp4netns', 'iproute2', 'iptables', 'util-linux', 'bzip2', 'git', 'curl']) {
       expect(PROVISION_SCRIPT).toContain(` ${pkg}`);
     }
     expect(PROVISION_SCRIPT).toContain('appendWindowsPath=false');
     expect(COPY_SCRIPT).toContain('.complete');
+  });
+
+  it.skipIf(process.platform === 'win32')('its scripts are valid sh', () => {
+    for (const script of [PROVISION_SCRIPT, COPY_SCRIPT, UPGRADE_SCRIPT]) {
+      expect(spawnSync('/bin/sh', ['-n', '-c', script]).status).toBe(0);
+    }
+    expect(UPGRADE_SCRIPT).toContain('-mtime -7');
+  });
+
+  it.skipIf(process.platform === 'win32')('copies the server once for a build, whole, and removes the copies of other builds', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-wsl-copy-'));
+    try {
+      const src = join(dir, 'src');
+      mkdirSync(join(src, 'web'), { recursive: true });
+      writeFileSync(join(src, 'server.mjs'), 'one');
+      writeFileSync(join(src, 'web', 'index.html'), '<title>');
+      const servers = join(dir, 'server');
+      mkdirSync(join(servers, 'old'), { recursive: true });
+      const run = (key: string) =>
+        spawnSync('/bin/sh', ['-c', COPY_SCRIPT], {
+          env: { PATH: process.env.PATH, RELAY_SERVER_SRC: src, RELAY_SERVER_DEST: join(servers, key) },
+          encoding: 'utf8',
+        });
+      const first = run('k1');
+      expect(first.status).toBe(0);
+      expect(first.stdout.trim()).toBe(join(servers, 'k1'));
+      expect(readFileSync(join(servers, 'k1', 'server.mjs'), 'utf8')).toBe('one');
+      expect(existsSync(join(servers, 'k1', 'web', 'index.html'))).toBe(true);
+      expect(existsSync(join(servers, 'old'))).toBe(false);
+      // The same build again: kept as it is.
+      writeFileSync(join(src, 'server.mjs'), 'two');
+      expect(run('k1').status).toBe(0);
+      expect(readFileSync(join(servers, 'k1', 'server.mjs'), 'utf8')).toBe('one');
+      // A new build: copied, the other removed.
+      expect(run('k2').status).toBe(0);
+      expect(readFileSync(join(servers, 'k2', 'server.mjs'), 'utf8')).toBe('two');
+      expect(readdirSync(servers)).toEqual(['k2']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('downloads the Node.js 24 the server is built for, with the checksums of its release', () => {
@@ -431,6 +554,8 @@ describe('setting the distribution up', () => {
       WSL_DISTRO,
       '--location',
       base.location,
+      '--version',
+      '2',
       '--no-launch',
       '--web-download',
     ]);
@@ -438,6 +563,7 @@ describe('setting the distribution up', () => {
     expect(calls[3]!.args).toEqual(['-d', WSL_DISTRO, '-u', 'root', '--exec', '/bin/sh', '-c', PROVISION_SCRIPT]);
     expect(calls[3]!.vars).toMatchObject({
       RELAY_PROVISION_VERSION: PROVISION_VERSION,
+      RELAY_NODE_VERSION: WSL_NODE.version,
       RELAY_WSL_USER: 'relay',
       RELAY_NODE_SHA256_X64: WSL_NODE.sha256.x64,
       RELAY_NODE_SHA256_ARM64: WSL_NODE.sha256.arm64,
@@ -483,10 +609,33 @@ describe('setting the distribution up', () => {
       ok: false,
       problem: 'failed',
     });
+    expect(
+      await prepareWsl({ ...base, host: host({ list: WSL_DISTRO, provision: { code: 4, out: 'This distribution runs as WSL1' } }).h }),
+    ).toMatchObject({
+      ok: false,
+      problem: 'wsl1',
+    });
     // The app's folder on a share WSL cannot reach.
     expect(await prepareWsl({ ...base, serverSrc: '\\\\server\\apps\\server', host: host({ list: WSL_DISTRO }).h })).toMatchObject({
       ok: false,
       problem: 'failed',
     });
+  });
+});
+
+describe("the distribution's packages, kept up to date", () => {
+  it('runs the weekly upgrade as root and says what it did', async () => {
+    const calls: string[][] = [];
+    const said = await upgradeWsl({
+      run: async (args) => {
+        calls.push(args);
+        return { code: 0, stdout: 'Reading package lists...\nupgraded\n', stderr: '' };
+      },
+    });
+    expect(said).toBe('upgraded');
+    expect(calls[0]).toEqual(['-d', WSL_DISTRO, '-u', 'root', '--exec', '/bin/sh', '-c', UPGRADE_SCRIPT]);
+    expect(await upgradeWsl({ run: async () => ({ code: 100, stdout: '', stderr: 'E: Could not get lock' }) })).toBe(
+      'failed (100): E: Could not get lock',
+    );
   });
 });

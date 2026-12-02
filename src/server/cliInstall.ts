@@ -272,7 +272,7 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
     // openhands 1.16.0 takes openhands-sdk 1.21.0, which imports authlib without asking for it: fastmcp
     // brought it until 4.2 (fastmcp-slim), and without it openhands stops at start (seen on 2 December
     // 2026, with every scenario of scripts/cli-check.ts passing once it was added).
-    with: ['authlib'],
+    with: ['authlib==1.9.10'],
   },
   pi: { method: 'npm', package: `@earendil-works/pi-coding-agent@${CHECKED_VERSIONS.pi}`, command: 'pi' },
 };

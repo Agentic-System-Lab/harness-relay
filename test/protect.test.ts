@@ -25,6 +25,7 @@ import {
   dirInTemp,
   voiceDirProblem,
   voiceFolder,
+  windowsProtectedDirs,
 } from '../src/server/protect';
 import { withLang } from '../src/server/i18n';
 import { DATA_DIR } from '../src/server/settings';
@@ -453,5 +454,49 @@ describe("the relay sandbox's run folders, kept from the other CLIs", () => {
     // protectedReads(), which the relay sandbox takes for its own runs too, never has them.
     expect(protectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).not.toContain(join(data, 'srt'));
     expect(at('win32')).not.toContain(join(data, 'srt'));
+  });
+});
+
+describe("Windows' own folders, for a server the desktop app runs in WSL2", () => {
+  // As WSL reads them: the Windows user's folder on its C: drive, and the app's install in AppData.
+  const winHome = join(root, 'mnt/c/Users/ann');
+  const appData = join(winHome, 'AppData');
+  const install = join(appData, 'Local/Programs/Harness Relay');
+  mkdirSync(join(appData, 'Roaming/Mozilla/Firefox/Profiles'), { recursive: true });
+  mkdirSync(install, { recursive: true });
+  mkdirSync(join(winHome, 'projects/app'), { recursive: true });
+  const env = { RELAY_WINDOWS_PROTECTED: JSON.stringify([appData, install, join(root, 'mnt/c/gone')]) };
+
+  it('reads the list the app gives, and nothing that is not an absolute path that stays where it is', () => {
+    expect(windowsProtectedDirs(env)).toEqual([appData, install, join(root, 'mnt/c/gone')]);
+    expect(windowsProtectedDirs({})).toEqual([]);
+    expect(windowsProtectedDirs({ RELAY_WINDOWS_PROTECTED: 'not json' })).toEqual([]);
+    expect(windowsProtectedDirs({ RELAY_WINDOWS_PROTECTED: '{"a":1}' })).toEqual([]);
+    expect(
+      windowsProtectedDirs({ RELAY_WINDOWS_PROTECTED: JSON.stringify(['relative', 3, '/mnt/c/a/../../etc', '/mnt/c/Users/ann/AppData']) }),
+    ).toEqual(['/mnt/c/Users/ann/AppData']);
+  });
+
+  it('keeps them from every sandbox on Linux (those that exist), and nowhere else', () => {
+    const reads = protectedReads({ platform: 'linux', home: join(root, 'linux-home'), dataDir: join(root, 'no-data'), env }).map((p) =>
+      resolve(p),
+    );
+    expect(reads).toContain(appData);
+    expect(reads).toContain(install);
+    expect(reads).not.toContain(join(root, 'mnt/c/gone'));
+    expect(protectedReads({ platform: 'darwin', home: join(root, 'linux-home'), dataDir: join(root, 'no-data'), env })).not.toContain(
+      appData,
+    );
+  });
+
+  it('refuses edit mode in the Windows home, in what holds it and in AppData, but not in a project there', () => {
+    const o = { home: join(root, 'linux-home'), env, agentHome: join(root, 'linux-home/relay-agents') };
+    expect(agentFolderOverlap(winHome, o)).toBe(appData);
+    expect(agentFolderOverlap(join(root, 'mnt/c'), o)).toBe(appData);
+    expect(agentFolderOverlap(join(appData, 'Roaming'), o)).toBe(appData);
+    expect(agentFolderOverlap(install, o)).toBe(appData);
+    expect(agentFolderOverlap(join(winHome, 'projects/app'), o)).toBeUndefined();
+    // Outside WSL (no list), as before.
+    expect(agentFolderOverlap(winHome, { ...o, env: {} })).toBeUndefined();
   });
 });

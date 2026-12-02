@@ -131,6 +131,27 @@ export function appBrowserDirs(env: NodeJS.ProcessEnv = process.env): string[] {
   return dir && isAbsolute(dir) ? [dir] : [];
 }
 
+/**
+ * In WSL2, where the desktop app runs the server on Windows by default (desktop/src/wsl.ts): the
+ * Windows folders the app names, as WSL reads them (RELAY_WINDOWS_PROTECTED, a JSON list): the Windows
+ * user's AppData (the browsers' profiles with their cookies, other programs' sign-ins, the Startup
+ * folder) and the app's own folders on Windows (its install, whose server is copied into WSL and run
+ * there, its data and its distribution's disk). Agents below full access may not read or write them
+ * (`protectedReads`), and edit mode is refused in a folder that holds one or is inside one
+ * (`agentFolders`): the Windows home among them, as the home is on any system. None elsewhere.
+ */
+export function windowsProtectedDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.RELAY_WINDOWS_PROTECTED?.trim();
+  if (!raw) return [];
+  try {
+    const list: unknown = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.filter((p): p is string => typeof p === 'string' && posix.isAbsolute(p) && !p.split('/').includes('..'));
+  } catch {
+    return [];
+  }
+}
+
 /** Where a GitHub codespace keeps its tokens and the user's Codespaces secrets, which every program there may read. */
 export const CODESPACE_SHARED_DIR = '/workspaces/.codespaces';
 
@@ -280,7 +301,8 @@ function real(path: string): string {
 /**
  * The paths agents below full access may not read, as their sandboxes take them: the browsers'
  * folders (the desktop app's window's too), Harness Relay's database files and its own temporary
- * folder, and in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), that exist
+ * folder, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), and in WSL2 the
+ * Windows folders the desktop app names (`windowsProtectedDirs`), that exist
  * now (a sandbox may refuse to start for a path that does not), each also by its real path when that
  * differs. None on Windows, where Claude Code and Grok have no sandbox to enforce
  * them.
@@ -294,8 +316,9 @@ export function protectedReads(
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).
   const xdgConfig = (o.env ?? process.env).XDG_CONFIG_HOME ?? '';
-  const paths = [...browserDataDirs(platform, o.home, xdgConfig), ...appBrowserDirs(o.env), ...relay, ...codespace].filter((p) =>
-    existsSync(p),
+  const windows = platform === 'linux' ? windowsProtectedDirs(o.env) : [];
+  const paths = [...browserDataDirs(platform, o.home, xdgConfig), ...appBrowserDirs(o.env), ...relay, ...codespace, ...windows].filter(
+    (p) => existsSync(p),
   );
   return [...new Set(paths.flatMap((p) => [p, real(p)]))];
 }
@@ -431,6 +454,8 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
     o.clis ?? cliFolder(),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
+    // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
+    ...windowsProtectedDirs(env),
   ];
 }
 

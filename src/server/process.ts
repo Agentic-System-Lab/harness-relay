@@ -705,6 +705,9 @@ export async function converseFramed(o: {
 /** Spawn a long-lived interactive process (sign-ins; the user's interactive commands, in `cwd`). */
 export function spawnInteractive(bin: string, args: string[], env: NodeJS.ProcessEnv, o: { cwd?: string } = {}): ChildProcess {
   const launch = launchOf(bin, args, env);
+  // In WSL, a name only Windows' folders have is missing (`posixLaunch`): never started bare, which would
+  // find Windows' program. (On Windows a missing one is still started bare, and its error says so.)
+  if (launch.missing && process.platform !== 'win32') throw new CommandNotFoundError(bin);
   const child = spawn(launch.file, launch.args, {
     ...(o.cwd ? { cwd: o.cwd } : {}),
     env: withLaunchEnv(env, launch),

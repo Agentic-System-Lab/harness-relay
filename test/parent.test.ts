@@ -127,6 +127,17 @@ describe('the desktop app over stdio, as it talks to a server in WSL2', () => {
     expect(shutdowns).toBe(2);
   });
 
+  it('tells a shutdown listener that comes after stdin ended (while the server was starting) at once', async () => {
+    const { input, parent } = stdio();
+    input.end();
+    input.emit('close');
+    await new Promise((r) => setImmediate(r));
+    let shutdowns = 0;
+    parent.onShutdown(() => shutdowns++);
+    await new Promise((r) => setImmediate(r));
+    expect(shutdowns).toBe(1);
+  });
+
   it('asks the app for Windows’ folder dialog, each by its id, and takes only the folders of its answer', async () => {
     const { input, out, parent } = stdio();
     const first = parent.pickFolder!({ title: 'Choose a folder', start: '/mnt/c/Users/ann' });

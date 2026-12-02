@@ -29,6 +29,8 @@ export interface DesktopPrefs {
    * none until they choose (`serverRuntime`: WSL2 for a new install).
    */
   runtime?: 'wsl' | 'native';
+  /** Windows: the server has run in WSL2 here (`serverRuntime`): a start on Windows since, when WSL2 could not start once, does not move it there for good. */
+  wslRan?: true;
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
@@ -60,6 +62,7 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
     ...(width && height ? { window: { width, height } } : {}),
     ...(lang ? { lang } : {}),
     ...(runtime ? { runtime } : {}),
+    ...(raw.wslRan === true ? { wslRan: true as const } : {}),
   };
 }
 
