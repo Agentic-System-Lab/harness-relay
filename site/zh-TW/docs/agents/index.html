@@ -484,7 +484,7 @@
               <li><b>Copilot</b>：具有「Copilot Requests」權限的 fine-grained GitHub token（classic token 不能用）。它用的是那個 GitHub 帳號的方案。</li>
               <li><b>Muse Code</b>：Meta API key。</li>
             </ul>
-            <p>Harness Relay 把其他金鑰存在系統的金鑰儲存區（macOS 鑰匙圈、Windows 認證管理員，或 Linux 的 keyring），畫面上只會顯示遮蔽過的內容。</p>
+            <p>Harness Relay 把其他金鑰存在系統的金鑰儲存區（macOS 鑰匙圈、Windows 認證管理員，或 Linux 的 keyring），畫面上只會顯示遮蔽過的內容。伺服器在 WSL2 中執行時（Windows App 預設如此），那裡沒有金鑰儲存區，金鑰會加密存在它的資料庫裡。</p>
             <p>你在啟動 Harness Relay 的 shell 裡 export 的金鑰，只會傳給它自己的成員：Claude Code 拿不到你的 <code>OPENAI_API_KEY</code>，<code>HF_TOKEN</code> 則哪位成員都拿不到。成員需要時（例如專案的測試要呼叫 OpenAI），到<b>設定 → 進階 → 環境變數</b>把它傳給那位成員，那裡也會列出每位成員拿不到的金鑰。</p>
           </section>
 

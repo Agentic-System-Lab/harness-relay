@@ -12,7 +12,7 @@ test.describe('background jobs', () => {
   test.skip(process.platform === 'win32', 'background jobs need /bin/sh and Harness Relay’s own sandbox: on Windows they run in WSL2 only');
 
   test('Labs turns them on, a job’s card follows it, and its end wakes the member that started it', async ({ page, relay }) => {
-    // Off until turned on in Labs.
+    // Off on the tests' servers (RELAY_BACKGROUND_JOBS=off) until turned on in Labs.
     await page.goto(`${relay.base}/#/settings/labs`);
     const labs = page.getByRole('region', { name: 'Labs' });
     await labs.getByRole('group', { name: 'Background jobs' }).getByRole('checkbox', { name: 'Let members start background jobs' }).check();
@@ -63,5 +63,25 @@ test.describe('background jobs', () => {
     await expect(card).toContainText('written');
     await expect(card).toContainText('No member was woken');
     await expect(replies(page, 'Claude')).toHaveCount(1);
+  });
+
+  // A server whose environment leaves them as they come (the tests' servers have RELAY_BACKGROUND_JOBS=off).
+  test.describe('on a new server', () => {
+    test.use({ serverEnv: { RELAY_BACKGROUND_JOBS: '' } });
+
+    test('they are on by default, and turned off in Labs they stay off', async ({ page, relay }) => {
+      await page.goto(`${relay.base}/#/settings/labs`);
+      const labs = page.getByRole('region', { name: 'Labs' });
+      await expect(labs).toContainText('background jobs are on until you turn them off');
+      const box = labs.getByRole('group', { name: 'Background jobs' }).getByRole('checkbox', { name: 'Let members start background jobs' });
+      await expect(box).toBeChecked();
+      expect(await relay.api('/api/labs')).toMatchObject({ mode: 'off', jobs: true, source: 'default' });
+      await box.uncheck();
+      await labs.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(labs).toContainText("Saved. It applies from the member's next turn.");
+      expect(await relay.api('/api/labs')).not.toHaveProperty('jobs');
+      await page.reload();
+      await expect(box).not.toBeChecked();
+    });
   });
 });

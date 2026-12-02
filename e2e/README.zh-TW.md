@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 58 個 spec 檔、739 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 58 個 spec 檔、740 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -54,7 +54,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [捲動對話](#捲動對話) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [使用手冊 → 對話](../docs/user-guide.zh-TW.md#4-對話) |
 | [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 44 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
-| [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 2 | [使用說明 → 實驗室](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
+| [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 實驗室](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 28 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
 | [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 24 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
@@ -345,12 +345,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 背景工作
 
-[`jobs.spec.ts`](specs/jobs.spec.ts)：成員用 Harness Relay 的 `job_start` 工具啟動背景工作（`e2e:mcp=job_start`，參數是訊息裡的 JSON），回覆裡的工作卡片一路跟著它，直到它結束時叫醒成員。原生 Windows 上略過，因為背景工作需要 `/bin/sh` 和 Harness Relay 自己的沙箱：在 Windows 上它們只在 WSL2 裡執行，和在 Linux 上一樣。
+[`jobs.spec.ts`](specs/jobs.spec.ts)：成員用 Harness Relay 的 `job_start` 工具啟動背景工作（`e2e:mcp=job_start`，參數是訊息裡的 JSON），回覆裡的工作卡片一路跟著它，直到它結束時叫醒成員。背景工作預設開啟；測試用的伺服器啟動時把它關掉（`RELAY_BACKGROUND_JOBS=off`，`support/relay.ts`），讓其他測試的成員不會因此拿到 Harness Relay 的工具，最後一個測試讓伺服器照新安裝的樣子開著它。原生 Windows 上略過，因為背景工作需要 `/bin/sh` 和 Harness Relay 自己的沙箱：在 Windows 上它們只在 WSL2 裡執行，和在 Linux 上一樣。
 
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
 | 在實驗室開啟後，工作卡片跟著工作，結束時叫醒啟動它的成員 | Claude Code | 在「設定 → 進階 → 實驗室」儲存**讓成員啟動背景工作**；完全存取時不必問就啟動，卡片說明它不經沙箱執行，之後顯示**成功**和它的 `metrics.json`（`score`，0.9）；標著**Harness Relay 送出**的訊息叫醒 Claude，它的第二則回覆回應這則訊息，卡片顯示**已叫醒 Claude**。 |
 | 低於完全存取時先問使用者，工作在沙箱裡、沒有網路地執行，只寫入自己的結果 | Claude Code | 編輯模式的對話：核准卡片問要不要啟動背景工作；允許後，卡片說明它在 Harness Relay 的沙箱裡執行；它寫得進結果資料夾（`written`），但寫不進工作目錄，所以以**失敗**結束；因為要求不叫醒成員，卡片顯示**沒有叫醒成員**，也沒有第二則回覆。只在 Harness Relay 自己的沙箱能運作的地方執行。 |
+| 新的伺服器預設開啟，在實驗室關掉後就維持關閉 | — | 環境沒有設定 `RELAY_BACKGROUND_JOBS` 的伺服器（測試的伺服器都設成 `off`）：實驗室說明背景工作預設開啟、可以在這裡關閉，**讓成員啟動背景工作**已勾選，`GET /api/labs` 有 `jobs`；取消勾選並儲存後，重新載入仍是未勾選，`jobs` 也不見了。 |
 
 ## 檔案與修改
 

@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 739 tests in 58 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 740 tests in 58 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -54,7 +54,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Scrolling the chat](#scrolling-the-chat) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [User guide → Chat](../docs/user-guide.md#4-chat) |
 | [Approvals](#approvals) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 44 | [User guide → Approvals](../docs/user-guide.md#approvals), [Architecture → Approvals](../docs/architecture.md#approvals), [Permission mapping](../docs/architecture.md#permission-mapping) |
 | [Commands the user runs](#commands-the-user-runs) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [User guide → Commands you run yourself](../docs/user-guide.md#commands-you-run-yourself), [Architecture → Interactive commands](../docs/architecture.md#interactive-commands) |
-| [Background jobs](#background-jobs) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 2 | [User guide → Labs](../docs/user-guide.md#background-jobs), [Architecture → Background jobs](../docs/architecture.md#background-jobs) |
+| [Background jobs](#background-jobs) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [User guide → Labs](../docs/user-guide.md#background-jobs), [Architecture → Background jobs](../docs/architecture.md#background-jobs) |
 | [Files and changes](#files-and-changes) | [`files.spec.ts`](specs/files.spec.ts) | 28 | [User guide → Reviewing and applying changes](../docs/user-guide.md#reviewing-and-applying-changes), [Browsing files](../docs/user-guide.md#browsing-files), [Architecture → Changing files](../docs/architecture.md#changing-files), [Architecture → Workspaces and file changes](../docs/architecture.md#workspaces-and-file-changes) |
 | [App previews](#app-previews) | [`app-preview.spec.ts`](specs/app-preview.spec.ts), [`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 24 | [User guide → Previewing an app](../docs/user-guide.md#previewing-an-app) |
 | [Publishing an app](#publishing-an-app) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [User guide → Publishing an app](../docs/user-guide.md#publishing-an-app), [Architecture → Publishing an app](../docs/architecture.md#publishing-an-app) |
@@ -343,12 +343,13 @@ The three examples stay on one line on the landing pages and the first-chat guid
 
 ## Background jobs
 
-[`jobs.spec.ts`](specs/jobs.spec.ts): a member starts a background job with Harness Relay's `job_start` tool (`e2e:mcp=job_start`, its arguments the JSON in the message), and the job's card in its reply follows it until its end wakes the member. Skipped on native Windows, where jobs need `/bin/sh` and Harness Relay's own sandbox: on Windows they run in WSL2 only, as on Linux.
+[`jobs.spec.ts`](specs/jobs.spec.ts): a member starts a background job with Harness Relay's `job_start` tool (`e2e:mcp=job_start`, its arguments the JSON in the message), and the job's card in its reply follows it until its end wakes the member. They are on by default; the tests' servers start with them off (`RELAY_BACKGROUND_JOBS=off`, `support/relay.ts`), so that no other spec's members get Harness Relay's tools for them, and the last test lets a server keep them as a new install has them. Skipped on native Windows, where jobs need `/bin/sh` and Harness Relay's own sandbox: on Windows they run in WSL2 only, as on Linux.
 
 | Scenario | CLI | What is checked |
 | --- | --- | --- |
 | Labs turns them on, a job's card follows it, and its end wakes the member that started it | Claude Code | **Let members start background jobs** saved in Settings → Advanced → Labs; with full access the job starts without asking, its card says it runs with no sandbox, then **Succeeded** with its `metrics.json` (`score`, 0.9); Harness Relay's message, tagged **Sent by Harness Relay**, wakes Claude, whose second reply answers it, and the card says **Woke Claude**. |
 | Below full access the user is asked first, and the job runs in the sandbox, offline, writing only its results | Claude Code | An edit chat: the approval card asks to start the background job; once allowed, the card says it runs in Harness Relay's sandbox; it writes its results folder (`written`) but not the working directory, so it ends **Failed**; asked not to wake the member, it says **No member was woken**, and no second reply comes. Only where Harness Relay's own sandbox works. |
+| On a new server they are on by default, and turned off in Labs they stay off | — | A server whose environment leaves `RELAY_BACKGROUND_JOBS` unset (the tests' servers set it to `off`): Labs says background jobs are on until you turn them off, **Let members start background jobs** is ticked and `GET /api/labs` has `jobs`; unticked and saved, it stays unticked after a reload and `jobs` is gone. |
 
 ## Files and changes
 

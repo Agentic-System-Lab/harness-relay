@@ -849,13 +849,16 @@ export class SettingsStore {
    * Settings → Advanced → Labs: the mode saved there; until it is changed there, the environment's (`RELAY_RLM`,
    * else `RELAY_RUN_CODE`); else off.
    */
-  labs(env: Pick<ServerConfig, 'runCode' | 'rlmModel'> = CONFIG): LabSettings & { source: 'saved' | 'env' | 'default' } {
+  labs(
+    env: Pick<ServerConfig, 'runCode' | 'rlmModel'> & Partial<Pick<ServerConfig, 'backgroundJobs'>> = CONFIG,
+  ): LabSettings & { source: 'saved' | 'env' | 'default' } {
+    const jobs = this.jobsOn(env.backgroundJobs) ? { jobs: true as const } : {};
     const saved = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
     if (saved && (LAB_MODES as readonly unknown[]).includes(saved.mode) && (saved.mode !== 'rlm' || typeof saved.rlmModel === 'string'))
-      return { mode: saved.mode!, ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}), ...this.jobsPart(), source: 'saved' };
-    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, ...this.jobsPart(), source: 'env' };
-    if (env.runCode) return { mode: 'code', ...this.jobsPart(), source: 'env' };
-    return { mode: 'off', ...this.jobsPart(), source: 'default' };
+      return { mode: saved.mode!, ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}), ...jobs, source: 'saved' };
+    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, ...jobs, source: 'env' };
+    if (env.runCode) return { mode: 'code', ...jobs, source: 'env' };
+    return { mode: 'off', ...jobs, source: 'default' };
   }
 
   /** Keeps Settings → Advanced → Labs' mode (validated by the caller: `validLabs()`), over the environment's from now on. */
@@ -866,18 +869,16 @@ export class SettingsStore {
   /**
    * Settings → Advanced → Labs → Background jobs (`src/server/jobs.ts`): whether members of a chat that may
    * edit files can start them. Kept apart from the mode, so that saving one never keeps the other from the
-   * environment. Off unless turned on.
+   * environment. On by default: a choice saved there, off included, stays; until then the environment's
+   * (`RELAY_BACKGROUND_JOBS=off`, `CONFIG.backgroundJobs`).
    */
-  jobsOn(): boolean {
-    return this.appSetting('labs_jobs') === 'on';
+  jobsOn(byDefault: boolean = CONFIG.backgroundJobs): boolean {
+    const saved = this.appSetting('labs_jobs');
+    return saved === 'on' || saved === 'off' ? saved === 'on' : byDefault;
   }
 
   setJobs(on: boolean): void {
     this.saveAppSetting('labs_jobs', on ? 'on' : 'off');
-  }
-
-  private jobsPart(): Pick<LabSettings, 'jobs'> {
-    return this.jobsOn() ? { jobs: true } : {};
   }
 
   /** Voice input settings. */

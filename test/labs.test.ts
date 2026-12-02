@@ -67,9 +67,18 @@ describe('Settings → Advanced → Labs, as the server keeps it', () => {
     expect(settings.labs({ runCode: false })).toEqual({ mode: 'code', source: 'saved' });
   });
 
-  it('keeps background jobs off unless turned on, whatever the mode and wherever it comes from', () => {
+  it('has background jobs on by default unless the environment says off, and keeps a choice saved over both', () => {
+    // On by default (RELAY_BACKGROUND_JOBS unset), off where it says off (the tests' setup).
+    expect(settings.jobsOn(true)).toBe(true);
+    expect(settings.labs({ runCode: false, backgroundJobs: true })).toEqual({ mode: 'off', jobs: true, source: 'default' });
     expect(settings.jobsOn()).toBe(false);
+    expect(settings.labs({ runCode: false, backgroundJobs: false })).toEqual({ mode: 'off', source: 'default' });
+    // Turned off in Labs, they stay off whatever the environment says; turned on, on.
+    settings.setJobs(false);
+    expect(settings.jobsOn(true)).toBe(false);
+    expect(settings.labs({ runCode: false, backgroundJobs: true })).toEqual({ mode: 'off', source: 'default' });
     settings.setJobs(true);
+    expect(settings.jobsOn(false)).toBe(true);
     expect(settings.labs({ runCode: true })).toEqual({ mode: 'code', jobs: true, source: 'env' });
     settings.setLabs({ mode: 'off' });
     expect(settings.labs({ runCode: true })).toEqual({ mode: 'off', jobs: true, source: 'saved' });

@@ -2089,7 +2089,7 @@ export const zhTW = {
   },
   labs: {
     title: '實驗室',
-    hint: '還在試驗中的功能，每一項都要你在這裡開啟才會使用。',
+    hint: '還在試驗中的功能。使用工具的方式要你在這裡選了才會使用；背景工作預設開啟，可以在這裡關閉。',
     tools: {
       title: '成員怎麼使用 Harness Relay 的工具',
       hint: '一次只能開一種。它們只改變成員使用 Harness Relay 自己工具（瀏覽器、郵件、行事曆、文件⋯⋯）的方式：成員要先在「設定 → App 連線」拿到這些工具才用得到。改了以後，從成員的下一個回合開始生效。',
@@ -2154,7 +2154,7 @@ export const zhTW = {
       costs: (l: { perChat: number; running: number; hours: number; wakes: number }) => [
         '低於完全存取時，在 Harness Relay 的沙箱裡執行：讀得到工作目錄但不能修改，只能寫入自己的結果資料夾，而且不能連網',
         '完全存取時不經沙箱，跟成員一樣能做任何事',
-        `每次啟動預設會先問你（可以選「一律允許」）；每個對話最多同時 ${l.perChat} 個，整台電腦最多 ${l.running} 個；每個最多跑 ${l.hours} 小時`,
+        `每次啟動預設會先問你（可以選「本對話都允許」）；每個對話最多同時 ${l.perChat} 個，整台電腦最多 ${l.running} 個；每個最多跑 ${l.hours} 小時`,
         `每次結束都會叫醒成員、再花一輪的用量；連續 ${l.wakes} 次沒有你的訊息就不再叫醒`,
         'Harness Relay 停止時，執行中的背景工作也會停止；可以在 macOS 和 Linux 上使用，Windows 上則要在 WSL2 裡（桌面 App 預設就把伺服器放在 WSL2 裡執行）',
       ],
@@ -4015,7 +4015,7 @@ export const zhTW = {
       },
       {
         title: '實驗室',
-        body: '在支援的電腦上，可以選 CodeAct 讓成員寫程式呼叫工具、選 RLM 分段閱讀長文，或開背景工作跑耗時的指令，跑完再叫醒成員。這些實驗功能預設關閉。',
+        body: '在支援的電腦上，背景工作會執行耗時的指令，跑完再叫醒成員，預設開啟。也可以試試 CodeAct 讓成員寫程式呼叫工具，或 RLM 分段閱讀長文。',
         action: '開啟實驗室',
       },
     ] as { title: string; body: string; action?: string }[],

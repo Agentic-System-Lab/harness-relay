@@ -2062,7 +2062,7 @@ export const en: Messages = {
   },
   labs: {
     title: 'Labs',
-    hint: 'Features that are still experimental. Each stays off until you turn it on here.',
+    hint: 'Features that are still experimental. The ways of using the tools stay off until you choose one here; background jobs are on until you turn them off.',
     tools: {
       title: "How members use Harness Relay's tools",
       hint: "Only one of these at a time. They change only how members use Harness Relay's own tools (browser, mail, calendar, documents…): a member needs those tools from Settings → Apps first. A change applies from the member's next turn.",
@@ -4023,7 +4023,7 @@ export const en: Messages = {
       },
       {
         title: 'Labs',
-        body: 'Where supported, try CodeAct to let members script the tools, RLM to read long texts in parts, or background jobs: long commands that wake the member when done. All off by default.',
+        body: 'Where supported, background jobs run long commands and wake the member when done; they are on by default. Try CodeAct to script the tools or RLM to read long texts in parts.',
         action: 'Open Labs',
       },
     ],

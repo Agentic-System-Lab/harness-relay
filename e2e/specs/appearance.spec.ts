@@ -231,7 +231,7 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now).
+    // Labs: its ways of using the tools and background jobs (long-term memory and suggestions are the lead member's now).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');
     await expect(tour(page)).toContainText('RLM');
@@ -255,7 +255,7 @@ test.describe('the guided tour', () => {
     await expect(nudge(page)).toContainText('One topic of the guided tour changed. Take a look?');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
     await expect(shown(page)).toHaveText('Labs');
-    await expect(tour(page)).toContainText('background jobs: long commands that wake the member when done');
+    await expect(tour(page)).toContainText('background jobs run long commands and wake the member when done; they are on by default');
     // Shown, it is read in its new revision: nothing left to ask about.
     await expect(listed(page, 'Labs')).toContainText('Read');
     await page.reload();

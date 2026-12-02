@@ -17,7 +17,7 @@ export const TOUR_STEPS = [
   { id: 'automations', revision: 44 },
   { id: 'apps', revision: 50 }, // common apps and the tool library
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'labs', revision: 54, introduced: 48 }, // CodeAct and RLM, and background jobs (memory and suggestions went to the lead member: agents)
+  { id: 'labs', revision: 54, introduced: 48 }, // CodeAct and RLM, and background jobs, on by default (memory and suggestions went to the lead member: agents)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];

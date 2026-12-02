@@ -19,7 +19,7 @@
     <meta property="og:title" content="Tools for the team · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Connect mail, calendars, Google Drive and Docs, Slack, Teams, Obsidian, GitHub and the browser in Common apps, and give each folder a computer its chats share, with Cua. Configure OAuth, choose members and review outgoing messages and document changes. The Tool library holds MCP servers, skills, memory and hooks; Labs holds experimental ways for members to use the tools."
+      content="Connect mail, calendars, Google Drive and Docs, Slack, Teams, Obsidian, GitHub and the browser in Common apps, and give each folder a computer its chats share, with Cua. Configure OAuth, choose members and review outgoing messages and document changes. The Tool library holds MCP servers, skills, memory and hooks; Labs holds experimental ways for members to use the tools, and background jobs."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/tools/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
@@ -778,9 +778,10 @@
           <section id="labs" aria-labelledby="labs-title">
             <h2 id="labs-title">Labs: experimental features</h2>
             <p>
-              <b>Settings → Advanced → Labs</b> holds features that are still experimental, each off until you
-              turn it on: <a href="#labs-tools">how members use Harness Relay's tools</a>, to let members script the tools, or
-              read a long text in parts, one at a time; and <a href="#labs-jobs">background jobs</a>, for commands that take long.
+              <b>Settings → Advanced → Labs</b> holds features that are still experimental:
+              <a href="#labs-tools">how members use Harness Relay's tools</a>, to let members script the tools, or read a long
+              text in parts, one at a time and each off until you turn it on; and <a href="#labs-jobs">background jobs</a>, for
+              commands that take long, on until you turn them off.
             </p>
             <p>
               Long-term memory and suggestions to explore were here before. They are the lead member's now, on by default: see
@@ -828,7 +829,7 @@
           <section id="labs-jobs" aria-labelledby="labs-jobs-title">
             <h2 id="labs-jobs-title">Background jobs</h2>
             <p>
-              With <b>Settings → Advanced → Labs → Let members start background jobs</b> on, a member of a chat that may change
+              With <b>Settings → Advanced → Labs → Let members start background jobs</b> on, as it is unless you turn it off, a member of a chat that may change
               files can hand a command that takes long, such as training a model, a long test suite or a benchmark, to Harness
               Relay. It runs apart from the member's turn, so the turn can end meanwhile. Its card in the member's reply shows the
               command, where it runs, how long it has run, its output so far and <b>Stop</b>. When it ends, Harness Relay sends a
@@ -836,27 +837,34 @@
               and the end of its output, and the member carries on: reads the result, fixes something, starts the next run.
             </p>
             <figure class="doc-figure">
-              <a href="../../assets/media/docs/tools-labs-job-en.webp"><img src="../../assets/media/docs/tools-labs-job-en.webp" width="1492" height="1062" alt="A card in Claude's reply: Background job: train-lgbm, Succeeded. It shows the command, that it runs in the working directory in Harness Relay's sandbox, reading only and with no network, its results folder, how long it took, the metrics.json it left and the end of its output, and that it woke Claude." loading="lazy" /></a>
+              <a href="../../assets/media/docs/tools-labs-job-en.webp"><img src="../../assets/media/docs/tools-labs-job-en.webp" width="1492" height="1062" alt="A card in Claude's reply: Background job: transcribe-week, Succeeded. It shows the command, sh transcribe.sh, that it runs in the meeting-notes folder in Harness Relay's sandbox, reading only and with no network, its results folder, how long it took, the metrics.json it left (4 meetings, 187 minutes, 13 action items) and the end of its output, and that it woke Claude." loading="lazy" /></a>
               <figcaption>A job that ended: its card says how, with the <code>metrics.json</code> it left, and that it woke the member.</figcaption>
             </figure>
             <ul>
               <li>
-                Below <b>Full access</b>, each start asks you first, as a tool that changes something does (<b>Always allow</b>
-                on its card lets this chat's members start jobs without asking; <b>Approve for me</b> has the lead member review
-                each start). The job runs in
-                Harness Relay's own sandbox: it reads the working directory but cannot change it, writes only in its own results
-                folder, and has no network, so a member installs what it needs in its own turn first. With <b>Full access</b> it
-                runs without a sandbox, as the members do. Read-only chats get no jobs.
+                Below <b>Full access</b>, each start asks you first, as a tool that changes something does: <b>Always allow</b>
+                on that question's card lets this chat's members start jobs without asking, and with the <b>Approve for me</b>
+                permission the lead member reviews each start. An automation's runs answer it as they answer the rest
+                (<a href="../automations/#unattended">While nobody is watching</a>). Read-only chats get no jobs, and Grok, Muse
+                Code, Goose, Cline, OpenHands and Pi start them only with <b>Full access</b>, as they get Harness Relay's other
+                tools.
+              </li>
+              <li>
+                Below <b>Full access</b> the job runs in Harness Relay's own sandbox: it reads the working directory but cannot
+                change it, writes only in its own results folder, and has no network, so a member installs what it needs in its
+                own turn first. Where that sandbox cannot start, the card says <b>Could not run</b>;
+                <b>Settings → Advanced → Sandboxes</b> installs what it needs. With <b>Full access</b> it runs without a sandbox,
+                as the members do.
               </li>
               <li>
                 At most 2 jobs run at once in a chat and 4 on the computer, and each stops at its time limit (an hour unless the
-                member names another, at most 24 hours). Environment variables change these numbers; the Labs card shows the ones in
-                effect.
+                member names another, at most 24 hours).
               </li>
               <li>
                 Each end wakes the member for one more turn, which uses your plan or keys: after 10 wakes in a row without a
                 message from you, the chat wakes nobody until you write. A member can ask not to be woken, and a job you stop on its
-                card wakes nobody.
+                card wakes nobody. These numbers, all but the hour, are defaults that environment variables change; the Labs card
+                shows the ones in effect.
               </li>
               <li>
                 Jobs stop when Harness Relay stops, and deleting a chat stops its jobs and deletes their results. On Windows they

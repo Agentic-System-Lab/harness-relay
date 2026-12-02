@@ -494,7 +494,7 @@
             </li>
             <li>
               要連對話與設定一起移除，刪除 app 的資料夾：macOS 的 <code>~/Library/Application Support/Harness Relay</code>（還有 <code>~/Library/Logs/Harness Relay</code>）、Windows 的
-              <code>%APPDATA%\Harness Relay</code>（WSL2 的部分，請在終端機執行 <code>wsl --unregister HarnessRelay</code>）、Linux 的 <code>~/.config/Harness Relay</code>。你的 API key 在系統金鑰儲存區的 <code>harness-relay-desktop</code>
+              <code>%APPDATA%\Harness Relay</code>（WSL2 的部分，請在終端機執行 <code>wsl --unregister HarnessRelay</code>，<code>%LOCALAPPDATA%\Harness Relay\wsl</code> 還在的話也一併刪除）、Linux 的 <code>~/.config/Harness Relay</code>。你的 API key 在系統金鑰儲存區的 <code>harness-relay-desktop</code>
               名下（macOS 的「鑰匙圈存取」、Windows 的認證管理員，或 Linux 的 keyring）：刪除這些項目。在 WSL2 中執行的伺服器存的 API key
               在它的資料裡，<code>wsl --unregister HarnessRelay</code> 會連同其他資料一起刪除。
             </li>

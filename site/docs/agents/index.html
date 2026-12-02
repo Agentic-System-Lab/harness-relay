@@ -555,7 +555,8 @@
             </ul>
             <p>
               Harness Relay keeps the other keys in your system's credential store (the macOS Keychain, Windows Credential Manager, or your
-              keyring on Linux), and only ever shows them masked.
+              keyring on Linux), and only ever shows them masked. With its server in WSL2, as the Windows app runs it by default, there is
+              no credential store, so they are in its database, encrypted.
             </p>
             <p>
               A key you export in the shell that starts Harness Relay goes only to its own member: Claude Code does not get your
