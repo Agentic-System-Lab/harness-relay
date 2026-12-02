@@ -29,7 +29,7 @@ import {
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
 import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
-import { FileBrowser } from './FileBrowser';
+import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
@@ -39,6 +39,9 @@ import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 import { MenuButton, type MenuItem } from './MenuButton';
+
+/** The Files panel, loaded when first opened (as the chat's). */
+const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -311,7 +314,11 @@ export function TaskBoard({ id, conversations, seen }: Props) {
             </p>
             <ProjectProgress cards={board.cards} />
           </header>
-          {files && board.root && <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />}
+          {files && board.root && (
+            <Deferred onClose={() => setFiles(false)}>
+              <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />
+            </Deferred>
+          )}
           {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
 
           {error && (

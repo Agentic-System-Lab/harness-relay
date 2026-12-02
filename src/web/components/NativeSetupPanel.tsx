@@ -31,7 +31,7 @@ import {
   type NativeTab,
 } from '../native';
 import { formatBytes, relativeTime } from '../util';
-import { TextContent } from './FileBrowser';
+import { TextContent } from './TextContent';
 import { GrokTrustNote } from './GrokTrust';
 import { useDialog } from './useDialog';
 import { DialogClose } from './DialogShell';

@@ -14,7 +14,6 @@ import { useT } from '../i18n';
 import { SHOW_LOADING_MS, STILL_WORKING_MS } from '../dialogs';
 import { canEdit } from '../fileEdit';
 import {
-  codeLanguage,
   crumbs,
   fileTouches,
   filterEntries,
@@ -28,12 +27,10 @@ import {
 } from '../files';
 import { readNotebook } from '../notebook';
 import { PROVIDER_COLOR, formatBytes, relativeTime } from '../util';
-import { CodeView } from './CodeView';
 import { CopyButton } from './CopyButton';
 import { DiscardConfirm } from './DiscardConfirm';
 import { FileEditor, useFolderWrites } from './FileEditing';
 import { ChevronIcon, CopyIcon, DownloadIcon, ExternalIcon, FolderIcon, PencilIcon, PreviewIcon, TrashIcon } from './icons';
-import { Markdown } from './Markdown';
 import { NotebookPreview } from './NotebookPreview';
 import { useAfter } from './useAfter';
 import { useDialog } from './useDialog';
@@ -42,6 +39,7 @@ import { Loading } from './Loading';
 import { lastPlace } from '../filePlaces';
 import { DialogClose } from './DialogShell';
 import { PdfPreview } from './PdfPreview';
+import { TextContent } from './TextContent';
 
 /** A dialog to browse the conversation's working directory (or an agent's worktree) and preview files. */
 export function FileBrowser({
@@ -762,43 +760,5 @@ function Preview({
         </>
       )}
     </div>
-  );
-}
-
-/**
- * A text file's content: Markdown rendered (unless `source`), anything else as code; or why it is not
- * shown, with `download` beside it when it cannot be (design §11.3).
- */
-export function TextContent({
-  name,
-  preview,
-  source,
-  download,
-}: {
-  name: string;
-  preview: FilePreview;
-  source: boolean;
-  download?: ReactNode;
-}) {
-  const t = useT();
-  if (preview.kind !== 'text')
-    return (
-      <div className="preview-empty preview-unshown">
-        <p className="muted">{t.files.binary}</p>
-        {download}
-      </div>
-    );
-  if (!preview.text) return <p className="muted preview-empty">{t.files.emptyFile}</p>;
-  return (
-    <>
-      {preview.truncated && <p className="warn-line small">{t.files.truncatedText(formatBytes(FILE_LIMITS.maxPreviewBytes))}</p>}
-      {isMarkdown(name) && !source ? (
-        <div className="preview-markdown">
-          <Markdown text={preview.text} />
-        </div>
-      ) : (
-        <CodeView text={preview.text} language={codeLanguage(name)} />
-      )}
-    </>
   );
 }
