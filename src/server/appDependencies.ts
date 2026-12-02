@@ -1,6 +1,6 @@
 import type { AppDependency, AppDependencyView, PreviewDockerView } from '../shared/types';
 import { browserInstallPlan } from './browser/install';
-import { canInstallCua, cuaAvailable, cuaOutdated, installCua } from './computer/install';
+import { canInstallCua, cuaAvailable, cuaOutdated, findCua, installCua } from './computer/install';
 import { InstallError, InstallJob, type CliInstaller } from './cliInstall';
 import { HttpError } from './errors';
 import { canInstallGithubCli, githubCliAvailable, installGithubCli } from './githubInstall';
@@ -168,7 +168,11 @@ export function commonAppDependencies(
       browser: { available: browserAvailable, plan: () => browserInstallPlan(linux) },
       // Cua, for the computer tools: its own release, into Harness Relay's folder, on its own; and over
       // Harness Relay's own copy when an older Harness Relay installed it (Settings' Update).
-      cua: { available: cuaAvailable, outdated: () => cuaOutdated(), plan: () => (canInstallCua() ? { install: installCua } : {}) },
+      cua: {
+        available: cuaAvailable,
+        outdated: () => cuaOutdated(findCua()),
+        plan: () => (canInstallCua() ? { install: installCua } : {}),
+      },
     },
     { available: hasDockerCli, probe: probePreviewDocker, plan: () => previewDockerInstallPlan(linux, {}, clis) },
   );

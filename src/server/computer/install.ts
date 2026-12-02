@@ -170,9 +170,9 @@ export function cuaAvailable(): boolean {
 /**
  * Whether Harness Relay's own `cua` is older than the version Settings installs (`CUA_VERSION`): installed by
  * an older Harness Relay, it stays as it was until Settings' Update installs this one over it. The user's own
- * is theirs to update: never.
+ * is theirs to update: never. `found` is what `findCua()` found (undefined: none), never looked for again here.
  */
-export function cuaOutdated(found: ReturnType<typeof findCua> = findCua()): boolean {
+export function cuaOutdated(found: ReturnType<typeof findCua>): boolean {
   return Boolean(found?.own && found.version && !atLeast(found.version, CUA_VERSION));
 }
 
