@@ -51,7 +51,8 @@ export function JobsSection() {
       <label className="check-row">
         <input
           type="checkbox"
-          checked={on}
+          // Where they cannot run (native Windows), the box is not ticked, whatever the setting says.
+          checked={on && !view?.unavailable}
           disabled={!view || busy || Boolean(view?.unavailable)}
           onChange={(e) => {
             setOn(e.target.checked);

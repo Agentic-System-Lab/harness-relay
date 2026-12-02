@@ -345,13 +345,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 背景工作
 
-[`jobs.spec.ts`](specs/jobs.spec.ts)：成員用 Harness Relay 的 `job_start` 工具啟動背景工作（`e2e:mcp=job_start`，參數是訊息裡的 JSON），回覆裡的工作卡片一路跟著它，直到它結束時叫醒成員。背景工作預設開啟；測試用的伺服器啟動時把它關掉（`RELAY_BACKGROUND_JOBS=off`，`support/relay.ts`），讓其他測試的成員不會因此拿到 Harness Relay 的工具，最後一個測試讓伺服器照新安裝的樣子開著它。原生 Windows 上略過，因為背景工作需要 `/bin/sh` 和 Harness Relay 自己的沙箱：在 Windows 上它們只在 WSL2 裡執行，和在 Linux 上一樣。
+[`jobs.spec.ts`](specs/jobs.spec.ts)：成員用 Harness Relay 的 `job_start` 工具啟動背景工作（`e2e:mcp=job_start`，參數是訊息裡的 JSON），回覆裡的工作卡片一路跟著它，直到它結束時叫醒成員。背景工作預設開啟；測試用的伺服器啟動時把它關掉（`RELAY_BACKGROUND_JOBS=off`，`support/relay.ts`），讓其他測試的成員不會因此拿到 Harness Relay 的工具，最後一個測試讓伺服器照新安裝的樣子開著它。前兩個測試在原生 Windows 上略過，因為背景工作需要 `/bin/sh` 和 Harness Relay 自己的沙箱：在 Windows 上它們只在 WSL2 裡執行，和在 Linux 上一樣。最後一個在那裡也會執行，檢查這一列在那裡怎麼說。
 
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
 | 在工具庫開啟後，工作卡片跟著工作，結束時叫醒啟動它的成員 | Claude Code | `#/settings/tools/jobs` 打開「設定 → 進階 → 工具庫 → **背景工作**」，上面說明環境變數讓它保持關閉；勾選**讓成員啟動背景工作**，用這一列自己的**儲存**（在那之前停用）存下後，這一列顯示**已儲存**，`GET /api/jobs/settings` 回報已開啟、來源是儲存；完全存取時不必問就啟動，卡片說明它不經沙箱執行，之後顯示**成功**和它的 `metrics.json`（`score`，0.9）；標著**Harness Relay 送出**的訊息叫醒 Claude，它的第二則回覆回應這則訊息，卡片顯示**已叫醒 Claude**。 |
 | 低於完全存取時先問使用者，工作在沙箱裡、沒有網路地執行，只寫入自己的結果 | Claude Code | 編輯模式的對話：核准卡片問要不要啟動背景工作；允許後，卡片說明它在 Harness Relay 的沙箱裡執行；它寫得進結果資料夾（`written`），但寫不進工作目錄，所以以**失敗**結束；因為要求不叫醒成員，卡片顯示**沒有叫醒成員**，也沒有第二則回覆。只在 Harness Relay 自己的沙箱能運作的地方執行。 |
-| 新的伺服器預設開啟，在工具庫關掉後就維持關閉 | — | 環境沒有設定 `RELAY_BACKGROUND_JOBS` 的伺服器（測試的伺服器都設成 `off`）：實驗室不提背景工作；它那一列寫著**預設開啟。**，**讓成員啟動背景工作**已勾選，沒有提到環境變數，`GET /api/jobs/settings` 回報預設開啟；取消勾選並儲存後，回報已關閉、來源是儲存，重新載入仍是未勾選。 |
+| 新的伺服器預設開啟，在工具庫關掉後就維持關閉 | — | 環境沒有設定 `RELAY_BACKGROUND_JOBS` 的伺服器（測試的伺服器都設成 `off`）：實驗室不提背景工作；它那一列寫著**預設開啟。**，**讓成員啟動背景工作**已勾選，沒有提到環境變數，`GET /api/jobs/settings` 回報預設開啟；取消勾選並儲存後，回報已關閉、來源是儲存，重新載入仍是未勾選。在原生 Windows 上，這一列改為說明這台電腦不能使用、要在 WSL2 裡執行 Harness Relay，勾選框未勾選且停用，**儲存**也停用；API 仍回報預設開啟，並附上不能執行的原因。 |
 
 ## 檔案與修改
 
@@ -1086,7 +1086,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - OpenCode 在完全存取以下、經由沙箱對 gateway 連接埠的開放使用 Harness Relay 自己的工具，這個測試只在 macOS 上執行，也就是 OpenCode 能在完全存取以下執行的地方。
 - [在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli)只在 Windows 上執行。
 - [使用者自己執行的指令](#使用者自己執行的指令)只在 macOS 與 Linux 上執行它的指令（`/bin/sh`）；在 Windows 上，它唯一的測試檢查卡片說明那裡不能執行。
-- [背景工作](#背景工作)在 Windows 上略過（沒有 `/bin/sh`；在 Windows 上背景工作只在 WSL2 裡執行，對這些測試來說那就是 Linux），低於完全存取的測試只在 Harness Relay 自己的沙箱能運作的地方執行（macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux）。
+- [背景工作](#背景工作)在 Windows 上略過（沒有 `/bin/sh`；在 Windows 上背景工作只在 WSL2 裡執行，對這些測試來說那就是 Linux），只有新伺服器的那個測試會執行，檢查這一列說明不能使用；低於完全存取的測試只在 Harness Relay 自己的沙箱能運作的地方執行（macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux）。
 - [團隊檢查](#團隊檢查)裡，未通過指令的測試和 hook 的測試在 Windows 上略過（那裡還不能執行指令檢查和 hook），在 Harness Relay 自己沙箱裡執行的兩個測試（一輪之後的指令，以及套用平行模式結果時的指令）只在那個沙箱能用的地方執行（macOS，以及裝了 bubblewrap、socat 和 ripgrep 的 Linux）。
 - 在[安裝 CLI](#安裝-cli)中，Grok 的卡片在 macOS 與 Linux 上提供官方 bash 腳本，在 Windows 上提供它的 PowerShell 安裝程式；假的 npm 在每個系統上都照 npm 的方式安裝（macOS 與 Linux 上是連結，Windows 上是 npm 給程式的 `.cmd` shim）。
 - 選擇資料夾視窗的測試只在 Linux 上執行：Linux 從 PATH 找它的視窗，假的視窗可以替代；macOS 與 Windows 以完整路徑開啟自己的視窗。

@@ -395,7 +395,7 @@ describe('the job manager', () => {
     const windows = new JobManager({ ...defaultJobDeps(), dataDir: join(root, 'data'), platform: 'win32' });
     expect(windows.available()).toBe(false);
     expect(() => windows.start(owner, request, place())).toThrow(/not run on native Windows: Harness Relay runs them in WSL2/);
-    // What Labs' card says there, in both languages: where they do run, and how the desktop app gets there.
+    // What the tool library's Background jobs row says there, in both languages: where they do run, and how the desktop app gets there.
     expect(withLang('en', () => t().jobs.windows)).toContain('Run Harness Relay in WSL2');
     expect(withLang('en', () => t().jobs.windows)).toContain('Run in WSL2');
     expect(withLang('zh-TW', () => t().jobs.windows)).toContain('請在 WSL2 裡執行 Harness Relay');

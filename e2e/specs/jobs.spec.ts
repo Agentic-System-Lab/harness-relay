@@ -8,10 +8,12 @@ import { relaySandbox } from '../support/clis';
  * full access it runs as the member does; below full access the user is asked first, and it runs in
  * Harness Relay's own sandbox, writing only in its results folder.
  */
-test.describe('background jobs', () => {
-  test.skip(process.platform === 'win32', 'background jobs need /bin/sh and Harness Relay’s own sandbox: on Windows they run in WSL2 only');
+const nativeWindows = process.platform === 'win32';
+const NEEDS_SH = 'background jobs need /bin/sh and Harness Relay’s own sandbox: on Windows they run in WSL2 only';
 
+test.describe('background jobs', () => {
   test('the tool library turns them on, a job’s card follows it, and its end wakes the member that started it', async ({ page, relay }) => {
+    test.skip(nativeWindows, NEEDS_SH);
     // Off on the tests' servers (RELAY_BACKGROUND_JOBS=off) until turned on in the tool library, whose row says so.
     await page.goto(`${relay.base}/#/settings/tools/jobs`);
     const row = page.locator('#settings-tools .library-category').and(page.getByRole('group', { name: 'Background jobs', exact: true }));
@@ -50,6 +52,7 @@ test.describe('background jobs', () => {
     page,
     relay,
   }) => {
+    test.skip(nativeWindows, NEEDS_SH);
     const sandbox = relaySandbox();
     test.skip(!sandbox.ok, `Harness Relay's own sandbox does not work here: ${sandbox.reason}`);
     await relay.api('/api/jobs/settings', { method: 'PUT', body: { on: true } });
@@ -82,8 +85,23 @@ test.describe('background jobs', () => {
       const row = page.locator('#settings-tools .library-category').and(page.getByRole('group', { name: 'Background jobs', exact: true }));
       await expect(row).toContainText('On by default.');
       const box = row.getByRole('checkbox', { name: 'Let members start background jobs' });
-      await expect(box).toBeChecked();
       await expect(row).not.toContainText('environment variable');
+      if (nativeWindows) {
+        // On by default, but not here: the row says where they run, and its box is neither ticked nor to be ticked.
+        await expect(row.locator('.warn-line')).toContainText('Not available on this computer:');
+        await expect(row.locator('.warn-line')).toContainText('Run Harness Relay in WSL2');
+        await expect(box).not.toBeChecked();
+        await expect(box).toBeDisabled();
+        await expect(row.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+        expect(await relay.api('/api/jobs/settings')).toMatchObject({
+          on: true,
+          source: 'default',
+          unavailable: expect.stringContaining('WSL2'),
+        });
+        return;
+      }
+      await expect(row.locator('.warn-line')).toHaveCount(0);
+      await expect(box).toBeChecked();
       expect(await relay.api('/api/jobs/settings')).toEqual({ on: true, source: 'default' });
       await box.uncheck();
       await row.getByRole('button', { name: 'Save', exact: true }).click();

@@ -62,10 +62,12 @@ export async function startServer(
     env: {
       ...process.env,
       // A recording shows the task it records, not what the lead member does by itself beside it (a look through
-      // the chats that lights the bell, notes kept from one recording into the next): both on by default in the
-      // app, off here unless a recording turns them on (`o.env`).
+      // the chats that lights the bell, notes kept from one recording into the next), nor the job tools every
+      // member that may edit files gets (a long build handed to a background job, the card asking to start it):
+      // all on by default in the app, off here unless a recording turns them on (`o.env`).
       RELAY_LONG_TERM_MEMORY: 'off',
       RELAY_SUGGESTIONS: 'off',
+      RELAY_BACKGROUND_JOBS: 'off',
       ...o.env,
       PORT: String(port),
       RELAY_DATA_DIR: dataDir,

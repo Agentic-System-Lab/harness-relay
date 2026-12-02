@@ -1139,7 +1139,7 @@ export class Orchestrator {
    */
   private steering = new Map<string, Promise<void>>();
   /**
-   * Background jobs (Settings → Advanced → Labs, `jobs.ts`): the members' long commands that go on after
+   * Background jobs (Settings → Advanced → Tool library, `jobs.ts`): the members' long commands that go on after
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
    */
   jobs!: JobManager;

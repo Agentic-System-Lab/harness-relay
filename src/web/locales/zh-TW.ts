@@ -2902,7 +2902,7 @@ export const zhTW = {
       title: '背景工作',
       hint: '成員可以把要跑很久的指令（訓練模型、很長的測試、跑分）交給 Harness Relay 在背景執行，這個回合先結束；指令跑完時，Harness Relay 會傳訊息叫醒啟動它的成員，附上結果。只在可以修改檔案的對話裡有用。預設開啟。',
       label: '讓成員啟動背景工作',
-      fromEnv: '目前被環境變數 RELAY_BACKGROUND_JOBS 關閉；在這裡儲存之後，就以這裡為準。',
+      fromEnv: '目前被環境變數 RELAY_BACKGROUND_JOBS 關閉；在這裡勾選並儲存之後，就以這裡為準。',
       unavailable: (reason: string) => `這台電腦上不能用：${reason}`,
       goodFor: '適合',
       good: ['要跑幾分鐘到幾小時的工作，成員不必一直等', '跑完自動接著做：看結果、修正、再跑下一輪'],

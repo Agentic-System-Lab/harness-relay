@@ -219,7 +219,7 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await expect(listed(page, 'Common apps')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('Files browses, downloads or edits. Long commands run as background jobs that wake the member.');
+    await expect(tour(page)).toContainText('edit or delete in an idle, writable folder. Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
     await expect(tour(page)).toContainText('Share under a reply');
@@ -256,7 +256,7 @@ test.describe('the guided tour', () => {
     await expect(nudge(page)).toContainText('One topic of the guided tour changed. Take a look?');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
     await expect(shown(page)).toHaveText('While the team works');
-    await expect(tour(page)).toContainText('Long commands run as background jobs that wake the member.');
+    await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     // Shown, it is read in its new revision: nothing left to ask about.
     await expect(listed(page, 'While the team works')).toContainText('Read');
     // Its button: the tool library's Background jobs row itself, opened, its title focused.

@@ -2885,7 +2885,7 @@ export const en: Messages = {
       title: 'Background jobs',
       hint: 'Members can hand a command that takes long (training a model, a long test suite, a benchmark) to Harness Relay to run in the background, and end their turn; when it finishes, Harness Relay wakes the member that started it with a message and the result. Only in chats that may edit files. On by default.',
       label: 'Let members start background jobs',
-      fromEnv: 'Off for now by the environment variable RELAY_BACKGROUND_JOBS; once you save here, this setting is used instead.',
+      fromEnv: 'Off for now by the environment variable RELAY_BACKGROUND_JOBS; tick it and save, and this setting is used instead.',
       unavailable: (reason) => `Not available on this computer: ${reason}`,
       goodFor: 'Good for',
       good: [
@@ -4000,7 +4000,7 @@ export const en: Messages = {
       },
       {
         title: 'While the team works',
-        body: 'Follow live replies, step in or stop. A reminder above the box leads to each decision. ⋯ → Files browses, downloads or edits. Long commands run as background jobs that wake the member.',
+        body: 'Follow replies, step in or stop; a reminder leads to each decision. ⋯ → Files browses and downloads; edit or delete in an idle, writable folder. Long commands run as jobs that wake members.',
         action: 'Open background jobs',
       },
       {
