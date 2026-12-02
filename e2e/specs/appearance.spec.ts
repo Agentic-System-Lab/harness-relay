@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { en } from '../../src/web/locales/en';
+import { TOUR_STEPS } from '../../src/web/tour';
 import { expect, test } from '../fixtures';
 import { openSettingsCategory, replayTour } from '../support/app';
 
@@ -243,6 +244,23 @@ test.describe('the guided tour', () => {
     await appShown(page);
     await expect(nudge(page)).toHaveCount(0);
     await expect(tour(page)).toHaveCount(0);
+
+    // A browser that read every topic, Labs before it told of background jobs (54): asked about Labs alone, as changed.
+    await page.evaluate(
+      (seen) => localStorage.setItem('relay:guide', JSON.stringify({ seen, quiet: 53 })),
+      Object.fromEntries(TOUR_STEPS.map((s) => [s.id, s.id === 'labs' ? 53 : s.revision])),
+    );
+    await page.reload();
+    await appShown(page);
+    await expect(nudge(page)).toContainText('One topic of the guided tour changed. Take a look?');
+    await nudge(page).getByRole('button', { name: 'Show me' }).click();
+    await expect(shown(page)).toHaveText('Labs');
+    await expect(tour(page)).toContainText('background jobs: long commands that wake the member when done');
+    // Shown, it is read in its new revision: nothing left to ask about.
+    await expect(listed(page, 'Labs')).toContainText('Read');
+    await page.reload();
+    await appShown(page);
+    await expect(nudge(page)).toHaveCount(0);
   });
 
   test("a topic's button goes where it says and closes the tour", async ({ page }) => {

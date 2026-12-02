@@ -103,6 +103,16 @@ describe('guided tour', () => {
     ]);
   });
 
+  it('asks again about Labs, read before it told of background jobs (54), as changed', () => {
+    const before = guide({ seen: Object.fromEntries(TOUR_STEPS.map((s) => [s.id, s.id === 'labs' ? 53 : s.revision])), quiet: 53 });
+    const state = parseGuide(null, before);
+    expect(unread(state)).toEqual(['labs']);
+    expect(changed(state, 'labs')).toBe(true);
+    expect(guideOnStart(state)).toBe('ask');
+    expect(en.tour.steps.at(-1)!.body).toContain('background jobs');
+    expect(zhTW.tour.steps.at(-1)!.body).toContain('背景工作');
+  });
+
   it('marks a topic read in an earlier revision as changed', () => {
     const state = parseGuide(null, guide({ seen: { welcome: 17, agents: 20 } }));
     expect(unread(state)[0]).toBe('agents');
@@ -206,6 +216,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 53, fingerprint: '5bf243d0e3ce' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 54, fingerprint: '4a0a7ecd0eb6' });
   });
 });

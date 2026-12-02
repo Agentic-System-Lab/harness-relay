@@ -4015,7 +4015,7 @@ export const zhTW = {
       },
       {
         title: '實驗室',
-        body: '在支援的電腦上，可以選 CodeAct 讓成員寫程式呼叫工具，或選 RLM 分段閱讀長文。這些實驗功能預設關閉。',
+        body: '在支援的電腦上，可以選 CodeAct 讓成員寫程式呼叫工具、選 RLM 分段閱讀長文，或開背景工作跑耗時的指令，跑完再叫醒成員。這些實驗功能預設關閉。',
         action: '開啟實驗室',
       },
     ] as { title: string; body: string; action?: string }[],

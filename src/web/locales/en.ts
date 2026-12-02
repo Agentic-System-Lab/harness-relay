@@ -4023,7 +4023,7 @@ export const en: Messages = {
       },
       {
         title: 'Labs',
-        body: 'Where supported, try CodeAct to let members script the tools, or RLM to read long texts in parts. Both off by default.',
+        body: 'Where supported, try CodeAct to let members script the tools, RLM to read long texts in parts, or background jobs: long commands that wake the member when done. All off by default.',
         action: 'Open Labs',
       },
     ],

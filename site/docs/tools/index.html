@@ -374,6 +374,7 @@
                     <ol>
                       <li><a href="#labs" aria-label="Labs: experimental features overview">Overview</a></li>
                       <li><a href="#labs-tools">How members use Harness Relay's tools</a></li>
+                      <li><a href="#labs-jobs">Background jobs</a></li>
                     </ol>
                   </details>
                 </li>
@@ -779,7 +780,7 @@
             <p>
               <b>Settings → Advanced → Labs</b> holds features that are still experimental, each off until you
               turn it on: <a href="#labs-tools">how members use Harness Relay's tools</a>, to let members script the tools, or
-              read a long text in parts, one at a time.
+              read a long text in parts, one at a time; and <a href="#labs-jobs">background jobs</a>, for commands that take long.
             </p>
             <p>
               Long-term memory and suggestions to explore were here before. They are the lead member's now, on by default: see
@@ -817,7 +818,51 @@
                 asked through its model connection instead.
               </li>
             </ul>
-            <p>Neither works on Windows, nor where Harness Relay's own sandbox cannot start: on Linux it needs bubblewrap, which <b>Settings → Advanced → Sandboxes</b> installs. The card says so.</p>
+            <p>
+              Neither works on native Windows (both do in WSL2, where the desktop app runs Harness Relay by default), nor where
+              Harness Relay's own sandbox cannot start: on Linux it needs bubblewrap, which <b>Settings → Advanced → Sandboxes</b>
+              installs. The card says so.
+            </p>
+          </section>
+
+          <section id="labs-jobs" aria-labelledby="labs-jobs-title">
+            <h2 id="labs-jobs-title">Background jobs</h2>
+            <p>
+              With <b>Settings → Advanced → Labs → Let members start background jobs</b> on, a member of a chat that may change
+              files can hand a command that takes long, such as training a model, a long test suite or a benchmark, to Harness
+              Relay. It runs apart from the member's turn, so the turn can end meanwhile. Its card in the member's reply shows the
+              command, where it runs, how long it has run, its output so far and <b>Stop</b>. When it ends, Harness Relay sends a
+              message of its own, tagged <b>Sent by Harness Relay</b>, that wakes the member who started it with how the job ended
+              and the end of its output, and the member carries on: reads the result, fixes something, starts the next run.
+            </p>
+            <figure class="doc-figure">
+              <a href="../../assets/media/docs/tools-labs-job-en.webp"><img src="../../assets/media/docs/tools-labs-job-en.webp" width="1492" height="1062" alt="A card in Claude's reply: Background job: train-lgbm, Succeeded. It shows the command, that it runs in the working directory in Harness Relay's sandbox, reading only and with no network, its results folder, how long it took, the metrics.json it left and the end of its output, and that it woke Claude." loading="lazy" /></a>
+              <figcaption>A job that ended: its card says how, with the <code>metrics.json</code> it left, and that it woke the member.</figcaption>
+            </figure>
+            <ul>
+              <li>
+                Below <b>Full access</b>, each start asks you first, as a tool that changes something does (<b>Always allow</b>
+                on its card lets this chat's members start jobs without asking; <b>Approve for me</b> has the lead member review
+                each start). The job runs in
+                Harness Relay's own sandbox: it reads the working directory but cannot change it, writes only in its own results
+                folder, and has no network, so a member installs what it needs in its own turn first. With <b>Full access</b> it
+                runs without a sandbox, as the members do. Read-only chats get no jobs.
+              </li>
+              <li>
+                At most 2 jobs run at once in a chat and 4 on the computer, and each stops at its time limit (an hour unless the
+                member names another, at most 24 hours). Environment variables change these numbers; the Labs card shows the ones in
+                effect.
+              </li>
+              <li>
+                Each end wakes the member for one more turn, which uses your plan or keys: after 10 wakes in a row without a
+                message from you, the chat wakes nobody until you write. A member can ask not to be woken, and a job you stop on its
+                card wakes nobody.
+              </li>
+              <li>
+                Jobs stop when Harness Relay stops, and deleting a chat stops its jobs and deletes their results. On Windows they
+                run where the server runs in WSL2, as the desktop app's does by default; not on native Windows.
+              </li>
+            </ul>
           </section>
         </details>
 
