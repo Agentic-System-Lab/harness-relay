@@ -428,8 +428,9 @@ export class ProviderService {
     try {
       session = new LoginSession(p, account, method, this.settings.bin(p), env, () => this.invalidate(p));
     } catch (err) {
-      // On Windows, a script whose program cannot be told: the user sets the program's path.
-      if (err instanceof WindowsScriptError) throw new HttpError(400, err.message);
+      // On Windows, a script whose program cannot be told: the user sets the program's path. In WSL, a
+      // CLI only Windows' folders have (spawnInteractive): not there for the server.
+      if (err instanceof WindowsScriptError || err instanceof CommandNotFoundError) throw new HttpError(400, err.message);
       throw err;
     }
     this.logins.set(slot(p, account), session);

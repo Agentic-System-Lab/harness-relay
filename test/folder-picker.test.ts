@@ -2,7 +2,15 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { PICK_TIMEOUT_MS, existingFolder, pickedFolders, pickerCommand, pickerKind, systemFolderPicker } from '../src/server/folderPicker';
+import {
+  PICK_TIMEOUT_MS,
+  existingFolder,
+  parentFolderPicker,
+  pickedFolders,
+  pickerCommand,
+  pickerKind,
+  systemFolderPicker,
+} from '../src/server/folderPicker';
 import type { RunOptions, SpawnOptions, SpawnResult } from '../src/server/process';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-picker-')));
@@ -200,5 +208,27 @@ describe('systemFolderPicker', () => {
     expect(picker.available()).toBe(false);
     await expect(picker.pick({ title: 'Choose', start: '/' })).rejects.toThrow();
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("the desktop app's folder dialog, for a server in WSL2", () => {
+  it('is always there, and asks the app with the title, the start and a signal that ends with the request or the time limit', async () => {
+    const asked: { title: string; start: string; signal?: AbortSignal }[] = [];
+    const picker = parentFolderPicker(async (o) => {
+      asked.push(o);
+      return ['/mnt/c/Users/ann/work'];
+    });
+    expect(picker.available()).toBe(true);
+    const ac = new AbortController();
+    expect(await picker.pick({ title: 'Choose', start: '/home/relay', signal: ac.signal })).toEqual(['/mnt/c/Users/ann/work']);
+    expect(asked[0]).toMatchObject({ title: 'Choose', start: '/home/relay' });
+    expect(asked[0]!.signal?.aborted).toBe(false);
+    ac.abort();
+    expect(asked[0]!.signal?.aborted).toBe(true);
+  });
+
+  it('stops waiting after its time limit', async () => {
+    const picker = parentFolderPicker((o) => new Promise<string[]>((done) => o.signal?.addEventListener('abort', () => done([]))), 20);
+    expect(await picker.pick({ title: 't', start: '/' })).toEqual([]);
   });
 });

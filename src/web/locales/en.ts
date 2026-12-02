@@ -3668,6 +3668,8 @@ export const en: Messages = {
         curl: (p) => `Installing ${p} here takes curl, which is not on the PATH.`,
         tar: (p) => `Installing ${p} here takes tar (to unpack Node.js's download), which was not found.`,
         bash: (p) => `Installing ${p} here takes bash, which is not on the PATH.`,
+        bzip2: (p) =>
+          `Installing ${p} here takes bzip2 (to unpack its download), which was not found. Install it (on Debian and Ubuntu: sudo apt-get install bzip2), then reload this page.`,
         gitBash: (p) =>
           `Installing ${p} on Windows takes the bash that comes with Git for Windows (Git Bash), which was not found. Choose Install Git to set it up.`,
         powershell: (p) => `Installing ${p} here takes Windows PowerShell, which was not found.`,

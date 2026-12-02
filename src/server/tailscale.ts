@@ -4,6 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
+import { searchDirs } from './executable';
 import { capture, type SpawnResult } from './process';
 
 /** The tailscale command: on PATH, or where the Tailscale apps put it. */
@@ -16,7 +17,7 @@ export function findTailscale(
   const sep = platform === 'win32' ? ';' : ':';
   // Windows paths keep their own separators, so the parts are joined with `\` there.
   const joinDir = (dir: string) => (platform === 'win32' ? `${dir.replace(/[\\/]+$/, '')}\\${name}` : posix.join(dir, name));
-  for (const dir of (env.PATH ?? '').split(sep).filter(Boolean)) {
+  for (const dir of platform === 'win32' ? (env.PATH ?? '').split(sep).filter(Boolean) : searchDirs(env.PATH ?? '')) {
     const candidate = joinDir(dir);
     if (exists(candidate)) return candidate;
   }

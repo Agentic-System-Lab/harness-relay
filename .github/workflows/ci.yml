@@ -158,7 +158,8 @@ jobs:
             os: windows-latest
             target: --win dir --x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # On Windows, setting WSL2 up for its check too (downloads included).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -199,10 +200,14 @@ jobs:
 
       # Its fuses, its resources, the made-up token for its updates (only encoded, in its main process
       # alone) and its own check (--smoke-test), with the fake CLIs of the end-to-end tests answering a
-      # question (on Windows built as executables first).
+      # question (on Windows built as executables first); on Windows also with its server in WSL2, as the
+      # app runs it there by default (RELAY_CHECK_WSL: Ubuntu and Node.js downloaded into a distribution
+      # of the check's own, removed after).
       - name: Check the packaged app
         if: runner.os != 'Linux'
         run: npx tsx desktop/scripts/check-package.ts
+        env:
+          RELAY_CHECK_WSL: ${{ runner.os == 'Windows' && '1' || '' }}
 
       - name: Check the packaged app (Linux, on a virtual display)
         if: runner.os == 'Linux'

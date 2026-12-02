@@ -3927,7 +3927,7 @@ export type CliInstallMethod = 'npm' | 'script' | 'uv';
  * for Node.js's build), or Harness Relay runs no installer of it on this system (`system`: neither
  * macOS, Linux nor Windows).
  */
-export type CliInstallBlock = 'npm' | 'curl' | 'tar' | 'bash' | 'gitBash' | 'powershell' | 'system';
+export type CliInstallBlock = 'npm' | 'curl' | 'tar' | 'bash' | 'bzip2' | 'gitBash' | 'powershell' | 'system';
 
 /** An install under way or done: what its installer printed (the end of it), and how it ended. */
 export interface CliInstallJobView {
@@ -4781,7 +4781,9 @@ export type DesktopToServer =
   /** How many conversations have agents at work (an update waits until none has). */
   | { type: 'busy' }
   /** Its updates, each time that changes, and once the server listens. */
-  | { type: 'update'; update: DesktopUpdate };
+  | { type: 'update'; update: DesktopUpdate }
+  /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
+  | { type: 'picked-folder'; id: number; folders: string[] };
 
 /** What the server tells the desktop app that started it. */
 export type ServerToDesktop =
@@ -4798,7 +4800,12 @@ export type ServerToDesktop =
    * The language the chat in the app's own window shows, as it opens and when the user picks another
    * there: the app's menus and dialogs follow it.
    */
-  | { type: 'lang'; lang: Lang };
+  | { type: 'lang'; lang: Lang }
+  /**
+   * The server in WSL (desktop/src/wsl.ts) asks the app to open Windows' folder dialog (WSL has none of
+   * its own), titled `title`, at `start` (a path the server reads): answered by `picked-folder`, its id.
+   */
+  | { type: 'pick-folder'; id: number; title: string; start: string };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

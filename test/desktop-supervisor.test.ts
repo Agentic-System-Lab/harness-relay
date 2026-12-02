@@ -411,9 +411,16 @@ describe("the chat's asks about updates", () => {
     servers[0]!.emit('message', { type: 'update-check', id: 2 });
     servers[0]!.emit('message', { type: 'update-install' });
     servers[0]!.emit('message', { type: 'lang', lang: 'zh-TW' });
+    servers[0]!.emit('message', { type: 'pick-folder', id: 1, title: 'Choose a folder', start: '/mnt/c/Users/ann' });
     servers[0]!.emit('message', { type: 'something-else' });
-    // With what they carry: a check's id, for the answer; the language the chat in the window shows.
-    expect(asked).toEqual([{ type: 'update-check', id: 2 }, { type: 'update-install' }, { type: 'lang', lang: 'zh-TW' }]);
+    // With what they carry: a check's id, for the answer; the language the chat in the window shows; in
+    // WSL2, the folder dialog the server asks the app for.
+    expect(asked).toEqual([
+      { type: 'update-check', id: 2 },
+      { type: 'update-install' },
+      { type: 'lang', lang: 'zh-TW' },
+      { type: 'pick-folder', id: 1, title: 'Choose a folder', start: '/mnt/c/Users/ann' },
+    ]);
   });
 
   it("tells the running server the app's updates, and no server that does not run", async () => {
@@ -426,7 +433,8 @@ describe("the chat's asks about updates", () => {
     servers[0]!.listening();
     await started;
     supervisor.tell(update);
-    expect(servers[0]!.received).toEqual([update]);
+    supervisor.tell({ type: 'picked-folder', id: 1, folders: ['/mnt/c/x'] });
+    expect(servers[0]!.received).toEqual([update, { type: 'picked-folder', id: 1, folders: ['/mnt/c/x'] }]);
   });
 });
 

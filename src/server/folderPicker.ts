@@ -174,6 +174,24 @@ export interface FolderPicker {
   pick(o: { title: string; start: string; signal?: AbortSignal }): Promise<string[]>;
 }
 
+/**
+ * Windows' folder dialog for a server the desktop app runs in WSL, which has none of its own: the app
+ * opens it (`DesktopParent.pickFolder`, parent.ts) and answers with the folders as paths in WSL. Waits
+ * at most `PICK_TIMEOUT_MS`, as the system's dialog does.
+ */
+export function parentFolderPicker(
+  pick: (o: { title: string; start: string; signal?: AbortSignal }) => Promise<string[]>,
+  timeoutMs = PICK_TIMEOUT_MS,
+): FolderPicker {
+  return {
+    available: () => true,
+    pick: ({ title, start, signal }) => {
+      const timeout = AbortSignal.timeout(timeoutMs);
+      return pick({ title, start, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    },
+  };
+}
+
 /** The system's own dialog, through `src/server/process.ts` (`run` stands in for it in tests). */
 export function systemFolderPicker(
   platform: string = process.platform,
