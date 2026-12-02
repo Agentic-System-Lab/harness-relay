@@ -199,7 +199,7 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
-  // The team at work: a reply coming in, an approval to give, and the bell.
+  // The team at work: a reply coming in, an approval to give; beside them the bell, the Files panel and a background job.
   team: () => (
     <svg viewBox="0 0 400 280" focusable="false">
       <g className="enter">
@@ -225,17 +225,24 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
       </g>
       {/* The bell, with something new. */}
       <g className="enter" style={from(1.5, 'translateY(-8px)')}>
-        <circle className="tour-art-card" cx="348" cy="76" r="30" />
-        <Glyph x={334} y={62}>
+        <circle className="tour-art-card" cx="348" cy="56" r="30" />
+        <Glyph x={334} y={42}>
           <BellIcon size={28} />
         </Glyph>
       </g>
-      <circle className="halo alert" cx="364" cy="58" r="8" style={at(1.85)} />
-      <circle className="dot alert pop" cx="364" cy="58" r="8" style={at(1.7)} />
+      <circle className="halo alert" cx="364" cy="38" r="8" style={at(1.85)} />
+      <circle className="dot alert pop" cx="364" cy="38" r="8" style={at(1.7)} />
       <g className="enter" style={at(1.8)}>
-        <circle className="tour-art-card" cx="348" cy="192" r="30" />
-        <Glyph x={334} y={178}>
+        <circle className="tour-art-card" cx="348" cy="140" r="30" />
+        <Glyph x={334} y={126}>
           <FolderIcon size={28} />
+        </Glyph>
+      </g>
+      {/* A background job, running on after the turn. */}
+      <g className="enter" style={at(2.0)}>
+        <circle className="tour-art-card" cx="348" cy="224" r="30" />
+        <Glyph x={334} y={210}>
+          <ClockIcon size={28} />
         </Glyph>
       </g>
     </svg>

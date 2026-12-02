@@ -82,6 +82,7 @@ import {
   type ZipCheck,
   PERMISSION_ORDER,
   type Permission,
+  type JobsSettingsView,
   type LabsView,
 } from '../shared/types';
 import type { AgentsViewSync } from './agentsview';
@@ -736,7 +737,6 @@ export function createApp({
     return {
       ...settings.labs(),
       ...(unavailable ? { unavailable } : {}),
-      ...(orchestrator.jobs.available() ? {} : { jobsUnavailable: t().jobs.windows }),
     };
   };
   app.get('/api/labs', async (c) => c.json(await labsView()));
@@ -748,12 +748,19 @@ export function createApp({
     return c.json(await labsView());
   });
 
-  // Background jobs on or off (Settings → Advanced → Labs), apart from the mode.
-  app.put('/api/labs/jobs', async (c) => {
+  // --- Background jobs: Settings → Advanced → Tool library → Background jobs (jobs.ts) --------------------
+
+  /** The switch, where it comes from, and why jobs cannot run on this computer (native Windows), if they cannot. */
+  const jobsView = (): JobsSettingsView => ({
+    ...settings.jobs(),
+    ...(orchestrator.jobs.available() ? {} : { unavailable: t().jobs.windows }),
+  });
+  app.get('/api/jobs/settings', (c) => c.json(jobsView()));
+  app.put('/api/jobs/settings', async (c) => {
     const b = await body<{ on?: unknown }>(c);
     if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
     settings.setJobs(b.on);
-    return c.json(await labsView());
+    return c.json(jobsView());
   });
 
   app.post('/api/backends/endpoint-models', async (c) => {

@@ -2120,22 +2120,6 @@ export const en: Messages = {
         "That is a model of your own endpoints or API keys, which the CLI would send to its own service: choose a model connection instead, or name one of the CLI's own models.",
     },
     saved: "Saved. It applies from the member's next turn.",
-    jobs: {
-      title: 'Background jobs',
-      hint: 'Members can hand a command that takes long (training a model, a long test suite, a benchmark) to Harness Relay to run in the background, and end their turn; when it finishes, Harness Relay wakes the member that started it with a message and the result. Only in chats that may edit files.',
-      label: 'Let members start background jobs',
-      good: [
-        'Work that takes minutes to hours, without a member waiting on it',
-        'Carrying on by itself once it ends: read the result, fix, run the next round',
-      ],
-      costs: (l) => [
-        "Below full access it runs in Harness Relay's sandbox: it reads the working directory but cannot change it, writes only in its own results folder, and has no network",
-        'With full access it runs without a sandbox, able to do anything a member can',
-        `Each start asks you first by default (you can always allow it); at most ${l.perChat} at once per chat and ${l.running} on this computer; each runs ${l.hours === 1 ? '1 hour' : `${l.hours} hours`} at most`,
-        `Each end wakes the member for one more turn of usage; after ${l.wakes} in a row without a message from you, it stops waking them`,
-        'Jobs still running stop when Harness Relay stops; on macOS and Linux, and on Windows in WSL2 (where the desktop app runs its server by default)',
-      ],
-    },
   },
   voice: {
     start: 'Voice input',
@@ -2827,6 +2811,7 @@ export const en: Messages = {
       memory: 'Save preferences for everyone or for one type of member',
       hooks: 'Run commands before or after tool calls',
       checks: 'Set protected paths, commit formats and check commands',
+      jobs: 'Run long commands in the background, and wake the member when they end',
     },
     defaultAccess: (n, total) => (!n ? 'Off' : n === total ? 'All CLIs' : n === 1 ? '1 CLI' : `${n} CLIs`),
     mcp: 'MCP servers',
@@ -2896,6 +2881,26 @@ export const en: Messages = {
     memoryFor: (scope) => `Memory: ${scope}`,
     memoryPlaceholder: 'For example: Lead with the conclusion. Indent code with 2 spaces.',
     checksDefault: 'Default team checks',
+    jobs: {
+      title: 'Background jobs',
+      hint: 'Members can hand a command that takes long (training a model, a long test suite, a benchmark) to Harness Relay to run in the background, and end their turn; when it finishes, Harness Relay wakes the member that started it with a message and the result. Only in chats that may edit files. On by default.',
+      label: 'Let members start background jobs',
+      fromEnv: 'Off for now by the environment variable RELAY_BACKGROUND_JOBS; tick it and save, and this setting is used instead.',
+      unavailable: (reason) => `Not available on this computer: ${reason}`,
+      goodFor: 'Good for',
+      good: [
+        'Work that takes minutes to hours, without a member waiting on it',
+        'Carrying on by itself once it ends: read the result, fix, run the next round',
+      ],
+      tradeoffs: 'Trade-offs',
+      costs: (l) => [
+        "Below full access it runs in Harness Relay's sandbox: it reads the working directory but cannot change it, writes only in its own results folder, and has no network",
+        'With full access it runs without a sandbox, able to do anything a member can',
+        `Each start asks you first by default (you can choose Always allow); at most ${l.perChat} at once per chat and ${l.running} on this computer; each runs ${l.hours === 1 ? '1 hour' : `${l.hours} hours`} at most`,
+        `Each end wakes the member for one more turn of usage; after ${l.wakes} in a row without a message from you, it stops waking them`,
+        'Jobs still running stop when Harness Relay stops; on macOS and Linux, and on Windows in WSL2 (where the desktop app runs its server by default)',
+      ],
+    },
     hooksDefaultHint: 'New chats and automations start with these hooks. You can change them for each team.',
     checksDefaultHint:
       'New chats and automations start with these team checks, which you can change or remove there. Changing them here later leaves the chats and automations made before as they are. While these are unchanged, a template the lead member picks with team checks of its own adds them (its commit format, when it has one, takes the place of this one).',
@@ -3995,7 +4000,8 @@ export const en: Messages = {
       },
       {
         title: 'While the team works',
-        body: 'Follow live replies, step in or stop. A reminder above the box leads to each decision. ⋯ → Files browses or downloads. In an idle, writable folder, edit text files or delete files.',
+        body: 'Follow replies, step in or stop; a reminder leads to each decision. ⋯ → Files browses and downloads; edit or delete in an idle, writable folder. Long commands run as jobs that wake members.',
+        action: 'Open background jobs',
       },
       {
         title: 'After a reply',

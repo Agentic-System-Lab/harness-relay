@@ -83,7 +83,10 @@ test.describe('limits the environment sets', () => {
     await expect(page.getByText('while you are away the member waits (up to 90 minutes per turn)')).toBeVisible();
   });
 
-  test("Settings stops adding accounts at RELAY_MAX_ACCOUNTS, and Labs gives background jobs' limits", async ({ page, relay }) => {
+  test("Settings stops adding accounts at RELAY_MAX_ACCOUNTS, and the tool library gives background jobs' limits", async ({
+    page,
+    relay,
+  }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const card = page.locator('#settings-grok');
     await card.locator('summary', { hasText: 'Add an account' }).click();
@@ -92,9 +95,9 @@ test.describe('limits the environment sets', () => {
     await expect(card).toContainText('Up to 2 accounts (the default one included)');
     await expect(add).toBeDisabled();
 
-    // RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS and RELAY_JOB_WAKES_IN_A_ROW, as Labs' card says them.
-    await page.goto(`${relay.base}/#/settings/labs`);
-    const jobs = page.getByRole('region', { name: 'Labs' }).getByRole('group', { name: 'Background jobs' });
+    // RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS and RELAY_JOB_WAKES_IN_A_ROW, as the tool library's row says them.
+    await page.goto(`${relay.base}/#/settings/tools/jobs`);
+    const jobs = page.locator('#settings-tools-jobs');
     await expect(jobs).toContainText('at most 1 at once per chat and 3 on this computer; each runs 48 hours at most');
     await expect(jobs).toContainText('after 5 in a row without a message from you');
   });

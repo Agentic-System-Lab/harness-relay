@@ -26,6 +26,7 @@ import { itemId, sectionId, settingsHref, type LibraryItem } from '../route';
 import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor';
 import { AppDependencyInstall } from './AppDependencyInstall';
 import { CommonApps } from './CommonApps';
+import { JobsSection } from './JobsSettings';
 import { AccountSignInProvider } from './OAuthAccounts';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
@@ -199,6 +200,7 @@ export function ToolsCard({
             <McpSection lib={lib} change={change} />
             <SkillsSection lib={lib} change={change} />
             <MemorySection lib={lib} change={change} />
+            <JobsSection />
             {settings && (
               <>
                 <ChecksDefaultSection part="hooks" defaults={settings.checksDefault} env={env} />

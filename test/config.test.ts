@@ -24,6 +24,7 @@ describe('server configuration from the environment', () => {
       chatTitles: true,
       longTermMemory: true,
       suggestions: true,
+      backgroundJobs: true,
       headlessWindows: false,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
@@ -41,6 +42,7 @@ describe('server configuration from the environment', () => {
       RELAY_CHAT_TITLES: ' ',
       RELAY_LONG_TERM_MEMORY: '',
       RELAY_SUGGESTIONS: ' ',
+      RELAY_BACKGROUND_JOBS: ' ',
     });
     expect(blank).toEqual({ config, problems: [] });
   });
@@ -67,6 +69,13 @@ describe('server configuration from the environment', () => {
       'RELAY_LONG_TERM_MEMORY=yes is neither on nor off.',
       'RELAY_SUGGESTIONS=0 is neither on nor off.',
     ]);
+  });
+
+  it('lets members start background jobs unless RELAY_BACKGROUND_JOBS is off, and refuses a value that is neither', () => {
+    expect(readConfig({}).config.backgroundJobs).toBe(true);
+    expect(readConfig({ RELAY_BACKGROUND_JOBS: 'On' }).config.backgroundJobs).toBe(true);
+    expect(readConfig({ RELAY_BACKGROUND_JOBS: ' off ' })).toMatchObject({ config: { backgroundJobs: false }, problems: [] });
+    expect(readConfig({ RELAY_BACKGROUND_JOBS: 'later' }).problems).toEqual(['RELAY_BACKGROUND_JOBS=later is neither on nor off.']);
   });
 
   it('turns on RLM mode with its sub-model as <backend>/<model>, which turns run_code on too', () => {

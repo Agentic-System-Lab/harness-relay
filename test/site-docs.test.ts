@@ -496,8 +496,8 @@ describe('the docs', () => {
       'per-member',
     ];
     // At the end, in the page's Advanced fold: the sign-in settings at the bottom of Settings → Apps, and what
-    // Settings → Advanced holds (the tool library, then Labs and its part; long-term memory and suggestions to
-    // explore are the lead member's, on the agents page).
+    // Settings → Advanced holds (the tool library with background jobs, then Labs and its two parts; long-term memory and
+    // suggestions to explore are the lead member's, on the agents page).
     const advanced = [
       'oauth-settings',
       'google-oauth-setup',
@@ -506,6 +506,7 @@ describe('the docs', () => {
       'mcp-servers',
       'skills',
       'memory',
+      'background-jobs',
       'hooks',
       'default-team-checks',
       'own-setup',
@@ -551,7 +552,7 @@ describe('the docs', () => {
         expect(parents(id)).toEqual([common, zh ? '開發與瀏覽' : 'Development and browsing', zh ? '電腦（Cua）' : 'Computer (Cua)']);
       for (const id of ['outbox', 'per-member']) expect(parents(id)[0]).toBe(zh ? '延伸主題' : 'Related topics');
       expect(parents('trouble')).toEqual([]);
-      for (const id of ['library', 'mcp-servers', 'skills', 'memory', 'hooks', 'default-team-checks'])
+      for (const id of ['library', 'mcp-servers', 'skills', 'memory', 'background-jobs', 'hooks', 'default-team-checks'])
         expect(parents(id).slice(0, 2)).toEqual([more, zh ? '工具庫' : 'Tool library']);
       for (const id of ['own-setup', 'labs', 'labs-tools']) expect(parents(id)[0]).toBe(more);
       for (const [section, assets] of Object.entries({
@@ -566,6 +567,7 @@ describe('the docs', () => {
         obsidian: ['tools-obsidian-settings', 'tools-obsidian-preview'],
         'browser-mail-calendar': ['tools-browser'],
         labs: ['tools-labs-desktop', 'tools-labs-phone'],
+        'background-jobs': ['tools-jobs-desktop', 'tools-jobs-phone', 'tools-jobs-card'],
       })) {
         const body = slice(page.article, '<section id="' + section + '"', '</section>');
         for (const asset of assets) expect(body, page.file + '#' + section).toContain('/' + asset);

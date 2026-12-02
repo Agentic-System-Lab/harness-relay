@@ -11,21 +11,19 @@ import {
 import { api } from '../api';
 import { useT } from '../i18n';
 import {
+  labChanged,
   labChoice,
   labCliAccounts,
   labCliModels,
   labConnections,
   labDraft,
   labEnvName,
-  labEdited,
   labMissingAccount,
   labModelSuggestions,
-  labSaves,
   labSourceKey,
   labSourceOf,
   type LabSource,
 } from '../labs';
-import { useLimits } from '../limits';
 import { sectionId } from '../route';
 import { accountName } from '../util';
 import { SectionTitle } from './SectionTitle';
@@ -33,16 +31,11 @@ import { SectionTitle } from './SectionTitle';
 /**
  * Settings → Advanced → Labs: experimental features, each off until the user turns it on: the ways agents use
  * Harness Relay's own tools, one at a time (`src/server/runCode.ts`), each explained in plain words with what it
- * is good for and what it costs; and background jobs (`src/server/jobs.ts`), a switch of their own, with the
- * limits the server's environment sets (`useLimits()`). The card has one Save, at its bottom right, which sends
- * each only when it changed.
- * (Long-term memory and suggestions to explore, once here, are the lead member's now, on by default: `LeadCard` in
- * `SettingsPage.tsx`.)
+ * is good for and what it costs. (Long-term memory and suggestions to explore, once here, are the lead member's
+ * now, on by default: `LeadCard` in `SettingsPage.tsx`.)
  */
 export function LabsCard({ providers = [], catalog = [] }: { providers?: ProviderStatus[]; catalog?: ProviderModels[] }) {
   const t = useT();
-  // Background jobs' limits, as the server's environment sets them (`RELAY_JOBS_PER_CHAT` and the others).
-  const limits = useLimits();
   const l = t.labs;
   const [view, setView] = useState<LabsView>();
   const [backends, setBackends] = useState<ModelBackendsView>();
@@ -51,12 +44,9 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const [model, setModel] = useState('');
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
-  // Background jobs: a switch of their own, which the card's one Save sends apart from the mode (`labSaves()`).
-  const [jobs, setJobs] = useState(false);
 
   const show = (v: LabsView) => {
     setView(v);
-    setJobs(Boolean(v.jobs));
     setMode(v.mode);
     const choice = labChoice(v.rlmModel);
     setSource(choice.source);
@@ -70,21 +60,17 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const connections = labConnections(backends);
   const accounts = labCliAccounts(providers);
   const draft = labDraft(mode, model, connections, source);
+  const changed = draft.settings ? labChanged(view, draft.settings) : mode !== view?.mode || model !== (view?.rlmModel ?? '');
   const cli = source.kind === 'cli' ? source : undefined;
   const cliAccount = cli && accounts.find((a) => a.provider === cli.provider && a.account === cli.account);
   const sourceKey = labSourceKey(source);
 
-  // What the one Save sends: the mode when it changed (or, alone, one from the environment, kept here), and the jobs' switch when it changed.
-  const saves = labSaves(view, draft, labEdited(view, draft, mode, model), jobs);
   const save = async () => {
-    if (!saves) return;
+    if (!draft.settings) return;
     setBusy(true);
     setNote(undefined);
     try {
-      let next: LabsView | undefined;
-      if (saves.mode) next = await api.updateLabs(saves.mode);
-      if (saves.jobs !== undefined) next = await api.updateLabsJobs(saves.jobs);
-      show(next!);
+      show(await api.updateLabs(draft.settings));
       setNote({ text: l.saved });
     } catch (e) {
       setNote({ text: (e as Error).message, error: true });
@@ -207,61 +193,15 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
             {model.trim() && draft.problem && <p className="error-line">{l.problems[draft.problem]}</p>}
           </div>
         )}
-      </div>
 
-      <div className="settings-part" role="group" aria-labelledby="labs-jobs-title">
-        <h4 id="labs-jobs-title">{l.jobs.title}</h4>
-        <p className="muted small">{l.jobs.hint}</p>
-        {view?.jobsUnavailable && <p className="warn-line">{l.unavailable(view.jobsUnavailable)}</p>}
-        <label className={`labs-option${jobs ? ' on' : ''}`}>
-          <input
-            type="checkbox"
-            checked={jobs}
-            disabled={!view || busy || Boolean(view?.jobsUnavailable)}
-            onChange={(e) => setJobs(e.target.checked)}
-            aria-labelledby="labs-jobs-label"
-            aria-describedby="labs-jobs-body"
-          />
-          <span className="labs-option-title" id="labs-jobs-label">
-            {l.jobs.label}
-          </span>
-          <span className="labs-option-body" id="labs-jobs-body">
-            <span className="labs-tradeoffs">
-              <span>
-                <strong className="small">{l.goodFor}</strong>
-                <ul className="small">
-                  {l.jobs.good.map((g) => (
-                    <li key={g}>{g}</li>
-                  ))}
-                </ul>
-              </span>
-              <span>
-                <strong className="small">{l.tradeoffs}</strong>
-                <ul className="small">
-                  {l.jobs
-                    .costs({
-                      perChat: limits.jobsPerChat,
-                      running: limits.jobsRunning,
-                      hours: limits.jobMaxHours,
-                      wakes: limits.jobWakesInARow,
-                    })
-                    .map((c) => (
-                      <li key={c}>{c}</li>
-                    ))}
-                </ul>
-              </span>
-            </span>
-          </span>
-        </label>
+        {/* Save at the part's bottom right, below the choices it saves. */}
+        <div className="button-row end">
+          <button className="primary" onClick={() => void save()} disabled={!view || busy || !draft.settings || !changed}>
+            {t.common.save}
+          </button>
+        </div>
+        {note && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}
       </div>
-
-      {/* The card's one Save, at its bottom right, below everything it saves. */}
-      <div className="button-row end">
-        <button className="primary" onClick={() => void save()} disabled={!view || busy || !saves}>
-          {t.common.save}
-        </button>
-      </div>
-      {note && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}
     </section>
   );
 }
