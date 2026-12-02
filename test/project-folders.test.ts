@@ -45,7 +45,7 @@ describe('a project’s folder', () => {
   it('is snapshotted as a run’s team worktree is made from, the same tree while nothing changes', async () => {
     await projectRoot(root);
     const head = await projectHead(root);
-    expect((await projectHead(root)).tree).toBe(head.tree);
+    expect(await projectHead(root)).toEqual(head);
     // A worktree made from it holds the project as it is, and nothing written there reaches the project.
     const wt = join(dir, 'wt', 'game');
     await createWorktree(root, wt, 'relay/c1/@team', head.commit);
@@ -57,11 +57,41 @@ describe('a project’s folder', () => {
     expect((await projectHead(root)).tree).not.toBe(head.tree);
   });
 
+  it('keeps protected files at every depth and past project history out of the team’s checkout and Git objects', async () => {
+    await projectRoot(root);
+    const nested = join(root, 'one', 'two', 'three', 'four', 'credentials');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, 'settings.json'), 'private fixture');
+    writeFileSync(join(root, '.env'), 'CURRENT=fixture');
+    writeFileSync(join(root, 'retired.txt'), 'past fixture');
+    git(root, 'add', '-f', '.env', 'retired.txt');
+    git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'history');
+    const oldObject = git(root, 'rev-parse', 'HEAD:retired.txt');
+    const currentObject = git(root, 'rev-parse', 'HEAD:.env');
+    rmSync(join(root, 'retired.txt'));
+    writeFileSync(join(root, '.env.example'), 'CURRENT=');
+
+    const head = await projectHead(root);
+    const wt = join(dir, 'team');
+    await createWorktree(root, wt, 'relay/team', head.commit, true);
+    expect(git(wt, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git(wt, 'show', '-s', '--format=%ct', 'HEAD')).toBe('0');
+    expect(git(wt, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(wt, '.git', 'objects', 'info', 'alternates'))).toBe(false);
+    const objects = git(wt, 'cat-file', '--batch-check=%(objectname)', '--batch-all-objects').split('\n');
+    expect(objects).not.toContain(oldObject);
+    expect(objects).not.toContain(currentObject);
+    expect(existsSync(join(wt, 'one'))).toBe(false);
+    expect(existsSync(join(wt, '.env'))).toBe(false);
+    expect(readFileSync(join(wt, '.env.example'), 'utf8')).toBe('CURRENT=');
+  });
+
   it('copies what git does not ignore from a chat’s old folder, never .git, links or ignored files, and leaves the old folder as it was', async () => {
     const old = join(dir, 'old');
     mkdirSync(join(old, 'lib'), { recursive: true });
     git(dir, 'init', '-q', old);
     writeFileSync(join(old, '.gitignore'), '.env\nnode_modules/\n');
+    writeFileSync(join(old, 'credentials.json'), 'fixture');
     writeFileSync(join(old, 'lib', 'util.ts'), 'export {};\n');
     writeFileSync(join(old, '.env'), 'API_TOKEN=top-secret-Token1\n');
     mkdirSync(join(old, 'node_modules', 'x'), { recursive: true });
@@ -76,7 +106,7 @@ describe('a project’s folder', () => {
     expect(await copyChatFiles(old, into)).toBe(2);
     expect(readFileSync(join(into, 'lib', 'util.ts'), 'utf8')).toBe('export {};\n');
     expect(existsSync(join(into, '.gitignore'))).toBe(true);
-    for (const left of ['.env', 'node_modules', 'link.md', '.git']) expect(existsSync(join(into, left))).toBe(false);
+    for (const left of ['.env', 'credentials.json', 'node_modules', 'link.md', '.git']) expect(existsSync(join(into, left))).toBe(false);
     expect(existsSync(join(old, '.env'))).toBe(true);
   });
 

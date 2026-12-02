@@ -205,6 +205,11 @@ export function relayTmpDir(dataDir = DATA_DIR): string {
   return join(dataDir, 'tmp');
 }
 
+/** Kept in every sandbox's deny list before the first agent starts, even before any goal is attached. */
+export function projectInputsRoot(dataDir = DATA_DIR): string {
+  return join(dataDir, 'project-inputs');
+}
+
 /**
  * The folders of Harness Relay's own sandbox's runs (`relaySandboxRoot()`, `relaySandboxHostRoot()` in
  * `relaySandbox.ts`, which a test keeps equal to these): each run's own folder, where a fixed command's
@@ -311,11 +316,24 @@ function real(path: string): string {
  * them.
  */
 export function protectedReads(
-  o: { platform?: NodeJS.Platform; home?: string; dataDir?: string; env?: NodeJS.ProcessEnv; codespaceDir?: string } = {},
+  o: {
+    platform?: NodeJS.Platform;
+    home?: string;
+    dataDir?: string;
+    env?: NodeJS.ProcessEnv;
+    codespaceDir?: string;
+    projectInputDenials?: readonly string[];
+  } = {},
 ): string[] {
   const platform = o.platform ?? process.platform;
   if (platform === 'win32') return [];
-  const relay = [...relayDatabaseFiles(o.dataDir, o.env), relayTmpDir(o.dataDir), relayBrowserDir(o.dataDir), cuaHomeDir(o.env, o.home)];
+  const relay = [
+    ...relayDatabaseFiles(o.dataDir, o.env),
+    relayTmpDir(o.dataDir),
+    relayBrowserDir(o.dataDir),
+    cuaHomeDir(o.env, o.home),
+    ...(o.projectInputDenials?.length ? o.projectInputDenials : [projectInputsRoot(o.dataDir)]),
+  ];
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).
   const xdgConfig = (o.env ?? process.env).XDG_CONFIG_HOME ?? '';

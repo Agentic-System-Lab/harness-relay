@@ -169,6 +169,20 @@ test.describe('projects', () => {
     await expect(names).toHaveText(['Step 10', 'Step 2']);
     await sort.selectOption('board');
     await expect(names).toHaveText(['Step 10', 'Step 2']);
+
+    // A live update moves this card and removes its search match while the user is typing.
+    await search.fill('Step 10');
+    await todo.getByRole('button', { name: 'Edit "Step 10"' }).click();
+    const notes = todo.getByRole('textbox', { name: 'Notes (optional)' });
+    await notes.fill('My draft');
+    await relay.api(`${base}/cards/${first.id}`, { method: 'PATCH', body: { title: 'Renamed by team', status: 'doing' } });
+    await expect(todo.getByRole('combobox', { name: 'Status', exact: true })).toHaveValue('doing');
+    await expect(notes).toHaveValue('My draft');
+    const save = page.waitForRequest((request) => request.method() === 'PATCH' && request.url().endsWith(`/cards/${first.id}`));
+    await todo.getByRole('button', { name: 'Save' }).click();
+    expect((await save).postDataJSON()).toEqual({ notes: 'My draft' });
+    await search.fill('My draft');
+    await expect(page.getByRole('region', { name: 'In progress', exact: true })).toContainText('Renamed by team');
   });
 
   test('a group made a project: chats move in only after its warning, agents message each other (one sent a chat by name starts it), and the board shows it all', async ({

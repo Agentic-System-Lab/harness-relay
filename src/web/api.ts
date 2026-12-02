@@ -544,8 +544,8 @@ export const api = {
   planProject: (id: string, mode: 'review' | 'auto', ask?: string) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
   /** Starts the plan's chats the user kept, then sets the plan aside. */
-  startProjectPlan: (id: string, threads: PlannedThread[]) =>
-    request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan/start`, { threads }),
+  startProjectPlan: (id: string, threads: PlannedThread[], version?: string) =>
+    request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan/start`, { threads, version }),
   /** The folder New project suggests for a project named `name` (in the default folder, or beside its repository). */
   projectFolder: (name: string) => request<{ path: string }>('GET', `/api/project-folder?name=${encodeURIComponent(name)}`),
   dropProjectPlan: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/plan`),

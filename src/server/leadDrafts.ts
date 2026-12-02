@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { validTimeZone } from '../shared/schedule';
 import {
   PROVIDERS,
+  isOpenProvider,
   REVISE_REQUEST_MAX,
   cwdsOf,
   type ChecksDraftRequest,
@@ -36,7 +37,7 @@ import {
   teamSettings,
   type PlannerContext,
 } from './planner';
-import { RUN_TMP_PREFIXES } from './protect';
+import { RUN_TMP_PREFIXES, agentProtectedReads, protectedReads } from './protect';
 import { projectInputs } from './projectInputs';
 import {
   PROJECT_FILES_PLAN_BRIEFING,
@@ -302,7 +303,7 @@ export class LeadDrafts {
     const stopped = () => new HttpError(409, t().draftStopped);
     if (signal.aborted) throw stopped();
     const lead = this.settings.lead;
-    const inputs = d.projectGroup ? projectInputs(this.store, d.projectGroup, this.tmp) : undefined;
+    const inputs = d.projectGroup ? projectInputs(this.store, d.projectGroup) : undefined;
     const own = inputs ?? (d.cwds?.length ? undefined : questionDir(this.tmp));
     const started = Date.now();
     let reply = '';
@@ -314,6 +315,13 @@ export class LeadDrafts {
         ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: d.prompt + (inputs?.prompt ?? ''),
+        ...(inputs
+          ? {
+              protectedPaths: (isOpenProvider(lead.provider) ? protectedReads : agentProtectedReads)({
+                projectInputDenials: inputs.denied,
+              }),
+            }
+          : {}),
         ...(inputs?.images.length ? { images: inputs.images } : {}),
         systemPrompt: inputs ? PROJECT_FILES_PLAN_BRIEFING : d.systemPrompt,
         outputSchema: d.outputSchema,

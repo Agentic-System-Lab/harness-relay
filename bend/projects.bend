@@ -71,6 +71,10 @@ def can_reorganize_rename(target: GroupKind) -> Bool:
     case NoGroup{}:
       False{}
 
+# The batch owns its initial chat ids; a retry only delivers a missing opening in the same project.
+def needs_plan_opening(in_project: Bool, received: Bool) -> Bool:
+  Bool.and(in_project, Bool.not(received))
+
 # Group placement for a new branch vs a new topic (`Store.placeBranch`).
 # A new topic NEVER joins a project by itself; an ordinary branch stays in its family's group.
 def place_branch_group(is_topic: Bool, source_group: GroupKind) -> GroupKind:
@@ -229,6 +233,19 @@ def family_move_outcome(all_prepared_ok: Bool) -> FamilyMoveOutcome:
     case False{}:
       MoveAbortedNoMutation{}
 
+# A prepared import keeps the destination's original until every member of the family can move.
+# File contents are represented by natural numbers. An absent original must be removed on rollback.
+type ImportFile is Data:
+  MissingFile{}
+  PresentFile{contents: Nat}
+
+def finish_import(original: ImportFile, staged: ImportFile, commit: Bool) -> ImportFile:
+  match commit:
+    case True{}:
+      staged
+    case False{}:
+      original
+
 # `PUT /api/groups/:id/task` side-effect gate: mkdirSync / git init NEVER execute
 # if the goal, including its optional attachments, is invalid, or the root is unavailable.
 def may_init_project_root(goal_valid: Bool, files_valid: Bool, root_conflict: Bool, root_taken: Bool, inside_other_repo: Bool) -> Bool:
@@ -256,6 +273,7 @@ def keep_message(state: MessageHistory, within_limit: Bool) -> Bool:
       within_limit
 
 # Only a message addressed to a specific chat may wake it.
+# by_user reflects all unread named sends at the point of delivery (Store.taskWakeSender).
 # Agent wakes are capped at 3 in a row (`wakes < 3n`).
 def can_wake_thread(
   target: MessageTarget,
@@ -278,3 +296,9 @@ def can_wake_thread(
           Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))
         case False{}:
           Bool.and(Nat.is_lt(wakes, 3n), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team)))))
+
+
+# The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
+# sibling boundaries instead grant the uniquely numbered node that holds that run's files.
+def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:
+  Bool.and(has_reader_slot, same_slot)

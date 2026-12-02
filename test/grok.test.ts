@@ -1631,6 +1631,9 @@ describe("Grok's own folder in its sandbox", () => {
     expect(grokSandboxProfile('edit', 'darwin', ['/docs'])).not.toBe(one);
     expect(grokSandboxProfile('full', 'darwin', ['/docs'])).toBeUndefined();
     expect(grokSandboxProfile('edit', 'win32', ['/docs'])).toBe('workspace');
+    const reader = grokSandboxProfile('read-only', 'linux', [], ['/inputs/left']);
+    expect(reader).not.toBe(grokSandboxProfile('read-only', 'linux'));
+    expect(reader).not.toBe(grokSandboxProfile('read-only', 'linux', [], ['/inputs/right']));
     expect(isRelayProfile(one)).toBe(true);
     expect(isRelayProfile('harness-relay')).toBe(true);
     expect(isRelayProfile('workspace')).toBe(false);
@@ -1733,7 +1736,7 @@ describe("Grok's own folder in its sandbox", () => {
           onEvent: () => {},
         });
         await expect(run).rejects.toThrow();
-        const name = grokSandboxProfile('edit', process.platform, grokReadWrite([extra]))!;
+        const name = grokSandboxProfile('edit', process.platform, grokReadWrite([extra]), ['/nowhere/protected'])!;
         expect(JSON.parse(readFileSync(join(dir, 'started.json'), 'utf8'))).toEqual({ sandbox: name });
         const written = readFileSync(join(home, 'sandbox.toml'), 'utf8');
         expect(written).toContain(`[profiles.${name}]`);

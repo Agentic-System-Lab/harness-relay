@@ -1546,6 +1546,8 @@ const zhTW = {
   tooManyGroups: (max: number) => `最多只能建立 ${max} 個群組`,
   notTaskGroup: '這個群組不是專案',
   taskGoalRequired: '專案需要目標：用一兩句話說明這件事要做到什麼',
+  projectPlanChanged: '規劃已變更。請重新查看專案看板。',
+  projectPlanInterrupted: '伺服器在規劃或開始對話時停止。請查看專案裡已建立的對話，再繼續。',
   projectPlanStarting: '這個規劃的對話已經在開始了',
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
@@ -3258,6 +3260,8 @@ const en: ServerMessages = {
   tooManyGroups: (max) => `You can have at most ${max} groups`,
   notTaskGroup: 'This group is not a project',
   taskGoalRequired: 'A project needs a goal: a sentence or two on what the work should achieve',
+  projectPlanChanged: 'The plan has changed. Review the project board again.',
+  projectPlanInterrupted: 'The server stopped while planning or starting chats. Review the chats already in the project before continuing.',
   projectPlanStarting: 'The chats of this plan are starting already',
   projectRootInRepo: (root: string) =>
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,

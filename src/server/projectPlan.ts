@@ -76,6 +76,11 @@ export function decideProjectPlan(raw: Record<string, unknown>): { direction: st
   return { direction, threads: plannedThreads(raw.threads) };
 }
 
+/** A retry can deliver the opening only while that chat still belongs to the project and has no delivery receipt. */
+export function needsPlanOpening(inProject: boolean, received: boolean): boolean {
+  return inProject && !received;
+}
+
 /** The chats of a plan, checked as `decideProjectPlan()` checks them: what the user starts goes through it too. */
 export function plannedThreads(input: unknown): PlannedThread[] {
   const threads: PlannedThread[] = [];

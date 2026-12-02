@@ -2,23 +2,29 @@ import {
   closeSync,
   constants,
   existsSync,
+  fchmodSync,
   fstatSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readSync,
   readdirSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
   writeSync,
   type Dirent,
 } from 'node:fs';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import type { FileChange } from '../shared/types';
 import { redactKeyFormats } from './redact';
 import { foldCase } from './validate';
-import { DEFAULT_EXCLUDES, addedLinesIn, ensureRepo, snapshot, unignoredFiles } from './workspace';
+import { DEFAULT_EXCLUDES, addedLinesIn, ensureRepo, filteredSnapshot, snapshot, unignoredFiles } from './workspace';
 
 /*
  * Project folders (docs/architecture.md, "Project folders"): a project's folder, its root, is a git repository and
@@ -67,8 +73,18 @@ export async function projectRoot(dir: string): Promise<string> {
  * The project as it is now: Harness Relay's snapshot of its root, with what its runs' snapshots leave out
  * (`exclude`), so that it is the snapshot a chat's team worktree is made from.
  */
-export function projectHead(root: string, exclude: string[] = []): Promise<{ commit: string; tree: string }> {
-  return snapshot(root, exclude);
+export async function projectHead(root: string, exclude: string[] = []): Promise<{ commit: string; tree: string }> {
+  const raw = await snapshot(root, exclude);
+  return filteredSnapshot(root, raw.commit, privateProjectPath);
+}
+
+const privateProjectPath = (path: string): boolean => path.split('/').some(secretFile);
+
+/** Server-only comparison baseline. Keep private paths a chat already had in its baseline or explicitly
+ * shared, so synchronizing ordinary files cannot remove or overwrite local edits. Never checked out. */
+export async function projectRebaseHead(root: string, exclude: string[], previous: string): Promise<{ commit: string; tree: string }> {
+  const raw = await snapshot(root, exclude);
+  return filteredSnapshot(root, raw.commit, privateProjectPath, previous);
 }
 
 const SKIPPED_DIRS = new Set(DEFAULT_EXCLUDES.filter((e) => e.endsWith('/')).map((e) => e.slice(0, -1)));
@@ -79,39 +95,76 @@ const within = (path: string, dir: string) => path === dir || path.startsWith(di
 /**
  * The files of a chat's old folder, copied into its new one when it moves into a project: what git does not
  * ignore there (tracked, or untracked and not ignored), or, in a folder that is no repository, everything but
- * `.git`, the folders of packages and builds Harness Relay leaves out of repositories, and `.env` files.
+ * `.git` and the folders of packages and builds Harness Relay leaves out. Private names are skipped in either kind of folder.
  * Never through a link, nor from inside `skip` (the worktree, the project's folder). The old folder is not
  * changed. Returns how many files were copied; a folder holding more than `PROJECT_COPY_LIMITS` is refused.
  */
 export async function copyChatFiles(from: string, to: string, skip: readonly string[] = []): Promise<number> {
-  const source = realpathSync(from);
-  const left = skip.map((d) => (existsSync(d) ? realpathSync(d) : d));
-  const listed = await unignoredFiles(source);
-  if (listed === 'too-many') throw new HttpError(413, t().projectCopyTooBig(PROJECT_COPY_LIMITS.files));
-  const files = listed ?? walk(source);
-  let count = 0;
-  let bytes = 0;
-  for (const rel of files) {
-    const parts = rel.split('/');
-    if (parts.some((p) => p === '..' || p === '' || p.toLowerCase() === '.git')) continue;
-    const src = join(source, ...parts);
-    if (left.some((d) => within(src, d))) continue;
-    let st;
-    try {
-      st = lstatSync(src);
-    } catch {
-      continue;
+  const copy = await importChatFiles(from, to, skip);
+  copy.commit();
+  return copy.count;
+}
+
+export interface ChatFileImport {
+  count: number;
+  commit(): void;
+  rollback(): void;
+}
+
+/** The move owns this overlay until its entire family is prepared. Rename originals out of the way so
+ * rollback restores existing work, modes and hard links without copying an entire destination checkout. */
+export async function importChatFiles(from: string, to: string, skip: readonly string[] = []): Promise<ChatFileImport> {
+  if (!lstatSync(to).isDirectory()) throw new Error(t().noTeamWorktree);
+  const scratch = mkdtempSync(join(dirname(to), '.relay-import-'));
+  const undo: (() => void)[] = [];
+  const commit = () => rmSync(scratch, { recursive: true, force: true });
+  const rollback = () => {
+    const failures: unknown[] = [];
+    for (const action of undo.reverse()) {
+      try {
+        action();
+      } catch (err) {
+        failures.push(err);
+      }
     }
-    if (!st.isFile()) continue;
-    if (count + 1 > PROJECT_COPY_LIMITS.files || bytes + st.size > PROJECT_COPY_LIMITS.bytes) {
-      throw new HttpError(413, t().projectCopyTooBig(PROJECT_COPY_LIMITS.files));
+    if (failures.length) throw new AggregateError(failures, `Could not restore the worktree at ${to}; backups are in ${scratch}`);
+    commit();
+  };
+  try {
+    const source = realpathSync(from);
+    const left = [...skip, scratch].map((d) => (existsSync(d) ? realpathSync(d) : d));
+    const listed = await unignoredFiles(source);
+    if (listed === 'too-many') throw new HttpError(413, t().projectCopyTooBig(PROJECT_COPY_LIMITS.files));
+    const files = listed ?? walk(source, left);
+    let count = 0;
+    let bytes = 0;
+    for (const rel of files) {
+      const parts = rel.split('/');
+      if (parts.some((p) => p === '..' || p === '' || p.toLowerCase() === '.git' || secretFile(p))) continue;
+      const src = join(source, ...parts);
+      if (left.some((d) => within(src, d))) continue;
+      let st;
+      try {
+        st = lstatSync(src);
+        if (realpathSync(dirname(src)) !== dirname(src)) continue;
+      } catch {
+        continue;
+      }
+      if (!st.isFile()) continue;
+      if (count + 1 > PROJECT_COPY_LIMITS.files || bytes + st.size > PROJECT_COPY_LIMITS.bytes) {
+        throw new HttpError(413, t().projectCopyTooBig(PROJECT_COPY_LIMITS.files));
+      }
+      if (copyOne(src, to, parts, st.mode & 0o777, scratch, undo)) {
+        count++;
+        bytes += st.size;
+      }
     }
-    if (copyOne(src, to, parts, st.mode & 0o777)) {
-      count++;
-      bytes += st.size;
-    }
+
+    return { count, commit, rollback };
+  } catch (err) {
+    rollback();
+    throw err;
   }
-  return count;
 }
 
 function lstatOrUndefined(path: string) {
@@ -129,13 +182,16 @@ function lstatOrUndefined(path: string) {
  * checked via `lstat` to be a folder and no link (including dangling symlinks), the file made new.
  * Returns whether a destination file was written.
  */
-function copyOne(src: string, to: string, parts: readonly string[], mode: number): boolean {
+function copyOne(src: string, to: string, parts: readonly string[], mode: number, scratch: string, undo: (() => void)[]): boolean {
   let dir = to;
   for (const part of parts.slice(0, -1)) {
     dir = join(dir, part);
     const st = lstatOrUndefined(dir);
-    if (!st) mkdirSync(dir);
-    else if (!st.isDirectory()) return false;
+    if (!st) {
+      mkdirSync(dir);
+      const created = dir;
+      undo.push(() => rmdirSync(created));
+    } else if (!st.isDirectory()) return false;
     if (!lstatSync(dir).isDirectory()) return false;
   }
   const dest = join(dir, parts[parts.length - 1]!);
@@ -151,16 +207,19 @@ function copyOne(src: string, to: string, parts: readonly string[], mode: number
   }
   try {
     if (!fstatSync(from).isFile()) return false;
-    let into: number;
-    try {
-      into = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | nofollow, mode);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ELOOP') return false;
-      throw err;
+    if (destSt) {
+      const backup = join(scratch, String(undo.length));
+      renameSync(dest, backup);
+      undo.push(() => renameSync(backup, dest));
     }
+    const into = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | nofollow, mode);
+    undo.push(() => unlinkSync(dest));
     try {
       const buf = Buffer.alloc(1024 * 1024);
-      for (let n = readSync(from, buf); n > 0; n = readSync(from, buf)) writeSync(into, buf, 0, n);
+      for (let n = readSync(from, buf); n > 0; n = readSync(from, buf)) {
+        for (let written = 0; written < n;) written += writeSync(into, buf, written, n - written);
+      }
+      if (destSt) fchmodSync(into, destSt.mode & 0o777);
     } finally {
       closeSync(into);
     }
@@ -171,7 +230,7 @@ function copyOne(src: string, to: string, parts: readonly string[], mode: number
 }
 
 /** A folder that is no repository, as `copyChatFiles()` takes it (relative paths with `/`). */
-function walk(root: string, limit = PROJECT_COPY_LIMITS.files + 1): string[] {
+function walk(root: string, skip: readonly string[]): string[] {
   const out: string[] = [];
   const go = (dir: string, rel: string) => {
     let entries: Dirent[];
@@ -181,12 +240,15 @@ function walk(root: string, limit = PROJECT_COPY_LIMITS.files + 1): string[] {
       return;
     }
     for (const e of entries) {
-      if (out.length >= limit) return;
+      if (secretFile(e.name) || skip.some((d) => within(join(dir, e.name), d))) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
         if (e.name.toLowerCase() === '.git' || SKIPPED_DIRS.has(e.name)) continue;
         go(join(dir, e.name), r);
-      } else if (e.isFile() && !(ENV_NAME.test(e.name) && !ENV_TEMPLATE.test(e.name))) out.push(r);
+      } else if (e.isFile()) {
+        if (out.length >= PROJECT_COPY_LIMITS.files) throw new HttpError(413, t().projectCopyTooBig(PROJECT_COPY_LIMITS.files));
+        out.push(r);
+      }
     }
   };
   go(root, '');
@@ -200,7 +262,7 @@ const SECRET_WALK = { depth: 4, entries: 5000 } as const;
  * The files (and folders) of a project's root whose names say they hold secrets (`secretFile()`), which its
  * chats' runs may not read: not in `.git` or the folders of packages and builds, to a few levels.
  */
-export function secretFilesIn(root: string): string[] {
+export function secretFilesIn(root: string, legacy = false): string[] {
   const out: string[] = [];
   let seen = 0;
   const go = (dir: string, depth: number) => {
@@ -211,13 +273,22 @@ export function secretFilesIn(root: string): string[] {
       return;
     }
     for (const e of entries) {
-      if (++seen > SECRET_WALK.entries) return;
+      if (++seen > (legacy ? 50_000 : SECRET_WALK.entries)) {
+        if (legacy) out.push(dir);
+        return;
+      }
       const path = join(dir, e.name);
       if (secretFile(e.name)) {
         out.push(path);
         continue;
       }
-      if (!e.isDirectory() || depth >= SECRET_WALK.depth || e.name.toLowerCase() === '.git' || SKIPPED_DIRS.has(e.name)) continue;
+      if (!e.isDirectory() || e.name.toLowerCase() === '.git') continue;
+      if (depth >= (legacy ? 32 : SECRET_WALK.depth) || SKIPPED_DIRS.has(e.name)) {
+        // Old snapshots could also contain tracked files inside a package directory. If a legacy
+        // subtree cannot be screened in full, protect it in place with the old chat's edits intact.
+        if (legacy) out.push(path);
+        continue;
+      }
       go(path, depth + 1);
     }
   };

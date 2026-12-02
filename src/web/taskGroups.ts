@@ -87,6 +87,7 @@ export function boardColumns(
   view?: {
     query: string;
     sort: CardSort;
+    editing?: ReadonlyMap<string, TaskCardStatus>;
     lang: Lang;
     threads: readonly ConversationSummary[];
     titleOf: (threadId: string | undefined) => string | undefined;
@@ -96,10 +97,11 @@ export function boardColumns(
   const teams = new Map(view?.threads.map((thread) => [thread.id, thread.agents]));
   const collator = view?.sort === 'title' ? new Intl.Collator(view.lang, { numeric: true, sensitivity: 'base' }) : undefined;
   return TASK_CARD_STATUSES.map((status) => {
-    const all = cards.filter((card) => card.status === status);
+    const all = cards.filter((card) => (view?.editing?.get(card.id) ?? card.status) === status);
     const shown =
       view && phrase
         ? all.filter((card) => {
+            if (view.editing?.has(card.id)) return true;
             const agents = card.threadId ? teams.get(card.threadId) : undefined;
             return [
               card.title,

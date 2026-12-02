@@ -4010,6 +4010,10 @@ export interface PlannedThread {
  * sets it aside: being made, proposed (waiting for the user's review), or failed (why, in `error`).
  */
 export interface ProjectPlan {
+  /** Identifies this proposal even when two plans are made in the same millisecond. */
+  version?: string;
+  /** Its selected chats already exist. Starting again delivers only their outstanding opening messages. */
+  retryStart?: true;
   /** `starting`: its chats are being started (the user's Start, or at once with `auto`). */
   state: 'planning' | 'proposed' | 'starting' | 'failed';
   /** `auto`: its chats start as soon as it is made, without the user's review. */

@@ -14,6 +14,7 @@ import { AgentRunError } from '../src/server/agents';
 import { withLang } from '../src/server/i18n';
 import { decodeAttachments } from '../src/server/attachments';
 import { projectRoot } from '../src/server/projectFolders';
+import { createWorktree, repoStore, snapshot } from '../src/server/workspace';
 import { TASK_LIMITS, TEAM_WORKTREE } from '../src/shared/types';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
@@ -115,7 +116,7 @@ describe('task groups in team runs', () => {
     expect(store.taskBoard(g)?.pendingForUser).toEqual([
       expect.objectContaining({ toUser: true, text: 'Choose a release day.', from: expect.objectContaining({ threadId: a.id }) }),
     ]);
-    expect(store.taskWaitingByName(b.id)).toBe(false);
+    expect(store.taskWakeSender(b.id)).toBeUndefined();
     expect(store.get(b.id)!.messages).toEqual([]);
     fake.reply = () => 'Working.';
     calls.length = 0;
@@ -294,9 +295,9 @@ describe('a project message sent to a chat by name', () => {
     store.addTaskMessage(g, { text: 'For everyone' });
     expect(orchestrator.wakeThread(a.id)).toBe(false);
     store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
-    expect(orchestrator.wakeThread(a.id, true)).toBe(true);
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
     // Not twice: it is at work now.
-    expect(orchestrator.wakeThread(a.id, true)).toBe(false);
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
     await finish(a.id);
     expect(wakes(a.id)).toEqual([{ byUser: true }]);
     const turn = calls.find((c) => c.prompt.includes('For A'))!;
@@ -330,6 +331,26 @@ describe('a project message sent to a chat by name', () => {
     expect(orchestrator.wakeThread(a.id)).toBe(true);
     await finish(a.id);
     expect(wakes(a.id).at(-1)).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
+  });
+
+  it('delivers a user message arriving during the last automatic wake', async () => {
+    const { g, a, b } = twoThreads();
+    const to = { threadId: a.id, title: 'A' };
+    const from = { threadId: b.id, title: 'B', name: 'Alice' };
+    let turns = 0;
+    fake.during = () => {
+      if (++turns > TASK_LIMITS.wakes) return;
+      store.addTaskMessage(g, { to, ...(turns < TASK_LIMITS.wakes ? { from } : {}), text: 'Follow up' });
+      expect(orchestrator.wakeThread(a.id)).toBe(false);
+    };
+    store.addTaskMessage(g, { from, to, text: 'Start' });
+    expect(orchestrator.wakeThread(a.id)).toBe(true);
+    await finish(a.id);
+    expect(wakes(a.id)).toEqual([
+      ...Array.from({ length: TASK_LIMITS.wakes }, (_, i) => ({ attempt: i + 1, of: TASK_LIMITS.wakes })),
+      { byUser: true },
+    ]);
+    expect(store.taskWaiting(g)).toEqual({});
   });
 
   it('waits for the user when they stopped the chat’s latest reply', async () => {
@@ -457,6 +478,39 @@ describe('the lead agent plans a new project’s chats', () => {
     }
   });
 
+  it('retries an interrupted batch with the same chats and only the missing opening, including after a lost success response', async () => {
+    settings.setDefaultCwd(project);
+    const g = taskGroup();
+    store.setTaskPlan(g, { state: 'proposed', mode: 'auto', version: 'v1', threads: PLAN.threads, at: 1 });
+    const send = orchestrator.send.bind(orchestrator);
+    const lost = vi.spyOn(orchestrator, 'send').mockImplementationOnce(async (...args) => {
+      await send(...args);
+      throw new Error('interrupted after recording the first message');
+    });
+    await expect(orchestrator.startPlannedThreads(g, PLAN.threads, true, 'v1')).rejects.toThrow('interrupted');
+    const saved = store.storedTaskPlan(g)!;
+    const ids = saved.launch!.ids;
+    expect(store.taskPlan(g)).toMatchObject({ state: 'proposed', retryStart: true, version: 'v1' });
+    expect(store.taskThreads(g)).toHaveLength(2);
+    await finish(ids[0]!);
+    // A process that stopped outright leaves the same durable batch, still marked as starting.
+    store.setTaskPlan(g, { ...saved, state: 'starting' });
+    store.recoverTaskPlans();
+    expect(store.taskPlan(g)).toMatchObject({ state: 'proposed', retryStart: true });
+    await expect(orchestrator.startPlannedThreads(g, [PLAN.threads[0]!], false, 'v1')).rejects.toMatchObject({ status: 409 });
+    await expect(orchestrator.startPlannedThreads(g, PLAN.threads, false, 'v1')).resolves.toEqual(ids);
+    await finish(ids[1]!);
+    await expect(orchestrator.startPlannedThreads(g, PLAN.threads, false, 'v1')).resolves.toEqual(ids);
+    expect(lost).toHaveBeenCalledTimes(2);
+    expect(store.taskBoard(g)?.plan).toBeUndefined();
+    for (const [i, id] of ids.entries()) {
+      const openers = store.get(id)!.messages.filter((m) => m.author.kind === 'user');
+      expect(openers).toHaveLength(1);
+      expect(openers[0]).toMatchObject({ suggested: true, parts: [{ type: 'text', text: PLAN.threads[i]!.message }] });
+    }
+    lost.mockRestore();
+  });
+
   it('starts them in the project’s folder on Approve for me, whatever the default folder allows, each team in its own worktree', async () => {
     // The default folder holds Harness Relay's data, where edit mode is refused: the project's folder is not.
     settings.setDefaultCwd(process.env.RELAY_DATA_DIR!);
@@ -533,6 +587,8 @@ describe('a project’s folder in team runs', () => {
     const turn = calls.find((c) => c.name === 'Alice')!;
     const own = teamWorktree(rules.id, root)!;
     expect(turn.cwd).toBe(own.path);
+    expect(existsSync(join(own.path, '.env'))).toBe(false);
+    expect(existsSync(join(own.path, '.git', 'objects', 'info', 'alternates'))).toBe(false);
     expect(readFileSync(join(own.path, 'README.md'), 'utf8')).toBe('game\n');
     // What its members wrote is in its worktree, not the project's folder, until it is shared.
     expect(existsSync(join(own.path, 'Alice.txt'))).toBe(true);
@@ -542,7 +598,7 @@ describe('a project’s folder in team runs', () => {
       // None on Windows, as the runs' other protected paths: no sandbox there reads them.
       expect(turn.protectedPaths).toBeUndefined();
     } else {
-      expect(turn.protectedPaths).toEqual(expect.arrayContaining([theirs, join(root, '.env')]));
+      expect(turn.protectedPaths).toEqual(expect.arrayContaining([theirs, join(root, '.env'), join(root, '.git'), repoStore(root)]));
       expect(turn.protectedPaths!.some((p) => own.path.startsWith(p))).toBe(false);
     }
     expect(turn.prompt).toContain(`Files: the project's folder is "${root}"`);
@@ -630,6 +686,34 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(bobs.changes?.flatMap((c) => c.files.map((f) => f.path))).not.toContain('rules.md');
   });
 
+  it('preserves edits in a legacy project checkout while bringing in ordinary changes and denying its private files', async () => {
+    const { root, rules, worktree } = await twoChats();
+    writeFileSync(join(root, 'credentials.json'), 'root fixture');
+    const base = (await snapshot(root)).commit;
+    const path = join(process.env.RELAY_DATA_DIR!, 'worktrees', rules.id, 'legacy');
+    const branch = 'relay/legacy';
+    const wt = { root, path, branch, base, needsReset: false };
+    await createWorktree(root, path, branch, base);
+    rules.worktrees[TEAM_WORKTREE] = [wt];
+    store.saveWorktree(rules.id, TEAM_WORKTREE, wt);
+    writeFileSync(join(path, 'local.txt'), 'keep local edit');
+    writeFileSync(join(path, 'credentials.json'), 'keep local fixture');
+    writeFileSync(join(root, 'credentials.json'), 'changed root fixture');
+    writeFileSync(join(root, 'updated.md'), 'ordinary update');
+
+    await orchestrator.send(rules.id, '@Alice continue');
+    await finish(rules.id);
+    expect(worktree(rules.id)).toBe(path);
+    expect(readFileSync(join(path, 'local.txt'), 'utf8')).toBe('keep local edit');
+    expect(readFileSync(join(path, 'credentials.json'), 'utf8')).toBe('keep local fixture');
+    expect(readFileSync(join(path, 'updated.md'), 'utf8')).toBe('ordinary update');
+    if (process.platform !== 'win32') {
+      expect(calls.find((c) => c.name === 'Alice')!.protectedPaths).toEqual(
+        expect.arrayContaining([join(path, 'credentials.json'), join(path, '.git'), join(root, '.git'), repoStore(root)]),
+      );
+    }
+  });
+
   it('says on the board which chat holds changes it has not shared: none at first, after a turn that wrote and did not share, none once shared', async () => {
     const { g, rules, page } = await twoChats();
     const unshared = (id: string) => store.taskThreads(g).find((th) => th.id === id)!.unshared;
@@ -677,7 +761,7 @@ describe('sharing a chat’s team worktree with its project', () => {
   });
 
   it('refuses a share holding what looks like a secret, applying nothing, and the user may share it anyway', async () => {
-    const { root, rules } = await twoChats();
+    const { root, rules, page, worktree } = await twoChats();
     const key = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0'].join('-');
     fake.during = (name, cwd) => {
       if (name !== 'Alice') return;
@@ -698,6 +782,12 @@ describe('sharing a chat’s team worktree with its project', () => {
     fake.during = undefined;
     expect(await orchestrator.shareWork(rules.id, '', undefined, true)).toMatchObject({ status: 'shared' });
     expect(existsSync(join(root, 'config.ts'))).toBe(true);
+    expect(readFileSync(join(root, '.env'), 'utf8')).toBe('X=1\n');
+    expect(readFileSync(join(worktree(rules.id), '.env'), 'utf8')).toBe('X=1\n');
+    expect(await orchestrator.shareWork(rules.id, '')).toMatchObject({ status: 'skipped', reason: 'nothing' });
+    await orchestrator.send(page.id, '@Bob continue');
+    await finish(page.id);
+    expect(existsSync(join(worktree(page.id), '.env'))).toBe(false);
   });
 
   it('refuses a share that conflicts with what the project changed in the same place, changing nothing; the next turn is told', async () => {

@@ -82,6 +82,7 @@ import {
   PROVIDERS,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
+  TEAM_WORKTREE,
   TOOL_CALL_KINDS,
   TRIGGER_SOURCES,
   agentLimitsFor,
@@ -1079,6 +1080,11 @@ const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, too
 
 const seenKey = (convId: string, agentId: string) => `${convId}\u0000${agentId}`;
 
+/** Private start receipt in the project's existing task_plan JSON. */
+export interface StoredProjectPlan extends ProjectPlan {
+  launch?: { ids: string[]; suggested: boolean; complete?: true };
+}
+
 export interface TaskRequest {
   scope: string;
   id: string;
@@ -1505,40 +1511,42 @@ export class Store {
 
   /** Save a new conversation: its settings, its team, and the messages it starts with (a branch's copies). */
   create(conv: Conversation, request?: TaskRequest): void {
-    transaction(this.db, () => {
-      const s = conv.settings;
-      this.db
-        .prepare(
-          `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                     auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          conv.id,
-          conv.title,
-          conv.createdAt,
-          conv.updatedAt,
-          s.mode,
-          s.rounds,
-          s.maxHops,
-          s.permission,
-          s.cwd,
-          s.extraCwds?.length ? JSON.stringify(s.extraCwds) : null,
-          s.autoTeam ? 1 : 0,
-          s.autoConfirm ? 1 : 0,
-          s.leadReview ? 1 : 0,
-          nul(s.approvals),
-          conv.allowRules?.length ? JSON.stringify(conv.allowRules) : null,
-          conv.pause ? JSON.stringify(conv.pause) : null,
-          conv.branch ? JSON.stringify(conv.branch) : null,
-          s.checks ? JSON.stringify(s.checks) : null,
-          s.steer ? 1 : 0,
-        );
-      if (request) this.recordTask(request, conv.id, null);
-      this.writeAgents(conv);
-      if (conv.messages.length) this.insertMessages(conv.id, conv, new Set(conv.messages.map((m) => m.id)));
-    });
+    transaction(this.db, () => this.insertConversation(conv, request));
     this.cache.set(conv.id, conv);
+  }
+
+  private insertConversation(conv: Conversation, request?: TaskRequest): void {
+    const s = conv.settings;
+    this.db
+      .prepare(
+        `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        conv.id,
+        conv.title,
+        conv.createdAt,
+        conv.updatedAt,
+        s.mode,
+        s.rounds,
+        s.maxHops,
+        s.permission,
+        s.cwd,
+        s.extraCwds?.length ? JSON.stringify(s.extraCwds) : null,
+        s.autoTeam ? 1 : 0,
+        s.autoConfirm ? 1 : 0,
+        s.leadReview ? 1 : 0,
+        nul(s.approvals),
+        conv.allowRules?.length ? JSON.stringify(conv.allowRules) : null,
+        conv.pause ? JSON.stringify(conv.pause) : null,
+        conv.branch ? JSON.stringify(conv.branch) : null,
+        s.checks ? JSON.stringify(s.checks) : null,
+        s.steer ? 1 : 0,
+      );
+    if (request) this.recordTask(request, conv.id, null);
+    this.writeAgents(conv);
+    if (conv.messages.length) this.insertMessages(conv.id, conv, new Set(conv.messages.map((m) => m.id)));
   }
 
   /** Persist title, timestamps, settings, the team, where the team waits for the user's answer, and where a branch's copied messages end. */
@@ -1669,6 +1677,19 @@ export class Store {
     for (const { id: fileId, ...row } of rows) {
       yield row.mimeType === FOLDER_MIME_TYPE ? { ...row, files: filesOf.all(fileId, id) as unknown as FolderFileData[] } : row;
     }
+  }
+
+  /** Each server has its own staging subtree, including after the server restarts. */
+  nextProjectInputGeneration(): number {
+    const row = this.db
+      .prepare(
+        `INSERT INTO app_settings (key, value) VALUES ('project_input_generation', '1')
+      ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING value`,
+      )
+      .get();
+    const slot = Number(row?.value);
+    if (!Number.isSafeInteger(slot) || slot < 1) throw new Error('Invalid project input slot');
+    return slot;
   }
 
   hasProjectFiles(id: string): boolean {
@@ -2224,6 +2245,32 @@ export class Store {
     transaction(this.db, () => this.relocate(ids.length ? ids : [convId], groupId));
   }
 
+  /** Commit all prepared worktrees and working directories with their family move. The cache only changes
+   * after the transaction succeeds, so a rejected move can discard its staged file imports. */
+  putProjectFolders(
+    root: string,
+    chats: readonly { conv: Conversation; copied: boolean; worktree?: AgentWorktree }[],
+    move?: { id: string; groupId: string | null },
+  ): void {
+    transaction(this.db, () => {
+      if (move) this.relocate(this.family(move.id), move.groupId);
+      const folder = this.db.prepare(
+        'UPDATE conversations SET cwd = ?, extra_cwds = NULL, task_unshared = CASE WHEN ? THEN 1 ELSE COALESCE(task_unshared, 0) END WHERE id = ?',
+      );
+      for (const { conv, copied, worktree } of chats) {
+        folder.run(root, copied ? 1 : 0, conv.id);
+        if (worktree) this.saveWorktree(conv.id, TEAM_WORKTREE, worktree);
+      }
+    });
+    for (const { conv, worktree } of chats) {
+      const { extraCwds: _extra, ...rest } = conv.settings;
+      conv.settings = { ...rest, cwd: root };
+      if (worktree) {
+        conv.worktrees[TEAM_WORKTREE] = [...(conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => w.root !== root), worktree];
+      }
+    }
+  }
+
   /**
    * Puts conversations in a group (`null`: "Other") as the user's choice, in a transaction of the
    * caller's: one that leaves a task group is no longer its thread (its purpose cleared, the cards on it
@@ -2424,19 +2471,50 @@ export class Store {
     this.db.prepare('UPDATE conversation_groups SET task_root = ? WHERE id = ?').run(root, id);
   }
 
+  /** Reserve the selected chats and save their ids as one transaction, before any opening message. */
+  createPlanChats(groupId: string, chats: Conversation[], plan: StoredProjectPlan): void {
+    transaction(this.db, () => {
+      for (const [index, chat] of chats.entries()) {
+        this.insertConversation(chat);
+        this.relocate([chat.id], groupId);
+        const purpose = plan.threads![index]!.purpose;
+        if (purpose) this.setTaskPurpose(chat.id, purpose, 'agent');
+      }
+      this.setTaskPlan(groupId, plan);
+    });
+    for (const chat of chats) this.cache.set(chat.id, chat);
+  }
+
   /** The lead member's plan for a project's chats, while it is kept (`null` clears it). */
-  setTaskPlan(id: string, plan: ProjectPlan | null): void {
+  setTaskPlan(id: string, plan: StoredProjectPlan | null): void {
     this.db.prepare('UPDATE conversation_groups SET task_plan = ? WHERE id = ?').run(plan ? JSON.stringify(plan) : null, id);
   }
 
-  taskPlan(id: string): ProjectPlan | undefined {
+  storedTaskPlan(id: string): StoredProjectPlan | undefined {
     const row = this.db.prepare('SELECT task_plan FROM conversation_groups WHERE id = ?').get(id) as
       { task_plan: string | null } | undefined;
     if (!row?.task_plan) return undefined;
     try {
-      return JSON.parse(row.task_plan) as ProjectPlan;
+      return JSON.parse(row.task_plan) as StoredProjectPlan;
     } catch {
       return undefined;
+    }
+  }
+
+  taskPlan(id: string): ProjectPlan | undefined {
+    const stored = this.storedTaskPlan(id);
+    if (!stored || stored.launch?.complete) return undefined;
+    const { launch, ...plan } = stored;
+    return launch && plan.state === 'proposed' ? { ...plan, retryStart: true } : plan;
+  }
+
+  /** The previous process cannot still be planning or starting chats. Leave interruptions actionable on the board. */
+  recoverTaskPlans(): void {
+    const groups = this.db.prepare('SELECT id FROM conversation_groups WHERE task_plan IS NOT NULL AND task_since IS NOT NULL').all();
+    for (const { id } of groups as { id: string }[]) {
+      const plan = this.storedTaskPlan(id);
+      if (plan?.launch?.complete || (plan?.state !== 'planning' && plan?.state !== 'starting')) continue;
+      this.setTaskPlan(id, { ...plan, state: plan.launch ? 'proposed' : 'failed', error: t().projectPlanInterrupted });
     }
   }
 
@@ -2735,15 +2813,16 @@ export class Store {
    * Whether a project message sent to this thread by name (not to every thread) waits for it: one its agents
    * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`).
    */
-  taskWaitingByName(convId: string): boolean {
-    return Boolean(
-      this.db
-        .prepare(
-          `SELECT 1 FROM task_messages m JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-           WHERE m.to_conversation_id = c.id AND m.seq > COALESCE(c.task_read_seq, 0) LIMIT 1`,
-        )
-        .get(convId),
-    );
+  taskWakeSender(convId: string): 'user' | 'agent' | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT MAX(m.from_conversation_id IS NULL) AS byUser
+       FROM task_messages m JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
+       WHERE m.to_conversation_id = c.id AND m.seq > COALESCE(c.task_read_seq, 0)`,
+      )
+      .get(convId) as { byUser: number | null };
+    if (row.byUser === null) return undefined;
+    return row.byUser ? 'user' : 'agent';
   }
 
   /** A task group's board as the user sees it. */

@@ -98,6 +98,14 @@ law edit_refused_in_agent_config:
 
 # --- 2. Projects / Task Groups ----------------------------------------------
 
+law plan_retry_never_repeats_received_opening:
+  for in_project: Bool
+  {Proj.needs_plan_opening(in_project, True{}) == False{} : Bool}
+
+law plan_retry_never_sends_outside_project:
+  for received: Bool
+  {Proj.needs_plan_opening(False{}, received) == False{} : Bool}
+
 law move_into_project_requires_confirm:
   for from_g: Proj.GroupKind
   for busy: Bool
@@ -186,6 +194,10 @@ law user_address_never_wakes_a_thread:
   for t: Bool
   {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, t) == False{} : Bool}
 
+law unread_user_message_wakes_an_idle_task_at_any_count:
+  for w: Nat
+  {Proj.can_wake_thread(Proj.ToThread{}, True{}, w, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+
 law agent_wake_bounded_at_three:
   for extra: Nat
   for r: Bool
@@ -205,6 +217,24 @@ law autofix_never_resets_task_wakes:
 
 law failed_family_move_mutates_nothing:
   {Proj.family_move_outcome(False{}) == Proj.MoveAbortedNoMutation{} : Proj.FamilyMoveOutcome}
+
+law ordinary_run_never_reads_goal_copy:
+  for same: Bool
+  {Proj.may_read_goal_copy(False{}, same) == False{} : Bool}
+
+law other_slot_never_reads_goal_copy:
+  for reader: Bool
+  {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
+
+law rollback_preserves_the_original_file:
+  for original: Proj.ImportFile
+  for staged: Proj.ImportFile
+  {Proj.finish_import(original, staged, False{}) == original : Proj.ImportFile}
+
+law committed_import_keeps_the_staged_file:
+  for original: Proj.ImportFile
+  for staged: Proj.ImportFile
+  {Proj.finish_import(original, staged, True{}) == staged : Proj.ImportFile}
 
 law invalid_goal_never_inits_project_root:
   for fv: Bool

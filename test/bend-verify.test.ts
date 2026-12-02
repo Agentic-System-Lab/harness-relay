@@ -1,7 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import {
@@ -26,8 +28,10 @@ import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
+import { importChatFiles } from '../src/server/projectFolders';
 import { messageTarget } from '../src/shared/task';
 import { wakesInARow } from '../src/server/taskGroups';
+import { needsPlanOpening } from '../src/server/projectPlan';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -96,6 +100,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   });
   const load = async (name: string) =>
     (await import(pathToFileURL(join(outDir, name + '.mjs')).href)).default as Record<string, (...args: unknown[]) => unknown>;
+
+  it('matches retry delivery to chat membership and the persisted opening-message receipt', async () => {
+    const projects = await load('projects');
+    for (const member of [false, true]) {
+      for (const received of [false, true]) {
+        expect(projects.needs_plan_opening!(member, received)).toBe(needsPlanOpening(member, received));
+      }
+    }
+  });
 
   it('checks permission levels and approval provenance', async () => {
     const permMod = await load('permissions');
@@ -173,6 +186,64 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const [tag, extra, expected] of originCases) {
       expect(userMessages([mkUser(extra)]).length > 0).toBe(expected);
       expect(permMod.is_user_message_for_approval!({ $: tag })).toBe(expected);
+    }
+  });
+
+  it('checks ordinary and authorized profiles against past and future goal copies', async () => {
+    const model = await load('projects');
+    const dataDir = mkdtempSync(join(tmpdir(), 'relay-input-slots-'));
+    try {
+      const root = projectInputsRoot(dataDir);
+      prepareProjectInputs(root);
+      const profiles = (siblings?: string[]) =>
+        [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
+      const ordinary = profiles();
+      const readers = Array.from({ length: 4 }, (_, generation) => {
+        const tree = new ProjectInputReaders(root, generation + 1);
+        return Array.from({ length: 8 }, () => {
+          const slot = tree.next();
+          return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
+        });
+      }).flat();
+      for (const target of readers) {
+        for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
+          for (const denied of rules) {
+            const allowed = !denied.some((dir) => target.path.startsWith(dir + sep));
+            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner === target));
+          }
+        }
+      }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks committing and rolling back imports into an existing worktree', async () => {
+    const model = await load('projects');
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-import-'));
+    const missing = { $: 'MissingFile' };
+    const present = (contents: number) => ({ $: 'PresentFile', contents });
+    try {
+      const source = join(dir, 'source');
+      const target = join(dir, 'target');
+      mkdirSync(source);
+      mkdirSync(target);
+      writeFileSync(join(source, 'note'), '2');
+      const file = join(target, 'note');
+      for (const existed of [false, true]) {
+        for (const commit of [false, true]) {
+          if (existed) writeFileSync(file, '1');
+          else rmSync(file, { force: true });
+          const imported = await importChatFiles(source, target);
+          expect(imported.count).toBe(1);
+          if (commit) imported.commit();
+          else imported.rollback();
+          const actual = existsSync(file) ? present(Number(readFileSync(file, 'utf8'))) : missing;
+          expect(actual).toEqual(model.finish_import!(existed ? present(1) : missing, present(2), commit));
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -324,6 +395,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const byUser of [true, false]) {
         expect(projMod.can_wake_thread!({ $: tag }, byUser, 0, false, false, false, false, true)).toBe(messageTarget(to) === 'thread');
       }
+    }
+    for (const count of [0, TASK_LIMITS.wakes, TASK_LIMITS.wakes + 1]) {
+      const idle = [false, false, false, false, true];
+      expect(projMod.can_wake_thread!({ $: 'ToThread' }, true, count, ...idle)).toBe(true);
+      expect(projMod.can_wake_thread!({ $: 'ToThread' }, false, count, ...idle)).toBe(count < TASK_LIMITS.wakes);
     }
     const alternatingTs: ChatMessage[] = [
       mkUser({ taskWake: { attempt: 1, of: 3 } }),

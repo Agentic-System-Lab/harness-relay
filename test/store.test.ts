@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Conversation, ConversationSchedule, JobPart, TeamPreset } from '../src/shared/types';
 import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } from '../src/server/db';
+import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { projectInputsRoot, protectedReads } from '../src/server/protect';
 import type { SecretStore } from '../src/server/secrets';
 import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
@@ -1376,6 +1378,31 @@ describe('the data folder lock', () => {
 });
 
 describe('Store groups', () => {
+  it('removes stale project files at restart and keeps later readers outside earlier sandbox grants', () => {
+    const root = projectInputsRoot(dir);
+    prepareProjectInputs(root);
+    const rules = (denied?: string[]) => protectedReads({ dataDir: dir, platform: 'linux', projectInputDenials: denied });
+    const denies = (rules: string[], path: string) => rules.some((rule) => path === rule || path.startsWith(rule + sep));
+    const ordinary = rules();
+    const first = new ProjectInputReaders(root, new Store(db).nextProjectInputGeneration()).next();
+    const boundary = statSync(first.denied[0]).ino;
+    const firstRules = rules(first.denied);
+    const stale = join(first.files, 'brief.txt');
+    writeFileSync(stale, 'draft');
+    expect(denies(firstRules, stale)).toBe(false);
+
+    const store = new Store(reopen());
+    prepareProjectInputs(root);
+    expect(existsSync(stale)).toBe(false);
+    expect(statSync(first.denied[0]).ino).toBe(boundary);
+    const second = new ProjectInputReaders(root, store.nextProjectInputGeneration()).next();
+    const secondRules = rules(second.denied);
+    expect(denies(ordinary, second.files)).toBe(true);
+    expect(denies(firstRules, second.files)).toBe(true);
+    expect(denies(secondRules, first.files)).toBe(true);
+    expect(denies(secondRules, second.files)).toBe(false);
+  });
+
   it('keeps groups in the order they were made, and moves the conversations of a deleted group to Other', () => {
     const store = new Store(db);
     store.createGroup({ id: 'g1', name: '前端' });

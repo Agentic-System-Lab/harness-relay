@@ -300,7 +300,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
           {board.plan && (
             <PlanCard
               plan={board.plan}
-              onStart={(threads) => act(() => api.startProjectPlan(id, threads))}
+              onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
               onDismiss={() => act(() => api.dropProjectPlan(id))}
             />
@@ -325,10 +325,11 @@ export function TaskBoard({ id, conversations, seen }: Props) {
               <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
             </div>
             <CardBrowser key={board.groupId} cards={board.cards} threads={threads} titleOf={titleOf}>
-              {(card) => (
+              {(card, onEdit) => (
                 <CardItem
                   key={card.id}
                   card={card}
+                  onEdit={onEdit}
                   formatTime={cardTime.format}
                   threads={threads}
                   threadTitle={titleOf(card.threadId)}
@@ -402,7 +403,7 @@ function PlanCard({
   onDismiss,
 }: {
   plan: ProjectPlan;
-  onStart: (threads: PlannedThread[]) => Promise<boolean>;
+  onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
   onPlan: (ask: string) => Promise<boolean>;
   onDismiss: () => Promise<boolean>;
 }) {
@@ -414,12 +415,12 @@ function PlanCard({
   const [ask, setAsk] = useState('');
   const [busy, setBusy] = useState(false);
   // A new plan (Plan again) starts with every chat kept.
-  useEffect(() => setLeft(new Set()), [plan.at]);
+  useEffect(() => setLeft(new Set()), [plan.version, plan.at, plan.retryStart]);
   const run = (f: () => Promise<boolean>) => {
     setBusy(true);
     void f().finally(() => setBusy(false));
   };
-  const kept = threads.filter((_, i) => !left.has(i));
+  const kept = plan.retryStart ? threads : threads.filter((_, i) => !left.has(i));
 
   if (plan.state === 'planning' || plan.state === 'starting') {
     return (
@@ -466,6 +467,11 @@ function PlanCard({
   return (
     <section className="task-plan" aria-label={k.title}>
       <h2>{k.title}</h2>
+      {plan.error && (
+        <p role="alert" className="group-error">
+          {plan.error}
+        </p>
+      )}
       {plan.direction && <p className="task-plan-direction">{plan.direction}</p>}
       <ul className="task-plan-threads">
         {threads.map((th, i) => (
@@ -473,7 +479,8 @@ function PlanCard({
             <label className="task-plan-pick">
               <input
                 type="checkbox"
-                checked={!left.has(i)}
+                checked={plan.retryStart || !left.has(i)}
+                disabled={plan.retryStart}
                 aria-label={k.keep(th.title)}
                 onChange={(e) =>
                   setLeft((was) => {
@@ -499,8 +506,13 @@ function PlanCard({
         <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
           {k.dismiss}
         </button>
-        <button type="button" className="primary" disabled={busy || !kept.length} onClick={() => run(() => onStart(kept))}>
-          {k.start(kept.length)}
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || !kept.length}
+          onClick={() => run(() => onStart(kept, plan.version ?? String(plan.at)))}
+        >
+          {plan.retryStart ? t.dialogs.retry : k.start(kept.length)}
         </button>
       </div>
     </section>
@@ -730,7 +742,7 @@ function CardBrowser({
   cards: TaskCard[];
   threads: ConversationSummary[];
   titleOf: (threadId: string | undefined) => string | undefined;
-  children: (card: TaskCard) => ReactNode;
+  children: (card: TaskCard, onEdit: (editing: boolean) => void) => ReactNode;
 }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
@@ -738,7 +750,18 @@ function CardBrowser({
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<CardSort>('board');
   const search = useRef<HTMLInputElement>(null);
-  const columns = boardColumns(cards, { query, sort, lang, threads, titleOf });
+  // Keep each open editor mounted in its original column when a poll changes a card or its search match.
+  const [editing, setEditing] = useState<ReadonlyMap<string, TaskCardStatus>>(new Map());
+  const columns = boardColumns(cards, { query, sort, lang, threads, titleOf, editing });
+  const renderCard = (card: TaskCard) =>
+    children(card, (open) =>
+      setEditing((current) => {
+        const next = new Map(current);
+        if (open) next.set(card.id, card.status);
+        else next.delete(card.id);
+        return next;
+      }),
+    );
   const filtering = Boolean(query.trim());
   const shown = columns.reduce((total, column) => total + column.cards.length, 0);
   return (
@@ -793,7 +816,7 @@ function CardBrowser({
               <span className="group-count">{filtering ? `${column.cards.length}/${column.total}` : column.total}</span>
             </h3>
             {column.cards.length ? (
-              <div className="task-column-cards">{column.cards.map(children)}</div>
+              <div className="task-column-cards">{column.cards.map(renderCard)}</div>
             ) : (
               <p className="task-column-empty muted small">{column.total ? labels.noMatches : k.emptyColumn}</p>
             )}
@@ -894,6 +917,7 @@ function NewCard({
 /** Card fields stay read-only until the user opens the editor and saves their changes together. */
 function CardItem({
   card,
+  onEdit,
   formatTime,
   threads,
   threadTitle,
@@ -901,6 +925,7 @@ function CardItem({
   onDelete,
 }: {
   card: TaskCard;
+  onEdit: (editing: boolean) => void;
   formatTime: (ms: number) => string;
   threads: ConversationSummary[];
   threadTitle: string | undefined;
@@ -915,6 +940,7 @@ function CardItem({
   const notesField = useId();
   const editId = `edit-${card.id}`;
   const close = () => {
+    onEdit(false);
     setDraft(null);
     // Saving can move the card to a different column and mount a new pencil.
     requestAnimationFrame(() => {
@@ -1027,7 +1053,10 @@ function CardItem({
             className="icon-button"
             aria-label={k.editCard(card.title)}
             title={k.editCard(card.title)}
-            onClick={() => setDraft({})}
+            onClick={() => {
+              onEdit(true);
+              setDraft({});
+            }}
           >
             <PencilIcon size={14} />
           </button>

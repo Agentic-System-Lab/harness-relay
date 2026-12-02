@@ -640,6 +640,15 @@ async function copyCommits(
 /** The working repository's objects folder, for each of Harness Relay's repositories (`noteObjects()`): a checkout's own repository reads its history there. */
 const workObjects = new Map<string, string>();
 
+/** Git metadata containing the original project's history, including the common directory of a linked checkout. */
+export function projectGitPaths(root: string): string[] {
+  const dot = join(root, '.git');
+  const linked = /^gitdir: (.+)$/m.exec(smallFile(dot) ?? '')?.[1];
+  const dir = linked ? resolve(root, linked.trimEnd()) : dot;
+  const common = smallFile(join(dir, 'commondir'))?.trimEnd();
+  return [...new Set([repoStore(root), dot, realOr(dir), ...(common ? [realOr(resolve(dir, common))] : [])])];
+}
+
 /** Remembers where the working repository's objects are (from its common git folder). */
 function noteObjects(store: string, root: string, common: string): void {
   workObjects.set(store, realOr(join(resolve(root, common), 'objects')));
@@ -886,12 +895,13 @@ function addable(workTree: string, path: string, leftOut: readonly string[]): bo
  * A commit of `tree` in Harness Relay's repository, written as `git commit-tree` writes one, but without
  * reading its parents (a snapshot's is the working repository's HEAD, whose objects it does not hold).
  */
-async function makeCommit(store: string, tree: string, parents: string[], message: string): Promise<string> {
+async function makeCommit(store: string, tree: string, parents: string[], message: string, stamp?: string): Promise<string> {
   const now = new Date();
   const offset = -now.getTimezoneOffset();
   const abs = Math.abs(offset);
   const zone = `${offset < 0 ? '-' : '+'}${String(Math.floor(abs / 60)).padStart(2, '0')}${String(abs % 60).padStart(2, '0')}`;
-  const who = `${IDENTITY.GIT_COMMITTER_NAME} <${IDENTITY.GIT_COMMITTER_EMAIL}> ${Math.floor(now.getTime() / 1000)} ${zone}`;
+  const time = stamp ?? `${Math.floor(now.getTime() / 1000)} ${zone}`;
+  const who = `${IDENTITY.GIT_COMMITTER_NAME} <${IDENTITY.GIT_COMMITTER_EMAIL}> ${time}`;
   const text = `tree ${tree}\n${parents.map((p) => `parent ${p}\n`).join('')}author ${who}\ncommitter ${who}\n\n${message}\n`;
   return out(await git(store, ['hash-object', '-t', 'commit', '-w', '--stdin'], { gitDir: store, stdin: text }));
 }
@@ -1682,20 +1692,72 @@ export async function treePaths(root: string, commit: string): Promise<Set<strin
   return new Set(r.stdout.split('\0').filter(Boolean));
 }
 
+/**
+ * A checkout snapshot with its own history. Keep only the allowed entries from the new tree.
+ * When rebasing an existing team, keep private entries it already had in its baseline: bringing in
+ * ordinary project updates must neither replace its own files nor turn them into deletions to share.
+ */
+export async function filteredSnapshot(
+  root: string,
+  source: string,
+  omit: (path: string) => boolean,
+  preserveFrom?: string,
+): Promise<{ commit: string; tree: string }> {
+  const entries = async (commit: string) =>
+    (
+      await inStore(root, ['ls-tree', '-r', '-z', '--full-tree', commit], {
+        needs: [commit],
+        maxCapture: MAX_DIFF_BYTES,
+        complete: true,
+      })
+    ).stdout
+      .split('\0')
+      .filter(Boolean);
+  const pathOf = (entry: string) => entry.slice(entry.indexOf('\t') + 1);
+  const current = await entries(source);
+  const clean = current.filter((entry) => !omit(pathOf(entry)));
+  const preserved = preserveFrom ? (await entries(preserveFrom)).filter((entry) => omit(pathOf(entry))) : [];
+  let tree = await treeOf(root, source);
+  const store = await storeOf(root);
+  if (clean.length !== current.length || preserved.length) {
+    const scratch = mkdtempSync(join(store, 'filtered-'));
+    const at = { gitDir: store, env: { GIT_INDEX_FILE: join(scratch, 'index') } };
+    try {
+      const kept = [...clean, ...preserved];
+      if (kept.length) await git(store, ['update-index', '-z', '--index-info'], { ...at, stdin: kept.join('\0') + '\0' });
+      tree = out(await git(store, ['write-tree'], at));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+  // This commit identifies a tree independently of when a chat checked it.
+  return { tree, commit: await makeCommit(store, tree, [], 'Harness Relay project snapshot', '0 +0000') };
+}
+
 /** Harness Relay's own index of a worktree (what it last recorded there: a cache of each file's hash), in its repository. */
 function worktreeIndex(store: string, path: string): string {
   return join(store, 'relay-index', createHash('sha256').update(resolve(path)).digest('hex').slice(0, 24));
 }
 
+/** Stored outside the writable checkout, so legacy checkouts keep their extra read protections after a restart. */
+export function isolatedProjectCheckout(root: string, path: string): boolean {
+  return existsSync(worktreeIndex(repoStore(root), path) + '.isolated');
+}
+
 /**
  * A checkout of `commit` at `path`, made anew: the files, and a repository of its own for whoever works
  * there (an agent's git, a check's command), made by Harness Relay before anyone else writes in the
- * folder: its objects read from Harness Relay's repository and the working repository's (alternates, so nothing is copied), its HEAD
+ * folder. Project checkouts get a private copy of the allowed objects. Other checkouts use alternates. Its HEAD
  * on `branch` at `commit`, or detached there. Harness Relay never writes in that `.git` again: what is
  * done in the folder is read from its files (`commitWorktree()`). `index`: Harness Relay's own index of
  * the files it wrote, kept (else a temporary one).
  */
-async function checkout(root: string, path: string, commit: string, o: { branch?: string; index?: string } = {}): Promise<void> {
+async function checkout(
+  root: string,
+  path: string,
+  commit: string,
+  o: { branch?: string; index?: string; independent?: boolean } = {},
+): Promise<void> {
   const store = await storeOf(root);
   rmSync(path, { recursive: true, force: true });
   mkdirSync(path, { recursive: true });
@@ -1709,14 +1771,22 @@ async function checkout(root: string, path: string, commit: string, o: { branch?
     // Its branch's name (git 2.31 and later: an older one names it `master`).
     const branch = o.branch ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'init.defaultBranch', GIT_CONFIG_VALUE_0: o.branch } : {};
     await git(path, ['init', '-q', '--template=', path], { env: { ...branch, GIT_DEFAULT_HASH: storeFormat(store) } });
-    // Its objects: Harness Relay's (the snapshot and the results), and the working repository's (its history).
-    const alternates = join(own, 'objects', 'info', 'alternates');
-    mkdirSync(dirname(alternates), { recursive: true });
-    const theirs = workObjects.get(store);
-    // Made new (`wx`: never over a file, nor through a link, a process left from an earlier run put there).
-    writeFileSync(alternates, [join(store, 'objects'), ...(theirs ? [theirs] : [])].map((d) => `${alternateEntry(d)}\n`).join(''), {
-      flag: 'wx',
-    });
+    if (o.independent) {
+      // Only the filtered, parentless snapshot is reachable from this checkout. Never link it to the
+      // private server object store or the project's history, both of which may contain excluded files.
+      const pack = join(own, 'objects', 'pack');
+      mkdirSync(pack, { recursive: true });
+      await git(store, ['pack-objects', '-q', '--revs', join(pack, 'pack')], { gitDir: store, stdin: commit + '\n' });
+    } else {
+      // Its objects: Harness Relay's (the snapshot and the results), and the working repository's (its history).
+      const alternates = join(own, 'objects', 'info', 'alternates');
+      mkdirSync(dirname(alternates), { recursive: true });
+      const theirs = workObjects.get(store);
+      // Made new (`wx`: never over a file, nor through a link, a process left from an earlier run put there).
+      writeFileSync(alternates, [join(store, 'objects'), ...(theirs ? [theirs] : [])].map((d) => `${alternateEntry(d)}\n`).join(''), {
+        flag: 'wx',
+      });
+    }
     await git(path, ['update-ref', ...(o.branch ? [] : ['--no-deref']), 'HEAD', commit], { gitDir: own, workTree: path });
     // The index of the files just written, so that its git finds them as they are (`git status` clean).
     const written = readRegular(index, INDEX_MAX);
@@ -1735,10 +1805,14 @@ function storeFormat(store: string): string {
  * Create (or recreate) an agent's worktree at `path`, at `base`: a checkout of its own (`checkout()`),
  * and its branch in Harness Relay's repository, where each turn's result is recorded (`commitWorktree()`).
  */
-export async function createWorktree(root: string, path: string, branch: string, base: string): Promise<void> {
+export async function createWorktree(root: string, path: string, branch: string, base: string, independent = false): Promise<void> {
   const store = await storeOf(root);
-  await checkout(root, path, base, { branch, index: worktreeIndex(store, path) });
+  const index = worktreeIndex(store, path);
+  const marker = index + '.isolated';
+  rmSync(marker, { force: true });
+  await checkout(root, path, base, { branch, independent, index });
   await git(store, ['update-ref', `refs/heads/${branch}`, base], { gitDir: store });
+  if (independent) writeFileSync(marker, '', { flag: 'wx' });
 }
 
 /**
@@ -1749,6 +1823,7 @@ export async function removeWorktree(root: string, path: string, branch?: string
   try {
     const index = worktreeIndex(repoStore(root), path);
     rmSync(index, { force: true });
+    rmSync(index + '.isolated', { force: true });
     // (Deleting one that is not there, a check tree's, is fine; a packed one is deleted too.)
     const gone = [...(branch ? [`refs/heads/${branch}`] : []), `refs/relay/index/${basename(index)}`];
     // Not made again by the copy of what an older version kept, if it is still running.

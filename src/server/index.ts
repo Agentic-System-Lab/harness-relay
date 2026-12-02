@@ -54,6 +54,7 @@ import {
   relayTmpDir,
   voiceDirProblem,
 } from './protect';
+import { prepareProjectInputs } from './projectInputs';
 import { CONFIG, CONFIG_PROBLEMS } from './config';
 import { OPEN_PROVIDERS, type Lang } from '../shared/types';
 import { runners, sessionLog } from './agents/index';
@@ -113,6 +114,7 @@ if (!lockDataDir(DATA_DIR)) {
   process.exit(1);
 }
 
+prepareProjectInputs();
 const db = openDatabase(DB_FILE);
 const auth = new AuthStore(db);
 // The OS credential store, else the database encrypted with the key file: refuse to start without

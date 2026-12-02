@@ -9,10 +9,10 @@
  *   VULN-4: checkReorganize allowing project renames
  *   VULN-5: PUT /api/conversations/:id/group atomicity, SSE rollback emission, and extraCwds stripping when cwd === root
  *   VULN-6: case-insensitive ENV_FILE, case-insensitive .git in walk/secretFilesIn/copyChatFiles, dangling symlink safety in copyOne
- *   VULN-7: projectDenials worktree slot isolation, startPlannedThreads slot cleanup, and JobManager ownInPrivate -> spec.readOnly
+ *   VULN-7: projectDenials worktree slot isolation, planned-chat reservation rollback and slot reuse, and JobManager ownInPrivate -> spec.readOnly
  *   VULN-8: PUT /api/groups/:id/task validation before disk creation / git init, and case-folded root comparison on macOS/Windows
  */
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,7 @@ const { LongTermMemory } = await import('../src/server/memory');
 const { Orchestrator } = await import('../src/server/orchestrator');
 const { historyForLead } = await import('../src/server/planner');
 const { buildTurnPrompt, renderMessage } = await import('../src/server/prompt');
-const { copyChatFiles, projectHead, projectRoot, secretFilesIn, secretsInChange } = await import('../src/server/projectFolders');
+const { copyChatFiles, projectRoot, secretFilesIn, secretsInChange } = await import('../src/server/projectFolders');
 const { knownSecrets } = await import('../src/server/projectSecrets');
 const { ProviderService } = await import('../src/server/providers');
 const { relaySandboxPaths } = await import('../src/server/relaySandbox');
@@ -45,7 +45,8 @@ const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
 const { chatExcerpt } = await import('../src/server/suggestions');
 const { wakesInARow } = await import('../src/server/taskGroups');
-const { commitWorktree, createWorktree, diffFiles, setRepoStore, settleWorkspace, worktreeHead } = await import('../src/server/workspace');
+const { commitWorktree, createWorktree, diffFiles, setRepoStore, settleWorkspace, snapshot, worktreeHead } =
+  await import('../src/server/workspace');
 
 afterAll(async () => {
   await settleWorkspace();
@@ -211,7 +212,8 @@ describe('VULN-3: secretsInChange catches directory segments, C-quoted paths, >1
     writeFileSync(join(repoDir, '.env'), 'OLD_SECRET=sk-proj-OldDeletedKey123456789012345678\n');
     setRepoStore(join(root, 'sec-repos'));
     await projectRoot(repoDir);
-    const head = await projectHead(repoDir);
+    // A legacy baseline or a chat with an explicitly shared private file can still record its deletion.
+    const head = await snapshot(repoDir);
     const wt = join(root, 'sec-wt');
     await createWorktree(repoDir, wt, 'relay/sec/@team', head.commit);
 
@@ -250,6 +252,7 @@ describe('VULN-3: secretsInChange catches directory segments, C-quoted paths, >1
     expect(joined).toContain('hunk-spoof.txt');
     expect(joined).toContain('bin-secret.dat');
     expect(joined).toContain('custom-secret.txt');
+    expect(changed).toContainEqual(expect.objectContaining({ path: '.env', status: 'D' }));
     // Deleted .env must NOT trigger a false positive
     expect(joined).not.toContain('.env');
   });
@@ -527,6 +530,51 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
 
     // Also test moving a chat whose cwd === root already, with extraCwds: strips extraCwds without creating a worktree.
     const p2ActualRoot = store.getGroup(g2.id)!.task!.root!;
+    // This time each destination already holds local work. A partial copy to the child or a
+    // completed copy to the parent must both be unwound when the child's later file exceeds the limit.
+    const empty = join(root, 'empty-import');
+    mkdirSync(empty);
+    for (const [conv, old] of [
+      [parent, chat1Old],
+      [child, chat2Old],
+    ] as const) {
+      await orchestrator.giveProjectFolder(conv.id, p2ActualRoot, empty);
+      conv.settings = { ...conv.settings, cwd: old };
+      store.saveMeta(conv);
+      const path = conv.worktrees['@team']![0]!.path;
+      writeFileSync(join(path, 'a.txt'), conv.id + ' original');
+      writeFileSync(join(path, 'keep.txt'), conv.id + ' untouched');
+      writeFileSync(join(old, 'a.txt'), conv.id + ' incoming');
+      mkdirSync(join(old, 'b-dir'));
+      writeFileSync(join(old, 'b-dir', 'note'), 'new');
+    }
+    const move = () => send('PUT', `/api/conversations/${parent.id}/group`, { groupId: g2.id, confirmTask: true });
+    expect((await move()).status).toBe(413);
+    for (const conv of [parent, child]) {
+      const path = conv.worktrees['@team']![0]!.path;
+      expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe(conv.id + ' original');
+      expect(readFileSync(join(path, 'keep.txt'), 'utf8')).toBe(conv.id + ' untouched');
+      expect(existsSync(join(path, 'b-dir'))).toBe(false);
+      expect(store.familyGroupOf(conv.id)).toBe(g1.id);
+    }
+    const stale = parent.worktrees['@team']![0]!;
+    stale.needsReset = true;
+    store.saveWorktree(parent.id, '@team', stale);
+    expect((await move()).status).toBe(413);
+    expect(parent.worktrees['@team']![0]).toEqual(stale);
+    expect(readFileSync(join(stale.path, 'a.txt'), 'utf8')).toBe(parent.id + ' original');
+    stale.needsReset = false;
+    store.saveWorktree(parent.id, '@team', stale);
+
+    rmSync(join(chat2Old, 'huge.bin'));
+    expect((await move()).status).toBe(200);
+    for (const conv of [parent, child]) {
+      const path = conv.worktrees['@team']![0]!.path;
+      expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe(conv.id + ' incoming');
+      expect(readFileSync(join(path, 'keep.txt'), 'utf8')).toBe(conv.id + ' untouched');
+      expect(readFileSync(join(path, 'b-dir', 'note'), 'utf8')).toBe('new');
+      expect(store.familyGroupOf(conv.id)).toBe(g2.id);
+    }
     const alreadyInRoot: Conversation = {
       id: 'v5-same-root',
       title: 'Already In Root',
@@ -546,7 +594,7 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     expect(store.get(alreadyInRoot.id)!.worktrees['@team']).toBeUndefined();
   });
 
-  it('VULN-7: reserves sibling slots, cleans up failed startPlannedThreads slots, and lets JobManager read only its own worktree', async () => {
+  it('VULN-7: isolates sibling slots, rolls back uncommitted plan reservations, and reuses committed slots on retry', async () => {
     const pRoot = join(root, 'v7-proj');
     const g = (await (await send('POST', '/api/groups', { name: 'Iso' })).json()) as ConversationGroup;
     expect((await send('PUT', `/api/groups/${g.id}/task`, { task: true, goal: 'Isolate', root: pRoot, createRoot: true })).status).toBe(
@@ -642,36 +690,54 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     expect(paths.allowRead).toContain(ownWt);
     expect(paths.denyRead).toContain(worktreesRoot);
 
-    // startPlannedThreads rollback MUST remove the reserved worktree slot of threads that fail to start.
     const { readdirSync } = await import('node:fs');
-    const existingChats = new Set(store.list(() => false).map((c) => c.id));
-    const slotsBefore = new Set(readdirSync(worktreesRoot));
-    const sendSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('boom'));
-    const actualRoot = store.getGroup(g.id)!.task!.root!;
-    await expect(
-      (
-        orchestrator as unknown as {
-          startPlannedThreads(
-            groupId: string,
-            threads: { title: string; purpose?: string; message: string }[],
-            settings: Conversation['settings'],
-            suggested: boolean,
-            root?: string,
-          ): Promise<string[]>;
-        }
-      ).startPlannedThreads(
-        g.id,
-        [{ title: 'Will Fail', purpose: 'Test cleanup', message: 'Go' }],
-        { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: actualRoot },
-        false,
-        actualRoot,
-      ),
-    ).rejects.toThrow('boom');
-    sendSpy.mockRestore();
-    // No leftover chat or worktree slot from the failed planned thread
-    expect(store.list(() => false).every((c) => existingChats.has(c.id))).toBe(true);
-    for (const entry of ['v7-chat1', 'v7-chat2']) expect(existsSync(join(worktreesRoot, entry))).toBe(true);
-    const leakedSlots = readdirSync(worktreesRoot).filter((d) => !slotsBefore.has(d));
-    expect(leakedSlots).toEqual([]);
+    const chats = () => new Set(store.list(() => false).map((c) => c.id));
+    const slots = () => new Set(readdirSync(worktreesRoot));
+    const chatsBefore = chats();
+    const slotsBefore = slots();
+    const threads = [{ title: 'Plan task', purpose: 'Check reservation', message: 'Go' }];
+    const version = 'v7-plan';
+    const proposal = { state: 'proposed', mode: 'review', version, threads, at: 1 } as const;
+    store.setTaskPlan(g.id, proposal);
+    const start = () => orchestrator.startPlannedThreads(g.id, threads, false, version);
+
+    // The receipt is the last write in the reservation transaction. No chat or slot survives its rollback.
+    const reserve = vi.spyOn(store, 'setTaskPlan').mockImplementationOnce(() => {
+      throw new Error('reservation failed');
+    });
+    await expect(start()).rejects.toThrow('reservation failed');
+    reserve.mockRestore();
+    expect(store.taskPlan(g.id)).toEqual(proposal);
+    expect(chats()).toEqual(chatsBefore);
+    expect(slots()).toEqual(slotsBefore);
+
+    // Once reserved, a failed opening keeps exactly that chat and its isolated worktree slot for retry.
+    const sendOpening = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('opening failed'));
+    await expect(start()).rejects.toThrow('opening failed');
+    const ids = store.storedTaskPlan(g.id)!.launch!.ids;
+    expect(ids).toHaveLength(1);
+    const id = ids[0]!;
+    expect(store.taskPlan(g.id)).toMatchObject({ state: 'proposed', retryStart: true, version });
+    expect(chats()).toEqual(new Set([...chatsBefore, id]));
+    expect(slots()).toEqual(new Set([...slotsBefore, id]));
+    expect((orchestrator as unknown as { projectDenials(c: Conversation): string[] }).projectDenials(c1)).toContain(
+      join(worktreesRoot, id),
+    );
+
+    sendOpening.mockImplementation(async (chatId, text, _uploads, _interrupt, receipt) => {
+      expect(chatId).toBe(id);
+      expect(receipt).toBeDefined();
+      const opening = mkMsg(text);
+      store.get(chatId)!.messages.push(opening);
+      store.saveMessage(chatId, opening, true, receipt);
+      return { queued: false };
+    });
+    await expect(start()).resolves.toEqual(ids);
+    await expect(start()).resolves.toEqual(ids);
+    expect(sendOpening).toHaveBeenCalledTimes(2);
+    sendOpening.mockRestore();
+    expect(store.get(id)!.messages).toHaveLength(1);
+    expect(chats()).toEqual(new Set([...chatsBefore, id]));
+    expect(slots()).toEqual(new Set([...slotsBefore, id]));
   });
 });

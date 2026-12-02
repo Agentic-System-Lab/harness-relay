@@ -149,6 +149,16 @@ def Laws.edit_refused_in_agent_config():
 
 # --- 2. Projects / Task Groups ----------------------------------------------
 
+def Laws.plan_retry_never_repeats_received_opening(in_project):
+  match in_project:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.plan_retry_never_sends_outside_project(received):
+  {==}
+
 def Laws.move_into_project_requires_confirm(from_g, busy):
   match from_g busy:
     case _ True{}:
@@ -252,6 +262,9 @@ def Laws.handled_user_request_follows_history_limit(within):
 def Laws.user_address_never_wakes_a_thread(by_user, w, r, p, q, s, t):
   {==}
 
+def Laws.unread_user_message_wakes_an_idle_task_at_any_count(w):
+  {==}
+
 def Laws.agent_wake_bounded_at_three(extra, r, p, q, s, t):
   match extra:
     case 0n:
@@ -266,6 +279,18 @@ def Laws.autofix_never_resets_task_wakes(rest):
   {==}
 
 def Laws.failed_family_move_mutates_nothing():
+  {==}
+
+def Laws.ordinary_run_never_reads_goal_copy(same):
+  {==}
+
+def Laws.other_slot_never_reads_goal_copy(reader):
+  and_false_r(reader)
+
+def Laws.rollback_preserves_the_original_file(original, staged):
+  {==}
+
+def Laws.committed_import_keeps_the_staged_file(original, staged):
   {==}
 
 def Laws.invalid_goal_never_inits_project_root(fv, rc, rt, ir):

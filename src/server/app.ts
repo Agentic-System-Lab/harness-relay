@@ -1570,14 +1570,15 @@ export function createApp({
     const id = getGroup(c.req.param('id')).id;
     const chats = c.req.query('chats');
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
-    orchestrator.dropProjectPlan(id);
-    if (chats === 'delete') {
-      for (const conv of store.list(() => false).filter((s) => s.groupId === id)) {
-        await orchestrator.deleteConversation(conv.id);
-        await previews.stop(conv.id);
+    await orchestrator.withProjectDeletion(id, async () => {
+      if (chats === 'delete') {
+        for (const conv of store.list(() => false).filter((s) => s.groupId === id)) {
+          await orchestrator.deleteConversation(conv.id);
+          await previews.stop(conv.id);
+        }
       }
-    }
-    store.deleteGroup(id);
+      store.deleteGroup(id);
+    });
     return c.json({ ok: true });
   });
 
@@ -1591,8 +1592,8 @@ export function createApp({
 
   // Make a group a task group (`task: true`, with its goal when given) or a plain group again.
   app.put('/api/groups/:id/task', async (c) => {
-    const group = getGroup(c.req.param('id'));
     const b = await body<{ task?: unknown; goal?: unknown; root?: unknown; createRoot?: unknown; attachments?: unknown }>(c);
+    const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
     // Validate goal BEFORE any folder creation / git init side effects.
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
@@ -1604,15 +1605,16 @@ export function createApp({
     // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
     // repository's own top folder, used by no other project. Checked before anything changes.
     let root: string | undefined;
-    if (b.task && b.root !== undefined && b.root !== null && b.root !== '') {
-      if (typeof b.root !== 'string') throw new HttpError(400, t().invalidField('root'));
-      const expanded = expandPath(b.root.trim());
+    const requestedRoot = b.root === undefined || b.root === null || b.root === '' ? (!group.task ? group.keptRoot : undefined) : b.root;
+    if (b.task && requestedRoot !== undefined) {
+      if (typeof requestedRoot !== 'string') throw new HttpError(400, t().invalidField('root'));
+      const expanded = expandPath(requestedRoot.trim());
       // Refused before it is made, then as it is (links resolved).
       const before = relayFolderRefusal({ permission: 'edit', cwd: expanded }, agentFolderOptions(settings));
       if (before) throw new HttpError(400, before);
       const sameRoot = (a: string, b: string) => foldCase(realPath(a)) === foldCase(realPath(b));
       const candidate = realPath(expanded);
-      const hadBefore = group.task?.root ?? store.getGroup(group.id)?.task?.root;
+      const hadBefore = group.keptRoot ?? group.task?.root;
       if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
       if (store.listGroups().some((g) => g.id !== group.id && g.task?.root && sameRoot(g.task.root, candidate))) {
         throw new HttpError(409, t().projectRootTaken);
@@ -1626,12 +1628,13 @@ export function createApp({
           if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
         }
       }
-      const asked = validDirectories(b.root, undefined, b.createRoot === true, 'root').cwd;
+      const asked = validDirectories(requestedRoot, undefined, b.createRoot === true, 'root').cwd;
       const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
       if (refused) throw new HttpError(400, refused);
       const resolvedRoot = await projectRoot(asked);
       root = resolvedRoot;
-      const had = group.task?.root ?? store.getGroup(group.id)?.task?.root;
+      const latest = getGroup(group.id);
+      const had = latest.keptRoot ?? latest.task?.root;
       if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
       if (store.listGroups().some((g) => g.id !== group.id && g.task?.root && sameRoot(g.task.root, resolvedRoot))) {
         throw new HttpError(409, t().projectRootTaken);
@@ -1693,27 +1696,19 @@ export function createApp({
     return c.json(store.taskBoard(group.id));
   });
 
-  // Starts the plan's chats the user kept (as they may have changed them), then sets the plan aside.
+  // Starts the plan's chats the user kept (including edits); the receipt also handles a lost response.
   app.post('/api/groups/:id/task/plan/start', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ threads?: unknown }>(c);
+    const b = await body<{ threads?: unknown; version?: unknown }>(c);
+    if (b.version !== undefined && (typeof b.version !== 'string' || !b.version)) throw new HttpError(400, t().invalidField('version'));
     let threads: PlannedThread[];
     try {
       threads = plannedThreads(b.threads);
     } catch {
       throw new HttpError(400, t().invalidField('threads'));
     }
-    const plan = store.taskPlan(group.id);
-    if (plan?.state === 'starting') throw new HttpError(409, t().projectPlanStarting);
-    if (plan) store.setTaskPlan(group.id, { ...plan, state: 'starting', at: Date.now() });
-    try {
-      const ids = await orchestrator.startPlannedThreads(group.id, threads, false);
-      orchestrator.dropProjectPlan(group.id);
-      return c.json({ ids });
-    } catch (err) {
-      if (plan && store.getGroup(group.id)?.task) store.setTaskPlan(group.id, plan);
-      throw err;
-    }
+    const ids = await orchestrator.startPlannedThreads(group.id, threads, false, b.version);
+    return c.json({ ids });
   });
 
   // Sets the plan aside: stopped while it is being made.
@@ -1772,7 +1767,7 @@ export function createApp({
     });
     // Sent to a chat by name, it starts that chat's turn when its team is not at work; to every chat, it
     // waits for each one's next turn.
-    if (to) orchestrator.wakeThread(to, true);
+    if (to) orchestrator.wakeThread(to);
     return c.json(sent);
   });
 
@@ -2209,10 +2204,13 @@ export function createApp({
   // but for the secrets when the user says to share anyway (`force`). Never while its agents are at work.
   app.post('/api/conversations/:id/task-share', async (c) => {
     const conv = getConv(c.req.param('id'));
-    if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);
     const b = await body<{ force?: unknown }>(c);
-    if (orchestrator.isRunning(conv.id)) throw new HttpError(409, t().busy);
-    return c.json(await orchestrator.shareWork(conv.id, '', undefined, b.force === true));
+    return c.json(
+      await orchestrator.exclusive(conv.id, t().busy, async () => {
+        if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);
+        return orchestrator.shareWork(conv.id, '', undefined, b.force === true);
+      }),
+    );
   });
 
   // What a thread of a task group is for in the task, as the user says it ('' clears it).
