@@ -564,7 +564,7 @@ type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
  * fix, an agent-initiated project wake, or a lead-written exploration prompt). One of these reaching a
  * run says they are here.
  */
-const byUser = (m: ChatMessage): boolean =>
+export const byUser = (m: ChatMessage): boolean =>
   !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !m.suggested && !(m.taskWake && !('byUser' in m.taskWake));
 
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
@@ -1163,7 +1163,7 @@ export class Orchestrator {
    */
   private steering = new Map<string, Promise<void>>();
   /**
-   * Background jobs (Settings → Advanced → Labs, `jobs.ts`): the members' long commands that go on after
+   * Background jobs (Settings → Advanced → Tool library, `jobs.ts`): the members' long commands that go on after
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
    */
   jobs!: JobManager;
@@ -2051,7 +2051,7 @@ export class Orchestrator {
   // Background jobs ---------------------------------------------------------------------------
 
   /**
-   * Whether this conversation's turns may start background jobs: Settings → Advanced → Labs has them on,
+   * Whether this conversation's turns may start background jobs: Settings → Advanced → Tool library has them on,
    * on a system that runs them, in a chat that may edit files (a read-only one runs no code of its own).
    */
   private jobsOn(conv: Conversation): boolean {
@@ -8242,7 +8242,7 @@ export class Orchestrator {
           : undefined;
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
       const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
-      // The background job tools, with the user's groups, while Labs has them on and the chat may edit files.
+      // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv);
       const groups: GatewayGroup[] = [...tools.relayGroups, ...(jobsOn ? (['jobs'] as const) : [])];
       const relay =

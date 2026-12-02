@@ -536,9 +536,10 @@
             <li>
               To remove your conversations and settings too, delete the app's folder:
               <code>~/Library/Application Support/Harness Relay</code> on macOS (and <code>~/Library/Logs/Harness Relay</code>),
-              <code>%APPDATA%\Harness Relay</code> on Windows (and, for WSL2, run <code>wsl --unregister HarnessRelay</code> in a terminal), <code>~/.config/Harness Relay</code> on Linux. Your API keys are in
+              <code>%APPDATA%\Harness Relay</code> on Windows (and, for WSL2, run <code>wsl --unregister HarnessRelay</code> in a terminal, then delete <code>%LOCALAPPDATA%\Harness Relay\wsl</code> if it is still there), <code>~/.config/Harness Relay</code> on Linux. Your API keys are in
               the system's credential store under <code>harness-relay-desktop</code> (Keychain Access on macOS, Credential
-              Manager on Windows, your keyring on Linux): delete those entries.
+              Manager on Windows, your keyring on Linux): delete those entries. Those the server in WSL2 kept are in its data, which
+              <code>wsl --unregister HarnessRelay</code> deletes with the rest.
             </li>
           </ol>
         </section>

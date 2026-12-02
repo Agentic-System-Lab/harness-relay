@@ -267,7 +267,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
  * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
- * which a turn gets while Settings → Advanced → Labs has them on and its chat may edit files.
+ * which a turn gets while Settings → Advanced → Tool library has them on and its chat may edit files.
  */
 export type GatewayGroup = RelayToolGroup | 'jobs';
 
@@ -2866,7 +2866,7 @@ export type MessagePart =
       ended?: HandoverEnded;
     }
   /**
-   * A background job the turn started (`job_start`, Settings → Advanced → Labs): its command, run apart
+   * A background job the turn started (`job_start`, Settings → Advanced → Tool library): its command, run apart
    * from the turn by Harness Relay (`src/server/jobs.ts`), and where it stands. Updated as it runs and
    * once it ended; Stop on its card ends it. `woke`: what became of the team once it ended.
    */
@@ -4902,12 +4902,6 @@ export interface LabSettings {
   mode: LabMode;
   /** With `rlm`: the sub-model, as `<backend>/<model>` or `cli:<provider>[:<account>][/<model>]`. */
   rlmModel?: string;
-  /**
-   * Background jobs (`src/server/jobs.ts`), apart from the modes and saved on their own (`PUT /api/labs/jobs`):
-   * members of a chat that may edit files can start a long command that goes on after their turn, and are
-   * woken when it ends. Off unless turned on.
-   */
-  jobs?: boolean;
 }
 
 // --- Background jobs ------------------------------------------------------------------------
@@ -4955,8 +4949,18 @@ export interface LabsView extends LabSettings {
   source: 'saved' | 'env' | 'default';
   /** Why the modes cannot run on this computer (no sandbox for the code), in the request's language; undefined when they can. */
   unavailable?: string;
+}
+
+/**
+ * Settings → Advanced → Tool library → Background jobs (`GET`/`PUT /api/jobs/settings`): whether members of a
+ * chat that may edit files can start a long command that goes on after their turn, and are woken when it ends.
+ */
+export interface JobsSettingsView {
+  on: boolean;
+  /** Saved in Settings; off by the environment (`RELAY_BACKGROUND_JOBS=off`) until changed there; or on by default. */
+  source: 'saved' | 'env' | 'default';
   /** Why background jobs cannot run on this computer (native Windows), in the request's language; undefined when they can. */
-  jobsUnavailable?: string;
+  unavailable?: string;
 }
 
 /** `<backend>/<model>`. */

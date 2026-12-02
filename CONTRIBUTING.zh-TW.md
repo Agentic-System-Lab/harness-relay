@@ -90,7 +90,7 @@ Harness Relay 使用 [Bend 2](https://github.com/bendlang/bend) 維護安全性�
 
 純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全與狀態機不變量的調整，**不需要**加上 Bend。
 
-需要 Bend 時：更新對應的 `bend/*.bend`、`LAWS.bend`、`PROOF.bend`（不可含 `@unsafe` 或 `?TODO`），並在 `test/bend-verify.test.ts` 補上編譯後 `.mjs` 與 TypeScript 實作的交叉比對，然後執行 `npm run bend:check`（在 macOS／Linux／WSL 可用 `curl -fsSL https://bend-lang.com/install.sh | sh` 安裝 Bend 2；詳見[開發者說明 → 形式化驗證（Bend）](docs/developer-guide.zh-TW.md#形式化驗證bend)）。
+需要 Bend 時：更新對應的 `bend/*.bend`、`LAWS.bend`、`PROOF.bend`（不可含 `@unsafe` 或 `?TODO`），並在 `test/bend-verify.test.ts` 補上編譯後 `.mjs` 與 TypeScript 實作的交叉比對，然後執行 `npm run bend:check`（在 macOS／Linux／WSL 可用 `curl -fsSL https://bend-lang.com/install.sh | sh` 安裝 Bend 2；詳見[開發者說明 → 形式化驗證（Bend）](docs/developer-guide.zh-TW.md#用-bend-做形式驗證)）。
 
 ### 資料庫
 
@@ -131,6 +131,8 @@ Harness Relay 是雙語的：每一段給使用者看的文字都有繁體中文
 端對端測試要保持快，因為每個測試都會啟動自己的伺服器、瀏覽器與 agent：測試的伺服器只裝了 Claude Code，所以只為用到其他 CLI 的測試安裝它（`withClis()`），需要更多時間的測試給它自己的上限（`test.setTimeout()`）。在 CI 上，每個端對端 job 會對通過了、但用掉自己上限 70% 以上的測試發出警告，workflow 的最後一個檢查則把每個系統整套測試花的時間加總，和它的預算比較（`scripts/e2e-budget.ts`）：超過時，Linux 上的檢查會失敗。只在說明原因的 commit 裡提高預算（見[它們花的時間](e2e/README.zh-TW.md#它們花的時間)）。
 
 測試在 Windows 上也要通過，CI 也會在那裡跑：用 `join()` 與 `resolve()` 組路徑，不要直接寫成以 `/` 分隔的文字；只有 macOS 或 Linux 才有的東西用 `skipIf(process.platform === 'win32')` 跳過；時間限制取自 `test/timeouts.ts`。詳見[開發者指南](docs/developer-guide.zh-TW.md#測試)。
+
+若修改模型涵蓋的不變量，請同步更新 `bend/` 裡的 Bend 2 模型、`LAWS.bend` 中的定律、`PROOF.bend` 中的證明及對應的 TypeScript 測試。除了執行測試，也請執行 `npm run bend:check`。詳見[用 Bend 做形式驗證](docs/developer-guide.zh-TW.md#用-bend-做形式驗證)。
 
 ## 開 pull request 之前
 

@@ -50,7 +50,9 @@ def exploration_settings(has_folder: Bool, edit_allowed: Bool) -> P.PermSettings
     case _ _:
       P.PermSettings{P.ReadOnly{}, P.Deny{}}
 
-# Notification transition rule (`AlertTracker` in src/shared/notify.ts).
+# Notification after comparing needs and reply IDs (alertFor in src/shared/notify.ts).
+# new_need is the unsuppressed need after the branch and run-start checks.
+
 type RunEndKind is Data:
   EndNone{}
   EndDone{}
@@ -66,31 +68,18 @@ type AlertKind is Data:
 def alert_transition(
   is_initial_snapshot: Bool,
   has_new_need: Bool,
-  had_need_at_run_start: Bool,
   has_new_reply: Bool,
   run_end: RunEndKind
 ) -> AlertKind:
-  match is_initial_snapshot:
-    case True{}:
+  match is_initial_snapshot has_new_need has_new_reply run_end:
+    case _ True{} _ _:
+      AlertNeed{}
+    case False{} False{} True{} EndDone{}:
+      AlertDone{}
+    case False{} False{} True{} EndError{}:
+      AlertError{}
+    case _ _ _ _:
       AlertNone{}
-    case False{}:
-      match has_new_need had_need_at_run_start:
-        case True{} False{}:
-          AlertNeed{}
-        case _ _:
-          match has_new_reply:
-            case False{}:
-              AlertNone{}
-            case True{}:
-              match run_end:
-                case EndDone{}:
-                  AlertDone{}
-                case EndError{}:
-                  AlertError{}
-                case EndStopped{}:
-                  AlertNone{}
-                case EndNone{}:
-                  AlertNone{}
 
 # App publishing gate (`src/server/publish/`).
 def can_publish_app(

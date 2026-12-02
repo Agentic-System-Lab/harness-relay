@@ -4,21 +4,21 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-export const TOUR_VERSION = 54;
+export const TOUR_VERSION = 55;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
   { id: 'agents', revision: 53 }, // signing in, the open agents' model connections, the lead member's memory and suggestions
   { id: 'chat', revision: 51 }, // examples, More settings, attachments, dictation and the team the lead builds
-  { id: 'team', revision: 51 }, // replies as they come, the reminder of what needs a decision, the Files panel
+  { id: 'team', revision: 54 }, // replies as they come, the reminder of what needs a decision, the Files panel, background jobs (their row)
   { id: 'replies', revision: 51, introduced: 47 }, // whoever answered alone answers next, share through a reply, each stage's usage
-  { id: 'tasks', revision: 54, introduced: 54 }, // task groups: a group made one, its board, messages between its chats
+  { id: 'tasks', revision: 55, introduced: 55 }, // task groups: a group made one, its board, messages between its chats
   { id: 'phone', revision: 23 },
   { id: 'automations', revision: 44 },
   { id: 'apps', revision: 50 }, // common apps and the tool library
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'labs', revision: 53, introduced: 48 }, // CodeAct and RLM (memory and suggestions went to the lead member: agents)
+  { id: 'labs', revision: 53, introduced: 48 }, // CodeAct and RLM (memory and suggestions went to the lead member: agents; background jobs to the tool library: team)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];

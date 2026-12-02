@@ -224,7 +224,7 @@ const computer = new ComputerService({
 });
 gateway.register([
   outboxTool((id) => outbox.list(id)),
-  // Background jobs (Settings → Advanced → Labs): granted only to turns of chats that may edit files while they are on.
+  // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(),
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),

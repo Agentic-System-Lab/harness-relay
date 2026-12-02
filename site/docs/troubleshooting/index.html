@@ -544,7 +544,11 @@
               </tr>
               <tr>
                 <th scope="row">Windows</th>
-                <td><code>%APPDATA%\Harness Relay</code></td>
+                <td>
+                  <code>%APPDATA%\Harness Relay</code>. With its server in WSL2, as the app runs it by default, the
+                  <code>data</code> folder is in the app's own WSL distribution instead:
+                  <code>\\wsl.localhost\HarnessRelay\home\relay\.harness-relay\data</code>
+                </td>
               </tr>
               <tr>
                 <th scope="row">Linux</th>
@@ -555,11 +559,13 @@
           <ul>
             <li>
               <b>API keys and passwords</b> are not in that folder: they are in your system's credential store (Keychain on
-              macOS, Credential Manager on Windows, your keyring on Linux).
+              macOS, Credential Manager on Windows, your keyring on Linux). With the server in WSL2, which has no credential
+              store, they are in its <code>data</code> folder's database, encrypted.
             </li>
             <li>
               <b>Each member you sign in to</b> keeps its own work history where it always does, as when you run it
-              yourself; extra accounts and the open-source members keep theirs in the <code>data</code> folder.
+              yourself; extra accounts and the open-source members keep theirs in the <code>data</code> folder. With the server in
+              WSL2, the members you sign in to there keep theirs in the app's WSL distribution, under <code>/home/relay</code>.
             </li>
             <li><b>To back up</b>, quit the app, then copy its <code>data</code> folder.</li>
             <li>

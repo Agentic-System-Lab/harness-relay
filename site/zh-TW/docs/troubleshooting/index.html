@@ -536,7 +536,10 @@
               </tr>
               <tr>
                 <th scope="row"><span class="keep">Windows</span></th>
-                <td><code>%APPDATA%\Harness Relay</code></td>
+                <td>
+                  <code>%APPDATA%\Harness Relay</code>。伺服器在 WSL2 中執行時（app 預設如此），<code>data</code> 資料夾改在 app 自己的 WSL
+                  發行版裡：<code>\\wsl.localhost\HarnessRelay\home\relay\.harness-relay\data</code>
+                </td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">Linux</span></th>
@@ -545,9 +548,12 @@
             </tbody>
           </table>
           <ul>
-            <li><b>API key 與密碼</b>不在那個資料夾裡：它們在系統的金鑰儲存區（macOS 的鑰匙圈、Windows 的認證管理員、Linux 的 keyring）。</li>
             <li>
-              <b>需要登入的成員</b>照樣把自己的工作紀錄放在它平常放的地方，就像你自己執行它時一樣；多出來的帳號與開源成員則放在 <code>data</code> 資料夾裡。
+              <b>API key 與密碼</b>不在那個資料夾裡：它們在系統的金鑰儲存區（macOS 的鑰匙圈、Windows 的認證管理員、Linux 的 keyring）。伺服器在 WSL2
+              中執行時，因為 WSL 沒有金鑰儲存區，它們加密後存在 <code>data</code> 資料夾的資料庫裡。
+            </li>
+            <li>
+              <b>需要登入的成員</b>照樣把自己的工作紀錄放在它平常放的地方，就像你自己執行它時一樣；多出來的帳號與開源成員則放在 <code>data</code> 資料夾裡。伺服器在 WSL2 中執行時，在那裡登入的成員把紀錄放在 App 的 WSL 發行版裡（<code>/home/relay</code> 底下）。
             </li>
             <li><b>備份</b>：先結束 app，再複製它的 <code>data</code> 資料夾。</li>
             <li><b>伺服器的記錄檔</b>：在 app 的選單選<b>查看記錄檔</b>就會打開，出問題時很有幫助。</li>

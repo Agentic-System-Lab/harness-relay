@@ -2348,20 +2348,6 @@ export const zhTW = {
       cliModel: '這是你自己的端點或 API 金鑰的模型，透過 CLI 問會把問題送到那個 CLI 自己的服務：請改用模型連線，或填 CLI 自己的模型。',
     },
     saved: '已儲存。從成員的下一個回合開始生效。',
-    jobs: {
-      title: '背景工作',
-      hint: '成員可以把要跑很久的指令（訓練模型、很長的測試、跑分）交給 Harness Relay 在背景執行，這一輪先結束；指令跑完時，Harness Relay 會傳訊息叫醒啟動它的成員，附上結果。只在可以修改檔案的對話裡有用。',
-      label: '讓成員啟動背景工作',
-      good: ['要跑幾分鐘到幾小時的工作，成員不必一直等', '跑完自動接著做：看結果、修正、再跑下一輪'],
-      /** The server's limits (`RELAY_JOBS_PER_CHAT`, `RELAY_JOBS_RUNNING`, `RELAY_JOB_MAX_HOURS`, `RELAY_JOB_WAKES_IN_A_ROW`). */
-      costs: (l: { perChat: number; running: number; hours: number; wakes: number }) => [
-        '低於完全存取時，在 Harness Relay 的沙箱裡執行：讀得到工作目錄但不能修改，只能寫入自己的結果資料夾，而且不能連網',
-        '完全存取時不經沙箱，跟成員一樣能做任何事',
-        `每次啟動預設會先問你（可以選「一律允許」）；每個對話最多同時 ${l.perChat} 個，整台電腦最多 ${l.running} 個；每個最多跑 ${l.hours} 小時`,
-        `每次結束都會叫醒成員、再花一輪的用量；連續 ${l.wakes} 次沒有你的訊息就不再叫醒`,
-        'Harness Relay 停止時，執行中的背景工作也會停止；可以在 macOS 和 Linux 上使用，Windows 上則要在 WSL2 裡（桌面 App 預設就把伺服器放在 WSL2 裡執行）',
-      ],
-    },
   },
   voice: {
     start: '語音輸入',
@@ -3046,6 +3032,7 @@ export const zhTW = {
       memory: '為所有成員或特定類型的成員留下偏好與專案慣例',
       hooks: '在工具呼叫前後執行指令',
       checks: '設定受保護路徑、提交格式與檢查指令',
+      jobs: '把耗時的指令交給背景執行，跑完叫醒成員',
     },
     defaultAccess: (n: number, total: number) => (!n ? '未啟用' : n === total ? '所有 CLI' : `${n} 個 CLI`),
     mcp: 'MCP 伺服器',
@@ -3114,6 +3101,24 @@ export const zhTW = {
     memoryFor: (scope: string) => `記憶：${scope}`,
     memoryPlaceholder: '例如：先給結論再說明。程式碼使用 2 個空格縮排。',
     checksDefault: '團隊檢查預設',
+    jobs: {
+      title: '背景工作',
+      hint: '成員可以把要跑很久的指令（訓練模型、很長的測試、跑分）交給 Harness Relay 在背景執行，這個回合先結束；指令跑完時，Harness Relay 會傳訊息叫醒啟動它的成員，附上結果。只在可以修改檔案的對話裡有用。預設開啟。',
+      label: '讓成員啟動背景工作',
+      fromEnv: '目前被環境變數 RELAY_BACKGROUND_JOBS 關閉；在這裡勾選並儲存之後，就以這裡為準。',
+      unavailable: (reason: string) => `這台電腦上不能用：${reason}`,
+      goodFor: '適合',
+      good: ['要跑幾分鐘到幾小時的工作，成員不必一直等', '跑完自動接著做：看結果、修正、再跑下一輪'],
+      tradeoffs: '要注意的代價',
+      /** The server's limits (`RELAY_JOBS_PER_CHAT`, `RELAY_JOBS_RUNNING`, `RELAY_JOB_MAX_HOURS`, `RELAY_JOB_WAKES_IN_A_ROW`). */
+      costs: (l: { perChat: number; running: number; hours: number; wakes: number }) => [
+        '低於完全存取時，在 Harness Relay 的沙箱裡執行：讀得到工作目錄但不能修改，只能寫入自己的結果資料夾，而且不能連網',
+        '完全存取時不經沙箱，跟成員一樣能做任何事',
+        `每次啟動預設會先問你（可以選「本對話都允許」）；每個對話最多同時 ${l.perChat} 個，整台電腦最多 ${l.running} 個；每個最多跑 ${l.hours} 小時`,
+        `每次結束都會叫醒成員、再花一個回合的用量；連續 ${l.wakes} 次沒有你的訊息就不再叫醒`,
+        'Harness Relay 停止時，執行中的背景工作也會停止；可以在 macOS 和 Linux 上使用，Windows 上則要在 WSL2 裡（桌面 App 預設就把伺服器放在 WSL2 裡執行）',
+      ],
+    },
     hooksDefaultHint: '新對話和新自動任務會帶入這些 Hooks，你可以在各團隊的設定中調整。',
     checksDefaultHint:
       '新對話和新自動任務一開始就帶著這份團隊檢查，在那裡可以修改或拿掉。之後再改這裡，不會動到已經建立的對話和自動任務。這份預設沒改過時，首席成員選用的範本若有自己的團隊檢查，會加進來（範本有 commit 格式時以範本的為準）。',
@@ -4190,7 +4195,8 @@ export const zhTW = {
       },
       {
         title: '團隊工作時',
-        body: '回覆即時顯示，你可以插話或停止。需要你決定時，輸入框上方的提醒和鈴鐺會帶你回到那張卡片。開啟「⋯ → 檔案」可以瀏覽或下載。若資料夾可寫入且團隊沒有在裡面寫檔，你也可以編輯文字檔或刪除檔案。',
+        body: '回覆即時顯示，你可以插話或停止。需要你決定時，輸入框上方的提醒和鈴鐺會帶你回到那張卡片。開啟「⋯ → 檔案」可以瀏覽或下載。若資料夾可寫入且團隊沒有在裡面寫檔，你也可以編輯文字檔或刪除檔案。耗時的指令會交給背景工作，跑完再叫醒成員。',
+        action: '開啟背景工作設定',
       },
       {
         title: '收到回覆後',

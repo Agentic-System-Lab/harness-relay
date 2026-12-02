@@ -24,20 +24,9 @@ def is_blocking(s: CheckStatus) -> Bool:
     case CheckNotRun{}:
       False{}
 
-# Whether a check status represents a failure of the team's work that agents should fix (`needsFix()`).
-# Only `CheckFailed` (and NOT `CheckError` or `CheckNotRun`) asks agents to fix.
-def needs_fix(s: CheckStatus) -> Bool:
-  match s:
-    case CheckFailed{}:
-      True{}
-    case CheckError{}:
-      False{}
-    case CheckPassed{}:
-      False{}
-    case CheckNA{}:
-      False{}
-    case CheckNotRun{}:
-      False{}
+# A blocking result needs attention unless it only waits for configuration review.
+def needs_fix(s: CheckStatus, config_held: Bool) -> Bool:
+  Bool.and(is_blocking(s), Bool.not(config_held))
 
 # Classification of a check command execution (`runCheckCommand()` + `sandboxDenial()`).
 type CommandExecResult is Data:
@@ -92,7 +81,7 @@ def commands_may_run_with_gate(
       True{}
 
 # Team checks auto-fix eligibility (`Orchestrator.finishChecks()` + `startAutoFix()`).
-# Capped at CHECK_LIMITS.autoFixes (3), only for genuine team failures (`needs_fix`),
+# Capped at CHECK_LIMITS.autoFixes (3), only for genuine team failures,
 # and never when user waits in queue, paused, stopped, or unattended.
 def auto_fix_for_status(nf: Bool, attempts: Nat) -> Bool:
   match nf:
@@ -114,7 +103,7 @@ def can_auto_fix(
     Bool.and(Bool.not(is_paused),
       Bool.and(Bool.not(user_waits),
         Bool.and(Bool.not(was_stopped),
-          Bool.and(Bool.not(unattended), auto_fix_for_status(needs_fix(status), attempts))))))
+          Bool.and(Bool.not(unattended), auto_fix_for_status(is_check_failed(status), attempts))))))
 
 # Before-hook evaluation (`TurnHooks` in src/server/hooks.ts): strictly fail-closed.
 type HookExec is Data:

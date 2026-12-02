@@ -6,7 +6,7 @@ import ./permissions.bend as P
 # Mirrors src/server/orchestrator.ts, src/shared/ask.ts, src/shared/steps.ts, src/shared/family.ts.
 
 # Whether a message with author.kind === 'user' actually came from the human user
-# (fixes `byUser()` in orchestrator.ts to also exclude synthetic agent taskWake and autoFix).
+# Mirrors byUser() in orchestrator.ts, including whether the user or an agent woke a project chat.
 def is_by_user(origin: P.MessageOrigin) -> Bool:
   match origin:
     case P.OriginHuman{}:
@@ -25,7 +25,7 @@ def is_by_user(origin: P.MessageOrigin) -> Bool:
       False{}
 
 # Reply pass detection: a reply with meaningful structured parts (task, steps, progress,
-# outbox, memory, secrets, command, or tool calls) is NEVER marked passed.
+# outbox, memory, secrets, command, or tool calls) counts unless the text explicitly passes.
 type ReplyParts is Data:
   ReplyParts{
     has_text: Bool,
@@ -72,18 +72,18 @@ def can_steer(
             Bool.and(cli_supports_steer,
               Bool.and(mentions_match, Bool.not(checks_hold))))))))
 
-# Queue start eligibility after a run ends (`Orchestrator.startQueued()`).
+# After the lifecycle and team-design checks, queue start eligibility (`Orchestrator.startQueued()`).
 def can_start_queued(
   was_stopped: Bool,
   has_waiting_queue: Bool,
   is_paused: Bool,
   checks_blocking: Bool,
-  only_scheduled_queued: Bool
+  has_scheduled_queued: Bool
 ) -> Bool:
   Bool.and(Bool.not(was_stopped),
     Bool.and(has_waiting_queue,
       Bool.and(Bool.not(is_paused),
-        Bool.or(Bool.not(checks_blocking), only_scheduled_queued))))
+        Bool.or(Bool.not(checks_blocking), has_scheduled_queued))))
 
 # Queue capacity check (max 20 queued messages).
 def can_enqueue(queue_len: Nat) -> Bool:

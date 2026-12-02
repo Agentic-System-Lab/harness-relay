@@ -90,7 +90,7 @@ Harness Relay keeps [Bend 2](https://github.com/bendlang/bend) formal models (`b
 
 Bend is **not** required for pure UI styling/copy/translations, docs-only changes, CLI stream parser glue, or formatting changes with no security or state-machine invariant.
 
-When Bend applies: update `bend/*.bend`, `LAWS.bend`, `PROOF.bend` (no `@unsafe` or `?TODO`), and runtime cross-checks in `test/bend-verify.test.ts`, then run `npm run bend:check` (`curl -fsSL https://bend-lang.com/install.sh | sh` installs Bend 2 on macOS/Linux/WSL; see [Formal verification (Bend)](docs/developer-guide.md#formal-verification-bend)).
+When Bend applies: update `bend/*.bend`, `LAWS.bend`, `PROOF.bend` (no `@unsafe` or `?TODO`), and runtime cross-checks in `test/bend-verify.test.ts`, then run `npm run bend:check` (`curl -fsSL https://bend-lang.com/install.sh | sh` installs Bend 2 on macOS/Linux/WSL; see [Formal verification (Bend)](docs/developer-guide.md#formal-verification-with-bend)).
 
 ### Database
 
@@ -131,6 +131,8 @@ Add or update tests with every change in behaviour. Tests stay offline: no real 
 Keep the end-to-end tests fast, as every test starts a server, a browser and agents of its own: a test server has Claude Code alone installed, so install another CLI only for the tests that use it (`withClis()`), and give a test that needs more time its own limit (`test.setTimeout()`). On CI, each end-to-end job warns of the tests that passed past 70% of their limit, and the workflow's last check adds up each system's whole suite against its budget (`scripts/e2e-budget.ts`): over it, the check fails on Linux. Raise the budget only in a commit that says why (see [Their time](e2e/README.md#their-time)).
 
 Tests also have to pass on Windows, where CI runs them too: build paths with `join()` and `resolve()` rather than writing them with `/`, skip what only macOS or Linux have with `skipIf(process.platform === 'win32')`, and take time limits from `test/timeouts.ts`. The [developer guide](docs/developer-guide.md#testing) says more.
+
+For changes to modeled invariants, update the Bend 2 model in `bend/`, its law in `LAWS.bend`, its proof in `PROOF.bend`, and the corresponding TypeScript tests. Run `npm run bend:check` alongside the tests. See [Formal verification with Bend](docs/developer-guide.md#formal-verification-with-bend).
 
 ## Before you open a pull request
 

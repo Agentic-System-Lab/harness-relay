@@ -23,6 +23,7 @@ import type {
   ApiBackend,
   ModelBackendsView,
   LabSettings,
+  JobsSettingsView,
   LabsView,
   ModelEndpointUpdate,
   AgentConfig,
@@ -983,8 +984,9 @@ export const api = {
   // Settings → Advanced → Labs
   labs: () => request<LabsView>('GET', '/api/labs'),
   updateLabs: (b: LabSettings) => request<LabsView>('PUT', '/api/labs', b),
-  /** Background jobs on or off (Settings → Advanced → Labs), apart from the mode. */
-  updateLabsJobs: (on: boolean) => request<LabsView>('PUT', '/api/labs/jobs', { on }),
+  // Settings → Advanced → Tool library → Background jobs
+  jobsSettings: () => request<JobsSettingsView>('GET', '/api/jobs/settings'),
+  updateJobsSettings: (on: boolean) => request<JobsSettingsView>('PUT', '/api/jobs/settings', { on }),
   endpointModels: (b: { baseUrl: string; endpointId?: string; apiKey?: string | null }, signal?: AbortSignal) =>
     request<{ models: string[] }>('POST', '/api/backends/endpoint-models', b, signal),
   setBackendKey: (id: ApiBackend, apiKey: string | null) => request<ModelBackendsView>('PUT', `/api/backends/${id}`, { apiKey }),

@@ -133,36 +133,3 @@ export function labChanged(view: LabsView | undefined, draft: LabSettings): bool
 
 /** The environment variable a setting from the environment came from. */
 export const labEnvName = (view: LabsView): string => (view.mode === 'rlm' ? 'RELAY_RLM' : 'RELAY_RUN_CODE');
-
-/**
- * Whether the form's mode differs from the one on now, the environment's counting as on (unlike `labChanged()`,
- * for which a mode from the environment is always something to save).
- */
-export function labEdited(view: LabsView | undefined, draft: { settings?: LabSettings }, mode: LabMode, model: string): boolean {
-  if (!view) return false;
-  if (!draft.settings) return mode !== view.mode || model !== (view.rlmModel ?? '');
-  return view.mode !== draft.settings.mode || (draft.settings.mode === 'rlm' && view.rlmModel !== draft.settings.rlmModel);
-}
-
-/**
- * What the card's one Save sends, or undefined when it has nothing to send (or the mode's draft cannot be
- * saved yet): the mode when it was changed in the form (`edited`, `PUT /api/labs`), or when it comes from
- * the environment and nothing else changed (Save then keeps it here, as before), never because the jobs'
- * switch alone changed; the jobs' switch only when it changed (`PUT /api/labs/jobs`).
- */
-export function labSaves(
-  view: LabsView | undefined,
-  draft: { settings?: LabSettings },
-  edited: boolean,
-  jobs: boolean,
-): { mode?: LabSettings; jobs?: boolean } | undefined {
-  if (!view) return undefined;
-  if (edited && !draft.settings) return undefined;
-  const jobsChanged = jobs !== Boolean(view.jobs);
-  const mode = edited || (view.source === 'env' && !jobsChanged);
-  const out = {
-    ...(mode && draft.settings ? { mode: draft.settings } : {}),
-    ...(jobsChanged ? { jobs } : {}),
-  };
-  return Object.keys(out).length ? out : undefined;
-}

@@ -48,7 +48,9 @@ def route_auth_ok(route: RouteKind, m: HttpMethod, c: AuthCreds) -> Bool:
     case _ _ _:
       False{}
 
-# Unified HTTP security gate: Host allowlist, Origin check, JSON on writes, and route-specific auth.
+# Authenticated server, protected API routes and the listed exceptions. MethodGet includes HEAD.
+# origin_ok means the Origin header is absent or its host is allowed.
+# HTTP security gate: Host allowlist, Origin check, JSON on writes, and route-specific auth.
 def http_request_allowed(route: RouteKind, +m: HttpMethod, c: AuthCreds) -> Bool:
   match c:
     case AuthCreds{True{}, True{}, +is_json, ck, ky, ht, os}:
@@ -63,13 +65,13 @@ def http_request_allowed(route: RouteKind, +m: HttpMethod, c: AuthCreds) -> Bool
 def push_allowed(
   is_https: Bool,
   host_in_allowlist: Bool,
-  has_url_creds: Bool,
+  has_url_creds_or_nondefault_port: Bool,
   session_unexpired: Bool,
   session_owned: Bool
 ) -> Bool:
   Bool.and(is_https,
     Bool.and(host_in_allowlist,
-      Bool.and(Bool.not(has_url_creds),
+      Bool.and(Bool.not(has_url_creds_or_nondefault_port),
         Bool.and(session_unexpired, session_owned))))
 
 # Fixed command execution gate (`src/server/fixedCommands.ts`).

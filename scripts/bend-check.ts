@@ -7,17 +7,17 @@
  *   npx tsx scripts/bend-check.ts [--verdict]
  */
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { accessSync, constants, statSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 function isExecutableFile(p: string, platform: NodeJS.Platform): boolean {
-  if (!existsSync(p)) return false;
-  if (platform === 'win32') return true;
   try {
+    if (!statSync(p).isFile()) return false;
+    if (platform === 'win32') return p.toLowerCase().endsWith('.exe');
     accessSync(p, constants.X_OK);
     return true;
   } catch {
@@ -27,22 +27,16 @@ function isExecutableFile(p: string, platform: NodeJS.Platform): boolean {
 
 export function findBendBinary(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
   const explicit = env.BEND_BIN?.trim();
-  if (explicit && isExecutableFile(explicit, platform)) return explicit;
-  const names = platform === 'win32' ? ['bend.exe', 'bend.cmd', 'bend'] : ['bend'];
+  if (explicit && isExecutableFile(explicit, platform)) return resolve(explicit);
+  const name = platform === 'win32' ? 'bend.exe' : 'bend';
   const bendHome = env.BEND_HOME?.trim() || join(homedir(), '.bend');
-  for (const name of names) {
-    const candidate = join(bendHome, 'bin', name);
-    if (isExecutableFile(candidate, platform)) return candidate;
-  }
   const pathEnv = env.PATH ?? env.Path ?? '';
-  const pathSep = platform === 'win32' ? ';' : delimiter;
-  for (const dir of pathEnv.split(pathSep)) {
+  const dirs = [join(bendHome, 'bin'), ...pathEnv.split(platform === 'win32' ? ';' : ':')];
+  for (const dir of dirs) {
     const trimmed = dir.trim().replace(/^"|"$/g, '');
     if (!trimmed) continue;
-    for (const name of names) {
-      const candidate = join(trimmed, name);
-      if (isExecutableFile(candidate, platform)) return candidate;
-    }
+    const candidate = resolve(trimmed, name);
+    if (isExecutableFile(candidate, platform)) return candidate;
   }
   return undefined;
 }

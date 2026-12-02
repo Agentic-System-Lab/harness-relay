@@ -62,6 +62,7 @@ describe('what a pass reads of a chat', () => {
       agent('Cache the dependencies. ' + 'x'.repeat(500), 21),
       user('Every day at 9: report', 22, { scheduled: true }),
       user('@Claude The background job "train" ended: succeeded.', 23, { event: 'ended', eventSource: 'job' }),
+      user('Fix the checks', 24, { autoFix: { attempt: 1, of: 3 } }),
       user('And with Docker?', 30),
     ]);
     const e = chatExcerpt(c, 10, false, 2000, 'c1')!;

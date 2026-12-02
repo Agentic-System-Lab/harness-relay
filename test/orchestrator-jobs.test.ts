@@ -1,6 +1,6 @@
 /*
  * Background jobs in a conversation (`src/server/jobs.ts`, the orchestrator's part): the job tools given
- * to a turn only while Settings → Advanced → Labs has them on and the chat may edit files; a job's card in
+ * to a turn only while Settings → Advanced → Tool library has them on (as it has by default) and the chat may edit files; a job's card in
  * the reply of the turn that started it; the member woken with its end (at once, or from the queue once
  * the team is free), not when it asked not to be, past the limit of wakes in a row, or when someone
  * stopped it; Stop on its card; each turn told which still run; and its jobs stopped and their folders
@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { CONFIG } from '../src/server/config';
 import { JOB_LIMITS, TEAM_WORKTREE, type ChatMessage, type Conversation, type GatewayGroup, type JobPart } from '../src/shared/types';
 import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
 import { JobManager, defaultJobDeps, jobFolder, type JobDeps, type JobOwner } from '../src/server/jobs';
@@ -124,7 +125,7 @@ function startsJob(
 const cardOf = (msg: ChatMessage | undefined) => msg?.parts.find((p): p is JobPart => p.type === 'job');
 
 describe('background jobs in a conversation', () => {
-  it('gives the job tools only while Labs has them on, in a chat that may edit files', async () => {
+  it('gives the job tools only while the tool library has them on, in a chat that may edit files', async () => {
     const grants = fakeGateway();
     standInJobs();
     const conv = solo();
@@ -157,6 +158,30 @@ describe('background jobs in a conversation', () => {
     await finish(readOnly.id);
     expect(grants.at(-1)!.groups).toEqual(['browser']);
     expect(grants.at(-1)!.ctx.jobs).toBeUndefined();
+  });
+
+  it('gives them in a new install, nothing saved and the environment leaving them on (off in the tests), until turned off', async () => {
+    const was = CONFIG.backgroundJobs;
+    CONFIG.backgroundJobs = true;
+    try {
+      const grants = fakeGateway();
+      standInJobs();
+      const conv = solo();
+      await orchestrator.send(conv.id, 'first');
+      await finish(conv.id);
+      expect(grants).toHaveLength(1);
+      expect(grants[0]!.groups).toEqual(['jobs']);
+      expect(calls.at(-1)!.systemPrompt).toContain('start a background job with the Relay tool job_start');
+
+      // Unticked and saved in the tool library, the next turn has none.
+      settings.setJobs(false);
+      await orchestrator.send(conv.id, 'second');
+      await finish(conv.id);
+      expect(grants).toHaveLength(1);
+      expect(calls.at(-1)!.mcpServers ?? []).not.toContain('relay');
+    } finally {
+      CONFIG.backgroundJobs = was;
+    }
   });
 
   it("puts a job's card in the reply, and wakes the member that started it with its end", () =>

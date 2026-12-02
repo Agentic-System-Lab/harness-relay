@@ -1030,7 +1030,7 @@
             <li><b>只有你能做的事，用卡片交給你</b>成員用卡片向你要密鑰，值不進聊天也不交給成員，只交給 Harness Relay 在自己的沙箱裡執行、鎖定了程式碼的腳本（可以從待送出匣執行，或在自動任務的訊息之前先執行）；把需要你登入的指令交給你從卡片上執行，或把對話的瀏覽器交給你親自登入網站，用視窗或直接在聊天裡操作；或給你一張可以逐項勾選的步驟清單。<a href="docs/permissions/#secrets">密鑰與固定指令</a> · <a href="docs/permissions/#your-commands">你自己執行的指令</a></li>
             <li><b>自動任務</b>在設定的時間、某件事發生時（新郵件、即將開始的行程、新的 pull request 或失敗的 CI、資料夾中的檔案），或由 webhook 觸發，把訊息傳給團隊。執行時可能沒人看著，所以預設拒絕權限範圍以外的動作。給它一個目標，每次執行都回報進度，達成後自動關閉。</li>
             <li><b>在聊天中使用常用 App</b>先在<a href="docs/tools/#common-apps">常用 App 設定</a>連結你想用的服務。開啟新對話或新增自動任務時，點附件旁的「常用 App」，就能勾選這次要用的 App。</li>
-            <li><b>所有成員共用的工具庫</b>加入 MCP 伺服器、skill 與記憶，開放給所有成員或選定的成員。使用 OAuth 的 MCP 伺服器可在這裡登入。新對話和自動任務一開始帶著的 hook 和團隊檢查也在這裡設定。</li>
+            <li><b>所有成員共用的工具庫</b>加入 MCP 伺服器、skill 與記憶，開放給所有成員或選定的成員。使用 OAuth 的 MCP 伺服器可在這裡登入。新對話和自動任務一開始帶著的 hook 和團隊檢查也在這裡設定；成員還能把要跑很久的指令交給背景執行，跑完再叫醒它（預設開啟）。</li>
             <li><b>在 AgentsView 中看每個 session</b>可選擇在 <a href="https://www.agentsview.io">AgentsView</a> 中把每個對話看成一個 thread，底下是每位成員自己的 session：工具呼叫、token 與成本。</li>
             <li><b>會記住的首席成員</b>成員把之後的對話用得到的事記成記憶，你可以修改、釘選或擱置；首席成員也會從你的對話（以及你在 Harness Relay 以外自己使用寫程式 agent CLI 的對話，除非你取消勾選）主動提議值得探索的主題，先問過你，也記得你說沒興趣的。兩者預設開啟，都可以調整或關閉：<a href="docs/agents/#long-term-memory">長期記憶</a> · <a href="docs/agents/#suggestions-to-explore">主動提議探索</a></li>
             <li><b>實驗室，試了才開</b>讓成員在沙箱裡寫程式來用 Harness Relay 的工具，或用你選的模型分段閱讀長文字，一次只能開一種，每一種都寫了代價：<a href="docs/tools/#labs">實驗室</a>。</li>

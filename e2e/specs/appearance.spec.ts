@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { en } from '../../src/web/locales/en';
+import { TOUR_STEPS } from '../../src/web/tour';
 import { expect, test } from '../fixtures';
 import { openSettingsCategory, replayTour } from '../support/app';
 
@@ -220,7 +221,7 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await expect(listed(page, 'Common apps')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('edit text files or delete files');
+    await expect(tour(page)).toContainText('edit or delete in an idle, writable folder. Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
     await expect(tour(page)).toContainText('Share under a reply');
@@ -237,11 +238,12 @@ test.describe('the guided tour', () => {
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('New project');
     await expect(tour(page)).toContainText('Make it a project');
-    // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now).
+    // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now, background jobs the tool library's).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');
     await expect(tour(page)).toContainText('RLM');
     await expect(tour(page)).not.toContainText('long-term memory');
+    await expect(tour(page)).not.toContainText('background jobs');
     await tour(page).getByRole('link', { name: 'Open Labs' }).click();
     await expect(page).toHaveURL(/#\/settings\/labs$/);
     await expect(page.locator('#settings-labs')).toBeInViewport();
@@ -250,6 +252,31 @@ test.describe('the guided tour', () => {
     await appShown(page);
     await expect(nudge(page)).toHaveCount(0);
     await expect(tour(page)).toHaveCount(0);
+
+    // A browser that read every topic, While the team works before it told of background jobs (54): asked about it alone, as changed.
+    await page.evaluate(
+      (seen) => localStorage.setItem('relay:guide', JSON.stringify({ seen, quiet: 53 })),
+      Object.fromEntries(TOUR_STEPS.map((s) => [s.id, s.id === 'team' ? 51 : s.revision])),
+    );
+    await page.reload();
+    await appShown(page);
+    await expect(nudge(page)).toContainText('One topic of the guided tour changed. Take a look?');
+    await nudge(page).getByRole('button', { name: 'Show me' }).click();
+    await expect(shown(page)).toHaveText('While the team works');
+    await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
+    // Shown, it is read in its new revision: nothing left to ask about.
+    await expect(listed(page, 'While the team works')).toContainText('Read');
+    // Its button: the tool library's Background jobs row itself, opened, its title focused.
+    await tour(page).getByRole('link', { name: 'Open background jobs' }).click();
+    await expect(tour(page)).toBeHidden();
+    await expect(page).toHaveURL(/#\/settings\/tools\/jobs$/);
+    const jobs = page.locator('#settings-tools-jobs');
+    await expect(jobs).toHaveAttribute('open', '');
+    await expect(jobs.getByRole('checkbox', { name: 'Let members start background jobs' })).toBeInViewport();
+    await expect(jobs.locator(':scope > summary')).toBeFocused();
+    await page.reload();
+    await appShown(page);
+    await expect(nudge(page)).toHaveCount(0);
   });
 
   test("a topic's button goes where it says and closes the tour", async ({ page }) => {

@@ -14,7 +14,7 @@ import ./LAWS.bend as Laws
 # Verdict: `bend PROOF.bend --verdict` (Lean-verified BendTT kernel)
 # ============================================================================
 
-# Helper lemmas (zero @unsafe, zero ?TODO).
+# Helper lemmas for natural numbers and booleans.
 def not_lt_zero(n: Nat) -> {Cmp.is_lt(Nat.cmp(n, 0n)) == False{} : Bool}:
   match n:
     case 0n:
@@ -285,10 +285,22 @@ def Laws.synthetic_job_not_by_user():
 def Laws.synthetic_agent_task_wake_not_by_user():
   {==}
 
+def Laws.synthetic_auto_fix_not_by_user():
+  {==}
+
 def Laws.synthetic_suggested_not_by_user():
   {==}
 
 def Laws.task_part_prevents_pass(txt, tools, other):
+  match txt tools:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.action_part_prevents_pass(txt, tools):
   match txt tools:
     case True{} _:
       {==}
@@ -368,7 +380,7 @@ def Laws.timeout_never_team_failure():
 def Laws.not_run_never_blocks():
   {==}
 
-def Laws.not_run_never_needs_fix():
+def Laws.not_run_never_needs_fix(held):
   {==}
 
 def Laws.error_never_triggers_autofix(on, att, p, uw, st, un):
@@ -470,7 +482,7 @@ def Laws.untrusted_host_always_rejected(r, m, o, j, ck, ky, ht, os):
     case False{}:
       {==}
 
-def Laws.cross_origin_always_rejected(r, m, h, j, ck, ky, ht, os):
+def Laws.untrusted_origin_always_rejected(r, m, h, j, ck, ky, ht, os):
   match h:
     case False{}:
       {==}
@@ -527,55 +539,33 @@ def Laws.outside_root_never_served(nul, dg, wh, reg):
 
 # --- 6. Automations, Watchers, Tracked Goals & Background Jobs --------------
 
-def Laws.schedule_never_runs_without_team(p, d, qs, qf, r):
+def Laws.schedule_without_team_skips(p, q, d, f, r, b):
   {==}
 
-def Laws.schedule_never_runs_while_paused(d, qs, qf, r):
+def Laws.paused_idle_chat_skips_schedule(q, d, f, b):
   {==}
 
-def Laws.tracked_retry_capped_at_three(s, f, st, d, en, q, wh, extra):
-  match s f st d en q wh:
-    case False{} _ _ _ _ _ _:
+def Laws.tracked_retry_capped_at_three(st, ext, extra, tick, failed, done_, owns, en, once):
+  match st ext:
+    case True{} _:
       {==}
-    case True{} False{} _ _ _ _ _:
+    case False{} True{}:
       {==}
-    case True{} True{} True{} _ _ _ _:
-      {==}
-    case True{} True{} False{} True{} _ _ _:
-      {==}
-    case True{} True{} False{} False{} False{} _ _:
-      {==}
-    case True{} True{} False{} False{} True{} True{} _:
-      {==}
-    case True{} True{} False{} False{} True{} False{} True{}:
-      {==}
-    case True{} True{} False{} False{} True{} False{} False{}:
-      not_lt_zero(extra)
+    case False{} False{}:
+      match extra:
+        case 0n:
+          {==}
+        case 1n+_:
+          {==}
 
-def Laws.tracked_retry_never_after_stop(s, f, d, en, q, wh, a):
-  match s f:
-    case False{} _:
-      {==}
-    case True{} False{}:
-      {==}
-    case True{} True{}:
-      {==}
+def Laws.tracked_retry_never_after_stop(ext, a, tick, failed, done_, owns, en, once):
+  {==}
 
-def Laws.tracked_retry_never_for_webhook(s, f, st, d, en, q, a):
-  match s f st d en q:
-    case False{} _ _ _ _ _:
+def Laws.tracked_retry_never_for_webhook(st, a, tick, failed, done_, owns, en, once):
+  match st:
+    case True{}:
       {==}
-    case True{} False{} _ _ _ _:
-      {==}
-    case True{} True{} True{} _ _ _:
-      {==}
-    case True{} True{} False{} True{} _ _:
-      {==}
-    case True{} True{} False{} False{} False{} _:
-      {==}
-    case True{} True{} False{} False{} True{} True{}:
-      {==}
-    case True{} True{} False{} False{} True{} False{}:
+    case False{}:
       {==}
 
 def Laws.file_watch_never_fires_on_first_check(iu, wc, tw, ch):
@@ -658,20 +648,16 @@ def Laws.suggestion_without_safe_edit_is_readonly_deny(hf):
     case False{}:
       {==}
 
-def Laws.stopped_reply_never_alerts(init, hns, nr):
-  match init hns nr:
-    case True{} _ _:
+def Laws.stopped_reply_without_new_need_never_alerts(init, nr):
+  match init nr:
+    case True{} _:
       {==}
-    case False{} True{} True{}:
+    case False{} True{}:
       {==}
-    case False{} True{} False{}:
-      {==}
-    case False{} False{} True{}:
-      {==}
-    case False{} False{} False{}:
+    case False{} False{}:
       {==}
 
-def Laws.initial_snapshot_never_alerts(hnn, hns, nr, re):
+def Laws.initial_snapshot_without_need_never_alerts(nr, re):
   {==}
 
 def Laws.publish_requires_confirmation(sess, snap):

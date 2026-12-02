@@ -1,16 +1,8 @@
-/*
- * Formal verification via Bend 2 (`LAWS.bend`, `PROOF.bend`, `bend/*.bend`):
- * 1. Tests `findBendBinary` cross-platform PATH / BEND_BIN / Windows lookup (always runs, even without Bend).
- * 2. Verifies `bend PROOF.bend` reports `ALL PROOFS CHECK` (skipped cleanly when Bend is not installed, e.g. CI).
- * 3. Compiles all 7 `bend/*.bend` modules to `.mjs` and cross-validates the compiled Bend functions directly
- *    against the real Harness Relay TypeScript implementations across permissions, projects, orchestrator,
- *    checks, security, automations, and features.
- */
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import {
   CHECK_LIMITS,
@@ -22,8 +14,14 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { checkReorganize } from '../src/server/grouping';
+import { byUser } from '../src/server/orchestrator';
+import { blocking, needsFix } from '../src/shared/checks';
+import { endpointProblem } from '../src/server/push';
+import { retryDelayMs } from '../src/shared/tracking';
+import { alertFor } from '../src/shared/notify';
 import { jobWakesInARow } from '../src/server/jobs';
+
+import { checkReorganize } from '../src/server/grouping';
 import { notesKept } from '../src/server/store';
 import { wakesInARow } from '../src/server/taskGroups';
 
@@ -39,12 +37,17 @@ describe('findBendBinary cross-platform lookup', () => {
       writeFileSync(winBin, '');
       if (process.platform !== 'win32') chmodSync(posixBin, 0o755);
 
+      expect(findBendBinary({ BEND_BIN: dir, BEND_HOME: join(dir, 'none'), PATH: '' }, 'linux')).toBeUndefined();
       // Explicit BEND_BIN wins
       expect(findBendBinary({ BEND_BIN: posixBin, BEND_HOME: join(dir, 'none'), PATH: '' }, 'linux')).toBe(posixBin);
       // Custom PATH finds bend on POSIX
       expect(findBendBinary({ BEND_HOME: join(dir, 'none'), PATH: binDir }, 'darwin')).toBe(posixBin);
       // Custom PATH finds bend.exe on Windows with `;` delimiter
       expect(findBendBinary({ BEND_HOME: join(dir, 'none'), PATH: `${join(dir, 'missing')};${binDir}` }, 'win32')).toBe(winBin);
+      const homeBin = join(dir, 'bin');
+      mkdirSync(homeBin);
+      writeFileSync(join(homeBin, 'bend.exe'), '');
+      expect(findBendBinary({ BEND_HOME: dir, PATH: binDir }, 'win32')).toBe(join(homeBin, 'bend.exe'));
       // Missing everywhere returns undefined cleanly
       expect(findBendBinary({ BEND_HOME: join(dir, 'none'), PATH: join(dir, 'missing') }, 'linux')).toBeUndefined();
     } finally {
@@ -61,231 +64,264 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(out).toContain('ALL PROOFS CHECK');
   });
 
-  it('compiles all 7 bend/*.bend modules to ES modules and matches real TypeScript implementations', async () => {
-    const outDir = mkdtempSync(join(tmpdir(), 'relay-bend-test-'));
-    try {
-      const files = compileBendModules(bendBin!, outDir);
-      expect(files.length).toBe(7);
+  const mkUser = (extra: Partial<ChatMessage> = {}): ChatMessage => ({
+    id: 'm',
+    author: { kind: 'user' },
+    createdAt: 1,
+    parts: [{ type: 'text', text: 'hello' }],
+    status: 'done',
+    ...extra,
+  });
 
-      const load = async (name: string) =>
-        (await import(pathToFileURL(join(outDir, `${name}.mjs`)).href)).default as Record<string, (...args: unknown[]) => unknown>;
+  const originCases: [string, Partial<ChatMessage>, boolean][] = [
+    ['OriginHuman', {}, true],
+    ['OriginScheduled', { scheduled: true }, true],
+    ['OriginJobWake', { eventSource: 'job' }, false],
+    ['OriginAutoFix', { autoFix: { attempt: 1, of: 3 } }, false],
+    ['OriginUserTaskWake', { taskWake: { byUser: true } }, false],
+    ['OriginAgentTaskWake', { taskWake: { attempt: 1, of: 3 } }, false],
+    ['OriginSuggested', { suggested: true }, false],
+  ];
+  let outDir: string;
+  beforeAll(() => {
+    outDir = mkdtempSync(join(tmpdir(), 'relay-bend-test-'));
+    compileBendModules(bendBin!, outDir);
+  }, 60_000);
+  afterAll(() => {
+    if (outDir) rmSync(outDir, { recursive: true, force: true });
+  });
+  const load = async (name: string) =>
+    (await import(pathToFileURL(join(outDir, name + '.mjs')).href)).default as Record<string, (...args: unknown[]) => unknown>;
 
-      const permMod = await load('permissions');
-      const projMod = await load('projects');
-      const orchMod = await load('orchestrator');
-      const chkMod = await load('checks');
-      const secMod = await load('security');
-      const autoMod = await load('automations');
-      const featMod = await load('features');
+  it('checks permission levels and approval provenance', async () => {
+    const permMod = await load('permissions');
+    const levelPairs: [PermissionLevel, { $: string }][] = [
+      ['read-only', { $: 'LevelReadOnly' }],
+      ['edit', { $: 'LevelEdit' }],
+      ['auto', { $: 'LevelAuto' }],
+      ['full', { $: 'LevelFull' }],
+    ];
+    const toPermTag = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
+    const toApprTag = (a: 'ask' | 'deny' | 'auto' | undefined) => ({
+      $: a === 'deny' ? 'Deny' : a === 'auto' ? 'Auto' : 'Ask',
+    });
 
-      // 1. Cross-check permissions: levelSettings / permissionLevel / approvalsOf
-      const levelPairs: [PermissionLevel, { $: string }][] = [
-        ['read-only', { $: 'LevelReadOnly' }],
-        ['edit', { $: 'LevelEdit' }],
-        ['auto', { $: 'LevelAuto' }],
-        ['full', { $: 'LevelFull' }],
-      ];
-      const toPermTag = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
-      const toApprTag = (a: 'ask' | 'deny' | 'auto' | undefined) => ({
-        $: a === 'deny' ? 'Deny' : a === 'auto' ? 'Auto' : 'Ask',
-      });
+    for (const [tsLvl, bendLvl] of levelPairs) {
+      const tsSet = levelSettings(tsLvl, {});
+      const bendSet = permMod.level_settings!(bendLvl) as { $: string; perm: { $: string }; approvals: { $: string } };
+      expect(bendSet.perm.$).toBe(toPermTag(tsSet.permission).$);
+      expect(bendSet.approvals.$).toBe(toApprTag(approvalsOf(tsSet.approvals, tsSet.permission).approvals).$);
+      expect((permMod.permission_level!(bendSet) as { $: string }).$).toBe(bendLvl.$);
+      expect(permissionLevel({ permission: tsSet.permission, approvals: tsSet.approvals })).toBe(tsLvl);
+    }
 
-      for (const [tsLvl, bendLvl] of levelPairs) {
-        const tsSet = levelSettings(tsLvl, {});
-        const bendSet = permMod.level_settings!(bendLvl) as { $: string; perm: { $: string }; approvals: { $: string } };
-        expect(bendSet.perm.$).toBe(toPermTag(tsSet.permission).$);
-        expect(bendSet.approvals.$).toBe(toApprTag(approvalsOf(tsSet.approvals, tsSet.permission).approvals).$);
-        expect((permMod.permission_level!(bendSet) as { $: string }).$).toBe(bendLvl.$);
-        expect(permissionLevel({ permission: tsSet.permission, approvals: tsSet.approvals })).toBe(tsLvl);
+    for (const p of ['read-only', 'edit', 'full'] as Permission[]) {
+      for (const a of ['ask', 'deny', 'auto'] as const) {
+        const tsRes = approvalsOf(a, p).approvals;
+        const bendRes = permMod.approvals_of!(toPermTag(p), toApprTag(a)) as { $: string };
+        expect(bendRes.$).toBe(toApprTag(tsRes).$);
       }
+    }
 
-      for (const p of ['read-only', 'edit', 'full'] as Permission[]) {
-        for (const a of ['ask', 'deny', 'auto'] as const) {
-          const tsRes = approvalsOf(a, p).approvals;
-          const bendRes = permMod.approvals_of!(toPermTag(p), toApprTag(a)) as { $: string };
-          expect(bendRes.$).toBe(toApprTag(tsRes).$);
-        }
-      }
+    // Cross-check Approve-for-me guards & all MessageOrigin variants
+    expect(neverReviewed({ kind: 'command', command: 'git push origin main' })).toBe('publish');
+    expect(
+      permMod.is_auto_approved!(
+        permMod.approval_review_gate!({
+          $: 'ApprovalReq',
+          is_publish: true,
+          is_grant: false,
+          is_opaque: false,
+          is_unattended: false,
+          reviewer_approved: true,
+        }),
+      ),
+    ).toBe(false);
 
-      // 2. Cross-check Approve-for-me guards & ALL 7 MessageOrigin variants
-      expect(neverReviewed({ kind: 'command', command: 'git push origin main' })).toBe('publish');
-      expect(
-        permMod.is_auto_approved!(
-          permMod.approval_review_gate!({
-            $: 'ApprovalReq',
-            is_publish: true,
-            is_grant: false,
-            is_opaque: false,
-            is_unattended: false,
-            reviewer_approved: true,
-          }),
-        ),
-      ).toBe(false);
+    expect(neverReviewed({ kind: 'other', tool: 'perm', grant: true })).toBe('grant');
+    expect(
+      permMod.is_auto_approved!(
+        permMod.approval_review_gate!({
+          $: 'ApprovalReq',
+          is_publish: false,
+          is_grant: true,
+          is_opaque: false,
+          is_unattended: false,
+          reviewer_approved: true,
+        }),
+      ),
+    ).toBe(false);
 
-      expect(neverReviewed({ kind: 'other', tool: 'perm', grant: true })).toBe('grant');
-      expect(
-        permMod.is_auto_approved!(
-          permMod.approval_review_gate!({
-            $: 'ApprovalReq',
-            is_publish: false,
-            is_grant: true,
-            is_opaque: false,
-            is_unattended: false,
-            reviewer_approved: true,
-          }),
-        ),
-      ).toBe(false);
+    expect(nothingToReview({ kind: 'other', tool: 'x', noRule: true })).toBe(true);
+    expect(
+      permMod.is_auto_approved!(
+        permMod.approval_review_gate!({
+          $: 'ApprovalReq',
+          is_publish: false,
+          is_grant: false,
+          is_opaque: true,
+          is_unattended: false,
+          reviewer_approved: true,
+        }),
+      ),
+    ).toBe(false);
 
-      expect(nothingToReview({ kind: 'other', tool: 'x', noRule: true })).toBe(true);
-      expect(
-        permMod.is_auto_approved!(
-          permMod.approval_review_gate!({
-            $: 'ApprovalReq',
-            is_publish: false,
-            is_grant: false,
-            is_opaque: true,
-            is_unattended: false,
-            reviewer_approved: true,
-          }),
-        ),
-      ).toBe(false);
+    for (const [tag, extra, expected] of originCases) {
+      expect(userMessages([mkUser(extra)]).length > 0).toBe(expected);
+      expect(permMod.is_user_message_for_approval!({ $: tag })).toBe(expected);
+    }
+  });
 
-      const mkUser = (extra: Partial<ChatMessage> = {}): ChatMessage => ({
-        id: 'm',
-        author: { kind: 'user' },
-        createdAt: 1,
-        parts: [{ type: 'text', text: 'hello' }],
-        status: 'done',
-        ...extra,
-      });
+  it('checks project note ownership and renaming', async () => {
+    const projMod = await load('projects');
+    expect(notesKept({ notes: 'user note', notesBy: 'user' }, 'agent')).toBe(true);
+    expect((projMod.write_owned_field!({ $: 'OwnerUser' }, { $: 'ActorAgent' }) as { $: string }).$).toBe('KeptUser');
+    expect(notesKept({ notes: 'agent note', notesBy: 'agent' }, 'agent')).toBe(false);
+    expect((projMod.write_owned_field!({ $: 'OwnerAgent' }, { $: 'ActorAgent' }) as { $: string }).$).toBe('Written');
 
-      const originCases: [string, Partial<ChatMessage>, boolean][] = [
-        ['OriginHuman', {}, true],
-        ['OriginScheduled', { scheduled: true }, true],
-        ['OriginUserTaskWake', { taskWake: { byUser: true } }, false],
-        ['OriginJobWake', { eventSource: 'job' }, false],
-        ['OriginAutoFix', { autoFix: { attempt: 1, of: 3 } }, false],
-        ['OriginAgentTaskWake', { taskWake: { attempt: 1, of: 3 } }, false],
-        ['OriginSuggested', { suggested: true }, false],
-      ];
-      for (const [tag, extra, expected] of originCases) {
-        expect(userMessages([mkUser(extra)]).length > 0).toBe(expected);
-        expect(permMod.is_user_message_for_approval!({ $: tag })).toBe(expected);
-      }
+    expect(projMod.can_reorganize_rename!({ $: 'ProjectGroup' })).toBe(false);
+    expect(() =>
+      checkReorganize(
+        { rename: [{ id: 'g1', name: 'Renamed' }] },
+        [{ id: 'g1', name: 'Proj', task: { goal: 'Ship', since: 1 } }],
+        () => true,
+        () => 'new',
+      ),
+    ).toThrow();
+  });
 
-      // 3. Cross-check projects: notesKept, checkReorganize rename refusal, wake counters
-      expect(notesKept({ notes: 'user note', notesBy: 'user' }, 'agent')).toBe(true);
-      expect((projMod.write_owned_field!({ $: 'OwnerUser' }, { $: 'ActorAgent' }) as { $: string }).$).toBe('KeptUser');
-      expect(notesKept({ notes: 'agent note', notesBy: 'agent' }, 'agent')).toBe(false);
-      expect((projMod.write_owned_field!({ $: 'OwnerAgent' }, { $: 'ActorAgent' }) as { $: string }).$).toBe('Written');
-
-      expect(projMod.can_reorganize_rename!({ $: 'ProjectGroup' })).toBe(false);
-      expect(() =>
-        checkReorganize(
-          { rename: [{ id: 'g1', name: 'Renamed' }] },
-          [{ id: 'g1', name: 'Proj', task: { goal: 'Ship', since: 1 } }],
-          () => true,
-          () => 'new',
-        ),
-      ).toThrow();
-
-      // 4. Cross-check orchestrator: is_by_user across all 7 MessageOrigin variants & [PASS] stripping
-      const byUserExpected: [string, boolean][] = [
-        ['OriginHuman', true],
-        ['OriginUserTaskWake', true],
-        ['OriginScheduled', false],
-        ['OriginJobWake', false],
-        ['OriginAutoFix', false],
-        ['OriginAgentTaskWake', false],
-        ['OriginSuggested', false],
-      ];
-      for (const [tag, expected] of byUserExpected) {
-        expect(orchMod.is_by_user!({ $: tag })).toBe(expected);
-      }
+  it('checks user presence and reply pass detection', async () => {
+    const orchMod = await load('orchestrator');
+    for (const [tag, extra] of originCases) {
+      expect(orchMod.is_by_user!({ $: tag })).toBe(byUser(mkUser(extra)));
+    }
+    for (const hasTask of [true, false]) {
       expect(
         orchMod.is_reply_passed!({
           $: 'ReplyParts',
           has_text: false,
           is_pass_literal: false,
           has_tools: false,
-          has_task_part: true,
-          has_other_action_part: false,
+          has_task_part: hasTask,
+          has_other_action_part: !hasTask,
         }),
       ).toBe(false);
-      expect(
-        orchMod.is_reply_passed!({
-          $: 'ReplyParts',
-          has_text: false,
-          is_pass_literal: true,
-          has_tools: false,
-          has_task_part: false,
-          has_other_action_part: false,
-        }),
-      ).toBe(true);
-
-      // 5. Cross-check checks: auto-fix cap matches CHECK_LIMITS.autoFixes (3), config-change gate, hooks
-      expect(CHECK_LIMITS.autoFixes).toBe(3);
-      expect(chkMod.can_auto_fix!(true, { $: 'CheckFailed' }, 2, false, false, false, false)).toBe(true);
-      expect(chkMod.can_auto_fix!(true, { $: 'CheckFailed' }, 3, false, false, false, false)).toBe(false);
-      expect(chkMod.can_auto_fix!(true, { $: 'CheckError' }, 0, false, false, false, false)).toBe(false);
-      expect(chkMod.commands_may_run_with_gate!(true, false, false, false)).toBe(false);
-      expect((chkMod.classify_command_check!({ $: 'CmdSandboxDenied' }) as { $: string }).$).toBe('CheckError');
-      expect((chkMod.before_hook_decision!({ $: 'HookTimedOut' }) as { $: string }).$).toBe('HookDeny');
-
-      // 6. Cross-check security: HTTP auth/CSRF, push HTTPS/allowlist, path containment
-      expect(
-        secMod.http_request_allowed!(
-          { $: 'RouteApi' },
-          { $: 'MethodWrite' },
-          {
-            $: 'AuthCreds',
-            host_allowed: true,
-            origin_ok: true,
-            is_json: false,
-            has_valid_cookie: true,
-            has_valid_key: true,
-            has_valid_hook_token: false,
-            has_valid_oauth_state: false,
-          },
-        ),
-      ).toBe(false);
-      expect(secMod.push_allowed!(false, true, false, true, true)).toBe(false);
-      expect(secMod.path_allowed_in_root!(false, true, true, false, true)).toBe(false);
-      expect(secMod.path_allowed_in_root!(false, true, false, false, true)).toBe(true);
-
-      // 7. Cross-check wake counters (projects.bend wakes_in_a_row & automations.bend job_wakes_in_a_row)
-      const alternatingTs: ChatMessage[] = [
-        mkUser({ taskWake: { attempt: 1, of: 3 } }),
-        mkUser({ eventSource: 'job' }),
-        mkUser({ taskWake: { attempt: 2, of: 3 } }),
-        mkUser({ autoFix: { attempt: 1, of: 3 } }),
-        mkUser({ eventSource: 'job' }),
-      ];
-      // Newest-first Bend list matching the tail-to-head scan:
-      const list = (items: { $: string }[]): unknown =>
-        items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
-      const alternatingBend = list([
-        { $: 'MsgJobWake' },
-        { $: 'MsgAutoFix' },
-        { $: 'MsgAgentTaskWake' },
-        { $: 'MsgJobWake' },
-        { $: 'MsgAgentTaskWake' },
-      ]);
-      expect(wakesInARow(alternatingTs)).toBe(2);
-      expect(projMod.wakes_in_a_row!(alternatingBend)).toBe(2);
-      expect(jobWakesInARow(alternatingTs)).toBe(2);
-      expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
-
-      // 8. Cross-check features: memory ownership, exploration fallback, alert transitions, app publish gate
-      expect(featMod.can_agent_touch_memory!({ $: 'MemDelete' }, false, false)).toBe(false);
-      expect(featMod.can_agent_touch_memory!({ $: 'MemEdit' }, true, false)).toBe(false);
-      const fallback = featMod.exploration_settings!(true, false) as { perm: { $: string }; approvals: { $: string } };
-      expect(fallback.perm.$).toBe('ReadOnly');
-      expect(fallback.approvals.$).toBe('Deny');
-      expect((featMod.alert_transition!(false, false, false, true, { $: 'EndStopped' }) as { $: string }).$).toBe('AlertNone');
-      expect(featMod.can_publish_app!(false, true, true)).toBe(false);
-    } finally {
-      rmSync(outDir, { recursive: true, force: true });
     }
+    expect(
+      orchMod.is_reply_passed!({
+        $: 'ReplyParts',
+        has_text: false,
+        is_pass_literal: true,
+        has_tools: false,
+        has_task_part: false,
+        has_other_action_part: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('checks check outcomes and automatic fix limits', async () => {
+    const chkMod = await load('checks');
+    for (const status of ['passed', 'failed', 'error', 'na'] as const) {
+      const tag = { passed: 'CheckPassed', failed: 'CheckFailed', error: 'CheckError', na: 'CheckNA' }[status];
+      expect(chkMod.is_blocking!({ $: tag })).toBe(blocking({ status }));
+      for (const held of [true, false]) {
+        expect(chkMod.needs_fix!({ $: tag }, held)).toBe(needsFix({ status, configChanged: held ? ['config'] : [] }));
+      }
+    }
+    expect(CHECK_LIMITS.autoFixes).toBe(3);
+    expect(chkMod.can_auto_fix!(true, { $: 'CheckFailed' }, 2, false, false, false, false)).toBe(true);
+    expect(chkMod.can_auto_fix!(true, { $: 'CheckFailed' }, 3, false, false, false, false)).toBe(false);
+    expect(chkMod.can_auto_fix!(true, { $: 'CheckError' }, 0, false, false, false, false)).toBe(false);
+    expect(chkMod.commands_may_run_with_gate!(true, false, false, false)).toBe(false);
+    expect((chkMod.classify_command_check!({ $: 'CmdSandboxDenied' }) as { $: string }).$).toBe('CheckError');
+    expect((chkMod.before_hook_decision!({ $: 'HookTimedOut' }) as { $: string }).$).toBe('HookDeny');
+  });
+
+  it('checks HTTP, push and path boundaries', async () => {
+    const secMod = await load('security');
+    expect(
+      secMod.http_request_allowed!(
+        { $: 'RouteApi' },
+        { $: 'MethodWrite' },
+        {
+          $: 'AuthCreds',
+          host_allowed: true,
+          origin_ok: true,
+          is_json: false,
+          has_valid_cookie: true,
+          has_valid_key: true,
+          has_valid_hook_token: false,
+          has_valid_oauth_state: false,
+        },
+      ),
+    ).toBe(false);
+    for (const https of [true, false]) {
+      for (const known of [true, false]) {
+        for (const port of ['', ':8443']) {
+          const endpoint = (https ? 'https://' : 'http://') + (known ? 'push.apple.com' : 'example.org') + port;
+          expect(secMod.push_allowed!(https, known, Boolean(port), true, true)).toBe(endpointProblem(endpoint) === undefined);
+        }
+      }
+    }
+    expect(secMod.path_allowed_in_root!(false, true, true, false, true)).toBe(false);
+    expect(secMod.path_allowed_in_root!(false, true, false, false, true)).toBe(true);
+  });
+
+  it('checks consecutive project and background job wakes', async () => {
+    const projMod = await load('projects');
+    const autoMod = await load('automations');
+    const alternatingTs: ChatMessage[] = [
+      mkUser({ taskWake: { attempt: 1, of: 3 } }),
+      mkUser({ eventSource: 'job' }),
+      mkUser({ taskWake: { attempt: 2, of: 3 } }),
+      mkUser({ autoFix: { attempt: 1, of: 3 } }),
+      mkUser({ eventSource: 'job' }),
+    ];
+    // Newest-first Bend list matching the tail-to-head scan:
+    const list = (items: { $: string }[]): unknown => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+    const alternatingBend = list([
+      { $: 'MsgJobWake' },
+      { $: 'MsgAutoFix' },
+      { $: 'MsgAgentTaskWake' },
+      { $: 'MsgJobWake' },
+      { $: 'MsgAgentTaskWake' },
+    ]);
+    expect(wakesInARow(alternatingTs)).toBe(2);
+    expect(projMod.wakes_in_a_row!(alternatingBend)).toBe(2);
+    expect(jobWakesInARow(alternatingTs)).toBe(2);
+    expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
+  });
+
+  it('retries tracked scheduler ticks after dispatch, including a queued or one-time run', async () => {
+    const model = await load('automations');
+    for (const [enabled, once] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      for (let attempt = 0; attempt <= 3; attempt++) {
+        expect(model.can_retry_tracked!(false, false, attempt, true, true, false, true, enabled, once)).toBe(
+          retryDelayMs(attempt + 1) !== undefined,
+        );
+      }
+    }
+    expect(model.can_retry_tracked!(false, false, 0, true, true, false, false, true, false)).toBe(false);
+    expect(model.can_retry_tracked!(false, false, 0, true, true, false, true, false, false)).toBe(false);
+  });
+
+  it('checks memory, exploration, notification and publishing gates', async () => {
+    const featMod = await load('features');
+    expect(featMod.can_agent_touch_memory!({ $: 'MemDelete' }, false, false)).toBe(false);
+    expect(featMod.can_agent_touch_memory!({ $: 'MemEdit' }, true, false)).toBe(false);
+    const fallback = featMod.exploration_settings!(true, false) as { perm: { $: string }; approvals: { $: string } };
+    expect(fallback.perm.$).toBe('ReadOnly');
+    expect(fallback.approvals.$).toBe('Deny');
+    expect((featMod.alert_transition!(false, false, true, { $: 'EndStopped' }) as { $: string }).$).toBe('AlertNone');
+    for (const asking of [true, false]) {
+      const actual = alertFor(undefined, { running: false, asking });
+      expect((featMod.alert_transition!(true, asking, false, { $: 'EndNone' }) as { $: string }).$).toBe(
+        actual === 'answer' ? 'AlertNeed' : 'AlertNone',
+      );
+    }
+    expect(featMod.can_publish_app!(false, true, true)).toBe(false);
   });
 });

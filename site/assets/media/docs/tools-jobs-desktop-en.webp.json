@@ -1,0 +1,4 @@
+{
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Advanced → Tool library, opened at its Background jobs row's own address (#/settings/tools/jobs): the row unfolded between Memory and Hooks, its sentence (on by default), Let members start background jobs ticked, what it is good for and its trade-offs with the server's default limits, and the row's own Save at its bottom right. A new server as a new install has it (RELAY_BACKGROUND_JOBS unset), fake CLIs and temporary folders. Language en, viewport 1280 × 1800, device scale factor 2. Encoded with cwebp -q 86.",
+  "createdAt": "2026-12-02T09:37:29.000Z"
+}

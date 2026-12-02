@@ -46,7 +46,7 @@ def permission_level(s: PermSettings) -> PermissionLevel:
     case PermSettings{Full{}, _}:
       LevelFull{}
 
-# Settings produced by choosing one of the four UI permission levels.
+# Settings produced by choosing a UI level with default prior settings (levelSettings(level, {})).
 def level_settings(lvl: PermissionLevel) -> PermSettings:
   match lvl:
     case LevelReadOnly{}:

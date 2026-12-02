@@ -217,6 +217,9 @@ law synthetic_job_not_by_user:
 law synthetic_agent_task_wake_not_by_user:
   {Orch.is_by_user(Perm.OriginAgentTaskWake{}) == False{} : Bool}
 
+law synthetic_auto_fix_not_by_user:
+  {Orch.is_by_user(Perm.OriginAutoFix{}) == False{} : Bool}
+
 law synthetic_suggested_not_by_user:
   {Orch.is_by_user(Perm.OriginSuggested{}) == False{} : Bool}
 
@@ -225,6 +228,11 @@ law task_part_prevents_pass:
   for tools: Bool
   for other: Bool
   {Orch.is_reply_passed(Orch.ReplyParts{txt, False{}, tools, True{}, other}) == False{} : Bool}
+
+law action_part_prevents_pass:
+  for txt: Bool
+  for tools: Bool
+  {Orch.is_reply_passed(Orch.ReplyParts{txt, False{}, tools, False{}, True{}}) == False{} : Bool}
 
 law steer_off_never_steers:
   for sch: Bool
@@ -304,7 +312,8 @@ law not_run_never_blocks:
   {Chk.is_blocking(Chk.CheckNotRun{}) == False{} : Bool}
 
 law not_run_never_needs_fix:
-  {Chk.needs_fix(Chk.CheckNotRun{}) == False{} : Bool}
+  for held: Bool
+  {Chk.needs_fix(Chk.CheckNotRun{}, held) == False{} : Bool}
 
 law error_never_triggers_autofix:
   for on: Bool
@@ -376,7 +385,7 @@ law untrusted_host_always_rejected:
   for os: Bool
   {Sec.http_request_allowed(r, m, Sec.AuthCreds{False{}, o, j, ck, ky, ht, os}) == False{} : Bool}
 
-law cross_origin_always_rejected:
+law untrusted_origin_always_rejected:
   for r: Sec.RouteKind
   for m: Sec.HttpMethod
   for h: Bool
@@ -444,51 +453,55 @@ law outside_root_never_served:
 
 # --- 6. Automations, Watchers, Tracked Goals & Background Jobs --------------
 
-law schedule_never_runs_without_team:
+law schedule_without_team_skips:
   for p: Bool
+  for q: Bool
   for d: Bool
-  for qs: Bool
-  for qf: Bool
+  for f: Bool
   for r: Bool
-  {Auto.schedule_send_decision(False{}, p, d, qs, qf, r) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
+  for b: Bool
+  {Auto.schedule_send_decision(Auto.NoConfirmedTeam{}, p, q, d, f, r, b) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
 
-law schedule_never_runs_while_paused:
+law paused_idle_chat_skips_schedule:
+  for q: Bool
   for d: Bool
-  for qs: Bool
-  for qf: Bool
-  for r: Bool
-  {Auto.schedule_send_decision(True{}, True{}, d, qs, qf, r) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
+  for f: Bool
+  for b: Bool
+  {Auto.schedule_send_decision(Auto.TeamReady{}, False{}, True{}, q, d, f, b) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
 
 law tracked_retry_capped_at_three:
-  for s: Bool
-  for f: Bool
   for st: Bool
-  for d: Bool
-  for en: Bool
-  for q: Bool
-  for wh: Bool
+  for ext: Bool
   for extra: Nat
-  {Auto.can_retry_tracked(s, f, st, d, en, q, wh, 3n+extra) == False{} : Bool}
+  for tick: Bool
+  for failed: Bool
+  for done_: Bool
+  for owns: Bool
+  for en: Bool
+  for once: Bool
+  {Auto.can_retry_tracked(st, ext, 3n+extra, tick, failed, done_, owns, en, once) == False{} : Bool}
 
 law tracked_retry_never_after_stop:
-  for s: Bool
-  for f: Bool
-  for d: Bool
-  for en: Bool
-  for q: Bool
-  for wh: Bool
+  for ext: Bool
   for a: Nat
-  {Auto.can_retry_tracked(s, f, True{}, d, en, q, wh, a) == False{} : Bool}
+  for tick: Bool
+  for failed: Bool
+  for done_: Bool
+  for owns: Bool
+  for en: Bool
+  for once: Bool
+  {Auto.can_retry_tracked(True{}, ext, a, tick, failed, done_, owns, en, once) == False{} : Bool}
 
 law tracked_retry_never_for_webhook:
-  for s: Bool
-  for f: Bool
   for st: Bool
-  for d: Bool
-  for en: Bool
-  for q: Bool
   for a: Nat
-  {Auto.can_retry_tracked(s, f, st, d, en, q, True{}, a) == False{} : Bool}
+  for tick: Bool
+  for failed: Bool
+  for done_: Bool
+  for owns: Bool
+  for en: Bool
+  for once: Bool
+  {Auto.can_retry_tracked(st, True{}, a, tick, failed, done_, owns, en, once) == False{} : Bool}
 
 law file_watch_never_fires_on_first_check:
   for iu: Bool
@@ -577,18 +590,15 @@ law suggestion_without_safe_edit_is_readonly_deny:
   for hf: Bool
   {Feat.exploration_settings(hf, False{}) == Perm.PermSettings{Perm.ReadOnly{}, Perm.Deny{}} : Perm.PermSettings}
 
-law stopped_reply_never_alerts:
+law stopped_reply_without_new_need_never_alerts:
   for init: Bool
-  for hns: Bool
   for nr: Bool
-  {Feat.alert_transition(init, False{}, hns, nr, Feat.EndStopped{}) == Feat.AlertNone{} : Feat.AlertKind}
+  {Feat.alert_transition(init, False{}, nr, Feat.EndStopped{}) == Feat.AlertNone{} : Feat.AlertKind}
 
-law initial_snapshot_never_alerts:
-  for hnn: Bool
-  for hns: Bool
+law initial_snapshot_without_need_never_alerts:
   for nr: Bool
   for re: Feat.RunEndKind
-  {Feat.alert_transition(True{}, hnn, hns, nr, re) == Feat.AlertNone{} : Feat.AlertKind}
+  {Feat.alert_transition(True{}, False{}, nr, re) == Feat.AlertNone{} : Feat.AlertKind}
 
 law publish_requires_confirmation:
   for sess: Bool
