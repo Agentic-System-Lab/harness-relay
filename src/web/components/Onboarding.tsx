@@ -13,6 +13,7 @@ import { DialogClose } from './DialogShell';
 export const TOPIC_LINKS: Partial<Record<TopicId, { href: string; section?: SettingsSection; item?: SettingsItem }>> = {
   agents: { href: settingsHref('overview'), section: 'overview' },
   chat: { href: hashFor({ page: 'new' }) },
+  team: { href: itemHref('jobs'), item: 'jobs' },
   phone: { href: settingsHref('home-screen'), section: 'home-screen' },
   automations: { href: hashFor({ page: 'schedule' }) },
   apps: { href: settingsHref('apps'), section: 'apps' },

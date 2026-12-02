@@ -95,6 +95,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
     mcp: 'MCP servers',
     skills: 'Skills',
     memory: 'Memory',
+    jobs: 'Background jobs',
     hooks: 'Hooks',
     checks: 'Default team checks',
   };

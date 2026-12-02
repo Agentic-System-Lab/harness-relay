@@ -51,6 +51,8 @@ describe('guided tour', () => {
       if (link.item) expect(route, id).toEqual({ page: 'settings', section: itemTab(link.item), item: link.item });
       else if (link.section) expect(route, id).toEqual({ page: 'settings', section: link.section });
     }
+    // While the team works: the tool library's Background jobs row itself.
+    expect(TOPIC_LINKS.team).toEqual({ href: '#/settings/tools/jobs', item: 'jobs' });
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });
     expect(TOPIC_LINKS.apps).toEqual({ href: '#/settings/apps', section: 'apps' });
     expect(TOPIC_LINKS.labs).toEqual({ href: '#/settings/labs', section: 'labs' });
@@ -103,14 +105,18 @@ describe('guided tour', () => {
     ]);
   });
 
-  it('asks again about Labs, read before it told of background jobs, on by default (54), as changed', () => {
-    const before = guide({ seen: Object.fromEntries(TOUR_STEPS.map((s) => [s.id, s.id === 'labs' ? 53 : s.revision])), quiet: 53 });
+  it('asks again about While the team works, read before it told of background jobs (54), as changed', () => {
+    const before = guide({ seen: Object.fromEntries(TOUR_STEPS.map((s) => [s.id, s.id === 'team' ? 51 : s.revision])), quiet: 53 });
     const state = parseGuide(null, before);
-    expect(unread(state)).toEqual(['labs']);
-    expect(changed(state, 'labs')).toBe(true);
+    expect(unread(state)).toEqual(['team']);
+    expect(changed(state, 'team')).toBe(true);
     expect(guideOnStart(state)).toBe('ask');
-    expect(en.tour.steps.at(-1)!.body).toMatch(/background jobs.*on by default/);
-    expect(zhTW.tour.steps.at(-1)!.body).toMatch(/背景工作.*預設開啟/);
+    const team = TOUR_STEPS.findIndex((s) => s.id === 'team');
+    expect(en.tour.steps[team]!.body).toContain('Long commands run as background jobs that wake the member.');
+    expect(zhTW.tour.steps[team]!.body).toContain('耗時的指令會交給背景工作，跑完再叫醒成員。');
+    // Labs is back to its ways of using the tools, as it was read in 53.
+    expect(changed(parseGuide(null, guide({ seen: { labs: 53 } })), 'labs')).toBe(false);
+    expect(en.tour.steps.at(-1)!.body).not.toContain('background jobs');
   });
 
   it('marks a topic read in an earlier revision as changed', () => {
@@ -216,6 +222,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 54, fingerprint: 'cbd3ca45fc44' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 54, fingerprint: '0c918550983e' });
   });
 });

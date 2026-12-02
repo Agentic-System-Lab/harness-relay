@@ -199,7 +199,7 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
-  // The team at work: a reply coming in, an approval to give, and the bell.
+  // The team at work: a reply coming in, an approval to give; beside them the bell, the Files panel and a background job.
   team: () => (
     <svg viewBox="0 0 400 280" focusable="false">
       <g className="enter">
@@ -225,17 +225,24 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
       </g>
       {/* The bell, with something new. */}
       <g className="enter" style={from(1.5, 'translateY(-8px)')}>
-        <circle className="tour-art-card" cx="348" cy="76" r="30" />
-        <Glyph x={334} y={62}>
+        <circle className="tour-art-card" cx="348" cy="56" r="30" />
+        <Glyph x={334} y={42}>
           <BellIcon size={28} />
         </Glyph>
       </g>
-      <circle className="halo alert" cx="364" cy="58" r="8" style={at(1.85)} />
-      <circle className="dot alert pop" cx="364" cy="58" r="8" style={at(1.7)} />
+      <circle className="halo alert" cx="364" cy="38" r="8" style={at(1.85)} />
+      <circle className="dot alert pop" cx="364" cy="38" r="8" style={at(1.7)} />
       <g className="enter" style={at(1.8)}>
-        <circle className="tour-art-card" cx="348" cy="192" r="30" />
-        <Glyph x={334} y={178}>
+        <circle className="tour-art-card" cx="348" cy="140" r="30" />
+        <Glyph x={334} y={126}>
           <FolderIcon size={28} />
+        </Glyph>
+      </g>
+      {/* A background job, running on after the turn. */}
+      <g className="enter" style={at(2.0)}>
+        <circle className="tour-art-card" cx="348" cy="224" r="30" />
+        <Glyph x={334} y={210}>
+          <ClockIcon size={28} />
         </Glyph>
       </g>
     </svg>
@@ -389,8 +396,7 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
-  // Labs: three choices for using tools, one of them chosen; below them background jobs' own switch, ticked;
-  // and the card's one Save at its bottom right.
+  // Labs: three choices for using tools, one of them chosen, and Save below.
   labs: () => (
     <svg viewBox="0 0 400 280" focusable="false">
       <g className="enter">
@@ -406,22 +412,16 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
         <rect className="line" x="112" y="44" width="88" height="10" rx="5" />
         <path className="divider" d="M74 77h252" />
       </g>
-      {[102, 134, 166].map((y, i) => (
+      {[110, 152, 194].map((y, i) => (
         <g key={y} className="show" style={at(0.3 + i * 0.2)}>
           <circle className="chip" cx="90" cy={y} r="9" />
           {i === 2 && <circle className="send" cx="90" cy={y} r="5" />}
           <rect className="line" x="116" y={y - 4} width={[46, 132, 112][i]} height="8" rx="4" />
         </g>
       ))}
-      <path className="divider show" style={at(0.9)} d="M74 190h252" />
-      <g className="show" style={at(1.1)}>
-        <rect className="send" x="81" y="205" width="18" height="18" rx="4" />
-        <path className="send-arrow" d="M85.5 214l3 3 6-6.5" />
-        <rect className="line" x="116" y="210" width="124" height="8" rx="4" />
-      </g>
-      <g className="show" style={at(1.4)}>
-        <rect className="pill" x="262" y="232" width="64" height="22" rx="11" />
-        <rect className="pill-text" x="278" y="239" width="32" height="8" rx="4" />
+      <g className="show" style={at(1)}>
+        <rect className="pill" x="74" y="224" width="64" height="22" rx="11" />
+        <rect className="pill-text" x="90" y="231" width="32" height="8" rx="4" />
       </g>
     </svg>
   ),

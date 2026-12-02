@@ -3,7 +3,7 @@ import { finishedReply, openTeamChat, replies, send } from '../support/app';
 import { relaySandbox } from '../support/clis';
 
 /*
- * Background jobs (Settings → Advanced → Labs): a member starts one with Harness Relay's `job_start` tool,
+ * Background jobs (Settings → Advanced → Tool library → Background jobs): a member starts one with Harness Relay's `job_start` tool,
  * its card in the reply follows it, and its end wakes the member with a message Harness Relay sends. With
  * full access it runs as the member does; below full access the user is asked first, and it runs in
  * Harness Relay's own sandbox, writing only in its results folder.
@@ -11,15 +11,19 @@ import { relaySandbox } from '../support/clis';
 test.describe('background jobs', () => {
   test.skip(process.platform === 'win32', 'background jobs need /bin/sh and Harness Relay’s own sandbox: on Windows they run in WSL2 only');
 
-  test('Labs turns them on, a job’s card follows it, and its end wakes the member that started it', async ({ page, relay }) => {
-    // Off on the tests' servers (RELAY_BACKGROUND_JOBS=off) until turned on in Labs.
-    await page.goto(`${relay.base}/#/settings/labs`);
-    const labs = page.getByRole('region', { name: 'Labs' });
-    await labs.getByRole('group', { name: 'Background jobs' }).getByRole('checkbox', { name: 'Let members start background jobs' }).check();
-    // The card's one Save, which sends the switch alone: the mode stays as it came.
-    await labs.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(labs).toContainText("Saved. It applies from the member's next turn.");
-    expect(await relay.api('/api/labs')).toMatchObject({ mode: 'off', jobs: true, source: 'default' });
+  test('the tool library turns them on, a job’s card follows it, and its end wakes the member that started it', async ({ page, relay }) => {
+    // Off on the tests' servers (RELAY_BACKGROUND_JOBS=off) until turned on in the tool library, whose row says so.
+    await page.goto(`${relay.base}/#/settings/tools/jobs`);
+    const row = page.locator('#settings-tools .library-category').and(page.getByRole('group', { name: 'Background jobs', exact: true }));
+    await expect(row).toHaveAttribute('open', '');
+    await expect(row).toContainText('Off for now by the environment variable RELAY_BACKGROUND_JOBS');
+    const save = row.getByRole('button', { name: 'Save', exact: true });
+    await expect(save).toBeDisabled();
+    await row.getByRole('checkbox', { name: 'Let members start background jobs' }).check();
+    await save.click();
+    await expect(row.getByRole('status')).toHaveText('Saved');
+    await expect(row).not.toContainText('Off for now by the environment variable');
+    expect(await relay.api('/api/jobs/settings')).toEqual({ on: true, source: 'saved' });
 
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Jobs');
     const command = 'echo counting; sleep 2; printf \'{"score": 0.9}\' > "$RELAY_JOB_OUT/metrics.json"; echo counted';
@@ -48,7 +52,7 @@ test.describe('background jobs', () => {
   }) => {
     const sandbox = relaySandbox();
     test.skip(!sandbox.ok, `Harness Relay's own sandbox does not work here: ${sandbox.reason}`);
-    await relay.api('/api/labs/jobs', { method: 'PUT', body: { on: true } });
+    await relay.api('/api/jobs/settings', { method: 'PUT', body: { on: true } });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' }, 'Sandboxed job');
     const command = 'echo result > "$RELAY_JOB_OUT/out.txt" && echo written; echo nope > in-workdir.txt';
     await send(page, JSON.stringify({ name: 'sandboxed', command, wake: false }) + ' e2e:mcp=job_start');
@@ -69,17 +73,22 @@ test.describe('background jobs', () => {
   test.describe('on a new server', () => {
     test.use({ serverEnv: { RELAY_BACKGROUND_JOBS: '' } });
 
-    test('they are on by default, and turned off in Labs they stay off', async ({ page, relay }) => {
+    test('they are on by default, and turned off in the tool library they stay off', async ({ page, relay }) => {
+      // Labs, for what is still experimental, says nothing of them.
       await page.goto(`${relay.base}/#/settings/labs`);
-      const labs = page.getByRole('region', { name: 'Labs' });
-      await expect(labs).toContainText('background jobs are on until you turn them off');
-      const box = labs.getByRole('group', { name: 'Background jobs' }).getByRole('checkbox', { name: 'Let members start background jobs' });
+      await expect(page.getByRole('region', { name: 'Labs' })).toContainText('Each stays off until you turn it on here.');
+      await expect(page.getByRole('region', { name: 'Labs' })).not.toContainText('Background jobs');
+      await page.goto(`${relay.base}/#/settings/tools/jobs`);
+      const row = page.locator('#settings-tools .library-category').and(page.getByRole('group', { name: 'Background jobs', exact: true }));
+      await expect(row).toContainText('On by default.');
+      const box = row.getByRole('checkbox', { name: 'Let members start background jobs' });
       await expect(box).toBeChecked();
-      expect(await relay.api('/api/labs')).toMatchObject({ mode: 'off', jobs: true, source: 'default' });
+      await expect(row).not.toContainText('environment variable');
+      expect(await relay.api('/api/jobs/settings')).toEqual({ on: true, source: 'default' });
       await box.uncheck();
-      await labs.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(labs).toContainText("Saved. It applies from the member's next turn.");
-      expect(await relay.api('/api/labs')).not.toHaveProperty('jobs');
+      await row.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(row.getByRole('status')).toHaveText('Saved');
+      expect(await relay.api('/api/jobs/settings')).toEqual({ on: false, source: 'saved' });
       await page.reload();
       await expect(box).not.toBeChecked();
     });

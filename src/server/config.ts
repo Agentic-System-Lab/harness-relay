@@ -66,7 +66,7 @@ export interface ServerConfig extends ServerLimits {
   suggestions: boolean;
   /**
    * Whether members may start background jobs (`SettingsStore.jobsOn()`, `src/server/jobs.ts`), until it is
-   * changed in Settings → Advanced → Labs: on unless `RELAY_BACKGROUND_JOBS=off`.
+   * changed in Settings → Advanced → Tool library: on unless `RELAY_BACKGROUND_JOBS=off`.
    */
   backgroundJobs: boolean;
   /**

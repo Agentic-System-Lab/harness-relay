@@ -15,7 +15,7 @@ import { isWithin, makeRunDirs, removeRunDirs, sandboxCommand, type RelaySandbox
 import { DATA_DIR } from './settings';
 
 /*
- * Background jobs (Settings → Advanced → Labs): a long command a member starts in its turn with the
+ * Background jobs (Settings → Advanced → Tool library): a long command a member starts in its turn with the
  * `job_start` tool, which Harness Relay runs apart from the turn, so the turn can end while it goes on
  * (training a model, a long test suite, a benchmark). When it ends, the orchestrator wakes the member
  * that started it with a message of Harness Relay's (`Orchestrator.jobEnded()`).
