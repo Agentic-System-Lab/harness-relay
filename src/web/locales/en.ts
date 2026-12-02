@@ -2084,7 +2084,7 @@ export const en: Messages = {
           'A program with a mistake has to run again; simple tasks can take longer',
           "The program runs in Harness Relay's sandbox: no network, and it cannot change any file, but it can read what your account can read (except protected folders)",
           'Actions that change something still ask you first, and mails still wait in the outbox for you; at most 5 such actions per run',
-          'A run takes at most a minute by default; macOS and Linux only',
+          'A run takes at most a minute by default; on macOS and Linux, and on Windows in WSL2',
         ],
       },
       rlm: {
@@ -2096,7 +2096,7 @@ export const en: Messages = {
           'Slower: many questions, and a run takes at most 5 minutes by default',
           'A small model may miss details, and reading in parts can miss links between them',
           "The text goes to that model's provider, with no tools for it, and the key never enters the sandbox",
-          'macOS and Linux only',
+          'On macOS and Linux, and on Windows in WSL2',
         ],
         source: 'Ask through',
         sourceConnection: 'A model connection (API key or endpoint)',
