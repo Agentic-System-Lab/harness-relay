@@ -141,7 +141,7 @@ npm run desktop:dist
 
 <a id="它的伺服器在-wsl2-中執行windows"></a>
 
-**它的伺服器在 WSL2 中執行（Windows）。** 在 Windows 上，Claude Code、Grok、Muse Code 與開源 agent 都沒有沙箱（[各平台的作業系統沙箱](sandboxing.zh-TW.md#各平台)），所以 app 預設讓它的伺服器在 WSL2 裡執行，在那裡，除了 Cursor 與 Antigravity，每個 agent 都有它的 Linux 沙箱。它用一個自己的 WSL 發行版 `HarnessRelay`，第一次會先設定好（需要幾分鐘，會有通知告訴你）：Ubuntu 24.04（用 `wsl --install` 安裝，不論你預設的版本是什麼都裝成 WSL2）、沙箱需要的套件、一個自己的使用者，以及 Node.js 24（核對過檢查碼）；之後每週更新一次它的套件。裡面的任何東西都無法啟動 Windows 的程式（那裡關掉了 WSL 的 interop）。它的磁碟在 `%LOCALAPPDATA%\Harness Relay\wsl`。視窗、選單與更新仍然在 Windows 上；選單會顯示「在 WSL2 中執行」。
+**它的伺服器在 WSL2 中執行（Windows）。** 在 Windows 上，Claude Code、Grok、Muse Code 與開源 agent 都沒有沙箱（[各平台的作業系統沙箱](sandboxing.zh-TW.md#各平台)），所以 app 預設讓它的伺服器在 WSL2 裡執行，在那裡，除了 Cursor 與 Antigravity，每個 agent 都有它的 Linux 沙箱。它用一個自己的 WSL 發行版 `HarnessRelay`，第一次會先設定好（需要幾分鐘，會有通知告訴你）：Ubuntu 24.04（用 `wsl --install` 安裝，不論你預設的版本是什麼都裝成 WSL2）、沙箱需要的套件、一個自己的使用者，以及 Node.js 24（核對過檢查碼）；之後每週更新一次它的套件。裡面的任何東西都無法啟動 Windows 的程式（那裡關掉了 WSL 的 interop）。它的磁碟在 `%LOCALAPPDATA%\Harness Relay\wsl`。在還沒有任何 WSL 發行版的電腦上，Windows 可能會在這段時間打開 WSL 自己的「Welcome to Windows Subsystem for Linux」視窗（在 GitHub 的 runner 上看到過）：關掉它即可。視窗、選單與更新仍然在 Windows 上；選單會顯示「在 WSL2 中執行」。
 
 - **什麼時候。** 新安裝會在 WSL2 中執行，在那裡執行過之後就一直在那裡，即使 WSL2 有一次無法啟動、改在 Windows 上執行過也一樣。伺服器已經在 Windows 上執行過（或設定了 `RELAY_DATA_DIR`）的 app 會繼續在那裡執行（對話也在那裡），直到你在選單打開 **在 WSL2 中執行**；關掉它，伺服器就回到 Windows 上執行。兩種切換都會先詢問，再重新啟動伺服器。
 - **需要什麼。** WSL 2.4.4 以上（`wsl --version`；用 `wsl --update` 更新），以及虛擬化：沒有巢狀虛擬化的虛擬機不行（例如 Apple silicon 上 Parallels 裡的 Windows 11 on Arm）。它不會要求系統管理員權限：沒有安裝 WSL（請用系統管理員身分執行 `wsl --install --no-distribution`，再重新開機）、WSL 太舊或無法啟動時，伺服器會在 Windows 上執行，app 會說明原因（用通知；如果是你自己打開 **在 WSL2 中執行**，則用對話框）。
