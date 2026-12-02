@@ -118,6 +118,8 @@ Keep the end-to-end tests fast, as every test starts a server, a browser and age
 
 Tests also have to pass on Windows, where CI runs them too: build paths with `join()` and `resolve()` rather than writing them with `/`, skip what only macOS or Linux have with `skipIf(process.platform === 'win32')`, and take time limits from `test/timeouts.ts`. The [developer guide](docs/developer-guide.md#testing) says more.
 
+For changes to modeled invariants, update the Bend 2 model in `bend/`, its law in `LAWS.bend`, its proof in `PROOF.bend`, and the corresponding TypeScript tests. Run `npm run bend:check` alongside the tests. See [Formal verification with Bend](docs/developer-guide.md#formal-verification-with-bend).
+
 ## Before you open a pull request
 
 Run the same checks as CI:

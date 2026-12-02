@@ -579,12 +579,14 @@ export function historyForLead(messages: ChatMessage[]): string {
     const files = m.parts.flatMap((p) => (p.type === 'attachment' ? [attachmentLabel(p)] : []));
     const text = textOf(m) + (files.length ? `${textOf(m) ? '\n' : ''}(Attached files: ${files.join(', ')})` : '');
     if (!text) continue;
-    // A background job's end is Harness Relay's message, not the user's words.
+    // A background job's end or an automatic team-check fix is Harness Relay's message, not the user's words.
     const who =
       m.author.kind === 'user'
         ? m.eventSource === 'job'
           ? 'Harness Relay (a background job ended)'
-          : 'User'
+          : m.autoFix
+            ? 'Harness Relay (team checks)'
+            : 'User'
         : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider]})` : ''}`;
     lines.push(`[${who}]: ${shorten(text, HISTORY_MESSAGE_CHARS)}`);
   }

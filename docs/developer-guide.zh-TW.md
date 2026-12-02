@@ -917,6 +917,14 @@ Teams 列使用 Microsoft Graph PowerShell 官方的裝置登入，與 Outlook �
 
 Notion 和 Heptabase 的官方 MCP 位址固定在 `src/shared/apps.ts`，沿用伺服器探索、動態註冊、PKCE 與憑證儲存。目錄中的伺服器成功登入後才提供給支援的助理；重試與改名會保留同一筆。Teams 的 Graph PowerShell 權杖保存在登入程序內。Windows 上，SDK 會共用 PowerShell 設定檔的帳號提示，可能保留帳號名稱及租用戶 ID，登入時會保護原有的提示檔。GitHub 沿用 gh 裝置登入，Obsidian 在工具庫儲存每個筆記庫的 ID 和解析後的完整路徑。獲准使用 Obsidian 工具組的助理都可存取所有已連結的筆記庫。Drive、Teams、GitHub 與 Obsidian 的查詢使用 gateway 的讀取等級。`obsidian_list_vaults` 回傳 `{ vaults: [{ id, path, available }] }`；若仍有下一頁，回應會帶有 `nextOffset`，下次以 `offset` 傳回即可續讀。`GET /api/tools` 包含所有已連結筆記庫的清單。列出資料夾、讀取筆記與提議變更都以 `vault` 傳入所選的 ID。只有一個連線時可省略；已連結多個筆記庫時必填。`obsidian_create` 與 `obsidian_edit` 還須傳入相對於筆記庫的 `path` 和完整的 Markdown `content`。這兩個工具在所有權限模式下都會將預覽加入待送出匣。使用者確認時，伺服器會依預覽再次檢查筆記庫、資料夾與目標檔案。驗證涵蓋 `test/teams-graph.test.ts`、`test/oauth-mail.test.ts`、`test/mcp-oauth.test.ts`、`test/tools.test.ts`、`test/app.test.ts`，以及 `e2e/specs/oauth.spec.ts`、`e2e/specs/teams.spec.ts` 和 `e2e/specs/mcp-oauth.spec.ts` 的設定頁流程。
 
+## 用 Bend 做形式驗證
+
+Harness Relay 在 `bend/` 用 Bend 2 建模六個範圍：權限、回合協調、團隊檢查、安全邊界、自動化，以及記憶和通知等成員功能。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
+
+安裝 [Bend 2](https://bend-lang.com/) 後執行 `npm run bend:check`。腳本依序從 `BEND_BIN`、`$BEND_HOME/bin`（預設為 `~/.bend/bin`）、`PATH` 尋找執行檔，檢查證明，再把模型編譯成暫存的 ES 模組。若已安裝該 Bend 版本要求的 Lean 工具鏈，或已用 `BENDTT` 指定編譯好的核心，可執行 `npm run bend:check -- --verdict` 由 BendTT 核心複驗。
+
+修改模型涵蓋的權限邊界、訊息來源、執行上限或狀態轉換時，請同步更新模型、定律和證明，補上 TypeScript 迴歸測試，並在 `test/bend-verify.test.ts` 比對代表性輸入在實作與編譯後模型的結果。證明驗證的是模型的性質，對照測試則檢查實作在這些輸入下的行為。未安裝 Bend 時，Vitest 會略過證明與編譯測試，仍會執行 TypeScript 迴歸測試。
+
 ## 測試
 
 ```bash

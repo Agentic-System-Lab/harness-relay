@@ -129,6 +129,11 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'scripts/dev/**',
     'scripts/login.ts',
     'scripts/preview-site.ts',
+    // Formal verification specs and runner (not shipped in desktop app).
+    'bend/**',
+    'LAWS.bend',
+    'PROOF.bend',
+    'scripts/bend-check.ts',
     'scripts/sandbox-check.ts',
     'scripts/e2e-budget.ts',
     'scripts/cli-check.ts',
@@ -164,6 +169,9 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '!site/assets/share.js',
     'mirror/**',
     '.devcontainer/**',
+    'bend/**',
+    'LAWS.bend',
+    'PROOF.bend',
     // The live tests never run on CI (npm run test:e2e:live).
     'e2e/live/**',
     'playwright.live.config.ts',

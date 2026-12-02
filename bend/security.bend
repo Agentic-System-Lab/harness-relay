@@ -1,0 +1,130 @@
+import Base
+
+# Formal model of Harness Relay HTTP auth/CSRF, Push, Secrets & Fixed Commands, and Path Containment.
+# Mirrors src/server/app.ts, src/server/auth.ts, src/server/push.ts, src/server/fixedCommands.ts,
+# src/server/media.ts, src/server/files.ts.
+
+type HttpMethod is Data:
+  MethodGet{}
+  MethodWrite{}
+
+type RouteKind is Data:
+  RouteApi{}
+  RouteBrowserLoad{}
+  RouteWebhook{}
+  RouteOAuthCallback{}
+
+type AuthCreds is Data:
+  AuthCreds{
+    host_allowed: Bool,
+    origin_ok: Bool,
+    is_json: Bool,
+    has_valid_cookie: Bool,
+    has_valid_key: Bool,
+    has_valid_hook_token: Bool,
+    has_valid_oauth_state: Bool
+  }
+
+def method_json_ok(m: HttpMethod, is_json: Bool) -> Bool:
+  match m is_json:
+    case MethodGet{} _:
+      True{}
+    case MethodWrite{} True{}:
+      True{}
+    case MethodWrite{} False{}:
+      False{}
+
+def route_auth_ok(route: RouteKind, m: HttpMethod, c: AuthCreds) -> Bool:
+  match route m c:
+    case RouteApi{} _ AuthCreds{_, _, _, True{}, True{}, _, _}:
+      True{}
+    case RouteBrowserLoad{} MethodGet{} AuthCreds{_, _, _, True{}, _, _, _}:
+      True{}
+    case RouteWebhook{} MethodWrite{} AuthCreds{_, _, _, _, _, True{}, _}:
+      True{}
+    # POST /api/oauth/callback: JSON POST sent by the browser's /oauth/callback page with code + state.
+    case RouteOAuthCallback{} MethodWrite{} AuthCreds{_, _, _, _, _, _, True{}}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Authenticated server, protected API routes and the listed exceptions. MethodGet includes HEAD.
+# origin_ok means the Origin header is absent or its host is allowed.
+# HTTP security gate: Host allowlist, Origin check, JSON on writes, and route-specific auth.
+def http_request_allowed(route: RouteKind, +m: HttpMethod, c: AuthCreds) -> Bool:
+  match c:
+    case AuthCreds{True{}, True{}, +is_json, ck, ky, ht, os}:
+      Bool.and(
+        method_json_ok(m, is_json),
+        route_auth_ok(route, m, AuthCreds{True{}, True{}, is_json, ck, ky, ht, os})
+      )
+    case _:
+      False{}
+
+# Push notification dispatch gate (`src/server/push.ts`).
+def push_allowed(
+  is_https: Bool,
+  host_in_allowlist: Bool,
+  has_url_creds: Bool,
+  session_unexpired: Bool,
+  session_owned: Bool
+) -> Bool:
+  Bool.and(is_https,
+    Bool.and(host_in_allowlist,
+      Bool.and(Bool.not(has_url_creds),
+        Bool.and(session_unexpired, session_owned))))
+
+# Fixed command execution gate (`src/server/fixedCommands.ts`).
+type FixedCmdOutcome is Data:
+  FixedAllowed{}
+  FixedRefusedPlatform{}
+  FixedRefusedBusy{}
+  FixedRefusedPinChanged{}
+  FixedRefusedPublishConfirm{}
+  FixedRefusedMissingSecret{}
+
+def fixed_after_secrets(
+  is_try_it: Bool,
+  publishes: Bool,
+  user_confirmed: Bool,
+  all_secrets_present: Bool
+) -> FixedCmdOutcome:
+  match is_try_it publishes user_confirmed all_secrets_present:
+    case _ _ _ False{}:
+      FixedRefusedMissingSecret{}
+    case True{} True{} False{} True{}:
+      FixedRefusedPublishConfirm{}
+    case _ _ _ True{}:
+      FixedAllowed{}
+
+def fixed_command_gate(
+  is_native_windows: Bool,
+  folder_busy: Bool,
+  pin_matches: Bool,
+  is_try_it: Bool,
+  publishes: Bool,
+  user_confirmed: Bool,
+  all_secrets_present: Bool
+) -> FixedCmdOutcome:
+  match is_native_windows folder_busy pin_matches:
+    case True{} _ _:
+      FixedRefusedPlatform{}
+    case False{} True{} _:
+      FixedRefusedBusy{}
+    case False{} False{} False{}:
+      FixedRefusedPinChanged{}
+    case False{} False{} True{}:
+      fixed_after_secrets(is_try_it, publishes, user_confirmed, all_secrets_present)
+
+# File / media / download path containment (`src/server/media.ts`, `src/server/files.ts`).
+def path_allowed_in_root(
+  has_nul: Bool,
+  inside_real_root: Bool,
+  in_dot_git: Bool,
+  is_withheld_file: Bool,
+  is_regular_file: Bool
+) -> Bool:
+  Bool.and(Bool.not(has_nul),
+    Bool.and(inside_real_root,
+      Bool.and(Bool.not(in_dot_git),
+        Bool.and(Bool.not(is_withheld_file), is_regular_file))))

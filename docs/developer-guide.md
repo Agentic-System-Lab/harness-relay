@@ -920,6 +920,14 @@ The Teams row uses Microsoft Graph PowerShell’s first-party device sign-in for
 
 Notion and Heptabase use the fixed official servers in `src/shared/apps.ts` with the existing discovery, dynamic registration, PKCE and credential store. A catalog server is given to supported assistants after a successful sign-in and keeps its identity across retries and renames. Teams uses a process-scoped Graph PowerShell token cache. On Windows the SDK shares its normal profile’s account hint, which can store the account name and tenant ID. The helper protects an existing hint during sign-in. GitHub uses the existing gh device sign-in. The tool library stores each Obsidian vault’s ID and canonical path. Every assistant given the Obsidian tool group can use every connected vault. Drive, Teams, GitHub and Obsidian lookups use the gateway’s read tier. `obsidian_list_vaults` returns `{ vaults: [{ id, path, available }] }` with an optional `nextOffset`. Pass it as `offset` to fetch the next page. `GET /api/tools` includes the full list of connected vaults. Listing folders, reading notes and proposing changes take the selected ID in `vault`. It is optional with one connected vault and required with multiple vaults. `obsidian_create` and `obsidian_edit` also take a vault-relative `path` and complete Markdown `content`. They queue a preview through the outbox in every permission mode. At confirmation the server rechecks the vault, folder and target against that preview. Coverage lives in `test/teams-graph.test.ts`, `test/oauth-mail.test.ts`, `test/mcp-oauth.test.ts`, `test/tools.test.ts`, `test/app.test.ts` and the Settings flows in `e2e/specs/oauth.spec.ts`, `e2e/specs/teams.spec.ts` and `e2e/specs/mcp-oauth.spec.ts`.
 
+## Formal verification with Bend
+
+Bend 2 models six parts of Harness Relay in `bend/`: permissions, turn orchestration, team checks, security, automations and member features such as memory and notifications. `LAWS.bend` states invariants over those models and `PROOF.bend` supplies their proofs.
+
+Install [Bend 2](https://bend-lang.com/) and run `npm run bend:check`. The runner looks for `BEND_BIN`, then `$BEND_HOME/bin` (default `~/.bend/bin`), then `PATH`. It checks the proofs and compiles the models into temporary ES modules. To recheck with the BendTT kernel, run `npm run bend:check -- --verdict` with the Lean toolchain required by your Bend installation or a built kernel in `BENDTT`.
+
+When changing a modeled permission boundary, message origin, execution limit or state transition, update the corresponding model, law and proof together. Add TypeScript regressions and compare representative inputs with the compiled model in `test/bend-verify.test.ts`. Proofs establish properties of the models. The comparisons check how the implementation behaves on those inputs. Without Bend, Vitest skips the proof and compilation tests and still runs the TypeScript regressions.
+
 ## Testing
 
 ```bash

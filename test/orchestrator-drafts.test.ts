@@ -432,6 +432,19 @@ describe('naming new conversations', () => {
     expect(sorter()).toHaveLength(1);
   });
 
+  it('names and sorts a chat on the first user message after a team-check fix', async () => {
+    settings.setChatTitles(true);
+    fake.sorterReply = '{"title": "Check the build"}';
+    const conv = newChat();
+    orchestrator['postUserMessage'](conv, 'Automatic fix', [], false, {}, undefined, { attempt: 1, of: 3 });
+    expect(conv.title).toBe('New chat');
+    expect(sorter()).toHaveLength(0);
+    await orchestrator.send(conv.id, 'Which build failed?');
+    await finish(conv.id);
+    await vi.waitFor(() => expect(conv.title).toBe('Check the build'));
+    expect(sorter()).toHaveLength(1);
+  });
+
   it('asks for the group and the title in one run when there are groups', async () => {
     settings.setChatTitles(true);
     store.createGroup({ id: 'g1', name: 'Builds' });

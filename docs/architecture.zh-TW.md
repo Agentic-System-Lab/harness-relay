@@ -535,6 +535,8 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 
 agent 的 CLI 在這段期間會一直等待；每回合的安全逾時（1 天，除非 `RELAY_TURN_TIMEOUT_MIN` 另有設定）仍然適用。開源 agent 的請求也走同樣的步驟，它們的沙箱要詢問的主機也一樣（種類為 `fetch` 的核准，綁定在它來自的那次執行）。
 
+規劃與審查時，團隊檢查的自動修正訊息歸屬於 Harness Relay。這些訊息不會作為核准審查、記憶來源或探索建議的使用者意圖，也不代表使用者已回到對話。
+
 **替我核准**（`settings.approvals = "auto"`，搭配「可編輯」；`src/server/approvalReview.ts`，以及協調器的 `startReview()` 與 `reviewApproval()`）。在步驟 2 與 3 之間，首席 agent（設定）會在詢問使用者之前先審查請求，每個 CLI 的請求都一樣，包括 Harness Relay 自己的 `act` 工具與開源 agent 要連的主機：
 
 - 沒說要做什麼的請求（沒有指令、檔案、網址或細節：只有工具名稱；或 `noRule`，沒有東西能把它和其他請求分開）不送審，照原本的方式詢問。Harness Relay 從不讓首席 agent 放行的請求也不送審（`neverReviewed()`）：推送或發佈的指令（`isPublishCommand()`，看不懂的複雜指令也算），以及在這一輪剩下的時間取得更多權限（`ApprovalRequest.grant`：Codex 的 permissions 請求）；它立即標為 `skipped`，附上 Harness Relay 的理由，等使用者決定。同一次執行中審查已核准過、完全相同的請求（`reviewKey()`：種類、工具、實際執行的指令，以及是否在沙箱外執行），不再審查就核准（`Run.reviewed`）；但工具呼叫（`other`）的細節可能只是參數的摘要，所以每次都審查。使用者自己的訊息送進這次執行後，這份清單會清空，已核准的動作會依那則訊息再審查一次。

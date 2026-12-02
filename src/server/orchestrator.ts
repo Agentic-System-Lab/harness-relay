@@ -547,10 +547,10 @@ type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
 
 /**
  * Whether the user sent a message themselves (typed it, or answered a card): not their automation's
- * (`scheduled`), nor what Harness Relay sent for a background job's end. One of these reaching a run says
+ * (`scheduled`), nor a job notification, automatic fix or lead-written suggestion. One of these reaching a run says
  * they are here.
  */
-const byUser = (m: ChatMessage): boolean => !m.scheduled && m.eventSource !== 'job';
+export const byUser = (m: ChatMessage): boolean => !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !m.suggested;
 
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
 function sendFailure(err: unknown): ScheduledSend {
@@ -4469,10 +4469,13 @@ export class Orchestrator {
         throw err;
       }
       this.hub.emit(conv.id, { type: 'message', message: msg });
-      const named = this.nameAfter(conv, msg);
-      // The first message says what the conversation is about: sort it into one of the user's groups,
-      // and name it in a few words when its title is that message's first line.
-      if (conv.messages.filter((m) => m.author.kind === 'user').length === 1) this.grouper.start(conv, questionOf(msg), named);
+      if (!msg.autoFix) {
+        const named = this.nameAfter(conv, msg);
+        // The first message says what the conversation is about: sort it into one of the user's groups,
+        // and name it in a few words when its title is that message's first line.
+        if (conv.messages.filter((m) => m.author.kind === 'user' && !m.autoFix).length === 1)
+          this.grouper.start(conv, questionOf(msg), named);
+      }
     }
     conv.updatedAt = Date.now();
     this.store.saveMeta(conv);

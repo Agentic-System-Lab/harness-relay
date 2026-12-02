@@ -68,6 +68,7 @@ describe('local follow-up matching', () => {
     const conv = { agents: [qa], messages: [user, reply] };
     expect(followUpSources(conv).map((m) => m.id)).toEqual(['r']);
     expect(followUpSources({ ...conv, messages: [...conv.messages, { ...user, id: 'next' }] })).toEqual([]);
+    expect(followUpSources({ ...conv, messages: [{ ...user, eventSource: 'job' }, reply] })).toEqual([]);
     expect(followUpSources({ ...conv, agents: [dev] })).toEqual([]);
     for (const change of [{ passed: true }, { status: 'aborted' as const }, { status: 'error' as const }]) {
       expect(followUpSources({ ...conv, messages: [user, { ...reply, ...change }] })).toEqual([]);

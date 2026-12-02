@@ -1,0 +1,90 @@
+import Base
+import ./permissions.bend as P
+
+# Formal model of Lead Review, Long-Term Memory, Suggestions to Explore,
+# Notifications/Inbox, and App Previews/Publishing.
+# Mirrors src/server/reviewer.ts, src/server/memory.ts, src/server/suggestions.ts,
+# src/shared/notify.ts, src/server/inbox.ts, src/server/publish/.
+
+# Lead review toggle: a lead team design NEVER changes `leadReview`; only the user switches it.
+def apply_design_lead_review(current_setting: Bool, lead_proposed: Bool) -> Bool:
+  current_setting
+
+# Whether lead review runs at the end of a team run (`reviewsNow()`).
+def can_run_lead_review(
+  lead_review_on: Bool,
+  has_new_non_pass_reply: Bool,
+  was_stopped: Bool,
+  is_paused: Bool,
+  has_queued_run: Bool,
+  is_design_run: Bool
+) -> Bool:
+  Bool.and(lead_review_on,
+    Bool.and(has_new_non_pass_reply,
+      Bool.and(Bool.not(was_stopped),
+        Bool.and(Bool.not(is_paused),
+          Bool.and(Bool.not(has_queued_run), Bool.not(is_design_run))))))
+
+# Long-term memory write/delete guard (`src/server/memory.ts`).
+type MemoryAction is Data:
+  MemEdit{}
+  MemDelete{}
+
+def can_agent_touch_memory(
+  action: MemoryAction,
+  authored_by_user: Bool,
+  pinned_by_user: Bool
+) -> Bool:
+  match action:
+    case MemDelete{}:
+      False{}
+    case MemEdit{}:
+      Bool.and(Bool.not(authored_by_user), Bool.not(pinned_by_user))
+
+# Exploration chat permissions (`Orchestrator.startExploration()`).
+# Without a safe editable folder, auto-exploration ALWAYS falls back to ReadOnly + Deny.
+def exploration_settings(has_folder: Bool, edit_allowed: Bool) -> P.PermSettings:
+  match has_folder edit_allowed:
+    case True{} True{}:
+      P.PermSettings{P.Edit{}, P.Auto{}}
+    case _ _:
+      P.PermSettings{P.ReadOnly{}, P.Deny{}}
+
+# Notification after comparing needs and reply IDs (alertFor in src/shared/notify.ts).
+# new_need is the unsuppressed need after the branch and run-start checks.
+
+type RunEndKind is Data:
+  EndNone{}
+  EndDone{}
+  EndError{}
+  EndStopped{}
+
+type AlertKind is Data:
+  AlertNone{}
+  AlertNeed{}
+  AlertDone{}
+  AlertError{}
+
+def alert_transition(
+  is_initial_snapshot: Bool,
+  has_new_need: Bool,
+  has_new_reply: Bool,
+  run_end: RunEndKind
+) -> AlertKind:
+  match is_initial_snapshot has_new_need has_new_reply run_end:
+    case _ True{} _ _:
+      AlertNeed{}
+    case False{} False{} True{} EndDone{}:
+      AlertDone{}
+    case False{} False{} True{} EndError{}:
+      AlertError{}
+    case _ _ _ _:
+      AlertNone{}
+
+# App publishing gate (`src/server/publish/`).
+def can_publish_app(
+  user_confirmed_public: Bool,
+  same_browser_session: Bool,
+  snapshot_unchanged: Bool
+) -> Bool:
+  Bool.and(user_confirmed_public, Bool.and(same_browser_session, snapshot_unchanged))

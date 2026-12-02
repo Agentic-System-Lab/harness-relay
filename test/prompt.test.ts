@@ -738,6 +738,8 @@ describe('scheduled messages', () => {
     expect(prompt).toContain('<message from="user" via="job">');
     expect(prompt).toContain('<event source="job">\nThe background job "train"');
     expect(prompt).toContain('one marked via="job" is not their reply');
+    const fixed = buildTurnPrompt(conv, team[0]!, [{ ...reply, autoFix: { attempt: 1, of: 3 } }], false, asked);
+    expect(fixed).toContain('one marked via="team-checks" is not their reply');
     const running = buildTurnPrompt(conv, team[0]!, [], false, {
       mode: 'roundtable',
       round: 1,

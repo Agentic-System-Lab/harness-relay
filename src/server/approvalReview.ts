@@ -97,12 +97,12 @@ function userText(m: ChatMessage): string {
 /**
  * The user's latest messages, oldest first, each shortened, the oldest left out past the limit; never one the
  * lead agent wrote for a suggestion to explore (`suggested`), nor one Harness Relay sent for a background job's
- * end (`eventSource: 'job'`), which holds words an agent chose (the job's name).
+ * end or an automatic team-check fix.
  */
 export function userMessages(messages: ChatMessage[]): string[] {
   const L = APPROVAL_REVIEW_LIMITS;
   const texts = messages
-    .filter((m) => m.author.kind === 'user' && !m.suggested && m.eventSource !== 'job')
+    .filter((m) => m.author.kind === 'user' && !m.suggested && m.eventSource !== 'job' && !m.autoFix)
     .map(userText)
     .filter(Boolean)
     .slice(-L.messages)

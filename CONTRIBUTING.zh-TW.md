@@ -118,6 +118,8 @@ Harness Relay 是雙語的：每一段給使用者看的文字都有繁體中文
 
 測試在 Windows 上也要通過，CI 也會在那裡跑：用 `join()` 與 `resolve()` 組路徑，不要直接寫成以 `/` 分隔的文字；只有 macOS 或 Linux 才有的東西用 `skipIf(process.platform === 'win32')` 跳過；時間限制取自 `test/timeouts.ts`。詳見[開發者指南](docs/developer-guide.zh-TW.md#測試)。
 
+若修改模型涵蓋的不變量，請同步更新 `bend/` 裡的 Bend 2 模型、`LAWS.bend` 中的定律、`PROOF.bend` 中的證明及對應的 TypeScript 測試。除了執行測試，也請執行 `npm run bend:check`。詳見[用 Bend 做形式驗證](docs/developer-guide.zh-TW.md#用-bend-做形式驗證)。
+
 ## 開 pull request 之前
 
 請執行和 CI 一樣的檢查：
