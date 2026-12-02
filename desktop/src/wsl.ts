@@ -329,20 +329,69 @@ export class ParentLines {
   }
 }
 
-/** The server in WSL as the supervisor sees it: wsl.exe, which the server's stdio go through. */
+/** How long the app waits for WSL's localhost forwarding to reach a port the server listens on in WSL2. */
+export const FORWARD_TIMEOUT_MS = 60_000;
+
+/**
+ * Whether the server answers on 127.0.0.1:`port` from Windows: through WSL's localhost forwarding,
+ * which reaches a port some time after it is listened on in WSL2 (a request at once is refused, as
+ * the app's check found on GitHub's Windows runner). Asked until it answers, or for `timeoutMs`.
+ */
+export async function forwarded(port: number, timeoutMs = FORWARD_TIMEOUT_MS, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    try {
+      await fetchImpl(`http://127.0.0.1:${port}/api/auth`, { signal: AbortSignal.timeout(2000) });
+      return true;
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  return false;
+}
+
+/**
+ * The server in WSL as the supervisor sees it: wsl.exe, which the server's stdio go through. The
+ * server's `listening` is handed on once Windows reaches its port (`reachable`), and what it says
+ * meanwhile after it, in order: the supervisor opens the window as soon as it hears it.
+ */
 export function spawnWslServer(
   launch: { file: string; args: string[]; env: NodeJS.ProcessEnv },
   stopDistro: () => void,
   start: typeof spawn = spawn,
+  reachable: (port: number) => Promise<boolean> = (port) => forwarded(port),
 ): ServerChild {
   const child = start(launch.file, launch.args, { env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const lines = new ParentLines();
   const messageFns: ((m: unknown) => void)[] = [];
   const outputFns: ((chunk: string) => void)[] = [];
+  /** Messages after `listening`, held until Windows reaches its port. */
+  let held: unknown[] | undefined;
+  const hand = (m: unknown) => {
+    for (const fn of messageFns) fn(m);
+  };
+  const receive = (m: unknown) => {
+    if (held) {
+      held.push(m);
+      return;
+    }
+    const listening = m as { type?: string; port?: unknown };
+    if (listening?.type !== 'listening' || typeof listening.port !== 'number') return hand(m);
+    held = [];
+    const port = listening.port;
+    void reachable(port).then((ok) => {
+      if (!ok)
+        for (const fn of outputFns) fn(`[app] Windows does not reach port ${port} of WSL2 (is localhostForwarding off in .wslconfig?)\n`);
+      const after = held ?? [];
+      held = undefined;
+      hand(m);
+      for (const next of after) hand(next);
+    });
+  };
   child.stdout?.on('data', (b: Buffer) => {
     const { messages, log } = lines.push(b.toString('utf8'));
     if (log) for (const fn of outputFns) fn(log);
-    for (const m of messages) for (const fn of messageFns) fn(m);
+    for (const m of messages) receive(m);
   });
   child.stderr?.on('data', (b: Buffer) => {
     for (const fn of outputFns) fn(b.toString('utf8'));

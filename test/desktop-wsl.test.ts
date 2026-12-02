@@ -5,6 +5,7 @@ import { PARENT_LINE } from '../src/server/parent';
 import {
   atLeast,
   COPY_SCRIPT,
+  forwarded,
   ParentLines,
   parseDistros,
   parseWslVersion,
@@ -227,7 +228,12 @@ describe('the server in WSL2, as the supervisor sees it', () => {
   it('sends the app’s messages as lines on its stdin, and hands on its messages and its log', async () => {
     const { start, made } = fakeSpawn();
     let stopped = 0;
-    const server = spawnWslServer({ file: 'wsl.exe', args: ['-d', 'X'], env: {} }, () => stopped++, start);
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: ['-d', 'X'], env: {} },
+      () => stopped++,
+      start,
+      async () => true,
+    );
     const messages: unknown[] = [];
     const output: string[] = [];
     let exit: number | undefined;
@@ -244,6 +250,7 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     child.stdout.write(`log line\n${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":8787}\n`);
     child.stderr.write('a warning\n');
     await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
     expect(messages).toEqual([{ type: 'listening', host: '127.0.0.1', port: 8787 }]);
     expect(output.join('')).toBe('log line\na warning\n');
     // Killed: wsl.exe, and everything in the distribution, which could run on without it.
@@ -254,9 +261,85 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     expect(exit).toBe(-1);
   });
 
+  it('hands on that it listens once Windows reaches its port, and what it said meanwhile after it, in order', async () => {
+    const { start, made } = fakeSpawn();
+    let reach!: (ok: boolean) => void;
+    const asked: number[] = [];
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: [], env: {} },
+      () => {},
+      start,
+      (port) => {
+        asked.push(port);
+        return new Promise((done) => (reach = done));
+      },
+    );
+    const messages: unknown[] = [];
+    const output: string[] = [];
+    server.onMessage((m) => messages.push(m));
+    server.onOutput((o) => output.push(o));
+    const child = made[0]!.child;
+    child.stdout.write(`${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":44117}\n${PARENT_LINE}{"type":"lang","lang":"en"}\n`);
+    await new Promise((r) => setImmediate(r));
+    // Not yet: WSL's forwarding has not reached the port.
+    expect(asked).toEqual([44117]);
+    expect(messages).toEqual([]);
+    reach(true);
+    await new Promise((r) => setImmediate(r));
+    expect(messages).toEqual([
+      { type: 'listening', host: '127.0.0.1', port: 44117 },
+      { type: 'lang', lang: 'en' },
+    ]);
+    // After that, as they come.
+    child.stdout.write(`${PARENT_LINE}{"type":"busy","conversations":0}\n`);
+    await new Promise((r) => setImmediate(r));
+    expect(messages.at(-1)).toEqual({ type: 'busy', conversations: 0 });
+    expect(output).toEqual([]);
+  });
+
+  it('says so when Windows never reaches the port, and hands it on all the same', async () => {
+    const { start, made } = fakeSpawn();
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: [], env: {} },
+      () => {},
+      start,
+      async () => false,
+    );
+    const messages: unknown[] = [];
+    const output: string[] = [];
+    server.onMessage((m) => messages.push(m));
+    server.onOutput((o) => output.push(o));
+    made[0]!.child.stdout.write(`${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":9}\n`);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    expect(messages).toEqual([{ type: 'listening', host: '127.0.0.1', port: 9 }]);
+    expect(output.join('')).toContain('Windows does not reach port 9 of WSL2');
+  });
+
+  it('asks the port until the forwarding answers, or gives up after its time', async () => {
+    let calls = 0;
+    const fetchImpl = (async (url: string) => {
+      calls++;
+      expect(url).toBe('http://127.0.0.1:44117/api/auth');
+      if (calls < 3) throw new Error('ECONNREFUSED');
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    expect(await forwarded(44117, 5000, fetchImpl)).toBe(true);
+    expect(calls).toBe(3);
+    const refused = (async () => {
+      throw new Error('ECONNREFUSED');
+    }) as unknown as typeof fetch;
+    expect(await forwarded(44117, 300, refused)).toBe(false);
+  });
+
   it('says when wsl.exe could not start', () => {
     const { start, made } = fakeSpawn();
-    const server = spawnWslServer({ file: 'wsl.exe', args: [], env: {} }, () => {}, start);
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: [], env: {} },
+      () => {},
+      start,
+      async () => true,
+    );
     const output: string[] = [];
     let exit: number | undefined;
     server.onOutput((o) => output.push(o));
