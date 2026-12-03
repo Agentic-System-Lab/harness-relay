@@ -4317,7 +4317,7 @@ export const en: Messages = {
       },
       {
         title: 'Start a chat',
-        body: 'Type a request or tap an example; folders and access are under More settings. Use the mic, attach files or folders, then send. The lead builds a team. Branch from the sidebar or a reply.',
+        body: 'Type a request, tap an example, or start meeting notes; folders and access sit in More settings. Use local or cloud voice input or attach files, then send; branch from any reply.',
         action: 'Start a new chat',
       },
       {

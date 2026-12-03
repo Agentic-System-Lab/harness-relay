@@ -94,7 +94,7 @@ describe('guided tour', () => {
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
-    expect(unread(parseGuide('20', guide({ seen: { agents: 53, chat: 51 } })))).toEqual([
+    expect(unread(parseGuide('20', guide({ seen: { agents: 53, chat: 57 } })))).toEqual([
       'team',
       'replies',
       'tasks',
@@ -223,6 +223,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 56, fingerprint: '4d372b219a02' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 57, fingerprint: '72c1591f1cdc' });
   });
 });

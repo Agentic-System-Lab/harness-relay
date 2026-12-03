@@ -231,7 +231,7 @@ src/
                            MessageItem (incl. plan card), ChangesCard, Composer, Markdown,
                            SettingsPage, UsagePanel (an account's plan usage in Settings), CliFeatures (an account's subagents and workflows), CopyButton, Logo, Onboarding (guided tour), TourArt (each topic's picture), TourNudge (the home page's question about the topics left),
                            MemberDots, icons, VoiceInput (microphone, setup dialog, install progress),
-                           VoiceSettings (Settings → Appearance → Voice input), LabsSettings (Settings → Advanced → Labs: how members use Harness Relay's tools), ToolsSettings (Settings → Apps' Common apps and Settings → Advanced's Tool library, one card each, sharing what they read: `useToolLibrary()`),
+                           VoiceSettings (Settings → Advanced → Voice input), LabsSettings (Settings → Advanced → Labs: how members use Harness Relay's tools), ToolsSettings (Settings → Apps' Common apps and Settings → Advanced's Tool library, one card each, sharing what they read: `useToolLibrary()`),
                            LongTermMemory (Lead member → Long-term memory), SuggestionsSection (Lead member → Suggestions to explore), SuggestionCard (one suggestion, in Settings and the inbox),
                            JobsSettings (Tool library → Background jobs), JobCard (a background job's card in the reply that started it),
                            StepsCard (an agent's steps for the user to take outside Harness Relay, ticked and answered in the chat),

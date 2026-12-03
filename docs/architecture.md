@@ -81,7 +81,8 @@ flowchart LR
 | `src/server/settings.ts` | Provider settings (binary path), each account's API key, default model/effort and what its runs leave out, default working directory, lead agent, child-process environment |
 | `src/server/attachments.ts` | Files and folders attached to user messages: checking an upload as a whole and saving it under `data/attachments`, safe file names and paths in a folder, which ones go to the agents as images |
 | `src/server/media.ts` | Images and videos a reply embeds, and files it links to: which directories they may come from, resolving a path safely (real path inside one of them, never in `.git`; media types only for media), byte ranges |
-| `src/server/voice.ts` | Voice input: installs the whisper.cpp engine and models (pinned, SHA-256 checked) in the background, runs `whisper-server` on demand, transcribes recordings |
+| `src/server/voice.ts` | Voice input: local whisper.cpp background installer (pinned, SHA-256 checked) & on-demand `whisper-server`, plus cloud speech transcription via `/audio/transcriptions` or multimodal `/chat/completions` (`input_audio`) using Model connections |
+| `src/server/meetings.ts` | Local meeting notes: per-conversation meeting sessions, single active recording lock, lease/silence auto-end, segment/marker/frame storage, and conversation-scoped transcript retrieval for the `meeting_transcript` gateway tool |
 | `src/server/secrets.ts` | The OS credential store for API keys (`@napi-rs/keyring`), or none when the system has no usable one |
 | `src/server/db.ts` | Opens SQLite, applies schema migrations, transaction helper |
 | `src/server/hub.ts` | Per-conversation event fan-out to connected SSE clients |
@@ -1133,7 +1134,10 @@ The packages and the profile take administrator rights (`adminWay()`): as root, 
 
 ## Voice input
 
-Optional speech-to-text for the message box, done on this computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`src/server/voice.ts`). Nothing is installed until the user asks for it, from the microphone in the message box or from Settings → Appearance → Voice input. Recognition never leaves the computer; the only network access is downloading the engine and the model when the user installs them.
+Optional speech-to-text for the message box and meeting notes (`src/server/voice.ts`), configured under **Settings → Advanced → Voice input**. It supports two modes:
+
+- **Local** (`mode: 'local'`, default): done on this computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Nothing is installed until the user asks for it, from the microphone in the message box or from Settings → Advanced → Voice input. Recognition never leaves the computer; the only network access is downloading the engine and the model when the user installs them.
+- **Cloud** (`mode: 'cloud'`): sends the WAV recording to a provider configured under **Settings → Members → Model connections** (`cloudBackend` + `cloudModel`), using no local engine install. `resolveCloudApi()` routes each request either to Standard 1 (`POST /audio/transcriptions` multipart form — OpenAI Whisper, Groq, Faster-Whisper / Speaches / vLLM) or Standard 2 (`POST /chat/completions` with `input_audio` base64 WAV — Google AI Studio Gemini OpenAI-compatible endpoint, OpenRouter, `gpt-4o-audio-preview`), auto-detecting multimodal-only hosts/models when `cloudApi` is `'auto'`. Cloud readiness and API routing invariants are formally verified in `bend/features.bend` (`voice_is_ready`, `resolve_cloud_api`).
 
 ```mermaid
 sequenceDiagram
@@ -1162,7 +1166,15 @@ sequenceDiagram
 - **Models** — Base, Small, Large v3 Turbo (quantized q5_0), Large v3 Turbo, Large v3 (q5_0). Apple silicon is offered Large v3 Turbo q5_0; other computers, which run the engine on the CPU, are offered Small. Switching to a downloaded model is a setting; another one is installed first.
 - **Engine process** — `whisper-server`, spawned through `process.ts`, listens on `127.0.0.1` on a free port under a random 128-bit path prefix (`--request-path`), with `--public` pointed at an empty folder. whisper-server answers any origin (`Access-Control-Allow-Origin: *`), so the secret prefix is what keeps other web pages from using it. It starts on first use (or as soon as recording starts), restarts when the model or the engine path changes, and stops after 10 idle minutes and on shutdown.
 - **Language** — `follow` (the UI language), `auto`, `zh` or `en`. For Chinese a short Traditional-Chinese prompt steers Whisper to Traditional characters. The transcript is cleaned up: markers such as `[BLANK_AUDIO]` are dropped and no spaces are left between CJK segments. The browser does not send recordings that are too short or never louder than background noise, because Whisper invents text for silence.
-- **Settings** — the model, language and engine path are kept as JSON under the `voice` key of `app_settings`.
+- **Settings** — the mode (`local` / `cloud`), local model, language, engine path, and cloud backend/model/API format are kept as JSON under the `voice` key of `app_settings`.
+
+## Meeting notes
+
+Per-conversation live meeting transcription (`src/server/meetings.ts`, `src/web/meetingCapture.ts`, `src/web/meetingManager.ts`, `src/web/components/MeetingPanel.tsx`), sharing the active engine from **Settings → Advanced → Voice input**.
+
+- **Capture** — the browser mixes microphone and optional system/tab display audio through an `AudioWorkletNode` (`meetingCapture.ts`), detects speech boundaries, and uploads 16 kHz mono WAV segments (`POST /api/conversations/:id/meetings/:meetingId/audio`). In the desktop app (`desktop/src/main.ts`), `setDisplayMediaRequestHandler` enables loopback system audio capture.
+- **State & invariants** — SQLite stores meetings, transcript segments, starred markers and captured screen frames (`meetings`, `meeting_segments`). Only one meeting can actively record across the server at a time (`MEETING_CONFLICT`), a heartbeat lease and silence timeout automatically end abandoned recordings (`leaseMs`, `silenceMs`), paused meetings do not expire on lease ticks, and audio uploads are refused when paused or at the segment limit. These state transitions and conversation-scoping rules are modeled and proved in `bend/features.bend` (`meeting_start_gate`, `meeting_lease_tick`, `can_agent_read_meeting`, `can_append_meeting_audio`) and cross-checked in `test/bend-verify.test.ts`.
+- **Agent access** — active or recent meeting context is summarized as untrusted data (`dataBody()`) in turn prompts, and agents can query full segments or ranges via the conversation-scoped `meeting_transcript` gateway tool (`src/server/gateway.ts`), which never reads meetings from another conversation.
 
 ## Sharing a conversation
 

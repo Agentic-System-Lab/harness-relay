@@ -231,7 +231,7 @@ src/
                            MessageItem（含 plan 卡片）、ChangesCard、Composer、Markdown、
                            SettingsPage、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、
                            MemberDots、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
-                           VoiceSettings（設定 → 外觀 → 語音輸入）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → App 連線的常用 App 與設定 → 進階的工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
+                           VoiceSettings（設定 → 進階 → 語音輸入）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → App 連線的常用 App 與設定 → 進階的工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
                            LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
                            JobsSettings（工具庫 → 背景工作）、JobCard（背景工作在啟動它的回覆裡的卡片）、
                            StepsCard（agent 要使用者在 Harness Relay 之外做的步驟，在對話中勾選並回覆）、

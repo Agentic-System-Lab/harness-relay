@@ -81,7 +81,8 @@ flowchart LR
 | `src/server/settings.ts` | 各 CLI 設定（執行檔路徑）、每個帳號的 API key、預設模型與推理強度和它的執行不載入的項目、預設工作目錄、首席 agent、子程序環境變數 |
 | `src/server/attachments.ts` | 使用者訊息附加的檔案與資料夾：整批檢查上傳內容並存到 `data/attachments`、安全的檔名與資料夾裡的路徑、哪些以圖片交給 agent |
 | `src/server/media.ts` | 回覆中嵌入的圖片與影片，以及回覆中連結的檔案：可以從哪些目錄取得、安全地解析路徑（實際路徑必須在其中之一、不可在 `.git` 裡；媒體只限媒體類型）、位元組範圍 |
-| `src/server/voice.ts` | 語音輸入：在背景安裝 whisper.cpp 引擎與模型（固定版本、檢查 SHA-256）、需要時執行 `whisper-server`、把錄音轉成文字 |
+| `src/server/voice.ts` | 語音輸入：本機 whisper.cpp 引擎與模型背景安裝（固定版本、檢查 SHA-256）與按需執行 `whisper-server`，以及透過模型連線呼叫雲端 `/audio/transcriptions` 或多模態 `/chat/completions`（`input_audio`）辨識錄音 |
+| `src/server/meetings.ts` | 本機會議筆記：各對話的會議紀錄、單一進行中錄音鎖、租約與靜音自動結束、分段／重點／截圖儲存，以及限定對話範圍供 `meeting_transcript` 工具讀取 |
 | `src/server/secrets.ts` | 存放 API key 的作業系統金鑰儲存區（`@napi-rs/keyring`）；系統沒有可用的儲存區時則為無 |
 | `src/server/db.ts` | 開啟 SQLite、套用 schema 遷移、交易輔助函式 |
 | `src/server/hub.ts` | 把每個對話的事件廣播給連線中的 SSE 用戶端 |
@@ -1135,7 +1136,10 @@ agent 的作業系統沙箱在這台電腦上缺什麼，由 `src/server/sandbox
 
 ## 語音輸入
 
-輸入框可選用的語音轉文字，由這台電腦上的 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 處理（`src/server/voice.ts`）。使用者要求之前什麼都不會安裝；可以從輸入框的麥克風或「設定 → 外觀 → 語音輸入」開始。辨識不會離開這台電腦；唯一的網路存取是使用者安裝時下載引擎與模型。
+輸入框與會議筆記可選用的語音轉文字（`src/server/voice.ts`），在 **設定 → 進階 → 語音輸入** 設定。支援兩種模式：
+
+- **本機**（`mode: 'local'`，預設）：由這台電腦上的 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 處理。使用者要求之前什麼都不會安裝；可以從輸入框的麥克風或「設定 → 進階 → 語音輸入」開始。辨識不會離開這台電腦；唯一的網路存取是使用者安裝時下載引擎與模型。
+- **雲端**（`mode: 'cloud'`）：不需安裝本機引擎，直接將 WAV 錄音送往 **設定 → 成員 → 模型連線** 裡設定的供應商（`cloudBackend` + `cloudModel`）。`resolveCloudApi()` 依設定路由至標準一（`POST /audio/transcriptions` multipart 表單：OpenAI Whisper、Groq、Faster-Whisper / Speaches / vLLM）或標準二（`POST /chat/completions` `input_audio` base64 WAV：Google AI Studio Gemini OpenAI 相容端點、OpenRouter、`gpt-4o-audio-preview`），當 `cloudApi` 為 `'auto'` 時會自動偵測僅支援多模態的主機與模型。雲端就緒條件與 API 路由不變式已於 `bend/features.bend` 形式化驗證（`voice_is_ready`、`resolve_cloud_api`）。
 
 ```mermaid
 sequenceDiagram
@@ -1164,7 +1168,15 @@ sequenceDiagram
 - **模型**：Base、Small、Large v3 Turbo（q5_0 量化）、Large v3 Turbo、Large v3（q5_0）。Apple Silicon 推薦 Large v3 Turbo q5_0；其他電腦用 CPU 執行引擎，推薦 Small。改用已下載的模型只是改設定；未下載的會先安裝。
 - **引擎程序**：`whisper-server` 透過 `process.ts` 啟動，只聽 `127.0.0.1` 上的空閒埠，並加上隨機 128 位元的路徑前綴（`--request-path`），`--public` 指向空資料夾。whisper-server 對任何 origin 都回應（`Access-Control-Allow-Origin: *`），所以是靠這個祕密前綴讓其他網頁無法使用它。第一次使用時（或一開始錄音時）啟動，模型或引擎路徑改變時重新啟動，閒置 10 分鐘或伺服器關閉時停止。
 - **語言**：`follow`（跟隨介面語言）、`auto`、`zh` 或 `en`。中文會附上一段繁體中文的 prompt，引導 Whisper 輸出繁體字。辨識結果會整理過：去掉 `[BLANK_AUDIO]` 之類的標記，中日韓文字之間不留空白。瀏覽器不會送出太短、或從未高過背景噪音的錄音，因為 Whisper 會替靜音編出文字。
-- **設定**：模型、語言與引擎路徑以 JSON 存在 `app_settings` 的 `voice` key。
+- **設定**：模式（`local` / `cloud`）、本機模型、語言、引擎路徑，以及雲端連線／模型／API 格式以 JSON 存在 `app_settings` 的 `voice` key。
+
+## 會議筆記
+
+附屬於對話的即時會議逐字稿（`src/server/meetings.ts`、`src/web/meetingCapture.ts`、`src/web/meetingManager.ts`、`src/web/components/MeetingPanel.tsx`），與 **設定 → 進階 → 語音輸入** 共用目前的語音辨識引擎。
+
+- **音訊擷取**：瀏覽器端透過 `AudioWorkletNode`（`meetingCapture.ts`）混音麥克風與選用的系統／分頁音訊、偵測語音段落邊界，並上傳 16 kHz 單聲道 WAV 片段（`POST /api/conversations/:id/meetings/:meetingId/audio`）。桌面 app（`desktop/src/main.ts`）透過 `setDisplayMediaRequestHandler` 啟用系統音訊 loopback 擷取。
+- **狀態與不變式**：SQLite 儲存會議紀錄、逐字稿段落、星號重點與畫面截圖（`meetings`、`meeting_segments`）。整個伺服器同一時間只允許一場會議錄音（`MEETING_CONFLICT`）；心跳租約與靜音逾時會自動結束無人接續的錄音（`leaseMs`、`silenceMs`），暫停中的會議不會因租約到期而自動結束，且暫停中或達段落上限時拒絕寫入新音訊。這些狀態轉移與對話範圍隔離規則已在 `bend/features.bend` 建模並證明（`meeting_start_gate`、`meeting_lease_tick`、`can_agent_read_meeting`、`can_append_meeting_audio`），並於 `test/bend-verify.test.ts` 與 TypeScript 交叉驗證。
+- **成員讀取**：進行中或近期的會議摘要會以不可信資料區塊（`dataBody()`）放進回合提示，成員也可透過限定於目前對話的 `meeting_transcript` gateway 工具（`src/server/gateway.ts`）查詢完整逐字稿或指定區段，絕不能跨對話讀取。
 
 ## 分享對話
 
