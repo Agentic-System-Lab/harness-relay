@@ -33,7 +33,9 @@ import {
   OAUTH_PROVIDERS,
   OAUTH_USES,
   TOOL_LIMITS,
+  VOICE_CLOUD_APIS,
   VOICE_LANGUAGES,
+  VOICE_MODES,
   agentLimitValid,
   cwdSettings,
   cliSubModelId,
@@ -76,6 +78,8 @@ import {
   type OAuthUse,
   type ScheduleUpdate,
   type ToolLibraryUpdate,
+  type VoiceCloudApi,
+  type VoiceEngineMode,
   type VoiceLanguage,
   type VoiceModelId,
   type VoiceSettingsUpdate,
@@ -382,10 +386,22 @@ export function validVoiceModel(input: unknown): VoiceModelId {
   return input as VoiceModelId;
 }
 
-/** A voice settings update: a known model and language, the engine path as a string. */
+/** A voice settings update: local/cloud mode, cloud connection & model, local model, language and engine path. */
 export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
   const u = (input ?? {}) as Record<string, unknown>;
   const out: VoiceSettingsUpdate = {};
+  if (u.mode !== undefined) {
+    if (!VOICE_MODES.includes(u.mode as VoiceEngineMode)) bad(t().invalidField('mode'));
+    out.mode = u.mode as VoiceEngineMode;
+  }
+  const cloudBackend = optionalString(u.cloudBackend, 'cloudBackend', 128);
+  if (cloudBackend !== undefined) out.cloudBackend = cloudBackend.trim();
+  const cloudModel = optionalString(u.cloudModel, 'cloudModel', 128);
+  if (cloudModel !== undefined) out.cloudModel = cloudModel.trim();
+  if (u.cloudApi !== undefined) {
+    if (!VOICE_CLOUD_APIS.includes(u.cloudApi as VoiceCloudApi)) bad(t().invalidField('cloudApi'));
+    out.cloudApi = u.cloudApi as VoiceCloudApi;
+  }
   if (u.model !== undefined) out.model = validVoiceModel(u.model);
   if (u.language !== undefined) {
     if (!VOICE_LANGUAGES.includes(u.language as VoiceLanguage)) bad(t().invalidField('language'));

@@ -88,11 +88,19 @@ export function segmentLooksActionable(seg: Pick<MeetingSegment, 'stream' | 'tex
   return MENTION_PATTERN.test(seg.text);
 }
 
-/** Bilingual transparency notices users can paste into a call's chat. */
+/** Bilingual transparency notices users can paste into a call's chat (local transcription). */
 export const MEETING_NOTICE_TEXT: Record<Lang, string> = {
   'zh-TW': '我正在本機使用會議筆記工具整理摘要與待辦，音訊不離開我的電腦，會後會分享摘要給大家。',
   en: 'I am taking local meeting notes on my computer (audio stays on device) and will share the summary and action items afterwards.',
 };
+
+/** Transparency notice matching the active speech engine (local vs. cloud service). */
+export function meetingNoticeText(lang: Lang, cloudLabel?: string): string {
+  if (!cloudLabel) return MEETING_NOTICE_TEXT[lang];
+  return lang === 'zh-TW'
+    ? `我正在使用會議筆記工具整理摘要與待辦（語音透過 ${cloudLabel} 轉寫），會後會分享摘要給大家。`
+    : `I am taking meeting notes to capture a summary and action items (speech transcribed via ${cloudLabel}) and will share the notes afterwards.`;
+}
 
 /**
  * Parses pasted plain text, WebVTT or SRT into structured segments for post-meeting import.

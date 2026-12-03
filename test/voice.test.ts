@@ -26,6 +26,7 @@ import {
   engineUrl,
   modelUrl,
   recommendedModel,
+  resolveCloudApi,
   wavSeconds,
   whisperLanguage,
   type VoiceHost,
@@ -452,10 +453,142 @@ describe('VoiceService', () => {
 describe('voice settings', () => {
   it('are kept in the database', () => {
     const db = openDatabase(':memory:');
-    new SettingsStore(db).setVoice({ model: 'base', language: 'en', bin: ' /opt/w/whisper-server ' });
-    expect(new SettingsStore(db).voice).toEqual({ model: 'base', language: 'en', bin: '/opt/w/whisper-server' });
-    db.prepare("UPDATE app_settings SET value = ? WHERE key = 'voice'").run('{"model":"huge","language":"xx"}');
-    expect(new SettingsStore(db).voice).toEqual({ model: undefined, language: 'follow', bin: '' });
+    new SettingsStore(db).setVoice({
+      mode: 'cloud',
+      cloudBackend: 'groq',
+      cloudModel: 'whisper-large-v3-turbo',
+      cloudApi: 'chat-audio',
+      model: 'base',
+      language: 'en',
+      bin: ' /opt/w/whisper-server ',
+    });
+    expect(new SettingsStore(db).voice).toEqual({
+      mode: 'cloud',
+      cloudBackend: 'groq',
+      cloudModel: 'whisper-large-v3-turbo',
+      cloudApi: 'chat-audio',
+      model: 'base',
+      language: 'en',
+      bin: '/opt/w/whisper-server',
+    });
+    db.prepare("UPDATE app_settings SET value = ? WHERE key = 'voice'").run(
+      '{"mode":"mars","cloudApi":"soap","model":"huge","language":"xx"}',
+    );
+    expect(new SettingsStore(db).voice).toEqual({
+      mode: 'local',
+      cloudBackend: 'openai',
+      cloudModel: 'gpt-4o-mini-transcribe',
+      cloudApi: 'auto',
+      model: undefined,
+      language: 'follow',
+      bin: '',
+    });
+  });
+
+  it('resolves Whisper vs multimodal chat-audio API format cleanly', () => {
+    expect(resolveCloudApi('auto', 'gpt-4o-mini-transcribe')).toBe('transcriptions');
+    expect(resolveCloudApi('auto', 'whisper-large-v3-turbo', 'https://api.groq.com/openai/v1')).toBe('transcriptions');
+    expect(resolveCloudApi('auto', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com/v1beta/openai')).toBe('chat-audio');
+    expect(resolveCloudApi('auto', 'google/gemini-2.5-flash', 'https://openrouter.ai/api/v1')).toBe('chat-audio');
+    expect(resolveCloudApi('auto', 'gpt-4o-audio-preview')).toBe('chat-audio');
+    expect(resolveCloudApi('transcriptions', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com/v1beta/openai')).toBe(
+      'transcriptions',
+    );
+    expect(resolveCloudApi('chat-audio', 'whisper-1')).toBe('chat-audio');
+  });
+
+  it('transcribes through OpenAI, Groq (/audio/transcriptions) and Gemini (/chat/completions input_audio)', async () => {
+    const db = openDatabase(':memory:');
+    const s = new SettingsStore(db);
+    const seen: {
+      url: string;
+      auth: string | null;
+      model: unknown;
+      language?: unknown;
+      audioFormat?: unknown;
+    }[] = [];
+    const cloudFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      if (url.endsWith('/chat/completions')) {
+        const payload = JSON.parse(String(init?.body)) as {
+          model: string;
+          messages: { content: { type: string; input_audio?: { format: string; data: string } }[] }[];
+        };
+        const audioPart = payload.messages[0]?.content.find((p) => p.type === 'input_audio');
+        seen.push({
+          url,
+          auth: headers.get('authorization'),
+          model: payload.model,
+          audioFormat: audioPart?.input_audio?.format,
+        });
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'Gemini transcript' } }] }), { status: 200 });
+      }
+      const form = init?.body as FormData;
+      seen.push({
+        url,
+        auth: headers.get('authorization'),
+        model: form.get('model'),
+        language: form.get('language'),
+      });
+      return new Response(JSON.stringify({ text: 'Cloud transcript' }), { status: 200 });
+    };
+    const svc = new VoiceService(s, { ...fakeHost(dir).host, fetch: cloudFetch });
+
+    // Cloud mode without OpenAI key is not ready.
+    const notReady = svc.update({ mode: 'cloud', language: 'auto' });
+    expect(notReady.mode).toBe('cloud');
+    expect(notReady.ready).toBe(false);
+    expect(notReady.cloud.problem).toBeTruthy();
+
+    // Adding OpenAI key in Model connections makes cloud mode ready immediately.
+    s.backends.setApiKey('openai', 'sk-test-openai');
+    expect(svc.status().ready).toBe(true);
+    expect(await svc.transcribe(wav(1))).toBe('Cloud transcript');
+    expect(seen[0]).toEqual({
+      url: 'https://api.openai.com/v1/audio/transcriptions',
+      auth: 'Bearer sk-test-openai',
+      model: 'gpt-4o-mini-transcribe',
+      language: null,
+    });
+
+    // Adding and selecting a custom OpenAI-compatible endpoint (e.g. Groq) switches URL and model.
+    s.backends.putEndpoint('groq', {
+      name: 'Groq',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      apiKey: 'gsk-test',
+      models: ['whisper-large-v3-turbo'],
+    });
+    const groqStatus = svc.update({ cloudBackend: 'groq', language: 'zh' });
+    expect(groqStatus.ready).toBe(true);
+    expect(groqStatus.cloud.model).toBe('whisper-large-v3-turbo');
+    expect(groqStatus.cloud.resolvedApi).toBe('transcriptions');
+    expect(await svc.transcribe(wav(1))).toBe('Cloud transcript');
+    expect(seen[1]).toEqual({
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      auth: 'Bearer gsk-test',
+      model: 'whisper-large-v3-turbo',
+      language: 'zh',
+    });
+
+    // Adding and selecting Google AI Studio (Gemini) auto-switches to /chat/completions + input_audio.
+    s.backends.putEndpoint('gemini', {
+      name: 'Gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'AIza-test',
+      models: ['gemini-2.5-flash'],
+    });
+    const geminiStatus = svc.update({ cloudBackend: 'gemini', language: 'zh' });
+    expect(geminiStatus.ready).toBe(true);
+    expect(geminiStatus.cloud.model).toBe('gemini-2.5-flash');
+    expect(geminiStatus.cloud.resolvedApi).toBe('chat-audio');
+    expect(await svc.transcribe(wav(1))).toBe('Gemini transcript');
+    expect(seen[2]).toEqual({
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      auth: 'Bearer AIza-test',
+      model: 'gemini-2.5-flash',
+      audioFormat: 'wav',
+    });
   });
 });
 

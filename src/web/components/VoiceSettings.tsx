@@ -1,26 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
-import { VOICE_LANGUAGES, type VoiceStatus } from '../../shared/types';
+import { VOICE_CLOUD_APIS, VOICE_LANGUAGES, VOICE_MODES, type VoiceStatus } from '../../shared/types';
 import { api } from '../api';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
+import { siteDocUrl } from '../siteDocs';
 import { useVoiceStatus } from '../useVoice';
 import { formatBytes } from '../util';
 import { setupBytes, voicePill, type VoicePill } from '../voice';
 import { revealChosen } from './CliPicker';
 import { JobProgress } from './VoiceInput';
-import { sectionId } from '../route';
+import { sectionId, settingsHref } from '../route';
 import { SectionTitle } from './SectionTitle';
 import { Loading } from './Loading';
 
-const PILL_CLASS: Record<VoicePill, string> = { off: '', installing: 'warn', ready: 'ok', needsModel: 'warn', broken: 'off' };
+const PILL_CLASS: Record<VoicePill, string> = {
+  off: '',
+  installing: 'warn',
+  ready: 'ok',
+  needsModel: 'warn',
+  broken: 'off',
+  needsConfig: 'warn',
+};
 
-/** Settings → Appearance → Voice input: the engine, the install, the models and the spoken language. */
-export function VoiceCard() {
-  const t = useT();
-  const { status, setStatus, error } = useVoiceStatus();
+/** Settings → Advanced → Voice input: local whisper.cpp or cloud OpenAI-compatible speech transcription. */
+export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: number; active?: boolean }) {
+  const { t, lang } = useI18n();
+  const { status, setStatus, refresh, error } = useVoiceStatus();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [bin, setBin] = useState('');
+  const [cloudModel, setCloudModel] = useState('');
   useEffect(() => setBin(status?.bin ?? ''), [status?.bin]);
+  useEffect(() => setCloudModel(status?.cloud.model ?? ''), [status?.cloud.model]);
+  useEffect(() => {
+    if (active) void refresh();
+  }, [active, refreshKey, refresh]);
   // The languages are one row that scrolls sideways where they do not fit: the chosen one is scrolled into view.
   const languagesRow = useRef<HTMLDivElement>(null);
   useEffect(() => revealChosen(languagesRow.current), [status?.language]);
@@ -47,11 +60,13 @@ export function VoiceCard() {
     );
   }
 
-  const { engine, job } = status;
+  const { engine, job, cloud } = status;
+  const isCloud = status.mode === 'cloud';
   const running = job?.state === 'running';
   const pill = voicePill(status);
   const canInstall = engine.installed || (engine.installer !== 'none' && !engine.problem);
   const bytes = setupBytes(status);
+  const chosenCloud = cloud.backends.find((b) => b.id === cloud.backend);
 
   return (
     <section className="card voice-card" id={sectionId('voice')}>
@@ -59,99 +74,231 @@ export function VoiceCard() {
         <SectionTitle section="voice">{t.voice.title}</SectionTitle>
         <span className={`pill ${PILL_CLASS[pill]}`}>{t.voice.pill[pill]}</span>
       </header>
-      <p className="muted small">{t.voice.hint}</p>
+      <p className="muted small">
+        {t.voice.hint}{' '}
+        <a href={siteDocUrl(lang, 'voiceSetup')} target="_blank" rel="noreferrer">
+          {t.voice.guideLink}
+        </a>
+      </p>
 
       <div className="voice-row">
-        <span className="voice-label">{t.voice.engine}</span>
+        <span className="voice-label">{t.voice.modeLabel}</span>
         <div className="voice-value">
-          {engine.installed ? (
-            <>
-              <span className="small">
-                whisper.cpp{engine.version && ` ${engine.version}`} · {t.voice.engineSource[engine.source ?? 'path']}
-                {t.voice.accel[engine.accel] && ` · ${t.voice.accel[engine.accel]}`}
-              </span>
-              <code className="small voice-path">{engine.path}</code>
-              <span className="muted small">{t.voice.server[status.server]}</span>
-            </>
-          ) : engine.problem || engine.installerNote ? (
-            <p className="warn-line">{engine.problem ?? engine.installerNote}</p>
-          ) : (
-            <span className="muted small">
-              {engine.installer === 'homebrew'
-                ? t.voice.engineMissingHomebrew
-                : t.voice.engineMissingDownload(formatBytes(engine.downloadSize ?? 0))}
-            </span>
-          )}
+          <div className="segmented" role="radiogroup" aria-label={t.voice.modeLabel}>
+            {VOICE_MODES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={status.mode === m}
+                className={status.mode === m ? 'on' : ''}
+                disabled={busy}
+                onClick={() => status.mode !== m && void act(() => api.updateVoice({ mode: m }))}
+              >
+                {t.voice.modes[m]}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {job && <JobProgress job={job} onCancel={() => void act(api.cancelVoiceInstall)} />}
-
-      {!status.ready && !running && canInstall && (
-        <div className="button-row">
-          <button className="primary" onClick={() => void act(() => api.installVoice(status.model))} disabled={busy}>
-            {bytes ? t.voice.installSize(formatBytes(bytes)) : t.voice.install}
-          </button>
-        </div>
-      )}
-
-      <div className="voice-row">
-        <span className="voice-label">{t.voice.models}</span>
-        <div className="voice-value">
-          <p className="muted small">{t.voice.modelsHint}</p>
-          <ul className="voice-models">
-            {status.models.map((m) => {
-              const [name, desc] = t.voice.model[m.id];
-              const active = m.id === status.model;
-              const downloading = running && job?.model === m.id;
-              return (
-                <li key={m.id} className={active ? 'on' : ''}>
-                  <div className="grow">
-                    <div className="voice-model-name">
-                      <strong>{name}</strong>
-                      <span className="muted small">{formatBytes(m.size)}</span>
-                      {m.recommended && <span className="pill">{t.voice.recommended}</span>}
-                      {active && <span className="pill ok">{t.voice.inUse}</span>}
-                      {m.downloaded && !active && <span className="muted small">{t.voice.downloaded}</span>}
-                    </div>
-                    <div className="muted small">{desc}</div>
-                  </div>
+      {isCloud ? (
+        <>
+          <div className="voice-row">
+            <span className="voice-label">{t.voice.cloudBackend}</span>
+            <div className="voice-value">
+              <div className="voice-cloud-row">
+                <select
+                  aria-label={t.voice.cloudBackend}
+                  value={cloud.backend}
+                  disabled={busy}
+                  onChange={(e) => void act(() => api.updateVoice({ cloudBackend: e.target.value }))}
+                >
+                  {cloud.backends.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                      {b.kind === 'openai' && !b.configured ? ` (${t.voice.cloudNotConfigured})` : ''}
+                      {b.baseUrl ? ` · ${b.baseUrl}` : ''}
+                    </option>
+                  ))}
+                  {!chosenCloud && <option value={cloud.backend}>{cloud.backend}</option>}
+                </select>
+                <a className="ghost small-button voice-link-btn" href={settingsHref('backends')}>
+                  {t.voice.cloudOpenBackends}
+                </a>
+              </div>
+              <p className="muted small">{t.voice.cloudBackendHint}</p>
+              {cloud.problem && (
+                <div className="voice-cloud-problem">
+                  <p className="warn-line">{cloud.problem}</p>
                   <div className="button-row">
-                    {m.downloaded ? (
-                      !active && (
-                        <button
-                          className="ghost small-button"
-                          disabled={busy}
-                          onClick={() => void act(() => api.updateVoice({ model: m.id }))}
-                        >
-                          {t.voice.use}
-                        </button>
-                      )
-                    ) : (
-                      <button
-                        className="ghost small-button"
-                        disabled={busy || running || !canInstall}
-                        onClick={() => void act(() => api.installVoice(m.id))}
-                      >
-                        {t.voice.downloadAndUse}
-                      </button>
-                    )}
-                    {m.downloaded && (
-                      <button
-                        className="ghost small-button"
-                        disabled={busy || downloading}
-                        onClick={() => confirm(t.voice.confirmDelete(name)) && void act(() => api.deleteVoiceModel(m.id))}
-                      >
-                        {t.common.remove}
-                      </button>
-                    )}
+                    <a className="primary small-button voice-link-btn" href={settingsHref('backends')}>
+                      {t.voice.cloudOpenBackends}
+                    </a>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="voice-row">
+            <span className="voice-label">{t.voice.cloudModel}</span>
+            <div className="voice-value">
+              <div className="input-row">
+                <input
+                  value={cloudModel}
+                  placeholder={t.voice.cloudModelPlaceholder}
+                  aria-label={t.voice.cloudModel}
+                  spellCheck={false}
+                  disabled={busy}
+                  onChange={(e) => setCloudModel(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={busy || !cloudModel.trim() || cloudModel.trim() === cloud.model}
+                  onClick={() => void act(() => api.updateVoice({ cloudModel: cloudModel.trim() }), t.settings.saved)}
+                >
+                  {t.common.save}
+                </button>
+              </div>
+              {chosenCloud && chosenCloud.models.length > 0 && (
+                <div className="voice-cloud-chips">
+                  {chosenCloud.models.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`ghost small-button ${cloud.model === id ? 'on' : ''}`}
+                      disabled={busy || cloud.model === id}
+                      onClick={() => void act(() => api.updateVoice({ cloudModel: id }))}
+                    >
+                      {id}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="muted small">{t.voice.cloudModelHint}</p>
+            </div>
+          </div>
+
+          <div className="voice-row">
+            <span className="voice-label">{t.voice.cloudApi}</span>
+            <div className="voice-value">
+              <div className="segmented" role="radiogroup" aria-label={t.voice.cloudApi}>
+                {VOICE_CLOUD_APIS.map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    role="radio"
+                    aria-checked={cloud.api === a}
+                    className={cloud.api === a ? 'on' : ''}
+                    disabled={busy}
+                    onClick={() => cloud.api !== a && void act(() => api.updateVoice({ cloudApi: a }))}
+                  >
+                    {t.voice.cloudApis[a]}
+                  </button>
+                ))}
+              </div>
+              <p className="muted small">{cloud.api === 'auto' ? t.voice.cloudApiAutoHint(cloud.resolvedApi) : t.voice.cloudApiHint}</p>
+              {cloud.label && <p className="muted small">{t.voice.cloudPrivacyNote(cloud.label)}</p>}
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="voice-row">
+            <span className="voice-label">{t.voice.engine}</span>
+            <div className="voice-value">
+              {engine.installed ? (
+                <>
+                  <span className="small">
+                    whisper.cpp{engine.version && ` ${engine.version}`} · {t.voice.engineSource[engine.source ?? 'path']}
+                    {t.voice.accel[engine.accel] && ` · ${t.voice.accel[engine.accel]}`}
+                  </span>
+                  <code className="small voice-path">{engine.path}</code>
+                  <span className="muted small">{t.voice.server[status.server]}</span>
+                </>
+              ) : engine.problem || engine.installerNote ? (
+                <p className="warn-line">{engine.problem ?? engine.installerNote}</p>
+              ) : (
+                <span className="muted small">
+                  {engine.installer === 'homebrew'
+                    ? t.voice.engineMissingHomebrew
+                    : t.voice.engineMissingDownload(formatBytes(engine.downloadSize ?? 0))}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {job && <JobProgress job={job} onCancel={() => void act(api.cancelVoiceInstall)} />}
+
+          {!status.ready && !running && canInstall && (
+            <div className="button-row">
+              <button className="primary" onClick={() => void act(() => api.installVoice(status.model))} disabled={busy}>
+                {bytes ? t.voice.installSize(formatBytes(bytes)) : t.voice.install}
+              </button>
+            </div>
+          )}
+
+          <div className="voice-row">
+            <span className="voice-label">{t.voice.models}</span>
+            <div className="voice-value">
+              <p className="muted small">{t.voice.modelsHint}</p>
+              <ul className="voice-models">
+                {status.models.map((m) => {
+                  const [name, desc] = t.voice.model[m.id];
+                  const activeModel = m.id === status.model;
+                  const downloading = running && job?.model === m.id;
+                  return (
+                    <li key={m.id} className={activeModel ? 'on' : ''}>
+                      <div className="grow">
+                        <div className="voice-model-name">
+                          <strong>{name}</strong>
+                          <span className="muted small">{formatBytes(m.size)}</span>
+                          {m.recommended && <span className="pill">{t.voice.recommended}</span>}
+                          {activeModel && <span className="pill ok">{t.voice.inUse}</span>}
+                          {m.downloaded && !activeModel && <span className="muted small">{t.voice.downloaded}</span>}
+                        </div>
+                        <div className="muted small">{desc}</div>
+                      </div>
+                      <div className="button-row">
+                        {m.downloaded ? (
+                          !activeModel && (
+                            <button
+                              className="ghost small-button"
+                              disabled={busy}
+                              onClick={() => void act(() => api.updateVoice({ model: m.id }))}
+                            >
+                              {t.voice.use}
+                            </button>
+                          )
+                        ) : (
+                          <button
+                            className="ghost small-button"
+                            disabled={busy || running || !canInstall}
+                            onClick={() => void act(() => api.installVoice(m.id))}
+                          >
+                            {t.voice.downloadAndUse}
+                          </button>
+                        )}
+                        {m.downloaded && (
+                          <button
+                            className="ghost small-button"
+                            disabled={busy || downloading}
+                            onClick={() => confirm(t.voice.confirmDelete(name)) && void act(() => api.deleteVoiceModel(m.id))}
+                          >
+                            {t.common.remove}
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
+        </>
+      )}
 
       <div className="voice-row">
         <span className="voice-label">{t.voice.language}</span>
@@ -174,39 +321,41 @@ export function VoiceCard() {
         </div>
       </div>
 
-      <details className="sub">
-        <summary>{t.voice.advanced}</summary>
-        <div className="sub-body">
-          <label className="field">
-            <span>{t.voice.bin}</span>
-            <input value={bin} placeholder="whisper-server" onChange={(e) => setBin(e.target.value)} spellCheck={false} />
-          </label>
-          <p className="muted small">{t.voice.binHint}</p>
-          <div className="button-row">
-            <button
-              className="ghost"
-              disabled={busy || bin.trim() === status.bin}
-              onClick={() => void act(() => api.updateVoice({ bin }), t.settings.saved)}
-            >
-              {t.common.save}
-            </button>
+      {!isCloud && (
+        <details className="sub">
+          <summary>{t.voice.advanced}</summary>
+          <div className="sub-body">
+            <label className="field">
+              <span>{t.voice.bin}</span>
+              <input value={bin} placeholder="whisper-server" onChange={(e) => setBin(e.target.value)} spellCheck={false} />
+            </label>
+            <p className="muted small">{t.voice.binHint}</p>
+            <div className="button-row">
+              <button
+                className="ghost"
+                disabled={busy || bin.trim() === status.bin}
+                onClick={() => void act(() => api.updateVoice({ bin }), t.settings.saved)}
+              >
+                {t.common.save}
+              </button>
+            </div>
+            <p className="muted small">{t.voice.dir(status.dir)}</p>
+            <p className="muted small">
+              {t.voice.uninstallHint}
+              {engine.source === 'homebrew' && ` ${t.voice.uninstallBrew}`}
+            </p>
+            <div className="button-row">
+              <button
+                className="ghost"
+                disabled={busy || running}
+                onClick={() => confirm(t.voice.confirmUninstall) && void act(api.uninstallVoice, t.voice.removed)}
+              >
+                {t.voice.uninstall}
+              </button>
+            </div>
           </div>
-          <p className="muted small">{t.voice.dir(status.dir)}</p>
-          <p className="muted small">
-            {t.voice.uninstallHint}
-            {engine.source === 'homebrew' && ` ${t.voice.uninstallBrew}`}
-          </p>
-          <div className="button-row">
-            <button
-              className="ghost"
-              disabled={busy || running}
-              onClick={() => confirm(t.voice.confirmUninstall) && void act(api.uninstallVoice, t.voice.removed)}
-            >
-              {t.voice.uninstall}
-            </button>
-          </div>
-        </div>
-      </details>
+        </details>
+      )}
 
       {note && <p className="muted small">{note}</p>}
     </section>

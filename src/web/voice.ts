@@ -98,7 +98,7 @@ export type VoiceMode = 'unsupported' | 'setup' | 'installing' | 'ready';
 
 export function voiceMode(status: VoiceStatus | null, browserCanRecord: boolean): VoiceMode {
   if (!browserCanRecord) return 'unsupported';
-  if (status?.job?.state === 'running') return 'installing';
+  if (status?.mode !== 'cloud' && status?.job?.state === 'running') return 'installing';
   return status?.ready ? 'ready' : 'setup';
 }
 
@@ -110,9 +110,10 @@ export function setupBytes(status: VoiceStatus, model = status.model): number {
 }
 
 /** The state Settings shows for voice input. */
-export type VoicePill = 'off' | 'installing' | 'ready' | 'needsModel' | 'broken';
+export type VoicePill = 'off' | 'installing' | 'ready' | 'needsModel' | 'broken' | 'needsConfig';
 
 export function voicePill(s: VoiceStatus): VoicePill {
+  if (s.mode === 'cloud') return s.ready ? 'ready' : 'needsConfig';
   if (s.job?.state === 'running') return 'installing';
   if (s.ready) return 'ready';
   if (s.engine.problem) return 'broken';

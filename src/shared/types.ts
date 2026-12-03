@@ -5034,7 +5034,18 @@ export interface LoginMethod {
   description: string;
 }
 
-// --- Voice input (whisper.cpp, on this computer) -----------------------------------
+// --- Voice input (local whisper.cpp or cloud OpenAI-compatible transcription API) ---
+
+/** Whether speech is transcribed locally with whisper.cpp or sent to a cloud model connection. */
+export const VOICE_MODES = ['local', 'cloud'] as const;
+export type VoiceEngineMode = (typeof VOICE_MODES)[number];
+
+/** Which OpenAI-compatible HTTP endpoint cloud speech transcription calls. */
+export const VOICE_CLOUD_APIS = ['auto', 'transcriptions', 'chat-audio'] as const;
+export type VoiceCloudApi = (typeof VOICE_CLOUD_APIS)[number];
+
+/** OpenAI cloud transcription models shown as quick picks when using the OpenAI connection. */
+export const VOICE_OPENAI_MODELS = ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'] as const;
 
 /** Speech-recognition models users can pick from (multilingual ggml models of whisper.cpp). */
 export const VOICE_MODELS = ['base', 'small', 'large-v3-turbo-q5_0', 'large-v3-turbo', 'large-v3-q5_0'] as const;
@@ -5046,6 +5057,38 @@ export type VoiceLanguage = (typeof VOICE_LANGUAGES)[number];
 
 /** The longest recording that is transcribed, in seconds. */
 export const VOICE_MAX_SECONDS = 120;
+
+export interface VoiceCloudBackend {
+  /** `'openai'` or a custom OpenAI-compatible endpoint id from Settings → Members → Model connections. */
+  id: string;
+  label: string;
+  kind: 'openai' | 'endpoint';
+  /** True when ready to call (OpenAI key is set, or endpoint exists). */
+  configured: boolean;
+  /** Base URL of a custom OpenAI-compatible endpoint. */
+  baseUrl?: string;
+  /** Suggested transcription model ids for quick selection. */
+  models: string[];
+}
+
+export interface VoiceCloudStatus {
+  /** Selected model connection id (`'openai'` or a custom endpoint id). */
+  backend: string;
+  /** Selected transcription model id (e.g. `'gpt-4o-mini-transcribe'`, `'whisper-large-v3-turbo'`, `'gemini-2.5-flash'`). */
+  model: string;
+  /** Selected API format (`'auto'`, `'transcriptions'`, or `'chat-audio'`). */
+  api: VoiceCloudApi;
+  /** Effective API format used for requests after resolving `'auto'`. */
+  resolvedApi: Exclude<VoiceCloudApi, 'auto'>;
+  /** Available connections from Settings → Members → Model connections (`openai` + custom endpoints). */
+  backends: VoiceCloudBackend[];
+  /** True when the selected connection is configured and a model name is set. */
+  ready: boolean;
+  /** Display label of the active cloud destination (e.g. `'OpenAI'`, `'Groq'`, `'Gemini'`). */
+  label?: string;
+  /** Why cloud transcription cannot run yet (e.g. missing API key, deleted endpoint, missing model). */
+  problem?: string;
+}
 
 export interface VoiceModelInfo {
   id: VoiceModelId;
@@ -5101,11 +5144,15 @@ export interface VoiceJobView {
 }
 
 export interface VoiceStatus {
-  /** The engine is installed and the selected model is downloaded. */
+  /** Ready to transcribe using the currently selected mode (`local` or `cloud`). */
   ready: boolean;
+  /** Active transcription mode. */
+  mode: VoiceEngineMode;
+  /** Cloud transcription configuration and readiness. */
+  cloud: VoiceCloudStatus;
   engine: VoiceEngineInfo;
   models: VoiceModelInfo[];
-  /** The selected model. */
+  /** The selected local model. */
   model: VoiceModelId;
   language: VoiceLanguage;
   /** `whisper-server` path set in Settings ('' = find it automatically). */
@@ -5120,6 +5167,10 @@ export interface VoiceStatus {
 }
 
 export interface VoiceSettingsUpdate {
+  mode?: VoiceEngineMode;
+  cloudBackend?: string;
+  cloudModel?: string;
+  cloudApi?: VoiceCloudApi;
   model?: VoiceModelId;
   language?: VoiceLanguage;
   bin?: string;

@@ -146,6 +146,7 @@ export function SettingsPage({
   const category = categoryOf(section);
   /** A language chosen whose words could not be loaded. */
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
+  const [backendsTick, setBackendsTick] = useState(0);
   const returnText = settingsReturn?.page === 'new' ? t.newChat : t.newSchedule;
   // Above the categories, whichever one shows: back to the draft that came here (8.5).
   const draftLink = settingsReturn && (
@@ -397,7 +398,12 @@ export function SettingsPage({
               </div>
               {/* The open agents run on them, and the other CLIs on their endpoints too: with the members being added. */}
               <div hidden={!addOpen && section !== 'backends'}>
-                <BackendsCard onChanged={() => void refreshProviders(true)} />
+                <BackendsCard
+                  onChanged={() => {
+                    setBackendsTick((n) => n + 1);
+                    void refreshProviders(true);
+                  }}
+                />
               </div>
             </CategoryPanel>
 
@@ -455,8 +461,6 @@ export function SettingsPage({
                 </div>
               </section>
 
-              <VoiceCard />
-
               {/* The tour in one line. */}
               <section className="card settings-tour-line" id={sectionId('tour')} aria-label={t.settings.tour}>
                 <button type="button" className="link-button" onClick={onShowTour}>
@@ -466,7 +470,7 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="advanced" shown={category}>
-              {/* What is changed most first (the version, the default folder, the tool library), Labs last. */}
+              {/* What is changed most first (the version, the default folder, voice input, the tool library), Labs last. */}
               <VersionCard status={update} onUpdate={onInstallUpdate} />
 
               <section className="card" id={sectionId('cwd')}>
@@ -488,6 +492,8 @@ export function SettingsPage({
                 </div>
                 {msg.text ? <p className={msg.error ? 'error-line' : 'muted small'}>{msg.text}</p> : <SavedNote shown={cwdSaved} />}
               </section>
+
+              <VoiceCard refreshKey={backendsTick} active={category === 'advanced'} />
 
               <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               <SandboxSetupCard />

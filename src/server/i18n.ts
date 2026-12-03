@@ -1794,7 +1794,10 @@ const zhTW = {
   cliUserPathNotBack: (detail: string) =>
     `無法把你的使用者 PATH 還原成安裝程式執行前的樣子：${detail}。Harness Relay 下次啟動時，或下次執行安裝程式之前，會再試一次。`,
   // Voice input
-  voiceNotReady: '語音輸入還沒安裝完成，請到「設定 → 外觀 → 語音輸入」查看。',
+  voiceNotReady: '語音輸入還沒安裝完成，請到「設定 → 進階 → 語音輸入」查看。',
+  voiceCloudNeedsOpenAiKey: '尚未設定 OpenAI API Key，請到「設定 → 成員 → 模型連線」新增。',
+  voiceCloudMissingEndpoint: (id: string) => `找不到模型連線「${id}」，請到「設定 → 成員 → 模型連線」確認或改選其他連線。`,
+  voiceCloudNeedsModel: '請輸入要使用的雲端語音模型名稱。',
   voiceBusy: '語音輸入正在安裝中，請等它完成或先取消。',
   voiceNoJob: '目前沒有進行中的安裝',
   voiceNeedsHomebrew:
@@ -3530,7 +3533,11 @@ const en: ServerMessages = {
     `Could not read your user PATH, which is put back as it was once the installer has run, so the installer was not run: ${detail}`,
   cliUserPathNotBack: (detail) =>
     `Could not put your user PATH back as it was before the installer ran: ${detail}. Harness Relay tries again when it starts next, or before it runs another installer.`,
-  voiceNotReady: 'Voice input is not set up yet. See Settings → Appearance → Voice input.',
+  voiceNotReady: 'Voice input is not set up yet. See Settings → Advanced → Voice input.',
+  voiceCloudNeedsOpenAiKey: 'No OpenAI API key is set up yet. Add one in Settings → Members → Model connections.',
+  voiceCloudMissingEndpoint: (id) =>
+    `The model connection "${id}" was not found. Check Settings → Members → Model connections or pick another connection.`,
+  voiceCloudNeedsModel: 'Enter a cloud speech model name to use.',
   voiceBusy: 'Voice input is being installed. Wait for it to finish, or cancel it first.',
   voiceNoJob: 'No install is running',
   voiceNeedsHomebrew:

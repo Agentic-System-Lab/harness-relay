@@ -18,8 +18,11 @@ import {
   runNativeOn,
   PROVIDERS,
   SANDBOX_TERMINAL_SUPPORT,
+  VOICE_CLOUD_APIS,
   VOICE_LANGUAGES,
+  VOICE_MODES,
   VOICE_MODELS,
+  VOICE_OPENAI_MODELS,
   type LeadAgentSettings,
   type NativeItemsOff,
   type NativeOnPart,
@@ -31,6 +34,8 @@ import {
   type ProviderEnvView,
   type ProviderSettingsUpdate,
   type SettingsView,
+  type VoiceCloudApi,
+  type VoiceEngineMode,
   type VoiceLanguage,
   type VoiceModelId,
 } from '../shared/types';
@@ -55,8 +60,12 @@ import { OAuthStore } from './oauth/store';
 export const DATA_DIR = resolve(process.env.RELAY_DATA_DIR ?? join(process.cwd(), 'data'));
 export const DB_FILE = join(DATA_DIR, 'relay.db');
 
-/** Voice input; an unset model means the one recommended for this computer. */
+/** Voice input; an unset local model means the one recommended for this computer. */
 export interface VoiceSettings {
+  mode: VoiceEngineMode;
+  cloudBackend: string;
+  cloudModel: string;
+  cloudApi: VoiceCloudApi;
   model?: VoiceModelId;
   language: VoiceLanguage;
   bin: string;
@@ -296,7 +305,14 @@ export class SettingsStore {
   /** The default's other working directories, after `cwd`. */
   private extraCwds: string[];
   private leadAgent: LeadAgentSettings = { provider: 'claude' };
-  private voiceSettings: VoiceSettings = { language: 'follow', bin: '' };
+  private voiceSettings: VoiceSettings = {
+    mode: 'local',
+    cloudBackend: 'openai',
+    cloudModel: VOICE_OPENAI_MODELS[0],
+    cloudApi: 'auto',
+    language: 'follow',
+    bin: '',
+  };
   /** Folder of the CLIs' own homes (absolute); empty = their usual homes. */
   private agentHomeDir: string;
   /** AgentsView's origin; empty = off. */
@@ -441,6 +457,10 @@ export class SettingsStore {
       try {
         const v = JSON.parse(voice.value) as Partial<VoiceSettings>;
         this.voiceSettings = {
+          mode: VOICE_MODES.includes(v.mode as VoiceEngineMode) ? v.mode! : 'local',
+          cloudBackend: typeof v.cloudBackend === 'string' && v.cloudBackend.trim() ? v.cloudBackend.trim() : 'openai',
+          cloudModel: typeof v.cloudModel === 'string' ? v.cloudModel.trim() : VOICE_OPENAI_MODELS[0],
+          cloudApi: VOICE_CLOUD_APIS.includes(v.cloudApi as VoiceCloudApi) ? v.cloudApi! : 'auto',
           model: VOICE_MODELS.includes(v.model as VoiceModelId) ? v.model : undefined,
           language: VOICE_LANGUAGES.includes(v.language as VoiceLanguage) ? v.language! : 'follow',
           bin: typeof v.bin === 'string' ? v.bin : '',
@@ -891,6 +911,10 @@ export class SettingsStore {
 
   setVoice(update: Partial<VoiceSettings>): void {
     const next = { ...this.voiceSettings };
+    if (update.mode !== undefined) next.mode = update.mode;
+    if (update.cloudBackend !== undefined) next.cloudBackend = update.cloudBackend.trim() || 'openai';
+    if (update.cloudModel !== undefined) next.cloudModel = update.cloudModel.trim();
+    if (update.cloudApi !== undefined) next.cloudApi = update.cloudApi;
     if (update.model !== undefined) next.model = update.model;
     if (update.language !== undefined) next.language = update.language;
     if (update.bin !== undefined) next.bin = update.bin.trim();

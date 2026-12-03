@@ -3,17 +3,17 @@ import { createPortal } from 'react-dom';
 import {
   levelSettings,
   type Conversation,
-  type Lang,
   type MeetingSegment,
   type MeetingSummaryRunner,
   type MeetingSummaryTemplate,
   type MeetingView,
 } from '../../shared/types';
-import { formatMeetingTime, MEETING_NOTICE_TEXT, segmentLooksActionable, segmentSpeakerLabel } from '../../shared/meeting';
+import { formatMeetingTime, meetingNoticeText, segmentLooksActionable, segmentSpeakerLabel } from '../../shared/meeting';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { detectCaptureEnvironment } from '../meetingCapture';
 import { meetingManager, type MeetingClientSnapshot } from '../meetingManager';
+import { settingsHref } from '../route';
 import { useVoiceStatus } from '../useVoice';
 import { DialogClose } from './DialogShell';
 import { MeetingIcon, MoreIcon } from './icons';
@@ -78,7 +78,6 @@ export function MeetingPanel({
 
   const [tab, setTab] = useState<PanelTab>('transcript');
   const [search, setSearch] = useState('');
-  const [noticeLang, setNoticeLang] = useState<Lang>(lang);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [frameFeedback, setFrameFeedback] = useState('');
   const [busy, setBusy] = useState(false);
@@ -152,7 +151,10 @@ export function MeetingPanel({
   const elapsedMs =
     meeting && meetingManager.isCapturing(conv.id) ? meetingManager.currentElapsedMs(meeting.elapsedMs) : (meeting?.elapsedMs ?? 0);
   const voiceReady = Boolean(voiceStatus?.ready);
-  const voiceInstalling = voiceStatus?.job?.state === 'running';
+  const voiceCloud = voiceStatus?.mode === 'cloud';
+  const voiceCloudLabel = voiceCloud ? voiceStatus.cloud.label : undefined;
+  const voiceInstalling = !voiceCloud && voiceStatus?.job?.state === 'running';
+  const noticeText = meetingNoticeText(lang, voiceCloudLabel);
 
   const ensureRow = async (): Promise<MeetingView> => {
     if (meeting) return meeting;
@@ -259,8 +261,7 @@ export function MeetingPanel({
   };
 
   const handleCopyNotice = () => {
-    const text = MEETING_NOTICE_TEXT[noticeLang];
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    void navigator.clipboard?.writeText(noticeText).catch(() => undefined);
     setCopiedNotice(true);
     window.setTimeout(() => setCopiedNotice(false), 2000);
   };
@@ -520,17 +521,37 @@ export function MeetingPanel({
             <>
               {voiceStatus && !voiceReady && (
                 <div className="meeting-box">
-                  <strong>{m.voiceMissingTitle}</strong>
-                  <span className="muted">{m.voiceMissingBody}</span>
-                  {voiceStatus.job && (
-                    <JobProgress job={voiceStatus.job} onCancel={() => void api.cancelVoiceInstall().then(setVoiceStatus)} />
-                  )}
-                  {!voiceInstalling && (
-                    <div className="button-row">
-                      <button type="button" className="primary small-button" disabled={busy} onClick={() => void installVoice()}>
-                        {m.voiceInstallAction}
-                      </button>
-                    </div>
+                  {voiceCloud ? (
+                    <>
+                      <strong>{m.voiceCloudMissingTitle}</strong>
+                      <span className="muted">{voiceStatus.cloud.problem}</span>
+                      <div className="button-row">
+                        <a className="primary small-button voice-link-btn" href={settingsHref('backends')}>
+                          {m.voiceCloudOpenBackends}
+                        </a>
+                        <a className="ghost small-button voice-link-btn" href={settingsHref('voice')}>
+                          {m.voiceOpenSettings}
+                        </a>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <strong>{m.voiceMissingTitle}</strong>
+                      <span className="muted">{m.voiceMissingBody}</span>
+                      {voiceStatus.job && (
+                        <JobProgress job={voiceStatus.job} onCancel={() => void api.cancelVoiceInstall().then(setVoiceStatus)} />
+                      )}
+                      {!voiceInstalling && (
+                        <div className="button-row">
+                          <button type="button" className="primary small-button" disabled={busy} onClick={() => void installVoice()}>
+                            {m.voiceInstallAction}
+                          </button>
+                          <a className="ghost small-button voice-link-btn" href={settingsHref('voice')}>
+                            {m.voiceOpenSettings}
+                          </a>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -571,31 +592,9 @@ export function MeetingPanel({
               </div>
 
               <div className="meeting-box">
-                <div className="meeting-box-row">
-                  <strong>{m.noticeTitle}</strong>
-                  <div className="segmented" role="radiogroup" aria-label={m.noticeTitle}>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={noticeLang === 'zh-TW'}
-                      className={noticeLang === 'zh-TW' ? 'on' : ''}
-                      onClick={() => setNoticeLang('zh-TW')}
-                    >
-                      繁中
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={noticeLang === 'en'}
-                      className={noticeLang === 'en' ? 'on' : ''}
-                      onClick={() => setNoticeLang('en')}
-                    >
-                      EN
-                    </button>
-                  </div>
-                </div>
+                <strong>{m.noticeTitle}</strong>
                 <span className="muted small">{m.noticeBody}</span>
-                <div className="meeting-notice-sample">{MEETING_NOTICE_TEXT[noticeLang]}</div>
+                <div className="meeting-notice-sample">{noticeText}</div>
                 <div className="meeting-box-row">
                   <button type="button" className="ghost small-button" onClick={handleCopyNotice}>
                     {m.copyNotice}
@@ -605,7 +604,7 @@ export function MeetingPanel({
               </div>
 
               <p className="muted small" style={{ margin: 0 }}>
-                {m.privacyNote}
+                {voiceCloudLabel ? m.privacyNoteCloud(voiceCloudLabel) : m.privacyNote}
               </p>
 
               <div className="meeting-prep-actions">

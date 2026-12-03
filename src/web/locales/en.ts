@@ -2432,7 +2432,7 @@ export const en: Messages = {
     engineReady: (path) => `Speech engine: installed (${path})`,
     modelLabel: 'Speech model (you can change it later in Settings)',
     storage: (dir) => `Stored in: ${dir}`,
-    background: 'It installs in the background while you keep working; follow it in Settings → Appearance → Voice input.',
+    background: 'It installs in the background while you keep working; follow it in Settings → Advanced → Voice input.',
     install: 'Download and install',
     installSize: (size) => `Download and install (${size})`,
     openSettings: 'Open Settings',
@@ -2440,8 +2440,40 @@ export const en: Messages = {
     done: 'Installed. Press the microphone to start speaking.',
 
     title: 'Voice input',
-    hint: 'Press the microphone in the message box and speak: whisper.cpp turns it into text on this computer, and recordings never leave it. Nothing is installed unless you want it.',
-    pill: { off: 'Not installed', installing: 'Installing', ready: 'Ready', needsModel: 'Model needed', broken: 'Engine not found' },
+    hint: 'Transcribe speech from the microphone or meeting notes locally with whisper.cpp (audio stays on this computer), or through a cloud speech model from Model connections.',
+    guideLink: 'Speech model setup guide',
+    pill: {
+      off: 'Not installed',
+      installing: 'Installing',
+      ready: 'Ready',
+      needsModel: 'Model needed',
+      broken: 'Engine not found',
+      needsConfig: 'Connection needed',
+    },
+    modeLabel: 'Transcription',
+    modes: { local: 'Local (whisper.cpp)', cloud: 'Cloud model' },
+    cloudBackend: 'Model connection',
+    cloudBackendHint:
+      'Reuses your OpenAI API key or any custom OpenAI-compatible endpoint (Groq, Google AI Studio / Gemini, OpenRouter, or self-hosted Whisper) from Settings → Members → Model connections.',
+    cloudNotConfigured: 'API key not set',
+    cloudOpenBackends: 'Configure in Model connections',
+    cloudModel: 'Speech model',
+    cloudModelPlaceholder: 'e.g. gpt-4o-mini-transcribe, whisper-large-v3-turbo, or gemini-2.5-flash',
+    cloudModelHint: 'Pick a suggested model below, or type any speech or multimodal model id supported by this connection.',
+    cloudApi: 'API format',
+    cloudApis: {
+      auto: 'Auto',
+      transcriptions: 'Whisper (/audio/transcriptions)',
+      'chat-audio': 'Multimodal chat (/chat/completions)',
+    },
+    cloudApiAutoHint: (resolved) =>
+      resolved === 'chat-audio'
+        ? 'Auto-selected /chat/completions (input_audio) for multimodal models such as Gemini or OpenRouter.'
+        : 'Auto-selected /audio/transcriptions for OpenAI, Groq and Whisper-compatible endpoints.',
+    cloudApiHint: 'Use Whisper for OpenAI, Groq or Speaches; use Multimodal chat for Gemini (AI Studio), OpenRouter or Qwen-Audio.',
+    cloudPrivacyNote: (label) => `In cloud mode, audio clips are sent to ${label} for transcription; no local model download is required.`,
+    cloudDialogIntro:
+      'Voice input is set to Cloud model. Configure an API key or OpenAI-compatible endpoint in Model connections before recording.',
     engine: 'Engine',
     engineSource: { custom: 'custom path', relay: 'downloaded by Harness Relay', homebrew: 'Homebrew', path: 'PATH' },
     accel: { metal: 'Metal GPU', cpu: 'CPU', unknown: '' },
@@ -3842,8 +3874,8 @@ export const en: Messages = {
       members: 'The members who can start working are listed here.',
       apps: 'Connect mail, calendars and files to your chats.',
       notifications: 'Hear when the team is done, or needs you to decide.',
-      appearance: 'Pick the language, light or dark, and the microphone on the question box.',
-      advanced: 'Sandboxes, Labs, environment variables and other things you rarely change.',
+      appearance: 'Pick the language and light or dark.',
+      advanced: 'Voice input, sandboxes, Labs, environment variables and other things you rarely change.',
     },
     tourLine: 'New here? Take the 1-minute tour',
     handoffsTitle: 'Secrets and commands',
@@ -4369,6 +4401,9 @@ export const en: Messages = {
     voiceMissingBody: 'Meeting notes transcribe locally with voice input’s engine — audio never leaves this computer.',
     voiceInstallAction: 'Install voice engine',
     voiceInstalling: 'Installing voice engine…',
+    voiceCloudMissingTitle: 'Cloud speech connection not configured',
+    voiceCloudOpenBackends: 'Open Model connections',
+    voiceOpenSettings: 'Voice settings',
     noticeTitle: 'Let others know',
     noticeBody: 'Harness Relay joins no call, so others will not know unless you tell them.',
     copyNotice: 'Copy notice',
@@ -4379,6 +4414,8 @@ export const en: Messages = {
     switchToReadOnly: 'Switch to Read-only',
     privacyNote:
       'Audio is transcribed locally and deleted right away; transcript text is sent to this team’s members when you ask or summarize.',
+    privacyNoteCloud: (label) =>
+      `Audio clips are sent to ${label} for transcription and discarded; transcripts stay on this computer without saving raw audio or video files.`,
     tabs: {
       transcript: 'Live transcript',
       notes: 'My notes',

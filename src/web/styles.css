@@ -6306,6 +6306,42 @@ details.sub summary {
   word-break: break-all;
 }
 
+.voice-cloud-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-cloud-row select {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.voice-link-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.voice-cloud-problem {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voice-cloud-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.voice-cloud-chips button.on {
+  border-color: var(--text);
+  color: var(--text);
+}
+
 .voice-models {
   list-style: none;
   margin: 0;

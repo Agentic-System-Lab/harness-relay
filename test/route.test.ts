@@ -130,12 +130,13 @@ describe('client routes', () => {
       ],
       apps: ['apps'],
       notifications: ['notifications', 'home-screen'],
-      appearance: ['appearance', 'language', 'theme', 'voice', 'tour'],
+      appearance: ['appearance', 'language', 'theme', 'tour'],
       // The version and the default folder first, Labs last.
       advanced: [
         'advanced',
         'version',
         'cwd',
+        'voice',
         'tools',
         'sandboxes',
         'env',
