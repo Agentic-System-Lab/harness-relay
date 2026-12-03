@@ -2242,6 +2242,274 @@ html:not(.js) .theme-toggle {
 }
 
 /* Also included */
+.more-tabs {
+  display: none;
+  gap: 6px;
+  padding: 5px;
+  margin-bottom: 28px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  width: max-content;
+  max-width: 100%;
+}
+
+.js .more-tabs {
+  display: inline-flex;
+}
+
+.more-tabs button {
+  min-height: 40px;
+  padding: 6px 20px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 650;
+  font-size: 15px;
+  line-height: 1.25;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
+}
+
+.more-tabs button:hover {
+  color: var(--text);
+}
+
+.more-tabs button[aria-selected='true'] {
+  background: var(--primary);
+  color: var(--primary-contrast);
+}
+
+.more-panels {
+  display: grid;
+  gap: 28px;
+}
+
+.js .more-panel:not(.is-active) {
+  display: none;
+}
+
+.structure-cards {
+  display: grid;
+  gap: 20px;
+}
+
+.structure-card {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: clamp(28px, 4.5vw, 64px);
+  align-items: center;
+  padding: clamp(24px, 3.5vw, 44px);
+  background: var(--surface);
+  border-radius: 22px;
+}
+
+.structure-copy {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.structure-copy h3 {
+  font-size: clamp(1.45rem, 1.15rem + 0.8vw, 1.85rem);
+  letter-spacing: -0.02em;
+}
+
+.structure-copy p {
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.structure-copy .structure-link {
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.structure-svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.structure-svg .card {
+  fill: var(--bg);
+  stroke: var(--border);
+  stroke-width: 1.25;
+}
+
+.structure-svg .card-soft {
+  fill: color-mix(in srgb, var(--bg) 65%, var(--surface));
+  stroke: var(--border);
+  stroke-width: 1.25;
+}
+
+.structure-svg .card-dashed {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 28%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+}
+
+.structure-svg .card-highlight {
+  fill: var(--bg);
+  stroke: var(--info);
+  stroke-width: 1.75;
+}
+
+.structure-svg .card-decide {
+  fill: var(--bg);
+  stroke: var(--decide);
+  stroke-width: 1.75;
+}
+
+.structure-svg .name {
+  fill: var(--text);
+  font: 650 14.5px var(--font);
+}
+
+.structure-svg .tag {
+  fill: var(--muted);
+  font: 500 12.5px var(--font);
+}
+
+.structure-svg .tag.strong {
+  fill: var(--text);
+  font-weight: 650;
+}
+
+.structure-svg .tag.info {
+  fill: var(--info);
+  font-weight: 650;
+}
+
+.structure-svg .tag.ok {
+  fill: var(--ok);
+  font-weight: 650;
+}
+
+.structure-svg .tag.decide {
+  fill: var(--decide);
+  font-weight: 650;
+}
+
+.structure-svg .tag.agent {
+  fill: var(--agent-ink, var(--text));
+  font-weight: 650;
+}
+
+.structure-svg .section-lbl {
+  fill: var(--muted);
+  font: 650 11.5px var(--font);
+  letter-spacing: 0.03em;
+}
+
+.structure-svg .dot-info {
+  fill: var(--info);
+}
+
+.structure-svg .dot-ok {
+  fill: var(--ok);
+}
+
+.structure-svg .dot-decide {
+  fill: var(--decide);
+}
+
+.structure-svg .dot-muted {
+  fill: var(--muted);
+}
+
+.structure-svg .node {
+  fill: var(--agent);
+}
+
+.structure-svg .halo {
+  fill: none;
+  stroke: var(--info);
+  stroke-width: 2;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.structure-svg .halo.agent-halo {
+  stroke: var(--agent);
+}
+
+.structure-svg .halo.now {
+  animation: halo 1.2s var(--ease) infinite;
+}
+
+.structure-svg .edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 55%, transparent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+
+.structure-svg .edge.info {
+  stroke: var(--info);
+}
+
+.structure-svg .edge.soft {
+  stroke-dasharray: 0.014 0.014;
+}
+
+.structure-svg .tip {
+  fill: color-mix(in srgb, var(--text) 55%, transparent);
+}
+
+.structure-svg .tip.info {
+  fill: var(--info);
+}
+
+.structure-svg .pill-bg {
+  fill: color-mix(in srgb, var(--agent, var(--text)) 14%, var(--bg));
+}
+
+.structure-svg .pill-txt {
+  fill: var(--agent-ink, var(--text));
+  font: 650 11.5px var(--font);
+}
+
+.structure-svg .bar-track {
+  fill: var(--border);
+}
+
+.structure-svg .bar-fill {
+  fill: var(--ok);
+}
+
+.js .structure-svg [data-step] {
+  transition:
+    stroke-dashoffset 0.7s var(--ease),
+    opacity 0.45s var(--ease);
+}
+
+.js .structure-svg .edge[data-step]:not(.on) {
+  stroke-dashoffset: 1;
+}
+
+.js .structure-svg .edge.soft[data-step]:not(.on) {
+  opacity: 0;
+}
+
+.js .structure-svg [data-step]:not(.edge) {
+  opacity: 0;
+}
+
+.js .structure-svg .tip[data-step].on {
+  opacity: 1;
+  transition-delay: 0.45s;
+}
+
+.js .structure-svg [data-step]:not(.edge):not(.tip).on {
+  opacity: 1;
+}
+
 .more {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2629,7 +2897,8 @@ html:not(.js) .theme-toggle {
     max-width: 440px;
   }
 
-  .mode-panel {
+  .mode-panel,
+  .structure-card {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -2717,18 +2986,22 @@ html:not(.js) .theme-toggle {
     width: auto;
   }
 
-  .modes-tabs {
+  .modes-tabs,
+  .more-tabs {
     display: none;
     width: 100%;
   }
 
-  .js .modes-tabs {
+  .js .modes-tabs,
+  .js .more-tabs {
     display: flex;
   }
 
-  .modes-tabs button {
+  .modes-tabs button,
+  .more-tabs button {
     flex: 1;
-    padding: 0 8px;
+    padding: 6px 10px;
+    font-size: 14px;
   }
 
   /* Phones: let long commands wrap instead of hiding behind a scrollbar. */
@@ -2738,8 +3011,21 @@ html:not(.js) .theme-toggle {
   }
 
   /* Phones: the diagram scales down to ~60%, so its labels grow to stay legible. */
-  .mode-panel {
+  .mode-panel,
+  .structure-card {
     padding: 24px 20px 28px;
+  }
+
+  .structure-svg .name {
+    font-size: 18px;
+  }
+
+  .structure-svg .tag {
+    font-size: 15.5px;
+  }
+
+  .structure-svg .section-lbl {
+    font-size: 13.5px;
   }
 
   .mode-svg .name {

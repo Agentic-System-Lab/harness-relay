@@ -447,14 +447,10 @@ function followChapters(video, list, chapters) {
   }
 }
 
-// ---------- Mode tabs and diagrams ----------
-
-const tabs = [...document.querySelectorAll('.modes-tabs [role="tab"]')];
-const panels = [...document.querySelectorAll('.mode-panel')];
+// ---------- Tabbed sections and step diagrams ----------
 
 const STEP_MS = 850;
 const HOLD_MS = 2600;
-let timer = 0;
 
 function setStep(svg, step) {
   for (const el of svg.querySelectorAll('[data-step]')) {
@@ -468,36 +464,47 @@ function setStep(svg, step) {
   }
 }
 
-function play(svg) {
-  clearTimeout(timer);
-  const last = Number(svg.dataset.steps);
-  if (reduceMotion.matches) {
-    setStep(svg, last);
-    return;
+function initTabbedDiagrams({ sectionId, tabSelector, panelSelector, svgSelector, threshold = 0.2 }) {
+  const section = document.getElementById(sectionId);
+  if (!section) return;
+  const tabs = [...section.querySelectorAll(tabSelector)];
+  const panels = [...section.querySelectorAll(panelSelector)];
+  if (!tabs.length || tabs.length !== panels.length) return;
+
+  let timer = 0;
+  let active = 0;
+
+  function playPanel(panel) {
+    clearTimeout(timer);
+    const svgs = [...panel.querySelectorAll(svgSelector)];
+    if (!svgs.length) return;
+    const last = Math.max(...svgs.map((svg) => Number(svg.dataset.steps || 0)));
+    if (reduceMotion.matches) {
+      for (const svg of svgs) setStep(svg, Number(svg.dataset.steps || last));
+      return;
+    }
+    let step = 0;
+    for (const svg of svgs) setStep(svg, step);
+    const next = () => {
+      step = step >= last ? 0 : step + 1;
+      for (const svg of svgs) setStep(svg, Math.min(step, Number(svg.dataset.steps || last)));
+      timer = setTimeout(next, step === last ? HOLD_MS : step === 0 ? 500 : STEP_MS);
+    };
+    timer = setTimeout(next, 400);
   }
-  let step = 0;
-  setStep(svg, step);
-  const next = () => {
-    step = step >= last ? 0 : step + 1;
-    setStep(svg, step);
-    timer = setTimeout(next, step === last ? HOLD_MS : step === 0 ? 500 : STEP_MS);
-  };
-  timer = setTimeout(next, 400);
-}
 
-function select(index, focus) {
-  tabs.forEach((tab, i) => {
-    const on = i === index;
-    tab.setAttribute('aria-selected', String(on));
-    tab.tabIndex = on ? 0 : -1;
-    panels[i].classList.toggle('is-active', on);
-  });
-  if (focus) tabs[index].focus();
-  const svg = panels[index].querySelector('.mode-svg');
-  if (svg) play(svg);
-}
+  function select(index, focus) {
+    active = index;
+    tabs.forEach((tab, i) => {
+      const on = i === index;
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      panels[i].classList.toggle('is-active', on);
+    });
+    if (focus) tabs[index].focus();
+    playPanel(panels[index]);
+  }
 
-if (tabs.length && tabs.length === panels.length) {
   tabs.forEach((tab, i) => {
     tab.addEventListener('click', () => select(i, false));
     tab.addEventListener('keydown', (e) => {
@@ -510,26 +517,39 @@ if (tabs.length && tabs.length === panels.length) {
     });
   });
 
-  // Only run the diagram while the section is on screen.
-  const section = document.getElementById('modes');
-  let active = 0;
-  tabs.forEach((tab, i) => tab.addEventListener('click', () => (active = i)));
+  // Only run diagrams while the section is on screen.
   select(0, false);
   clearTimeout(timer);
-  if ('IntersectionObserver' in window && section) {
+  if ('IntersectionObserver' in window) {
     new IntersectionObserver(
       ([entry]) => {
         active = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true');
-        if (entry.isIntersecting) select(active, false);
+        if (entry.isIntersecting) select(Math.max(0, active), false);
         else clearTimeout(timer);
       },
-      { threshold: 0.2 },
+      { threshold },
     ).observe(section);
   } else {
     select(0, false);
   }
   reduceMotion.addEventListener?.('change', () => select(Math.max(0, active), false));
 }
+
+initTabbedDiagrams({
+  sectionId: 'modes',
+  tabSelector: '.modes-tabs [role="tab"]',
+  panelSelector: '.mode-panel',
+  svgSelector: '.mode-svg',
+  threshold: 0.2,
+});
+
+initTabbedDiagrams({
+  sectionId: 'more',
+  tabSelector: '.more-tabs [role="tab"]',
+  panelSelector: '.more-panel',
+  svgSelector: '.structure-svg',
+  threshold: 0.08,
+});
 
 // ---------- The docs: their pages behind a button on a narrow screen, and the section on screen ----------
 // At 1180px and narrower the docs' pages fold behind a button (site.css shows them only with .is-open); the
