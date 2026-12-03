@@ -15,6 +15,7 @@ playwright-report-live/
 .claude/worktrees/
 .codex/worktrees/
 .grok/worktrees/
+.agy/worktrees/
 
 # The desktop app's build and installers (npm run desktop, npm run desktop:dist)
 desktop/build/
