@@ -542,6 +542,7 @@ a.task-new-chat:hover {
 }
 
 .task-card {
+  position: relative;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -550,6 +551,38 @@ a.task-new-chat:hover {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+.task-card-linked {
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.task-card-linked:hover {
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+  background: color-mix(in srgb, var(--surface) 45%, var(--bg));
+}
+
+.task-card-linked:has(.task-card-link:focus-visible) {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.task-card-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.task-card-link:focus-visible {
+  outline: none;
+}
+
+.task-card-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
 }
 
 /* The title, and Edit and Delete at the top right, in the middle of the title's first line: the icon
@@ -567,6 +600,8 @@ a.task-new-chat:hover {
 }
 
 .task-card-tools {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: none;
   gap: 2px;

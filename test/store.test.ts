@@ -49,7 +49,9 @@ function restoreProjectSchema54(): void {
            ALTER TABLE task_messages DROP COLUMN history_order;
            ALTER TABLE task_messages DROP COLUMN handled_at;
            ALTER TABLE task_messages DROP COLUMN to_user;
-           ALTER TABLE conversation_groups DROP COLUMN task_updated_at;`);
+           ALTER TABLE conversation_groups DROP COLUMN task_updated_at;
+           ALTER TABLE task_cards DROP COLUMN source_message_id;
+           ALTER TABLE task_cards DROP COLUMN source_thread_id;`);
 }
 
 function sampleConversation(): Conversation {
@@ -180,7 +182,8 @@ describe('Store (SQLite)', () => {
       ],
     });
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
-      ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested; PRAGMA user_version = 57;`);
+      ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
+      ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id; PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([

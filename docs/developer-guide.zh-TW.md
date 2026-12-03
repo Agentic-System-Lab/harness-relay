@@ -206,7 +206,7 @@ src/
     memberLimits.ts        團隊編輯器中成員自己的上限：哪些 CLI 有、它的單位與範圍、讀取輸入的值
     native.ts              NativeSetupPanel 的純邏輯：各 CLI 的分頁與數量、勾選個別項目、執行時不載入幾項、設定是否已變更；以及「Subagent 與 workflow」框（CliFeatures）的
     usage.ts               UsagePanel 的純邏輯：額度的名稱、剩下多少、長條的顏色、何時重置、點數，以及帳號沒有額度的原因
-    route.ts               前端放在網址 hash 的路由：#/（首頁）、#/new（新對話）、#/schedule、#/c/<id>、#/settings/<區塊>，以及常用 App 或工具庫的某一列：#/settings/apps/<列> 或 #/settings/tools/<列>（APPS_ITEMS、LIBRARY_ITEMS；由 openItem() 展開）
+    route.ts               前端放在網址 hash 的路由：#/（首頁）、#/new（新對話）、#/schedule、#/c/<id>（及 #/c/<id>/<messageId> 捲動到指定回覆）、#/settings/<區塊>，以及常用 App 或工具庫的某一列：#/settings/apps/<列> 或 #/settings/tools/<列>（APPS_ITEMS、LIBRARY_ITEMS；由 openItem() 展開）
     voice.ts               語音輸入的純邏輯：WAV 編碼、靜音判斷、把辨識結果插入游標處、安裝進度
     recorder.ts            在瀏覽器錄音，解碼成 16 kHz 單聲道
     useVoice.ts            語音輸入狀態的 hook（安裝時輪詢）

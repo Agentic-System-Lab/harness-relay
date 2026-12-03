@@ -10,7 +10,7 @@ export type Route =
   | { page: 'home' }
   | { page: 'new'; group?: string }
   | { page: 'schedule' }
-  | { page: 'chat'; id: string }
+  | { page: 'chat'; id: string; messageId?: string }
   | { page: 'task'; id: string }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
 
@@ -95,7 +95,19 @@ export const isAgentSection = (section: SettingsSection): section is Provider =>
 
 export function routeFromHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
-  if (h.startsWith('c/')) return { page: 'chat', id: h.slice(2) };
+  if (h.startsWith('c/')) {
+    const rest = h.slice(2);
+    const slash = rest.indexOf('/');
+    if (slash < 0) return rest ? { page: 'chat', id: rest } : { page: 'home' };
+    const id = rest.slice(0, slash);
+    const msg = rest.slice(slash + 1);
+    if (!id) return { page: 'home' };
+    try {
+      return msg ? { page: 'chat', id, messageId: decodeURIComponent(msg) } : { page: 'chat', id };
+    } catch {
+      return { page: 'chat', id };
+    }
+  }
   if (h.startsWith('task/') && h.length > 'task/'.length) {
     try {
       return { page: 'task', id: decodeURIComponent(h.slice('task/'.length)) };
@@ -127,7 +139,7 @@ export function routeFromHash(hash: string): Route {
 }
 
 export function hashFor(r: Route): string {
-  if (r.page === 'chat') return `#/c/${r.id}`;
+  if (r.page === 'chat') return r.messageId ? `#/c/${r.id}/${encodeURIComponent(r.messageId)}` : `#/c/${r.id}`;
   if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}`;
   if (r.page === 'settings') {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;

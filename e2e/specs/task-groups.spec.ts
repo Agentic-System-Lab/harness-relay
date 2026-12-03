@@ -399,6 +399,16 @@ test.describe('projects', () => {
     await expect(done.locator('time').first()).toHaveAttribute('datetime', created!);
     await expect(done.locator('time').nth(1)).toHaveAttribute('datetime', new Date(savedCard.updatedAt).toISOString());
 
+    // Clicking an agent-created card opens its thread directly at the message that wrote it.
+    const doing = page.getByRole('region', { name: 'In progress' });
+    const emailCard = doing.locator('.task-card').filter({ hasText: 'The users table has an email column' });
+    const metaBox = (await emailCard.locator('.task-card-meta').boundingBox())!;
+    await page.mouse.click(metaBox.x + metaBox.width / 2, metaBox.y + metaBox.height / 2);
+    await expect(page).toHaveURL(new RegExp(`#/c/${schema}/.+`));
+    const targetMsgId = new URL(page.url()).hash.split('/')[3]!;
+    await expect(page.locator(`#msg-${targetMsgId}`)).toBeVisible();
+    await expect(page.locator(`#msg-${targetMsgId}`)).toHaveClass(/flash/);
+
     // API's member gets the task and the message at its next turn; then it no longer waits.
     await page.goto(`${relay.base}/#/c/${apiChat}`);
     const purposeNote = page.locator('.messages-inner > .task-purpose-note');

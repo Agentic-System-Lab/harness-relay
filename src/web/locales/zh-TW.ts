@@ -929,6 +929,7 @@ export const zhTW = {
     noRecipients: '建立任務後，就能傳送專案訊息。',
     chooseRecipient: '請重新選擇收件任務',
     editCard: (title: string) => `編輯「${title}」`,
+    openCard: (title: string) => `打開「${title}」對應的對話`,
     cardNotes: '說明（選填）',
     cardCreated: '建立時間',
     cardUpdated: '更新時間',

@@ -206,7 +206,7 @@ src/
     memberLimits.ts        a member's own limit in the team editor: which CLIs have one, its unit and bounds, what is typed read
     native.ts              NativeSetupPanel's pure logic: each CLI's tabs and their counts, ticking single items, what its runs leave out, whether it changed; and the Subagents and workflows box's (CliFeatures)
     usage.ts               UsagePanel's pure logic: a limit's name, what is left of it, its bar's colour, when it starts over, the credits, why an account has no limits
-    route.ts               the client's routes in the URL hash: #/ (home), #/new (New chat), #/schedule, #/c/<id>, #/settings/<section>, and a row of Common apps or the tool library, #/settings/apps/<row> or #/settings/tools/<row> (APPS_ITEMS, LIBRARY_ITEMS; openItem() opens it)
+    route.ts               the client's routes in the URL hash: #/ (home), #/new (New chat), #/schedule, #/c/<id> (and #/c/<id>/<messageId> to scroll to a reply), #/settings/<section>, and a row of Common apps or the tool library, #/settings/apps/<row> or #/settings/tools/<row> (APPS_ITEMS, LIBRARY_ITEMS; openItem() opens it)
     voice.ts               voice input's pure logic: WAV encoding, silence, inserting the transcript, install progress
     recorder.ts            microphone recording in the browser, decoded to 16 kHz mono
     useVoice.ts            the voice status hook (polls while an install runs)

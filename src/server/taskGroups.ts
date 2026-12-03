@@ -92,9 +92,11 @@ export function applyTaskOps(
   ops: readonly TaskOp[],
   now = Date.now(),
   known: readonly string[] = [],
+  messageId?: string,
 ): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
   const group = store.taskGroupOf(conv.id);
   if (!group) return undefined;
+  const source = messageId ? { threadId: conv.id, messageId } : undefined;
   // What an agent writes for the other threads (to their prompts, maybe another maker's model, and the
   // board) with secrets blanked first: keys in their makers' formats, and the values this thread knows
   // are secret (`known`: its `.env` files, its run's environment, its folder's saved secrets). A password
@@ -189,6 +191,7 @@ export function applyTaskOps(
           ...(notes && !kept ? { notes } : {}),
           ...(op.status ? { status: op.status } : {}),
           ...(threadId !== undefined ? { threadId } : {}),
+          ...(source ? { source } : {}),
         },
         now,
         'agent',
@@ -218,6 +221,7 @@ export function applyTaskOps(
         ...(notes ? { notes } : {}),
         status: op.status ?? 'todo',
         ...(threadId === undefined ? { threadId: conv.id } : threadId ? { threadId } : {}),
+        ...(source ? { source } : {}),
         author: { kind: 'agent', name: agent.name, threadId: conv.id },
       },
       now,

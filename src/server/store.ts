@@ -357,6 +357,8 @@ interface TaskCardRow {
   notes_by: string | null;
   status: string;
   conversation_id: string | null;
+  source_thread_id: string | null;
+  source_message_id: string | null;
   author: string;
   created_at: number;
   updated_at: number;
@@ -377,6 +379,9 @@ function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
     ...(r.notes ? { notes: r.notes, notesBy: r.notes_by === 'agent' ? 'agent' : 'user' } : {}),
     status,
     ...(r.conversation_id && threads.has(r.conversation_id) ? { threadId: r.conversation_id } : {}),
+    ...(r.source_thread_id && r.source_message_id && threads.has(r.source_thread_id)
+      ? { source: { threadId: r.source_thread_id, messageId: r.source_message_id } }
+      : {}),
     author: author.kind === 'agent' && typeof author.name === 'string' ? author : { kind: 'user' },
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -1639,6 +1644,7 @@ export class Store {
       this.db.prepare('UPDATE memories SET conversation_id = NULL, message_id = NULL WHERE conversation_id = ?').run(id);
       // Its task's cards are left to nobody; the messages it sent keep its title as it was.
       this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
+      this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
@@ -2306,6 +2312,9 @@ export class Store {
     const update = this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?");
     const left = this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE id = ?`);
     const unassign = this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE group_id = ? AND conversation_id = ?');
+    const clearSource = this.db.prepare(
+      'UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE group_id = ? AND source_thread_id = ?',
+    );
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
@@ -2318,6 +2327,7 @@ export class Store {
       }
       if (was.group_id !== null) {
         unassign.run(was.group_id, id);
+        clearSource.run(was.group_id, id);
         left.run(id);
       }
       update.run(groupId, id);
@@ -2747,7 +2757,14 @@ export class Store {
   /** A new card, at the end of its column; undefined when the board holds `TASK_LIMITS.cards` already. */
   addTaskCard(
     groupId: string,
-    card: { title: string; notes?: string; status: TaskCardStatus; threadId?: string; author: TaskAuthor },
+    card: {
+      title: string;
+      notes?: string;
+      status: TaskCardStatus;
+      threadId?: string;
+      source?: { threadId: string; messageId: string };
+      author: TaskAuthor;
+    },
     now = Date.now(),
   ): TaskCard | undefined {
     return transaction(this.db, () => {
@@ -2756,8 +2773,8 @@ export class Store {
       const id = this.newCardId();
       this.db
         .prepare(
-          `INSERT INTO task_cards (id, group_id, title, notes, notes_by, status, conversation_id, author, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
+          `INSERT INTO task_cards (id, group_id, title, notes, notes_by, status, conversation_id, source_thread_id, source_message_id, author, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
         )
         .run(
           id,
@@ -2767,6 +2784,8 @@ export class Store {
           nul(card.notes ? card.author.kind : undefined),
           card.status,
           nul(card.threadId),
+          nul(card.source?.threadId),
+          nul(card.source?.messageId),
           JSON.stringify(card.author),
           groupId,
           now,
@@ -2784,7 +2803,13 @@ export class Store {
   updateTaskCard(
     groupId: string,
     id: string,
-    change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null },
+    change: {
+      title?: string;
+      notes?: string;
+      status?: TaskCardStatus;
+      threadId?: string | null;
+      source?: { threadId: string; messageId: string };
+    },
     now = Date.now(),
     by: 'user' | 'agent' = 'user',
   ): TaskCard | undefined {
@@ -2800,9 +2825,11 @@ export class Store {
         (change.threadId === undefined || (change.threadId ?? undefined) === card.threadId)
       )
         return card;
+      const source = change.source ?? card.source;
       this.db
         .prepare(
-          `UPDATE task_cards SET title = ?, notes = ?, notes_by = ?, status = ?, conversation_id = ?, updated_at = ?,
+          `UPDATE task_cards SET title = ?, notes = ?, notes_by = ?, status = ?, conversation_id = ?,
+             source_thread_id = ?, source_message_id = ?, updated_at = ?,
              position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?) ELSE position END
            WHERE group_id = ? AND id = ?`,
         )
@@ -2812,6 +2839,8 @@ export class Store {
           nul(notes ? (notes === card.notes ? card.notesBy : by) : undefined),
           change.status ?? card.status,
           change.threadId === undefined ? nul(card.threadId) : change.threadId,
+          nul(source?.threadId),
+          nul(source?.messageId),
           now,
           moved ? 1 : 0,
           groupId,

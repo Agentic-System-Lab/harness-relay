@@ -808,6 +808,7 @@ function RelayApp() {
             focusComposer={focusChat === route.id}
             chooseBranch={chooseBranch}
             id={route.id}
+            messageId={route.messageId}
             providers={providers}
             catalog={catalog}
             conversations={loaded ? conversations : undefined}
