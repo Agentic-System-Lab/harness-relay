@@ -10,7 +10,7 @@
 
 ---
 
-[![Harness Relay 示範：新增群組並提問，首席 agent 把對話歸進群組並為這個問題設計團隊，確認後 Claude Code、Codex 與 Grok 閱讀程式碼並回答，接著的新問題也有自己的團隊，再到檔案瀏覽器裡看它們討論到的程式碼，最後用搜尋找回對話](docs/media/demo-zh-TW.webp)](docs/media/demo-zh-TW.mp4)
+[![Harness Relay 示範：新增群組並提問，首席 agent 把對話歸進群組並為這個問題設計團隊，確認後 Cursor、Codex 與 Grok 閱讀程式碼並回答，接著的新問題也有自己的團隊，再到檔案瀏覽器裡看它們討論到的程式碼，最後用搜尋找回對話](docs/media/demo-zh-TW.webp)](docs/media/demo-zh-TW.mp4)
 
 一個在本機執行的任務助理，讓真正的 **Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）組成團隊：替每個 agent 安排角色、決定輪流發言的方式，它們就會處理你的程式碼或任何問題，並且互相回應。
 
@@ -36,7 +36,7 @@
 
 這十二個範例只是起點。帶著好奇心，把自己想解決的問題交給團隊，探索更多可能性。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
 
-- **[一個 bug 三種修法，留下最好的](https://harnessrelay.app/zh-TW/use-cases/#fix-a-bug)**：在平行模式下，Claude Code、Codex 和 Grok 各在自己的 git worktree 裡修好失敗的測試；你看過差異，把其中一個套用到工作目錄。
+- **[一個 bug 三種修法，留下最好的](https://harnessrelay.app/zh-TW/use-cases/#fix-a-bug)**：在平行模式下，Cursor、Codex 和 Grok 各在自己的 git worktree 裡修好失敗的測試；你看過差異，把其中一個套用到工作目錄。
 - **[把客戶訪談變成產品規格](https://harnessrelay.app/zh-TW/use-cases/#product-spec)**：附上五份客戶訪談；在接力模式下，一位整理痛點，下一位寫 PRD，最後一位挑戰它；動筆之前，他們會先問你要先為哪一群客戶做。
 - **[讀完競品，再寫上市文案](https://harnessrelay.app/zh-TW/use-cases/#launch-copy)**：在唯讀模式下，agent 用 Harness Relay 自己的瀏覽器讀三家競品的價格頁，輪流寫出標語和上市貼文；再分支對話試另一種語氣。
 - **[月結對帳：三份各自對，再比對](https://harnessrelay.app/zh-TW/use-cases/#reconcile-accounts)**：附上銀行對帳單和現金帳；在平行模式下，三位 agent 各自唯讀對帳，首席 agent 審閱比對每位的結果，標出該由你親自確認的事。
@@ -47,7 +47,7 @@
 - **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：每位 agent，連首席 agent 在內，都跑在你自己 vLLM 上的 Qwen3.8 27B；在接力模式下，一位改掉廠商草稿中每一條偏離審閱準則的條款，下一位檢查每處修改，最後一位寫說明，回覆的差異就是修訂紀錄。
 - **[告警一響，就開始排查](https://harnessrelay.app/zh-TW/use-cases/#triage-an-alert)**：有 webhook 的自動任務，每次監控系統呼叫就開一段新對話；agent 唯讀地讀告警、log 和部署紀錄，找出最可能的原因，完成時鈴鐺會通知你。
 - **[易用性測試前，先審一輪畫面](https://harnessrelay.app/zh-TW/use-cases/#design-review)**：附上三張截圖；在平行模式下，每位 agent 從自己的角度（無障礙、版面、文字）唯讀審查，列出最該先改的問題。
-- **[英文一改，譯文就跟上](https://harnessrelay.app/zh-TW/use-cases/#translate-strings)**：自動任務等 `locales/en.json` 變動；在接力模式下，Cursor 把新字串翻成繁體中文和日文，Copilot 不看英文把它們翻回英文，Claude Code 對照檢查，你在回覆中途補充的訊息也會送到他們手上。
+- **[英文一改，譯文就跟上](https://harnessrelay.app/zh-TW/use-cases/#translate-strings)**：自動任務等 `locales/en.json` 變動；在接力模式下，Cursor 把新字串翻成繁體中文和日文，Grok 不看英文把它們翻回英文，Antigravity 對照檢查，你在回覆中途補充的訊息也會送到他們手上。
 
 ## 功能
 

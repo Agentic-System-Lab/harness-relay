@@ -164,12 +164,12 @@ describe('the use cases', () => {
       }
     }
     // Their agents need Harness Relay's browser or mail tools, which Grok gets in full access only.
-    expect(useCase('launch-copy').providers).toEqual(['claude', 'codex']);
-    expect(useCase('collect-payments').providers).toEqual(['claude', 'codex']);
+    expect(useCase('launch-copy').providers).toEqual(['cursor', 'codex']);
+    expect(useCase('collect-payments').providers).toEqual(['cursor', 'codex']);
     // The call brief's Grok gets no tools there: it argues from what the others found.
-    expect(useCase('call-brief').providers).toEqual(['claude', 'codex', 'grok']);
-    // Cursor translates (the recording was made with Cursor, Copilot and Claude Code).
-    expect(useCase('translate-strings').providers).toEqual(['cursor', 'copilot', 'claude']);
+    expect(useCase('call-brief').providers).toEqual(['antigravity', 'codex', 'grok']);
+    // Cursor translates (the recording was made with Cursor, Grok and Antigravity).
+    expect(useCase('translate-strings').providers).toEqual(['cursor', 'grok', 'antigravity']);
     // What each one quotes on the page: the question, or an automation's message.
     for (const uc of USE_CASES) for (const lang of LANGS) expect(uc.text[lang].question ?? uc.text[lang].message, uc.slug).toBeTruthy();
   });

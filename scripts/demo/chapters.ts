@@ -58,7 +58,7 @@ export const RAILS: Record<DemoLang, RailSpec> = {
         at: 'q2-confirmed',
         kind: 'team',
         team: 'q2',
-        say: 'Architect drafts the README note in English and Chinese. Skeptic checks it against the code and asks for one more clause.',
+        say: 'Cursor drafts a short relay-mode paragraph for README.md.',
       },
       {
         at: 'files',
@@ -75,7 +75,7 @@ export const RAILS: Record<DemoLang, RailSpec> = {
       { at: 'start', kind: 'you', say: '新增群組「{group}」，再打開一個範本：團隊就是在範本裡設計的。' },
       { at: 'first-question', kind: 'you', say: '在「新對話」頁面輸入「接力模式的設計好嗎？」，送出第一個問題。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '依你的第一則訊息把對話歸進「{group}」，{plan}，並說明原因。' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '確認後{rounds}圓桌：依序讀程式碼，每位都接續並挑戰前面的說法。' },
+      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '確認後{rounds}：依序讀程式碼，每位都接續並挑戰前面的說法。' },
       {
         at: 'approval',
         kind: 'agent',
@@ -88,7 +88,7 @@ export const RAILS: Record<DemoLang, RailSpec> = {
         at: 'q2-confirmed',
         kind: 'team',
         team: 'q2',
-        say: 'Analyst 起草中英文 README 的接力模式說明，Skeptic 對照程式碼逐句查證，標出只對了一部分的說法。',
+        say: 'Cursor 對照繁中 README 的用詞，寫出一段可直接刊用的接力模式說明。',
       },
       { at: 'files', kind: 'you', say: '打開「檔案」，直接在對話的資料夾裡看 orchestrator.ts 中接力模式交棒的程式碼。' },
       { at: 'search', kind: 'you', say: '搜尋「{term}」，依對話內容找回這段對話。' },

@@ -160,6 +160,7 @@ async function recordOne(o: Options, uc: UseCase, lang: DemoLang): Promise<void>
     log('Harness Relay on', server.base, 'in', prepared.cwd);
     try {
       await checkProviders(server.base, log, uc.providers, prepared.cwd);
+      await api(server.base, '/api/settings', { lead: { provider: 'codex' } }, 'PUT');
       await uc.setup?.(server.base, prepared, lang);
       let id = '';
       const frames = await recordSession(

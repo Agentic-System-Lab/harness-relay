@@ -285,8 +285,6 @@ async function newAutomation(
     /** Ask, rather than refuse, what an agent wants beyond its permission in the runs it starts (someone is watching this one). */
     askUnwatched?: boolean;
     permission?: Permission;
-    /** The chat's name, instead of the message's first line. */
-    title?: string;
   },
 ): Promise<string> {
   const { page, moveClick, mark, typeSlow } = s;
@@ -294,9 +292,10 @@ async function newAutomation(
   const f = T.schedule.flow;
   await s.moveTo(700, 420, 300);
   await sleep(1000);
-  // New automation, beside New chat. Its team waits to be confirmed (the recorder's browser keeps that
+  // New automation, under the ▾ menu beside New chat. Its team waits to be confirmed (the recorder's browser keeps that
   // choice), without lead review (off in every new one: the automations' runs are read when they come).
-  await moveClick(page.getByRole('button', { name: T.sidebar.newSchedule, exact: true }), { after: 900 });
+  await moveClick('.sidebar .new-more', { after: 300 });
+  await moveClick(page.getByRole('menuitem', { name: T.sidebar.newSchedule }), { after: 900 });
   const form = page.locator('.new-chat-page .schedule-form');
   await form.waitFor();
   await sleep(1200);
@@ -378,15 +377,10 @@ async function newAutomation(
   await sleep(1200);
   const more = form.locator('details.chat-options');
   const editLevel = o.permission && o.permission !== 'read-only' ? o.permission : undefined;
-  if (editLevel || o.title || o.webhook || o.newChat || o.askUnwatched) await unfold(s, more);
+  if (editLevel || o.webhook || o.newChat || o.askUnwatched) await unfold(s, more);
   if (editLevel) {
     await moveClick(more.getByRole('button', { name: T.permissions[editLevel].label, exact: true }), { after: 900 });
     mark('permission', { permission: editLevel });
-  }
-  if (o.title) {
-    await moveClick(more.locator('.title-input'), { after: 200 });
-    await typeSlow(o.title, 45);
-    await sleep(600);
   }
   if (o.webhook) {
     await moveClick(more.locator('label.check-row', { hasText: T.newSchedule.withHook }).locator('input'), { after: 700 });
@@ -522,7 +516,7 @@ async function sendOutbox(s: Session, max: number): Promise<number> {
 
 const fixABug: UseCase = {
   slug: 'fix-a-bug',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
   length: 75,
   poster: { at: 'diff', offset: 2.4, fallback: 'q1-answered' },
@@ -535,11 +529,11 @@ const fixABug: UseCase = {
   text: {
     en: {
       question:
-        'The tests fail: splitBill gains or loses a cent when the bill doesn’t divide evenly. Have Claude Code, Codex and Grok each fix it in parallel, each in the git worktree Harness Relay gives it, and run npm test there.',
+        'The tests fail: splitBill gains or loses a cent when the bill doesn’t divide evenly. Have Cursor, Codex and Grok each fix it in parallel, each in the git worktree Harness Relay gives it, and run npm test there.',
     },
     'zh-TW': {
       question:
-        '測試沒過：帳單無法整除時，splitBill 會多算或少算一分錢。請 Claude Code、Codex 和 Grok 平行修好它，每位在 Harness Relay 給它的 git worktree 裡修，並在那裡跑 npm test。',
+        '測試沒過：帳單無法整除時，splitBill 會多算或少算一分錢。請 Cursor、Codex 和 Grok 平行修好它，每位在 Harness Relay 給它的 git worktree 裡修，並在那裡跑 npm test。',
     },
   },
   async drive(s) {
@@ -618,7 +612,7 @@ const fixABug: UseCase = {
 
 const productSpec: UseCase = {
   slug: 'product-spec',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
   length: 80,
   poster: { at: 'files', offset: 4, fallback: 'q1-answered' },
@@ -631,12 +625,12 @@ const productSpec: UseCase = {
   text: {
     en: {
       question:
-        'Attached are five customer interviews; PRODUCT.md says who our customers are. Write a one-page PRD for next quarter’s feature in PRD.md, as a relay: Claude Code pulls out the pain points with quotes, Codex writes the PRD, Grok challenges its assumptions. Before anyone writes the PRD, ask me which customers to build for first.',
+        'Attached are five customer interviews; PRODUCT.md says who our customers are. Write a one-page PRD for next quarter’s feature in PRD.md, as a relay: Cursor pulls out the pain points with quotes, Codex writes the PRD, Grok challenges its assumptions. Before anyone writes the PRD, ask me which customers to build for first.',
       answer: 'Restaurants and cafés first: they are 141 of our 182 customers, and they leave four times as often as clinics.',
     },
     'zh-TW': {
       question:
-        '附件是五份客戶訪談，PRODUCT.md 寫了我們的客戶是誰。請用接力的方式，為下一季的功能寫一頁 PRD，存成 PRD.md：Claude Code 整理痛點並附上原話，Codex 寫 PRD，Grok 挑戰其中的假設。寫 PRD 之前，先問我要先為哪一群客戶做。',
+        '附件是五份客戶訪談，PRODUCT.md 寫了我們的客戶是誰。請用接力的方式，為下一季的功能寫一頁 PRD，存成 PRD.md：Cursor 整理痛點並附上原話，Codex 寫 PRD，Grok 挑戰其中的假設。寫 PRD 之前，先問我要先為哪一群客戶做。',
       answer: '先做餐廳和咖啡店：182 家客戶裡有 141 家是他們，而且他們流失的比例是診所的四倍。',
     },
   },
@@ -686,7 +680,7 @@ const productSpec: UseCase = {
 
 const launchCopy: UseCase = {
   slug: 'launch-copy',
-  providers: ['claude', 'codex'],
+  providers: ['cursor', 'codex'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'q1-answered', offset: 2, fallback: 'q1-answered' },
@@ -713,18 +707,18 @@ const launchCopy: UseCase = {
     };
   },
   async setup(base) {
-    await api(base, '/api/tools', { relayTools: { browser: ['claude', 'codex'] } }, 'PUT');
+    await api(base, '/api/tools', { relayTools: { browser: ['cursor', 'codex'] } }, 'PUT');
   },
   start: NEW_CHAT,
   text: {
     en: {
       question:
-        'Our Studio plan launches on 1 December; LAUNCH.md says what it does and costs. With Harness Relay’s browser, Claude Code and Codex read the three competitors’ pricing pages listed there, then take turns on three taglines and a 100-word launch post that say what we do that they don’t.',
+        'Our Studio plan launches on 1 December; LAUNCH.md says what it does and costs. With Harness Relay’s browser, Cursor and Codex read the three competitors’ pricing pages listed there, then take turns on three taglines and a 100-word launch post that say what we do that they don’t.',
       followUp: 'Now the Instagram version of the launch post: playful, under 60 words, three hashtags, for podcasters just starting out.',
     },
     'zh-TW': {
       question:
-        '我們的 Studio 方案 12 月 1 日上市，LAUNCH.md 寫了它的功能和價格。請 Claude Code 和 Codex 用 Harness Relay 的瀏覽器讀完裡面列的三個競品價格頁，再輪流寫出三句標語和一篇 150 字的上市貼文，說出我們有、他們沒有的地方。',
+        '我們的 Studio 方案 12 月 1 日上市，LAUNCH.md 寫了它的功能和價格。請 Cursor 和 Codex 用 Harness Relay 的瀏覽器讀完裡面列的三個競品價格頁，再輪流寫出三句標語和一篇 150 字的上市貼文，說出我們有、他們沒有的地方。',
       followUp: '再寫一版 Instagram 用的上市貼文：輕鬆有趣、80 字以內、三個 hashtag，給剛開始做 podcast 的人看。',
     },
   },
@@ -811,7 +805,7 @@ const launchCopy: UseCase = {
 
 const reconcile: UseCase = {
   slug: 'reconcile-accounts',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['antigravity', 'codex', 'grok'],
   approvals: 'allow',
   length: 75,
   poster: { at: 'review', offset: 2, fallback: 'q1-answered' },
@@ -824,11 +818,11 @@ const reconcile: UseCase = {
   text: {
     en: {
       question:
-        'Close October for Harbor Bakery: reconcile the attached bank statement against the cash ledger. Have Claude Code, Codex and Grok each reconcile it on their own, then list every difference with its amount, whether it is a timing difference or an error, and the entry that fixes it.',
+        'Close October for Harbor Bakery: reconcile the attached bank statement against the cash ledger. Have Antigravity, Codex and Grok each reconcile it on their own, then list every difference with its amount, whether it is a timing difference or an error, and the entry that fixes it.',
     },
     'zh-TW': {
       question:
-        '幫港邊烘焙坊做 10 月的月結：把附件的銀行對帳單和現金帳對起來。請 Claude Code、Codex 和 Grok 各自獨立對帳，再列出每一筆差異：金額、是時間差還是錯誤，以及要做的調整分錄。',
+        '幫港邊烘焙坊做 10 月的月結：把附件的銀行對帳單和現金帳對起來。請 Antigravity、Codex 和 Grok 各自獨立對帳，再列出每一筆差異：金額、是時間差還是錯誤，以及要做的調整分錄。',
     },
   },
   async drive(s, p) {
@@ -888,7 +882,7 @@ const mailServers = new Map<string, { imap: number; smtp: number }>();
 
 const collectPayments: UseCase = {
   slug: 'collect-payments',
-  providers: ['claude', 'codex'],
+  providers: ['cursor', 'codex'],
   approvals: 'allow',
   length: 90,
   poster: { at: 'progress', offset: 1.5, fallback: 'q1-answered' },
@@ -935,18 +929,18 @@ const collectPayments: UseCase = {
       },
       'PUT',
     );
-    await api(base, '/api/tools', { relayTools: { mail: ['claude', 'codex'] } }, 'PUT');
+    await api(base, '/api/tools', { relayTools: { mail: ['cursor', 'codex'] } }, 'PUT');
   },
   start: NEW_CHAT,
   text: {
     en: {
       message:
-        'Every weekday at 09:00, with Harness Relay’s mail tools: check the mail since the last run for payments and replies about the overdue invoices in INVOICES.md. Write each client whose invoice is still unpaid, with no date agreed, a short and friendly reminder with mail_send; answer any client who proposed a plan, agreeing to it. Each mail waits in my outbox until I press Send. Claude Code reads the mail, Codex keeps the tally against INVOICES.md.',
+        'Every weekday at 09:00, with Harness Relay’s mail tools: check the mail since the last run for payments and replies about the overdue invoices in INVOICES.md. Write each client whose invoice is still unpaid, with no date agreed, a short and friendly reminder with mail_send; answer any client who proposed a plan, agreeing to it. Each mail waits in my outbox until I press Send. Cursor reads the mail, Codex keeps the tally against INVOICES.md.',
       goal: 'Each overdue invoice in INVOICES.md is paid in full, or its client agreed in writing to a date to pay it.',
     },
     'zh-TW': {
       message:
-        '每個工作日 09:00，用 Harness Relay 的郵件工具：從上次執行以來的信裡，找 INVOICES.md 裡逾期發票的入帳通知和客戶回覆。還沒付款、也還沒約好日期的客戶，用 mail_send 寫一封簡短友善的提醒；有客戶提出付款方式的，回信同意。每封信都在我的待送出匣等我按「送出」。Claude Code 讀信，Codex 對照 INVOICES.md 記帳。',
+        '每個工作日 09:00，用 Harness Relay 的郵件工具：從上次執行以來的信裡，找 INVOICES.md 裡逾期發票的入帳通知和客戶回覆。還沒付款、也還沒約好日期的客戶，用 mail_send 寫一封簡短友善的提醒；有客戶提出付款方式的，回信同意。每封信都在我的待送出匣等我按「送出」。Cursor 讀信，Codex 對照 INVOICES.md 記帳。',
       goal: 'INVOICES.md 裡的每張逾期發票都已經付清，或是客戶已經用書面同意了付款的日期。',
     },
   },
@@ -1045,7 +1039,7 @@ const renewalServers = new Map<string, { imap: number; smtp: number; calendar: s
 
 const callBrief: UseCase = {
   slug: 'call-brief',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['antigravity', 'codex', 'grok'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'q1-answered', offset: 2, fallback: 'opened' },
@@ -1092,17 +1086,17 @@ const callBrief: UseCase = {
       'PUT',
     );
     // Grok has Harness Relay's tools in full access only: it argues from what the others found.
-    await api(base, '/api/tools', { relayTools: { mail: ['claude', 'codex'], calendar: ['claude', 'codex'] } }, 'PUT');
+    await api(base, '/api/tools', { relayTools: { mail: ['antigravity', 'codex'], calendar: ['antigravity', 'codex'] } }, 'PUT');
   },
   start: NEW_CHAT,
   text: {
     en: {
       message:
-        'Thirty minutes before each customer call on my calendar: with Harness Relay’s calendar and mail tools, see who is coming, the notes of our last meeting with them and our latest mail with them; then read their notes and weekly usage in accounts/, and PRICING.md. Give me a one-page brief: what they asked for last time, how their usage is trending, the three hardest questions they are likely to ask, each with an answer PRICING.md allows, and the one thing to ask for on this call. Claude Code reads the calendar and the mail, Codex works out the usage numbers, and Grok plays their CFO in the second round and asks the hard questions.',
+        'Thirty minutes before each customer call on my calendar: with Harness Relay’s calendar and mail tools, see who is coming, the notes of our last meeting with them and our latest mail with them; then read their notes and weekly usage in accounts/, and PRICING.md. Give me a one-page brief: what they asked for last time, how their usage is trending, the three hardest questions they are likely to ask, each with an answer PRICING.md allows, and the one thing to ask for on this call. Antigravity reads the calendar and the mail, Codex works out the usage numbers, and Grok plays their CFO in the second round and asks the hard questions.',
     },
     'zh-TW': {
       message:
-        '行事曆上每場客戶會議開始前 30 分鐘：用 Harness Relay 的行事曆和郵件工具，看這場有誰參加、我們和他們上次開會的紀錄，以及最近和他們往來的信；再讀 accounts/ 裡這家客戶的筆記和每週使用量，以及 PRICING.md。給我一頁會前簡報：他們上次要什麼、使用量怎麼走、他們最可能問的三個難題，每題附上 PRICING.md 允許的回答，以及這場會議我該爭取的一件事。Claude Code 讀行事曆和信，Codex 算使用量，Grok 在第二輪扮演他們的財務長，提出難題。',
+        '行事曆上每場客戶會議開始前 30 分鐘：用 Harness Relay 的行事曆和郵件工具，看這場有誰參加、我們和他們上次開會的紀錄，以及最近和他們往來的信；再讀 accounts/ 裡這家客戶的筆記和每週使用量，以及 PRICING.md。給我一頁會前簡報：他們上次要什麼、使用量怎麼走、他們最可能問的三個難題，每題附上 PRICING.md 允許的回答，以及這場會議我該爭取的一件事。Antigravity 讀行事曆和信，Codex 算使用量，Grok 在第二輪扮演他們的財務長，提出難題。',
     },
   },
   async drive(s, p) {
@@ -1111,7 +1105,6 @@ const callBrief: UseCase = {
       message: this.text[s.lang]!.message!,
       calendar: { minutes: 30, title: CALL_TITLE[s.lang] },
       newChat: true,
-      title: s.lang === 'en' ? 'Customer call briefs' : '客戶會議簡報',
     });
     const plan = await s.designAndConfirm(id, 'q1');
     await sleep(1500);
@@ -1203,7 +1196,7 @@ const callBrief: UseCase = {
 
 const literatureReview: UseCase = {
   slug: 'literature-review',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
   length: 75,
   poster: { at: 'review', offset: 2, fallback: 'q1-answered' },
@@ -1216,11 +1209,11 @@ const literatureReview: UseCase = {
   text: {
     en: {
       question:
-        'Read BRIEF.md. What does the research say about four-day weeks: output, burnout and teams that serve customers every day? Have Claude Code, Codex and Grok each find the trials and studies themselves, debate how strong the evidence is, and give leadership a one-page summary with a link to every source.',
+        'Read BRIEF.md. What does the research say about four-day weeks: output, burnout and teams that serve customers every day? Have Cursor, Codex and Grok each find the trials and studies themselves, debate how strong the evidence is, and give leadership a one-page summary with a link to every source.',
     },
     'zh-TW': {
       question:
-        '先讀 BRIEF.md。關於四天工作週的產出、過勞，以及每天服務客戶的團隊，研究怎麼說？請 Claude Code、Codex 和 Grok 各自找試行計畫和研究，辯論證據有多可靠，再給主管一頁摘要，每個來源都附上連結。',
+        '先讀 BRIEF.md。關於四天工作週的產出、過勞，以及每天服務客戶的團隊，研究怎麼說？請 Cursor、Codex 和 Grok 各自找試行計畫和研究，辯論證據有多可靠，再給主管一頁摘要，每個來源都附上連結。',
     },
   },
   async drive(s) {
@@ -1257,7 +1250,7 @@ const literatureReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Claude writes the one-page summary: the evidence is stronger for less burnout than for output or support coverage. Codex and Grok send corrections.',
+        say: 'Cursor writes the one-page summary: the evidence is stronger for less burnout than for output or support coverage. Codex and Grok send corrections.',
       },
       {
         at: 'review',
@@ -1277,7 +1270,7 @@ const literatureReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Claude 交出附來源的主管摘要：倦怠下降的證據中等，產出和客服人力的證據都弱，建議分批試行、事先寫好停損條件。',
+        say: 'Cursor 交出附來源的主管摘要：倦怠下降的證據中等，產出和客服人力的證據都弱，建議分批試行、事先寫好停損條件。',
       },
       {
         at: 'review',
@@ -1294,7 +1287,7 @@ const literatureReview: UseCase = {
 
 const writeAQuiz: UseCase = {
   slug: 'write-a-quiz',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['antigravity', 'codex', 'grok'],
   approvals: 'allow',
   length: 80,
   poster: { at: 'files', offset: 4, fallback: 'q1-answered' },
@@ -1307,11 +1300,11 @@ const writeAQuiz: UseCase = {
   text: {
     en: {
       question:
-        'Attached is chapter 5 for my grade 8 class. Make a 10-question quiz from it, as a relay: Claude Code writes quiz.md (4 easy, 4 medium, 2 hard) and answer-key.md; Grok takes the quiz as a student would, without opening the answer key; Codex marks Grok’s answers and sends any question a student could misread back to Claude Code to rewrite.',
+        'Attached is chapter 5 for my grade 8 class. Make a 10-question quiz from it, as a relay: Antigravity writes quiz.md (4 easy, 4 medium, 2 hard) and answer-key.md; Grok takes the quiz as a student would, without opening the answer key; Codex marks Grok’s answers and sends any question a student could misread back to Antigravity to rewrite.',
     },
     'zh-TW': {
       question:
-        '附件是我八年級班上的第五章。請用接力的方式出一份 10 題的小考：Claude Code 寫 quiz.md（4 題簡單、4 題中等、2 題難）和 answer-key.md；Grok 像學生一樣作答，不打開解答；Codex 批改 Grok 的答案，學生可能誤解的題目退回給 Claude Code 改寫。',
+        '附件是我八年級班上的第五章。請用接力的方式出一份 10 題的小考：Antigravity 寫 quiz.md（4 題簡單、4 題中等、2 題難）和 answer-key.md；Grok 像學生一樣作答，不打開解答；Codex 批改 Grok 的答案，學生可能誤解的題目退回給 Antigravity 改寫。',
     },
   },
   async drive(s, p) {
@@ -1344,7 +1337,7 @@ const writeAQuiz: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Grok scores 10 out of 10. Codex still sends back two questions a student could misread; Claude rewrites them and the answer key.',
+        say: 'Grok scores 10 out of 10. Codex still sends back two questions a student could misread; Antigravity rewrites them and the answer key.',
       },
       { at: 'files', kind: 'you', say: 'Open quiz.md in Files, rendered as the class will read it.' },
       { at: 'zip', kind: 'you', say: 'Download the folder as a ZIP file: the quiz and its answer key together.' },
@@ -1359,7 +1352,7 @@ const writeAQuiz: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Grok 拿到 100 分，但對第 7 題的措辭有疑問。Codex 退回第 6、7 題；Claude 改寫、Grok 重答後，Codex 再抓出解答表漏改一處。',
+        say: 'Grok 拿到 100 分，但對第 7 題的措辭有疑問。Codex 退回第 6、7 題；Antigravity 改寫、Grok 重答後，Codex 再抓出解答表漏改一處。',
       },
       { at: 'files', kind: 'you', say: '在「檔案」打開 quiz.md，看學生拿到時的樣子。' },
       { at: 'zip', kind: 'you', say: '把資料夾下載成 ZIP 檔：考卷和解答一起帶走。' },
@@ -1530,7 +1523,7 @@ const contractReview: UseCase = {
 
 const triageAlert: UseCase = {
   slug: 'triage-an-alert',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
   length: 80,
   poster: { at: 'inbox', offset: 1.5, fallback: 'q1-answered' },
@@ -1543,11 +1536,11 @@ const triageAlert: UseCase = {
   text: {
     en: {
       message:
-        'Our monitoring calls this automation’s webhook when an alert fires. Read the alert, then logs/, DEPLOYS.md and RUNBOOK.md, and tell the on-call engineer the likely cause, how sure you are, and the first thing to do. Claude Code reads the logs, Codex checks the deploys, Grok argues against their conclusion before they settle on one.',
+        'Our monitoring calls this automation’s webhook when an alert fires. Read the alert, then logs/, DEPLOYS.md and RUNBOOK.md, and tell the on-call engineer the likely cause, how sure you are, and the first thing to do. Cursor reads the logs, Codex checks the deploys, Grok argues against their conclusion before they settle on one.',
     },
     'zh-TW': {
       message:
-        '告警觸發時，我們的監控系統會呼叫這個自動任務的 webhook。請讀告警內容，再讀 logs/、DEPLOYS.md 和 RUNBOOK.md，告訴值班工程師最可能的原因、有多確定，以及第一步該做什麼。Claude Code 讀 log，Codex 查部署紀錄，Grok 在他們定案前先唱反調。',
+        '告警觸發時，我們的監控系統會呼叫這個自動任務的 webhook。請讀告警內容，再讀 logs/、DEPLOYS.md 和 RUNBOOK.md，告訴值班工程師最可能的原因、有多確定，以及第一步該做什麼。Cursor 讀 log，Codex 查部署紀錄，Grok 在他們定案前先唱反調。',
     },
   },
   async drive(s) {
@@ -1627,7 +1620,7 @@ const triageAlert: UseCase = {
 
 const designReview: UseCase = {
   slug: 'design-review',
-  providers: ['claude', 'codex', 'grok'],
+  providers: ['antigravity', 'codex', 'grok'],
   approvals: 'allow',
   length: 75,
   poster: { at: 'asked', offset: 2, fallback: 'q1-answered' },
@@ -1657,11 +1650,11 @@ const designReview: UseCase = {
   text: {
     en: {
       question:
-        'Here are the three sign-up screens of our app, before Thursday’s usability test. Have Claude Code look at accessibility, Codex at layout and visual hierarchy, and Grok at the words on screen, each on its own; then give me the five issues to fix first, each with its screen and a fix.',
+        'Here are the three sign-up screens of our app, before Thursday’s usability test. Have Antigravity look at accessibility, Codex at layout and visual hierarchy, and Grok at the words on screen, each on its own; then give me the five issues to fix first, each with its screen and a fix.',
     },
     'zh-TW': {
       question:
-        '這是我們 app 的三張註冊畫面，星期四要做易用性測試。請 Claude Code 看無障礙、Codex 看版面與視覺層次、Grok 看畫面上的文字，各自獨立看；最後給我最該先改的五個問題，每個都標出是哪張畫面，並附上改法。',
+        '這是我們 app 的三張註冊畫面，星期四要做易用性測試。請 Antigravity 看無障礙、Codex 看版面與視覺層次、Grok 看畫面上的文字，各自獨立看；最後給我最該先改的五個問題，每個都標出是哪張畫面，並附上改法。',
     },
   },
   async drive(s, p) {
@@ -1713,7 +1706,7 @@ const designReview: UseCase = {
 
 const translateStrings: UseCase = {
   slug: 'translate-strings',
-  providers: ['cursor', 'copilot', 'claude'],
+  providers: ['cursor', 'grok', 'antigravity'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'diff', offset: 4, fallback: 'q1-answered' },
@@ -1726,12 +1719,12 @@ const translateStrings: UseCase = {
   text: {
     en: {
       message:
-        'When locales/en.json changes: translate each string that was added or changed into locales/zh-TW.json and locales/ja.json, following GLOSSARY.md, and keep every {placeholder}, plural and tag as it is. As a relay: Cursor translates; Copilot reads only the two translations, never en.json, and translates them back into English; Claude Code compares the back-translations with en.json, checks the placeholders and the button lengths, and sends any string whose meaning drifted back to Cursor to fix.',
+        'When locales/en.json changes: translate each string that was added or changed into locales/zh-TW.json and locales/ja.json, following GLOSSARY.md, and keep every {placeholder}, plural and tag as it is. As a relay: Cursor translates; Grok reads only the two translations, never en.json, and translates them back into English; Antigravity compares the back-translations with en.json, checks the placeholders and the button lengths, and sends any string whose meaning drifted back to Cursor to fix.',
       note: 'One more thing: Snooze is 稍後提醒 in zh-TW and あとで in Japanese, as in our iOS app.',
     },
     'zh-TW': {
       message:
-        'locales/en.json 一有變動：把新增或改過的字串翻成 locales/zh-TW.json 和 locales/ja.json，遵守 GLOSSARY.md，每個 {placeholder}、複數規則和標籤都原樣保留。用接力的方式：Cursor 翻譯；Copilot 只讀兩份譯文、不打開 en.json，把它們回譯成英文；Claude Code 比對回譯和 en.json，檢查 placeholder 和按鈕長度，意思跑掉的字串退回給 Cursor 修正。',
+        'locales/en.json 一有變動：把新增或改過的字串翻成 locales/zh-TW.json 和 locales/ja.json，遵守 GLOSSARY.md，每個 {placeholder}、複數規則和標籤都原樣保留。用接力的方式：Cursor 翻譯；Grok 只讀兩份譯文、不打開 en.json，把它們回譯成英文；Antigravity 比對回譯和 en.json，檢查 placeholder 和按鈕長度，意思跑掉的字串退回給 Cursor 修正。',
       note: '補充一下：Snooze 在繁中用「稍後提醒」，日文用「あとで」，跟我們的 iOS 版一致。',
     },
   },
@@ -1743,7 +1736,6 @@ const translateStrings: UseCase = {
       file: 'locales/en.json',
       askUnwatched: true,
       permission: 'edit',
-      title: s.lang === 'en' ? 'Fernway strings' : 'Fernway 字串',
     });
     const plan = await s.designAndConfirm(id, 'q1');
     await sleep(1500);
@@ -1806,7 +1798,7 @@ const translateStrings: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Translated, translated back without the English, then checked: your note fixes Snooze, and Claude Code sends two Japanese strings back.',
+        say: 'Translated, translated back without the English, then checked: your note fixes Snooze, and Antigravity sends two Japanese strings back.',
       },
       { at: 'diff', kind: 'you', say: 'Open @{diff:agent}’s diff: only the new strings, each placeholder kept.' },
     ],
@@ -1824,7 +1816,7 @@ const translateStrings: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Copilot 回譯後，Claude Code 退回三個字串，包括 Snooze 的繁中用詞；Cursor 修正後，七個字串全部通過。',
+        say: 'Grok 回譯後，Antigravity 退回三個字串，包括 Snooze 的繁中用詞；Cursor 修正後，七個字串全部通過。',
       },
       { at: 'diff', kind: 'you', say: '打開 @{diff:agent} 的差異：只動了新字串，每個 placeholder 都保留。' },
     ],

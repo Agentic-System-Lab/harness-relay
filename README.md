@@ -10,7 +10,7 @@
 
 ---
 
-[![Harness Relay demo: you create a group and ask a question, the lead agent sorts the chat into the group and designs a team for the question, you confirm it, Claude Code, Codex and Grok read the code and answer, a follow-up question gets a team of its own, you open the code they discussed in the file browser, and a search finds the chat again](docs/media/demo-en.webp)](docs/media/demo-en.mp4)
+[![Harness Relay demo: you create a group and ask a question, the lead agent sorts the chat into the group and designs a team for the question, you confirm it, Cursor, Codex and Grok read the code and answer, a follow-up question gets a team of its own, you open the code they discussed in the file browser, and a search finds the chat again](docs/media/demo-en.webp)](docs/media/demo-en.mp4)
 
 A local task assistant: the real **Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code** CLIs, and five open-source coding agents (**OpenCode, Goose, Cline, OpenHands and Pi**) on the model backends you choose, make up your team. Give each a role, choose how they take turns, and they work on your code, or any question, and answer each other.
 
@@ -36,7 +36,7 @@ For each question, a lead agent picks the team from your templates (or adapts on
 
 These twelve examples are just a starting point. Bring your curiosity and a task of your own, and see what else your team can do. Each example has a recording of the real run, with chapters, on the [website](https://harnessrelay.app/use-cases/).
 
-- **[Fix a bug three ways, keep the best one](https://harnessrelay.app/use-cases/#fix-a-bug)**: in parallel mode, Claude Code, Codex and Grok each fix a failing test in a git worktree of its own; you read the diffs and apply one to your working directory.
+- **[Fix a bug three ways, keep the best one](https://harnessrelay.app/use-cases/#fix-a-bug)**: in parallel mode, Cursor, Codex and Grok each fix a failing test in a git worktree of its own; you read the diffs and apply one to your working directory.
 - **[Turn customer interviews into a spec](https://harnessrelay.app/use-cases/#product-spec)**: attach five customer interviews; in relay mode one agent pulls out the pain points, the next writes the PRD, the last challenges it, and before the PRD is written they ask you which customers come first.
 - **[Read the competition, then write the launch](https://harnessrelay.app/use-cases/#launch-copy)**: read-only, the agents read three competitors’ pricing pages in Harness Relay’s own browser and write taglines and a launch post in turn; a branch of the conversation tries another voice.
 - **[Close the month: three reconciliations, compared](https://harnessrelay.app/use-cases/#reconcile-accounts)**: attach a bank statement and a cash ledger; in parallel mode three agents reconcile them on their own, read-only, and lead review compares what each found and marks what to confirm yourself.
@@ -47,7 +47,7 @@ These twelve examples are just a starting point. Bring your curiosity and a task
 - **[Redline a contract, on your own model server](https://harnessrelay.app/use-cases/#contract-review)**: every agent, the lead agent included, runs on Qwen3.8 27B served by your own vLLM; in relay mode one edits each clause of a vendor’s draft that departs from your playbook, the next checks every edit, the last writes the memo, and the reply’s diff is the redline.
 - **[Triage an alert the moment it fires](https://harnessrelay.app/use-cases/#triage-an-alert)**: an automation with a webhook opens a new chat each time your monitoring calls it; read-only, the agents read the alert, the logs and the deploys and name the likely cause, and the bell tells you when they are done.
 - **[Review the screens before the usability test](https://harnessrelay.app/use-cases/#design-review)**: attach three screenshots; in parallel mode each agent reviews them from its own angle (accessibility, layout, the words), read-only, and lists the issues to fix first.
-- **[Translate the moment the English changes](https://harnessrelay.app/use-cases/#translate-strings)**: an automation waits for `locales/en.json` to change; in relay mode Cursor translates the new strings into Traditional Chinese and Japanese, Copilot translates them back without the English, and Claude Code checks them, while a note you send mid-reply reaches them.
+- **[Translate the moment the English changes](https://harnessrelay.app/use-cases/#translate-strings)**: an automation waits for `locales/en.json` to change; in relay mode Cursor translates the new strings into Traditional Chinese and Japanese, Grok translates them back without the English, and Antigravity checks them, while a note you send mid-reply reaches them.
 
 ## Features
 

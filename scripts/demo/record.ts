@@ -49,7 +49,7 @@ export const SCENARIOS: Record<DemoLang, Scenario> = {
     groupName: 'Design reviews',
     template: 'Three-way debate',
     question:
-      'Is relay mode a good design? Have Claude Code, Codex and Grok review how agents hand off to each other in this repository, and tell me what to change first.',
+      'Is relay mode a good design? Have Cursor, Codex and Grok review how agents hand off to each other in this repository, and tell me what to change first.',
     followup: 'Thanks. Now write a short note for the README that explains relay mode to new users.',
     files: /^Files$/,
     search: /^Search$/,
@@ -60,7 +60,7 @@ export const SCENARIOS: Record<DemoLang, Scenario> = {
     newGroup: /新群組/,
     groupName: '設計評審',
     template: '三方辯論',
-    question: '接力模式的設計好嗎？請 Claude Code、Codex 和 Grok 一起看這個 repository 裡 agent 之間怎麼交棒，告訴我最先該改哪裡。',
+    question: '接力模式的設計好嗎？請 Cursor、Codex 和 Grok 一起看這個 repository 裡 agent 之間怎麼交棒，告訴我最先該改哪裡。',
     followup: '謝謝。接著幫我寫一段放在 README 的簡短說明，向新使用者介紹接力模式。',
     files: /^檔案$/,
     search: /^搜尋$/,
@@ -83,7 +83,7 @@ export interface RecordOptions {
 }
 
 /** The CLIs the demo's first question asks for, one member each. */
-export const DEMO_PROVIDERS: readonly Provider[] = ['claude', 'codex', 'grok'];
+export const DEMO_PROVIDERS: readonly Provider[] = ['cursor', 'codex', 'grok'];
 
 /** Those CLIs installed and signed in, and Grok trusting the chat's folder, `cwd` (it asks otherwise, and the demo would stop there). */
 export function checkProviders(base: string, log: Log, cwd: string): Promise<void> {
@@ -108,8 +108,9 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       await moveTo(700, 420, 300);
       await sleep(1500);
 
-      // A group to sort chats into.
-      await moveClick(page.getByRole('button', { name: L.newGroup }), { after: 400 });
+      // A group to sort chats into (under the ▾ menu beside New chat).
+      await moveClick('.sidebar .new-more', { after: 300 });
+      await moveClick(page.getByRole('menuitem', { name: L.newGroup }), { after: 400 });
       await typeSlow(L.groupName, 60);
       await sleep(400);
       await page.keyboard.press('Enter');

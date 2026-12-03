@@ -25,6 +25,7 @@ import { join, resolve } from 'node:path';
 import { removeTree } from '../../src/server/fsRemove';
 import { DEFAULT_OUT, DEMO_LANGS, ROOT, type DemoLang } from './common';
 import { checkProviders, record, startServer } from './record';
+import { api } from './recorder';
 
 const STEPS = ['record', 'cut', 'publish'] as const;
 type Step = (typeof STEPS)[number];
@@ -117,6 +118,7 @@ async function recordOne(o: Options, lang: DemoLang, port: number): Promise<void
   log('Harness Relay on', server.base, 'in', cwd);
   try {
     await checkProviders(server.base, log, cwd);
+    await api(server.base, '/api/settings', { lead: { provider: 'codex' } }, 'PUT');
     const frames = await record({ lang, outDir: dir, port, dry: o.dry, waitLimitMin: o.wait }, server.base, log);
     log(o.dry ? `dry run done: ${frames} frames, the new chat form in ${join(dir, 'dry.png')}` : `recorded ${frames} frames in ${dir}`);
   } finally {

@@ -210,7 +210,7 @@ describe('chapter rail', () => {
     expect(chapters).toHaveLength(RAILS['zh-TW'].chapters.length - 1);
     expect(chapters.some((c) => /\{\w+\}/.test(c.say))).toBe(false);
     expect(chapters[3].who).toBe('三位成員');
-    expect(chapters[3].say).toMatch(/^確認後兩輪圓桌/);
+    expect(chapters[3].say).toMatch(/^確認後兩輪/);
   });
 
   it('words teams, rounds and the lead agent’s choice in both languages', () => {
@@ -250,10 +250,10 @@ describe('chapter rail', () => {
 describe('demo scenario and site', () => {
   it('asks for all three CLIs in both languages, so the first team (and the posters) shows each', () => {
     for (const s of Object.values(SCENARIOS)) {
-      for (const cli of ['Claude Code', 'Codex', 'Grok']) expect(s.question).toContain(cli);
+      for (const cli of ['Cursor', 'Codex', 'Grok']) expect(s.question).toContain(cli);
     }
-    // Only those must be installed and signed in to record it (Cursor is not asked for).
-    expect(DEMO_PROVIDERS.map((p) => PROVIDER_LABEL[p])).toEqual(['Claude Code', 'Codex', 'Grok']);
+    // Only those must be installed and signed in to record it.
+    expect(DEMO_PROVIDERS.map((p) => PROVIDER_LABEL[p])).toEqual(['Cursor', 'Codex', 'Grok']);
   });
 
   it('re-times only the language’s poster frame in the design guidelines', () => {
