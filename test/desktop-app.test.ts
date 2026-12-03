@@ -11,6 +11,7 @@ import { DESKTOP_ICONS, encodePngRgba, rasterizeIcon } from '../desktop/src/icon
 import {
   chatAddress,
   crashNotice,
+  displayMediaDecision,
   guardContents,
   HIDDEN_ARG,
   launchCommand,
@@ -403,6 +404,14 @@ describe("the desktop app's decisions", () => {
     // Notifications when agents finish or need you (Settings → Notifications), from its own pages only.
     expect(permissionAllowed('notifications', 'http://127.0.0.1:8787/#/', server)).toBe(true);
     expect(permissionAllowed('notifications', 'https://evil.example/', server)).toBe(false);
+    // Meeting notes: display-capture (system audio / tab audio) from its own pages only.
+    expect(permissionAllowed('display-capture', 'http://127.0.0.1:8787/#/c/1', server)).toBe(true);
+    expect(permissionAllowed('display-capture', 'https://evil.example/', server)).toBe(false);
+    expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', server, 'darwin')).toBe('loopback');
+    expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', server, 'win32')).toBe('loopback');
+    expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', server, 'linux')).toBe('deny');
+    expect(displayMediaDecision('https://evil.example/', server, 'darwin')).toBe('deny');
+    expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', undefined, 'darwin')).toBe('deny');
     for (const p of ['geolocation', 'clipboard-read', 'openExternal', 'pointerLock']) {
       expect(permissionAllowed(p, 'http://127.0.0.1:8787/', server), p).toBe(false);
     }

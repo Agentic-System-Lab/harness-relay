@@ -47,7 +47,8 @@ mac:
     # Starts in the menu bar only: the Dock icon shows while the chat's window is open.
     LSUIElement: true
     NSAppleEventsUsageDescription: 'Harness Relay asks Finder to install Docker Desktop when your Mac needs administrator approval.'
-    NSMicrophoneUsageDescription: 'Harness Relay uses the microphone for voice input: your speech is turned into text on this computer.'
+    NSMicrophoneUsageDescription: 'Harness Relay uses the microphone for voice input and meeting notes: your speech is turned into text on this computer.'
+    NSAudioCaptureUsageDescription: 'Harness Relay captures system audio for meeting notes: the meeting audio is turned into text on this computer and never sent elsewhere.'
   extraResources:
     - from: macos/en.lproj/InfoPlist.strings
       to: en.lproj/InfoPlist.strings
