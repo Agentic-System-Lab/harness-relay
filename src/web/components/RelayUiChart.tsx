@@ -150,9 +150,9 @@ function CartesianChart({
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
   const allVals = visible.flatMap(({ s }) => s.values);
-  const maxVal = Math.max(...allVals, 1);
+  const maxVal = Math.max(...allVals, 0);
   const minVal = Math.min(...allVals, 0);
-  const span = Math.max(maxVal - minVal, 1);
+  const span = maxVal - minVal || 1;
 
   const xOf = (idx: number) =>
     kind === 'bar' ? padL + ((idx + 0.5) / Math.max(labels.length, 1)) * plotW : padL + (idx / Math.max(labels.length - 1, 1)) * plotW;

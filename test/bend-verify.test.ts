@@ -672,7 +672,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(uiMod.can_submit_ui_answer!(true, true, true, false, true)).toBe(false);
     expect(uiMod.can_submit_ui_answer!(true, false, false, false, true)).toBe(false);
     expect(uiMod.can_submit_ui_answer!(true, false, true, true, true)).toBe(false);
-    expect(uiMod.branch_keeps_ui_answer!(true, true)).toBe(false);
+    expect(uiMod.branch_keeps_ui_answer!(true, true, true)).toBe(false);
+    expect(uiMod.branch_keeps_ui_answer!(true, false, true)).toBe(true);
+    expect(uiMod.branch_keeps_ui_answer!(false, true, true)).toBe(true);
     // Widget bridge never auto-sends
     for (const [tag, payload] of [
       ['WidgetHeight', { type: 'relay-widget-height', channel: 'c1', height: 240 }],

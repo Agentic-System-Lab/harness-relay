@@ -18,6 +18,8 @@ import { gooseBriefing } from '../src/server/agents/goose';
 import { museArgs, museBriefing, musePromptText } from '../src/server/agents/muse';
 import { opencodeBriefing } from '../src/server/agents/opencode';
 import { buildBriefing } from '../src/server/prompt';
+import { historyForLead } from '../src/server/planner';
+import { hasNewReplies } from '../src/server/reviewer';
 import {
   agentMessages,
   calls,
@@ -342,6 +344,51 @@ describe('Generative UI — Tool library toggle, orchestrator & HTTP API', () =>
       headers: HOST,
     });
     expect(dotGit.status).toBe(404);
+
+    // Symlink inside project pointing to a non-HTML secret (.env) must be rejected after realpath
+    writeFileSync(join(project, '.env'), 'SECRET_KEY=topsecret');
+    symlinkSync(join(project, '.env'), join(project, 'preview.html'));
+    const envSymlink = await app.request(`/api/conversations/${conv.id}/messages/${msgId}/widget-file?path=preview.html`, {
+      headers: HOST,
+    });
+    expect(envSymlink.status).toBe(404);
+  });
+
+  it('respects RELAY_GENERATIVE_UI=off default, remaps uiReply on branch, and exposes UI-only replies to reviewer & planner', async () => {
+    // Default override (simulating RELAY_GENERATIVE_UI=off) works until explicitly saved
+    db.prepare('DELETE FROM app_settings WHERE key = ?').run('generative_ui');
+    expect(settings.generativeUiOn(false)).toBe(false);
+    expect(settings.generativeUi(false)).toEqual({ on: false, source: 'env' });
+    settings.setGenerativeUi(true);
+    expect(settings.generativeUiOn(false)).toBe(true);
+    expect(settings.generativeUi(false)).toEqual({ on: true, source: 'saved' });
+
+    // UI-only reply is visible to Lead Review (hasNewReplies) and Lead History (historyForLead)
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1 });
+    let turn = 0;
+    fake.reply = () => (++turn === 1 ? DECIDE_REPLY : 'Done.');
+    await orchestrator.send(conv.id, 'deploy?');
+    await finish(conv.id);
+
+    const paused = store.get(conv.id)!;
+    const askingMsg = agentMessages(paused)[0]!;
+    const uiPart = askingMsg.parts.find((p): p is UiPart => p.type === 'ui')!;
+
+    // Strip text parts to verify UI-only message is still reviewable and in lead history
+    const uiOnlyMsg = { ...askingMsg, parts: [uiPart] };
+    expect(hasNewReplies([paused.messages[0]!, uiOnlyMsg])).toBe(true);
+    expect(historyForLead([paused.messages[0]!, uiOnlyMsg])).toContain('Deploy Strategy');
+
+    // Submit answer, then branch from the follow-up agent reply -> uiReply.messageId is remapped to the branch's new message ID
+    await orchestrator.answerUi(conv.id, askingMsg.id, uiPart.id, { strategy: 'canary', smoke: true });
+    await finish(conv.id);
+    const afterAnswer = store.get(conv.id)!;
+    const followUpReply = agentMessages(afterAnswer).at(-1)!;
+    const branched = await orchestrator.branch(conv.id, followUpReply.id);
+    const branchAsking = branched.messages.find((m) => m.parts.some((p) => p.type === 'ui'))!;
+    const branchUserReply = branched.messages.find((m) => m.author.kind === 'user' && m.uiReply)!;
+    expect(branchUserReply.uiReply?.messageId).toBe(branchAsking.id);
+    expect(branchUserReply.uiReply?.messageId).not.toBe(askingMsg.id);
   });
 
   it('delivers Generative UI briefing and supports full relay-ui + relay-html round-trip for ALL 12 coding agent providers', async () => {

@@ -24,7 +24,7 @@ export interface WidgetThemeTokens {
 }
 
 export const WIDGET_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+  "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
 /** Message sent from the widget iframe back to the host page over `postMessage`. */
 export type WidgetBridgeMessage =
@@ -86,23 +86,30 @@ export function prepareWidgetHtml(
     `window.addEventListener('load',report);` +
     `})()</script>`;
 
-  const trimmed = rawHtml.trim();
-  const headOpen = /<head(?:\s[^>]*)?>/i.exec(trimmed);
-  if (headOpen) {
-    const idx = headOpen.index + headOpen[0].length;
-    return `${trimmed.slice(0, idx)}${injectedHead}${trimmed.slice(idx)}`;
+  // Strip any meta refresh redirects so untrusted markup cannot redirect the iframe.
+  const sanitized = rawHtml
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:"refresh"|'refresh'|refresh)[^>]*>/gi, '');
+
+  // Anchor document-start prefix strictly at index 0 (no comments or tags allowed before CSP)
+  // so comments like `<!-- <head> -->` or strings inside `<script>` can NEVER bypass CSP injection.
+  const headPrefix = /^(?:<!doctype\s+html[^>]*>\s*)?(?:<html(?:\s[^>]*)?>\s*)?<head(?:\s[^>]*)?>/i.exec(sanitized);
+  if (headPrefix) {
+    const idx = headPrefix[0].length;
+    return `${sanitized.slice(0, idx)}${injectedHead}${sanitized.slice(idx)}`;
   }
-  const htmlOpen = /<html(?:\s[^>]*)?>/i.exec(trimmed);
-  if (htmlOpen) {
-    const idx = htmlOpen.index + htmlOpen[0].length;
-    return `${trimmed.slice(0, idx)}<head>${injectedHead}</head>${trimmed.slice(idx)}`;
+  const htmlPrefix = /^(?:<!doctype\s+html[^>]*>\s*)?<html(?:\s[^>]*)?>/i.exec(sanitized);
+  if (htmlPrefix) {
+    const idx = htmlPrefix[0].length;
+    return `${sanitized.slice(0, idx)}<head>${injectedHead}</head>${sanitized.slice(idx)}`;
   }
-  const doctype = /^<!doctype\s+html[^>]*>/i.exec(trimmed);
+  const doctype = /^<!doctype\s+html[^>]*>/i.exec(sanitized);
   if (doctype) {
-    const rest = trimmed.slice(doctype[0].length);
+    const rest = sanitized.slice(doctype[0].length);
     return `${doctype[0]}<html><head>${injectedHead}</head><body>${rest}</body></html>`;
   }
-  return `<!doctype html><html><head>${injectedHead}</head><body>${trimmed}</body></html>`;
+  return `<!doctype html><html><head>${injectedHead}</head><body>${sanitized}</body></html>`;
 }
 
 /** Validates an incoming `postMessage` payload from a mounted widget iframe. */

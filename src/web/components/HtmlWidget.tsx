@@ -66,6 +66,7 @@ export function HtmlWidgetCard({
   const [proposed, setProposed] = useState<string | null>(null);
 
   useEffect(() => {
+    setLoadError('');
     if (part.html) {
       setLoadedHtml(part.html);
       return;
@@ -94,10 +95,10 @@ export function HtmlWidgetCard({
     win.postMessage({ type: 'relay-widget-theme', channel: channelId, tokens: readThemeTokens(dark) }, '*');
   }, [dark, channelId, srcdoc]);
 
-  // Listen to height, prefill, and proposeAnswer messages only from this exact iframe + channelId.
+  // Listen to height, prefill, and proposeAnswer messages only from this exact sandboxed iframe + channelId.
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (e.source !== frameRef.current?.contentWindow) return;
+      if (e.origin !== 'null' || e.source !== frameRef.current?.contentWindow) return;
       const msg = parseWidgetBridgeMessage(e.data, channelId);
       if (!msg) return;
       if (msg.type === 'relay-widget-height') setHeight(Math.min(560, Math.max(140, msg.height)));
@@ -144,7 +145,20 @@ export function HtmlWidgetCard({
       ) : showCode && loadedHtml ? (
         <pre className="ui-plain-pre">{loadedHtml}</pre>
       ) : srcdoc ? (
-        <iframe ref={frameRef} className="ui-widget-frame" style={{ height }} sandbox="allow-scripts" title={title} srcDoc={srcdoc} />
+        <iframe
+          ref={frameRef}
+          className="ui-widget-frame"
+          style={{ height }}
+          sandbox="allow-scripts"
+          title={title}
+          srcDoc={srcdoc}
+          onLoad={() =>
+            frameRef.current?.contentWindow?.postMessage(
+              { type: 'relay-widget-theme', channel: channelId, tokens: readThemeTokens(dark) },
+              '*',
+            )
+          }
+        />
       ) : (
         <div className="ui-skel-row" style={{ height: 180 }} />
       )}
@@ -188,12 +202,18 @@ export function HtmlWidgetPanel({
   onClose: () => void;
 }) {
   const t = useT();
+  const g = t.generativeUi;
   const dark = useDarkTheme();
   const panelRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const channelId = useMemo(() => `wp_${Math.random().toString(36).slice(2, 10)}`, [widget.html]);
   const initialTokens = useMemo(() => readThemeTokens(dark), []);
   const srcdoc = useMemo(() => prepareWidgetHtml(widget.html, channelId, initialTokens), [widget.html, channelId, initialTokens]);
+  const [proposed, setProposed] = useState<string | null>(null);
+
+  useEffect(() => {
+    setProposed(null);
+  }, [widget.html]);
 
   useEffect(() => {
     frameRef.current?.contentWindow?.postMessage({ type: 'relay-widget-theme', channel: channelId, tokens: readThemeTokens(dark) }, '*');
@@ -201,11 +221,11 @@ export function HtmlWidgetPanel({
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (e.source !== frameRef.current?.contentWindow) return;
+      if (e.origin !== 'null' || e.source !== frameRef.current?.contentWindow) return;
       const msg = parseWidgetBridgeMessage(e.data, channelId);
       if (!msg) return;
       if (msg.type === 'relay-widget-prefill') onPrefill?.(msg.text);
-      else if (msg.type === 'relay-widget-propose') onPrefill?.(msg.summary);
+      else if (msg.type === 'relay-widget-propose') setProposed(msg.summary);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -220,8 +240,44 @@ export function HtmlWidgetPanel({
           <DialogClose onClick={onClose} />
         </header>
         <div className="ui-widget-panel-body">
-          {srcdoc && <iframe ref={frameRef} className="ui-widget-frame" sandbox="allow-scripts" title={widget.title} srcDoc={srcdoc} />}
+          {srcdoc && (
+            <iframe
+              ref={frameRef}
+              className="ui-widget-frame"
+              sandbox="allow-scripts"
+              title={widget.title}
+              srcDoc={srcdoc}
+              onLoad={() =>
+                frameRef.current?.contentWindow?.postMessage(
+                  { type: 'relay-widget-theme', channel: channelId, tokens: readThemeTokens(dark) },
+                  '*',
+                )
+              }
+            />
+          )}
         </div>
+        {proposed && (
+          <div className="ui-widget-propose">
+            <span>
+              <strong>{g.proposedFollowUp}</strong> {proposed}
+            </span>
+            <div className="ui-card-tools">
+              <button
+                type="button"
+                className="primary small-button"
+                onClick={() => {
+                  onPrefill?.(proposed);
+                  setProposed(null);
+                }}
+              >
+                {g.fillComposer}
+              </button>
+              <button type="button" className="ghost small-button" onClick={() => setProposed(null)}>
+                {t.common.cancel}
+              </button>
+            </div>
+          </div>
+        )}
       </aside>
     </>
   );

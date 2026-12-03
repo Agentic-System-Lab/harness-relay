@@ -763,7 +763,11 @@ law ui_answer_requires_valid_schema:
 
 law ui_branch_clears_waiting_answer:
   for had: Bool
-  {GenUi.branch_keeps_ui_answer(True{}, had) == False{} : Bool}
+  {GenUi.branch_keeps_ui_answer(True{}, True{}, had) == False{} : Bool}
+
+law ui_branch_keeps_non_waiting_answer:
+  for ask: Bool
+  {GenUi.branch_keeps_ui_answer(ask, False{}, True{}) == True{} : Bool}
 
 law widget_bridge_never_auto_sends:
   for action: GenUi.WidgetAction

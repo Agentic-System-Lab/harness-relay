@@ -16,15 +16,21 @@ import {
   type UiTableColumn,
   type UiTone,
 } from './types';
-import { isValidUiExpr } from './uiExpr';
+import { isUiVisible, isValidUiExpr, resolveUiEnv } from './uiExpr';
 
 /*
  * Parsing, validation, streaming progressive masks, and text serialization for Generative UI:
- * - Declarative native UI (`relay-ui` fenced blocks, or `<relay-ui>...</relay-ui>` alias)
+ * - Declarative native UI (`relay-ui` fenced blocks)
  * - Sandboxed HTML interactive canvases (`relay-html` fenced blocks)
  *
  * Pure module shared by the server and the web client (no DOM, no Node APIs).
  */
+
+const BLOCKED_UI_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
+const safeKey = (v: unknown, max: number): string | undefined => {
+  const s = str(v, max);
+  return s && !BLOCKED_UI_KEYS.has(s) ? s : undefined;
+};
 
 const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([A-Za-z0-9_-]*)(.*)$/;
 
@@ -126,11 +132,12 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
 
   switch (raw.type) {
     case 'metrics': {
-      if (!Array.isArray(raw.items)) return undefined;
+      const list = Array.isArray(raw.items) ? raw.items : Array.isArray(raw.metrics) ? raw.metrics : undefined;
+      if (!list) return undefined;
       const items: UiMetricItem[] = [];
-      for (const it of raw.items.slice(0, 12)) {
+      for (const it of list.slice(0, 12)) {
         if (!isObj(it)) continue;
-        const label = str(it.label, 120);
+        const label = str(it.label ?? it.title, 120);
         const value = typeof it.value === 'number' ? String(it.value) : str(it.value, 120);
         if (!label || value === undefined) continue;
         const spark = Array.isArray(it.sparkline)
@@ -226,9 +233,10 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
       const columns: UiTableColumn[] = [];
       for (const col of raw.columns.slice(0, UI_LIMITS.maxTableCols)) {
         if (typeof col === 'string' && col.trim()) {
-          columns.push({ key: col.trim(), label: clip(col.trim(), 80), sortable: true });
+          const k = safeKey(col, 80);
+          if (k) columns.push({ key: k, label: k, sortable: true });
         } else if (isObj(col)) {
-          const key = str(col.key, 80);
+          const key = safeKey(col.key, 80);
           const label = str(col.label, 80) ?? key;
           if (!key || !label) continue;
           const align = col.align === 'right' || col.align === 'center' || col.align === 'left' ? col.align : undefined;
@@ -254,7 +262,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
           rows.push(row);
         } else if (isObj(r)) {
           for (const c of columns) {
-            const v = r[c.key];
+            const v = Object.hasOwn(r, c.key) ? r[c.key] : undefined;
             row[c.key] = typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'boolean' ? v : clip(String(v ?? ''), 300);
           }
           rows.push(row);
@@ -309,7 +317,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
       }
       if (!options.length) return undefined;
       const selectable = bool(raw.selectable);
-      const id = str(raw.id, 80);
+      const id = safeKey(raw.id, 80);
       return {
         ...base,
         type: 'comparison',
@@ -323,18 +331,26 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'timeline': {
-      if (!Array.isArray(raw.items)) return undefined;
-      const items = raw.items.slice(0, 30).flatMap((it) => {
+      const list = Array.isArray(raw.items)
+        ? raw.items
+        : Array.isArray(raw.steps)
+          ? raw.steps
+          : Array.isArray(raw.events)
+            ? raw.events
+            : undefined;
+      if (!list) return undefined;
+      const items = list.slice(0, 30).flatMap((it) => {
         if (!isObj(it)) return [];
-        const title = str(it.title, 160);
+        const title = str(it.title ?? it.label, 160);
         const status =
           typeof it.status === 'string' && TIMELINE_STATUSES.has(it.status) ? (it.status as 'done' | 'doing' | 'blocked' | 'todo') : 'todo';
         if (!title) return [];
+        const detail = str(it.detail ?? it.description, 400);
         return [
           {
             title,
             status,
-            ...(str(it.detail, 400) ? { detail: str(it.detail, 400) } : {}),
+            ...(detail ? { detail } : {}),
             ...(str(it.meta, 80) ? { meta: str(it.meta, 80) } : {}),
           },
         ];
@@ -343,7 +359,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'callout': {
-      const text = str(raw.text, UI_LIMITS.maxStringChars);
+      const text = str(raw.text ?? raw.body ?? raw.message ?? raw.content, UI_LIMITS.maxStringChars);
       if (!text) return undefined;
       const tone = typeof raw.tone === 'string' && CALLOUT_TONES.has(raw.tone) ? (raw.tone as Exclude<UiTone, 'neutral'>) : 'info';
       return { ...base, type: 'callout', tone, ...(str(raw.title, 160) ? { title: str(raw.title, 160) } : {}), text };
@@ -351,15 +367,22 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
 
     case 'markdown':
     case 'text': {
-      const text = str(raw.text, UI_LIMITS.maxStringChars);
+      const text = str(raw.text ?? raw.content ?? raw.body, UI_LIMITS.maxStringChars);
       return text ? { ...base, type: 'markdown', text } : undefined;
     }
 
     case 'kv': {
-      if (!Array.isArray(raw.items)) return undefined;
-      const items = raw.items.slice(0, 30).flatMap((it) => {
+      const list = Array.isArray(raw.items)
+        ? raw.items
+        : Array.isArray(raw.entries)
+          ? raw.entries
+          : Array.isArray(raw.pairs)
+            ? raw.pairs
+            : undefined;
+      if (!list) return undefined;
+      const items = list.slice(0, 30).flatMap((it) => {
         if (!isObj(it)) return [];
-        const key = str(it.key, 120);
+        const key = str(it.key ?? it.label, 120);
         const value = typeof it.value === 'number' ? String(it.value) : str(it.value, 400);
         if (!key || value === undefined) return [];
         return [{ key, value, ...(bool(it.mono) ? { mono: true } : {}), ...(bool(it.copyable) ? { copyable: true } : {}) }];
@@ -368,13 +391,25 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'tabs': {
-      if (!Array.isArray(raw.tabs)) return undefined;
-      const tabs = raw.tabs.slice(0, 12).flatMap((tb, idx) => {
+      const rawTabs = Array.isArray(raw.tabs) ? raw.tabs : Array.isArray(raw.items) ? raw.items : undefined;
+      if (!rawTabs) return undefined;
+      const tabs = rawTabs.slice(0, 12).flatMap((tb, idx) => {
         if (!isObj(tb)) return [];
-        const label = str(tb.label, 80);
+        const label = str(tb.label ?? tb.title, 80);
         if (!label) return [];
         const id = str(tb.id, 60) ?? `tab_${idx}`;
-        const components = parseComponents(tb.components, depth + 1, ctx);
+        const childList = Array.isArray(tb.components)
+          ? tb.components
+          : Array.isArray(tb.children)
+            ? tb.children
+            : Array.isArray(tb.content)
+              ? tb.content
+              : undefined;
+        let components = childList ? parseComponents(childList, depth + 1, ctx) : [];
+        if (!components.length) {
+          const fallbackText = str(tb.text ?? tb.content ?? tb.body, UI_LIMITS.maxStringChars);
+          if (fallbackText) components = [{ type: 'markdown', text: fallbackText }];
+        }
         if (!components.length) return [];
         return [{ id, label, ...(str(tb.badge, 24) ? { badge: str(tb.badge, 24) } : {}), components }];
       });
@@ -384,13 +419,25 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'accordion': {
-      if (!Array.isArray(raw.items)) return undefined;
-      const items = raw.items.slice(0, 20).flatMap((it, idx) => {
+      const rawItems = Array.isArray(raw.items) ? raw.items : Array.isArray(raw.sections) ? raw.sections : undefined;
+      if (!rawItems) return undefined;
+      const items = rawItems.slice(0, 20).flatMap((it, idx) => {
         if (!isObj(it)) return [];
-        const title = str(it.title, 160);
+        const title = str(it.title ?? it.label, 160);
         if (!title) return [];
         const id = str(it.id, 60) ?? `acc_${idx}`;
-        const components = parseComponents(it.components, depth + 1, ctx);
+        const childList = Array.isArray(it.components)
+          ? it.components
+          : Array.isArray(it.children)
+            ? it.children
+            : Array.isArray(it.content)
+              ? it.content
+              : undefined;
+        let components = childList ? parseComponents(childList, depth + 1, ctx) : [];
+        if (!components.length) {
+          const fallbackText = str(it.text ?? it.content ?? it.body, UI_LIMITS.maxStringChars);
+          if (fallbackText) components = [{ type: 'markdown', text: fallbackText }];
+        }
         if (!components.length) return [];
         return [
           {
@@ -407,16 +454,24 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
 
     case 'grid': {
       const columns = raw.columns === 3 ? 3 : 2;
-      const components = parseComponents(raw.components, depth + 1, ctx);
+      const childList = Array.isArray(raw.components)
+        ? raw.components
+        : Array.isArray(raw.items)
+          ? raw.items
+          : Array.isArray(raw.children)
+            ? raw.children
+            : undefined;
+      const components = parseComponents(childList, depth + 1, ctx);
       return components.length ? { ...base, type: 'grid', columns, components } : undefined;
     }
 
     case 'choice': {
-      const id = str(raw.id, 80);
-      const label = str(raw.label, 200);
-      if (!id || !label || !Array.isArray(raw.options)) return undefined;
+      const id = safeKey(raw.id, 80);
+      const label = str(raw.label ?? raw.title, 200);
+      const optList = Array.isArray(raw.options) ? raw.options : Array.isArray(raw.items) ? raw.items : undefined;
+      if (!id || !label || !optList) return undefined;
       const options: UiChoiceOption[] = [];
-      for (const o of raw.options.slice(0, UI_LIMITS.maxOptions)) {
+      for (const o of optList.slice(0, UI_LIMITS.maxOptions)) {
         if (typeof o === 'string' && o.trim()) {
           const v = clip(o.trim(), 120);
           options.push({ value: v, label: v });
@@ -455,7 +510,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'input': {
-      const id = str(raw.id, 80);
+      const id = safeKey(raw.id, 80);
       const label = str(raw.label, 200);
       const kind =
         typeof raw.kind === 'string' && INPUT_KINDS.has(raw.kind) ? (raw.kind as 'text' | 'textarea' | 'number' | 'date' | 'time') : 'text';
@@ -477,7 +532,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'select': {
-      const id = str(raw.id, 80);
+      const id = safeKey(raw.id, 80);
       const label = str(raw.label, 200);
       if (!id || !label || !Array.isArray(raw.options)) return undefined;
       const options = raw.options.slice(0, UI_LIMITS.maxOptions).flatMap((o) => {
@@ -500,7 +555,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'toggle': {
-      const id = str(raw.id, 80);
+      const id = safeKey(raw.id, 80);
       const label = str(raw.label, 200);
       if (!id || !label) return undefined;
       return {
@@ -514,7 +569,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'slider': {
-      const id = str(raw.id, 80);
+      const id = safeKey(raw.id, 80);
       const label = str(raw.label, 200);
       const min = num(raw.min);
       const max = num(raw.max);
@@ -535,7 +590,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'rank': {
-      const id = str(raw.id, 80);
+      const id = safeKey(raw.id, 80);
       const label = str(raw.label, 200);
       if (!id || !label || !Array.isArray(raw.items)) return undefined;
       const items = raw.items.slice(0, 20).flatMap((it) => {
@@ -573,7 +628,8 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
         buttons.push({ label: str(raw.submitLabel ?? raw.label, 100)!, behavior: 'submit', style: 'primary' });
       }
       if (!buttons.length) return undefined;
-      return { ...base, type: 'actions', ...(str(raw.id, 80) ? { id: str(raw.id, 80) } : {}), buttons };
+      const actionId = safeKey(raw.id, 80);
+      return { ...base, type: 'actions', ...(actionId ? { id: actionId } : {}), buttons };
     }
 
     default:
@@ -631,6 +687,7 @@ export function parseUi(raw: string): { spec: UiSpec; asks: boolean; dropped: nu
   if (isObj(parsed.state)) {
     const s: Record<string, UiScalar> = {};
     for (const [k, v] of Object.entries(parsed.state).slice(0, 40)) {
+      if (BLOCKED_UI_KEYS.has(k)) continue;
       if (typeof v === 'string') s[k] = clip(v, 500);
       else if (typeof v === 'number' && Number.isFinite(v)) s[k] = v;
       else if (typeof v === 'boolean') s[k] = v;
@@ -642,6 +699,7 @@ export function parseUi(raw: string): { spec: UiSpec; asks: boolean; dropped: nu
   if (isObj(parsed.computed)) {
     const comp: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed.computed).slice(0, 30)) {
+      if (BLOCKED_UI_KEYS.has(k)) continue;
       const expr = str(v, UI_LIMITS.maxExprChars);
       if (expr && isValidUiExpr(expr)) comp[k] = expr;
     }
@@ -668,11 +726,16 @@ export function parseUi(raw: string): { spec: UiSpec; asks: boolean; dropped: nu
  * Up to `UI_LIMITS.maxBlocksPerReply` valid blocks (and at most 1 decision block) are extracted;
  * malformed or excess blocks remain untouched as text.
  */
-export function splitUi(text: string): {
+export function splitUi(
+  text: string,
+  budget: { maxBlocks?: number; maxDecisions?: number } = {},
+): {
   text: string;
   blocks: { spec: UiSpec; asks: boolean; dropped: number }[];
 } {
   if (!/relay-ui/i.test(text)) return { text, blocks: [] };
+  const maxBlocks = budget.maxBlocks ?? UI_LIMITS.maxBlocksPerReply;
+  const maxDecisions = budget.maxDecisions ?? UI_LIMITS.maxDecisionBlocksPerReply;
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const kept: string[] = [];
   const blocks: { spec: UiSpec; asks: boolean; dropped: number }[] = [];
@@ -692,10 +755,10 @@ export function splitUi(text: string): {
           break;
         }
       }
-      if (lang === 'relay-ui' && close > i && blocks.length < UI_LIMITS.maxBlocksPerReply) {
+      if (lang === 'relay-ui' && close > i && blocks.length < maxBlocks) {
         const body = lines.slice(i + 1, close).join('\n');
         const parsed = parseUi(body);
-        if (parsed && (!parsed.asks || decisionCount < UI_LIMITS.maxDecisionBlocksPerReply)) {
+        if (parsed && (!parsed.asks || decisionCount < maxDecisions)) {
           if (parsed.asks) decisionCount++;
           blocks.push(parsed);
           i = close;
@@ -721,11 +784,15 @@ export function splitUi(text: string): {
 }
 
 /** Extracts title (from HTML `<title>` or leading comment) and splits fenced ```` ```relay-html ```` blocks. */
-export function splitHtmlWidgets(text: string): {
+export function splitHtmlWidgets(
+  text: string,
+  budget: { maxWidgets?: number } = {},
+): {
   text: string;
   widgets: { title?: string; html: string; summary?: string }[];
 } {
   if (!/relay-html/i.test(text)) return { text, widgets: [] };
+  const maxWidgets = budget.maxWidgets ?? UI_LIMITS.maxWidgetsPerReply;
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const kept: string[] = [];
   const widgets: { title?: string; html: string; summary?: string }[] = [];
@@ -744,7 +811,7 @@ export function splitHtmlWidgets(text: string): {
           break;
         }
       }
-      if (lang === 'relay-html' && close > i && widgets.length < UI_LIMITS.maxWidgetsPerReply) {
+      if (lang === 'relay-html' && close > i && widgets.length < maxWidgets) {
         const html = lines
           .slice(i + 1, close)
           .join('\n')
@@ -914,15 +981,40 @@ export function parseUiIncremental(partial: string): StreamingUiPreview {
   };
 }
 
+export function walkVisibleUiComponents(
+  components: readonly UiComponent[],
+  env: ReadonlyMap<string, string | number | boolean>,
+  visit: (c: UiComponent) => void,
+): void {
+  for (const c of components) {
+    if (!isUiVisible(c.visibleWhen, env)) continue;
+    visit(c);
+    if (c.type === 'tabs') {
+      for (const t of c.tabs) walkVisibleUiComponents(t.components, env, visit);
+    } else if (c.type === 'accordion') {
+      for (const it of c.items) walkVisibleUiComponents(it.components, env, visit);
+    } else if (c.type === 'grid') {
+      walkVisibleUiComponents(c.components, env, visit);
+    }
+  }
+}
+
 /** Validates user-submitted answers against a `UiSpec` on the server. Returns sanitized values or an error reason. */
 export function validateUiAnswer(
   spec: UiSpec,
   rawValues: unknown,
 ): { ok: true; values: Record<string, UiAnswerValue> } | { ok: false; error: string } {
   if (!isObj(rawValues)) return { ok: false, error: 'values must be an object' };
+  const envState: Record<string, UiScalar | string[] | undefined> = { ...(spec.state ?? {}) };
+  for (const [k, v] of Object.entries(rawValues)) {
+    if (BLOCKED_UI_KEYS.has(k)) continue;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') envState[k] = v;
+  }
+  const env = resolveUiEnv(envState, spec.computed);
+
   const clean: Record<string, UiAnswerValue> = {};
   const fields: UiComponent[] = [];
-  walkUiComponents(spec.components, (c) => {
+  walkVisibleUiComponents(spec.components, env, (c) => {
     if (
       c.type === 'choice' ||
       c.type === 'input' ||
@@ -940,7 +1032,8 @@ export function validateUiAnswer(
   for (const field of fields) {
     if (field.type === 'actions') {
       const key = field.id ?? '__action';
-      const v = rawValues[key];
+      if (BLOCKED_UI_KEYS.has(key)) continue;
+      const v = Object.hasOwn(rawValues, key) ? rawValues[key] : undefined;
       if (typeof v === 'string' && v.trim()) {
         const match = field.buttons.find((b) => b.behavior === 'submit' && (b.value ?? b.label) === v);
         if (!match) return { ok: false, error: `unknown action: ${v}` };
@@ -950,11 +1043,11 @@ export function validateUiAnswer(
     }
 
     const id = 'id' in field ? field.id : undefined;
-    if (!id) continue;
-    const v = rawValues[id];
+    if (!id || BLOCKED_UI_KEYS.has(id)) continue;
+    const v = Object.hasOwn(rawValues, id) ? rawValues[id] : undefined;
 
     if (field.type === 'comparison') {
-      if (v === undefined || v === '') {
+      if (v === undefined || (typeof v === 'string' && !v.trim())) {
         if (field.required) return { ok: false, error: `missing required field: ${id}` };
         continue;
       }
@@ -979,7 +1072,7 @@ export function validateUiAnswer(
         if (field.required && !picked.length) return { ok: false, error: `missing required field: ${id}` };
         clean[id] = picked.map((x) => clip(x, UI_LIMITS.maxAnswerChars));
       } else {
-        if (v === undefined || v === '') {
+        if (v === undefined || (typeof v === 'string' && !v.trim())) {
           if (field.required) return { ok: false, error: `missing required field: ${id}` };
           continue;
         }
@@ -992,7 +1085,7 @@ export function validateUiAnswer(
     }
 
     if (field.type === 'select') {
-      if (v === undefined || v === '') {
+      if (v === undefined || (typeof v === 'string' && !v.trim())) {
         if (field.required) return { ok: false, error: `missing required field: ${id}` };
         continue;
       }
@@ -1002,7 +1095,7 @@ export function validateUiAnswer(
     }
 
     if (field.type === 'input') {
-      if (v === undefined || v === '') {
+      if (v === undefined || (typeof v === 'string' && !v.trim())) {
         if (field.required) return { ok: false, error: `missing required field: ${id}` };
         continue;
       }
@@ -1054,10 +1147,11 @@ export function validateUiAnswer(
 /** Human-readable summary of a submitted `UiAnswer` in the user's language. */
 export function uiAnswerSummary(spec: UiSpec, values: Readonly<Record<string, UiAnswerValue>>, words: UiAnswerWords): string {
   const parts: string[] = [];
-  walkUiComponents(spec.components, (c) => {
+  const env = resolveUiEnv({ ...(spec.state ?? {}), ...values }, spec.computed);
+  walkVisibleUiComponents(spec.components, env, (c) => {
     if (c.type === 'actions') {
       const key = c.id ?? '__action';
-      const v = values[key];
+      const v = Object.hasOwn(values, key) ? values[key] : undefined;
       if (typeof v === 'string') {
         const btn = c.buttons.find((b) => (b.value ?? b.label) === v);
         parts.push(btn?.label ?? v);
@@ -1065,7 +1159,7 @@ export function uiAnswerSummary(spec: UiSpec, values: Readonly<Record<string, Ui
       return;
     }
     if (!('id' in c) || !c.id) return;
-    const v = values[c.id];
+    const v = Object.hasOwn(values, c.id) ? values[c.id] : undefined;
     if (v === undefined) return;
     if (c.type === 'comparison') {
       const opt = c.options.find((o) => o.value === v);
@@ -1151,21 +1245,32 @@ export function uiPlainText(spec: UiSpec, answer?: UiAnswer): string {
   return lines.filter(Boolean).join('\n');
 }
 
+const escapeXmlAttr = (s: string): string =>
+  s
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\r\n]+/g, ' ');
+
+const neutralizePromptTags = (s: string): string => s.replace(/<\/(ui_block|html_widget|message|chat)\b/gi, '&lt;/$1');
+
 /** Compact block forwarded to teammates in `<chat>` history. */
 export function uiForwardBlock(part: UiPart): string {
-  const summary = uiPlainText(part.spec, part.answer);
+  const summary = neutralizePromptTags(uiPlainText(part.spec, part.answer).slice(0, 2000));
   const status = part.answer ? 'answered' : part.asks ? 'waiting' : 'display';
-  return `<ui_block id="${part.id}" status="${status}">\n${summary.slice(0, 2000)}\n</ui_block>`;
+  return `<ui_block id="${escapeXmlAttr(part.id)}" status="${status}">\n${summary}\n</ui_block>`;
 }
 
 /** Compact tag forwarded to teammates for a sandboxed HTML canvas (never dumping raw HTML). */
 export function htmlWidgetForwardTag(part: HtmlWidgetPart): string {
   const bytes = part.html ? utf8Bytes(part.html) : 0;
-  const title = part.title ? ` title="${part.title.replace(/"/g, '&quot;')}"` : '';
-  const summary = part.summary ? `\n${part.summary}\n` : '';
+  const title = part.title ? ` title="${escapeXmlAttr(part.title)}"` : '';
+  const file = part.file ? ` file="${escapeXmlAttr(part.file)}"` : '';
+  const summary = part.summary ? `\n${neutralizePromptTags(part.summary)}\n` : '';
   return summary
-    ? `<html_widget id="${part.id}"${title} bytes="${bytes}">${summary}</html_widget>`
-    : `<html_widget id="${part.id}"${title} bytes="${bytes}"/>`;
+    ? `<html_widget id="${escapeXmlAttr(part.id)}"${title}${file} bytes="${bytes}">${summary}</html_widget>`
+    : `<html_widget id="${escapeXmlAttr(part.id)}"${title}${file} bytes="${bytes}"/>`;
 }
 
 /** All `ui` parts of a message. */

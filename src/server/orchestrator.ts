@@ -640,6 +640,11 @@ function copyMessages(messages: readonly ChatMessage[]): ChatMessage[] {
       else delete part.followUp;
     }
     if (m.usageQuestionId) m.usageQuestionId = ids.get(m.usageQuestionId);
+    if (m.uiReply) {
+      const targetId = ids.get(m.uiReply.messageId);
+      if (targetId) m.uiReply = { ...m.uiReply, messageId: targetId };
+      else delete m.uiReply;
+    }
     if (m.checks) {
       m.checks.historical = true;
       if (m.checks.replyIds) m.checks.replyIds = m.checks.replyIds.flatMap((id) => ids.get(id) ?? []);
@@ -1009,8 +1014,13 @@ function takeGenerativeUi(msg: ChatMessage): boolean {
       nextParts.push(part);
       continue;
     }
-    const uiSplit = splitUi(part.text);
-    const htmlSplit = splitHtmlWidgets(uiSplit.text);
+    const uiSplit = splitUi(part.text, {
+      maxBlocks: Math.max(0, UI_LIMITS.maxBlocksPerReply - uiIdx),
+      maxDecisions: asks ? 0 : UI_LIMITS.maxDecisionBlocksPerReply,
+    });
+    const htmlSplit = splitHtmlWidgets(uiSplit.text, {
+      maxWidgets: Math.max(0, UI_LIMITS.maxWidgetsPerReply - widgetIdx),
+    });
     if (htmlSplit.text) nextParts.push({ ...part, text: htmlSplit.text });
     for (const b of uiSplit.blocks) {
       if (uiIdx >= UI_LIMITS.maxBlocksPerReply) break;

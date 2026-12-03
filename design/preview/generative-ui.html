@@ -1095,7 +1095,7 @@
 
             <div class="table-wrap">
               <div class="table-bar">
-                <input class="table-search" id="tblSearch" placeholder="篩選費用項目…" value="${state.search}" />
+                <input class="table-search" id="tblSearch" placeholder="篩選費用項目…" />
                 <div style="display:flex;gap:6px;align-items:center">
                   <button class="btn btn-sm" id="diffToggle" type="button" aria-pressed="${state.diffOnly}">${state.diffOnly ? '顯示全部列' : '只看差異列'}</button>
                   <button class="btn btn-sm" id="copyCsvBtn" type="button">複製 CSV</button>
@@ -1151,6 +1151,7 @@
           </section>`;
 
         $('togglePlainBtn').onclick = () => { state.plainMode = true; drawCard(); };
+        $('tblSearch').value = state.search;
         $('tblSearch').oninput = (e) => {
           state.search = e.target.value;
           const pos = e.target.selectionStart;

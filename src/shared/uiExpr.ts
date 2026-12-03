@@ -249,7 +249,9 @@ function parseAst(src: string): AstNode | undefined {
 const asNum = (v: ExprValue): number => {
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
-  const n = Number(v);
+  const trimmed = v.trim();
+  if (!trimmed) return Number.NaN;
+  const n = Number(trimmed);
   return Number.isFinite(n) ? n : Number.NaN;
 };
 
@@ -263,7 +265,7 @@ function callBuiltin(name: string, args: ExprValue[]): ExprValue | undefined {
       if (x === undefined || !Number.isFinite(x)) return Number.NaN;
       if (d === undefined) return Math.round(x);
       const factor = Math.pow(10, Math.min(6, Math.max(0, Math.trunc(d))));
-      return Math.round(x * factor) / factor;
+      return safeNum(Math.round(x * factor) / factor);
     }
     case 'floor':
       return args.length === 1 ? safeNum(Math.floor(asNum(args[0]!))) : undefined;
@@ -330,14 +332,19 @@ function evalAst(node: AstNode, env: ReadonlyMap<string, ExprValue>, budget: { s
       if (node.op === '||') {
         const l = evalAst(node.left, env, budget);
         if (l === undefined) return undefined;
-        return l ? true : evalAst(node.right, env, budget);
+        return l ? l : evalAst(node.right, env, budget);
       }
       const l = evalAst(node.left, env, budget);
       const r = evalAst(node.right, env, budget);
       if (l === undefined || r === undefined) return undefined;
       switch (node.op) {
-        case '+':
-          return typeof l === 'string' || typeof r === 'string' ? `${l}${r}` : safeNum(asNum(l) + asNum(r));
+        case '+': {
+          if (typeof l === 'string' || typeof r === 'string') {
+            const joined = `${l}${r}`;
+            return joined.length > UI_LIMITS.maxStringChars ? undefined : joined;
+          }
+          return safeNum(asNum(l) + asNum(r));
+        }
         case '-':
           return safeNum(asNum(l) - asNum(r));
         case '*':

@@ -40,9 +40,10 @@ def can_submit_ui_answer(
         Bool.and(Bool.not(is_busy), schema_valid))))
 
 # Whether a copied `ui` part keeps its prior `answer` when branching a conversation (`makeBranch`).
-# Any asking card has its answer cleared so the user can re-answer in the branch.
-def branch_keeps_ui_answer(is_asking_part: Bool, had_answer: Bool) -> Bool:
-  Bool.and(Bool.not(is_asking_part), had_answer)
+# Only an asking card on the branch's waiting reply has its answer cleared so the user can re-answer;
+# earlier answered cards in the branch history keep their recorded answers.
+def branch_keeps_ui_answer(is_asking_part: Bool, is_waiting_in_branch: Bool, had_answer: Bool) -> Bool:
+  Bool.and(Bool.not(Bool.and(is_asking_part, is_waiting_in_branch)), had_answer)
 
 # Sandboxed `relay-html` bridge message types (`parseWidgetBridgeMessage` in src/web/widget.ts).
 type WidgetAction is Data:

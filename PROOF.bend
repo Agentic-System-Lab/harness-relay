@@ -827,6 +827,13 @@ def Laws.ui_answer_requires_valid_schema(ask, ans, wait, busy):
 def Laws.ui_branch_clears_waiting_answer(had):
   {==}
 
+def Laws.ui_branch_keeps_non_waiting_answer(ask):
+  match ask:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
 def Laws.widget_bridge_never_auto_sends(action):
   match action:
     case GenUi.WidgetHeight{}:

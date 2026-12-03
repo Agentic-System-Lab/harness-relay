@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import '../generativeUi.css';
 import type { UiAnswerValue, UiComponent, UiPart, UiScalar, UiSpec } from '../../shared/types';
-import { uiPlainText, walkUiComponents, type StreamingUiPreview } from '../../shared/ui';
+import { uiPlainText, walkUiComponents, walkVisibleUiComponents, type StreamingUiPreview } from '../../shared/ui';
 import { interpolateUiText, isUiVisible, resolveUiEnv, type ExprValue } from '../../shared/uiExpr';
 import { api } from '../api';
 import { useT } from '../i18n';
@@ -206,11 +206,11 @@ export function RelayUiCard({
 
   const hasExplicitSubmitAction = useMemo(() => {
     let hasSubmitBtn = false;
-    walkUiComponents(part.spec.components, (c) => {
+    walkVisibleUiComponents(part.spec.components, scalarEnv, (c) => {
       if (c.type === 'actions' && c.buttons.some((b) => b.behavior === 'submit')) hasSubmitBtn = true;
     });
     return hasSubmitBtn;
-  }, [part.spec.components]);
+  }, [part.spec.components, scalarEnv]);
 
   const plainText = useMemo(() => uiPlainText(part.spec, part.answer), [part.spec, part.answer]);
   const titleText = part.spec.title ? interpolateUiText(part.spec.title, scalarEnv) : undefined;
@@ -533,7 +533,9 @@ function UiNode({
               max={component.max}
               placeholder={component.placeholder}
               disabled={!editable}
-              onChange={(e) => onChange(component.id, component.kind === 'number' ? Number(e.target.value) : e.target.value)}
+              onChange={(e) =>
+                onChange(component.id, component.kind === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value)
+              }
             />
           )}
         </label>
@@ -685,7 +687,7 @@ function UiNode({
 function Sparkline({ values }: { values: number[] }) {
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const span = Math.max(max - min, 1);
+  const span = max - min || 1;
   const pts = values
     .map((v, i) => `${((i / (values.length - 1)) * 100).toFixed(1)},${(22 - ((v - min) / span) * 18).toFixed(1)}`)
     .join(' ');
@@ -947,8 +949,20 @@ function UiChoice({
           value={otherText}
           placeholder={g.otherPlaceholder}
           onChange={(e) => {
-            setOtherText(e.target.value);
-            if (!component.multiple && e.target.value.trim()) onChange(component.id, e.target.value.trim());
+            const prevTrim = otherText.trim();
+            const nextRaw = e.target.value;
+            const nextTrim = nextRaw.trim();
+            setOtherText(nextRaw);
+            if (component.multiple) {
+              const next = new Set(selectedSet);
+              if (prevTrim) next.delete(prevTrim);
+              if (nextTrim) next.add(nextTrim);
+              onChange(component.id, [...next]);
+            } else if (nextTrim) {
+              onChange(component.id, nextTrim);
+            } else if (value === prevTrim) {
+              onChange(component.id, '');
+            }
           }}
         />
       )}

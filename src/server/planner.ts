@@ -32,6 +32,7 @@ import {
   attachmentLabel,
 } from '../shared/types';
 import { unknownMentions } from '../shared/mentions';
+import { uiPlainText } from '../shared/ui';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
 import { t } from './i18n';
@@ -595,10 +596,21 @@ function teamForLead(
   };
 }
 
-/** A message's text parts (no tool calls, thinking or files). */
+/** A message's text parts, plus plain-text summaries of interactive UI / HTML widget parts. */
 function textOf(m: ChatMessage): string {
   return m.parts
-    .flatMap((p) => (p.type === 'text' ? [p.text] : []))
+    .flatMap((p) => {
+      if (p.type === 'text') return [p.text];
+      if (p.type === 'ui') {
+        const summary = uiPlainText(p.spec, p.answer);
+        return summary ? [summary] : [];
+      }
+      if (p.type === 'html-widget') {
+        const label = p.title && p.summary ? `${p.title}: ${p.summary}` : (p.title ?? p.summary ?? '');
+        return label ? [`[${label}]`] : [];
+      }
+      return [];
+    })
     .join('\n\n')
     .trim();
 }

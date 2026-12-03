@@ -472,6 +472,7 @@ export function ChatView({
     const open = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== id) return;
       setAppPreview(null);
+      setExpandedWidget(null);
       setComputerOpen(true);
     };
     window.addEventListener(OPEN_COMPUTER, open);
@@ -1311,8 +1312,12 @@ export function ChatView({
               disabled={!appPreview && !ready}
               title={appPreview || ready ? t.appPreview.headTitle : t.appPreview.headNothing}
               onClick={openFromHead(() => {
-                if (appPreview) setPreviewHidden((hidden) => !hidden);
-                else openReady();
+                if (appPreview) {
+                  if (previewHidden) setExpandedWidget(null);
+                  setPreviewHidden((hidden) => !hidden);
+                } else {
+                  openReady();
+                }
               })}
             >
               <PreviewIcon size={16} />
@@ -1324,7 +1329,10 @@ export function ChatView({
               aria-pressed={computerOpen}
               title={t.computer.buttonTitle}
               onClick={openFromHead(() => {
-                if (!computerOpen) setAppPreview(null);
+                if (!computerOpen) {
+                  setAppPreview(null);
+                  setExpandedWidget(null);
+                }
                 setComputerOpen((open) => !open);
               })}
             >

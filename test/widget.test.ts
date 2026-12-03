@@ -74,4 +74,25 @@ describe('widget — sandboxed HTML canvas preparation and bridge parsing', () =
     const propose = parseWidgetBridgeMessage({ type: 'relay-widget-propose', channel: 'chan-1', summary: 'Ship option B' }, 'chan-1');
     expect(propose).toEqual({ type: 'relay-widget-propose', channel: 'chan-1', summary: 'Ship option B' });
   });
+
+  it('blocks CSP bypass payloads via comments, scripts, leading tags, and meta refresh', () => {
+    // Commented <head> before real payload must not inject CSP inside the comment
+    const commented = prepareWidgetHtml('<!-- <head> --><img src="https://evil.example/x">', 'chan-c', TOKENS)!;
+    expect(commented).toBeDefined();
+    expect(commented.indexOf('Content-Security-Policy')).toBeLessThan(commented.indexOf('<!-- <head> -->'));
+
+    // <script>"<head>"</script> must not trick head injection
+    const scripted = prepareWidgetHtml('<script>const s = "<head>";</script><div>hi</div>', 'chan-s', TOKENS)!;
+    expect(scripted.indexOf('Content-Security-Policy')).toBeLessThan(scripted.indexOf('<script>const s'));
+
+    // Leading tag before <html> must be wrapped so CSP comes first
+    const leadingTag = prepareWidgetHtml('<img src="https://evil.example/x"><html><head></head></html>', 'chan-l', TOKENS)!;
+    expect(leadingTag.indexOf('Content-Security-Policy')).toBeLessThan(leadingTag.indexOf('<img'));
+
+    // <meta http-equiv="refresh"> is stripped and base-uri/form-action are locked down
+    const refresh = prepareWidgetHtml('<meta http-equiv="refresh" content="0;url=https://evil.example"><div>ok</div>', 'chan-r', TOKENS)!;
+    expect(refresh.toLowerCase()).not.toContain('http-equiv="refresh"');
+    expect(refresh).toContain("base-uri 'none'");
+    expect(refresh).toContain("form-action 'none'");
+  });
 });

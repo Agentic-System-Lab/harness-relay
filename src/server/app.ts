@@ -2766,10 +2766,23 @@ export function createApp({
         rawPath,
         mediaRoots(conv, msg, (id) => store.get(id)),
       );
-    if (!file) throw new HttpError(404, t().generativeUi.widgetNotFound);
-    const st = await stat(file);
+    // Re-check extension after symlink resolution so a symlink like `preview.html -> .env` is refused.
+    if (!file || !/\.html?$/i.test(file)) throw new HttpError(404, t().generativeUi.widgetNotFound);
+    let st;
+    try {
+      st = await stat(file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
+      throw err;
+    }
     if (st.size > UI_LIMITS.htmlFileBytes) throw new HttpError(413, t().generativeUi.widgetTooLarge);
-    const html = await readFile(file, 'utf8');
+    let html: string;
+    try {
+      html = await readFile(file, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
+      throw err;
+    }
     return c.json({ html });
   });
 

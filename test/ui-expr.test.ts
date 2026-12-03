@@ -126,4 +126,22 @@ describe('uiExpr — pure AST expression engine', () => {
       series: [{ name: 'Growth', values: [100, 110, 121, 133.1] }],
     });
   });
+
+  it('caps string concatenation to prevent exponential OOM DoS and handles || / empty-string numbers safely', () => {
+    // 30-step doubling would produce 2^30 chars (>1 GB) without the cap
+    const computed: Record<string, string> = { c0: '"aaaaaaaaaa"' };
+    for (let i = 1; i <= 30; i++) computed[`c${i}`] = `c${i - 1} + c${i - 1}`;
+    const env = resolveUiEnv({}, computed);
+    expect(env.get('c30')).toBeUndefined();
+
+    // Logical || returns truthy left operand rather than coercing to boolean
+    expect(evalUiExpr('"fallback" || "other"', envOf())).toBe('fallback');
+    expect(evalUiExpr('"" || "default"', envOf())).toBe('default');
+    expect(evalUiExpr('0 || 42', envOf())).toBe(42);
+
+    // Empty string as numeric operand produces NaN instead of 0
+    expect(Number.isNaN(evalUiExpr('x * 2', envOf({ x: '' })))).toBe(true);
+    // round() rejects non-finite results
+    expect(Number.isNaN(evalUiExpr('round(1 / 0, 2)', envOf()))).toBe(true);
+  });
 });

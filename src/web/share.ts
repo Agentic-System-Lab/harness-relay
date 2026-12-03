@@ -52,6 +52,10 @@ export const SHARE_DROP = [
   // Declarative UI keeps its rendered content on shared pages; interactive submit/toggle controls and live iframes drop.
   '.ui-submit-bar',
   '.ui-plain-toggle',
+  '.ui-table-bar',
+  '.ui-rank-btns',
+  '.ui-actions-row',
+  '.ui-widget-card .ui-card-tools',
   '.ui-widget-propose',
   '.ui-widget-frame',
   '.typing',
@@ -171,7 +175,14 @@ export function shareReviewLinks(
  * Buttons that show content (the title, a diagram, the reply a review's point is about) stay, as plain
  * elements (a point's @name then links to its words: shareReviewLinks). Every other button goes.
  */
-export const SHARE_KEEP_BUTTONS = ['chat-title', 'mermaid-zoom', 'review-reply-link'];
+export const SHARE_KEEP_BUTTONS = [
+  'chat-title',
+  'mermaid-zoom',
+  'review-reply-link',
+  'ui-choice-card',
+  'ui-tab-btn',
+  'ui-chart-legend-btn',
+];
 
 /**
  * A role folded to its first lines (RoleText, as in the team design): its box, the class that folds its

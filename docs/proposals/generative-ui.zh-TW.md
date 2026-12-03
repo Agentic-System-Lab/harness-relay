@@ -321,7 +321,7 @@ Generative UI 若處理不當，容易發生「串流時看到一堆斷裂 JSON�
 
 ### 7.3 使用者掌控權與「切換檢視」
 
-- **設定與開關**：初期置於「設定 → 進階 → 實驗室」（預設關閉，符合設計語言 §9.2「實驗室只放還在試驗、預設關閉的功能」）；穩定成熟後移至「設定 → 外觀」（預設開啟，提供「智慧互動呈現」開關：開啟時成員可使用互動卡片與畫布，關閉時簡報不指示使用，既有卡片仍可切換為純文字閱讀）。
+- **設定與開關**：置於「設定 → 進階 → 工具庫 → 互動式回覆」（`#/settings/tools/ui`，預設開啟，提供「讓成員以互動卡片與畫面回覆」開關與 `RELAY_GENERATIVE_UI=off` 環境變數覆寫：開啟時成員可使用互動卡片與畫布，關閉時簡報不指示使用，既有卡片仍可切換為純文字閱讀）。
 - **卡片就地切換**：每張 `relay-ui` 卡片右上角的輕量 `⋯` 選單皆提供「檢視純文字摘要」與「複製內容」，確保習慣純文字複製或使用輔助工具的使用者毫無阻礙。
 
 ---
@@ -351,7 +351,7 @@ Generative UI 若處理不當，容易發生「串流時看到一堆斷裂 JSON�
 
 - 畫面上**絕不出現** `Generative UI`、`JSON`、`widget`、`iframe`、`schema`、`agent`、`CLI`、`token` 等技術詞。
 - 建議畫面用詞：
-  - 功能名稱：**智慧互動呈現**（英文 *Interactive replies*）
+  - 功能名稱：**互動式回覆**（英文 *Interactive replies*）
   - 互動畫布標籤：**互動畫面**（英文 *Interactive view*）
   - 側邊展開按鈕：**在側邊展開**（英文 *Expand to panel*）
   - 檢視原始內容：**檢視純文字**／**檢視程式碼**（英文 *Plain text* / *View code*）
@@ -511,8 +511,8 @@ Harness Relay 現行的 `message_parts` 資料表已以 `(message_id, idx, type,
 - `src/server/orchestrator.ts` 與 `app.ts`：`takeHtmlWidgets()`、檔案小工具端點、分享頁安全降級。
 - Bend 2 橋接安全不變式（`widget_bridge_never_auto_sends`）與跨瀏覽器（Chromium / WebKit）響應式 E2E 測試。
 
-### Phase 4：從實驗室畢業與多成員智慧增強
-- 依實際多 CLI 表現微調 briefing 與容錯解析，通過後從 Labs 移至「設定 → 外觀」預設開啟。
+### Phase 4：多成員智慧增強
+- 依實際多 CLI 表現微調 briefing 與容錯解析。
 - 強化多成員協作體驗：支援 `LeadReview` 針對多成員分歧產出精簡 `comparison` 決策卡、優化新對話範例膠囊（「解釋複利」「比較三家報價」「規劃東京行程」）的自然動態呈現。
 
 ---
