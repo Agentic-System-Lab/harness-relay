@@ -2928,7 +2928,7 @@ details.sub .model-picker {
   position: relative;
   container: chat-head / inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, auto) auto;
   grid-template-areas:
     'title badges actions'
     'chips badges actions';
@@ -2990,21 +2990,21 @@ details.sub .model-picker {
   grid-area: chips;
 }
 
+/* Keep badges beside ⋯ on the right even in split view; wrap right-aligned only when the chat is very narrow. */
 .chat-head-badges {
   grid-area: badges;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  min-width: 0;
   margin-left: 4px;
 }
 
-/* A wide preview can leave only 360px of chat. Give the badges their own row so ⋯ stays reachable. */
-@container chat-head (width < 580px) {
-  .chat-head-badges {
-    grid-area: 3 / 1 / 4 / -1;
-    min-width: 0;
-    margin-left: 0;
-  }
+.chat-head-badges > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chat-head:has(.chat-head-actions:not([hidden])) {
@@ -5743,7 +5743,7 @@ video.chat-media {
   background: transparent;
   cursor: pointer;
   /* What an automation waits for can be long: the chat's title keeps its room. */
-  max-width: 36ch;
+  max-width: min(36ch, 100%);
   min-width: 0;
 }
 
