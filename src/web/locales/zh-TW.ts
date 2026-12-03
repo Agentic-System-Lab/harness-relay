@@ -2510,6 +2510,10 @@ export const zhTW = {
       'large-v3-turbo-q5_0': ['Large v3 Turbo（量化）', '準確又快；Apple Silicon 的推薦'],
       'large-v3-turbo': ['Large v3 Turbo', '未量化版，準確度略高，檔案大約三倍'],
       'large-v3-q5_0': ['Large v3（量化）', '最準，但比 Turbo 慢很多'],
+      'breeze-asr-26-q5_0': [
+        'Breeze-ASR-26（台灣華／台／英，量化）',
+        '聯發科 Breeze-ASR-26 GGML：針對台灣國語、台語與英語夾雜微調，支援 Metal GPU',
+      ],
     } as Record<VoiceModelId, [string, string]>,
     recommended: '推薦',
     inUse: '使用中',
@@ -4349,6 +4353,7 @@ export const zhTW = {
   meeting: {
     headButton: '會議',
     headTitle: '開啟或收起會議筆記面板',
+    headDisabledHint: '需先從「新對話 ▾ → 新會議筆記」建立新會議筆記才可使用',
     panelTitle: '會議筆記',
     defaultTitle: '會議筆記',
     status: {

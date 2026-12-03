@@ -258,6 +258,11 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                           {m.recommended && <span className="pill">{t.voice.recommended}</span>}
                           {activeModel && <span className="pill ok">{t.voice.inUse}</span>}
                           {m.downloaded && !activeModel && <span className="muted small">{t.voice.downloaded}</span>}
+                          {m.url && (
+                            <a className="voice-hf-link small" href={m.url} target="_blank" rel="noopener noreferrer">
+                              Hugging Face ↗
+                            </a>
+                          )}
                         </div>
                         <div className="muted small">{desc}</div>
                       </div>

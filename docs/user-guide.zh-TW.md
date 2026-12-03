@@ -1135,9 +1135,9 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 
 - **本機（whisper.cpp）**：錄音絕不上傳。第一次按 🎙 時，會先跳出說明，告訴你要下載什麼、放在哪裡：
   - **引擎**（whisper.cpp）：macOS 用 Homebrew 安裝（`brew install whisper-cpp`），使用 GPU（Metal）；Linux 與 Windows 由 Harness Relay 下載官方版本（約 5–10 MB），用 CPU 執行。電腦上已經有 whisper.cpp 的話會直接使用。
-  - **模型**：選一個；說明視窗會推薦最適合這台電腦的（Apple Silicon 是 Large v3 Turbo，其他電腦是 Small）。
+  - **模型**：選一個（每個模型都附上 Hugging Face 頁面連結供參考）；說明視窗會推薦最適合這台電腦的（Apple Silicon 是 Large v3 Turbo，其他電腦是 Small），並提供針對台灣國語、台語與英語夾雜微調的 **Breeze-ASR-26（台灣華／台／英，量化）**（[聯發科 Breeze-ASR-26](https://huggingface.co/MediaTek-Research/Breeze-ASR-26) GGML）。
 - **雲端模型**：在 **設定 → 進階 → 語音輸入** 把**辨識引擎**切到 **雲端模型**（不用在本機下載引擎或模型）。挑選 **模型連線** 裡的供應商（還沒設定時，旁邊有按鈕可直接跳轉設定），填入模型 ID，**API 格式**保留**自動偵測**或手動指定：
-  - **Whisper API（`/audio/transcriptions`）**：OpenAI（`whisper-1`、`gpt-4o-mini-transcribe`）、Groq（`whisper-large-v3-turbo`），或自架 Faster-Whisper / Speaches / vLLM 伺服器。
+  - **Whisper API（`/audio/transcriptions`）**：OpenAI（`whisper-1`、`gpt-4o-mini-transcribe`）、Groq（`whisper-large-v3-turbo`），或自架 Faster-Whisper / Speaches / vLLM 伺服器（例如掛載支援國語／台語／客語／英語的 CTranslate2 模型 [`adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0`](https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0)）。
   - **多模態對話（`/chat/completions` `input_audio`）**：Google AI Studio Gemini OpenAI 相容端點（`gemini-2.5-flash`）、OpenRouter（`google/gemini-2.5-flash`）或 OpenAI（`gpt-4o-audio-preview`）。
 
 使用本機模式時，按 **下載並安裝** 後就可以繼續使用：安裝會在背景進行（🎙 上會有一個小點），**設定 → 進階 → 語音輸入** 會顯示每個步驟、下載進度與安裝紀錄，也可以 **取消安裝**。每個檔案在使用前都會先比對它應有的內容（SHA-256）。連不到 Hugging Face 或 GitHub 時，可以用 `RELAY_VOICE_MODEL_BASE_URL` 與 `RELAY_VOICE_ENGINE_BASE_URL` 改從鏡像站或你自己的伺服器下載（檔案一樣會檢查）；`RELAY_VOICE_DIR` 則能把檔案放在資料資料夾以外的地方，例如容量較大的硬碟。
@@ -1146,7 +1146,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 
 ### 會議筆記
 
-在任何對話旁邊開啟即時會議逐字稿，讓團隊直接根據剛剛講過的內容回答問題、追蹤待辦或整理重點。從對話右上角 **⋯ → 會議筆記**（或對話中的會議卡片）展開會議面板，選擇**僅麥克風**或**麥克風＋系統音訊**（在桌面 app 裡會透過系統音訊擷取其他與會者的聲音；在瀏覽器裡請分享開啟音訊的分頁或畫面），即可開始錄音。
+在會議對話旁邊開啟即時逐字稿，讓團隊直接根據剛剛講過的內容回答問題、追蹤待辦或整理重點。請從側邊欄 **新對話 ▾ → 新會議筆記** 建立會議對話（側邊欄與對話標題列都會顯示專屬會議圖示；一般對話右上角 **⋯ → 會議** 會停用並提示先建立新會議筆記），接著在右側面板選擇**僅麥克風**或**麥克風＋系統音訊**（在桌面 app 裡會透過系統音訊擷取其他與會者的聲音；在瀏覽器裡請分享開啟音訊的分頁或畫面），即可開始錄音。若未手動調整標題，按**結束並整理**產出摘要後會自動改成更適合的會議標題。
 
 - **一次只錄一場會議**：在另一個對話開始錄音時會避免同時佔用裝置；頂端的全域錄音列讓你在切換對話後仍可隨時返回、暫停或停止。
 - **星號重點與擷取簡報畫面**：在逐字稿中替重要段落加星號，或直接擷取分享畫面的瞬間截圖，補充視覺上下文。

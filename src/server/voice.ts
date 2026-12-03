@@ -45,34 +45,69 @@ import { expandPath } from './validate';
  * browser cannot reach it (whisper-server itself allows any origin).
  */
 
-/** Multilingual whisper.cpp models on Hugging Face, pinned to one commit of the repository. */
+/** Multilingual whisper.cpp models on Hugging Face, pinned to one commit of each repository. */
 const MODEL_COMMIT = '5359861c739e955e79d9a303bcbc70fb988958b1';
-export const MODEL_FILES: Record<VoiceModelId, { file: string; size: number; sha256: string }> = {
-  base: { file: 'ggml-base.bin', size: 147_951_465, sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe' },
-  small: { file: 'ggml-small.bin', size: 487_601_967, sha256: '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b' },
+const BREEZE_ASR_26_COMMIT = '0d1ddeff646ece69185303baed5326e466a129b8';
+const WHISPER_HF_BLOB = 'https://huggingface.co/ggerganov/whisper.cpp/blob/main';
+
+export interface VoiceModelFile {
+  file: string;
+  size: number;
+  sha256: string;
+  /** Hugging Face model / file page shown as a reference link in Settings. */
+  repoUrl: string;
+  /** Explicit pinned resolve URL when hosted outside `ggerganov/whisper.cpp` (overridden by `RELAY_VOICE_MODEL_BASE_URL`). */
+  downloadUrl?: string;
+}
+
+export const MODEL_FILES: Record<VoiceModelId, VoiceModelFile> = {
+  base: {
+    file: 'ggml-base.bin',
+    size: 147_951_465,
+    sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-base.bin`,
+  },
+  small: {
+    file: 'ggml-small.bin',
+    size: 487_601_967,
+    sha256: '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-small.bin`,
+  },
   'large-v3-turbo-q5_0': {
     file: 'ggml-large-v3-turbo-q5_0.bin',
     size: 574_041_195,
     sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-turbo-q5_0.bin`,
   },
   'large-v3-turbo': {
     file: 'ggml-large-v3-turbo.bin',
     size: 1_624_555_275,
     sha256: '1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-turbo.bin`,
   },
   'large-v3-q5_0': {
     file: 'ggml-large-v3-q5_0.bin',
     size: 1_081_140_203,
     sha256: 'd75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-q5_0.bin`,
+  },
+  'breeze-asr-26-q5_0': {
+    file: 'ggml-breeze-asr-26-q5_0.bin',
+    size: 1_080_732_108,
+    sha256: '60f25e3a21feca12ec082e6d36f08f94455d9900d6343f7fcb2906f71cc7c449',
+    repoUrl: 'https://huggingface.co/MediaTek-Research/Breeze-ASR-26',
+    downloadUrl: `https://huggingface.co/doggy8088/Breeze-ASR-26-GGML/resolve/${BREEZE_ASR_26_COMMIT}/ggml-model-q5_0.bin`,
   },
 };
 
 /** Where the models come from unless `RELAY_VOICE_MODEL_BASE_URL` names another folder holding them. */
 export const MODEL_BASE_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_COMMIT}`;
 
-/** A model's address: in `base`, a folder holding the model files (each checked by its size and SHA-256 all the same). */
-export function modelUrl(id: VoiceModelId, base = MODEL_BASE_URL): string {
-  return `${base}/${MODEL_FILES[id].file}`;
+/** A model's address: in `base` (custom mirror) when given, else its pinned Hugging Face resolve URL. */
+export function modelUrl(id: VoiceModelId, base?: string): string {
+  const m = MODEL_FILES[id];
+  if (base !== undefined) return `${base}/${m.file}`;
+  return m.downloadUrl ?? `${MODEL_BASE_URL}/${m.file}`;
 }
 
 /** The official prebuilt engines of one whisper.cpp release (v1.9.5), per `<platform>-<arch>`. */
@@ -557,6 +592,7 @@ export class VoiceService {
         size: MODEL_FILES[id].size,
         downloaded: this.hasModel(id),
         recommended: id === recommended,
+        url: MODEL_FILES[id].repoUrl,
       })),
       model,
       language,

@@ -704,7 +704,7 @@
 
           <section id="meeting-notes" aria-labelledby="meeting-notes-title">
             <h2 id="meeting-notes-title">對話旁的會議筆記</h2>
-            <p>從 <b>新對話 ▾ → 新會議筆記</b> 建立會議對話，或在任意既有對話右上角選擇 <b>⋯ → 會議筆記</b>。會議面板會固定在右側、對話留在左側；對話串裡只放一張精簡狀態卡片，切換到別的對話時頂部也會保留一條錄音狀態列。</p>
+            <p>從 <b>新對話 ▾ → 新會議筆記</b> 建立會議對話（側邊欄與對話標題都會標示會議圖示；一般對話右上角選單的 <b>會議</b> 項目會保持停用）。會議面板會固定在右側、對話留在左側；對話串裡只放一張精簡狀態卡片，切換到別的對話時頂部也會保留一條錄音狀態列。若未手動修改標題，按下 <b>結束並整理</b> 完成摘要後會自動改成更貼近主題的名稱。</p>
             <ul>
               <li><b>彈性擷取來源</b>：可同時擷取會議／影片聲音（桌面 app 支援系統音訊、Chromium 瀏覽器支援分頁音訊）、自己的麥克風（看 YouTube 或課程時可關閉），並可選開同步擷取畫面，問團隊時自動附上當下簡報或影片截圖。</li>
               <li><b>即時逐字稿、速記與背景</b>：可標記重點、搜尋逐字稿、撰寫個人速記、匯入既有 VTT/SRT/純文字逐字稿，或在任意一段按 <b>問團隊</b> 帶入提問框。</li>
@@ -722,7 +722,7 @@
             <h2 id="voice-setup-title">語音輸入與語音模型設定</h2>
             <p>提問框的麥克風語音輸入與會議筆記共用同一套語音轉寫引擎，位置在 <b>設定 → 進階 → 語音輸入</b>。你可以選擇在本機用 <code>whisper.cpp</code> 轉寫，或切換成雲端模型，直接複用 <b>設定 → 成員 → 模型連線</b> 裡的 API Key 或 OpenAI 相容端點。</p>
             <h3 id="voice-local">本機轉寫（whisper.cpp）</h3>
-            <p>音訊不會離開這台電腦，轉寫完立即刪除。在 Apple Silicon Mac 上，透過 Homebrew 安裝的版本會自動啟用 Metal GPU 加速（使用 <b>Large v3 Turbo（量化）</b> 約佔 0.8–1.2 GB 記憶體）；沒有 GPU 加速的電腦建議改用 <b>Small</b> 以獲得較快反應。未按下 <b>下載並安裝</b> 前不會下載任何檔案。</p>
+            <p>音訊不會離開這台電腦，轉寫完立即刪除。在 Apple Silicon Mac 上，透過 Homebrew 安裝的版本會自動啟用 Metal GPU 加速（使用 <b>Large v3 Turbo（量化）</b> 約佔 0.8–1.2 GB 記憶體）；沒有 GPU 加速的電腦建議改用 <b>Small</b> 以獲得較快反應。台灣用戶也可一鍵下載針對台灣國語、台語與英語夾雜微調的 <b>Breeze-ASR-26（台灣華／台／英，量化）</b>（<a href="https://huggingface.co/MediaTek-Research/Breeze-ASR-26">聯發科 Breeze-ASR-26</a> GGML），每個模型旁都附有 Hugging Face 頁面連結供查閱。未按下 <b>下載並安裝</b> 前不會下載任何檔案。</p>
             <figure class="doc-figure">
               <a href="../../../assets/media/docs/voice-local-zh-TW.webp">
                 <img src="../../../assets/media/docs/voice-local-zh-TW.webp" width="720" height="832" alt="設定的進階分類中的語音輸入卡片，處於本機 whisper.cpp 模式：顯示 Homebrew 與 Metal GPU 加速、使用中的 Large v3 Turbo（量化）模型，以及跟隨介面語言的辨識語言設定。" loading="lazy" />
@@ -768,7 +768,7 @@
                 <tr>
                   <th scope="row">自架伺服器（Speaches / faster-whisper）</th>
                   <td>你的本機位址，例如 <code>http://127.0.0.1:8000/v1</code></td>
-                  <td><code>whisper-large-v3-turbo</code> 或該伺服器提供的模型</td>
+                  <td><code>whisper-large-v3-turbo</code> 或 CTranslate2 模型，例如 <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a>（國語／台語／客語／英語，見 <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>）</td>
                   <td><code>/audio/transcriptions</code></td>
                 </tr>
               </tbody>

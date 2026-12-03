@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { extractMeetingSummaryTitle } from '../shared/meeting';
 import type {
   Suggestion,
   CheckCommand,
@@ -501,6 +502,8 @@ interface Run {
   meetingPromptedBy?: Map<string, number>;
   /** Highest meeting segment seq delivered to at least one speaker in this run (committed at run end). */
   meetingPromptedSeq?: number;
+  /** Default meeting title before a summary run; if unchanged when the summary finishes, auto-rename from the summary heading. */
+  meetingAutoTitle?: string;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -520,6 +523,8 @@ interface StartOptions {
   beforePost?: () => void;
   /** Run just these agents, for one round (retrying replies). */
   only?: AgentConfig[];
+  /** Default meeting title before a summary run; auto-renames the conversation after the summary if unchanged by the user. */
+  meetingAutoTitle?: string;
   /**
    * The user's message is a question of their own (sent, or edited): in an auto-team conversation the
    * lead agent designs the team for it first, unless it answers an agent's question (`new` only) or
@@ -3207,7 +3212,14 @@ export class Orchestrator {
       followUp,
       openingSource,
       only,
-    }: { answers?: string; followUp?: string; openingSource?: ChatMessage['openingSource']; only?: AgentConfig[] } = {},
+      meetingAutoTitle,
+    }: {
+      answers?: string;
+      followUp?: string;
+      openingSource?: ChatMessage['openingSource'];
+      only?: AgentConfig[];
+      meetingAutoTitle?: string;
+    } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
     const content = Boolean(text || uploads?.length);
@@ -3272,6 +3284,7 @@ export class Orchestrator {
           openingSource,
           request,
           ...(only?.length ? { only } : {}),
+          ...(meetingAutoTitle !== undefined ? { meetingAutoTitle } : {}),
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(source ? { followUp: source } : {}),
@@ -5063,6 +5076,7 @@ export class Orchestrator {
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
         ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
+        ...(opts.meetingAutoTitle !== undefined ? { meetingAutoTitle: opts.meetingAutoTitle } : {}),
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
@@ -5089,6 +5103,23 @@ export class Orchestrator {
           if (run.abort.signal.aborted && !run.reviewing) this.systemNote(conv, t().stoppedNote);
           if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
             this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
+          }
+          // Post-meeting auto-title: only when the user kept the default meeting title before & during the run.
+          if (!run.abort.signal.aborted && run.meetingAutoTitle !== undefined && conv.title === run.meetingAutoTitle) {
+            const summaryMsg = [...conv.messages.slice(run.from)].reverse().find((m) => m.author.kind === 'agent' && m.status === 'done');
+            const summaryText = summaryMsg?.parts
+              .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+              .map((p) => p.text)
+              .join('\n');
+            const nextTitle = summaryText ? extractMeetingSummaryTitle(summaryText) : undefined;
+            if (nextTitle) {
+              conv.title = nextTitle;
+              const currentMeeting = this.meetings?.get(conv.id);
+              if (currentMeeting && currentMeeting.title === run.meetingAutoTitle) {
+                this.meetings?.update(conv.id, { title: nextTitle });
+              }
+              this.emitConversation(conv);
+            }
           }
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);

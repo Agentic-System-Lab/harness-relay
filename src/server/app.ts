@@ -193,7 +193,7 @@ import {
   validateVoiceUpdate,
   validSkillPath,
 } from './validate';
-import { buildMeetingSummaryPrompt } from '../shared/meeting';
+import { buildMeetingSummaryPrompt, isDefaultMeetingTitle } from '../shared/meeting';
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
@@ -1605,7 +1605,11 @@ export function createApp({
         conv.agents[0]!;
       only = [match];
     }
-    await orchestrator.send(id, promptText, undefined, false, undefined, only ? { only } : {});
+    const autoTitleFrom = isDefaultMeetingTitle(conv.title) ? conv.title : undefined;
+    await orchestrator.send(id, promptText, undefined, false, undefined, {
+      ...(only ? { only } : {}),
+      ...(autoTitleFrom !== undefined ? { meetingAutoTitle: autoTitleFrom } : {}),
+    });
     return c.json({ meeting: meetings.get(id) });
   });
 

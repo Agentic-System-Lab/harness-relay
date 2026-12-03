@@ -185,6 +185,15 @@ class MeetingManager {
     return meeting;
   }
 
+  /** Clears local capture and active strip immediately when a conversation is deleted. */
+  async onConversationDeleted(convId: string): Promise<void> {
+    if (this.isCapturing(convId)) await this.stopLocalCapture({ flush: false });
+    if (this.snapshot.active?.conversationId === convId) {
+      this.set({ active: null });
+    }
+    void this.refreshActive();
+  }
+
   async captureFrameFile(): Promise<File | null> {
     if (!this.session) return null;
     return this.session.captureFrameFile();

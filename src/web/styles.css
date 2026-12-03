@@ -1112,9 +1112,18 @@ p {
   }
 }
 
+.main-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2969,6 +2978,35 @@ details.sub .model-picker {
   max-width: max-content;
 }
 
+.chat-meeting-icon,
+.conv-meeting-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.chat-meeting-icon {
+  margin-inline-end: 2px;
+}
+
+.conv-meeting-icon {
+  margin-inline-end: 1px;
+}
+
+.voice-hf-link {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  margin-inline-start: 4px;
+}
+
+.voice-hf-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 .head-branch {
   display: inline-flex;
   align-items: center;
@@ -3064,6 +3102,14 @@ details.sub .model-picker {
 
 .chat-head-actions[hidden] {
   display: none;
+}
+
+.chat-head-actions .head-button-tip {
+  display: flex;
+}
+
+.chat-head-actions .head-button-tip > .head-button {
+  width: 100%;
 }
 
 .chat-head-actions .head-button {

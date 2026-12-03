@@ -181,6 +181,58 @@ export function parseImportedTranscript(
   return out;
 }
 
+const DEFAULT_MEETING_TITLES = new Set(['', '會議筆記', 'meeting notes']);
+const GENERIC_SUMMARY_HEADINGS = new Set([
+  '會議筆記',
+  '會議紀錄',
+  '會議紀要',
+  '會議摘要',
+  '一頁重點摘要',
+  '重點摘要',
+  '決策紀錄',
+  '會後跟進摘要',
+  'meeting notes',
+  'meeting summary',
+  'summary',
+  'key takeaways',
+  'decision log',
+  'follow-up summary',
+  'overview',
+]);
+
+/** Whether a conversation/meeting title is still the untouched default meeting title. */
+export function isDefaultMeetingTitle(title: string | undefined): boolean {
+  return DEFAULT_MEETING_TITLES.has((title ?? '').trim().toLowerCase());
+}
+
+/**
+ * Extracts a concise, specific meeting title from an AI-generated summary reply (first Markdown
+ * heading or standalone bold title line), returning `undefined` when only generic headings appear.
+ */
+export function extractMeetingSummaryTitle(replyText: string): string | undefined {
+  const headingMatches = [...replyText.matchAll(/^#{1,3}\s+(.+)$/gm)].map((m) => m[1]!.trim());
+  if (!headingMatches.length) {
+    const bold = replyText.match(/^\*\*([^*\n]{4,80})\*\*\s*$/m);
+    if (bold) headingMatches.push(bold[1]!.trim());
+  }
+  for (const raw of headingMatches) {
+    let cleaned = raw
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .replace(/\s*\[\d{1,2}:\d{2}(?::\d{2})?\]\s*/g, ' ')
+      .replace(/^(?:會議紀錄|會議紀要|會議摘要|會議筆記|Meeting\s+Summary|Meeting\s+Notes|Summary)\s*[:：\-—|｜]\s*/i, '')
+      .replace(/\s*[:：\-—|｜]?\s*(?:會議紀錄|會議紀要|會議摘要|Meeting\s+Summary|Meeting\s+Notes)$/i, '')
+      .replace(/^["'「『【]+|["'」』】]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned || cleaned.length < 2) continue;
+    if (GENERIC_SUMMARY_HEADINGS.has(cleaned.toLowerCase())) continue;
+    if (cleaned.length > 60) cleaned = cleaned.slice(0, 59).trimEnd() + '…';
+    return cleaned;
+  }
+  return undefined;
+}
+
 /** Builds the post-meeting synthesis prompt sent when the user clicks "End & summarize". */
 export function buildMeetingSummaryPrompt(
   meeting: Pick<MeetingView, 'title' | 'context' | 'notes' | 'segments' | 'elapsedMs'>,
@@ -188,6 +240,7 @@ export function buildMeetingSummaryPrompt(
 ): string {
   const { template = 'onepage', lang } = options;
   const starred = meeting.segments.filter((s) => s.starred && !s.gap);
+  const needsTitle = isDefaultMeetingTitle(meeting.title);
   if (lang === 'zh-TW') {
     const formatNote =
       template === 'decisions'
@@ -199,6 +252,7 @@ export function buildMeetingSummaryPrompt(
       `請整理這場「${meeting.title || '會議筆記'}」（時長 ${formatMeetingTime(meeting.elapsedMs)}）的會議紀錄。`,
       formatNote,
       '規則：',
+      ...(needsTitle ? ['- 請在回覆第一行以 `# <簡短具體的會議主題>`（15 字以內）作為主標題。'] : []),
       '- 若我有寫「我的速記」，請以我的速記為結構骨架，再用逐字稿補齊細節與原話佐證。',
       '- 每條關鍵決定與待辦事項末尾，請用方括號標上逐字稿時間戳（例如 `[03:42]`），方便我點一下就跳回原話查證。',
       '- 若此對話可修改檔案，請在資料夾存成一份乾淨的 Markdown 會議摘要檔；若有設定郵件或訊息工具且需要通知與會者，請提出待確認草稿（不要省略收件人與主旨）。',
@@ -218,6 +272,7 @@ export function buildMeetingSummaryPrompt(
     `Please summarize this meeting "${meeting.title || 'Meeting notes'}" (duration ${formatMeetingTime(meeting.elapsedMs)}).`,
     formatNote,
     'Rules:',
+    ...(needsTitle ? ['- Start the reply with a concise `# <Specific meeting topic>` heading (under 10 words).'] : []),
     '- If I wrote personal scratch notes, use them as the structural backbone and enrich them with details and verbatim evidence from the transcript.',
     '- Append a bracketed timestamp (e.g. `[03:42]`) to each key decision and action item so I can click to verify the exact quote.',
     '- When this conversation can edit files, save a clean Markdown summary file in the folder; if mail or messaging tools are available to share with attendees, propose a draft for my confirmation.',

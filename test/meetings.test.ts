@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   buildMeetingSummaryPrompt,
+  extractMeetingSummaryTitle,
   formatMeetingTime,
   formatTranscriptWindow,
+  isDefaultMeetingTitle,
   parseImportedTranscript,
   parseMeetingTime,
   segmentLooksActionable,
@@ -91,6 +93,19 @@ describe('shared/meeting helpers', () => {
     expect(parseMeetingTime('03:42')).toBe(222_000);
     expect(parseMeetingTime('1:02:03')).toBe(3723_000);
     expect(parseMeetingTime('99:99')).toBeUndefined();
+  });
+
+  it('detects default meeting titles and extracts clean summary headings', () => {
+    expect(isDefaultMeetingTitle('')).toBe(true);
+    expect(isDefaultMeetingTitle('會議筆記')).toBe(true);
+    expect(isDefaultMeetingTitle('Meeting notes')).toBe(true);
+    expect(isDefaultMeetingTitle('Q3 產品規劃')).toBe(false);
+
+    expect(extractMeetingSummaryTitle('# 會議紀錄：Q3 產品排程與發佈計畫\n\n- 重點一')).toBe('Q3 產品排程與發佈計畫');
+    expect(extractMeetingSummaryTitle('# Q4 Launch Readiness Meeting Summary\n\nDetails')).toBe('Q4 Launch Readiness');
+    expect(extractMeetingSummaryTitle('# 會議摘要\n## API 規格定案\n內容')).toBe('API 規格定案');
+    expect(extractMeetingSummaryTitle('# 會議摘要\n\n沒有具體主題')).toBeUndefined();
+    expect(extractMeetingSummaryTitle('**客戶導入時程討論**\n\n- 下週交付')).toBe('客戶導入時程討論');
   });
 
   it('parses WebVTT and plain-text transcripts and builds summary prompts', () => {
@@ -360,6 +375,8 @@ describe('MeetingService & HTTP routes', () => {
     const pendingDelete = meetings.ingestAudio('conv-race', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 1000 });
     await vi.waitFor(() => expect(slowVoice.transcribe).toHaveBeenCalledTimes(2));
     meetings.onConversationDeleted('conv-race');
+    // Active meeting must clear immediately on onConversationDeleted even before store.delete() completes
+    expect(meetings.active()).toBeNull();
     store.delete('conv-race');
     resolveTx('ghost text after delete');
     expect(await pendingDelete).toEqual({ segment: null });
@@ -458,7 +475,7 @@ describe('MeetingService & HTTP routes', () => {
     const deltaARound2 = meetings.forPrompt('conv-http', 'en', deltaA!.maxSeq);
     expect(deltaARound2?.block).not.toContain('Transcript since last turn');
 
-    // Summarize with runner: 'lead' routes strictly to lead member via `only`; 'team' omits `only`
+    // Summarize with runner: 'lead' routes strictly to lead member via `only`; custom title ('Weekly Sync') sets no auto-title
     const sumLead = await app.request(
       '/api/conversations/conv-http/meeting/summarize',
       jsonReq('POST', { runner: 'lead', template: 'decisions' }),
@@ -466,12 +483,22 @@ describe('MeetingService & HTTP routes', () => {
     expect(sumLead.status).toBe(200);
     expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, { only: [agents[0]] });
 
+    // Default title ('會議筆記') passes meetingAutoTitle so post-summary auto-renaming activates
+    const convHttp = store.get('conv-http')!;
+    convHttp.title = '會議筆記';
+    store.saveMeta(convHttp);
     const sumTeam = await app.request(
       '/api/conversations/conv-http/meeting/summarize',
       jsonReq('POST', { runner: 'team', template: 'onepage' }),
     );
     expect(sumTeam.status).toBe(200);
-    expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, {});
+    expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, {
+      meetingAutoTitle: '會議筆記',
+    });
+
+    // Store.list() flags conversations with meetings via hasMeeting
+    const listed = store.list(() => false);
+    expect(listed.find((c) => c.id === 'conv-http')?.hasMeeting).toBe(true);
 
     // Start -> pause -> resume -> lease silence auto-stop
     expect((await app.request('/api/conversations/conv-http/meeting/start', jsonReq('POST', {}))).status).toBe(200);

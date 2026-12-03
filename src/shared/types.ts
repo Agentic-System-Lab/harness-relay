@@ -3841,6 +3841,8 @@ export interface ConversationSummary {
    * the groups, the one pinned last first; each stays in its group too.
    */
   pinnedAt?: number;
+  /** It has a local/cloud meeting notes session attached (shows a meeting icon in the sidebar). */
+  hasMeeting?: boolean;
   /** The lead agent is sorting it into one of the user's groups (by its first message). */
   sorting?: boolean;
   /** It is a thread of a task group (`ConversationGroup.task`): what it is for in the task, when that was said. */
@@ -5047,8 +5049,8 @@ export type VoiceCloudApi = (typeof VOICE_CLOUD_APIS)[number];
 /** OpenAI cloud transcription models shown as quick picks when using the OpenAI connection. */
 export const VOICE_OPENAI_MODELS = ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'] as const;
 
-/** Speech-recognition models users can pick from (multilingual ggml models of whisper.cpp). */
-export const VOICE_MODELS = ['base', 'small', 'large-v3-turbo-q5_0', 'large-v3-turbo', 'large-v3-q5_0'] as const;
+/** Speech-recognition models users can pick from (multilingual & Taiwan ggml models of whisper.cpp). */
+export const VOICE_MODELS = ['base', 'small', 'large-v3-turbo-q5_0', 'large-v3-turbo', 'large-v3-q5_0', 'breeze-asr-26-q5_0'] as const;
 export type VoiceModelId = (typeof VOICE_MODELS)[number];
 
 /** `follow`: the UI language (zh-TW → Chinese written in Traditional characters, en → English). */
@@ -5097,6 +5099,8 @@ export interface VoiceModelInfo {
   downloaded: boolean;
   /** The model suggested for this computer. */
   recommended: boolean;
+  /** Hugging Face model page URL for reference. */
+  url: string;
 }
 
 /**

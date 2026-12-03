@@ -29,8 +29,20 @@ function status(over: Partial<VoiceStatus> = {}): VoiceStatus {
     },
     engine: { installed: false, installer: 'download', accel: 'cpu' },
     models: [
-      { id: 'base', size: 100, downloaded: true, recommended: false },
-      { id: 'small', size: 500, downloaded: false, recommended: true },
+      {
+        id: 'base',
+        size: 100,
+        downloaded: true,
+        recommended: false,
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin',
+      },
+      {
+        id: 'small',
+        size: 500,
+        downloaded: false,
+        recommended: true,
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin',
+      },
     ],
     model: 'small',
     language: 'follow',

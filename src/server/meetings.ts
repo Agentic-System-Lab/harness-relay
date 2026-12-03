@@ -157,9 +157,11 @@ export class MeetingService {
     this.checkLease();
     const row = this.db
       .prepare(
-        `SELECT id, conversation_id, title, status, elapsed_ms, started_at, updated_at
-         FROM meetings WHERE status IN ('recording', 'paused')
-         ORDER BY CASE status WHEN 'recording' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1`,
+        `SELECT m.id, m.conversation_id, m.title, m.status, m.elapsed_ms, m.started_at, m.updated_at
+         FROM meetings m
+         INNER JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.status IN ('recording', 'paused')
+         ORDER BY CASE m.status WHEN 'recording' THEN 0 ELSE 1 END, m.updated_at DESC LIMIT 1`,
       )
       .get() as
       | {
@@ -483,10 +485,11 @@ export class MeetingService {
     return view;
   }
 
-  /** Releases any in-memory lease and invalidates in-flight transcriptions when a conversation is deleted. */
+  /** Releases any in-memory lease, invalidates in-flight transcriptions, and removes the meeting row when a conversation is deleted. */
   onConversationDeleted(conversationId: string): void {
     this.generations.set(conversationId, (this.generations.get(conversationId) ?? 0) + 1);
     if (this.activeLease?.conversationId === conversationId) this.activeLease = null;
+    this.db.prepare('DELETE FROM meetings WHERE conversation_id = ?').run(conversationId);
   }
 
   /**

@@ -328,6 +328,17 @@ function VoiceSetupDialog({
                       <strong>{name}</strong>
                       <span className="muted small"> · {m.downloaded ? t.voice.downloaded : formatBytes(m.size)}</span>
                       {m.recommended && <span className="pill ok">{t.voice.recommended}</span>}
+                      {m.url && (
+                        <a
+                          className="voice-hf-link small"
+                          href={m.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          Hugging Face ↗
+                        </a>
+                      )}
                       <span className="muted small voice-desc">{desc}</span>
                     </span>
                   </label>

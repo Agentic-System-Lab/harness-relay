@@ -7,6 +7,8 @@ import '../meetings.css';
 interface Props {
   /** Current conversation ID when viewing a chat; hidden while viewing the recording chat itself. */
   currentChatId?: string;
+  /** Live conversation IDs when loaded; clears a stale active strip if its conversation was deleted elsewhere. */
+  existingChatIds?: Set<string>;
   onReturn: (convId: string) => void;
   onFinishAndReturn: (convId: string) => void;
 }
@@ -15,7 +17,7 @@ interface Props {
  * Neutral cross-chat recording status bar pinned to the top of the main view whenever a meeting is
  * recording or paused in another conversation, so the user never loses track of live capture.
  */
-export function GlobalMeetingStrip({ currentChatId, onReturn, onFinishAndReturn }: Props) {
+export function GlobalMeetingStrip({ currentChatId, existingChatIds, onReturn, onFinishAndReturn }: Props) {
   const t = useT();
   const m = t.meeting;
   const [snap, setSnap] = useState<MeetingClientSnapshot>(() => meetingManager.getSnapshot());
@@ -38,6 +40,12 @@ export function GlobalMeetingStrip({ currentChatId, onReturn, onFinishAndReturn 
   const recording = active?.status === 'recording';
 
   useEffect(() => {
+    if (active && existingChatIds && !existingChatIds.has(active.conversationId)) {
+      void meetingManager.onConversationDeleted(active.conversationId);
+    }
+  }, [active, existingChatIds]);
+
+  useEffect(() => {
     if (!recording) return;
     const id = window.setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(id);
@@ -45,6 +53,7 @@ export function GlobalMeetingStrip({ currentChatId, onReturn, onFinishAndReturn 
 
   void tick;
   if (!active || active.conversationId === currentChatId) return null;
+  if (existingChatIds && !existingChatIds.has(active.conversationId)) return null;
 
   const elapsedMs = meetingManager.isCapturing(active.conversationId)
     ? meetingManager.currentElapsedMs(active.elapsedMs)

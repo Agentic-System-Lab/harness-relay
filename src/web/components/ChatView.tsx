@@ -1299,6 +1299,11 @@ export function ChatView({
         <div className="chat-head-top">
           {/* The title and a branch's "Continued from" share the row by what they need (styles.css). */}
           <div className="chat-title-row">
+            {(meeting || summary?.hasMeeting) && (
+              <span className="chat-meeting-icon" title={t.meeting.panelTitle} aria-hidden="true">
+                <MeetingIcon size={17} />
+              </span>
+            )}
             <button className="chat-title" onClick={rename} title={t.chat.rename}>
               {heading}
             </button>
@@ -1375,22 +1380,32 @@ export function ChatView({
               <PreviewIcon size={16} />
               <span className="button-label">{t.appPreview.headButton}</span>
             </button>
-            <button
-              type="button"
-              className={`ghost small-button head-button ${meetingOpen ? 'on' : ''}`}
-              aria-pressed={meetingOpen}
-              title={t.meeting.headTitle}
-              onClick={openFromHead(() => {
-                if (!meetingOpen) {
-                  setAppPreview(null);
-                  setComputerOpen(false);
-                }
-                setMeetingOpen((open) => !open);
-              })}
-            >
-              <MeetingIcon size={16} />
-              <span className="button-label">{t.meeting.headButton}</span>
-            </button>
+            {(() => {
+              const hasMeeting = Boolean(meeting || summary?.hasMeeting);
+              const tip = hasMeeting ? t.meeting.headTitle : t.meeting.headDisabledHint;
+              return (
+                <span className="head-button-tip" title={tip}>
+                  <button
+                    type="button"
+                    className={`ghost small-button head-button ${meetingOpen ? 'on' : ''}`}
+                    aria-pressed={meetingOpen}
+                    disabled={!hasMeeting}
+                    title={tip}
+                    onClick={openFromHead(() => {
+                      if (!hasMeeting) return;
+                      if (!meetingOpen) {
+                        setAppPreview(null);
+                        setComputerOpen(false);
+                      }
+                      setMeetingOpen((open) => !open);
+                    })}
+                  >
+                    <MeetingIcon size={16} />
+                    <span className="button-label">{t.meeting.headButton}</span>
+                  </button>
+                </span>
+              );
+            })()}
             <button
               type="button"
               className={`ghost small-button head-button computer-head-button ${computerOpen ? 'on' : ''}`}

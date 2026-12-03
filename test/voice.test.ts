@@ -176,12 +176,18 @@ describe('voice helpers', () => {
       MODEL_FILES['large-v3-turbo-q5_0'],
       MODEL_FILES['large-v3-turbo'],
       MODEL_FILES['large-v3-q5_0'],
+      MODEL_FILES['breeze-asr-26-q5_0'],
     ]) {
       expect(m.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(m.size).toBeGreaterThan(1e8);
+      expect(m.repoUrl).toMatch(/^https:\/\/huggingface\.co\//);
     }
     expect(modelUrl('base')).toMatch(/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[0-9a-f]{40}\/ggml-base\.bin$/);
+    expect(modelUrl('breeze-asr-26-q5_0')).toMatch(
+      /^https:\/\/huggingface\.co\/doggy8088\/Breeze-ASR-26-GGML\/resolve\/[0-9a-f]{40}\/ggml-model-q5_0\.bin$/,
+    );
     expect(modelUrl('base', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-base.bin');
+    expect(modelUrl('breeze-asr-26-q5_0', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-breeze-asr-26-q5_0.bin');
     expect(engineUrl(REAL_BUILD, 'http://mirror.lan/whisper')).toBe(`http://mirror.lan/whisper/${REAL_BUILD.asset}`);
     for (const b of [REAL_BUILD, ENGINE_BUILDS['linux-arm64']!, ENGINE_BUILDS['win32-x64']!, ENGINE_BUILDS['win32-arm64']!]) {
       expect(b.sha256).toMatch(/^[0-9a-f]{64}$/);

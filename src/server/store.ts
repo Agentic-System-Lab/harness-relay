@@ -1290,7 +1290,8 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
-                CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose
+                CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose,
+                EXISTS (SELECT 1 FROM meetings m WHERE m.conversation_id = c.id) AS has_meeting
          FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id ORDER BY c.updated_at DESC`,
       )
       .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch'> & {
@@ -1299,6 +1300,7 @@ export class Store {
       asking: number;
       queued: number;
       task_purpose: string | null;
+      has_meeting: number;
     })[];
     const agents = this.db
       .prepare('SELECT conversation_id, name, provider FROM conversation_agents ORDER BY conversation_id, position')
@@ -1373,6 +1375,7 @@ export class Store {
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
+          ...(r.has_meeting ? { hasMeeting: true } : {}),
           ...(sorting(r.id) ? { sorting: true } : {}),
           ...scheduleOf(live, schedules.get(r.id)),
           ...(branch

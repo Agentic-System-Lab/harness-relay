@@ -812,7 +812,7 @@
 
           <section id="meeting-notes" aria-labelledby="meeting-notes-title">
             <h2 id="meeting-notes-title">Meeting notes beside the chat</h2>
-            <p>Start a meeting chat from <b>New chat ▾ → New meeting notes</b>, or open <b>⋯ → Meeting notes</b> in any existing chat. The meeting panel docks on the right while your conversation stays on the left, keeping a compact status card in the chat stream and a top strip whenever you switch to another chat.</p>
+            <p>Start a meeting chat from <b>New chat ▾ → New meeting notes</b> (marked with a meeting icon in the sidebar and chat header; regular chats keep <b>⋯ → Meeting</b> disabled). The meeting panel docks on the right while your conversation stays on the left, keeping a compact status card in the chat stream and a top strip whenever you switch to another chat. If you leave the default title untouched, finishing <b>End &amp; summarize</b> automatically renames the conversation from the summary topic.</p>
             <ul>
               <li><b>Flexible capture sources</b>: capture meeting or YouTube/video audio (desktop system audio in the Electron app, or browser tab audio in Chromium), your microphone (turn it off when watching a video alone), and optional screen frame snapshots to attach a crisp slide or video frame to your question.</li>
               <li><b>Live transcript, scratch notes and context</b>: star key decisions, search the transcript, jot personal notes, paste/import existing VTT/SRT/text transcripts, or click <b>Ask team</b> on any quote to draft a question for the team.</li>
@@ -830,7 +830,7 @@
             <h2 id="voice-setup-title">Voice input and speech models</h2>
             <p>Voice input (the microphone in the message box) and meeting notes share one speech engine in <b>Settings → Advanced → Voice input</b>. Choose between running <code>whisper.cpp</code> locally on this computer or sending audio clips to a cloud speech model from <b>Settings → Members → Model connections</b>.</p>
             <h3 id="voice-local">Local transcription (whisper.cpp)</h3>
-            <p>Audio stays on this computer and is deleted right after transcription. On Apple silicon Macs, the Homebrew build runs on the Metal GPU automatically (around 0.8–1.2 GB of memory with <b>Large v3 Turbo (quantized)</b>). On computers without GPU acceleration, pick <b>Small</b> for faster replies. Nothing is downloaded until you choose <b>Download and install</b>.</p>
+            <p>Audio stays on this computer and is deleted right after transcription. On Apple silicon Macs, the Homebrew build runs on the Metal GPU automatically (around 0.8–1.2 GB of memory with <b>Large v3 Turbo (quantized)</b>). On computers without GPU acceleration, pick <b>Small</b> for faster replies. For Taiwan Mandarin, Taiwanese Hokkien &amp; English code-switching, <b>Breeze-ASR-26 (Taiwan, quantized)</b> (<a href="https://huggingface.co/MediaTek-Research/Breeze-ASR-26">MediaTek Breeze-ASR-26</a> GGML) is also available for one-click download; every model row links to its Hugging Face page for reference. Nothing is downloaded until you choose <b>Download and install</b>.</p>
             <figure class="doc-figure">
               <a href="../../assets/media/docs/voice-local-en.webp">
                 <img src="../../assets/media/docs/voice-local-en.webp" width="720" height="832" alt="Settings, Advanced, Voice input in Local (whisper.cpp) mode showing Homebrew with Metal GPU acceleration, Large v3 Turbo (quantized) in use, and Spoken language set to Follow the UI language." loading="lazy" />
@@ -876,7 +876,7 @@
                 <tr>
                   <th scope="row">Self-hosted (Speaches / faster-whisper)</th>
                   <td>Your local server URL, such as <code>http://127.0.0.1:8000/v1</code></td>
-                  <td><code>whisper-large-v3-turbo</code> or any model served there</td>
+                  <td><code>whisper-large-v3-turbo</code> or CTranslate2 models such as <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a> (Mandarin / Taiwanese / Hakka / English; see <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>)</td>
                   <td><code>/audio/transcriptions</code></td>
                 </tr>
               </tbody>

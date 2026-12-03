@@ -2492,6 +2492,10 @@ export const en: Messages = {
       'large-v3-turbo-q5_0': ['Large v3 Turbo (quantized)', 'Accurate and fast; recommended on Apple silicon'],
       'large-v3-turbo': ['Large v3 Turbo', 'Not quantized: slightly more accurate, about three times the size'],
       'large-v3-q5_0': ['Large v3 (quantized)', 'Most accurate, but much slower than Turbo'],
+      'breeze-asr-26-q5_0': [
+        'Breeze-ASR-26 (Taiwan, quantized)',
+        'MediaTek Breeze-ASR-26 GGML: fine-tuned for Taiwan Mandarin, Taiwanese Hokkien & English; supports Metal GPU',
+      ],
     },
     recommended: 'Recommended',
     inUse: 'In use',
@@ -4363,6 +4367,7 @@ export const en: Messages = {
   meeting: {
     headButton: 'Meeting',
     headTitle: 'Open or hide the meeting notes panel',
+    headDisabledHint: 'Create a meeting chat from New chat ▾ → New meeting notes to use this',
     panelTitle: 'Meeting notes',
     defaultTitle: 'Meeting notes',
     status: {
