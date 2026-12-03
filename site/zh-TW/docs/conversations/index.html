@@ -735,41 +735,29 @@
               <thead>
                 <tr>
                   <th scope="col">服務</th>
-                  <th scope="col">模型連線的 Base URL</th>
-                  <th scope="col">建議模型</th>
-                  <th scope="col">介面格式（自動偵測）</th>
+                  <th scope="col">模型連線 Base URL、介面格式（自動偵測）與建議模型</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <th scope="row">OpenAI</th>
-                  <td>內建 <b>OpenAI</b> API Key</td>
-                  <td><code>gpt-4o-mini-transcribe</code>、<code>gpt-4o-transcribe</code>、<code>whisper-1</code></td>
-                  <td><code>/audio/transcriptions</code></td>
+                  <td>內建 <b>OpenAI</b> API Key · <code>/audio/transcriptions</code><br />模型：<code>gpt-4o-mini-transcribe</code>、<code>gpt-4o-transcribe</code>、<code>whisper-1</code></td>
                 </tr>
                 <tr>
                   <th scope="row">Groq</th>
-                  <td><code>https://api.groq.com/openai/v1</code></td>
-                  <td><code>whisper-large-v3-turbo</code></td>
-                  <td><code>/audio/transcriptions</code></td>
+                  <td><code>https://api.groq.com/openai/v1</code> · <code>/audio/transcriptions</code><br />模型：<code>whisper-large-v3-turbo</code></td>
                 </tr>
                 <tr>
                   <th scope="row">Google AI Studio（Gemini）</th>
-                  <td><code>https://generativelanguage.googleapis.com/v1beta/openai</code></td>
-                  <td><code>gemini-2.5-flash</code>、<code>gemini-2.5-flash-lite</code></td>
-                  <td><code>/chat/completions</code>（<code>input_audio</code>）</td>
+                  <td><code>https://generativelanguage.googleapis.com/v1beta/openai</code><br /><code>/chat/completions</code>（<code>input_audio</code>）· 模型：<code>gemini-2.5-flash</code>、<code>gemini-2.5-flash-lite</code></td>
                 </tr>
                 <tr>
                   <th scope="row">OpenRouter</th>
-                  <td><code>https://openrouter.ai/api/v1</code></td>
-                  <td><code>google/gemini-2.5-flash</code>、<code>openai/gpt-4o-audio-preview</code></td>
-                  <td><code>/chat/completions</code>（<code>input_audio</code>）</td>
+                  <td><code>https://openrouter.ai/api/v1</code> · <code>/chat/completions</code>（<code>input_audio</code>）<br />模型：<code>google/gemini-2.5-flash</code>、<code>openai/gpt-4o-audio-preview</code></td>
                 </tr>
                 <tr>
                   <th scope="row">自架伺服器（Speaches / faster-whisper）</th>
-                  <td>你的本機位址，例如 <code>http://127.0.0.1:8000/v1</code></td>
-                  <td><code>whisper-large-v3-turbo</code> 或 CTranslate2 模型，例如 <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a>（國語／台語／客語／英語，見 <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>）</td>
-                  <td><code>/audio/transcriptions</code></td>
+                  <td>你的本機位址，例如 <code>http://127.0.0.1:8000/v1</code> · <code>/audio/transcriptions</code><br />模型：<code>whisper-large-v3-turbo</code> 或 CTranslate2 模型，例如 <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a>（國語／台語／客語／英語，見 <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>）</td>
                 </tr>
               </tbody>
             </table>

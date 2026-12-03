@@ -843,41 +843,29 @@
               <thead>
                 <tr>
                   <th scope="col">Service</th>
-                  <th scope="col">Base URL in Model connections</th>
-                  <th scope="col">Suggested model</th>
-                  <th scope="col">API format (Auto)</th>
+                  <th scope="col">Base URL, API format (Auto) &amp; suggested models</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <th scope="row">OpenAI</th>
-                  <td>Built-in <b>OpenAI</b> API key</td>
-                  <td><code>gpt-4o-mini-transcribe</code>, <code>gpt-4o-transcribe</code>, <code>whisper-1</code></td>
-                  <td><code>/audio/transcriptions</code></td>
+                  <td>Built-in <b>OpenAI</b> API key · <code>/audio/transcriptions</code><br />Models: <code>gpt-4o-mini-transcribe</code>, <code>gpt-4o-transcribe</code>, <code>whisper-1</code></td>
                 </tr>
                 <tr>
                   <th scope="row">Groq</th>
-                  <td><code>https://api.groq.com/openai/v1</code></td>
-                  <td><code>whisper-large-v3-turbo</code></td>
-                  <td><code>/audio/transcriptions</code></td>
+                  <td><code>https://api.groq.com/openai/v1</code> · <code>/audio/transcriptions</code><br />Model: <code>whisper-large-v3-turbo</code></td>
                 </tr>
                 <tr>
                   <th scope="row">Google AI Studio (Gemini)</th>
-                  <td><code>https://generativelanguage.googleapis.com/v1beta/openai</code></td>
-                  <td><code>gemini-2.5-flash</code>, <code>gemini-2.5-flash-lite</code></td>
-                  <td><code>/chat/completions</code> (<code>input_audio</code>)</td>
+                  <td><code>https://generativelanguage.googleapis.com/v1beta/openai</code><br /><code>/chat/completions</code> (<code>input_audio</code>) · Models: <code>gemini-2.5-flash</code>, <code>gemini-2.5-flash-lite</code></td>
                 </tr>
                 <tr>
                   <th scope="row">OpenRouter</th>
-                  <td><code>https://openrouter.ai/api/v1</code></td>
-                  <td><code>google/gemini-2.5-flash</code>, <code>openai/gpt-4o-audio-preview</code></td>
-                  <td><code>/chat/completions</code> (<code>input_audio</code>)</td>
+                  <td><code>https://openrouter.ai/api/v1</code> · <code>/chat/completions</code> (<code>input_audio</code>)<br />Models: <code>google/gemini-2.5-flash</code>, <code>openai/gpt-4o-audio-preview</code></td>
                 </tr>
                 <tr>
                   <th scope="row">Self-hosted (Speaches / faster-whisper)</th>
-                  <td>Your local server URL, such as <code>http://127.0.0.1:8000/v1</code></td>
-                  <td><code>whisper-large-v3-turbo</code> or CTranslate2 models such as <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a> (Mandarin / Taiwanese / Hakka / English; see <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>)</td>
-                  <td><code>/audio/transcriptions</code></td>
+                  <td>Your local server URL, e.g. <code>http://127.0.0.1:8000/v1</code> · <code>/audio/transcriptions</code><br />Models: <code>whisper-large-v3-turbo</code> or CTranslate2 models such as <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a> (Mandarin / Taiwanese / Hakka / English; see <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>)</td>
                 </tr>
               </tbody>
             </table>

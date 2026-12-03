@@ -5026,6 +5026,12 @@ html:has(.doc-toc) {
 
 .doc-table td {
   color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.doc-table :not(pre) > code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .doc-table tbody tr:last-child > * {
