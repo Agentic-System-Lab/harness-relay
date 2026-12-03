@@ -1267,36 +1267,80 @@
             </div>
 
             <div class="more-panel" id="panel-details" role="tabpanel" aria-labelledby="tab-details">
-              <ul class="more">
-                <li><b><a href="docs/first-chat/#follow-up">Follow up with one member</a></b>Ask about an error code that only one teammate mentioned in the last exchange, or click the question mark under a reply to ask its author directly.</li>
-                <li><b><a href="docs/first-chat/#question-usage">Question usage</a></b>Expand it below your question to compare the tokens and cost reported for planning, model checks, member replies and lead review.</li>
-                <li><b>Attach files</b>Paste screenshots or drop files. Every member gets their paths, and the members that take images see them directly.</li>
-                <li><b>Images and video in the conversation</b>Images and videos a member saves in the folder show up right in the conversation.</li>
-                <li><b>See what they think and do</b>Reasoning, plans and what each tool returns show as they happen. Mermaid blocks are drawn as diagrams.</li>
-                <li><b><a href="docs/tools/#interactive-replies">Interactive replies</a></b>Members across all twelve programs can reply with native charts, comparison matrices, sortable tables, live zero-script calculators, decision cards and zero-network visual canvases that expand beside the chat. On by default in the tool library.</li>
-                <li><b>Their own subagents, your call</b>A subagent’s steps fold under the step that started it. Where the member’s program has the switch, each account can turn its own subagents off, or Claude Code’s and Grok’s workflows on: <a href="docs/agents/#subagents">Subagents and workflows</a>.</li>
-                <li><b><a href="docs/meetings/">Meeting notes beside the chat</a></b>Start a meeting chat from New chat’s menu to capture meeting or video audio and your mic, jot scratch notes, snap screen frames for the team, and summarize with clickable timestamp quotes.</li>
-                <li><b><a href="docs/tools/#voice-setup">Voice input, local or cloud</a></b>Transcribe speech locally with whisper.cpp (nothing installed until you ask), or switch to a cloud model from Model connections (OpenAI, Groq, Gemini AI Studio, OpenRouter, or self-hosted Whisper).</li>
-                <li><b>Copy, edit and retry</b>Copy a message or the whole conversation as Markdown. Edit your message or retry a reply, and the team answers again from there.</li>
-                <li><b>Branch a conversation</b>From the sidebar or a reply, reuse chat history in a separate topic or keep a child branch in the same tree.</li>
-                <li><b><a href="docs/projects/">Projects</a></b>Split a complex task into several subtasks (chats) in a project: its chats share a goal and a board while their members message each other. Moving a chat in or out tells you first what it shares.</li>
-                <li><b>Share a conversation as a link</b>Share it whole, or up to one reply, as a page that looks like the conversation, without tool calls and thinking: a secret gist made with your GitHub CLI. Settings lists every link, to remove any.</li>
-                <li><b>Try the app your team built</b>It opens beside the chat as the team makes it, or choose Preview app in a reply or Files. Relay opens static HTML directly or builds and runs the project in Docker, in any language with a Dockerfile, as a page or in a terminal. Send errors and the steps you took back to the team. When it works, publish it in one click to your own free Render and Neon accounts. <a href="docs/conversations/#app-preview">App previews</a> · <a href="docs/conversations/#app-publish">Publishing</a></li>
-                <li><b>A computer the team and you share</b>Install Cua in Settings, and each folder gets a Linux desktop its chats share, which the members can see and use: screenshots, clicks, typing and commands. Watch it beside the chat, take control at any time and hand it back; for a sign-in or a password, a member asks you to take over. <a href="docs/tools/#computer">Computer (Cua)</a></li>
-                <li><b>Browse the folder</b>Files lists the folder, or a member’s worktree, with previews of code, Markdown, images and video. Edit a text file, make a new one or upload files into it, from a phone too; download any file, or a folder as a ZIP file.</li>
-                <li><b>Status at a glance</b>The sidebar marks conversations that need your decision, are working or have a new reply. Conversations keep running when you switch away.</li>
-                <li><b>Pin what you come back to</b>A pinned conversation stays at the top of the sidebar, above your groups, in every browser and on your phone.</li>
-                <li><b>Notifications and sound</b>A notification and a short sound when a reply is done or a member needs you, and push notifications even with the phone locked, once Harness Relay is on its home screen. The bell in the sidebar keeps every one.</li>
-                <li><b>Sign in from the app</b>Sign in to Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code, or give the open-source members a model backend. Turn off what a member loads by itself, where it allows.</li>
-                <li><b>What only you can do, on a card</b>A member asks for a secret on a card that keeps it out of the chat and away from the members, for a script Harness Relay runs itself in its own sandbox, pinned to its code (from the outbox, or before an automation's message); hands you a sign-in command to run from its card, or the chat's browser to sign in to a site yourself, in a window or right in the chat; or gives you steps to tick off. <a href="docs/permissions/#secrets">Secrets and fixed commands</a> · <a href="docs/permissions/#your-commands">Commands you run yourself</a></li>
-                <li><b>Automations</b>Send the team a message at set times, when something happens (a new mail, an upcoming event, a pull request or a failed CI run, a file in the folder) or from a webhook. Nobody may be watching, so by default anything beyond the permission is refused. Give it a goal, and it reports progress each run and switches off once it is reached.</li>
-                <li><b>Use apps in a chat or automation</b>Connect a service in <a href="docs/tools/#common-apps">Common apps settings</a>. When you start a chat or create an automation, choose Common apps (the four squares before the paperclip) and select the apps you want to use.</li>
-                <li><b>One tool library for every member</b>Add MCP servers, skills and memory for every member or just the members you choose. Sign in to MCP servers that use OAuth. Set the hooks and checks that new chats and automations start with, and let members hand a long command to run in the background, which wakes them when it ends (on by default).</li>
-                <li><b>Every session in AgentsView</b>Optionally, see each conversation in <a href="https://www.agentsview.io">AgentsView</a> as one thread, with every member’s own session under it: its tool calls, tokens and cost.</li>
-                <li><b>A lead member that remembers</b>Members keep what later chats can use as notes you can change, pin or set aside, and the lead member suggests topics to explore from your chats (and, unless you untick it, your own sessions with the coding-agent CLIs outside Harness Relay), asking first and learning from what you decline. Both are on by default, and you can adjust or turn them off: <a href="docs/agents/#long-term-memory">Long-term memory</a> · <a href="docs/agents/#suggestions-to-explore">Suggestions to explore</a></li>
-                <li><b>Labs, off until you try them</b>Let members script Harness Relay’s tools in a sandbox, or read a long text in parts with a model you choose, one at a time, each with what it costs: <a href="docs/tools/#labs">Labs</a>.</li>
-                <li><b>English and 繁體中文</b>The interface follows your browser’s language, with a guided tour on the first visit.</li>
-              </ul>
+              <div class="more-groups">
+                <details class="more-group">
+                  <summary>
+                    <span class="more-group-title">Chat &amp; replies</span>
+                    <span class="more-group-count">9 features</span>
+                  </summary>
+                  <ul class="more">
+                    <li><b><a href="docs/tools/#interactive-replies">Interactive replies</a></b>Members across all twelve programs can reply with native charts, comparison matrices, sortable tables, live zero-script calculators, decision cards and zero-network visual canvases that expand beside the chat. On by default in the tool library.</li>
+                    <li><b><a href="docs/first-chat/#follow-up">Follow up with one member</a></b>Ask about an error code that only one teammate mentioned in the last exchange, or click the question mark under a reply to ask its author directly.</li>
+                    <li><b>Copy, edit and retry</b>Copy a message or the whole conversation as Markdown. Edit your message or retry a reply, and the team answers again from there.</li>
+                    <li><b><a href="docs/first-chat/#question-usage">Question usage</a></b>Expand it below your question to compare the tokens and cost reported for planning, model checks, member replies and lead review.</li>
+                    <li><b>Attach files</b>Paste screenshots or drop files. Every member gets their paths, and the members that take images see them directly.</li>
+                    <li><b>See what they think and do</b>Reasoning, plans and what each tool returns show as they happen. Mermaid blocks are drawn as diagrams.</li>
+                    <li><b>Images and video in the conversation</b>Images and videos a member saves in the folder show up right in the conversation.</li>
+                    <li><b><a href="docs/meetings/">Meeting notes beside the chat</a></b>Start a meeting chat from New chat’s menu to capture meeting or video audio and your mic, jot scratch notes, snap screen frames for the team, and summarize with clickable timestamp quotes.</li>
+                    <li><b><a href="docs/tools/#voice-setup">Voice input, local or cloud</a></b>Transcribe speech locally with whisper.cpp (nothing installed until you ask), or switch to a cloud model from Model connections (OpenAI, Groq, Gemini AI Studio, OpenRouter, or self-hosted Whisper).</li>
+                  </ul>
+                </details>
+
+                <details class="more-group">
+                  <summary>
+                    <span class="more-group-title">Organize, share &amp; stay notified</span>
+                    <span class="more-group-count">6 features</span>
+                  </summary>
+                  <ul class="more">
+                    <li><b>Branch a conversation</b>From the sidebar or a reply, reuse chat history in a separate topic or keep a child branch in the same tree.</li>
+                    <li><b>Pin what you come back to</b>A pinned conversation stays at the top of the sidebar, above your groups, in every browser and on your phone.</li>
+                    <li><b><a href="docs/projects/">Projects</a></b>Split a complex task into several subtasks (chats) in a project: its chats share a goal and a board while their members message each other. Moving a chat in or out tells you first what it shares.</li>
+                    <li><b>Status at a glance</b>The sidebar marks conversations that need your decision, are working or have a new reply. Conversations keep running when you switch away.</li>
+                    <li><b>Share a conversation as a link</b>Share it whole, or up to one reply, as a page that looks like the conversation, without tool calls and thinking: a secret gist made with your GitHub CLI. Settings lists every link, to remove any.</li>
+                    <li><b>Notifications and sound</b>A notification and a short sound when a reply is done or a member needs you, and push notifications even with the phone locked, once Harness Relay is on its home screen. The bell in the sidebar keeps every one.</li>
+                  </ul>
+                </details>
+
+                <details class="more-group">
+                  <summary>
+                    <span class="more-group-title">Files, previews &amp; handoff</span>
+                    <span class="more-group-count">4 features</span>
+                  </summary>
+                  <ul class="more">
+                    <li><b>Try the app your team built</b>It opens beside the chat as the team makes it, or choose Preview app in a reply or Files. Relay opens static HTML directly or builds and runs the project in Docker, in any language with a Dockerfile, as a page or in a terminal. Send errors and the steps you took back to the team. When it works, publish it in one click to your own free Render and Neon accounts. <a href="docs/conversations/#app-preview">App previews</a> · <a href="docs/conversations/#app-publish">Publishing</a></li>
+                    <li><b>What only you can do, on a card</b>A member asks for a secret on a card that keeps it out of the chat and away from the members, for a script Harness Relay runs itself in its own sandbox, pinned to its code (from the outbox, or before an automation's message); hands you a sign-in command to run from its card, or the chat's browser to sign in to a site yourself, in a window or right in the chat; or gives you steps to tick off. <a href="docs/permissions/#secrets">Secrets and fixed commands</a> · <a href="docs/permissions/#your-commands">Commands you run yourself</a></li>
+                    <li><b>A computer the team and you share</b>Install Cua in Settings, and each folder gets a Linux desktop its chats share, which the members can see and use: screenshots, clicks, typing and commands. Watch it beside the chat, take control at any time and hand it back; for a sign-in or a password, a member asks you to take over. <a href="docs/tools/#computer">Computer (Cua)</a></li>
+                    <li><b>Browse the folder</b>Files lists the folder, or a member’s worktree, with previews of code, Markdown, images and video. Edit a text file, make a new one or upload files into it, from a phone too; download any file, or a folder as a ZIP file.</li>
+                  </ul>
+                </details>
+
+                <details class="more-group">
+                  <summary>
+                    <span class="more-group-title">Automations &amp; tools</span>
+                    <span class="more-group-count">4 features</span>
+                  </summary>
+                  <ul class="more">
+                    <li><b>Automations</b>Send the team a message at set times, when something happens (a new mail, an upcoming event, a pull request or a failed CI run, a file in the folder) or from a webhook. Nobody may be watching, so by default anything beyond the permission is refused. Give it a goal, and it reports progress each run and switches off once it is reached.</li>
+                    <li><b>One tool library for every member</b>Add MCP servers, skills and memory for every member or just the members you choose. Sign in to MCP servers that use OAuth. Set the hooks and checks that new chats and automations start with, and let members hand a long command to run in the background, which wakes them when it ends (on by default).</li>
+                    <li><b>Use apps in a chat or automation</b>Connect a service in <a href="docs/tools/#common-apps">Common apps settings</a>. When you start a chat or create an automation, choose Common apps (the four squares before the paperclip) and select the apps you want to use.</li>
+                    <li><b>Labs, off until you try them</b>Let members script Harness Relay’s tools in a sandbox, or read a long text in parts with a model you choose, one at a time, each with what it costs: <a href="docs/tools/#labs">Labs</a>.</li>
+                  </ul>
+                </details>
+
+                <details class="more-group">
+                  <summary>
+                    <span class="more-group-title">Members, memory &amp; setup</span>
+                    <span class="more-group-count">5 features</span>
+                  </summary>
+                  <ul class="more">
+                    <li><b>A lead member that remembers</b>Members keep what later chats can use as notes you can change, pin or set aside, and the lead member suggests topics to explore from your chats (and, unless you untick it, your own sessions with the coding-agent CLIs outside Harness Relay), asking first and learning from what you decline. Both are on by default, and you can adjust or turn them off: <a href="docs/agents/#long-term-memory">Long-term memory</a> · <a href="docs/agents/#suggestions-to-explore">Suggestions to explore</a></li>
+                    <li><b>Their own subagents, your call</b>A subagent’s steps fold under the step that started it. Where the member’s program has the switch, each account can turn its own subagents off, or Claude Code’s and Grok’s workflows on: <a href="docs/agents/#subagents">Subagents and workflows</a>.</li>
+                    <li><b>Sign in from the app</b>Sign in to Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code, or give the open-source members a model backend. Turn off what a member loads by itself, where it allows.</li>
+                    <li><b>Every session in AgentsView</b>Optionally, see each conversation in <a href="https://www.agentsview.io">AgentsView</a> as one thread, with every member’s own session under it: its tool calls, tokens and cost.</li>
+                    <li><b>English and 繁體中文</b>The interface follows your browser’s language, with a guided tour on the first visit.</li>
+                  </ul>
+                </details>
+              </div>
             </div>
           </div>
         </div>
