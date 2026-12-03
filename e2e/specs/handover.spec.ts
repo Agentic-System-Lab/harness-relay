@@ -1,6 +1,7 @@
 import { chromium, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
 import { findBrowser } from '../../src/server/browser/find';
+import { viewportOf } from '../../src/web/handover';
 import { expect, test } from '../fixtures';
 import { TURN_MS, composer, finishedReply, openTeamChat, send } from '../support/app';
 
@@ -61,10 +62,14 @@ async function onPage(page: Page, x: number, y: number): Promise<{ x: number; y:
   const screen = page.locator('.handover-screen');
   const image = screen.locator('img');
   // The stream can start with a frame from before the remote viewport resized to this panel.
-  // These browser contexts use one device pixel per CSS pixel.
-  const viewport = (await screen.boundingBox())!;
-  await expect(image).toHaveJSProperty('naturalWidth', Math.round(viewport.width), { timeout: 20_000 });
-  await expect(image).toHaveJSProperty('naturalHeight', Math.round(viewport.height), { timeout: 20_000 });
+  const panel = (await screen.boundingBox())!;
+  const {
+    width,
+    height,
+    scale: pixelRatio = 1,
+  } = viewportOf(panel.width, panel.height, await page.evaluate(() => window.devicePixelRatio));
+  await expect(image).toHaveJSProperty('naturalWidth', Math.round(width * pixelRatio), { timeout: 20_000 });
+  await expect(image).toHaveJSProperty('naturalHeight', Math.round(height * pixelRatio), { timeout: 20_000 });
   const box = (await image.boundingBox())!;
   const size = await image.evaluate((img: HTMLImageElement) => ({ w: img.naturalWidth, h: img.naturalHeight }));
   const scale = Math.min(box.width / size.w, box.height / size.h);
@@ -138,6 +143,7 @@ test.describe('taking over the browser', () => {
       await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Decline');
       await send(page, askHandOver(site.url));
       const card = page.getByRole('region', { name: '@Claude hands the browser to you' });
+      await expect(card).toBeVisible({ timeout: TURN_MS });
       await card.getByPlaceholder('A note to the member (optional)').fill('Later');
       await card.getByRole('button', { name: 'Decline' }).click();
       const reply = await finishedReply(page, 'Claude', 60_000);
