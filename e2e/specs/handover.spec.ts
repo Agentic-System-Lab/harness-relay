@@ -58,8 +58,13 @@ async function aBrowser(): Promise<string> {
 
 /** Where on the screencast's image a fraction of the page is, on the screen. */
 async function onPage(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
-  const image = page.locator('.handover-screen img');
-  await expect(image).toHaveAttribute('src', /^data:image\/jpeg;base64,/, { timeout: 20_000 });
+  const screen = page.locator('.handover-screen');
+  const image = screen.locator('img');
+  // The stream can start with a frame from before the remote viewport resized to this panel.
+  // These browser contexts use one device pixel per CSS pixel.
+  const viewport = (await screen.boundingBox())!;
+  await expect(image).toHaveJSProperty('naturalWidth', Math.round(viewport.width), { timeout: 20_000 });
+  await expect(image).toHaveJSProperty('naturalHeight', Math.round(viewport.height), { timeout: 20_000 });
   const box = (await image.boundingBox())!;
   const size = await image.evaluate((img: HTMLImageElement) => ({ w: img.naturalWidth, h: img.naturalHeight }));
   const scale = Math.min(box.width / size.w, box.height / size.h);
@@ -184,6 +189,7 @@ test.describe('taking over the browser', () => {
         await composer(page).fill(askHandOver(site.url));
         await page.getByRole('button', { name: '送出' }).tap();
         const card = page.getByRole('region', { name: '@Claude 要把瀏覽器交給你' });
+        await expect(card).toBeVisible({ timeout: TURN_MS });
         await card.getByRole('button', { name: '在這裡顯示' }).click();
         const panel = page.getByRole('dialog', { name: '接手瀏覽器' });
         await expect(panel).toBeVisible();

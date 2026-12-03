@@ -1636,6 +1636,8 @@ export class BrowserService {
           for (const e of events) {
             if (over) return;
             if (e.type === 'viewport') {
+              // Stop the old stream before the resize so the new stream gets the resized page's first paint.
+              await s.send('Page.stopScreencast').catch(() => undefined);
               size = { width: e.width, height: e.height, scale: Math.min(e.scale ?? 1, 2) };
               await s
                 .send('Emulation.setDeviceMetricsOverride', {
@@ -1645,7 +1647,6 @@ export class BrowserService {
                   mobile: false,
                 })
                 .catch(() => undefined);
-              await s.send('Page.stopScreencast').catch(() => undefined);
               await start().catch(() => undefined);
             } else if (e.type === 'navigate') await this.openAsked(s, ticket, e);
             else if (e.type === 'history') await history(s, e.to);
