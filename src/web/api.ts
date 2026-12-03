@@ -23,7 +23,9 @@ import type {
   ApiBackend,
   ModelBackendsView,
   LabSettings,
+  GenerativeUiSettingsView,
   JobsSettingsView,
+  UiAnswerValue,
   LabsView,
   ModelEndpointUpdate,
   AgentConfig,
@@ -1020,6 +1022,16 @@ export const api = {
   // Settings → Advanced → Tool library → Background jobs
   jobsSettings: () => request<JobsSettingsView>('GET', '/api/jobs/settings'),
   updateJobsSettings: (on: boolean) => request<JobsSettingsView>('PUT', '/api/jobs/settings', { on }),
+  // Settings → Advanced → Tool library → Interactive replies (Generative UI)
+  generativeUiSettings: () => request<GenerativeUiSettingsView>('GET', '/api/generative-ui/settings'),
+  updateGenerativeUiSettings: (on: boolean) => request<GenerativeUiSettingsView>('PUT', '/api/generative-ui/settings', { on }),
+  answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>
+    request<{ ok: true; queued: boolean; summary: string }>('POST', `/api/conversations/${convId}/messages/${messageId}/ui-answer`, {
+      partId,
+      values,
+    }),
+  widgetFile: (convId: string, messageId: string, path: string) =>
+    request<{ html: string }>('GET', `/api/conversations/${convId}/messages/${messageId}/widget-file?path=${encodeURIComponent(path)}`),
   endpointModels: (b: { baseUrl: string; endpointId?: string; apiKey?: string | null }, signal?: AbortSignal) =>
     request<{ models: string[] }>('POST', '/api/backends/endpoint-models', b, signal),
   setBackendKey: (id: ApiBackend, apiKey: string | null) => request<ModelBackendsView>('PUT', `/api/backends/${id}`, { apiKey }),

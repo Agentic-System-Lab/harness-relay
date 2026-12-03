@@ -106,6 +106,7 @@ import {
 import { parseMeetingTime } from '../../shared/meeting';
 import { meetingManager } from '../meetingManager';
 import { MeetingCard } from './MeetingCard';
+import { HtmlWidgetPanel, type ExpandedWidget } from './HtmlWidget';
 import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
@@ -470,17 +471,25 @@ export function ChatView({
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
   // The chat's computer (Cua), in the panel the app preview takes: one or the other.
   const [computerOpen, setComputerOpen] = useState(false);
-  // Local meeting notes side panel (shares the same right-hand slot with AppPreview and ComputerPanel).
+  // Local meeting notes side panel (shares the same right-hand slot with AppPreview, ComputerPanel and HtmlWidgetPanel).
   const [meeting, setMeeting] = useState<MeetingView | null>(null);
   const [meetingOpen, setMeetingOpen] = useState(() => Boolean(openMeeting));
   const [meetingSummaryToken, setMeetingSummaryToken] = useState(() => (openMeeting?.summarize ? openMeeting.token : 0));
   const [meetingJump, setMeetingJump] = useState<{ ms: number; token: number }>();
   const [attachFile, setAttachFile] = useState<{ file: File; token: number }>();
+  const [expandedWidget, setExpandedWidget] = useState<ExpandedWidget | null>(null);
+  const openExpandedWidget = useCallback((widget: ExpandedWidget) => {
+    setComputerOpen(false);
+    setMeetingOpen(false);
+    setPreviewHidden(true);
+    setExpandedWidget(widget);
+  }, []);
 
   useEffect(() => {
     if (!openMeeting) return;
     setAppPreview(null);
     setComputerOpen(false);
+    setExpandedWidget(null);
     setMeetingOpen(true);
     if (openMeeting.summarize) setMeetingSummaryToken(openMeeting.token);
   }, [openMeeting]);
@@ -493,6 +502,7 @@ export function ChatView({
         setMeeting(r.meeting);
         meetingManager.syncFromMeeting(r.meeting);
         if (r.meeting && (r.meeting.status === 'recording' || r.meeting.status === 'paused')) {
+          setExpandedWidget(null);
           setMeetingOpen(true);
         }
       },
@@ -510,6 +520,7 @@ export function ChatView({
       if ((e as CustomEvent<string>).detail !== id) return;
       setAppPreview(null);
       setMeetingOpen(false);
+      setExpandedWidget(null);
       setComputerOpen(true);
     };
     window.addEventListener(OPEN_COMPUTER, open);
@@ -519,8 +530,12 @@ export function ChatView({
     if (appPreview) {
       setComputerOpen(false);
       setMeetingOpen(false);
+      setExpandedWidget(null);
     }
   }, [appPreview]);
+  useEffect(() => {
+    setExpandedWidget(null);
+  }, [id]);
   // Hidden by the header's Preview button: it keeps running until it is closed.
   const [previewHidden, setPreviewHidden] = useState(false);
   const openFilePreview = useCallback((target: PreviewSelection) => {
@@ -1291,7 +1306,7 @@ export function ChatView({
 
   return (
     <div
-      className={(appPreview && !previewHidden) || computerOpen || meetingOpen ? 'chat previewing' : 'chat'}
+      className={(appPreview && !previewHidden) || computerOpen || meetingOpen || expandedWidget ? 'chat previewing' : 'chat'}
       ref={chatRef}
       style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
     >
@@ -1373,8 +1388,12 @@ export function ChatView({
               disabled={!appPreview && !ready}
               title={appPreview || ready ? t.appPreview.headTitle : t.appPreview.headNothing}
               onClick={openFromHead(() => {
-                if (appPreview) setPreviewHidden((hidden) => !hidden);
-                else openReady();
+                if (appPreview) {
+                  if (previewHidden) setExpandedWidget(null);
+                  setPreviewHidden((hidden) => !hidden);
+                } else {
+                  openReady();
+                }
               })}
             >
               <PreviewIcon size={16} />
@@ -1396,6 +1415,7 @@ export function ChatView({
                       if (!meetingOpen) {
                         setAppPreview(null);
                         setComputerOpen(false);
+                        setExpandedWidget(null);
                       }
                       setMeetingOpen((open) => !open);
                     })}
@@ -1415,6 +1435,7 @@ export function ChatView({
                 if (!computerOpen) {
                   setAppPreview(null);
                   setMeetingOpen(false);
+                  setExpandedWidget(null);
                 }
                 setComputerOpen((open) => !open);
               })}
@@ -1574,6 +1595,8 @@ export function ChatView({
                 sharesTeam={Boolean(projectFolder)}
                 running={running}
                 onPreview={openReplyPreview}
+                onPrefill={onUseStep}
+                onExpandWidget={openExpandedWidget}
                 onDiff={onDiff}
                 onApply={onApply}
                 onOpenFile={openFileInPanel}
@@ -1858,6 +1881,9 @@ export function ChatView({
             onError={setError}
           />
         </Deferred>
+      )}
+      {expandedWidget && (
+        <HtmlWidgetPanel widget={expandedWidget} onPrefill={onUseStep} onResize={resizePreview} onClose={() => setExpandedWidget(null)} />
       )}
       {computerOpen && (
         <Deferred onClose={() => setComputerOpen(false)}>

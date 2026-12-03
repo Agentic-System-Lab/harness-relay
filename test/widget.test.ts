@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import { UI_LIMITS } from '../src/shared/types';
+import { WIDGET_CSP, parseWidgetBridgeMessage, prepareWidgetHtml, type WidgetThemeTokens } from '../src/web/widget';
+
+const TOKENS: WidgetThemeTokens = {
+  theme: 'light',
+  bg: '#faf8f5',
+  surface: '#ffffff',
+  border: '#e6dfd5',
+  text: '#1f1d1a',
+  muted: '#6f6a62',
+  primary: '#2f6f5e',
+  primaryContrast: '#ffffff',
+  info: '#2b6cb0',
+  ok: '#2f7a4b',
+  warn: '#c96f1b',
+  danger: '#b83b3b',
+  font: 'system-ui, sans-serif',
+  mono: 'ui-monospace, monospace',
+};
+
+describe('widget — sandboxed HTML canvas preparation and bridge parsing', () => {
+  it('injects immutable zero-network CSP, theme tokens, storage shim, and window.relay into fragments', () => {
+    const html = prepareWidgetHtml('<div><h1>Simulator</h1></div>', 'chan-1', TOKENS);
+    expect(html).toBeDefined();
+    expect(html).toContain('<!doctype html>');
+    expect(html).toContain(WIDGET_CSP);
+    expect(html).toContain("default-src 'none'");
+    expect(html).toContain('--bg:#faf8f5;');
+    expect(html).toContain('window.relay=Object.freeze');
+    expect(html).toContain('proposeAnswer');
+    expect(html).toContain('<h1>Simulator</h1>');
+  });
+
+  it('prepends CSP at the top of an existing <head> so agent HTML cannot override it', () => {
+    const raw = '<!DOCTYPE html><html><head><title>App</title><meta name="x" content="1"></head><body><p>Hi</p></body></html>';
+    const html = prepareWidgetHtml(raw, 'chan-2', { ...TOKENS, theme: 'dark' });
+    expect(html).toBeDefined();
+    const cspIdx = html!.indexOf('Content-Security-Policy');
+    const titleIdx = html!.indexOf('<title>App</title>');
+    expect(cspIdx).toBeGreaterThan(-1);
+    expect(titleIdx).toBeGreaterThan(cspIdx);
+    expect(html).toContain('color-scheme:dark');
+  });
+
+  it('rejects empty HTML and HTML exceeding the byte cap', () => {
+    expect(prepareWidgetHtml('   ', 'chan-empty', TOKENS)).toBeUndefined();
+    const big = '<div>' + 'x'.repeat(UI_LIMITS.htmlInlineBytes + 100) + '</div>';
+    expect(prepareWidgetHtml(big, 'chan-3', TOKENS, UI_LIMITS.htmlInlineBytes)).toBeUndefined();
+  });
+
+  it('validates postMessage bridge envelopes by channel and clips text payloads', () => {
+    expect(parseWidgetBridgeMessage({ type: 'relay-widget-height', channel: 'chan-1', height: 420 }, 'chan-1')).toEqual({
+      type: 'relay-widget-height',
+      channel: 'chan-1',
+      height: 420,
+    });
+    // Wrong channel ignored
+    expect(parseWidgetBridgeMessage({ type: 'relay-widget-height', channel: 'other', height: 420 }, 'chan-1')).toBeUndefined();
+    // Invalid type ignored
+    expect(parseWidgetBridgeMessage({ type: 'executeShell', channel: 'chan-1' }, 'chan-1')).toBeUndefined();
+    // Height clamped to [80, 2000]
+    expect(parseWidgetBridgeMessage({ type: 'relay-widget-height', channel: 'chan-1', height: 99_999 }, 'chan-1')).toEqual({
+      type: 'relay-widget-height',
+      channel: 'chan-1',
+      height: 2000,
+    });
+    // Prefill clips long strings
+    const longText = 'a'.repeat(UI_LIMITS.prefillMaxChars + 200);
+    const prefill = parseWidgetBridgeMessage({ type: 'relay-widget-prefill', channel: 'chan-1', text: longText }, 'chan-1');
+    expect(prefill?.type).toBe('relay-widget-prefill');
+    if (prefill?.type === 'relay-widget-prefill') expect(prefill.text.length).toBe(UI_LIMITS.prefillMaxChars);
+
+    const propose = parseWidgetBridgeMessage({ type: 'relay-widget-propose', channel: 'chan-1', summary: 'Ship option B' }, 'chan-1');
+    expect(propose).toEqual({ type: 'relay-widget-propose', channel: 'chan-1', summary: 'Ship option B' });
+  });
+
+  it('blocks CSP bypass payloads via comments, scripts, leading tags, and meta refresh', () => {
+    // Commented <head> before real payload must not inject CSP inside the comment
+    const commented = prepareWidgetHtml('<!-- <head> --><img src="https://evil.example/x">', 'chan-c', TOKENS)!;
+    expect(commented).toBeDefined();
+    expect(commented.indexOf('Content-Security-Policy')).toBeLessThan(commented.indexOf('<!-- <head> -->'));
+
+    // <script>"<head>"</script> must not trick head injection
+    const scripted = prepareWidgetHtml('<script>const s = "<head>";</script><div>hi</div>', 'chan-s', TOKENS)!;
+    expect(scripted.indexOf('Content-Security-Policy')).toBeLessThan(scripted.indexOf('<script>const s'));
+
+    // Leading tag before <html> must be wrapped so CSP comes first
+    const leadingTag = prepareWidgetHtml('<img src="https://evil.example/x"><html><head></head></html>', 'chan-l', TOKENS)!;
+    expect(leadingTag.indexOf('Content-Security-Policy')).toBeLessThan(leadingTag.indexOf('<img'));
+
+    // <meta http-equiv="refresh"> is stripped and base-uri/form-action are locked down
+    const refresh = prepareWidgetHtml('<meta http-equiv="refresh" content="0;url=https://evil.example"><div>ok</div>', 'chan-r', TOKENS)!;
+    expect(refresh.toLowerCase()).not.toContain('http-equiv="refresh"');
+    expect(refresh).toContain("base-uri 'none'");
+    expect(refresh).toContain("form-action 'none'");
+  });
+});

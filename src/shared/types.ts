@@ -2981,6 +2981,31 @@ export type MessagePart =
       status: 'proposed' | 'started' | 'dismissed';
       /** Its latest run from this card. */
       session?: InteractiveSession;
+    }
+  /**
+   * Declarative native UI block (`relay-ui`, `src/shared/ui.ts`): rendered by Harness Relay's own React
+   * components (zero agent JS). When `asks` is true, the reply pauses the team like `ASK_TOKEN`/`<steps>`
+   * until the user submits `answer` or replies with text.
+   */
+  | {
+      type: 'ui';
+      id: string;
+      spec: UiSpec;
+      asks: boolean;
+      dropped?: number;
+      answer?: UiAnswer;
+    }
+  /**
+   * Sandboxed interactive HTML canvas (`relay-html` fenced block or embedded `.html` file): rendered in
+   * an opaque-origin `<iframe sandbox="allow-scripts" srcdoc>` with an immutable zero-network CSP.
+   */
+  | {
+      type: 'html-widget';
+      id: string;
+      title?: string;
+      html?: string;
+      file?: string;
+      summary?: string;
     };
 
 /** How an interactive command's run from its card goes (`src/server/interactive.ts`), as the card shows it. */
@@ -3366,6 +3391,8 @@ export interface ChatMessage {
    * so a Retry or Continue after it goes on with the goal.
    */
   tracked?: TrackedRun;
+  /** Structured values submitted from an agent's interactive `ui` card (`POST .../ui-answer`). */
+  uiReply?: UiReplyRef;
 }
 
 /**
@@ -5004,6 +5031,16 @@ export interface JobsSettingsView {
   unavailable?: string;
 }
 
+/**
+ * Settings → Advanced → Tool library → Interactive replies (`GET`/`PUT /api/generative-ui/settings`):
+ * whether agents may return interactive native UI cards (`relay-ui`) and sandboxed canvases (`relay-html`).
+ * On by default unless turned off there or by `RELAY_GENERATIVE_UI=off`.
+ */
+export interface GenerativeUiSettingsView {
+  on: boolean;
+  source: 'saved' | 'env' | 'default';
+}
+
 /** `<backend>/<model>`. */
 export const backendModelId = (backend: string, model: string): string => `${backend}/${model}`;
 
@@ -5262,6 +5299,235 @@ export type HandoffBlock =
 
 /** A steps card (`<steps>`). */
 export type StepsPart = Extract<MessagePart, { type: 'steps' }>;
+
+// --- Generative UI (`relay-ui` and `relay-html`, `src/shared/ui.ts` & `uiExpr.ts`) --------------
+
+export const UI_LIMITS = {
+  blockBytes: 32_768,
+  maxBlocksPerReply: 3,
+  maxDecisionBlocksPerReply: 1,
+  maxComponents: 50,
+  maxDepth: 4,
+  maxOptions: 100,
+  maxTableRows: 500,
+  maxTableCols: 20,
+  maxChartSeries: 12,
+  maxChartPoints: 200,
+  maxExprChars: 256,
+  maxExprNodes: 64,
+  maxExprSteps: 200,
+  maxStringChars: 4000,
+  maxAnswerChars: 2000,
+  htmlInlineBytes: 256 * 1024,
+  htmlFileBytes: 512 * 1024,
+  maxWidgetsPerReply: 2,
+  prefillMaxChars: 4000,
+} as const;
+
+export type UiTone = 'neutral' | 'ok' | 'info' | 'warn' | 'danger';
+export type UiScalar = string | number | boolean;
+export type UiAnswerValue = string | number | boolean | string[];
+
+export interface UiBaseComponent {
+  /** Safe declarative expression evaluated against reactive state (`uiExpr.ts`). */
+  visibleWhen?: string;
+}
+
+export interface UiMetricItem {
+  label: string;
+  value: string;
+  unit?: string;
+  delta?: string;
+  tone?: UiTone;
+  note?: string;
+  sparkline?: number[];
+}
+
+export interface UiChartSeries {
+  name: string;
+  values: number[];
+  color?: string;
+}
+
+export interface UiChartSeriesExpr {
+  range: { var: string; from: number | string; to: number | string; step?: number; maxPoints?: number };
+  label: string;
+  series: { name: string; expr: string; color?: string }[];
+}
+
+export interface UiTableColumn {
+  key: string;
+  label: string;
+  align?: 'left' | 'right' | 'center';
+  sortable?: boolean;
+  kind?: 'text' | 'number' | 'badge';
+}
+
+export interface UiComparisonOption {
+  value: string;
+  title: string;
+  subtitle?: string;
+  recommended?: boolean;
+  cells: string[];
+  pros?: string[];
+  cons?: string[];
+}
+
+export interface UiChoiceOption {
+  value: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+  tag?: string;
+}
+
+export interface UiActionButton {
+  label: string;
+  value?: string;
+  prompt?: string;
+  style?: 'primary' | 'ghost';
+  behavior: 'submit' | 'prefill';
+}
+
+export type UiComponent =
+  | (UiBaseComponent & { type: 'metrics'; items: UiMetricItem[] })
+  | (UiBaseComponent & {
+      type: 'chart';
+      kind: 'bar' | 'line' | 'area' | 'pie' | 'donut';
+      title?: string;
+      labels?: string[];
+      series?: UiChartSeries[];
+      seriesExpr?: UiChartSeriesExpr;
+      unit?: string;
+      stacked?: boolean;
+      height?: number;
+    })
+  | (UiBaseComponent & {
+      type: 'table';
+      columns: UiTableColumn[];
+      rows: Record<string, string | number | boolean>[];
+      searchable?: boolean;
+      pageSize?: number;
+    })
+  | (UiBaseComponent & {
+      type: 'comparison';
+      id?: string;
+      label?: string;
+      selectable?: boolean;
+      columns: string[];
+      options: UiComparisonOption[];
+      default?: string;
+      required?: boolean;
+    })
+  | (UiBaseComponent & {
+      type: 'timeline';
+      items: { title: string; status: 'done' | 'doing' | 'blocked' | 'todo'; detail?: string; meta?: string }[];
+    })
+  | (UiBaseComponent & { type: 'callout'; tone: Exclude<UiTone, 'neutral'>; title?: string; text: string })
+  | (UiBaseComponent & { type: 'markdown'; text: string })
+  | (UiBaseComponent & { type: 'kv'; items: { key: string; value: string; mono?: boolean; copyable?: boolean }[] })
+  | (UiBaseComponent & {
+      type: 'tabs';
+      tabs: { id: string; label: string; badge?: string; components: UiComponent[] }[];
+      defaultTab?: string;
+    })
+  | (UiBaseComponent & {
+      type: 'accordion';
+      items: { id: string; title: string; summary?: string; open?: boolean; components: UiComponent[] }[];
+    })
+  | (UiBaseComponent & { type: 'grid'; columns: 2 | 3; components: UiComponent[] })
+  | (UiBaseComponent & {
+      type: 'choice';
+      id: string;
+      label: string;
+      options: UiChoiceOption[];
+      multiple?: boolean;
+      allowOther?: boolean;
+      instant?: boolean;
+      default?: string | string[];
+      required?: boolean;
+    })
+  | (UiBaseComponent & {
+      type: 'input';
+      id: string;
+      label: string;
+      kind: 'text' | 'textarea' | 'number' | 'date' | 'time';
+      placeholder?: string;
+      default?: string | number;
+      required?: boolean;
+      min?: number;
+      max?: number;
+    })
+  | (UiBaseComponent & {
+      type: 'select';
+      id: string;
+      label: string;
+      options: { value: string; label: string }[];
+      default?: string;
+      required?: boolean;
+    })
+  | (UiBaseComponent & {
+      type: 'toggle';
+      id: string;
+      label: string;
+      description?: string;
+      default?: boolean;
+    })
+  | (UiBaseComponent & {
+      type: 'slider';
+      id: string;
+      label: string;
+      min: number;
+      max: number;
+      step?: number;
+      default?: number;
+      unit?: string;
+    })
+  | (UiBaseComponent & {
+      type: 'rank';
+      id: string;
+      label: string;
+      items: { value: string; label: string; description?: string }[];
+    })
+  | (UiBaseComponent & {
+      type: 'actions';
+      id?: string;
+      buttons: UiActionButton[];
+    });
+
+export interface UiSpec {
+  version?: 1;
+  title?: string;
+  subtitle?: string;
+  intent?: 'explore' | 'decide';
+  state?: Record<string, UiScalar>;
+  computed?: Record<string, string>;
+  components: UiComponent[];
+  submit?: string;
+}
+
+export interface UiAnswer {
+  at: number;
+  values: Record<string, UiAnswerValue>;
+  summary: string;
+  /** The user replied by typing in the composer instead of submitting the card. */
+  viaText?: true;
+}
+
+export interface UiReplyRef {
+  messageId: string;
+  partId: string;
+  values: Record<string, UiAnswerValue>;
+}
+
+export type UiPart = Extract<MessagePart, { type: 'ui' }>;
+export type HtmlWidgetPart = Extract<MessagePart, { type: 'html-widget' }>;
+
+export interface UiAnswerWords {
+  yes: string;
+  no: string;
+  separator: string;
+}
 
 /** The words of the user's answer, in their language (the server's `t().steps`). */
 export interface StepsWords {

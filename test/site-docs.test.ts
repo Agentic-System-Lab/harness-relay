@@ -507,6 +507,7 @@ describe('the docs', () => {
       'skills',
       'memory',
       'background-jobs',
+      'interactive-replies',
       'hooks',
       'default-team-checks',
       'own-setup',

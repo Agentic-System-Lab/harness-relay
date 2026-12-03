@@ -19,6 +19,7 @@ import {
 import { mostSerious, type ReplyMarks } from '../../shared/review';
 import { splitAsk } from '../../shared/ask';
 import { withoutStepsTail } from '../../shared/steps';
+import { withoutGenerativeUiStreaming } from '../../shared/ui';
 import { withoutProgressTail } from '../../shared/tracking';
 import { withoutMemoryBlocks } from '../../shared/memory';
 import { withoutTaskBlocks } from '../../shared/task';
@@ -59,6 +60,8 @@ import { useI18n, useT } from '../i18n';
 import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials, leadLabel } from '../util';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
+import { RelayUiCard, StreamingUiCard } from './RelayUi';
+import { HtmlWidgetCard, type ExpandedWidget } from './HtmlWidget';
 import { HandoverCard } from './HandoverCard';
 import { JobCard } from './JobCard';
 import { ChecksCard } from './ChecksCard';
@@ -954,6 +957,10 @@ interface Props {
   /** The team is replying: messages cannot be edited until it stops. */
   running: boolean;
   onPreview?: (messageId: string, agentName: string, path: string) => void;
+  /** Fill the composer with text suggested by an interactive card or canvas (never auto-sends). */
+  onPrefill?: (text: string) => void;
+  /** Open a sandboxed HTML interactive canvas in the right-hand side panel. */
+  onExpandWidget?: (widget: ExpandedWidget) => void;
   onDiff: (msg: ChatMessage, scope: 'turn' | 'agent') => void;
   /** Applies (or, `sharesTeam`, shares) a result; what became of it, to show on its card. */
   onApply: (agentId: string) => Promise<string | void>;
@@ -1781,6 +1788,8 @@ export const MessageItem = memo(function MessageItem({
   onFollowUp,
   onBranch,
   onPreview,
+  onPrefill,
+  onExpandWidget,
   marks,
   onUseStep,
   leadReview,
@@ -1891,6 +1900,8 @@ export const MessageItem = memo(function MessageItem({
       onFollowUp={onFollowUp}
       onBranch={onBranch}
       onPreview={onPreview}
+      onPrefill={onPrefill}
+      onExpandWidget={onExpandWidget}
       marks={marks}
       onEditProposal={onEditProposal}
       hasSchedule={hasSchedule}
@@ -1921,6 +1932,8 @@ function AgentMessage({
   onFollowUp,
   onBranch,
   onPreview,
+  onPrefill,
+  onExpandWidget,
   marks,
   onEditProposal,
   hasSchedule,
@@ -1951,6 +1964,8 @@ function AgentMessage({
   | 'onFollowUp'
   | 'onBranch'
   | 'onPreview'
+  | 'onPrefill'
+  | 'onExpandWidget'
   | 'marks'
   | 'onEditProposal'
   | 'hasSchedule'
@@ -2008,26 +2023,47 @@ function AgentMessage({
 
         {shown.map((s) => {
           switch (s.kind) {
-            case 'text':
-              // A question's closing marker is taken out when the reply ends; hide it while it streams.
+            case 'text': {
+              // Hide unfinished structured blocks while streaming and progressively render relay-ui / relay-html skeletons.
+              const cleaned = live
+                ? withoutTaskBlocks(
+                    withoutScheduleBlocks(
+                      withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                    ),
+                  )
+                : s.text;
+              const streamed = live ? withoutGenerativeUiStreaming(cleaned) : { text: cleaned, previews: [] };
               return (
-                <Markdown
-                  key={s.key}
-                  text={
-                    live
-                      ? withoutTaskBlocks(
-                          withoutScheduleBlocks(
-                            withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
-                          ),
-                        )
-                      : s.text
-                  }
-                  mentions={mentionNames}
-                  mediaBase={api.mediaBase(convId, msg.id)}
-                  downloadBase={api.downloadBase(convId, msg.id)}
-                  onPreview={previewFile}
-                />
+                <div key={s.key}>
+                  {streamed.text && (
+                    <Markdown
+                      text={streamed.text}
+                      mentions={mentionNames}
+                      mediaBase={api.mediaBase(convId, msg.id)}
+                      downloadBase={api.downloadBase(convId, msg.id)}
+                      onPreview={previewFile}
+                      onFixUi={
+                        onPrefill && !live
+                          ? (kind) =>
+                              onPrefill(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name))
+                          : undefined
+                      }
+                      onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
+                    />
+                  )}
+                  {streamed.previews.map((preview, pIdx) => (
+                    <StreamingUiCard
+                      key={pIdx}
+                      preview={preview}
+                      mentions={mentionNames}
+                      mediaBase={api.mediaBase(convId, msg.id)}
+                      downloadBase={api.downloadBase(convId, msg.id)}
+                      onPreview={previewFile}
+                    />
+                  ))}
+                </div>
               );
+            }
             case 'activity':
               return <ActivityGroup key={s.key} items={s.items} live={live} last={s.last} />;
             case 'todo':
@@ -2081,6 +2117,36 @@ function AgentMessage({
               return <InteractiveCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
             case 'job':
               return <JobCard key={s.key} part={s.part} convId={convId} agentName={name} />;
+            case 'ui':
+              return (
+                <RelayUiCard
+                  key={s.key}
+                  part={s.part}
+                  convId={convId}
+                  messageId={msg.id}
+                  agentName={name}
+                  waiting={Boolean(waitingAnswer)}
+                  othersWaiting={othersWaiting}
+                  later={answerLater}
+                  mentions={mentionNames}
+                  mediaBase={api.mediaBase(convId, msg.id)}
+                  downloadBase={api.downloadBase(convId, msg.id)}
+                  onPreview={previewFile}
+                  onPrefill={onPrefill}
+                />
+              );
+            case 'html-widget':
+              return (
+                <HtmlWidgetCard
+                  key={s.key}
+                  part={s.part}
+                  convId={convId}
+                  messageId={msg.id}
+                  onPrefill={onPrefill}
+                  onExpand={onExpandWidget}
+                  onPreviewFile={previewFile}
+                />
+              );
             case 'schedule':
               return (
                 <ScheduleCard
@@ -2124,8 +2190,8 @@ function AgentMessage({
             onApply={() => onApply(resultOwner(msg) ?? agentId)}
           />
         )}
-        {/* A steps card says it already, and has its own answer. */}
-        {waitingAnswer && !segs.some((x) => x.kind === 'steps') && (
+        {/* A steps card or waiting interactive ui card says it already, and has its own answer. */}
+        {waitingAnswer && !segs.some((x) => x.kind === 'steps' || (x.kind === 'ui' && x.part.asks)) && (
           <div className="ask-card" id={`ask-${msg.id}`}>
             <strong>{t.message.askWaiting}</strong>
             <span className="muted">{t.message.askNote(name)}</span>

@@ -1,0 +1,1687 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harness Relay · 智慧互動呈現互動原型</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f4f4f5;
+      --surface-2: #ececee;
+      --sidebar: #f8f8f9;
+      --border: #e4e4e7;
+      --text: #18181b;
+      --muted: #71717a;
+      --primary: #18181b;
+      --primary-contrast: #ffffff;
+      --danger: #dc2626;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --info: #2563eb;
+      --conflict: #7c3aed;
+      --claude: #d97757;
+      --codex: #10a37f;
+      --grok: #7c5cff;
+      --radius: 14px;
+      --radius-ctrl: 12px;
+      --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 24px rgb(0 0 0 / 0.06);
+      --font: 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+      color-scheme: light;
+    }
+
+    :root[data-theme='dark'] {
+      --bg: #212121;
+      --surface: #2b2b2d;
+      --surface-2: #343437;
+      --sidebar: #171717;
+      --border: #3a3a3d;
+      --text: #ececec;
+      --muted: #a1a1aa;
+      --primary: #ececec;
+      --primary-contrast: #18181b;
+      --danger: #f87171;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --info: #60a5fa;
+      --conflict: #a78bfa;
+      --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 28px rgb(0 0 0 / 0.35);
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--sidebar);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 15px;
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+    }
+
+    button, input, select, textarea { font: inherit; color: inherit; }
+
+    /* Prototype control bar */
+    .proto-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
+    }
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14px;
+      margin-right: 8px;
+      white-space: nowrap;
+    }
+    .brand-dots {
+      display: inline-flex;
+      gap: 3px;
+      align-items: center;
+    }
+    .brand-dots span {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+    }
+    .proto-tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex: 1;
+    }
+    .proto-tabs::-webkit-scrollbar { display: none; }
+    .seg-btn {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 150ms, color 150ms, border-color 150ms;
+    }
+    .seg-btn:hover { background: var(--surface); color: var(--text); }
+    .seg-btn[aria-selected='true'] {
+      background: var(--primary);
+      color: var(--primary-contrast);
+      border-color: var(--primary);
+    }
+    .seg-btn:focus-visible, .btn:focus-visible, .choice-card:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--info);
+      outline-offset: 2px;
+    }
+    .proto-toggles {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Stage container (supports desktop & 390px phone preview) */
+    .stage-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      padding: 0;
+      overflow: hidden;
+    }
+    .stage-wrap.phone-mode {
+      padding: 16px;
+      overflow: auto;
+    }
+    .app-shell {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      display: flex;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .stage-wrap.phone-mode .app-shell {
+      width: 390px;
+      height: min(820px, calc(100vh - 96px));
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      box-shadow: var(--shadow);
+      flex-shrink: 0;
+    }
+
+    /* Chat column */
+    .chat-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .chat-head {
+      height: 56px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .chat-title {
+      font-size: 16px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chat-meta {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px 20px;
+    }
+    .messages-inner {
+      max-width: 760px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* User bubble */
+    .msg-user {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }
+    .bubble {
+      max-width: 85%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      font-size: 15px;
+      line-height: 1.65;
+    }
+    .msg-tag {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Agent message */
+    .msg-agent {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      background: var(--accent, var(--claude));
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .msg-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .speaker-name {
+      font-weight: 600;
+      color: var(--accent, var(--text));
+      font-size: 14px;
+    }
+    .pill-muted {
+      font-size: 12px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .prose {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.75;
+    }
+
+    /* Buttons (Design Language v1) */
+    .btn {
+      height: 38px;
+      padding: 0 14px;
+      border-radius: var(--radius-ctrl);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 150ms, opacity 150ms, border-color 150ms;
+    }
+    .btn:hover:not(:disabled) { background: var(--surface); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-contrast);
+      border-color: var(--primary);
+    }
+    .btn-primary:hover:not(:disabled) { opacity: 0.88; background: var(--primary); }
+    .btn-sm { height: 32px; padding: 0 10px; font-size: 13px; border-radius: 10px; }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+    .btn-ghost:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+
+    /* Generative UI Card Shell */
+    .ui-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+    .ui-card.waiting {
+      border-left: 3px solid var(--info);
+    }
+    .ui-card.answered {
+      border-left: 3px solid var(--ok);
+    }
+    .ui-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .ui-card-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0;
+      line-height: 1.4;
+    }
+    .ui-card-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 2px 0 0;
+    }
+    .ui-card-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .status-chip {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .status-chip.info { background: color-mix(in srgb, var(--info) 12%, transparent); color: var(--info); }
+    .status-chip.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+    .status-chip.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+    .status-chip.muted { background: var(--surface-2); color: var(--muted); }
+
+    /* Metrics KPI row */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .metric-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .metric-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+    }
+    .metric-foot {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      margin-top: 2px;
+    }
+    .tone-ok { color: var(--ok); }
+    .tone-info { color: var(--info); }
+    .tone-warn { color: var(--warn); }
+    .tone-danger { color: var(--danger); }
+
+    /* Filterable / sortable table */
+    .table-wrap {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .table-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .table-search {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 13px;
+      min-width: 140px;
+      flex: 1;
+      max-width: 240px;
+    }
+    .table-scroll { overflow-x: auto; }
+    table.ui-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    table.ui-table th, table.ui-table td {
+      padding: 9px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    table.ui-table tr:last-child td { border-bottom: 0; }
+    table.ui-table th {
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--surface);
+      cursor: pointer;
+      user-select: none;
+    }
+    table.ui-table th:hover { color: var(--text); }
+    table.ui-table td.num, table.ui-table th.num { text-align: right; font-family: var(--mono); }
+
+    /* Comparison / Choice Cards */
+    .choice-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+    }
+    .choice-card {
+      background: var(--bg);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 150ms, background 150ms;
+    }
+    .choice-card:hover:not(:disabled) { border-color: var(--muted); }
+    .choice-card.selected {
+      border-color: var(--info);
+      background: color-mix(in srgb, var(--info) 6%, var(--bg));
+    }
+    .choice-card:disabled { cursor: default; opacity: 0.78; }
+    .choice-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .choice-title { font-weight: 600; font-size: 14px; }
+    .choice-meta { font-family: var(--mono); font-size: 13px; color: var(--text); }
+    .choice-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    /* Toggle & Form rows */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      min-height: 44px;
+      cursor: pointer;
+    }
+    .toggle-row input[type='checkbox'] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+    .field-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .field-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .field-val { font-family: var(--mono); font-weight: 600; }
+    input[type='range'] {
+      width: 100%;
+      accent-color: var(--primary);
+      cursor: pointer;
+      height: 28px;
+    }
+    .text-input {
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 14px;
+      width: 100%;
+    }
+
+    /* Sliders responsive grid */
+    .slider-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 14px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    /* Native SVG Chart */
+    .chart-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .chart-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .legend { display: flex; gap: 12px; flex-wrap: wrap; }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      background: none;
+      border: 0;
+      padding: 2px 4px;
+      border-radius: 6px;
+    }
+    .legend-item.off { opacity: 0.35; text-decoration: line-through; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 3px; }
+    .chart-svg-wrap { position: relative; width: 100%; }
+    .chart-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: var(--primary);
+      color: var(--primary-contrast);
+      font-size: 12px;
+      font-family: var(--mono);
+      padding: 6px 10px;
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      opacity: 0;
+      transition: opacity 100ms;
+      white-space: nowrap;
+      z-index: 5;
+    }
+
+    /* Tabs & Timeline & Callout */
+    .inner-tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      overflow-x: auto;
+    }
+    .timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .tl-item {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      font-size: 14px;
+    }
+    .tl-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      margin-top: 7px;
+      flex-shrink: 0;
+    }
+    .callout {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--info);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+    }
+    .callout.warn { border-left-color: var(--warn); }
+
+    /* Quick action pills */
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .quick-pill {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .quick-pill:hover { background: var(--surface-2); }
+
+    /* Plain text fallback view */
+    .plain-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      white-space: pre-wrap;
+      margin: 0;
+      overflow-x: auto;
+    }
+
+    /* Streaming skeleton */
+    @keyframes spin3 { to { transform: rotate(360deg); } }
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid var(--border);
+      border-top-color: var(--info);
+      border-radius: 999px;
+      animation: spin3 700ms linear infinite;
+      display: inline-block;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.85; } }
+    .skel-row {
+      height: 44px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+
+    /* Sandboxed HTML Widget */
+    .widget-frame {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg);
+      display: block;
+    }
+    .propose-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--bg);
+      border: 1px solid var(--info);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 13px;
+    }
+
+    /* Side Panel (reuses Harness Relay --preview-width pattern) */
+    .side-panel {
+      width: 440px;
+      max-width: 50%;
+      border-left: 1px solid var(--border);
+      background: var(--bg);
+      display: none;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+    .side-panel.open { display: flex; }
+    .stage-wrap.phone-mode .side-panel.open {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      max-width: 100%;
+      z-index: 30;
+      border-left: 0;
+    }
+    .stage-wrap.phone-mode .app-shell { position: relative; }
+    .panel-head {
+      height: 52px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .panel-body {
+      flex: 1;
+      padding: 14px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Composer */
+    .composer-wrap {
+      border-top: 1px solid var(--border);
+      padding: 8px 20px 14px;
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+    .composer-inner {
+      max-width: 760px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .composer-status {
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .composer-box {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-ctrl);
+      padding: 6px 8px 6px 12px;
+      background: var(--bg);
+    }
+    .composer-box textarea {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      resize: none;
+      min-height: 26px;
+      max-height: 110px;
+      line-height: 1.5;
+      padding: 5px 0;
+      outline: none;
+      font-size: 15px;
+    }
+    .toast {
+      font-size: 12px;
+      color: var(--ok);
+      font-weight: 500;
+      transition: opacity 200ms;
+    }
+
+    @media (max-width: 600px) {
+      .messages { padding: 16px 14px; }
+      .ui-card { padding: 14px; }
+      .choice-grid, .slider-grid { grid-template-columns: 1fr; }
+    }
+    .stage-wrap.phone-mode .messages { padding: 16px 14px; }
+    .stage-wrap.phone-mode .ui-card { padding: 14px; }
+    .stage-wrap.phone-mode .choice-grid,
+    .stage-wrap.phone-mode .slider-grid,
+    .stage-wrap.phone-mode .metrics-grid { grid-template-columns: 1fr; }
+    .stage-wrap.phone-mode .btn { min-height: 44px; }
+    .stage-wrap.phone-mode .btn-sm { min-height: 36px; }
+  </style>
+</head>
+<body>
+  <header class="proto-bar">
+    <div class="proto-brand">
+      <span class="brand-dots" aria-hidden="true">
+        <span style="background:var(--claude)"></span>
+        <span style="background:var(--codex)"></span>
+        <span style="background:var(--grok)"></span>
+      </span>
+      Harness Relay · 智慧互動呈現原型
+    </div>
+    <nav class="proto-tabs" role="tablist" aria-label="互動場景">
+      <button class="seg-btn" role="tab" aria-selected="true" data-scene="quotes">1. 報價比較與單點決策</button>
+      <button class="seg-btn" role="tab" aria-selected="false" data-scene="compound">2. 即時試算（零 JS 反應）</button>
+      <button class="seg-btn" role="tab" aria-selected="false" data-scene="stream">3. 串流漸進與分頁報告</button>
+      <button class="seg-btn" role="tab" aria-selected="false" data-scene="canvas">4. 沙盒互動畫布＋側邊展開</button>
+    </nav>
+    <div class="proto-toggles">
+      <button class="seg-btn" id="viewportToggle" type="button" aria-pressed="false">手機寬度 390</button>
+      <button class="seg-btn" id="themeToggle" type="button" aria-pressed="false">深色模式</button>
+    </div>
+  </header>
+
+  <main class="stage-wrap" id="stageWrap">
+    <div class="app-shell">
+      <section class="chat-col">
+        <div class="chat-head">
+          <div class="chat-title" id="chatTitle">比較三家報價，幫我選最適合的廠商</div>
+          <div class="chat-meta" id="chatMeta">團隊：Claude · Codex · Grok</div>
+        </div>
+        <div class="messages" id="messagesScroll">
+          <div class="messages-inner" id="messages"></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer-inner">
+            <div class="composer-status">
+              <span id="routeHint">接下來由 Claude 回答</span>
+              <span class="toast" id="composerToast" aria-live="polite"></span>
+            </div>
+            <div class="composer-box">
+              <textarea id="composerInput" rows="1" placeholder="想接著問什麼？"></textarea>
+              <button class="btn btn-primary" id="composerSend" type="button">送出</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side-panel" id="sidePanel" aria-label="互動畫面側邊面板">
+        <div class="panel-head">
+          <strong id="panelTitle">互動畫面</strong>
+          <button class="btn btn-sm" id="panelClose" type="button">關閉</button>
+        </div>
+        <div class="panel-body" id="panelBody"></div>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let currentScene = 'quotes';
+    let currentTheme = 'light';
+    let widgetChannelId = 'ch_' + Math.random().toString(36).slice(2, 10);
+    const activeIframes = new Set();
+
+    function showToast(msg) {
+      const el = $('composerToast');
+      el.textContent = msg;
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { el.textContent = ''; }, 2400);
+    }
+
+    function prefillComposer(text) {
+      const input = $('composerInput');
+      input.value = text.slice(0, 4000);
+      input.focus();
+      showToast('已填入輸入框（按「送出」才會發送）');
+    }
+
+    function appendUserBubble(text, tag) {
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-user';
+      wrap.innerHTML = `<div class="bubble"></div>${tag ? `<span class="msg-tag">${tag}</span>` : ''}`;
+      wrap.querySelector('.bubble').textContent = text;
+      $('messages').appendChild(wrap);
+      $('messagesScroll').scrollTop = $('messagesScroll').scrollHeight;
+    }
+
+    function appendAgentReply(name, color, initials, text) {
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-agent';
+      wrap.style.setProperty('--accent', color);
+      wrap.innerHTML = `
+        <span class="avatar">${initials}</span>
+        <div class="msg-body">
+          <div class="msg-head"><span class="speaker-name">@${name}</span></div>
+          <p class="prose"></p>
+        </div>`;
+      wrap.querySelector('.prose').textContent = text;
+      $('messages').appendChild(wrap);
+      $('messagesScroll').scrollTop = $('messagesScroll').scrollHeight;
+    }
+
+    function closeSidePanel() {
+      $('sidePanel').classList.remove('open');
+      $('panelBody').innerHTML = '';
+    }
+    $('panelClose').addEventListener('click', closeSidePanel);
+
+    /* ---------- Theme & Viewport Controls ---------- */
+    function syncWidgetThemes() {
+      const cs = getComputedStyle(document.documentElement);
+      const tokens = {
+        theme: currentTheme,
+        bg: cs.getPropertyValue('--bg').trim(),
+        surface: cs.getPropertyValue('--surface').trim(),
+        border: cs.getPropertyValue('--border').trim(),
+        text: cs.getPropertyValue('--text').trim(),
+        muted: cs.getPropertyValue('--muted').trim(),
+        primary: cs.getPropertyValue('--primary').trim(),
+        primaryContrast: cs.getPropertyValue('--primary-contrast').trim(),
+        info: cs.getPropertyValue('--info').trim(),
+        ok: cs.getPropertyValue('--ok').trim(),
+        warn: cs.getPropertyValue('--warn').trim(),
+      };
+      for (const frame of activeIframes) {
+        try { frame.contentWindow?.postMessage({ type: 'relay-theme', channel: widgetChannelId, tokens }, '*'); } catch {}
+      }
+    }
+
+    $('themeToggle').addEventListener('click', () => {
+      currentTheme = currentTheme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = currentTheme;
+      $('themeToggle').setAttribute('aria-pressed', String(currentTheme === 'dark'));
+      $('themeToggle').textContent = currentTheme === 'dark' ? '淺色模式' : '深色模式';
+      syncWidgetThemes();
+    });
+
+    $('viewportToggle').addEventListener('click', () => {
+      const phone = $('stageWrap').classList.toggle('phone-mode');
+      $('viewportToggle').setAttribute('aria-pressed', String(phone));
+      $('viewportToggle').textContent = phone ? '桌面寬度' : '手機寬度 390';
+    });
+
+    $('composerSend').addEventListener('click', () => {
+      const val = $('composerInput').value.trim();
+      if (!val) return;
+      appendUserBubble(val);
+      $('composerInput').value = '';
+      setTimeout(() => {
+        appendAgentReply('Claude', 'var(--claude)', 'Cl', `已收到你的追問：「${val}」。接下來會依照你的條件更新方案細節與檔案。`);
+      }, 320);
+    });
+
+    /* ---------- Scene 1: Quotes Comparison & Decision ---------- */
+    function renderQuotesScene() {
+      closeSidePanel();
+      $('chatTitle').textContent = '比較三家報價，幫我選最適合的廠商';
+      $('routeHint').textContent = '等待你的選擇 · 也可直接打字回覆';
+      const box = $('messages');
+      box.innerHTML = '';
+      appendUserBubble('幫我比較資料夾裡這三份廠商報價，整理成清楚的對照並讓我直接選要回覆哪一家。');
+
+      const state = {
+        selected: 'B',
+        securityClause: true,
+        customNote: '',
+        answered: false,
+        plainMode: false,
+        search: '',
+        sortKey: 'price',
+        sortDir: 1,
+        diffOnly: false,
+      };
+
+      const rows = [
+        { item: '建置費用', A: 360000, B: 300000, C: 320000, diff: true },
+        { item: '首年維運與 SLA', A: 150000, B: 120000, C: 145000, diff: true },
+        { item: '教育訓練（2 場）', A: 0, B: 0, C: 0, diff: false },
+        { item: '12 個月總價', A: 510000, B: 420000, C: 465000, diff: true },
+      ];
+
+      const options = [
+        { value: 'A', title: '廠商 A · 快速上線', price: 'NT$ 510,000', meta: '交付 3 週 · 8×5 支援', pros: ['時程最短', '團隊曾合作'], cons: ['總價高出 21%'] },
+        { value: 'B', title: '廠商 B · 性價比優先', price: 'NT$ 420,000', meta: '交付 5 週 · 24×7 支援', recommended: true, pros: ['年總價最低', '含全年 24×7 維運'], cons: ['尚未附資安附約'] },
+        { value: 'C', title: '廠商 C · 彈性模組', price: 'NT$ 465,000', meta: '交付 4 週 · 12×5 支援', pros: ['可分階段驗收'], cons: ['進階報表另計'] },
+      ];
+
+      const agent = document.createElement('div');
+      agent.className = 'msg-agent';
+      agent.style.setProperty('--accent', 'var(--claude)');
+      agent.innerHTML = `
+        <span class="avatar">Cl</span>
+        <div class="msg-body">
+          <div class="msg-head">
+            <span class="speaker-name">@Claude</span>
+            <span class="pill-muted">第一層：宣告式原生元件</span>
+          </div>
+          <p class="prose">已讀完三份報價單。廠商 B 的 12 個月總價最低且含 24×7 維運，唯一缺口是合約缺少資安附約。你可以先篩選細項，再點選想採用的方案：</p>
+          <div id="quotesCardMount"></div>
+        </div>`;
+      box.appendChild(agent);
+
+      function drawCard() {
+        const mount = $('quotesCardMount');
+        if (!mount) return;
+        const cardClass = state.answered ? 'ui-card answered' : 'ui-card waiting';
+        const statusChip = state.answered
+          ? `<span class="status-chip ok">✓ 已選擇</span>`
+          : `<span class="status-chip info">● 等待你的選擇</span>`;
+
+        if (state.plainMode) {
+          mount.innerHTML = `
+            <section class="${cardClass}">
+              <div class="ui-card-head">
+                <div>
+                  <h3 class="ui-card-title">三家報價比較與方案選擇</h3>
+                  <p class="ui-card-sub">純文字檢視（複製與搜尋完全相容）</p>
+                </div>
+                <div class="ui-card-tools">
+                  ${statusChip}
+                  <button class="btn btn-sm" id="togglePlainBtn" type="button">切回互動檢視</button>
+                </div>
+              </div>
+              <pre class="plain-box">最低年總價：NT$ 420,000（廠商 B，-18%）
+最快交付：3 週（廠商 A）
+缺漏條款：2 項（需確認保固與資安附約）
+
+- 廠商 A：NT$ 510,000｜3 週｜8×5
+- 廠商 B（建議）：NT$ 420,000｜5 週｜24×7
+- 廠商 C：NT$ 465,000｜4 週｜12×5</pre>
+            </section>`;
+          $('togglePlainBtn').onclick = () => { state.plainMode = false; drawCard(); };
+          return;
+        }
+
+        const filteredRows = rows
+          .filter((r) => (!state.diffOnly || r.diff) && r.item.includes(state.search.trim()))
+          .sort((a, b) => {
+            if (state.sortKey === 'item') return a.item.localeCompare(b.item) * state.sortDir;
+            return (a[state.sortKey] - b[state.sortKey]) * state.sortDir;
+          });
+
+        const fmt = (n) => (n === 0 ? '含於方案' : `NT$ ${n.toLocaleString('zh-TW')}`);
+
+        mount.innerHTML = `
+          <section class="${cardClass}">
+            <div class="ui-card-head">
+              <div>
+                <h3 class="ui-card-title">三家報價比較與方案選擇</h3>
+                <p class="ui-card-sub">依 12 個月總成本、交付期與維運條款整理</p>
+              </div>
+              <div class="ui-card-tools">
+                ${statusChip}
+                <button class="btn btn-sm" id="togglePlainBtn" type="button">檢視純文字</button>
+              </div>
+            </div>
+
+            <div class="metrics-grid">
+              <div class="metric-box">
+                <span class="metric-label">最低年總價</span>
+                <span class="metric-val">NT$ 420,000</span>
+                <div class="metric-foot"><span class="tone-ok">-18%</span><span class="msg-tag">廠商 B</span></div>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label">最快交付</span>
+                <span class="metric-val">3 週</span>
+                <div class="metric-foot"><span class="tone-info">快 2 週</span><span class="msg-tag">廠商 A</span></div>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label">待補條款</span>
+                <span class="metric-val">2 項</span>
+                <div class="metric-foot"><span class="tone-warn">資安與保固</span></div>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <div class="table-bar">
+                <input class="table-search" id="tblSearch" placeholder="篩選費用項目…" />
+                <div style="display:flex;gap:6px;align-items:center">
+                  <button class="btn btn-sm" id="diffToggle" type="button" aria-pressed="${state.diffOnly}">${state.diffOnly ? '顯示全部列' : '只看差異列'}</button>
+                  <button class="btn btn-sm" id="copyCsvBtn" type="button">複製 CSV</button>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="ui-table">
+                  <thead>
+                    <tr>
+                      <th data-sort="item">項目 ${state.sortKey === 'item' ? (state.sortDir > 0 ? '↑' : '↓') : ''}</th>
+                      <th class="num" data-sort="A">廠商 A ${state.sortKey === 'A' ? (state.sortDir > 0 ? '↑' : '↓') : ''}</th>
+                      <th class="num" data-sort="B">廠商 B ${state.sortKey === 'B' ? (state.sortDir > 0 ? '↑' : '↓') : ''}</th>
+                      <th class="num" data-sort="C">廠商 C ${state.sortKey === 'C' ? (state.sortDir > 0 ? '↑' : '↓') : ''}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${filteredRows.length
+                      ? filteredRows.map((r) => `<tr><td>${r.item}</td><td class="num">${fmt(r.A)}</td><td class="num">${fmt(r.B)}</td><td class="num">${fmt(r.C)}</td></tr>`).join('')
+                      : `<tr><td colspan="4" style="text-align:center;color:var(--muted)">沒有符合的資料。</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="choice-grid" role="radiogroup" aria-label="選擇廠商方案">
+              ${options.map((o) => `
+                <button type="button" class="choice-card ${state.selected === o.value ? 'selected' : ''}"
+                  data-val="${o.value}" role="radio" aria-checked="${state.selected === o.value}" ${state.answered ? 'disabled' : ''}>
+                  <div class="choice-top">
+                    <span class="choice-title">${o.title}</span>
+                    ${o.recommended ? `<span class="status-chip ok">建議</span>` : ''}
+                  </div>
+                  <div class="choice-meta">${o.price} · ${o.meta}</div>
+                  <ul class="choice-list">
+                    ${o.pros.map((p) => `<li>＋ ${p}</li>`).join('')}
+                    ${o.cons.map((c) => `<li>－ ${c}</li>`).join('')}
+                  </ul>
+                </button>`).join('')}
+            </div>
+
+            ${state.selected === 'B' ? `
+              <label class="toggle-row">
+                <span>草擬回覆信時一併要求廠商 B 補簽資安附約（條件欄位：選廠商 B 才顯示）</span>
+                <input type="checkbox" id="secToggle" ${state.securityClause ? 'checked' : ''} ${state.answered ? 'disabled' : ''} />
+              </label>` : ''}
+
+            ${state.answered
+              ? `<div class="callout">已送出你的選擇：<strong>廠商 ${state.selected}</strong>${state.selected === 'B' ? ` · 要求補簽資安附約：${state.securityClause ? '是' : '否'}` : ''}</div>`
+              : `<div class="action-row" style="justify-content:flex-end">
+                   <button class="btn" id="prefillAskBtn" type="button">改用文字補充</button>
+                   <button class="btn btn-primary" id="submitQuoteBtn" type="button">採用廠商 ${state.selected} 並草擬回覆</button>
+                 </div>`}
+          </section>`;
+
+        $('togglePlainBtn').onclick = () => { state.plainMode = true; drawCard(); };
+        $('tblSearch').value = state.search;
+        $('tblSearch').oninput = (e) => {
+          state.search = e.target.value;
+          const pos = e.target.selectionStart;
+          drawCard();
+          const el = $('tblSearch');
+          el.focus();
+          el.setSelectionRange(pos, pos);
+        };
+        $('diffToggle').onclick = () => { state.diffOnly = !state.diffOnly; drawCard(); };
+        $('copyCsvBtn').onclick = () => {
+          const csv = '項目,廠商A,廠商B,廠商C\n' + rows.map((r) => `${r.item},${r.A},${r.B},${r.C}`).join('\n');
+          navigator.clipboard?.writeText(csv).catch(() => {});
+          showToast('已複製表格 CSV');
+        };
+        mount.querySelectorAll('th[data-sort]').forEach((th) => {
+          th.onclick = () => {
+            const k = th.dataset.sort;
+            if (state.sortKey === k) state.sortDir *= -1;
+            else { state.sortKey = k; state.sortDir = 1; }
+            drawCard();
+          };
+        });
+        mount.querySelectorAll('.choice-card').forEach((btn) => {
+          btn.onclick = () => {
+            if (state.answered) return;
+            state.selected = btn.dataset.val;
+            drawCard();
+          };
+        });
+        const sec = $('secToggle');
+        if (sec) sec.onchange = (e) => { state.securityClause = e.target.checked; };
+        const pre = $('prefillAskBtn');
+        if (pre) pre.onclick = () => prefillComposer(`關於廠商 ${state.selected} 的報價，我還想確認：`);
+        const sub = $('submitQuoteBtn');
+        if (sub) sub.onclick = () => {
+          state.answered = true;
+          drawCard();
+          const summary = `方案：廠商 ${state.selected}` + (state.selected === 'B' ? ` · 要求補簽資安附約：${state.securityClause ? '是' : '否'}` : '');
+          appendUserBubble(summary, '由互動卡片送出');
+          $('routeHint').textContent = '接下來由 Claude 回答 · 改問全隊';
+          setTimeout(() => {
+            appendAgentReply('Claude', 'var(--claude)', 'Cl',
+              `收到！已依你選擇的「廠商 ${state.selected}」整理好回覆信草稿並放進待送出匣，由你確認後再寄出。`);
+          }, 350);
+        };
+      }
+      drawCard();
+    }
+
+    /* ---------- Scene 2: Reactive Compound Interest Calculator (Zero-JS Declarative) ---------- */
+    function renderCompoundScene() {
+      closeSidePanel();
+      $('chatTitle').textContent = '用一頁跟我解釋什麼是複利，附上一個算例';
+      $('routeHint').textContent = '探索模式不暫停團隊 · 隨時可以接著問';
+      const box = $('messages');
+      box.innerHTML = '';
+      appendUserBubble('用一頁跟我解釋什麼是複利，附上一個算例。');
+
+      const st = { principal: 100000, rate: 7, years: 20, showCompound: true, showSimple: true };
+
+      const agent = document.createElement('div');
+      agent.className = 'msg-agent';
+      agent.style.setProperty('--accent', 'var(--codex)');
+      agent.innerHTML = `
+        <span class="avatar">Co</span>
+        <div class="msg-body">
+          <div class="msg-head">
+            <span class="speaker-name">@Codex</span>
+            <span class="pill-muted">第二層：零 JS 宣告式反應狀態</span>
+          </div>
+          <p class="prose">複利的核心是「利息也會再產生利息」。前期與單利差距不大，但時間拉長後曲線會明顯加速。你可以直接拖動下方三個滑桿觀察變化，不需重新詢問團隊：</p>
+          <section class="ui-card" id="compoundCard"></section>
+        </div>`;
+      box.appendChild(agent);
+
+      function renderChartSvg(data) {
+        const w = 640, h = 210, padL = 62, padR = 16, padT = 16, padB = 28;
+        const maxVal = Math.max(...data.map((d) => Math.max(st.showCompound ? d.comp : 0, st.showSimple ? d.simp : 0)), 1);
+        const xOf = (i) => padL + (i / Math.max(data.length - 1, 1)) * (w - padL - padR);
+        const yOf = (v) => padT + (1 - v / maxVal) * (h - padT - padB);
+        const pathOf = (key) => data.map((d, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(d[key]).toFixed(1)}`).join(' ');
+        const areaOf = (key) => `${pathOf(key)} L${xOf(data.length - 1).toFixed(1)},${h - padB} L${padL},${h - padB} Z`;
+
+        const ticks = [0, 0.5, 1].map((t) => ({ y: yOf(maxVal * t), label: Math.round((maxVal * t) / 10000) + '萬' }));
+        const xTicks = [0, Math.floor((data.length - 1) / 2), data.length - 1];
+
+        return `
+          <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block" role="img" aria-label="複利與單利成長曲線圖">
+            ${ticks.map((t) => `
+              <line x1="${padL}" y1="${t.y}" x2="${w - padR}" y2="${t.y}" stroke="var(--border)" stroke-dasharray="3 3" />
+              <text x="${padL - 8}" y="${t.y + 4}" text-anchor="end" font-size="11" fill="var(--muted)" font-family="var(--mono)">${t.label}</text>
+            `).join('')}
+            ${xTicks.map((i) => `<text x="${xOf(i)}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--muted)">第 ${i} 年</text>`).join('')}
+            ${st.showCompound ? `
+              <path d="${areaOf('comp')}" fill="var(--info)" fill-opacity="0.14" />
+              <path d="${pathOf('comp')}" fill="none" stroke="var(--info)" stroke-width="2.5" stroke-linejoin="round" />` : ''}
+            ${st.showSimple ? `
+              <path d="${pathOf('simp')}" fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 4" />` : ''}
+            ${data.map((d, i) => `
+              <rect class="hover-band" data-idx="${i}" x="${(xOf(i) - (w - padL - padR) / Math.max(data.length, 1) / 2).toFixed(1)}"
+                y="${padT}" width="${((w - padL - padR) / Math.max(data.length - 1, 1)).toFixed(1)}" height="${h - padT - padB}" fill="transparent" />`).join('')}
+          </svg>`;
+      }
+
+      let showTable = false;
+      function draw() {
+        const finalComp = Math.round(st.principal * Math.pow(1 + st.rate / 100, st.years));
+        const finalSimp = Math.round(st.principal * (1 + (st.rate / 100) * st.years));
+        const extra = finalComp - finalSimp;
+        const pct = Math.round(((finalComp - st.principal) / st.principal) * 100);
+        const data = [];
+        for (let y = 0; y <= st.years; y++) {
+          data.push({
+            y,
+            comp: Math.round(st.principal * Math.pow(1 + st.rate / 100, y)),
+            simp: Math.round(st.principal * (1 + (st.rate / 100) * y)),
+          });
+        }
+
+        const card = $('compoundCard');
+        card.innerHTML = `
+          <div class="ui-card-head">
+            <div>
+              <h3 class="ui-card-title">複利成長即時試算</h3>
+              <p class="ui-card-sub">純宣告式公式運算 · 拖動滑桿即時重繪</p>
+            </div>
+            <div class="ui-card-tools">
+              <span class="status-chip muted">探索模式</span>
+              <button class="btn btn-sm" id="chartTableBtn" type="button">${showTable ? '顯示圖表' : '資料表格'}</button>
+            </div>
+          </div>
+
+          <div class="slider-grid">
+            <label class="field-block">
+              <span class="field-label"><span>本金</span><span class="field-val">NT$ ${st.principal.toLocaleString('zh-TW')}</span></span>
+              <input type="range" id="sPrincipal" min="10000" max="1000000" step="10000" value="${st.principal}" />
+            </label>
+            <label class="field-block">
+              <span class="field-label"><span>年化報酬率</span><span class="field-val">${st.rate}%</span></span>
+              <input type="range" id="sRate" min="1" max="15" step="0.5" value="${st.rate}" />
+            </label>
+            <label class="field-block">
+              <span class="field-label"><span>投資年數</span><span class="field-val">${st.years} 年</span></span>
+              <input type="range" id="sYears" min="1" max="40" step="1" value="${st.years}" />
+            </label>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <span class="metric-label">複利期末總額</span>
+              <span class="metric-val">NT$ ${finalComp.toLocaleString('zh-TW')}</span>
+              <div class="metric-foot"><span class="tone-ok">+${pct}%</span><span class="msg-tag">累計報酬</span></div>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">單利期末總額</span>
+              <span class="metric-val">NT$ ${finalSimp.toLocaleString('zh-TW')}</span>
+              <div class="metric-foot"><span class="msg-tag">基準對照</span></div>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">複利多賺的部分</span>
+              <span class="metric-val">+NT$ ${extra.toLocaleString('zh-TW')}</span>
+              <div class="metric-foot"><span class="tone-info">利滾利效應</span></div>
+            </div>
+          </div>
+
+          <div class="chart-box">
+            <div class="chart-head">
+              <strong>本利和 vs 單利對照</strong>
+              <div class="legend">
+                <button type="button" class="legend-item ${st.showCompound ? '' : 'off'}" id="legComp">
+                  <span class="legend-dot" style="background:var(--info)"></span>複利本利和
+                </button>
+                <button type="button" class="legend-item ${st.showSimple ? '' : 'off'}" id="legSimp">
+                  <span class="legend-dot" style="background:var(--muted)"></span>單利對照
+                </button>
+              </div>
+            </div>
+            ${showTable
+              ? `<div class="table-scroll" style="max-height:200px"><table class="ui-table"><thead><tr><th>年份</th><th class="num">複利總額</th><th class="num">單利總額</th></tr></thead><tbody>${data.filter((_, i) => i % Math.max(1, Math.floor(data.length / 8)) === 0 || i === data.length - 1).map((d) => `<tr><td>第 ${d.y} 年</td><td class="num">NT$ ${d.comp.toLocaleString('zh-TW')}</td><td class="num">NT$ ${d.simp.toLocaleString('zh-TW')}</td></tr>`).join('')}</tbody></table></div>`
+              : `<div class="chart-svg-wrap">${renderChartSvg(data)}<div class="chart-tooltip" id="chartTip"></div></div>`}
+          </div>
+
+          <div class="action-row">
+            <button class="quick-pill" type="button" data-prefill="如果每年再定期定額加碼 6 萬元，在年化 ${st.rate}%、${st.years} 年下結果會差多少？">＋ 加上定期定額情境</button>
+            <button class="quick-pill" type="button" data-prefill="把本金 ${st.principal.toLocaleString('zh-TW')}、年化 ${st.rate}%、${st.years} 年的試算整理成一頁摘要文件。">📄 整理成一頁摘要</button>
+          </div>`;
+
+        $('chartTableBtn').onclick = () => { showTable = !showTable; draw(); };
+        $('sPrincipal').oninput = (e) => { st.principal = Number(e.target.value); draw(); };
+        $('sRate').oninput = (e) => { st.rate = Number(e.target.value); draw(); };
+        $('sYears').oninput = (e) => { st.years = Number(e.target.value); draw(); };
+        $('legComp').onclick = () => { st.showCompound = !st.showCompound; draw(); };
+        $('legSimp').onclick = () => { st.showSimple = !st.showSimple; draw(); };
+        card.querySelectorAll('[data-prefill]').forEach((b) => {
+          b.onclick = () => prefillComposer(b.dataset.prefill);
+        });
+
+        const tip = $('chartTip');
+        if (tip) {
+          card.querySelectorAll('.hover-band').forEach((band) => {
+            const show = () => {
+              const d = data[Number(band.dataset.idx)];
+              tip.textContent = `第 ${d.y} 年 · 複利 ${d.comp.toLocaleString('zh-TW')} · 單利 ${d.simp.toLocaleString('zh-TW')}`;
+              tip.style.opacity = '1';
+              tip.style.left = '12px';
+              tip.style.top = '8px';
+            };
+            band.addEventListener('mouseenter', show);
+            band.addEventListener('click', show);
+          });
+          card.querySelector('.chart-svg-wrap')?.addEventListener('mouseleave', () => { tip.style.opacity = '0'; });
+        }
+      }
+      draw();
+    }
+
+    /* ---------- Scene 3: Progressive Streaming & Tabbed Report ---------- */
+    let streamTimer;
+    function renderStreamScene() {
+      closeSidePanel();
+      clearTimeout(streamTimer);
+      $('chatTitle').textContent = '整理本週專案健康度與上線檢核';
+      $('routeHint').textContent = '串流過程完全隱藏原始結構，逐塊浮現';
+      const box = $('messages');
+      box.innerHTML = '';
+      appendUserBubble('幫我整理這個專案目前的上線準備度、時程風險與下週行動項目。');
+
+      const agent = document.createElement('div');
+      agent.className = 'msg-agent';
+      agent.style.setProperty('--accent', 'var(--claude)');
+      agent.innerHTML = `
+        <span class="avatar">Cl</span>
+        <div class="msg-body">
+          <div class="msg-head">
+            <span class="speaker-name">@Claude</span>
+            <button class="btn btn-sm" id="replayStreamBtn" type="button">↻ 重新模擬串流生成</button>
+          </div>
+          <p class="prose">已檢查完程式碼、測試報告與待辦看板，以下分頁整理成重點摘要、上線時間軸與風險提示：</p>
+          <div id="streamMount"></div>
+        </div>`;
+      box.appendChild(agent);
+
+      let activeTab = 'summary';
+      function drawStage(stage) {
+        const m = $('streamMount');
+        if (!m) return;
+        if (stage === 0) {
+          m.innerHTML = `
+            <section class="ui-card">
+              <div class="ui-card-head">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span class="msg-tag">正在整理互動摘要…</span>
+                </div>
+              </div>
+              <div class="skel-row"></div>
+              <div class="skel-row" style="height:88px"></div>
+            </section>`;
+          return;
+        }
+        const metricsHtml = `
+          <div class="metrics-grid">
+            <div class="metric-box"><span class="metric-label">測試通過率</span><span class="metric-val tone-ok">98.4%</span><div class="metric-foot"><span class="msg-tag">248 / 252</span></div></div>
+            <div class="metric-box"><span class="metric-label">阻擋項目</span><span class="metric-val tone-warn">1 項</span><div class="metric-foot"><span class="msg-tag">iOS Safari 捲動</span></div></div>
+            <div class="metric-box"><span class="metric-label">預估上線日</span><span class="metric-val">12/10</span><div class="metric-foot"><span class="tone-info">準時</span></div></div>
+          </div>`;
+
+        if (stage === 1) {
+          m.innerHTML = `
+            <section class="ui-card">
+              <div class="ui-card-head">
+                <div><h3 class="ui-card-title">專案上線健康度報告</h3><p class="ui-card-sub">已讀入指標，正在產生分頁內容…</p></div>
+                <span class="spinner" aria-hidden="true"></span>
+              </div>
+              ${metricsHtml}
+              <div class="skel-row" style="height:96px"></div>
+            </section>`;
+          return;
+        }
+
+        const tabContent = activeTab === 'summary'
+          ? `<div class="callout">核心 API 與資料庫遷移已通過全部離線測試；剩餘 1 項跨瀏覽器捲動問題正在修復，不影響下週二發布。</div>`
+          : activeTab === 'timeline'
+            ? `<div class="timeline">
+                 <div class="tl-item"><span class="tl-dot" style="background:var(--ok)"></span><div><strong>資料庫與權限驗證</strong><div class="msg-tag">已完成 · 全部形式不變式通過</div></div></div>
+                 <div class="tl-item"><span class="tl-dot" style="background:var(--info)"></span><div><strong>WebKit 觸控捲動修正</strong><div class="msg-tag">進行中 · 預計明日上午完成</div></div></div>
+                 <div class="tl-item"><span class="tl-dot" style="background:var(--muted)"></span><div><strong>發布候選版驗證與上線</strong><div class="msg-tag">待開始 · 12/10</div></div></div>
+               </div>`
+            : `<div class="callout warn"><strong>需留意：</strong>目前手機 Safari 在快速連續點擊時會觸發縮放，建議上線前補齊 320px 與 390px 實機確認。</div>`;
+
+        m.innerHTML = `
+          <section class="ui-card">
+            <div class="ui-card-head">
+              <div><h3 class="ui-card-title">專案上線健康度報告</h3><p class="ui-card-sub">切換分頁檢視細節，不必滑動長篇文字牆</p></div>
+              <span class="status-chip ok">✓ 已完成</span>
+            </div>
+            ${metricsHtml}
+            <div class="inner-tabs" role="tablist">
+              <button class="seg-btn" role="tab" aria-selected="${activeTab === 'summary'}" data-t="summary">重點摘要</button>
+              <button class="seg-btn" role="tab" aria-selected="${activeTab === 'timeline'}" data-t="timeline">進度時間軸</button>
+              <button class="seg-btn" role="tab" aria-selected="${activeTab === 'risks'}" data-t="risks">風險提醒（1）</button>
+            </div>
+            ${tabContent}
+            <div class="action-row">
+              <button class="quick-pill" type="button" data-p="請幫我直接修復 iOS Safari 觸控捲動問題並補上測試。">🔧 修復這項阻擋問題</button>
+              <button class="quick-pill" type="button" data-p="幫我把這份上線進度整理成給團隊的週報草稿。">✉️ 整理成週報草稿</button>
+            </div>
+          </section>`;
+
+        m.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { activeTab = b.dataset.t; drawStage(2); }; });
+        m.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => prefillComposer(b.dataset.p); });
+      }
+
+      function runAnimation() {
+        clearTimeout(streamTimer);
+        drawStage(0);
+        streamTimer = setTimeout(() => {
+          drawStage(1);
+          streamTimer = setTimeout(() => drawStage(2), 950);
+        }, 850);
+      }
+
+      $('replayStreamBtn').onclick = runAnimation;
+      runAnimation();
+    }
+
+    /* ---------- Scene 4: Sandboxed HTML Canvas + Side Panel Expansion ---------- */
+    function buildCanvasSrcdoc() {
+      const cs = getComputedStyle(document.documentElement);
+      const initCss = `:root {
+        --bg: ${cs.getPropertyValue('--bg').trim()};
+        --surface: ${cs.getPropertyValue('--surface').trim()};
+        --border: ${cs.getPropertyValue('--border').trim()};
+        --text: ${cs.getPropertyValue('--text').trim()};
+        --muted: ${cs.getPropertyValue('--muted').trim()};
+        --primary: ${cs.getPropertyValue('--primary').trim()};
+        --primary-contrast: ${cs.getPropertyValue('--primary-contrast').trim()};
+        --info: ${cs.getPropertyValue('--info').trim()};
+        --ok: ${cs.getPropertyValue('--ok').trim()};
+      }`;
+      return `<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;" />
+<style>
+${initCss}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 14px; font-family: -apple-system, 'PingFang TC', sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.bars { display: flex; align-items: flex-end; gap: 8px; height: 150px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.bar { flex: 1; background: var(--info); border-radius: 6px 6px 2px 2px; transition: height 220ms, background 220ms; display: flex; align-items: flex-end; justify-content: center; color: #fff; font-weight: 700; font-size: 11px; padding-bottom: 4px; font-family: ui-monospace, monospace; }
+.bar.done { background: var(--ok); }
+.bar.hi { background: #d97706; }
+button { height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; font-size: 13px; }
+button.pri { background: var(--primary); color: var(--primary-contrast); border-color: var(--primary); }
+.muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+  <div class="row">
+    <div><strong>泡沫排序逐步視覺化</strong> <span class="muted" id="stepInfo">步驟 0</span></div>
+    <div style="display:flex;gap:6px">
+      <button type="button" id="stepBtn" class="pri">下一步</button>
+      <button type="button" id="resetBtn">重設</button>
+      <button type="button" id="askBtn">帶目前狀態問團隊</button>
+    </div>
+  </div>
+  <div class="bars" id="bars"></div>
+  <p class="muted" style="margin:10px 0 0">此畫面執行於無網路沙盒（opaque origin），無法呼叫本機 API，點「帶目前狀態問團隊」只會送出建議列由你把關。</p>
+  <script>
+    const CH = ${JSON.stringify(widgetChannelId)};
+    window.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'relay-theme' && e.data.channel === CH) {
+        const r = document.documentElement.style;
+        const t = e.data.tokens;
+        r.setProperty('--bg', t.bg); r.setProperty('--surface', t.surface); r.setProperty('--border', t.border);
+        r.setProperty('--text', t.text); r.setProperty('--muted', t.muted); r.setProperty('--primary', t.primary);
+        r.setProperty('--primary-contrast', t.primaryContrast); r.setProperty('--info', t.info); r.setProperty('--ok', t.ok);
+      }
+    });
+    let arr = [58, 22, 84, 36, 95, 18, 64, 42];
+    let i = 0, j = 0, step = 0, done = false;
+    function draw() {
+      const el = document.getElementById('bars');
+      el.innerHTML = arr.map((v, idx) => {
+        const cls = done || idx >= arr.length - i ? 'bar done' : (idx === j || idx === j + 1) ? 'bar hi' : 'bar';
+        return '<div class="' + cls + '" style="height:' + v + '%">' + v + '</div>';
+      }).join('');
+      document.getElementById('stepInfo').textContent = done ? '已完成排序（共 ' + step + ' 步）' : '步驟 ' + step + ' · 比較索引 ' + j + ' 與 ' + (j + 1);
+    }
+    document.getElementById('stepBtn').onclick = () => {
+      if (done) return;
+      step++;
+      if (arr[j] > arr[j + 1]) [arr[j], arr[j + 1]] = [arr[j + 1], arr[j]];
+      j++;
+      if (j >= arr.length - 1 - i) { j = 0; i++; }
+      if (i >= arr.length - 1) done = true;
+      draw();
+    };
+    document.getElementById('resetBtn').onclick = () => { arr = [58, 22, 84, 36, 95, 18, 64, 42]; i = 0; j = 0; step = 0; done = false; draw(); };
+    document.getElementById('askBtn').onclick = () => {
+      parent.postMessage({ type: 'relay-propose-answer', channel: CH, summary: '在第 ' + step + ' 步時陣列為 [' + arr.join(', ') + ']，請改用快速排序比較步數差異。' }, '*');
+    };
+    draw();
+  <\/script>
+</body>
+</html>`;
+    }
+
+    function renderCanvasScene() {
+      closeSidePanel();
+      activeIframes.clear();
+      $('chatTitle').textContent = '互動圖解泡沫排序每一步怎麼交換';
+      $('routeHint').textContent = '沙盒互動畫面無法自動送出訊息';
+      const box = $('messages');
+      box.innerHTML = '';
+      appendUserBubble('做一個互動圖解，讓我可以一步一步看泡沫排序是怎麼交換數字的。');
+
+      const srcdoc = buildCanvasSrcdoc();
+      const agent = document.createElement('div');
+      agent.className = 'msg-agent';
+      agent.style.setProperty('--accent', 'var(--grok)');
+      agent.innerHTML = `
+        <span class="avatar">Gr</span>
+        <div class="msg-body">
+          <div class="msg-head">
+            <span class="speaker-name">@Grok</span>
+            <span class="pill-muted">第三層：零連網沙盒互動畫布</span>
+          </div>
+          <p class="prose">這類逐步視覺模擬適合用互動畫面呈現。你可以直接按「下一步」觀察每次比較，或點右上角在側邊面板放大看：</p>
+          <section class="ui-card" id="canvasCard">
+            <div class="ui-card-head">
+              <div>
+                <h3 class="ui-card-title">泡沫排序互動畫布</h3>
+                <p class="ui-card-sub">隔離沙盒 · 自動同步深淺色 · 零外部連線</p>
+              </div>
+              <div class="ui-card-tools">
+                <button class="btn btn-sm" id="viewCodeBtn" type="button">檢視程式碼</button>
+                <button class="btn btn-sm" id="expandPanelBtn" type="button">在側邊展開</button>
+              </div>
+            </div>
+            <div id="canvasBody"></div>
+            <div id="proposeMount"></div>
+          </section>
+        </div>`;
+      box.appendChild(agent);
+
+      let showingCode = false;
+      function mountInline() {
+        const body = $('canvasBody');
+        if (showingCode) {
+          body.innerHTML = `<pre class="plain-box"></pre>`;
+          body.querySelector('pre').textContent = srcdoc;
+          $('viewCodeBtn').textContent = '返回互動畫面';
+          return;
+        }
+        $('viewCodeBtn').textContent = '檢視程式碼';
+        body.innerHTML = '';
+        const frame = document.createElement('iframe');
+        frame.className = 'widget-frame';
+        frame.style.height = '265px';
+        frame.setAttribute('sandbox', 'allow-scripts');
+        frame.setAttribute('title', '泡沫排序互動畫布');
+        frame.srcdoc = srcdoc;
+        body.appendChild(frame);
+        activeIframes.add(frame);
+      }
+
+      $('viewCodeBtn').onclick = () => { showingCode = !showingCode; mountInline(); };
+      $('expandPanelBtn').onclick = () => {
+        $('panelTitle').textContent = '泡沫排序互動畫布';
+        const pb = $('panelBody');
+        pb.innerHTML = `<p class="msg-tag" style="margin:0">沿用右側可調寬面板槽位 · 按右上角「關閉」收起</p>`;
+        const frame = document.createElement('iframe');
+        frame.className = 'widget-frame';
+        frame.style.height = '340px';
+        frame.setAttribute('sandbox', 'allow-scripts');
+        frame.srcdoc = buildCanvasSrcdoc();
+        pb.appendChild(frame);
+        activeIframes.add(frame);
+        $('sidePanel').classList.add('open');
+      };
+
+      mountInline();
+    }
+
+    window.addEventListener('message', (e) => {
+      if (!e.data || e.data.channel !== widgetChannelId) return;
+      if (e.data.type === 'relay-propose-answer' && typeof e.data.summary === 'string') {
+        const mount = $('proposeMount');
+        if (!mount) return;
+        const text = e.data.summary.slice(0, 4000);
+        mount.innerHTML = `
+          <div class="propose-bar">
+            <span><strong>畫面建議追問：</strong><span id="propText"></span></span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm" id="propFill" type="button">填入輸入框</button>
+              <button class="btn btn-primary btn-sm" id="propSend" type="button">直接送出</button>
+            </div>
+          </div>`;
+        $('propText').textContent = text;
+        $('propFill').onclick = () => prefillComposer(text);
+        $('propSend').onclick = () => {
+          mount.innerHTML = '';
+          appendUserBubble(text, '由互動畫面確認送出');
+          setTimeout(() => appendAgentReply('Grok', 'var(--grok)', 'Gr', '收到！同樣這組 8 個數字，快速排序平均只需要約 14 次比較，比泡沫排序少了一半以上。'), 320);
+        };
+      }
+    });
+
+    /* ---------- Scene Routing ---------- */
+    const scenes = {
+      quotes: renderQuotesScene,
+      compound: renderCompoundScene,
+      stream: renderStreamScene,
+      canvas: renderCanvasScene,
+    };
+
+    document.querySelectorAll('.proto-tabs [data-scene]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentScene = btn.dataset.scene;
+        document.querySelectorAll('.proto-tabs [data-scene]').forEach((b) => {
+          b.setAttribute('aria-selected', String(b === btn));
+        });
+        scenes[currentScene]();
+      });
+    });
+
+    renderQuotesScene();
+  </script>
+</body>
+</html>

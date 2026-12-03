@@ -163,7 +163,9 @@ export function remarkRelay({
   };
 }
 
-const rehypePlugins: Options['rehypePlugins'] = [[rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid'] }]];
+const rehypePlugins: Options['rehypePlugins'] = [
+  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'relay-ui', 'relay-html'] }],
+];
 
 /** The few fields of an HTML syntax tree (hast) node used here. */
 interface HtmlNode {
@@ -181,6 +183,58 @@ export function mermaidSource(pre: HtmlNode | undefined): string | undefined {
   const code = pre?.children?.find((c) => c.type === 'element');
   const classes = code?.tagName === 'code' ? code.properties?.className : undefined;
   return code && Array.isArray(classes) && classes.includes('language-mermaid') ? textOf(code) : undefined;
+}
+
+/** An unparsed ```relay-ui or ```relay-html code block left in Markdown text, given its <pre>. */
+export function generativeUiFallbackSource(pre: HtmlNode | undefined): { kind: 'relay-ui' | 'relay-html'; code: string } | undefined {
+  const code = pre?.children?.find((c) => c.type === 'element');
+  const classes = code?.tagName === 'code' ? code.properties?.className : undefined;
+  if (!code || !Array.isArray(classes)) return undefined;
+  if (classes.includes('language-relay-ui')) return { kind: 'relay-ui', code: textOf(code) };
+  if (classes.includes('language-relay-html')) return { kind: 'relay-html', code: textOf(code) };
+  return undefined;
+}
+
+function GenerativeUiFallback({
+  kind,
+  code,
+  onFixUi,
+  onRetryUi,
+}: {
+  kind: 'relay-ui' | 'relay-html';
+  code: string;
+  onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
+  onRetryUi?: () => void;
+}) {
+  const t = useT();
+  const g = t.generativeUi;
+  const [showRaw, setShowRaw] = useState(false);
+  return (
+    <section className="ui-card ui-card-display" role="note">
+      <header className="ui-card-head">
+        <div className="ui-card-titles">
+          <h3 className="ui-card-title">{kind === 'relay-html' ? g.fallbackCanvasTitle : g.fallbackCardTitle}</h3>
+          <p className="ui-card-sub">{g.fallbackHint}</p>
+        </div>
+        <div className="ui-card-tools">
+          {onFixUi && (
+            <button type="button" className="ghost small-button" onClick={() => onFixUi(kind)}>
+              {g.askToFix}
+            </button>
+          )}
+          {onRetryUi && (
+            <button type="button" className="ghost small-button" onClick={onRetryUi}>
+              {g.retryReply}
+            </button>
+          )}
+          <button type="button" className="ghost small-button" onClick={() => setShowRaw((v) => !v)}>
+            {showRaw ? g.hideRaw : g.showRaw}
+          </button>
+        </div>
+      </header>
+      {showRaw && <pre className="ui-plain-pre">{code}</pre>}
+    </section>
+  );
 }
 
 /** East Asian wide characters (CJK, kana, Hangul, full-width forms, emoji): about 1em each. */
@@ -277,6 +331,8 @@ function makeComponents(
   downloadBase: string | undefined,
   onPreview?: (path: string) => void,
   attachments?: ReadonlyMap<string, string>,
+  onFixUi?: (kind: 'relay-ui' | 'relay-html') => void,
+  onRetryUi?: () => void,
 ): Components {
   return {
     th: ({ node, ...props }) => <th {...props} className={tableCellClass(node ? textOf(node as HtmlNode) : '')} />,
@@ -296,7 +352,10 @@ function makeComponents(
     },
     pre: ({ node, children, ...props }) => {
       const mermaid = mermaidSource(node as HtmlNode | undefined);
-      return mermaid === undefined ? <pre {...props}>{children}</pre> : <MermaidBlock code={mermaid} />;
+      if (mermaid !== undefined) return <MermaidBlock code={mermaid} />;
+      const uiFallback = generativeUiFallbackSource(node as HtmlNode | undefined);
+      if (uiFallback) return <GenerativeUiFallback kind={uiFallback.kind} code={uiFallback.code} onFixUi={onFixUi} onRetryUi={onRetryUi} />;
+      return <pre {...props}>{children}</pre>;
     },
     // Only local media and the notebook cell's embedded raster images reach here.
     img: ({ node, alt }) => {
@@ -327,6 +386,8 @@ export const Markdown = memo(function Markdown({
   onPreview,
   attachments,
   breaks = false,
+  onFixUi,
+  onRetryUi,
 }: {
   text: string;
   mentions?: string[];
@@ -335,10 +396,12 @@ export const Markdown = memo(function Markdown({
   onPreview?: (path: string) => void;
   attachments?: ReadonlyMap<string, string>;
   breaks?: boolean;
+  onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
+  onRetryUi?: () => void;
 }) {
   const components = useMemo(
-    () => makeComponents(mediaBase, downloadBase, onPreview, attachments),
-    [mediaBase, downloadBase, onPreview, attachments],
+    () => makeComponents(mediaBase, downloadBase, onPreview, attachments, onFixUi, onRetryUi),
+    [mediaBase, downloadBase, onPreview, attachments, onFixUi, onRetryUi],
   );
   return (
     <div className="markdown">

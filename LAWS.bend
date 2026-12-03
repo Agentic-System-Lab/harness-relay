@@ -6,6 +6,7 @@ import ./bend/checks.bend as Chk
 import ./bend/security.bend as Sec
 import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
+import ./bend/generative_ui.bend as GenUi
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -715,7 +716,79 @@ law publish_requires_unchanged_snapshot:
   for sess: Bool
   {Feat.can_publish_app(conf, sess, False{}) == False{} : Bool}
 
-# --- 8. Meeting Notes & Voice Input (Local / Cloud) -------------------------
+# --- 8. Interactive Replies (Generative UI) ---------------------------------
+
+law ui_explore_never_pauses:
+  for has_inputs: Bool
+  {GenUi.ui_block_asks(GenUi.UiExplore{}, has_inputs) == False{} : Bool}
+
+law ui_display_only_never_pauses:
+  for intent: GenUi.UiIntent
+  {GenUi.ui_block_asks(intent, False{}) == False{} : Bool}
+
+law ui_decide_with_inputs_pauses:
+  {GenUi.ui_block_asks(GenUi.UiDecide{}, True{}) == True{} : Bool}
+
+law ui_toggle_off_never_extracts:
+  for valid: Bool
+  {GenUi.can_extract_generative_ui(False{}, valid) == False{} : Bool}
+
+law ui_answer_never_twice:
+  for ask: Bool
+  for wait: Bool
+  for busy: Bool
+  for valid: Bool
+  {GenUi.can_submit_ui_answer(ask, True{}, wait, busy, valid) == False{} : Bool}
+
+law ui_answer_never_when_not_waiting:
+  for ask: Bool
+  for ans: Bool
+  for busy: Bool
+  for valid: Bool
+  {GenUi.can_submit_ui_answer(ask, ans, False{}, busy, valid) == False{} : Bool}
+
+law ui_answer_never_when_busy:
+  for ask: Bool
+  for ans: Bool
+  for wait: Bool
+  for valid: Bool
+  {GenUi.can_submit_ui_answer(ask, ans, wait, True{}, valid) == False{} : Bool}
+
+law ui_answer_requires_valid_schema:
+  for ask: Bool
+  for ans: Bool
+  for wait: Bool
+  for busy: Bool
+  {GenUi.can_submit_ui_answer(ask, ans, wait, busy, False{}) == False{} : Bool}
+
+law ui_branch_clears_waiting_answer:
+  for had: Bool
+  {GenUi.branch_keeps_ui_answer(True{}, True{}, had) == False{} : Bool}
+
+law ui_branch_keeps_non_waiting_answer:
+  for ask: Bool
+  {GenUi.branch_keeps_ui_answer(ask, False{}, True{}) == True{} : Bool}
+
+law widget_bridge_never_auto_sends:
+  for action: GenUi.WidgetAction
+  {GenUi.widget_bridge_auto_sends(action) == False{} : Bool}
+
+law widget_file_rejects_non_html:
+  for root: Bool
+  for cap: Bool
+  {GenUi.can_serve_widget_file(False{}, root, cap) == False{} : Bool}
+
+law widget_file_rejects_outside_root:
+  for html: Bool
+  for cap: Bool
+  {GenUi.can_serve_widget_file(html, False{}, cap) == False{} : Bool}
+
+law widget_file_rejects_oversized:
+  for html: Bool
+  for root: Bool
+  {GenUi.can_serve_widget_file(html, root, False{}) == False{} : Bool}
+
+# --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
 law meeting_single_recording_lock:
   {Feat.meeting_start_gate(True{}) == Feat.MeetConflict{} : Feat.MeetingStartOutcome}
