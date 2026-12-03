@@ -299,6 +299,16 @@
               <ol>
                 <li><a href="#render-setup">Set up Render, step by step</a></li>
                 <li><a href="#neon-setup">Set up Neon, step by step</a></li>
+                <li>
+                  <details>
+                    <summary>Voice input and speech models</summary>
+                    <ol>
+                      <li><a href="#voice-setup" aria-label="Voice input and speech models overview">Overview</a></li>
+                      <li><a href="#voice-local">Local transcription (whisper.cpp)</a></li>
+                      <li><a href="#voice-cloud">Cloud speech models and API formats</a></li>
+                    </ol>
+                  </details>
+                </li>
               </ol>
             </details>
           </li>
@@ -797,6 +807,70 @@
                 </figure>
               </li>
             </ol>
+          </section>
+
+          <section id="voice-setup" aria-labelledby="voice-setup-title">
+            <h2 id="voice-setup-title">Voice input and speech models</h2>
+            <p>Voice input (the microphone in the message box) and meeting notes share one speech engine in <b>Settings → Advanced → Voice input</b>. Choose between running <code>whisper.cpp</code> locally on this computer or sending audio clips to a cloud speech model from <b>Settings → Members → Model connections</b>.</p>
+            <h3 id="voice-local">Local transcription (whisper.cpp)</h3>
+            <p>Audio stays on this computer and is deleted right after transcription. On Apple silicon Macs, the Homebrew build runs on the Metal GPU automatically (around 0.8–1.2 GB of memory with <b>Large v3 Turbo (quantized)</b>). On computers without GPU acceleration, pick <b>Small</b> for faster replies. Nothing is downloaded until you choose <b>Download and install</b>.</p>
+            <figure class="doc-figure">
+              <a href="../../assets/media/docs/voice-local-en.webp">
+                <img src="../../assets/media/docs/voice-local-en.webp" width="720" height="832" alt="Settings, Advanced, Voice input in Local (whisper.cpp) mode showing Homebrew with Metal GPU acceleration, Large v3 Turbo (quantized) in use, and Spoken language set to Follow the UI language." loading="lazy" />
+              </a>
+              <figcaption>Settings → Advanced → Voice input in Local (whisper.cpp) mode.</figcaption>
+            </figure>
+            <h3 id="voice-cloud">Cloud speech models and API formats</h3>
+            <p>Switch <b>Transcription</b> to <b>Cloud model</b> to skip local downloads and reuse an API key or OpenAI-compatible endpoint from <b>Settings → Members → Model connections</b> (use the <b>Configure in Model connections</b> button right beside the connection selector). Two standard HTTP formats are supported, with <b>Auto</b> picking the right one for your endpoint:</p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">Service</th>
+                  <th scope="col">Base URL in Model connections</th>
+                  <th scope="col">Suggested model</th>
+                  <th scope="col">API format (Auto)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">OpenAI</th>
+                  <td>Built-in <b>OpenAI</b> API key</td>
+                  <td><code>gpt-4o-mini-transcribe</code>, <code>gpt-4o-transcribe</code>, <code>whisper-1</code></td>
+                  <td><code>/audio/transcriptions</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Groq</th>
+                  <td><code>https://api.groq.com/openai/v1</code></td>
+                  <td><code>whisper-large-v3-turbo</code></td>
+                  <td><code>/audio/transcriptions</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Google AI Studio (Gemini)</th>
+                  <td><code>https://generativelanguage.googleapis.com/v1beta/openai</code></td>
+                  <td><code>gemini-2.5-flash</code>, <code>gemini-2.5-flash-lite</code></td>
+                  <td><code>/chat/completions</code> (<code>input_audio</code>)</td>
+                </tr>
+                <tr>
+                  <th scope="row">OpenRouter</th>
+                  <td><code>https://openrouter.ai/api/v1</code></td>
+                  <td><code>google/gemini-2.5-flash</code>, <code>openai/gpt-4o-audio-preview</code></td>
+                  <td><code>/chat/completions</code> (<code>input_audio</code>)</td>
+                </tr>
+                <tr>
+                  <th scope="row">Self-hosted (Speaches / faster-whisper)</th>
+                  <td>Your local server URL, such as <code>http://127.0.0.1:8000/v1</code></td>
+                  <td><code>whisper-large-v3-turbo</code> or any model served there</td>
+                  <td><code>/audio/transcriptions</code></td>
+                </tr>
+              </tbody>
+            </table>
+            <figure class="doc-figure">
+              <a href="../../assets/media/docs/voice-cloud-en.webp">
+                <img src="../../assets/media/docs/voice-cloud-en.webp" width="720" height="683" alt="Settings, Advanced, Voice input in Cloud model mode with Gemini (AI Studio) selected, the Configure in Model connections button beside it, gemini-2.5-flash chosen, and API format on Auto using /chat/completions input_audio." loading="lazy" />
+              </a>
+              <figcaption>Cloud model mode with one-click access to Model connections and automatic API format detection.</figcaption>
+            </figure>
+            <p>Coding-agent CLI subscriptions (Claude Pro/Max, ChatGPT Plus/Pro for Codex, Cursor, GitHub Copilot) do not include speech-to-text API access; cloud transcription uses the API key or endpoint you configure in <b>Model connections</b>, and meeting notes update their participant notice automatically to name that service.</p>
           </section>
         </details>
 
