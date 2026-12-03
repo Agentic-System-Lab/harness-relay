@@ -60,6 +60,7 @@ import { JobManager, JobRefused, jobEventText, jobLine, jobWakesInARow, type Job
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
+import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
 import { nextRun } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
 import {
@@ -74,6 +75,7 @@ import {
   REVISE_REQUEST_MAX,
   STEPS_LIMITS,
   TEAM_WORKTREE,
+  UI_LIMITS,
   agentLimitsFor,
   STEER_PROVIDERS,
   currentPlan,
@@ -552,6 +554,8 @@ interface StartOptions {
   autoFix?: number;
   /** Relay itself sent it, for the project messages the chat was sent by name (`wakeThread()`). */
   taskWake?: ChatMessage['taskWake'];
+  /** The user's message carries structured values submitted from an interactive `ui` card (`answerUi`). */
+  uiReply?: ChatMessage['uiReply'];
   /** The lead agent designs the team for the conversation's schedule, and nobody answers (`designForSchedule`). */
   designSchedule?: boolean;
   checkPlan?: ChatMessage;
@@ -989,6 +993,51 @@ const SCHEDULE_SEEN = 'schedule:';
 
 /** The name outbox items of fixed command runs are kept under (no gateway tool has it). */
 export const FIXED_COMMAND_TOOL = 'relay_fixed_command';
+
+/**
+ * Extract fenced ```` ```relay-ui ```` and ```` ```relay-html ```` blocks from a finished reply's text
+ * parts into persistent `ui` and `html-widget` parts (`src/shared/ui.ts`). Returns whether any extracted
+ * `ui` part asks the user for a decision (`asks: true`).
+ */
+function takeGenerativeUi(msg: ChatMessage): boolean {
+  let asks = false;
+  let uiIdx = 0;
+  let widgetIdx = 0;
+  const nextParts: MessagePart[] = [];
+  for (const part of msg.parts) {
+    if (part.type !== 'text') {
+      nextParts.push(part);
+      continue;
+    }
+    const uiSplit = splitUi(part.text);
+    const htmlSplit = splitHtmlWidgets(uiSplit.text);
+    if (htmlSplit.text) nextParts.push({ ...part, text: htmlSplit.text });
+    for (const b of uiSplit.blocks) {
+      if (uiIdx >= UI_LIMITS.maxBlocksPerReply) break;
+      const blockAsks = b.asks && !asks;
+      if (blockAsks) asks = true;
+      nextParts.push({
+        type: 'ui',
+        id: `ui_${uiIdx++}`,
+        spec: b.spec,
+        asks: blockAsks,
+        ...(b.dropped > 0 ? { dropped: b.dropped } : {}),
+      });
+    }
+    for (const w of htmlSplit.widgets) {
+      if (widgetIdx >= UI_LIMITS.maxWidgetsPerReply) break;
+      nextParts.push({
+        type: 'html-widget',
+        id: `widget_${widgetIdx++}`,
+        ...(w.title ? { title: w.title } : {}),
+        html: w.html,
+        ...(w.summary ? { summary: w.summary } : {}),
+      });
+    }
+  }
+  msg.parts = nextParts;
+  return asks;
+}
 
 /**
  * Take the steps block off a finished reply (see `src/shared/steps.ts`): the reply keeps its steps as a
@@ -2991,6 +3040,45 @@ export class Orchestrator {
   }
 
   /**
+   * The user's answer to an interactive `ui` card (`POST .../ui-answer`): validates every submitted value
+   * against the original `UiSpec`, saves `answer` onto the part, and posts a readable user message with
+   * structured `uiReply` that resumes the asking agent first (holding other parallel askers in `RunPause`).
+   */
+  async answerUi(convId: string, messageId: string, partId: string, rawValues: unknown): Promise<{ queued: boolean; summary: string }> {
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    const msg = conv.messages.find((m) => m.id === messageId);
+    const part = msg?.parts.find((p): p is Extract<MessagePart, { type: 'ui' }> => p.type === 'ui' && p.id === partId && p.asks);
+    if (!msg || !part) throw new HttpError(404, t().generativeUi.notFound);
+    if (part.answer) throw new HttpError(409, t().generativeUi.answered);
+    if (!askingReplies(conv.messages, conv.pause).includes(msg)) throw new HttpError(409, t().generativeUi.notWaiting);
+    if (this.isRunning(convId) || this.reviewing.has(convId)) throw new HttpError(409, t().generativeUi.busy);
+
+    const validated = validateUiAnswer(part.spec, rawValues);
+    if (!validated.ok) throw new HttpError(400, t().generativeUi.invalidAnswer(validated.error));
+    const g = t().generativeUi;
+    const summary =
+      uiAnswerSummary(part.spec, validated.values, { yes: g.yes, no: g.no, separator: g.separator }) || JSON.stringify(validated.values);
+    const agentId = msg.author.kind === 'agent' ? msg.author.agentId : '';
+
+    part.answer = { at: Date.now(), values: validated.values, summary };
+    this.store.saveMessage(conv.id, msg, true);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+    try {
+      const res = await this.send(convId, summary, undefined, false, undefined, {
+        answers: agentId,
+        uiReply: { messageId, partId, values: validated.values },
+      });
+      return { ...res, summary };
+    } catch (err) {
+      delete part.answer;
+      this.store.saveMessage(conv.id, msg, true);
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      throw err;
+    }
+  }
+
+  /**
    * The user's Send or Discard on an outbox item: sent by its tool, in this server, with the
    * credentials it holds; its card then says what happened, and so does a note in the chat.
    */
@@ -3189,7 +3277,12 @@ export class Orchestrator {
     uploads?: AttachmentUpload[],
     interrupt = false,
     request?: TaskRequest,
-    { answers, followUp, openingSource }: { answers?: string; followUp?: string; openingSource?: ChatMessage['openingSource'] } = {},
+    {
+      answers,
+      followUp,
+      openingSource,
+      uiReply,
+    }: { answers?: string; followUp?: string; openingSource?: ChatMessage['openingSource']; uiReply?: ChatMessage['uiReply'] } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
     const content = Boolean(text || uploads?.length);
@@ -3254,6 +3347,7 @@ export class Orchestrator {
           request,
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
+          ...(uiReply ? { uiReply } : {}),
           ...(source ? { followUp: source } : {}),
         });
       } catch (err) {
@@ -4741,8 +4835,11 @@ export class Orchestrator {
     const messages = copyMessages(copied);
     const worktrees = copiedWorktrees(conv, copied);
     const pause = kind === 'child' ? branchPause(conv, index) : undefined;
-    // The branch waits for its own answer: a steps card answered here is to be answered again there.
-    for (const m of askingReplies(messages, pause)) if (stepsOfMessage(m)) delete stepsOfMessage(m)!.answer;
+    // The branch waits for its own answer: steps and interactive ui cards answered here are answered again there.
+    for (const m of askingReplies(messages, pause)) {
+      if (stepsOfMessage(m)) delete stepsOfMessage(m)!.answer;
+      for (const u of uiPartsOfMessage(m)) if (u.asks) delete u.answer;
+    }
     // A branch of the conversation the reply was written in (this one, or one it was copied from).
     const titleOf = (from: string) => this.store.titleOf(from);
     const origin = (): ConversationBranch =>
@@ -5003,6 +5100,7 @@ export class Orchestrator {
           ...(opts.autoFix ? { autoFix: { attempt: opts.autoFix, of: CHECK_LIMITS.autoFixes } } : {}),
           ...(opts.taskWake ? { taskWake: opts.taskWake } : {}),
           ...(opts.openingSource ? { openingSource: opts.openingSource } : {}),
+          ...(opts.uiReply ? { uiReply: opts.uiReply } : {}),
         },
         opts.followUp,
       );
@@ -5139,7 +5237,7 @@ export class Orchestrator {
     scheduled = false,
     event: ScheduledEvent = {},
     request?: TaskRequest,
-    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource'> = {},
+    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply'> = {},
     source?: FollowUpSource,
   ): ChatMessage | undefined {
     let msg: ChatMessage | undefined;
@@ -5161,6 +5259,7 @@ export class Orchestrator {
         ...(marks.autoFix ? { autoFix: marks.autoFix } : {}),
         ...(marks.taskWake ? { taskWake: marks.taskWake } : {}),
         ...(marks.openingSource ? { suggested: true, openingSource: marks.openingSource } : {}),
+        ...(marks.uiReply ? { uiReply: marks.uiReply } : {}),
       };
       conv.messages.push(msg);
       try {
@@ -8462,6 +8561,7 @@ export class Orchestrator {
               grantedGroups: relay ? tools.relayGroups : undefined,
               ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
               longTerm: this.memory.forBriefing(conv),
+              generativeUi: this.settings.generativeUiOn(),
             },
             nativeOff,
             nativeItems,
@@ -8552,6 +8652,11 @@ export class Orchestrator {
       let asks = takeAsk(msg) || handedOff;
       // Steps for the user to take ask them too, before or after an ask marker (which adds nothing then).
       if (takeSteps(msg)) asks = takeAsk(msg) || true;
+      // Declarative native UI (`relay-ui`) and sandboxed canvases (`relay-html`), when enabled in Tool library.
+      if (this.settings.generativeUiOn()) {
+        if (takeGenerativeUi(msg)) asks = true;
+        if (takeAsk(msg)) asks = true;
+      }
       if (tracked) progress ??= takeProgress(msg);
       if (tracked && progress) this.recordProgress(tracked, conv, msg, progress);
       // A card the reply needs but left out (a script written for a fixed command with none proposed, a
@@ -8637,6 +8742,8 @@ export class Orchestrator {
               p.type === 'secrets' ||
               p.type === 'command' ||
               p.type === 'steps' ||
+              p.type === 'ui' ||
+              p.type === 'html-widget' ||
               p.type === 'interactive' ||
               p.type === 'schedule',
           ));

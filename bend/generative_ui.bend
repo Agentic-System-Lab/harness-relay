@@ -1,0 +1,70 @@
+import Base
+
+# Formal model of Interactive replies (Generative UI):
+# - Declarative native UI (`relay-ui`) pause gating (`uiSpecAsks`, `takeGenerativeUi`)
+# - Tool library feature toggle (`SettingsStore.generativeUiOn`)
+# - Decision card submission invariants (`Orchestrator.answerUi`)
+# - Branching reset (`Orchestrator.makeBranch`)
+# - Sandboxed HTML widget bridge & local HTML file containment (`src/web/widget.ts`, `src/server/app.ts`)
+
+type UiIntent is Data:
+  UiExplore{}
+  UiDecide{}
+  UiUnspecified{}
+
+# Whether a parsed `relay-ui` block asks the user and pauses the team (`uiSpecAsks` in src/shared/ui.ts).
+def ui_block_asks(intent: UiIntent, has_inputs: Bool) -> Bool:
+  match intent has_inputs:
+    case UiExplore{} _:
+      False{}
+    case _ False{}:
+      False{}
+    case _ True{}:
+      True{}
+
+# Whether `takeGenerativeUi` extracts `relay-ui` / `relay-html` blocks when a turn finishes.
+def can_extract_generative_ui(feature_on: Bool, block_valid: Bool) -> Bool:
+  Bool.and(feature_on, block_valid)
+
+# Whether `POST /api/conversations/:id/messages/:messageId/ui-answer` (`Orchestrator.answerUi`) accepts a submission.
+def can_submit_ui_answer(
+  is_asking_part: Bool,
+  already_answered: Bool,
+  is_waiting_reply: Bool,
+  is_busy: Bool,
+  schema_valid: Bool
+) -> Bool:
+  Bool.and(is_asking_part,
+    Bool.and(Bool.not(already_answered),
+      Bool.and(is_waiting_reply,
+        Bool.and(Bool.not(is_busy), schema_valid))))
+
+# Whether a copied `ui` part keeps its prior `answer` when branching a conversation (`makeBranch`).
+# Any asking card has its answer cleared so the user can re-answer in the branch.
+def branch_keeps_ui_answer(is_asking_part: Bool, had_answer: Bool) -> Bool:
+  Bool.and(Bool.not(is_asking_part), had_answer)
+
+# Sandboxed `relay-html` bridge message types (`parseWidgetBridgeMessage` in src/web/widget.ts).
+type WidgetAction is Data:
+  WidgetHeight{}
+  WidgetPrefill{}
+  WidgetPropose{}
+
+# A sandboxed HTML canvas can resize, prefill the composer, or propose an answer for host confirmation:
+# it NEVER auto-sends a chat message without an explicit user click outside the iframe.
+def widget_bridge_auto_sends(action: WidgetAction) -> Bool:
+  match action:
+    case WidgetHeight{}:
+      False{}
+    case WidgetPrefill{}:
+      False{}
+    case WidgetPropose{}:
+      False{}
+
+# Whether `GET /api/conversations/:id/messages/:messageId/widget-file` serves a local HTML file.
+def can_serve_widget_file(
+  is_html_ext: Bool,
+  inside_root: Bool,
+  within_size_cap: Bool
+) -> Bool:
+  Bool.and(is_html_ext, Bool.and(inside_root, within_size_cap))

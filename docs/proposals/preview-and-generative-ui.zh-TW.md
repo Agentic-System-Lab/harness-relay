@@ -2,7 +2,7 @@
 
 # 網站預覽與 Generative UI
 
-> **狀態：應用程式預覽已實作；互動式回覆仍在規劃。** 目前的設定和操作方式請見[使用者說明](../user-guide.zh-TW.md#預覽應用程式)與[預覽執行環境](app-preview-runtime.zh-TW.md)。下文保留當時的現況、主機 process、共用 origin 與交付順序的構想。
+> **狀態：應用程式預覽已實作；互動式回覆已獨立並全面更新至 [Generative UI 整合設計](generative-ui.zh-TW.md)。** 目前的預覽設定和操作方式請見[使用者說明](../user-guide.zh-TW.md#預覽應用程式)與[預覽執行環境](app-preview-runtime.zh-TW.md)。下文保留當時的現況、主機 process、共用 origin 與早期構想。
 
 原提案有兩個目標：
 

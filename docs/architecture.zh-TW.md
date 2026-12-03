@@ -660,6 +660,15 @@ agent 的 CLI 在這段期間會一直等待；每回合的安全逾時（1 天�
 - **上限**：每個對話同時最多 2 個、整個伺服器最多 4 個；每個預設 1 小時，成員可以指定別的時間上限，最多 24 小時；連續叫醒最多 10 次。環境變數可以設定別的值（`RELAY_JOBS_PER_CHAT`、`RELAY_JOBS_RUNNING`、`RELAY_JOB_MAX_HOURS`、`RELAY_JOB_WAKES_IN_A_ROW`，由 `config.ts` 讀一次，每個對話的不能超過整個伺服器的），管理者（`JobDeps.limits`）、`job_start` 的 schema、簡報與工具庫的那一列（`GET /api/limits`）都照著用；其他的上限是固定的（`JOB_LIMITS`）。有工作在跑時，桌面 App 不會更新（`busy()`）。
 - **每種情況下的結束。**刪除對話會停止它的工作並刪掉資料夾；重試或重新送出時拿掉了工作卡片所在的回覆，那個工作也會停止，不叫醒任何人；已經結束、結束訊息還在佇列裡的，那則訊息也會拿掉。工作不會比伺服器活得久：伺服器停止時，還在跑的工作都會停止（`stopAll()`），伺服器當掉時留下 `running` 的卡片在下次啟動時會變成 `stopped`（`Store` 的建構子），不會叫醒任何人，說明用啟動它的那一回合的語言（`JobPart.lang`）。分支複製出來的、正在跑的工作卡片會顯示 `stopped`，說明它在原本的對話裡繼續跑，也只會叫醒那個對話。
 
+## 互動式回覆（Generative UI）
+
+只要「**設定 → 進階 → 工具庫 → 互動式回覆**」開著（自己的一列，網址 `#/settings/tools/ui`；`SettingsStore.generativeUiOn()`，`app_settings` 鍵 `generative_ui`，`GET`/`PUT /api/generative-ui/settings`；預設開啟：在那裡存過的選擇，包括關閉，都會保留，否則照 `CONFIG.generativeUi`，除非 `RELAY_GENERATIVE_UI=off` 都是開啟），所有十二個 CLI 的成員——即使在唯讀模式——都會收到 `generativeUiSection()` 簡報（`src/server/prompt.ts`），並能以三層漸進方式回傳動態互動介面：
+
+- **第一層：宣告式原生 UI（`relay-ui`）**（`src/shared/ui.ts`、`src/web/components/RelayUi.tsx`、`RelayUiChart.tsx`）：```` ```relay-ui ```` JSON 區塊經寬容解析（支援尾隨逗號修復）抽出為 `ui` 訊息 part（每則回覆最多 `UI_LIMITS.maxBlocksPerReply` = 3 張卡、最多 1 張決策卡）。支援 18 種符合設計語言 v1 的原生元件（`metrics`、零外部依賴原生 SVG `chart` 含 `bar`/`line`/`area`/`pie`/`donut`、`table`、`comparison`、`timeline`、`callout`、`markdown`、`kv`、`tabs`、`accordion`、`grid`、`choice`、`input`、`select`、`toggle`、`slider`、`rank`、`actions`）。串流期間 `withoutGenerativeUiStreaming()` 會隱藏原始 JSON，由 `parseUiIncremental()` 漸進顯示已完成的元件。
+- **第二層：零 JS 純 AST 反應式狀態**（`src/shared/uiExpr.ts`）：宣告式 `state`、拓撲排序的 `computed` 公式（拒絕循環相依）、`{{expr}}` 字串插值、`visibleWhen` 與圖表 `seriesExpr` 全由純遞迴下降 AST 引擎運算，完全不使用 `eval` 或 `new Function`、禁止原型與屬性存取，並設有嚴格的字元、節點與步數上限。
+- **第三層：沙盒互動畫布（`relay-html`）**（`src/web/widget.ts`、`src/web/components/HtmlWidget.tsx`）：```` ```relay-html ```` 單檔 HTML 區塊（每則回覆最多 2 個、內嵌上限 256 KiB；本機 `.html` 檔經 `GET /api/conversations/:id/messages/:messageId/widget-file` 讀取、上限 512 KiB）在無同源權限的 `<iframe sandbox="allow-scripts" srcdoc>` 中執行，強制注入零連網 CSP（`default-src 'none'`）、同步 Harness Relay 佈景主題變數、記憶體儲存墊片、`ResizeObserver` 高度同步、可展開至右側面板（`HtmlWidgetPanel`），並透過 `window.relay`（`prefill`、`proposeAnswer` 搭配主頁確認列，絕不自動送出）回傳草稿。
+- **暫停、回答、分支與搜尋。**`intent: "explore"` 卡片不會暫停團隊；`intent: "decide"` 卡片比照 `[ASK_USER]` 暫停（`asks: true`、`conversation.pause`）。使用者透過 `POST /api/conversations/:id/messages/:messageId/ui-answer`（`Orchestrator.answerUi()`）送出後，伺服器依規格驗證、將答案存進 `UiPart.answer` 與 `ChatMessage.uiReply`（schema 第 62 版），張貼可讀的使用者訊息，並帶 `via="form"` 與 `<ui_response>` 喚醒提問成員（平行模式下其餘提問者持續暫停）。分支對話會清除複製等待卡上的 `answer`；`uiPlainText` 提供 SQLite 搜尋、複製與 AgentsView 紀錄；其他成員只收到精簡的 `<ui_block>` / `<html_widget>` 標籤而非原始 HTML。
+
 ## agent 活動
 
 除了回覆文字與工具列，訊息還能顯示 agent 的思考與計畫：`thinking` part（串流顯示；介面中，中間沒有回覆文字、前後相連的思考與工具呼叫會收進同一個摺疊列，串流時看得到最新一行思考）、`plan` part（agent 的待辦清單，原地更新），以及每個工具的 `output`（它回傳內容的最後一段，最多 4,000 個字元，展開工具列時顯示）。思考過程永遠不會轉交給其他 agent。

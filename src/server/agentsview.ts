@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
+import { uiPlainText } from '../shared/ui';
 import {
   PROVIDER_LABEL,
   type ChatMessage,
@@ -92,6 +93,12 @@ function threadText(m: ChatMessage): string {
     if (p.type === 'text' && p.text.trim()) lines.push(p.text.trim());
     else if (p.type === 'attachment') lines.push(`[${attachmentLabel(p)}]`);
     else if (p.type === 'steps' && p.items.length) lines.push(stepLines(p));
+    else if (p.type === 'ui') {
+      const text = uiPlainText(p.spec, p.answer);
+      if (text) lines.push(text);
+    } else if (p.type === 'html-widget') {
+      lines.push(`[${p.title ?? 'Interactive view'}${p.summary ? `: ${p.summary}` : ''}]`);
+    }
   }
   if (m.passed && !lines.length) lines.push('[PASS]');
   if (m.status === 'error' && m.error) lines.push(`(${m.error})`);
@@ -288,6 +295,12 @@ function replyBlock(p: Exclude<MessagePart, { type: 'tool' }>): Record<string, u
         type: 'text',
         text: `[Asked the user to run \`${p.run}\` themselves — ${p.status}${p.session ? `, ${p.session.state}` : ''}]`,
       };
+    case 'ui': {
+      const summary = uiPlainText(p.spec, p.answer);
+      return { type: 'text', text: `[Interactive card${p.answer ? ', answered' : ''}:\n${summary}]` };
+    }
+    case 'html-widget':
+      return { type: 'text', text: `[Interactive view${p.title ? `: ${p.title}` : ''}${p.summary ? ` — ${p.summary}` : ''}]` };
   }
 }
 

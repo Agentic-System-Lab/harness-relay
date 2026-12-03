@@ -49,6 +49,11 @@ export const SHARE_DROP = [
   '.steps-actions',
   '.steps-closed',
   '.steps-later',
+  // Declarative UI keeps its rendered content on shared pages; interactive submit/toggle controls and live iframes drop.
+  '.ui-submit-bar',
+  '.ui-plain-toggle',
+  '.ui-widget-propose',
+  '.ui-widget-frame',
   '.typing',
   '.live-tag',
   '.plan-confirm',

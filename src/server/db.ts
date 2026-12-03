@@ -804,6 +804,8 @@ const MIGRATIONS: string[] = [
   // 61: the thread and message that created or last updated a card, so clicking the card opens it there.
   `ALTER TABLE task_cards ADD COLUMN source_thread_id TEXT;
   ALTER TABLE task_cards ADD COLUMN source_message_id TEXT;`,
+  // 62: structured values a user submitted from an agent's interactive `ui` card (`ChatMessage.uiReply`).
+  `ALTER TABLE messages ADD COLUMN ui_reply TEXT;`,
 ];
 
 /**

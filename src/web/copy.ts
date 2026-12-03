@@ -1,3 +1,4 @@
+import { uiPlainText } from '../shared/ui';
 import {
   PROVIDER_LABEL,
   type AgentConfig,
@@ -50,7 +51,17 @@ function tidy(text: string): string {
 /** A message's text as Markdown, steps given to the user as a task list. Tool activity is left out. */
 export function messageText(m: ChatMessage): string {
   const texts = m.parts
-    .flatMap((p) => (p.type === 'text' ? [tidy(p.text)] : p.type === 'steps' && p.items.length ? [stepsMarkdown(p)] : []))
+    .flatMap((p) =>
+      p.type === 'text'
+        ? [tidy(p.text)]
+        : p.type === 'steps' && p.items.length
+          ? [stepsMarkdown(p)]
+          : p.type === 'ui'
+            ? [uiPlainText(p.spec, p.answer)]
+            : p.type === 'html-widget' && (p.title || p.summary)
+              ? [[p.title, p.summary].filter(Boolean).join(': ')]
+              : [],
+    )
     .filter(Boolean);
   // Each part is shown as a block of its own: a code block one leaves open must not run into the next.
   return texts.map((text, i) => (i < texts.length - 1 ? closeFences(text) : text)).join('\n\n');

@@ -71,6 +71,9 @@ import type {
   JobPart,
   JobStatus,
   JobWake,
+  UiAnswer,
+  UiReplyRef,
+  UiSpec,
 } from '../shared/types';
 import {
   ALERT_KINDS,
@@ -98,6 +101,7 @@ import {
 import { byAge, families, familyOf, type FamilyMember } from '../shared/family';
 import { mailFolder, triggerKey, watchOf } from '../shared/schedule';
 import { readProposal } from '../shared/scheduleProposal';
+import { uiPlainText } from '../shared/ui';
 import { searchTerms, snippetAround, termsIn } from '../shared/search';
 import { nul, transaction, type Database } from './db';
 import { reviewText } from '../shared/review';
@@ -245,6 +249,7 @@ interface MessageRow {
   tracked: string | null;
   event: string | null;
   event_source: string | null;
+  ui_reply: string | null;
 }
 
 interface ScheduleRow {
@@ -617,6 +622,30 @@ function toPart(r: PartRow): MessagePart {
         text: r.text ?? '',
       };
     }
+    case 'ui': {
+      const d = parseJson<{ id?: unknown; spec?: unknown; asks?: unknown; dropped?: unknown; answer?: unknown }>(r.data, {});
+      const spec = d.spec && typeof d.spec === 'object' ? (d.spec as UiSpec) : { components: [] };
+      const answer = d.answer && typeof d.answer === 'object' ? (d.answer as UiAnswer) : undefined;
+      return {
+        type: 'ui',
+        id: typeof d.id === 'string' && d.id ? d.id : 'ui_0',
+        spec,
+        asks: d.asks === true,
+        ...(typeof d.dropped === 'number' && d.dropped > 0 ? { dropped: d.dropped } : {}),
+        ...(answer ? { answer } : {}),
+      };
+    }
+    case 'html-widget': {
+      const d = parseJson<{ id?: unknown; title?: unknown; html?: unknown; file?: unknown; summary?: unknown }>(r.data, {});
+      return {
+        type: 'html-widget',
+        id: typeof d.id === 'string' && d.id ? d.id : 'widget_0',
+        ...(typeof d.title === 'string' && d.title ? { title: d.title } : {}),
+        ...(typeof d.html === 'string' ? { html: d.html } : {}),
+        ...(typeof d.file === 'string' ? { file: d.file } : {}),
+        ...(typeof d.summary === 'string' && d.summary ? { summary: d.summary } : {}),
+      };
+    }
     default:
       return { type: 'text', text: r.text ?? '' };
   }
@@ -640,6 +669,15 @@ function partColumns(p: MessagePart): (string | null)[] {
     // The steps' words in `text` too, which search reads.
     case 'steps':
       return [stepsSearchText(p.items), null, null, null, null, null, null, JSON.stringify({ items: p.items, answer: p.answer })];
+    case 'ui': {
+      const { type: _type, ...data } = p;
+      return [uiPlainText(p.spec, p.answer), null, null, null, null, null, null, JSON.stringify(data)];
+    }
+    case 'html-widget': {
+      const { type: _type, ...data } = p;
+      const searchText = [p.title, p.summary].filter(Boolean).join('\n') || null;
+      return [searchText, null, null, null, null, null, null, JSON.stringify(data)];
+    }
     case 'approval':
     case 'attachment':
     case 'memory':
@@ -772,6 +810,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.event ? { event: r.event } : {}),
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
+    ...(r.ui_reply ? { uiReply: parseJson<UiReplyRef | undefined>(r.ui_reply, undefined) } : {}),
   };
 }
 
@@ -1073,8 +1112,8 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1084,7 +1123,8 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    more_changes = excluded.more_changes, plan = excluded.plan, review = excluded.review,
    queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
-   auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested`;
+   auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
+   ui_reply = excluded.ui_reply`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -2010,6 +2050,7 @@ export class Store {
         m.taskWake ? JSON.stringify(m.taskWake) : null,
         nul(m.usageQuestionId),
         m.suggested ? (m.openingSource === 'project' ? 2 : 1) : null,
+        m.uiReply ? JSON.stringify(m.uiReply) : null,
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));
@@ -3054,7 +3095,7 @@ export class Store {
     const hits = this.db
       .prepare(
         `SELECT m.conversation_id, m.id AS message_id, p.text FROM message_parts p JOIN messages m ON m.id = p.message_id
-         WHERE p.type IN ('text', 'steps') AND m.author_kind IN ('user', 'agent') AND (${like.map(() => "p.text LIKE ? ESCAPE '\\'").join(' OR ')})
+         WHERE p.type IN ('text', 'steps', 'ui', 'html-widget') AND m.author_kind IN ('user', 'agent') AND (${like.map(() => "p.text LIKE ? ESCAPE '\\'").join(' OR ')})
          ORDER BY m.conversation_id, m.seq, p.idx`,
       )
       .all(...like) as { conversation_id: string; message_id: string; text: string }[];

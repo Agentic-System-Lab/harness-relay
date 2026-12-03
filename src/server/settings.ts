@@ -884,6 +884,27 @@ export class SettingsStore {
     this.saveAppSetting('background_jobs', on ? 'on' : 'off');
   }
 
+  /**
+   * Settings → Advanced → Tool library → Interactive replies (`src/shared/ui.ts`): whether members may
+   * return declarative native UI cards (`relay-ui`) and sandboxed canvases (`relay-html`). On by default:
+   * a saved choice stays; until then the environment's (`RELAY_GENERATIVE_UI=off`, `CONFIG.generativeUi`).
+   */
+  generativeUiOn(byDefault: boolean = CONFIG.generativeUi): boolean {
+    return this.generativeUi(byDefault).on;
+  }
+
+  /** The interactive replies switch and where it comes from: saved in Settings, env off, or default (on). */
+  generativeUi(byDefault: boolean = CONFIG.generativeUi): { on: boolean; source: 'saved' | 'env' | 'default' } {
+    const saved = this.appSetting('generative_ui');
+    if (saved === 'on' || saved === 'off') return { on: saved === 'on', source: 'saved' };
+    return byDefault ? { on: true, source: 'default' } : { on: false, source: 'env' };
+  }
+
+  /** Keeps the interactive replies switch, over the environment's from now on. */
+  setGenerativeUi(on: boolean): void {
+    this.saveAppSetting('generative_ui', on ? 'on' : 'off');
+  }
+
   /** Voice input settings. */
   get voice(): VoiceSettings {
     return { ...this.voiceSettings };
