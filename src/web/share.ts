@@ -55,7 +55,7 @@ export const SHARE_DROP = [
   '.ui-table-bar',
   '.ui-rank-btns',
   '.ui-actions-row',
-  '.ui-widget-card .ui-card-tools',
+  '.ui-card-tools',
   '.ui-widget-propose',
   '.ui-widget-frame',
   '.typing',
