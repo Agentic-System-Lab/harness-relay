@@ -46,7 +46,7 @@ import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import { PROVIDERS, type Provider } from '../src/shared/types';
 import { USAGE, parseArgs } from './cli-check/args';
 import { cuaLine, cuaRow, keepCuaIssue } from './cli-check/cua';
-import { keepIssues, type Gh } from './cli-check/issues';
+import { keepIssues, runGh } from './cli-check/issues';
 import { cliEnv, isolate, makeScratch, type Scratch } from './cli-check/scratch';
 import { versionRows, versionStatus, versionTable, type VersionRow } from './cli-check/versions';
 
@@ -101,21 +101,6 @@ async function layerVersions(only: readonly Provider[], scratch?: Scratch): Prom
 /** A version `--version` said, as a version: not "? (…)" nor "error: …". */
 const said = (v: string | undefined): v is string => !!v && /^\d/.test(v);
 
-/** gh, with this process's environment (its token), started directly. */
-const gh: Gh = async (ghArgs, stdin) => {
-  const { runProcess } = await import('../src/server/process');
-  const repo = process.env.GITHUB_REPOSITORY ? ['--repo', process.env.GITHUB_REPOSITORY] : [];
-  const r = await runProcess({
-    bin: 'gh',
-    args: [...ghArgs, ...repo],
-    env: process.env,
-    timeoutMs: 60_000,
-    ...(stdin !== undefined ? { stdin } : {}),
-  });
-  if (r.code !== 0) throw new Error(`gh ${ghArgs.slice(0, 2).join(' ')}: ${(r.stderr || r.stdout).trim()}`);
-  return r.stdout;
-};
-
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<number> {
@@ -123,14 +108,14 @@ async function main(): Promise<number> {
     // As the workflow runs it: no CLI started, this process's environment (its token) kept for gh.
     const rows = await layerVersions(provider ? [provider] : PROVIDERS);
     console.log(versionTable(rows));
-    for (const line of await keepIssues(rows, args.dryRun, gh)) console.log(line);
+    for (const line of await keepIssues(rows, args.dryRun, runGh)) console.log(line);
     // Cua's issue, with every CLI's: its own marker, opened as soon as a newer release is out. Its failure is
     // said, never the step's: the CLIs' checks that follow still run.
     if (!provider) {
       const cua = await cuaRow();
       console.log(cuaLine(cua));
       try {
-        for (const line of await keepCuaIssue(cua, args.dryRun, gh)) console.log(line);
+        for (const line of await keepCuaIssue(cua, args.dryRun, runGh)) console.log(line);
       } catch (err) {
         console.error(`Cua's issue could not be kept: ${(err as Error).message}`);
       }

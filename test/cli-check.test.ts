@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -42,7 +42,7 @@ import {
   readCuaManifest,
   type CuaRow,
 } from '../scripts/cli-check/cua';
-import { keepIssues } from '../scripts/cli-check/issues';
+import { keepIssues, runGh } from '../scripts/cli-check/issues';
 import { CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION } from '../src/server/computer/release';
 import { LIVE_CLOUD_CLIS, LIVE_ENDPOINT_CLIS, NO_SHAPES, SHAPES_DIR, liveCommands, verdict } from '../scripts/cli-check/layers';
 import {
@@ -1961,5 +1961,28 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(jobs.get('check')).toContain('run: npx tsx scripts/cli-check/ci.ts check "$CLI" "$VERSION"');
     expect(wf).toMatch(/^permissions: \{\}$/m);
     for (const [name, text] of jobs) expect(text, name).toMatch(/persist-credentials: false/);
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps gh stdout past 64 KiB (many open cli-check issues with reports)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-check-gh-'));
+    const prevPath = process.env.PATH;
+    const prevRepo = process.env.GITHUB_REPOSITORY;
+    try {
+      const ghBin = join(dir, 'gh');
+      writeFileSync(
+        ghBin,
+        `#!/bin/sh\nexec "${process.execPath}" -e "process.stdout.write(JSON.stringify([{ body: 'x'.repeat(100_000) }]))"\n`,
+      );
+      chmodSync(ghBin, 0o755);
+      process.env.PATH = `${dir}:${prevPath ?? ''}`;
+      delete process.env.GITHUB_REPOSITORY;
+      const parsed = JSON.parse(await runGh(['issue', 'list'])) as { body: string }[];
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]!.body.length).toBe(100_000);
+    } finally {
+      process.env.PATH = prevPath;
+      if (prevRepo !== undefined) process.env.GITHUB_REPOSITORY = prevRepo;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

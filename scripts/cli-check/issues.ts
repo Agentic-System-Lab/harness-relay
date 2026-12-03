@@ -8,6 +8,25 @@ import { ISSUE_LABEL, planIssues, type IssueAction, type OpenIssue, type Version
 /** Runs gh with these arguments (and `stdin`), and gives its output; throws when it fails. */
 export type Gh = (args: string[], stdin?: string) => Promise<string>;
 
+const GH_MAX_CAPTURE = 16 * 1024 * 1024;
+
+/** `gh` with this process's environment (its token), started directly. */
+export const runGh: Gh = async (ghArgs, stdin) => {
+  const { runProcess } = await import('../../src/server/process');
+  const repo = process.env.GITHUB_REPOSITORY ? ['--repo', process.env.GITHUB_REPOSITORY] : [];
+  const r = await runProcess({
+    bin: 'gh',
+    args: [...ghArgs, ...repo],
+    env: process.env,
+    timeoutMs: 60_000,
+    maxCapture: GH_MAX_CAPTURE,
+    ...(stdin !== undefined ? { stdin } : {}),
+  });
+  if (r.code !== 0) throw new Error(`gh ${ghArgs.slice(0, 2).join(' ')}: ${(r.stderr || r.stdout).trim()}`);
+  if (r.stdoutTruncated) throw new Error(`gh ${ghArgs.slice(0, 2).join(' ')}: output exceeded ${GH_MAX_CAPTURE} bytes`);
+  return r.stdout;
+};
+
 /**
  * Keeps the issues, and says what it did, a line each. `dryRun`: it reads the open issues and changes
  * nothing, not even the label.

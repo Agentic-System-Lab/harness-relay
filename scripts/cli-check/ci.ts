@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
 import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
-import type { Gh } from './issues';
+import { runGh, type Gh } from './issues';
 import { obtain } from './obtain';
 import {
   ISSUE_LABEL,
@@ -436,21 +436,6 @@ function output(name: string, value: string): void {
   else console.log(`${name}=${value}`);
 }
 
-/** gh with this process's environment (its token), started directly. */
-const gh: Gh = async (ghArgs, stdin) => {
-  const { runProcess } = await import('../../src/server/process');
-  const repo = process.env.GITHUB_REPOSITORY ? ['--repo', process.env.GITHUB_REPOSITORY] : [];
-  const r = await runProcess({
-    bin: 'gh',
-    args: [...ghArgs, ...repo],
-    env: process.env,
-    timeoutMs: 60_000,
-    ...(stdin !== undefined ? { stdin } : {}),
-  });
-  if (r.code !== 0) throw new Error(`gh ${ghArgs.slice(0, 2).join(' ')}: ${(r.stderr || r.stdout).trim()}`);
-  return r.stdout;
-};
-
 /** Runs scripts/cli-check.ts with these arguments, its output passed on as it comes and kept. */
 async function cliCheck(args: string[]): Promise<{ code: number | null; text: string }> {
   const { runProcess } = await import('../../src/server/process');
@@ -522,7 +507,18 @@ async function main(argv: string[]): Promise<void> {
     const issues = pr
       ? ('pull_request' as const)
       : (JSON.parse(
-          await gh(['issue', 'list', '--label', 'cli-check', '--state', 'open', '--json', 'number,title,body,comments', '--limit', '200']),
+          await runGh([
+            'issue',
+            'list',
+            '--label',
+            'cli-check',
+            '--state',
+            'open',
+            '--json',
+            'number,title,body,comments',
+            '--limit',
+            '200',
+          ]),
         ) as IssueWithComments[]);
     const matrix = ciMatrix(rows, issues, pr ? [] : readSeen(process.env.CLI_CHECK_SEEN));
     console.log(matrix.length ? matrix.map((m) => `${m.cli} ${m.version}`).join('\n') : 'Nothing new to check.');
@@ -540,7 +536,7 @@ async function main(argv: string[]): Promise<void> {
   } else if (command === 'check' && a && b && (PROVIDERS as readonly string[]).includes(a)) {
     await check(a as Provider, b);
   } else if (command === 'report' && a) {
-    const { lines, seen } = await postReports(findReports(a), gh, readSeen(process.env.CLI_CHECK_SEEN));
+    const { lines, seen } = await postReports(findReports(a), runGh, readSeen(process.env.CLI_CHECK_SEEN));
     for (const line of lines) console.log(line);
     const out = process.env.CLI_CHECK_SEEN_OUT;
     if (out) {
