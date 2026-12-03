@@ -2817,7 +2817,7 @@ export class Orchestrator {
     const taken = ops.slice(0, TASK_LIMITS.blocksPerReply);
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once.
     const shares = taken.flatMap((op) => (op.kind === 'share' ? [op.text] : []));
-    const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), this.threadSecrets(conv, agent));
+    const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), this.threadSecrets(conv, agent), msg.id);
     if (done?.actions.length) {
       this.addTaskActions(msg, done.groupId, done.name, done.actions);
       if (

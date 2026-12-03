@@ -1093,11 +1093,30 @@ function CardItem({
     );
   }
 
+  const threadIds = new Set(threads.map((c) => c.id));
+  const target: { threadId: string; messageId?: string } | undefined =
+    card.source && threadIds.has(card.source.threadId)
+      ? card.source
+      : card.threadId && threadIds.has(card.threadId)
+        ? { threadId: card.threadId }
+        : card.author.kind === 'agent' && threadIds.has(card.author.threadId)
+          ? { threadId: card.author.threadId }
+          : undefined;
+  const href = target ? hashFor({ page: 'chat', id: target.threadId, messageId: target.messageId }) : undefined;
+
   return (
-    <article className={`task-card task-status-${card.status}`}>
+    <article className={`task-card task-status-${card.status}${href ? ' task-card-linked' : ''}`}>
       {/* Edit and Delete at the top right, in the middle of the title's first line (design 10.8). */}
       <div className="task-card-head">
-        <p className="task-card-title">{card.title}</p>
+        <p className="task-card-title">
+          {href ? (
+            <a className="task-card-link" href={href} aria-label={k.openCard(card.title)}>
+              {card.title}
+            </a>
+          ) : (
+            card.title
+          )}
+        </p>
         <div className="task-card-tools">
           <button
             id={editId}

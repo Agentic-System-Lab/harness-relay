@@ -3943,6 +3943,8 @@ export interface TaskCard {
   status: TaskCardStatus;
   /** The thread (a conversation of the task group) working on it; absent: nobody yet. */
   threadId?: string;
+  /** The thread and message that created or last updated this card, when an agent wrote it. */
+  source?: { threadId: string; messageId: string };
   author: TaskAuthor;
   createdAt: number;
   updatedAt: number;

@@ -25,6 +25,11 @@ describe('client routes', () => {
     // A route this version does not know opens the home page.
     expect(routeFromHash('#/nope')).toEqual({ page: 'home' });
     expect(routeFromHash('#/c/abc')).toEqual({ page: 'chat', id: 'abc' });
+    expect(routeFromHash('#/c/abc/msg-1')).toEqual({ page: 'chat', id: 'abc', messageId: 'msg-1' });
+    expect(routeFromHash('#/c/abc/msg%201')).toEqual({ page: 'chat', id: 'abc', messageId: 'msg 1' });
+    expect(routeFromHash('#/c/abc/%E0%A4%A')).toEqual({ page: 'chat', id: 'abc' });
+    expect(routeFromHash('#/c/abc/')).toEqual({ page: 'chat', id: 'abc' });
+    expect(routeFromHash('#/c/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/schedule')).toEqual({ page: 'schedule' });
     expect(routeFromHash('#/settings')).toEqual({ page: 'settings' });
     expect(routeFromHash('#/settings/tools')).toEqual({ page: 'settings', section: 'tools' });
@@ -34,7 +39,15 @@ describe('client routes', () => {
   });
 
   it('writes it back the same way', () => {
-    for (const hash of ['#/', '#/new', '#/schedule', '#/c/abc', '#/settings', ...SETTINGS_SECTIONS.map((s) => `#/settings/${s}`)]) {
+    for (const hash of [
+      '#/',
+      '#/new',
+      '#/schedule',
+      '#/c/abc',
+      '#/c/abc/msg-1',
+      '#/settings',
+      ...SETTINGS_SECTIONS.map((s) => `#/settings/${s}`),
+    ]) {
       expect(hashFor(routeFromHash(hash))).toBe(hash);
     }
     expect(settingsHref('lead')).toBe('#/settings/lead');

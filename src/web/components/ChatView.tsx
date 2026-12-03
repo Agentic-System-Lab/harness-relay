@@ -71,6 +71,7 @@ import { chatProjectFolder } from '../taskGroups';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
+import { replyElementId, revealMessage } from '../review';
 import { worktreesKey } from '../results';
 import {
   describeRepeat,
@@ -201,6 +202,7 @@ interface Props {
   chooseBranch: (id: string, title: string, messageId: string) => void;
   focusComposer: boolean;
   id: string;
+  messageId?: string;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   /** The sidebar's conversations (undefined until loaded): a branch names the one it comes from by its title now. */
@@ -432,7 +434,19 @@ function useAnyInView(ids: string): boolean {
   return inView;
 }
 
-export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, conversations, groups, pins, onPin, onChanged }: Props) {
+export function ChatView({
+  chooseBranch,
+  focusComposer,
+  id,
+  messageId,
+  providers,
+  catalog,
+  conversations,
+  groups,
+  pins,
+  onPin,
+  onChanged,
+}: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
@@ -720,10 +734,14 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
   // reply streaming, an image loading, the message box growing), at that moment, and never on a render
   // that changes nothing: the sidebar's list, fetched every few seconds, used to pull a reader down then.
   const loaded = state.conv !== null;
+  const revealedRef = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const el = scroller.current;
     const inner = el?.firstElementChild;
     if (!el || !inner) return;
+    if (messageId && revealedRef.current !== messageId && document.getElementById(replyElementId(messageId))) {
+      stick.current = false;
+    }
     const follow = () => {
       // A scroll whose event has not come yet (the reader's, or a message scrolled into view) counts first.
       stick.current = followsAfterScroll(stick.current, lastSpot.current, el);
@@ -736,6 +754,20 @@ export function ChatView({ chooseBranch, focusComposer, id, providers, catalog, 
     observer.observe(inner);
     return () => observer.disconnect();
   }, [loaded]);
+
+  useEffect(() => {
+    if (!messageId) {
+      revealedRef.current = undefined;
+      return;
+    }
+    if (!loaded || revealedRef.current === messageId) return;
+    const el = document.getElementById(replyElementId(messageId));
+    if (!el) return;
+    revealedRef.current = messageId;
+    stick.current = false;
+    revealMessage(replyElementId(messageId));
+    if (scroller.current) settle(scroller.current);
+  }, [loaded, messageId]);
 
   // Read through a ref so the callbacks stay stable while messages stream (MessageItem is memoised).
   const convRef = useRef(state.conv);

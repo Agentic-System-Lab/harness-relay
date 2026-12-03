@@ -901,6 +901,7 @@ export const en: Messages = {
     noRecipients: 'Create a task to send project messages.',
     chooseRecipient: 'Choose another recipient',
     editCard: (title) => `Edit "${title}"`,
+    openCard: (title) => `Open conversation for "${title}"`,
     cardNotes: 'Notes (optional)',
     cardCreated: 'Created',
     cardUpdated: 'Updated',

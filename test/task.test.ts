@@ -449,6 +449,8 @@ describe('what a reply’s task blocks do', () => {
         { kind: 'purpose', text: 'Designs the   tables' },
       ],
       5000,
+      [],
+      'msg-42',
     )!;
     expect(done.groupId).toBe('g');
     expect(done.name).toBe('Launch');
@@ -470,7 +472,21 @@ describe('what a reply’s task blocks do', () => {
     ]);
     const made = store.taskCards('g').find((c) => c.title === 'Write the migration')!;
     expect(made.author).toEqual({ kind: 'agent', name: 'Alice', threadId: 'c1' });
-    expect(store.taskThreads('g')[0]!.purpose).toBe('Designs the tables');
+    expect(made.source).toEqual({ threadId: 'c1', messageId: 'msg-42' });
+    const updated = store.taskCards('g').find((c) => c.id === existing.id)!;
+    expect(updated.source).toEqual({ threadId: 'c1', messageId: 'msg-42' });
+    // When the source thread leaves the group or is deleted, the card loses its source link too.
+    store.moveToGroup('c1', null);
+    expect(store.taskCard('g', made.id)!.source).toBeUndefined();
+    expect(store.taskThreads('g')[0]!.purpose).toBeUndefined();
+    const fromC2 = store.addTaskCard(
+      'g',
+      { title: 'From c2', status: 'todo', threadId: 'c2', source: { threadId: 'c2', messageId: 'm2' }, author: { kind: 'user' } },
+      6000,
+    )!;
+    expect(fromC2.source).toEqual({ threadId: 'c2', messageId: 'm2' });
+    store.delete('c2');
+    expect(store.taskCard('g', fromC2.id)!.source).toBeUndefined();
   });
 
   it('blanks keys in their makers’ formats and the values the thread knows are secret, never a password made up for a test, and says how many', () => {
