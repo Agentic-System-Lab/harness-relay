@@ -83,7 +83,9 @@ import {
   type ZipCheck,
   PERMISSION_ORDER,
   type Permission,
+  type GenerativeUiSettingsView,
   type JobsSettingsView,
+  UI_LIMITS,
   type LabsView,
   type PlannedThread,
   REVISE_REQUEST_MAX,
@@ -771,6 +773,16 @@ export function createApp({
     if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
     settings.setJobs(b.on);
     return c.json(jobsView());
+  });
+
+  // --- Interactive replies (Generative UI): Settings → Advanced → Tool library ---------------------------
+  const generativeUiView = (): GenerativeUiSettingsView => settings.generativeUi();
+  app.get('/api/generative-ui/settings', (c) => c.json(generativeUiView()));
+  app.put('/api/generative-ui/settings', async (c) => {
+    const b = await body<{ on?: unknown }>(c);
+    if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
+    settings.setGenerativeUi(b.on);
+    return c.json(generativeUiView());
   });
 
   app.post('/api/backends/endpoint-models', async (c) => {
@@ -2740,6 +2752,40 @@ export function createApp({
     return sendFile(c, file);
   });
 
+  // Local HTML file embedded as a sandboxed interactive widget (`![Title](out/sim.html)`): read safely
+  // through the same containment rules as downloads, capped at UI_LIMITS.htmlFileBytes, returned as JSON
+  // so it is never served directly as an executable document on the app origin.
+  app.get('/api/conversations/:id/messages/:messageId/widget-file', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const msg = conv.messages.find((m) => m.id === c.req.param('messageId'));
+    const rawPath = c.req.query('path') ?? '';
+    if (!/\.html?$/i.test(rawPath)) throw new HttpError(404, t().generativeUi.widgetNotFound);
+    const file =
+      msg &&
+      resolveDownload(
+        rawPath,
+        mediaRoots(conv, msg, (id) => store.get(id)),
+      );
+    // Re-check extension after symlink resolution so a symlink like `preview.html -> .env` is refused.
+    if (!file || !/\.html?$/i.test(file)) throw new HttpError(404, t().generativeUi.widgetNotFound);
+    let st;
+    try {
+      st = await stat(file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
+      throw err;
+    }
+    if (st.size > UI_LIMITS.htmlFileBytes) throw new HttpError(413, t().generativeUi.widgetTooLarge);
+    let html: string;
+    try {
+      html = await readFile(file, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
+      throw err;
+    }
+    return c.json({ html });
+  });
+
   // A file a reply links to, e.g. [Slides](out/deck.pptx): any file inside the same folders as its
   // media (never in .git), always as a download, so an HTML or SVG file can never run here.
   app.get('/api/conversations/:id/messages/:messageId/download', async (c) => {
@@ -3580,6 +3626,15 @@ export function createApp({
       ...(b.note !== undefined ? { note: b.note } : {}),
     });
     return c.json({ ok: true, queued }, 202);
+  });
+
+  // Answer an interactive `ui` card (`relay-ui`): validates values against the original spec, records the
+  // answer on the part, posts the readable summary + structured `<ui_response>` and resumes the asking agent.
+  app.post('/api/conversations/:id/messages/:messageId/ui-answer', async (c) => {
+    const b = await body<{ partId?: unknown; values?: unknown }>(c);
+    if (typeof b.partId !== 'string' || !b.partId.trim()) throw new HttpError(400, t().invalidField('partId'));
+    const res = await orchestrator.answerUi(c.req.param('id'), c.req.param('messageId'), b.partId.trim(), b.values);
+    return c.json({ ok: true, queued: res.queued, summary: res.summary }, 202);
   });
 
   // Let an agent answer again: its reply and everything after it are dropped.

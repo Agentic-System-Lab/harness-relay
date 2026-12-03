@@ -15,7 +15,9 @@ import type {
   TeamPlan,
   TeamRevision,
   MessageChanges,
+  HtmlWidgetPart,
   StepsPart,
+  UiPart,
 } from '../shared/types';
 import { STEER_PROVIDERS, TEAM_WORKTREE } from '../shared/types';
 
@@ -420,7 +422,11 @@ export type Segment =
   /** A command the reply asks the user to run themselves. */
   | { kind: 'interactive'; part: Extract<MessagePart, { type: 'interactive' }>; key: number }
   /** A background job the turn started (`job_start`). */
-  | { kind: 'job'; part: Extract<MessagePart, { type: 'job' }>; key: number };
+  | { kind: 'job'; part: Extract<MessagePart, { type: 'job' }>; key: number }
+  /** Declarative native UI card (`relay-ui`). */
+  | { kind: 'ui'; part: UiPart; key: number }
+  /** Sandboxed HTML interactive canvas (`relay-html` or local `.html`). */
+  | { kind: 'html-widget'; part: HtmlWidgetPart; key: number };
 
 export type OutboxPart = Extract<MessagePart, { type: 'outbox' }>;
 export type MemoryPart = Extract<MessagePart, { type: 'memory' }>;
@@ -513,6 +519,12 @@ export function segments(parts: MessagePart[]): Segment[] {
         break;
       case 'job':
         if (p.id) out.push({ kind: 'job', part: p, key: i });
+        break;
+      case 'ui':
+        if (p.spec?.components?.length) out.push({ kind: 'ui', part: p, key: i });
+        break;
+      case 'html-widget':
+        if (p.html || p.file) out.push({ kind: 'html-widget', part: p, key: i });
         break;
     }
   });

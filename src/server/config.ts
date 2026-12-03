@@ -70,6 +70,11 @@ export interface ServerConfig extends ServerLimits {
    */
   backgroundJobs: boolean;
   /**
+   * Whether members may return interactive native UI cards and sandboxed canvases (`SettingsStore.generativeUiOn()`,
+   * `src/shared/ui.ts`), until it is changed in Settings → Advanced → Tool library: on unless `RELAY_GENERATIVE_UI=off`.
+   */
+  generativeUi: boolean;
+  /**
    * RLM mode (`RELAY_RLM=<backend>/<model>`, a model connection of Settings), as Labs' mode until it is
    * changed there: `run_code` keeps a `state` for the rest of the agent's turn and gives the code
    * `llm_query()`, a question to this sub-model, which the server asks with no tools (`llmQuery.ts`). It
@@ -227,6 +232,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
+  const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
   if (rlmModel && env.RELAY_RUN_CODE?.trim().toLowerCase() === 'off')
     problems.push('RELAY_RLM needs run_code: leave RELAY_RUN_CODE unset, or set it to on.');
 
@@ -270,6 +276,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     longTermMemory,
     suggestions,
     backgroundJobs,
+    generativeUi,
     ...(rlmModel ? { rlmModel } : {}),
     renderApiUrl: local('RELAY_RENDER_API_URL'),
     neonApiUrl: local('RELAY_NEON_API_URL'),

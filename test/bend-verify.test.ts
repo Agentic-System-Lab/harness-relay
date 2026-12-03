@@ -35,6 +35,8 @@ import { messageTarget } from '../src/shared/task';
 import { wakesInARow } from '../src/server/taskGroups';
 import { needsPlanOpening } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
+import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
+import { parseWidgetBridgeMessage } from '../src/web/widget';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -635,5 +637,57 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       );
     }
     expect(featMod.can_publish_app!(false, true, true)).toBe(false);
+  });
+
+  it('matches Generative UI pause, answer validation, and widget bridge invariants', async () => {
+    const uiMod = await load('generative_ui');
+    for (const [intent, tag] of [
+      ['explore', 'UiExplore'],
+      ['decide', 'UiDecide'],
+      [undefined, 'UiUnspecified'],
+    ] as const) {
+      for (const hasInputs of [false, true]) {
+        const spec = {
+          version: 1 as const,
+          ...(intent ? { intent } : {}),
+          components: hasInputs
+            ? [{ type: 'choice' as const, id: 'c', label: 'Pick', options: [{ value: 'a', label: 'A' }] }]
+            : [{ type: 'callout' as const, tone: 'info' as const, text: 'Note' }],
+        };
+        expect(uiMod.ui_block_asks!({ $: tag }, hasInputs)).toBe(uiSpecAsks(spec));
+      }
+    }
+    expect(uiMod.can_extract_generative_ui!(false, true)).toBe(false);
+    expect(uiMod.can_extract_generative_ui!(true, true)).toBe(true);
+    // Validate-before-submit matches validateUiAnswer
+    const decideSpec = {
+      version: 1 as const,
+      intent: 'decide' as const,
+      components: [{ type: 'choice' as const, id: 'env', label: 'Env', required: true, options: [{ value: 'prod', label: 'Prod' }] }],
+    };
+    for (const raw of [{ env: 'prod' }, { env: 'bad' }, {}]) {
+      const valid = validateUiAnswer(decideSpec, raw).ok;
+      expect(uiMod.can_submit_ui_answer!(true, false, true, false, valid)).toBe(valid);
+    }
+    expect(uiMod.can_submit_ui_answer!(true, true, true, false, true)).toBe(false);
+    expect(uiMod.can_submit_ui_answer!(true, false, false, false, true)).toBe(false);
+    expect(uiMod.can_submit_ui_answer!(true, false, true, true, true)).toBe(false);
+    expect(uiMod.branch_keeps_ui_answer!(true, true, true)).toBe(false);
+    expect(uiMod.branch_keeps_ui_answer!(true, false, true)).toBe(true);
+    expect(uiMod.branch_keeps_ui_answer!(false, true, true)).toBe(true);
+    // Widget bridge never auto-sends
+    for (const [tag, payload] of [
+      ['WidgetHeight', { type: 'relay-widget-height', channel: 'c1', height: 240 }],
+      ['WidgetPrefill', { type: 'relay-widget-prefill', channel: 'c1', text: 'draft' }],
+      ['WidgetPropose', { type: 'relay-widget-propose', channel: 'c1', summary: 'Option A' }],
+    ] as const) {
+      const parsed = parseWidgetBridgeMessage(payload, 'c1');
+      expect(parsed).toBeDefined();
+      expect(uiMod.widget_bridge_auto_sends!({ $: tag })).toBe(false);
+    }
+    expect(uiMod.can_serve_widget_file!(true, true, true)).toBe(true);
+    expect(uiMod.can_serve_widget_file!(false, true, true)).toBe(false);
+    expect(uiMod.can_serve_widget_file!(true, false, true)).toBe(false);
+    expect(uiMod.can_serve_widget_file!(true, true, false)).toBe(false);
   });
 });

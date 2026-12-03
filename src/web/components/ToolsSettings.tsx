@@ -27,6 +27,7 @@ import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor'
 import { AppDependencyInstall } from './AppDependencyInstall';
 import { CommonApps } from './CommonApps';
 import { JobsSection } from './JobsSettings';
+import { GenerativeUiSection } from './GenerativeUiSettings';
 import { AccountSignInProvider } from './OAuthAccounts';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
@@ -201,6 +202,7 @@ export function ToolsCard({
             <SkillsSection lib={lib} change={change} />
             <MemorySection lib={lib} change={change} />
             <JobsSection />
+            <GenerativeUiSection />
             {settings && (
               <>
                 <ChecksDefaultSection part="hooks" defaults={settings.checksDefault} env={env} />

@@ -2,7 +2,7 @@
 
 # Website previews and generative UI
 
-> **Status: app previews implemented, interactive replies proposed.** Current setup and behaviour are in the [user guide](../user-guide.md#previewing-an-app) and [runtime design](app-preview-runtime.md). The sections below record the original baseline and proposal, including its earlier host process, shared origin and delivery sequence.
+> **Status: app previews implemented; interactive replies superseded and expanded by [Generative UI integration](generative-ui.md).** Current preview setup and behaviour are in the [user guide](../user-guide.md#previewing-an-app) and [runtime design](app-preview-runtime.md). The sections below record the original baseline and early proposal, including its earlier host process, shared origin and delivery sequence.
 
 The original proposal had two goals.
 

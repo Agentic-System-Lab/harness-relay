@@ -25,6 +25,7 @@ describe('server configuration from the environment', () => {
       longTermMemory: true,
       suggestions: true,
       backgroundJobs: true,
+      generativeUi: true,
       headlessWindows: false,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
@@ -43,6 +44,7 @@ describe('server configuration from the environment', () => {
       RELAY_LONG_TERM_MEMORY: '',
       RELAY_SUGGESTIONS: ' ',
       RELAY_BACKGROUND_JOBS: ' ',
+      RELAY_GENERATIVE_UI: ' ',
     });
     expect(blank).toEqual({ config, problems: [] });
   });
@@ -76,6 +78,13 @@ describe('server configuration from the environment', () => {
     expect(readConfig({ RELAY_BACKGROUND_JOBS: 'On' }).config.backgroundJobs).toBe(true);
     expect(readConfig({ RELAY_BACKGROUND_JOBS: ' off ' })).toMatchObject({ config: { backgroundJobs: false }, problems: [] });
     expect(readConfig({ RELAY_BACKGROUND_JOBS: 'later' }).problems).toEqual(['RELAY_BACKGROUND_JOBS=later is neither on nor off.']);
+  });
+
+  it('turns on interactive replies unless RELAY_GENERATIVE_UI is off, and refuses a value that is neither', () => {
+    expect(readConfig({}).config.generativeUi).toBe(true);
+    expect(readConfig({ RELAY_GENERATIVE_UI: 'On' }).config.generativeUi).toBe(true);
+    expect(readConfig({ RELAY_GENERATIVE_UI: ' off ' })).toMatchObject({ config: { generativeUi: false }, problems: [] });
+    expect(readConfig({ RELAY_GENERATIVE_UI: 'maybe' }).problems).toEqual(['RELAY_GENERATIVE_UI=maybe is neither on nor off.']);
   });
 
   it('turns on RLM mode with its sub-model as <backend>/<model>, which turns run_code on too', () => {

@@ -3,7 +3,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AgentConfig } from '../src/shared/types';
 import { parseMentions } from '../src/server/prompt';
-import { FileLink, Markdown, findMentions, mermaidSource, tableCellClass, textWidthEm } from '../src/web/components/Markdown';
+import {
+  FileLink,
+  Markdown,
+  findMentions,
+  generativeUiFallbackSource,
+  mermaidSource,
+  tableCellClass,
+  textWidthEm,
+} from '../src/web/components/Markdown';
 import { CHECK_DELAY_MS, checkDownload, checkLater, fileClicks } from '../src/web/download';
 import { I18nProvider, currentLang, loadMessages } from '../src/web/i18n';
 
@@ -146,6 +154,38 @@ describe('mermaid blocks', () => {
       '<div class="mermaid-block"><pre><code class="language-mermaid">flowchart TD\n  A[&quot;a &lt;b&gt;b&lt;/b&gt;&quot;] --&gt; B\n</code></pre></div>',
     );
     expect(out).toContain('<pre><code class="hljs language-ts">');
+  });
+});
+
+describe('generative UI fallback blocks', () => {
+  it('renders unparsed relay-ui and relay-html blocks as a collapsed friendly card with fix and retry controls', () => {
+    const pre = (className: string[], text: string) => ({
+      type: 'element',
+      tagName: 'pre',
+      children: [{ type: 'element', tagName: 'code', properties: { className }, children: [{ type: 'text', value: text }] }],
+    });
+    expect(generativeUiFallbackSource(pre(['language-relay-ui'], '{bad json'))).toEqual({ kind: 'relay-ui', code: '{bad json' });
+    expect(generativeUiFallbackSource(pre(['language-relay-html'], '<div>hi</div>'))).toEqual({
+      kind: 'relay-html',
+      code: '<div>hi</div>',
+    });
+    expect(generativeUiFallbackSource(pre(['language-json'], '{"a":1}'))).toBeUndefined();
+
+    const out = renderToStaticMarkup(
+      createElement(
+        I18nProvider,
+        null,
+        createElement(Markdown, {
+          text: 'Before\n\n```relay-ui\n{"broken": true\n```\n\nAfter',
+          onFixUi: () => {},
+          onRetryUi: () => {},
+        }),
+      ),
+    );
+    expect(out).toContain('ui-card');
+    expect(out).toContain('ui-card-tools');
+    // Raw broken JSON is collapsed by default, never dumped directly into the chat
+    expect(out).not.toContain('{&quot;broken&quot;: true');
   });
 });
 

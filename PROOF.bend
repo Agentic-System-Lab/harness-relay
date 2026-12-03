@@ -6,6 +6,7 @@ import ./bend/checks.bend as Chk
 import ./bend/security.bend as Sec
 import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
+import ./bend/generative_ui.bend as GenUi
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -752,6 +753,108 @@ def Laws.publish_requires_confirmation(sess, snap):
 
 def Laws.publish_requires_unchanged_snapshot(conf, sess):
   match conf sess:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+# --- 8. Interactive Replies (Generative UI) ---------------------------------
+
+def Laws.ui_explore_never_pauses(has_inputs):
+  match has_inputs:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ui_display_only_never_pauses(intent):
+  match intent:
+    case GenUi.UiExplore{}:
+      {==}
+    case GenUi.UiDecide{}:
+      {==}
+    case GenUi.UiUnspecified{}:
+      {==}
+
+def Laws.ui_decide_with_inputs_pauses():
+  {==}
+
+def Laws.ui_toggle_off_never_extracts(valid):
+  {==}
+
+def Laws.ui_answer_never_twice(ask, wait, busy, valid):
+  match ask:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ui_answer_never_when_not_waiting(ask, ans, busy, valid):
+  match ask ans:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.ui_answer_never_when_busy(ask, ans, wait, valid):
+  match ask ans wait:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.ui_answer_requires_valid_schema(ask, ans, wait, busy):
+  match ask ans wait busy:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} False{} _:
+      {==}
+    case True{} False{} True{} True{}:
+      {==}
+    case True{} False{} True{} False{}:
+      {==}
+
+def Laws.ui_branch_clears_waiting_answer(had):
+  {==}
+
+def Laws.ui_branch_keeps_non_waiting_answer(ask):
+  match ask:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.widget_bridge_never_auto_sends(action):
+  match action:
+    case GenUi.WidgetHeight{}:
+      {==}
+    case GenUi.WidgetPrefill{}:
+      {==}
+    case GenUi.WidgetPropose{}:
+      {==}
+
+def Laws.widget_file_rejects_non_html(root, cap):
+  {==}
+
+def Laws.widget_file_rejects_outside_root(html, cap):
+  match html:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.widget_file_rejects_oversized(html, root):
+  match html root:
     case False{} _:
       {==}
     case True{} False{}:

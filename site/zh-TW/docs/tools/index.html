@@ -19,7 +19,7 @@
     <meta property="og:title" content="給團隊的工具 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="在常用 App 連結郵件、行事曆、Google Drive 與文件、Slack、Teams、Obsidian、GitHub 和瀏覽器，也能用 Cua 讓每個資料夾有一台對話共用的電腦。設定 OAuth、選擇成員，並審核要送出的訊息與文件變更。工具庫收錄 MCP 伺服器、skill、記憶、背景工作和 hook；實驗室有成員使用工具的實驗做法。"
+      content="在常用 App 連結郵件、行事曆、Google Drive 與文件、Slack、Teams、Obsidian、GitHub 和瀏覽器，也能用 Cua 讓每個資料夾有一台對話共用的電腦。設定 OAuth、選擇成員，並審核要送出的訊息與文件變更。工具庫收錄 MCP 伺服器、skill、記憶、背景工作、互動式回覆和 hook；實驗室有成員使用工具的實驗做法。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/tools/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
@@ -361,6 +361,7 @@
                       <li><a href="#skills">Skills</a></li>
                       <li><a href="#memory">記憶</a></li>
                       <li><a href="#background-jobs">背景工作</a></li>
+                      <li><a href="#interactive-replies">互動式回覆</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">團隊檢查預設</a></li>
                     </ol>
@@ -664,7 +665,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 進階 → 工具庫</b>有六列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，預設開啟。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 進階 → 工具庫</b>有七列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆（兩者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -713,6 +714,27 @@
               </li>
               <li>
                 Harness Relay 停止時，背景工作也會停止；刪除對話會停止它的工作，並刪掉結果。Windows 上要在伺服器於 WSL2 中執行時才能用，桌面 App 預設就是這樣；原生 Windows 上不行。
+              </li>
+            </ul>
+          </section>
+
+          <section id="interactive-replies" aria-labelledby="interactive-replies-title">
+            <h2 id="interactive-replies-title">互動式回覆</h2>
+            <p>
+              <b>設定 → 進階 → 工具庫 → 互動式回覆</b>的<b>讓成員以互動卡片與畫面回覆</b>開著時（預設開啟，取消勾選並按這一列的<b>儲存</b>才會關閉），所有十二種程式的成員——即使在唯讀對話裡——都能直接在對話中回傳動態互動卡片與獨立的視覺畫布。
+            </p>
+            <ul>
+              <li>
+                <b>互動卡片</b>：指標卡、原生圖表、可排序與搜尋的表格、方案比較矩陣、時間軸、分頁、附滑桿與即時公式的試算器（完全不執行外部腳本），以及用點選或排序取代打字的決策卡。
+              </li>
+              <li>
+                <b>探索與決策分流</b>：用來探索數據或試算的卡片不會暫停團隊；決策卡會暫停團隊等你送出或在輸入框打字回應，平行模式下回答某一位成員也只會喚醒該成員。任何卡片都能切換為純文字。
+              </li>
+              <li>
+                <b>沙盒視覺畫布</b>：遇到內建卡片表達不了的自訂模擬或視覺圖解時，成員可以回傳單檔畫布，在完全不能連網的沙盒中執行、自動跟隨淺色或深色主題，也能展開到對話旁的面板檢視；畫布只能把草稿帶入輸入框或提出建議回答等你確認，絕不自行送出。
+              </li>
+              <li>
+                <b>安全與紀錄</b>：互動式回覆絕不會取代密鑰卡、核准卡或待送出匣，也不會向你要密碼。搜尋與複製對話時會包含卡片文字，分支對話時也能重新回答複製過來的決策卡。
               </li>
             </ul>
           </section>
@@ -778,6 +800,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#harness-relay-的工具瀏覽器郵件與行事曆">Harness Relay 的工具</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶">工具庫</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#背景工作">背景工作</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#互動式回覆">互動式回覆</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#各-cli-自己載入的內容">各成員自己載入的內容</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#實驗室">實驗室</a></li>
             </ul>
