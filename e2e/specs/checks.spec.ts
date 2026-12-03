@@ -384,13 +384,10 @@ test.describe('team checks', () => {
     expect(existsSync(join(relay.workDir, 'from-check.txt'))).toBe(false);
   });
 
-  test('hooks below Memory and default team checks validate and save independently', async ({ page, relay }) => {
+  test('hooks and default team checks validate and save independently', async ({ page, relay }) => {
     await page.goto(`${relay.base}/#/settings/tools`);
     const hooks = await openToolCategory(page, 'Hooks');
     const checks = await openToolCategory(page, 'Default team checks');
-    // Hooks come after Memory and Background jobs (long-term memory is the lead member's, in Settings → Members).
-    await expect(page.locator('.library-category:has(.memory-input) + details')).toHaveAccessibleName('Background jobs');
-    await expect(page.locator('.library-category:has(.memory-input) + details + details')).toHaveAccessibleName('Hooks');
     // Settings' default in the same steps, without a fold of its own: its fields under Detailed settings, with no hooks.
     await expect(checks.locator('details.checks-editor')).toHaveCount(0);
     await checkFields(checks);

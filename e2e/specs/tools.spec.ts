@@ -619,7 +619,10 @@ test('the browser to start is set in Settings: a path with no file there is refu
 }) => {
   await page.goto(`${relay.base}/#/settings/tools`);
   const library = page.locator('#settings-tools');
-  await expect(library.getByRole('heading', { level: 4 })).toHaveCount(6);
+  const headings = library.getByRole('heading', { level: 4 });
+  const categories = ['MCP servers', 'Skills', 'Memory', 'Background jobs', 'Interactive replies', 'Hooks', 'Default team checks'];
+  await expect(headings).toHaveCount(categories.length);
+  for (const [index, category] of categories.entries()) await expect(headings.nth(index)).toHaveAccessibleName(category);
   await expect(library.locator('.library-category > summary').first()).toHaveAccessibleDescription(en.tools.categories.mcp);
   await expect(library.locator('.library-category[open]')).toHaveCount(0);
   await openSettingsCategory(page, 'Apps');

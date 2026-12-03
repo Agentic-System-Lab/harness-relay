@@ -224,8 +224,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('edit or delete in an idle, writable folder. Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('Share under a reply');
-    await expect(tour(page)).toContainText('Question usage shows tokens and cost by stage');
+    await expect(tour(page)).toContainText('interactive cards, calculators and visual canvases');
+    await expect(tour(page)).toContainText('Share a reply, or expand Question usage for cost');
     await listed(page, 'Common apps').click();
     await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
     await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);
