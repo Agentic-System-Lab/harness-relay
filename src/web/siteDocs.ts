@@ -10,7 +10,7 @@ import { HARNESS_RELAY_URL } from './share';
 export const SITE_DOCS = {
   renderSetup: { page: 'conversations', anchor: 'render-setup' },
   neonSetup: { page: 'conversations', anchor: 'neon-setup' },
-  voiceSetup: { page: 'conversations', anchor: 'voice-setup' },
+  voiceSetup: { page: 'tools', anchor: 'voice-setup' },
 } as const;
 
 /** A docs section's address on the website, in `lang` (the Chinese pages are under `zh-TW/`). */

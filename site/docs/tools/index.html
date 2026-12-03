@@ -211,6 +211,7 @@
             <li><a href="../teams/">Teams and modes</a></li>
             <li><a href="../permissions/">Permissions and approvals</a></li>
             <li><a href="../conversations/">Conversations</a></li>
+            <li><a href="../meetings/">Meeting notes</a></li>
             <li><a href="../projects/">Projects</a></li>
             <li><a href="../automations/">Automations</a></li>
             <li><a href="../tools/" aria-current="page">Tools</a></li>
@@ -376,6 +377,16 @@
                     <ol>
                       <li><a href="#labs" aria-label="Labs: experimental features overview">Overview</a></li>
                       <li><a href="#labs-tools">How members use Harness Relay's tools</a></li>
+                    </ol>
+                  </details>
+                </li>
+                <li>
+                  <details>
+                    <summary>Voice input and speech models</summary>
+                    <ol>
+                      <li><a href="#voice-setup" aria-label="Voice input and speech models overview">Overview</a></li>
+                      <li><a href="#voice-local">Local transcription (whisper.cpp)</a></li>
+                      <li><a href="#voice-cloud">Cloud speech models and API formats</a></li>
                     </ol>
                   </details>
                 </li>
@@ -873,6 +884,58 @@
               installs. The card says so.
             </p>
           </section>
+
+          <section id="voice-setup" aria-labelledby="voice-setup-title">
+            <h2 id="voice-setup-title">Voice input and speech models</h2>
+            <p><a href="../conversations/#voice-input">Voice input in conversations</a> (the microphone in the message box) and <a href="../meetings/">meeting notes</a> share one speech engine in <b>Settings → Advanced → Voice input</b>. Choose between running <code>whisper.cpp</code> locally on this computer or sending audio clips to a cloud speech model from <b>Settings → Members → Model connections</b>.</p>
+            <h3 id="voice-local">Local transcription (whisper.cpp)</h3>
+            <p>Audio stays on this computer and is deleted right after transcription. On Apple silicon Macs, the Homebrew build runs on the Metal GPU automatically (around 0.8–1.2 GB of memory with <b>Large v3 Turbo (quantized)</b>). On computers without GPU acceleration, pick <b>Small</b> for faster replies. For Taiwan Mandarin, Taiwanese Hokkien &amp; English code-switching, <b>Breeze-ASR-26 (Taiwan, quantized)</b> (<a href="https://huggingface.co/MediaTek-Research/Breeze-ASR-26">MediaTek Breeze-ASR-26</a> GGML) is also available for one-click download; every model row links to its Hugging Face page for reference. Nothing is downloaded until you choose <b>Download and install</b>.</p>
+            <figure class="doc-figure">
+              <a href="../../assets/media/docs/voice-local-en.webp">
+                <img src="../../assets/media/docs/voice-local-en.webp" width="720" height="832" alt="Settings, Advanced, Voice input in Local (whisper.cpp) mode showing Homebrew with Metal GPU acceleration, local models with Hugging Face links including Breeze-ASR-26 (Taiwan, quantized) and Large v3 Turbo (quantized), and Spoken language set to Follow the UI language." loading="lazy" />
+              </a>
+              <figcaption>Settings → Advanced → Voice input in Local (whisper.cpp) mode.</figcaption>
+            </figure>
+            <h3 id="voice-cloud">Cloud speech models and API formats</h3>
+            <p>Switch <b>Transcription</b> to <b>Cloud model</b> to skip local downloads and reuse an API key or OpenAI-compatible endpoint from <b>Settings → Members → Model connections</b> (use the <b>Configure in Model connections</b> button right beside the connection selector). Two standard HTTP formats are supported, with <b>Auto</b> picking the right one for your endpoint:</p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">Service</th>
+                  <th scope="col">Base URL, API format (Auto) &amp; suggested models</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">OpenAI</th>
+                  <td>Built-in <b>OpenAI</b> API key · <code>/audio/transcriptions</code><br />Models: <code>gpt-4o-mini-transcribe</code>, <code>gpt-4o-transcribe</code>, <code>whisper-1</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Groq</th>
+                  <td><code>https://api.groq.com/openai/v1</code> · <code>/audio/transcriptions</code><br />Model: <code>whisper-large-v3-turbo</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Google AI Studio (Gemini)</th>
+                  <td><code>https://generativelanguage.googleapis.com/v1beta/openai</code><br /><code>/chat/completions</code> (<code>input_audio</code>) · Models: <code>gemini-2.5-flash</code>, <code>gemini-2.5-flash-lite</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">OpenRouter</th>
+                  <td><code>https://openrouter.ai/api/v1</code> · <code>/chat/completions</code> (<code>input_audio</code>)<br />Models: <code>google/gemini-2.5-flash</code>, <code>openai/gpt-4o-audio-preview</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Self-hosted (Speaches / faster-whisper)</th>
+                  <td>Your local server URL, e.g. <code>http://127.0.0.1:8000/v1</code> · <code>/audio/transcriptions</code><br />Models: <code>whisper-large-v3-turbo</code> or CTranslate2 models such as <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a> (Mandarin / Taiwanese / Hakka / English; see <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>)</td>
+                </tr>
+              </tbody>
+            </table>
+            <figure class="doc-figure">
+              <a href="../../assets/media/docs/voice-cloud-en.webp">
+                <img src="../../assets/media/docs/voice-cloud-en.webp" width="720" height="683" alt="Settings, Advanced, Voice input in Cloud model mode with Gemini (AI Studio) selected, the Configure in Model connections button beside it, gemini-2.5-flash chosen, and API format on Auto using /chat/completions input_audio." loading="lazy" />
+              </a>
+              <figcaption>Cloud model mode with one-click access to Model connections and automatic API format detection.</figcaption>
+            </figure>
+            <p>Coding-agent CLI subscriptions (Claude Pro/Max, ChatGPT Plus/Pro for Codex, Cursor, GitHub Copilot) do not include speech-to-text API access; cloud transcription uses the API key or endpoint you configure in <b>Model connections</b>, and meeting notes update their participant notice automatically to name that service.</p>
+          </section>
         </details>
 
         <aside class="doc-more" aria-label="Technical details">
@@ -885,6 +948,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#background-jobs">Background jobs</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#what-each-cli-loads-by-itself">What each member loads by itself</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#labs">Labs</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#voice-input">Voice input</a></li>
             </ul>
           </div>
         </aside>
