@@ -76,6 +76,7 @@ import {
   relaySandboxRoot,
 } from './relaySandbox';
 import { Store } from './store';
+import { MeetingService, meetingTranscriptTool } from './meetings';
 import { VoiceService } from './voice';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -133,6 +134,7 @@ const providers = new ProviderService(settings);
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
+const meetings = new MeetingService(db, voice, hub);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const orchestrator = new Orchestrator(
@@ -224,8 +226,10 @@ const computer = new ComputerService({
   // What a copy to or from a computer never touches: the folders kept from agents, Cua's home too.
   protectedPaths: () => [...agentProtectedReads(), cuaHomeDir()],
 });
+orchestrator.useMeetings(meetings);
 gateway.register([
   outboxTool((id) => outbox.list(id)),
+  meetingTranscriptTool(meetings),
   // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(),
   ...browserTools(browser),
@@ -397,6 +401,7 @@ const app = createApp({
   orchestrator,
   providers,
   voice,
+  meetings,
   clis,
   sandboxSetup,
   gitInstall,
@@ -551,6 +556,7 @@ async function shutdown(code = 0): Promise<void> {
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();
   providers.shutdown();
+  meetings.shutdown();
   voice.shutdown();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([

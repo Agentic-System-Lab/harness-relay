@@ -302,6 +302,7 @@ import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { realPath, writeGuard, type WriteGuard } from './writeGuard';
 import { turnHooks, type TurnHooks } from './hooks';
+import type { MeetingService } from './meetings';
 
 /** A member's turn's `guard` (the team's protected paths, for its CLI to refuse writing), none when there is none. */
 function guardOf(list: ConversationSettings['checks'], dirs: string[]): { guard?: WriteGuard } {
@@ -1190,6 +1191,8 @@ export class Orchestrator {
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
    */
   jobs!: JobManager;
+  /** Local meeting notes service (`meetings.ts`): supplies transcript deltas and the `meeting_transcript` tool. */
+  meetings?: MeetingService;
   /** Conversations whose job wake waits in the queue while something holds them: tried again a little later. */
   private jobWakeRetries = new Map<string, NodeJS.Timeout>();
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
@@ -1248,6 +1251,11 @@ export class Orchestrator {
     jobs.onUpdate = (job) => this.jobCard(job);
     jobs.onEnd = (job) => this.jobEnded(job);
     this.jobs = jobs;
+  }
+
+  /** Local meeting notes service: supplies `<meeting_transcript>` deltas and grants the `meeting_transcript` tool. */
+  useMeetings(meetings: MeetingService): void {
+    this.meetings = meetings;
   }
 
   /**
@@ -1384,6 +1392,7 @@ export class Orchestrator {
    */
   async deleteConversation(convId: string): Promise<void> {
     this.deleting.add(convId);
+    this.meetings?.onConversationDeleted(convId);
     try {
       // A branch being made from it is still copying its attached files.
       await Promise.allSettled([...(this.branching.get(convId) ?? [])]);
@@ -8400,7 +8409,13 @@ export class Orchestrator {
       const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv);
-      const groups: GatewayGroup[] = [...tools.relayGroups, ...(jobsOn ? (['jobs'] as const) : [])];
+      const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
+      const meetingDelta = hasMeeting && repair === undefined ? this.meetings?.forPrompt(conv.id, currentLang()) : undefined;
+      const groups: GatewayGroup[] = [
+        ...tools.relayGroups,
+        ...(jobsOn ? (['jobs'] as const) : []),
+        ...(hasMeeting ? (['meeting'] as const) : []),
+      ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
           ? this.gateway.grant(
@@ -8452,7 +8467,7 @@ export class Orchestrator {
           nativeItems,
           nativeOn,
           sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-          prompt: prompt + (inputs?.prompt ?? ''),
+          prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
           systemPrompt: buildBriefing(
             conv,
             agent,
@@ -8461,6 +8476,7 @@ export class Orchestrator {
               ...tools,
               grantedGroups: relay ? tools.relayGroups : undefined,
               ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
+              ...(hasMeeting ? { meeting: true } : {}),
               longTerm: this.memory.forBriefing(conv),
             },
             nativeOff,
@@ -8497,6 +8513,7 @@ export class Orchestrator {
           ...(onSteer ? { onSteer } : {}),
         });
         spent = addUsage(spent, result);
+        if (meetingDelta) this.meetings?.markPrompted(conv.id, meetingDelta.maxSeq);
         if (result.sessionId) state.sessionId = result.sessionId;
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);

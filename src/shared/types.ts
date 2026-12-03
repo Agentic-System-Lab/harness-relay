@@ -269,7 +269,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
  * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
  * which a turn gets while Settings → Advanced → Tool library has them on and its chat may edit files.
  */
-export type GatewayGroup = RelayToolGroup | 'jobs';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -4180,7 +4180,9 @@ export type ServerEvent =
       worktrees: Record<string, AgentWorktree[]>;
       pause?: RunPause;
       schedule?: ConversationSchedule;
-    };
+    }
+  | { type: 'meeting'; meeting: MeetingView | null }
+  | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment };
 
 // ---------------------------------------------------------------------------
 // Provider settings, health and login
@@ -5219,3 +5221,99 @@ export interface StepsWords {
 
 /** Why a name the user typed for a new file is not one (`fileNameProblem()` in `src/shared/fileNames.ts`). */
 export type FileNameProblem = 'empty' | 'separator' | 'dots' | 'control' | 'reserved' | 'git' | 'tooLong';
+
+// ---------------------------------------------------------------------------
+// Meeting notes (local live capture + transcript + scratch notes)
+
+/** Limits shared by the server and browser for local meeting capture and transcription. */
+export const MEETING_LIMITS = {
+  /** Maximum length of one audio piece sent to whisper.cpp (seconds). */
+  chunkSeconds: 30,
+  /** Maximum queued pieces per stream before the browser drops the oldest and records a gap. */
+  maxQueue: 12,
+  /** How long a recording lease lasts without renewal before the server pauses the meeting (ms). */
+  leaseMs: 35_000,
+  /** How often the capturing page renews its lease (ms). */
+  leaseRenewMs: 10_000,
+  /** Auto-stop after this much silence on all streams (ms). */
+  silenceStopMs: 5 * 60 * 1000,
+  /** Maximum continuous duration of one meeting (hours). */
+  maxHours: 4,
+  /** Maximum length of personal scratch notes ("My notes"). */
+  maxNotesChars: 40_000,
+  /** Maximum length of one context field (agenda / attendees). */
+  maxContextChars: 4_000,
+  /** Maximum characters of transcript injected into a turn prompt. */
+  maxTranscriptPromptChars: 24_000,
+  /** Maximum characters returned by one `meeting_transcript` tool call. */
+  maxToolChars: 16_000,
+  /** Maximum segments stored per meeting. */
+  maxSegments: 4_000,
+} as const;
+
+export type MeetingStatus = 'prep' | 'recording' | 'paused' | 'ended';
+export type MeetingStream = 'me' | 'them';
+export type MeetingSource = 'local' | 'import';
+export type MeetingAudioMode = 'dual' | 'tab' | 'mic-only' | 'system-only';
+export type MeetingPausedReason = 'user' | 'lease' | 'silence' | 'limit';
+export type MeetingSummaryRunner = 'team' | 'lead';
+export type MeetingSummaryTemplate = 'onepage' | 'decisions' | 'client';
+
+export interface MeetingContext {
+  time?: string;
+  link?: string;
+  attendees?: string;
+  agenda?: string;
+}
+
+export interface MeetingSegment {
+  id: string;
+  meetingId: string;
+  seq: number;
+  stream: MeetingStream;
+  speaker?: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  starred?: boolean;
+  /** Transcription fell behind and dropped audio for `[startMs, endMs]`. */
+  gap?: boolean;
+  createdAt: number;
+}
+
+export interface MeetingView {
+  id: string;
+  conversationId: string;
+  source: MeetingSource;
+  status: MeetingStatus;
+  title: string;
+  startedAt?: number;
+  endedAt?: number;
+  elapsedMs: number;
+  notes: string;
+  context: MeetingContext;
+  audioMode?: MeetingAudioMode;
+  captureScreen?: boolean;
+  pausedReason?: MeetingPausedReason;
+  segments: MeetingSegment[];
+  segmentCount: number;
+  starredCount: number;
+  updatedAt: number;
+  leaseExpiresAt?: number;
+}
+
+/** Minimal summary of the one meeting currently recording or paused on this server, for the global strip. */
+export interface ActiveMeetingSummary {
+  id: string;
+  conversationId: string;
+  title: string;
+  status: 'recording' | 'paused';
+  elapsedMs: number;
+  startedAt?: number;
+  updatedAt: number;
+}
+
+export interface MeetingSummaryRequest {
+  runner?: MeetingSummaryRunner;
+  template?: MeetingSummaryTemplate;
+}

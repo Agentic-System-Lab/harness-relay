@@ -804,6 +804,38 @@ const MIGRATIONS: string[] = [
   // 61: the thread and message that created or last updated a card, so clicking the card opens it there.
   `ALTER TABLE task_cards ADD COLUMN source_thread_id TEXT;
   ALTER TABLE task_cards ADD COLUMN source_message_id TEXT;`,
+  // 62: local meeting notes per conversation (transcript segments, scratch notes, context and recording state).
+  `CREATE TABLE IF NOT EXISTS meetings (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+    source          TEXT NOT NULL DEFAULT 'local',
+    status          TEXT NOT NULL DEFAULT 'prep',
+    title           TEXT NOT NULL DEFAULT '',
+    started_at      INTEGER,
+    ended_at        INTEGER,
+    elapsed_ms      INTEGER NOT NULL DEFAULT 0,
+    notes           TEXT NOT NULL DEFAULT '',
+    context_json    TEXT NOT NULL DEFAULT '{}',
+    audio_mode      TEXT,
+    capture_screen  INTEGER NOT NULL DEFAULT 0,
+    paused_reason   TEXT,
+    last_prompt_seq INTEGER NOT NULL DEFAULT -1,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS meeting_segments (
+    id         TEXT PRIMARY KEY,
+    meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    seq        INTEGER NOT NULL,
+    stream     TEXT NOT NULL,
+    speaker    TEXT,
+    start_ms   INTEGER NOT NULL,
+    end_ms     INTEGER NOT NULL,
+    text       TEXT NOT NULL,
+    starred    INTEGER NOT NULL DEFAULT 0,
+    gap        INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS meeting_segments_by_meeting ON meeting_segments(meeting_id, seq);`,
 ];
 
 /**

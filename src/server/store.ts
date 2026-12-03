@@ -1173,6 +1173,11 @@ export class Store {
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
 
+  /** Underlying SQLite handle (shared with co-located services such as meeting notes). */
+  get database(): Database {
+    return this.db;
+  }
+
   constructor(private db: Database) {
     // A previous server process died mid-turn: its replies are aborted, an approval they still waited
     // on can no longer be answered (expired, as when a run is stopped), nor a hand-over of the browser
