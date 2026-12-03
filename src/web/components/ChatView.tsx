@@ -15,6 +15,7 @@ import {
   type ConversationGroup,
   type ConversationSummary,
   type LeadAgentSettings,
+  type MeetingView,
   type ProviderModels,
   type ProviderStatus,
   type ScheduleProposal,
@@ -95,12 +96,16 @@ import {
   ClockIcon,
   ComputerIcon,
   FolderIcon,
+  MeetingIcon,
   MoreIcon,
   PinIcon,
   PreviewIcon,
   ShareIcon,
   UsersIcon,
 } from './icons';
+import { parseMeetingTime } from '../../shared/meeting';
+import { meetingManager } from '../meetingManager';
+import { MeetingCard } from './MeetingCard';
 import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
@@ -117,6 +122,7 @@ import type { FilePlace } from './ResultCard';
 // Loaded when first opened, not with the chat: the file browser, the schedule and sharing.
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
 const ComputerPanel = lazyPart(() => import('./ComputerPanel').then((m) => m.ComputerPanel));
+const MeetingPanel = lazyPart(() => import('./MeetingPanel').then((m) => m.MeetingPanel));
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
 const ScheduleDrawer = lazyPart(() => import('./ScheduleDrawer').then((m) => m.ScheduleDrawer));
 const ShareDialog = lazyPart(() => import('./ShareDialog').then((m) => m.ShareDialog));
@@ -201,6 +207,8 @@ type PreviewReady = PreviewSuggestion & { request: AppPreviewRequest & { entry: 
 interface Props {
   chooseBranch: (id: string, title: string, messageId: string) => void;
   focusComposer: boolean;
+  /** Open the right-hand meeting panel (and optionally the summary modal) when entering from New meeting notes or the global strip. */
+  openMeeting?: { summarize?: boolean; token: number };
   id: string;
   messageId?: string;
   providers: ProviderStatus[];
@@ -437,6 +445,7 @@ function useAnyInView(ids: string): boolean {
 export function ChatView({
   chooseBranch,
   focusComposer,
+  openMeeting,
   id,
   messageId,
   providers,
@@ -461,6 +470,38 @@ export function ChatView({
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
   // The chat's computer (Cua), in the panel the app preview takes: one or the other.
   const [computerOpen, setComputerOpen] = useState(false);
+  // Local meeting notes side panel (shares the same right-hand slot with AppPreview and ComputerPanel).
+  const [meeting, setMeeting] = useState<MeetingView | null>(null);
+  const [meetingOpen, setMeetingOpen] = useState(() => Boolean(openMeeting));
+  const [meetingSummaryToken, setMeetingSummaryToken] = useState(() => (openMeeting?.summarize ? openMeeting.token : 0));
+  const [meetingJump, setMeetingJump] = useState<{ ms: number; token: number }>();
+  const [attachFile, setAttachFile] = useState<{ file: File; token: number }>();
+
+  useEffect(() => {
+    if (!openMeeting) return;
+    setAppPreview(null);
+    setComputerOpen(false);
+    setMeetingOpen(true);
+    if (openMeeting.summarize) setMeetingSummaryToken(openMeeting.token);
+  }, [openMeeting]);
+
+  useEffect(() => {
+    let live = true;
+    api.getMeeting(id).then(
+      (r) => {
+        if (!live) return;
+        setMeeting(r.meeting);
+        meetingManager.syncFromMeeting(r.meeting);
+        if (r.meeting && (r.meeting.status === 'recording' || r.meeting.status === 'paused')) {
+          setMeetingOpen(true);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [id]);
   useEffect(() => {
     const open = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== id) return;
@@ -626,6 +667,29 @@ export function ChatView({
         if (closed || source !== es) return;
         const e = JSON.parse(ev.data) as ServerEvent;
         if (e.type === 'snapshot') setConnected(true);
+        if (e.type === 'meeting') {
+          setMeeting(e.meeting);
+          meetingManager.syncFromMeeting(e.meeting);
+          return;
+        }
+        if (e.type === 'meeting-segment') {
+          setMeeting((cur) => {
+            if (!cur || cur.id !== e.meetingId) return cur;
+            const idx = cur.segments.findIndex((s) => s.id === e.segment.id);
+            const segments = idx >= 0 ? cur.segments.map((s, i) => (i === idx ? e.segment : s)) : [...cur.segments, e.segment];
+            const next: MeetingView = {
+              ...cur,
+              segments,
+              segmentCount: segments.filter((s) => !s.gap).length,
+              starredCount: segments.filter((s) => s.starred && !s.gap).length,
+              elapsedMs: Math.max(cur.elapsedMs, e.segment.endMs),
+              updatedAt: e.segment.createdAt,
+            };
+            meetingManager.syncFromMeeting(next);
+            return next;
+          });
+          return;
+        }
         dispatch(e);
         if (e.type === 'status' || e.type === 'conversation') onChangedRef.current();
       };
@@ -1221,7 +1285,7 @@ export function ChatView({
 
   return (
     <div
-      className={(appPreview && !previewHidden) || computerOpen ? 'chat previewing' : 'chat'}
+      className={(appPreview && !previewHidden) || computerOpen || meetingOpen ? 'chat previewing' : 'chat'}
       ref={chatRef}
       style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
     >
@@ -1307,11 +1371,30 @@ export function ChatView({
             </button>
             <button
               type="button"
+              className={`ghost small-button head-button ${meetingOpen ? 'on' : ''}`}
+              aria-pressed={meetingOpen}
+              title={t.meeting.headTitle}
+              onClick={openFromHead(() => {
+                if (!meetingOpen) {
+                  setAppPreview(null);
+                  setComputerOpen(false);
+                }
+                setMeetingOpen((open) => !open);
+              })}
+            >
+              <MeetingIcon size={16} />
+              <span className="button-label">{t.meeting.headButton}</span>
+            </button>
+            <button
+              type="button"
               className={`ghost small-button head-button computer-head-button ${computerOpen ? 'on' : ''}`}
               aria-pressed={computerOpen}
               title={t.computer.buttonTitle}
               onClick={openFromHead(() => {
-                if (!computerOpen) setAppPreview(null);
+                if (!computerOpen) {
+                  setAppPreview(null);
+                  setMeetingOpen(false);
+                }
                 setComputerOpen((open) => !open);
               })}
             >
@@ -1406,9 +1489,50 @@ export function ChatView({
           // So does jumping between a reply and the lead agent's review of it.
           if ((e.target as Element).closest('summary, [aria-expanded], [aria-pressed], .review-reply-link, .review-mark-tag'))
             stopFollowing();
+          // Clicking a `[MM:SS]` inline code timestamp in a meeting summary jumps straight to that quote.
+          if (meeting && meeting.segments.length) {
+            const codeEl = (e.target as Element).closest('code');
+            const raw = codeEl?.textContent?.trim();
+            if (raw) {
+              const cleaned = raw.replace(/^\[|\]$/g, '');
+              const ms = parseMeetingTime(cleaned);
+              if (ms !== undefined) {
+                setAppPreview(null);
+                setComputerOpen(false);
+                setMeetingOpen(true);
+                setMeetingJump({ ms, token: Date.now() });
+              }
+            }
+          }
         }}
       >
         <div className="messages-inner">
+          {meeting && (
+            <MeetingCard
+              meeting={meeting}
+              panelOpen={meetingOpen}
+              onOpenPanel={() => {
+                setAppPreview(null);
+                setComputerOpen(false);
+                setMeetingOpen(true);
+              }}
+              onPauseToggle={() => {
+                if (meeting.status === 'recording') {
+                  void meetingManager.pause(conv.id).then(setMeeting, (err: Error) => setError(err.message));
+                } else {
+                  setAppPreview(null);
+                  setComputerOpen(false);
+                  setMeetingOpen(true);
+                }
+              }}
+              onRequestSummarize={() => {
+                setAppPreview(null);
+                setComputerOpen(false);
+                setMeetingOpen(true);
+                setMeetingSummaryToken(Date.now());
+              }}
+            />
+          )}
           {task?.purpose && (
             <div className="msg-system task-purpose-note">
               <span>{t.taskGroup.part.purpose(task.purpose)}</span>
@@ -1636,6 +1760,7 @@ export function ChatView({
           onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
           onContinue={() => send('', [])}
           restore={restore}
+          attachFile={attachFile}
         />
         <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
           📁 {cwdsOf(conv.settings).map(folderName).join(' · ')}
@@ -1689,6 +1814,28 @@ export function ChatView({
       {share && (
         <Deferred onClose={() => setShare(null)}>
           <ShareDialog conv={conv} upTo={share.upTo} chat={() => chatRef.current} onClose={() => setShare(null)} />
+        </Deferred>
+      )}
+      {meetingOpen && (
+        <Deferred onClose={() => setMeetingOpen(false)}>
+          <MeetingPanel
+            conv={conv}
+            meeting={meeting}
+            onMeeting={(next) => {
+              setMeeting(next);
+              meetingManager.syncFromMeeting(next);
+            }}
+            jumpTarget={meetingJump}
+            openSummaryToken={meetingSummaryToken}
+            onClose={() => setMeetingOpen(false)}
+            onResize={resizePreview}
+            onAskTeam={(draft, frameFile) => {
+              setRestore({ text: draft, once: true });
+              if (frameFile) setAttachFile({ file: frameFile, token: Date.now() });
+            }}
+            onAttachFrame={(frameFile) => setAttachFile({ file: frameFile, token: Date.now() })}
+            onError={setError}
+          />
         </Deferred>
       )}
       {computerOpen && (

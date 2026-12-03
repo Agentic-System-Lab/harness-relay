@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { needsOf } from '../shared/notify';
-import type {
-  ConversationGroup,
+import {
+  cwdsOf,
+  type ConversationGroup,
   ConversationSummary,
   GitRequirement,
   InboxSummary,
@@ -16,7 +17,9 @@ import { keyArrived } from './auth';
 import { ChatView } from './components/ChatView';
 import { Deferred, lazyPart } from './components/Deferred';
 import { DraftAppStatus } from './draftAppStatus';
-import { startingPermission } from './autoTeam';
+import { autoTeam, startingPermission } from './autoTeam';
+import { lastAutoConfirm } from './autoConfirm';
+import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
 import { Home } from './components/Home';
 import { TaskBoard } from './components/TaskBoard';
 import { taskGroupName } from './taskGroups';
@@ -219,6 +222,29 @@ function RelayApp() {
     setTourAsk(false);
     setTourOpen(false);
   };
+  const startNewMeeting = useCallback(async () => {
+    setSidebarOpen(false);
+    try {
+      const settings = await api.getSettings();
+      const team = autoTeam(
+        cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
+        lastAutoConfirm(),
+        settings.checksDefault,
+        settings.defaultEditRefused,
+      );
+      const conv = await api.createConversation({
+        title: t.meeting.defaultTitle,
+        agents: [],
+        settings: team.settings,
+      });
+      await api.ensureMeeting(conv.id, { title: t.meeting.defaultTitle });
+      setOpenMeetingChat({ id: conv.id, token: Date.now() });
+      setFocusChat(conv.id);
+      navigate({ page: 'chat', id: conv.id });
+    } catch (e) {
+      alert((e as Error).message);
+    }
+  }, [t.meeting.defaultTitle]);
   const [route, setRoute] = useState<Route>(parseHash);
   const [branchSource, setBranchSource] = useState<{ id: string; title: string; messageId?: string }>();
   const [focusChat, setFocusChat] = useState<string>();
@@ -244,6 +270,8 @@ function RelayApp() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   /** New group asked for from the home page: the sidebar opens its name field at each change. */
   const [newGroupToken, setNewGroupToken] = useState(0);
+  /** Chat whose right-hand meeting panel (and optionally summary modal) should open on arrival. */
+  const [openMeetingChat, setOpenMeetingChat] = useState<{ id: string; summarize?: boolean; token: number }>();
   // A swipe right opens the drawer, a swipe left closes it; a wide screen closes it.
   useSidebarDrawer(sidebarOpen, setSidebarOpen);
   /** Wide screens: the sidebar is collapsed (remembered in this browser). */
@@ -708,6 +736,7 @@ function RelayApp() {
         onOpenInbox={() => setInboxOpen(true)}
         onHome={() => setSidebarOpen(false)}
         newGroupToken={newGroupToken}
+        onNewMeeting={() => void startNewMeeting()}
         route={route}
         conversations={conversations}
         pins={pins}
@@ -723,6 +752,17 @@ function RelayApp() {
       />
       <div className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />
       <main className="main">
+        <GlobalMeetingStrip
+          currentChatId={route.page === 'chat' ? route.id : undefined}
+          onReturn={(id) => {
+            setOpenMeetingChat({ id, token: Date.now() });
+            navigate({ page: 'chat', id });
+          }}
+          onFinishAndReturn={(id) => {
+            setOpenMeetingChat({ id, summarize: true, token: Date.now() });
+            navigate({ page: 'chat', id });
+          }}
+        />
         <button
           className="menu-button"
           aria-label={
@@ -758,6 +798,7 @@ function RelayApp() {
               welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
               // How many members can answer (undefined until the server said): none, and the first step is adding one.
               members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
+              onNewMeeting={() => void startNewMeeting()}
               onNewGroup={() => {
                 setCollapsed(false);
                 setSidebarOpen(true);
@@ -806,6 +847,7 @@ function RelayApp() {
           <ChatView
             key={route.id}
             focusComposer={focusChat === route.id}
+            openMeeting={openMeetingChat?.id === route.id ? openMeetingChat : undefined}
             chooseBranch={chooseBranch}
             id={route.id}
             messageId={route.messageId}

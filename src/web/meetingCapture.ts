@@ -1,0 +1,340 @@
+// Live browser / Electron audio + optional screen-frame capture for local meeting notes.
+
+import { MEETING_LIMITS, type MeetingAudioMode, type MeetingStream } from '../shared/types';
+import { api } from './api';
+import { downsampleMono, PauseCutter, type CutPiece } from './meetingCutter';
+import { isAppWindow } from './update';
+import { encodeWav, toBase64, WHISPER_RATE } from './voice';
+
+export interface CaptureOptions {
+  convId: string;
+  /** Initial elapsed offset when resuming a paused meeting. */
+  initialElapsedMs: number;
+  /** Capture the user's microphone (`me` stream). Can be turned off when watching a video/YouTube. */
+  mic: boolean;
+  /** Capture meeting/tab/system audio (`them` stream). */
+  systemAudio: boolean;
+  /** Keep the shared screen/tab video track to snap visual frames (e.g. slides or YouTube) into chat. */
+  captureScreen: boolean;
+  onLevels: (levels: { me: number; them: number }) => void;
+  onWarning: (warning: CaptureWarning | null) => void;
+  onError: (message: string) => void;
+  onEndedBySystem: () => void;
+}
+
+export type CaptureWarning = 'system-audio-denied' | 'them-silent' | 'queue-dropped';
+
+export interface DetectedCaptureEnvironment {
+  mode: MeetingAudioMode;
+  canCaptureSystemAudio: boolean;
+  isDesktopApp: boolean;
+  isBrowserTabShare: boolean;
+}
+
+/** Detects whether this environment supports desktop loopback, browser tab share, or mic-only. */
+export function detectCaptureEnvironment(): DetectedCaptureEnvironment {
+  if (typeof navigator === 'undefined') {
+    return { mode: 'mic-only', canCaptureSystemAudio: false, isDesktopApp: false, isBrowserTabShare: false };
+  }
+  const desktop = isAppWindow(navigator.userAgent);
+  const hasDisplayMedia = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  const ua = navigator.userAgent;
+  const isChromium = /Chrome|Chromium|Edg\//.test(ua) && !/OPR\//.test(ua);
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(ua);
+  if (desktop && hasDisplayMedia && !/Linux/i.test(ua)) {
+    return { mode: 'dual', canCaptureSystemAudio: true, isDesktopApp: true, isBrowserTabShare: false };
+  }
+  if (!isMobile && isChromium && hasDisplayMedia) {
+    return { mode: 'tab', canCaptureSystemAudio: true, isDesktopApp: false, isBrowserTabShare: true };
+  }
+  return { mode: 'mic-only', canCaptureSystemAudio: false, isDesktopApp: desktop, isBrowserTabShare: false };
+}
+
+interface StreamPipeline {
+  stream: MeetingStream;
+  media: MediaStream;
+  cutter: PauseCutter;
+  node: ScriptProcessorNode;
+  source: MediaStreamAudioSourceNode;
+  queue: CutPiece[];
+  sending: boolean;
+}
+
+/**
+ * Captures up to two audio streams (`me` microphone and `them` meeting/tab/YouTube audio) plus an
+ * optional live video track for on-demand frame snapshots. Cuts speech at pauses, encodes 16 kHz
+ * mono WAV pieces, sends them in order to `/api/conversations/:id/meeting/audio`, and renews the
+ * server lease periodically.
+ */
+export class MeetingCaptureSession {
+  private ctx?: AudioContext;
+  private pipelines: StreamPipeline[] = [];
+  private displayStream?: MediaStream;
+  private previewVideo?: HTMLVideoElement;
+  private leaseTimer?: number;
+  private levelTimer?: number;
+  private startedAt = 0;
+  private baseElapsedMs = 0;
+  private stopped = false;
+  private levels = { me: 0, them: 0 };
+  private meSpokeAt = 0;
+  private themHeardEver = false;
+  private speechSinceLease = false;
+  private silentWarned = false;
+
+  constructor(private readonly opts: CaptureOptions) {
+    this.baseElapsedMs = opts.initialElapsedMs;
+  }
+
+  get hasVideoFrame(): boolean {
+    return Boolean(this.previewVideo && this.previewVideo.readyState >= 2 && this.previewVideo.videoWidth > 0);
+  }
+
+  elapsedMs(): number {
+    if (!this.startedAt) return this.baseElapsedMs;
+    return this.baseElapsedMs + (Date.now() - this.startedAt);
+  }
+
+  async start(): Promise<{ audioMode: MeetingAudioMode; hasScreen: boolean }> {
+    if (!this.opts.mic && !this.opts.systemAudio) {
+      throw new Error('Select at least one audio source (microphone or meeting/tab audio).');
+    }
+    this.ctx = new AudioContext();
+    let gotMic = false;
+    let gotThem = false;
+    let hasScreen = false;
+
+    try {
+      // Capture meeting / tab / YouTube audio (and optional video frames) first while user gesture is fresh.
+      if (this.opts.systemAudio || this.opts.captureScreen) {
+        const display = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: this.opts.systemAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+        });
+        this.displayStream = display;
+        const audioTracks = display.getAudioTracks();
+        const videoTracks = display.getVideoTracks();
+
+        if (this.opts.captureScreen && videoTracks.length) {
+          hasScreen = true;
+          const video = document.createElement('video');
+          video.muted = true;
+          video.playsInline = true;
+          video.srcObject = new MediaStream(videoTracks);
+          await video.play().catch(() => undefined);
+          this.previewVideo = video;
+        } else {
+          // Drop video tracks right away when screen capture is not requested.
+          for (const t of videoTracks) t.stop();
+        }
+
+        if (this.opts.systemAudio) {
+          const track = audioTracks[0];
+          if (!track || track.readyState === 'ended') {
+            // macOS System Audio Recording denied or user unchecked "Share audio" in Chrome picker.
+            this.opts.onWarning('system-audio-denied');
+          } else {
+            gotThem = true;
+            const themStream = new MediaStream([track]);
+            this.attachStream('them', themStream);
+            track.addEventListener('ended', () => {
+              if (!this.stopped) this.opts.onWarning('system-audio-denied');
+            });
+          }
+        }
+      }
+
+      if (this.opts.mic) {
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        gotMic = true;
+        this.attachStream('me', micStream);
+      }
+    } catch (err) {
+      this.cleanup();
+      throw err;
+    }
+
+    if (!gotMic && !gotThem) {
+      this.cleanup();
+      throw new Error('No audio track could be captured. Check microphone or system audio permissions.');
+    }
+
+    this.startedAt = Date.now();
+    this.leaseTimer = window.setInterval(() => void this.tickLease(), MEETING_LIMITS.leaseRenewMs);
+    this.levelTimer = window.setInterval(() => {
+      this.opts.onLevels({ ...this.levels });
+      // Warn once if "me" has spoken for > 60s while "them" never produced sound.
+      if (!this.silentWarned && gotMic && gotThem && !this.themHeardEver && this.meSpokeAt > 0 && Date.now() - this.meSpokeAt > 60_000) {
+        this.silentWarned = true;
+        this.opts.onWarning('them-silent');
+      }
+    }, 180);
+
+    const env = detectCaptureEnvironment();
+    const audioMode: MeetingAudioMode = gotMic && gotThem ? (env.isBrowserTabShare ? 'tab' : 'dual') : gotThem ? 'system-only' : 'mic-only';
+    return { audioMode, hasScreen };
+  }
+
+  /** Snaps the current shared screen/YouTube/slide frame as a JPEG File for attaching to a chat message. */
+  async captureFrameFile(): Promise<File | null> {
+    const video = this.previewVideo;
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+    const maxW = 1280;
+    const scale = Math.min(1, maxW / video.videoWidth);
+    const w = Math.max(1, Math.round(video.videoWidth * scale));
+    const h = Math.max(1, Math.round(video.videoHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return null;
+    ctx2d.drawImage(video, 0, 0, w, h);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob) return null;
+    const sec = Math.floor(this.elapsedMs() / 1000);
+    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    return new File([blob], `screen-${mm}-${ss}.jpg`, { type: 'image/jpeg' });
+  }
+
+  /** Flushes remaining speech, stops all media tracks and returns final elapsed ms. */
+  async stop(): Promise<number> {
+    const finalMs = this.elapsedMs();
+    this.stopped = true;
+    for (const p of this.pipelines) {
+      const piece = p.cutter.flush(finalMs);
+      if (piece) this.enqueuePiece(p, piece);
+    }
+    this.cleanup();
+    // Wait briefly for in-flight pieces to land before returning.
+    await Promise.race([
+      Promise.allSettled(
+        this.pipelines.map(
+          (p) =>
+            new Promise<void>((resolve) => {
+              const check = () => (!p.sending && !p.queue.length ? resolve() : setTimeout(check, 80));
+              check();
+            }),
+        ),
+      ),
+      new Promise((r) => setTimeout(r, 4_000)),
+    ]);
+    return finalMs;
+  }
+
+  private attachStream(stream: MeetingStream, media: MediaStream): void {
+    const ctx = this.ctx!;
+    const source = ctx.createMediaStreamSource(media);
+    // ScriptProcessorNode works reliably across Chromium/Electron/Safari without extra static worklet URLs.
+    const node = ctx.createScriptProcessor(4096, 1, 1);
+    const cutter = new PauseCutter({ sampleRate: WHISPER_RATE });
+    const pipeline: StreamPipeline = { stream, media, cutter, node, source, queue: [], sending: false };
+    this.pipelines.push(pipeline);
+
+    node.onaudioprocess = (ev) => {
+      if (this.stopped) return;
+      const input = ev.inputBuffer.getChannelData(0);
+      const down = downsampleMono(input, ctx.sampleRate, WHISPER_RATE);
+      const nowMs = this.elapsedMs();
+      const { rms, speaking, piece } = cutter.push(down, nowMs);
+      this.levels[stream] = Math.min(1, rms * 8);
+      if (speaking) {
+        this.speechSinceLease = true;
+        if (stream === 'me' && !this.meSpokeAt) this.meSpokeAt = Date.now();
+        if (stream === 'them') this.themHeardEver = true;
+      }
+      if (piece) this.enqueuePiece(pipeline, piece);
+    };
+
+    // Connect through a zero-gain node so audio is processed without echoing back to speakers.
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    source.connect(node);
+    node.connect(mute);
+    mute.connect(ctx.destination);
+  }
+
+  private enqueuePiece(p: StreamPipeline, piece: CutPiece): void {
+    if (p.queue.length >= MEETING_LIMITS.maxQueue) {
+      const dropped = p.queue.shift()!;
+      this.opts.onWarning('queue-dropped');
+      void api.meetingGap(this.opts.convId, { stream: p.stream, startMs: dropped.startMs, endMs: dropped.endMs }).catch(() => undefined);
+    }
+    p.queue.push(piece);
+    if (!p.sending) void this.drainQueue(p);
+  }
+
+  private async drainQueue(p: StreamPipeline): Promise<void> {
+    p.sending = true;
+    try {
+      while (p.queue.length) {
+        const next = p.queue.shift()!;
+        const wav = toBase64(encodeWav(next.samples));
+        try {
+          await api.meetingAudio(this.opts.convId, {
+            stream: p.stream,
+            audio: wav,
+            startMs: next.startMs,
+            endMs: next.endMs,
+          });
+        } catch (err) {
+          if (!this.stopped) this.opts.onError((err as Error).message);
+        }
+      }
+    } finally {
+      p.sending = false;
+    }
+  }
+
+  private async tickLease(): Promise<void> {
+    if (this.stopped) return;
+    const speechActive = this.speechSinceLease;
+    this.speechSinceLease = false;
+    try {
+      const { meeting } = await api.renewMeetingLease(this.opts.convId, { elapsedMs: this.elapsedMs(), speechActive });
+      if (meeting.status !== 'recording') {
+        this.stopped = true;
+        this.cleanup();
+        this.opts.onEndedBySystem();
+      }
+    } catch {
+      /* transient network error; server lease expiry handles permanent loss */
+    }
+  }
+
+  private cleanup(): void {
+    if (this.leaseTimer !== undefined) {
+      clearInterval(this.leaseTimer);
+      this.leaseTimer = undefined;
+    }
+    if (this.levelTimer !== undefined) {
+      clearInterval(this.levelTimer);
+      this.levelTimer = undefined;
+    }
+    for (const p of this.pipelines) {
+      try {
+        p.node.disconnect();
+        p.source.disconnect();
+      } catch {
+        /* ignore */
+      }
+      p.media.getTracks().forEach((t) => t.stop());
+    }
+    if (this.displayStream) {
+      this.displayStream.getTracks().forEach((t) => t.stop());
+      this.displayStream = undefined;
+    }
+    if (this.previewVideo) {
+      this.previewVideo.srcObject = null;
+      this.previewVideo = undefined;
+    }
+    if (this.ctx) {
+      void this.ctx.close().catch(() => undefined);
+      this.ctx = undefined;
+    }
+    this.levels = { me: 0, them: 0 };
+    this.opts.onLevels({ me: 0, them: 0 });
+  }
+}
