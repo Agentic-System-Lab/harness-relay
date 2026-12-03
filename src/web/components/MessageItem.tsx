@@ -2042,6 +2042,13 @@ function AgentMessage({
                       mediaBase={api.mediaBase(convId, msg.id)}
                       downloadBase={api.downloadBase(convId, msg.id)}
                       onPreview={previewFile}
+                      onFixUi={
+                        onPrefill && !live
+                          ? (kind) =>
+                              onPrefill(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name))
+                          : undefined
+                      }
+                      onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
                     />
                   )}
                   {streamed.previews.map((preview, pIdx) => (

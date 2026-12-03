@@ -129,15 +129,34 @@ describe('ui — declarative relay-ui & relay-html parsing and validation', () =
         { "type": "tabs", "items": [{ "label": "11/02", "components": [{ "type": "callout", "body": "Peak day 1" }] }, { "title": "11/09", "content": "Peak day 2" }] },
         { "type": "accordion", "sections": [{ "label": "Notes", "text": "Extra details" }] },
         { "type": "grid", "items": [{ "type": "kv", "entries": [{ "label": "Total", "value": 95 }] }] },
+        { "type": "bar_chart", "title": "Monthly", "data": [{ "label": "Jan", "value": 40 }, { "label": "Feb", "value": 65 }] },
+        { "type": "chart", "kind": "line", "data": [{ "name": "Q1", "rev": 100, "cost": 60 }, { "name": "Q2", "rev": 140, "cost": 75 }] },
+        { "type": "table", "headers": ["Name", "Count"], "rows": [["Fiction", 42], ["Tech", 53]] },
+        { "type": "table", "data": [{ "day": "11/02", "total": 95 }] },
+        { "type": "comparison", "columns": ["Plan A", "Plan B"], "rows": [{ "label": "Price", "values": ["$10", "$20"] }, { "feature": "SLA", "values": ["99%", "99.9%"] }] },
         { "type": "actions", "submitLabel": "Go" },
       ],
     }`;
     const ok = parseUi(trailing);
     expect(ok).toBeDefined();
     expect(ok!.spec.title).toBe('Metrics');
-    expect(ok!.spec.components).toHaveLength(7);
+    expect(ok!.spec.components).toHaveLength(12);
     expect(ok!.dropped).toBe(0);
     expect(ok!.asks).toBe(true);
+    const barChart = ok!.spec.components[6]!;
+    expect(barChart.type === 'chart' && barChart.kind === 'bar' && barChart.labels).toEqual(['Jan', 'Feb']);
+    expect(barChart.type === 'chart' && barChart.series).toEqual([{ name: 'Monthly', values: [40, 65] }]);
+    const multiChart = ok!.spec.components[7]!;
+    expect(multiChart.type === 'chart' && multiChart.series).toEqual([
+      { name: 'rev', values: [100, 140] },
+      { name: 'cost', values: [60, 75] },
+    ]);
+    const rowComp = ok!.spec.components[10]!;
+    expect(rowComp.type === 'comparison' && rowComp.columns).toEqual(['Price', 'SLA']);
+    expect(rowComp.type === 'comparison' && rowComp.options.map((o) => ({ title: o.title, cells: o.cells }))).toEqual([
+      { title: 'Plan A', cells: ['$10', '99%'] },
+      { title: 'Plan B', cells: ['$20', '99.9%'] },
+    ]);
 
     expect(parseUi('not valid json {')).toBeUndefined();
     expect(parseUi(JSON.stringify({ components: [] }))).toBeUndefined();

@@ -156,9 +156,22 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
       return items.length ? { ...base, type: 'metrics', items } : undefined;
     }
 
+    case 'bar_chart':
+    case 'line_chart':
+    case 'area_chart':
+    case 'pie_chart':
+    case 'donut_chart':
     case 'chart': {
+      const rawKind =
+        typeof raw.kind === 'string'
+          ? raw.kind
+          : typeof raw.chartType === 'string'
+            ? raw.chartType
+            : raw.type.endsWith('_chart')
+              ? raw.type.slice(0, -'_chart'.length)
+              : undefined;
       const kind =
-        typeof raw.kind === 'string' && CHART_KINDS.has(raw.kind) ? (raw.kind as 'bar' | 'line' | 'area' | 'pie' | 'donut') : undefined;
+        typeof rawKind === 'string' && CHART_KINDS.has(rawKind) ? (rawKind as 'bar' | 'line' | 'area' | 'pie' | 'donut') : undefined;
       if (!kind) return undefined;
       const title = str(raw.title, 160);
       const unit = str(raw.unit, 32);
@@ -173,7 +186,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
         const label = str(raw.seriesExpr.label, 80);
         const series = raw.seriesExpr.series.slice(0, UI_LIMITS.maxChartSeries).flatMap((s) => {
           if (!isObj(s)) return [];
-          const name = str(s.name, 80);
+          const name = str(s.name ?? s.label, 80);
           const expr = str(s.expr, UI_LIMITS.maxExprChars);
           if (!name || !expr || !isValidUiExpr(expr)) return [];
           return [{ name, expr, ...(str(s.color, 32) ? { color: str(s.color, 32) } : {}) }];
@@ -204,17 +217,43 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
         }
       }
 
-      if (!Array.isArray(raw.labels) || !Array.isArray(raw.series)) return undefined;
-      const labels = raw.labels.slice(0, UI_LIMITS.maxChartPoints).map((l) => clip(String(l ?? ''), 80));
-      const series = raw.series.slice(0, UI_LIMITS.maxChartSeries).flatMap((s) => {
-        const vals = isObj(s) ? (Array.isArray(s.values) ? s.values : Array.isArray(s.data) ? s.data : undefined) : undefined;
-        if (!isObj(s) || !vals) return [];
-        const name = str(s.name, 80);
-        if (!name) return [];
-        const values = vals.slice(0, labels.length).map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0));
-        return [{ name, values, ...(str(s.color, 32) ? { color: str(s.color, 32) } : {}) }];
-      });
-      if (!labels.length || !series.length) return undefined;
+      let labels: string[] | undefined;
+      let series: { name: string; values: number[]; color?: string }[] | undefined;
+
+      if (Array.isArray(raw.labels) && Array.isArray(raw.series)) {
+        labels = raw.labels.slice(0, UI_LIMITS.maxChartPoints).map((l) => clip(String(l ?? ''), 80));
+        series = raw.series.slice(0, UI_LIMITS.maxChartSeries).flatMap((s) => {
+          const vals = isObj(s) ? (Array.isArray(s.values) ? s.values : Array.isArray(s.data) ? s.data : undefined) : undefined;
+          if (!isObj(s) || !vals) return [];
+          const name = str(s.name ?? s.label, 80);
+          if (!name) return [];
+          const values = vals.slice(0, labels!.length).map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0));
+          return [{ name, values, ...(str(s.color, 32) ? { color: str(s.color, 32) } : {}) }];
+        });
+      } else if (Array.isArray(raw.data) && raw.data.length) {
+        // Common LLM format: data: [{ label/name/x, value/y, ... }]
+        const pts = raw.data.slice(0, UI_LIMITS.maxChartPoints).filter(isObj);
+        if (pts.length) {
+          const LABEL_KEYS = ['label', 'name', 'x', 'category', 'date'];
+          const first = pts[0]!;
+          const labelKey = LABEL_KEYS.find((k) => Object.hasOwn(first, k) && first[k] !== undefined);
+          const numKeys = Object.keys(first)
+            .filter((k) => k !== labelKey && !BLOCKED_UI_KEYS.has(k) && typeof first[k] === 'number' && Number.isFinite(first[k]))
+            .slice(0, UI_LIMITS.maxChartSeries);
+          if (numKeys.length) {
+            labels = pts.map((p, i) => clip(String((labelKey ? p[labelKey] : undefined) ?? i + 1), 80));
+            series = numKeys.map((k) => ({
+              name: clip(numKeys.length === 1 && (k === 'value' || k === 'y') && title ? title : k, 80),
+              values: pts.map((p) => {
+                const v = Object.hasOwn(p, k) ? p[k] : undefined;
+                return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+              }),
+            }));
+          }
+        }
+      }
+
+      if (!labels?.length || !series?.length) return undefined;
       return {
         ...base,
         type: 'chart',
@@ -229,15 +268,26 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'table': {
-      if (!Array.isArray(raw.columns) || !Array.isArray(raw.rows)) return undefined;
+      const rawRows = Array.isArray(raw.rows) ? raw.rows : Array.isArray(raw.data) ? raw.data : undefined;
+      if (!rawRows) return undefined;
+      const rawCols = Array.isArray(raw.columns)
+        ? raw.columns
+        : Array.isArray(raw.headers)
+          ? raw.headers
+          : Array.isArray(raw.cols)
+            ? raw.cols
+            : rawRows.length && isObj(rawRows[0])
+              ? Object.keys(rawRows[0]!).filter((k) => !BLOCKED_UI_KEYS.has(k))
+              : undefined;
+      if (!rawCols) return undefined;
       const columns: UiTableColumn[] = [];
-      for (const col of raw.columns.slice(0, UI_LIMITS.maxTableCols)) {
+      for (const col of rawCols.slice(0, UI_LIMITS.maxTableCols)) {
         if (typeof col === 'string' && col.trim()) {
           const k = safeKey(col, 80);
           if (k) columns.push({ key: k, label: k, sortable: true });
         } else if (isObj(col)) {
-          const key = safeKey(col.key, 80);
-          const label = str(col.label, 80) ?? key;
+          const key = safeKey(col.key ?? col.id ?? col.label, 80);
+          const label = str(col.label ?? col.title, 80) ?? key;
           if (!key || !label) continue;
           const align = col.align === 'right' || col.align === 'center' || col.align === 'left' ? col.align : undefined;
           const kind = col.kind === 'number' || col.kind === 'badge' || col.kind === 'text' ? col.kind : undefined;
@@ -252,7 +302,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
       }
       if (!columns.length) return undefined;
       const rows: Record<string, string | number | boolean>[] = [];
-      for (const r of raw.rows.slice(0, UI_LIMITS.maxTableRows)) {
+      for (const r of rawRows.slice(0, UI_LIMITS.maxTableRows)) {
         const row: Record<string, string | number | boolean> = {};
         if (Array.isArray(r)) {
           columns.forEach((c, idx) => {
@@ -262,7 +312,7 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
           rows.push(row);
         } else if (isObj(r)) {
           for (const c of columns) {
-            const v = Object.hasOwn(r, c.key) ? r[c.key] : undefined;
+            const v = Object.hasOwn(r, c.key) ? r[c.key] : Object.hasOwn(r, c.label) ? r[c.label] : undefined;
             row[c.key] = typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'boolean' ? v : clip(String(v ?? ''), 300);
           }
           rows.push(row);
@@ -279,42 +329,69 @@ function parseComponent(raw: unknown, depth: number, ctx: ParseCtx): UiComponent
     }
 
     case 'comparison': {
-      if (!Array.isArray(raw.options)) return undefined;
-      const columns = Array.isArray(raw.columns)
-        ? raw.columns
-            .slice(0, 10)
-            .map((c) => clip(String(c ?? ''), 80))
-            .filter(Boolean)
-        : [];
+      let columns: string[] = [];
       const options: UiComparisonOption[] = [];
-      for (const o of raw.options.slice(0, 12)) {
-        if (!isObj(o)) continue;
-        const value = str(o.value, 100);
-        const title = str(o.title, 140);
-        if (!value || !title) continue;
-        const cells = Array.isArray(o.cells) ? o.cells.slice(0, 10).map((c) => clip(String(c ?? ''), 200)) : [];
-        const pros = Array.isArray(o.pros)
-          ? o.pros
-              .slice(0, 8)
-              .map((p) => clip(String(p ?? ''), 160))
+      const rawOptions = Array.isArray(raw.options) ? raw.options : Array.isArray(raw.items) ? raw.items : undefined;
+
+      if (rawOptions) {
+        columns = Array.isArray(raw.columns)
+          ? raw.columns
+              .slice(0, 10)
+              .map((c) => clip(String(c ?? ''), 80))
               .filter(Boolean)
-          : undefined;
-        const cons = Array.isArray(o.cons)
-          ? o.cons
-              .slice(0, 8)
-              .map((c) => clip(String(c ?? ''), 160))
-              .filter(Boolean)
-          : undefined;
-        options.push({
-          value,
-          title,
-          ...(str(o.subtitle, 160) ? { subtitle: str(o.subtitle, 160) } : {}),
-          ...(bool(o.recommended) ? { recommended: true } : {}),
-          cells,
-          ...(pros?.length ? { pros } : {}),
-          ...(cons?.length ? { cons } : {}),
+          : [];
+        for (const o of rawOptions.slice(0, 12)) {
+          if (!isObj(o)) continue;
+          const title = str(o.title ?? o.name ?? o.label, 140);
+          const value = str(o.value ?? o.id, 100) ?? title;
+          if (!value || !title) continue;
+          const rawCells = Array.isArray(o.cells) ? o.cells : Array.isArray(o.values) ? o.values : [];
+          const cells = rawCells.slice(0, 10).map((c) => clip(String(c ?? ''), 200));
+          const pros = Array.isArray(o.pros)
+            ? o.pros
+                .slice(0, 8)
+                .map((p) => clip(String(p ?? ''), 160))
+                .filter(Boolean)
+            : undefined;
+          const cons = Array.isArray(o.cons)
+            ? o.cons
+                .slice(0, 8)
+                .map((c) => clip(String(c ?? ''), 160))
+                .filter(Boolean)
+            : undefined;
+          options.push({
+            value,
+            title,
+            ...(str(o.subtitle, 160) ? { subtitle: str(o.subtitle, 160) } : {}),
+            ...(bool(o.recommended) ? { recommended: true } : {}),
+            cells,
+            ...(pros?.length ? { pros } : {}),
+            ...(cons?.length ? { cons } : {}),
+          });
+        }
+      } else if (Array.isArray(raw.rows) && (Array.isArray(raw.columns) || Array.isArray(raw.headers))) {
+        // Row-oriented LLM format: columns/headers = option names, rows = [{ label, values: [...] }]
+        const hdrs = (Array.isArray(raw.columns) ? raw.columns : (raw.headers as unknown[])).slice(0, 12);
+        const rowObjs = raw.rows.slice(0, 10).filter(isObj);
+        columns = rowObjs.map((r) => str(r.label ?? r.criterion ?? r.feature ?? r.name, 80) ?? '').filter(Boolean);
+        hdrs.forEach((h, idx) => {
+          const title = typeof h === 'string' ? str(h, 140) : isObj(h) ? str(h.title ?? h.label ?? h.name, 140) : undefined;
+          const value = typeof h === 'string' ? title : isObj(h) ? (str(h.value ?? h.id, 100) ?? title) : undefined;
+          if (!title || !value) return;
+          const cells = rowObjs.map((r) => {
+            const vals = Array.isArray(r.values) ? r.values : Array.isArray(r.cells) ? r.cells : [];
+            return clip(String(vals[idx] ?? ''), 200);
+          });
+          options.push({
+            value,
+            title,
+            ...(isObj(h) && str(h.subtitle, 160) ? { subtitle: str(h.subtitle, 160) } : {}),
+            ...(isObj(h) && bool(h.recommended) ? { recommended: true } : {}),
+            cells,
+          });
         });
       }
+
       if (!options.length) return undefined;
       const selectable = bool(raw.selectable);
       const id = safeKey(raw.id, 80);

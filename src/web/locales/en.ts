@@ -3244,6 +3244,18 @@ export const en: Messages = {
     moveDown: 'Move down',
     proposedFollowUp: 'Suggested follow-up:',
     fillComposer: 'Fill input box',
+    fallbackCardTitle: "This interactive card couldn't be displayed",
+    fallbackCanvasTitle: "This interactive view couldn't be displayed",
+    fallbackHint:
+      'The reply format was incomplete or exceeded the display limit. You can ask the member to fix it, retry the reply, or view the raw content.',
+    askToFix: 'Ask to fix',
+    retryReply: 'Retry reply',
+    showRaw: 'Show raw',
+    hideRaw: 'Hide raw',
+    fixCardPrompt: (name: string) =>
+      `@${name} The interactive card in your previous reply couldn't be displayed. Please fix its format and resend it.`,
+    fixCanvasPrompt: (name: string) =>
+      `@${name} The interactive view in your previous reply couldn't be displayed. Please fix it and resend it.`,
   },
   cliFeatures: {
     title: 'Subagents and workflows',
