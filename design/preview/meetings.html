@@ -1,0 +1,2870 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Harness Relay｜會議筆記 UI/UX 互動原型</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f4f4f5;
+      --surface-2: #ececee;
+      --sidebar: #f8f8f9;
+      --border: #e4e4e7;
+      --text: #18181b;
+      --muted: #71717a;
+      --primary: #18181b;
+      --primary-contrast: #ffffff;
+      --danger: #dc2626;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --info: #2563eb;
+      --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 24px rgb(0 0 0 / 0.06);
+      --mark: rgb(250 204 21 / 0.4);
+      --claude: #d97757;
+      --codex: #10a37f;
+      --grok: #7c5cff;
+      --radius: 14px;
+      --radius-sm: 12px;
+      --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+      --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+      --panel-width: 400px;
+      --studio-bg: #eef0f3;
+      color-scheme: light;
+    }
+
+    :root[data-theme='dark'] {
+      --bg: #212121;
+      --surface: #2b2b2d;
+      --surface-2: #343437;
+      --sidebar: #171717;
+      --border: #3a3a3d;
+      --text: #ececec;
+      --muted: #a1a1aa;
+      --primary: #ececec;
+      --primary-contrast: #18181b;
+      --danger: #f87171;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --info: #60a5fa;
+      --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 28px rgb(0 0 0 / 0.35);
+      --mark: rgb(250 204 21 / 0.28);
+      --studio-bg: #111113;
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: var(--font);
+      font-size: 15px;
+      line-height: 1.65;
+      color: var(--text);
+      background: var(--studio-bg);
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--info);
+      outline-offset: 2px;
+    }
+
+    /* Prototype Studio Bar */
+    .studio-bar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      overflow-x: auto;
+    }
+    .studio-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .studio-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .studio-steps {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+    .studio-pill {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      white-space: nowrap;
+      transition: background 150ms, border-color 150ms;
+    }
+    .studio-pill:hover { background: var(--surface); }
+    .studio-pill.on {
+      background: var(--primary);
+      color: var(--primary-contrast);
+      border-color: var(--primary);
+      font-weight: 600;
+    }
+    .studio-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .seg-mini {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg-mini button {
+      border: 0;
+      background: transparent;
+      padding: 3px 9px;
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .seg-mini button.on {
+      background: var(--bg);
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+    }
+
+    /* Stage */
+    .stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: stretch;
+      justify-content: center;
+      padding: 12px;
+      overflow: hidden;
+    }
+    .app-frame {
+      width: 100%;
+      max-width: 1360px;
+      height: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      display: flex;
+      overflow: hidden;
+      position: relative;
+      transition: max-width 200ms ease;
+    }
+    .app-frame.mobile {
+      max-width: 390px;
+      border-radius: 28px;
+      border-width: 6px;
+      border-color: #27272a;
+    }
+
+    /* Shared Buttons & Controls */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background 150ms, border-color 150ms, opacity 150ms;
+    }
+    .btn:hover:not(:disabled) { background: var(--surface); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn.primary {
+      background: var(--primary);
+      color: var(--primary-contrast);
+      border-color: var(--primary);
+    }
+    .btn.primary:hover:not(:disabled) { opacity: 0.9; background: var(--primary); }
+    .btn.ghost {
+      background: transparent;
+      border-color: transparent;
+    }
+    .btn.ghost:hover:not(:disabled) { background: var(--surface); border-color: var(--border); }
+    .btn.sm { min-height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 10px; }
+    .btn.danger-text { color: var(--danger); }
+    .btn.danger-text:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); border-color: transparent; }
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      position: relative;
+      flex: none;
+    }
+    .icon-btn:hover { background: var(--surface); color: var(--text); }
+    .link-btn {
+      border: 0;
+      background: none;
+      padding: 0;
+      color: var(--text);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      font-size: 13px;
+    }
+    .app-frame.mobile .btn,
+    .app-frame.mobile .icon-btn,
+    .app-frame.mobile .seg-btn {
+      min-height: 44px;
+    }
+    .app-frame.mobile .icon-btn { width: 44px; height: 44px; }
+    .app-frame.mobile .btn.dialog-close { min-height: 30px; }
+
+    .ico {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; line-height: 1.5; }
+    .caption { font-size: 12px; line-height: 1.45; }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 256px;
+      flex: none;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 20;
+    }
+    .app-frame.mobile .sidebar {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 85%;
+      max-width: 310px;
+      transform: translateX(-100%);
+      transition: transform 200ms ease;
+      box-shadow: var(--shadow);
+    }
+    .app-frame.mobile.drawer-open .sidebar { transform: translateX(0); }
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgb(0 0 0 / 0.4);
+      z-index: 15;
+    }
+    .app-frame.mobile.drawer-open .drawer-scrim { display: block; }
+
+    .sidebar-top { padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 10px; }
+    .brand-row { display: flex; align-items: center; gap: 6px; }
+    .brand-home {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14.5px;
+      background: none;
+      border: 0;
+      padding: 4px 6px;
+      border-radius: 10px;
+      margin-right: auto;
+    }
+    .brand-home:hover { background: var(--surface); }
+    .bell-badge {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--warn);
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+
+    /* Split New Chat Button (design 8.4) */
+    .split-wrap { position: relative; display: flex; width: 100%; }
+    .split-main {
+      flex: 1;
+      border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+      border-right: 1px solid color-mix(in srgb, var(--primary-contrast) 22%, transparent);
+      min-height: 38px;
+    }
+    .split-more {
+      width: 40px;
+      padding: 0;
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      border-left: 0;
+      min-height: 38px;
+    }
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      right: 0;
+      min-width: 268px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 6px;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .dropdown-menu.align-right { left: auto; right: 0; min-width: 210px; }
+    .dropdown-menu[hidden] { display: none; }
+    .menu-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      width: 100%;
+    }
+    .menu-item:hover { background: var(--surface); }
+    .menu-item.featured { background: color-mix(in srgb, var(--info) 8%, transparent); }
+    .menu-item.featured:hover { background: color-mix(in srgb, var(--info) 14%, transparent); }
+    .menu-item .ico { margin-top: 2px; color: var(--muted); }
+    .menu-item.featured .ico { color: var(--info); }
+    .menu-item-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .menu-item-title { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .menu-item-hint { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+    .menu-item.danger { color: var(--danger); }
+    .menu-item.danger .ico { color: var(--danger); }
+
+    .sidebar-search {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 10px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13.5px;
+      text-align: left;
+    }
+    .sidebar-search:hover { background: var(--surface); color: var(--text); }
+
+    .sidebar-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .sec-head {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 0 8px;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sec-empty { font-size: 12.5px; color: var(--muted); padding: 2px 8px; line-height: 1.45; }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 7px 8px;
+      border-radius: 10px;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      font-size: 13.5px;
+      min-height: 36px;
+    }
+    .nav-item:hover { background: var(--surface); }
+    .nav-item.active { background: var(--surface-2); font-weight: 600; }
+    .nav-item.indent { padding-left: 24px; }
+    .nav-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-meta { font-size: 12px; color: var(--muted); flex: none; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+    .status-dot.rec { background: var(--danger); animation: pulse 1.4s infinite; }
+    .status-dot.warn { background: var(--warn); }
+    .status-dot.ok { background: var(--ok); }
+    .status-dot.info { background: var(--info); }
+    .status-dot.muted { background: var(--muted); }
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.86); } }
+
+    .sidebar-foot {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .member-dots { display: inline-flex; align-items: center; gap: 5px; }
+    .m-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+    /* Main Column */
+    .main-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--bg);
+    }
+
+    /* Global Recording Strip (Cross-chat) */
+    .global-rec-strip {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 16px;
+      min-height: 40px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .global-rec-strip[hidden] { display: none; }
+    .global-rec-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .global-rec-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .global-rec-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+    .app-frame.mobile .global-rec-strip { padding: 6px 12px; flex-wrap: wrap; }
+
+    /* Mobile Header Band */
+    .mobile-menu-btn { display: none; }
+    .app-frame.mobile .mobile-menu-btn { display: inline-flex; }
+
+    /* Home View */
+    .home-view {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      gap: 16px;
+      overflow-y: auto;
+    }
+    .home-view[hidden] { display: none; }
+    .home-view h1 { font-size: 28px; line-height: 1.35; margin: 0; }
+    .home-split { display: inline-flex; position: relative; }
+    .home-split .btn.primary { min-height: 42px; padding: 0 18px; }
+    .home-split .split-more { width: 42px; padding: 0; }
+    .home-hint-card {
+      margin-top: 12px;
+      width: min(100%, 480px);
+      text-align: left;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* Project Board View */
+    .board-view {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .board-view[hidden] { display: none; }
+    .board-head { display: flex; flex-direction: column; gap: 6px; }
+    .board-kicker { color: var(--info); font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .board-head h1 { margin: 0; font-size: 22px; line-height: 1.35; }
+    .board-cols {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .app-frame.mobile .board-cols { grid-template-columns: 1fr; }
+    .board-col {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .board-col-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .task-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 13px;
+    }
+    .task-card.fresh {
+      border-color: var(--info);
+      animation: cardPop 300ms ease;
+    }
+    @keyframes cardPop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+    /* Chat Split Workspace */
+    .chat-workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+    .chat-workspace[hidden] { display: none; }
+    .chat-pane {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    /* Chat Header */
+    .chat-head {
+      flex: none;
+      padding: 10px 18px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--bg);
+    }
+    .app-frame.mobile .chat-head { padding: 8px 12px; }
+    .chat-head-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .chat-title {
+      font-weight: 700;
+      font-size: 15.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-right: auto;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .badge.info { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); background: color-mix(in srgb, var(--info) 8%, transparent); }
+    .badge.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+    .chat-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+    .head-btn.on {
+      background: var(--surface-2);
+      border-color: var(--border);
+      font-weight: 600;
+    }
+    .app-frame.mobile .head-btn .btn-label { display: none; }
+
+    .chat-head-sub {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .chat-head-sub::-webkit-scrollbar { display: none; }
+    .team-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px 2px 4px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      white-space: nowrap;
+      background: var(--bg);
+    }
+    .avatar {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--accent, var(--muted));
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      flex: none;
+    }
+
+    /* Chat Messages */
+    .messages {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 18px 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .messages-inner {
+      width: 100%;
+      max-width: 740px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .app-frame.mobile .messages { padding: 14px 12px 20px; }
+
+    /* Compact Meeting Card in Chat Stream */
+    .meeting-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .meeting-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .meeting-card-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14.5px;
+    }
+    .meeting-card-snippet {
+      font-size: 13.5px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .meeting-card-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Messages */
+    .msg-user {
+      align-self: flex-end;
+      max-width: 82%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px 16px 4px 16px;
+      padding: 10px 14px;
+      font-size: 14.5px;
+      white-space: pre-wrap;
+    }
+    .msg-agent {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .msg-agent-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+    }
+    .msg-agent-name { font-weight: 700; color: var(--accent); }
+    .msg-agent-body {
+      font-size: 15px;
+      line-height: 1.7;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg-agent-body h3 { margin: 4px 0 0; font-size: 15.5px; }
+    .msg-agent-body ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+    .ts-jump {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 7px;
+      margin-left: 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--info);
+      vertical-align: baseline;
+    }
+    .ts-jump:hover { background: color-mix(in srgb, var(--info) 12%, transparent); border-color: var(--info); }
+
+    /* Result Card (design §4) */
+    .result-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .result-file {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .result-preview {
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--muted);
+      border-left: 2px solid var(--border);
+      padding-left: 10px;
+    }
+
+    /* Decision Card (design §4: single amber highlight) */
+    .decision-card {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--warn);
+      border-radius: var(--radius);
+      background: var(--bg);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: var(--shadow);
+    }
+    .decision-card.resolved {
+      border-left-color: var(--border);
+      box-shadow: none;
+      background: var(--surface);
+    }
+    .decision-card h4 { margin: 0; font-size: 15.5px; }
+    .decision-meta {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 12px;
+      font-size: 13px;
+      margin: 0;
+    }
+    .decision-meta dt { color: var(--muted); }
+    .decision-meta dd { margin: 0; }
+
+    /* Follow-through Handoff Bar (Board + Schedule) */
+    .handoff-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .handoff-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .todo-check-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .todo-check {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 13.5px;
+      cursor: pointer;
+    }
+
+    /* Member Status Row (design §3 & §4) */
+    .member-status-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-height: 32px;
+      padding: 0 20px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      font-size: 13px;
+      max-width: 780px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .member-status-row[hidden] { display: none; }
+    .member-pill { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .member-pill b { color: var(--accent); font-weight: 600; }
+
+    /* Composer Dock */
+    .composer-dock {
+      flex: none;
+      padding: 6px 18px 12px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .app-frame.mobile .composer-dock { padding: 6px 12px 10px; }
+    .composer-inner {
+      width: 100%;
+      max-width: 740px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .composer-context {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 28px;
+      font-size: 12.5px;
+      color: var(--muted);
+      gap: 8px;
+    }
+    .decision-reminder {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 0;
+      background: none;
+      font-size: 12.5px;
+      color: var(--warn);
+      font-weight: 600;
+      padding: 2px 4px;
+    }
+    .composer-box {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 6px 8px;
+      background: var(--bg);
+    }
+    .composer-box:focus-within { border-color: var(--text); }
+    .composer-box textarea {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      resize: none;
+      min-height: 36px;
+      max-height: 140px;
+      padding: 7px 4px;
+      line-height: 1.45;
+      font-size: 14.5px;
+      outline: none;
+    }
+
+    /* Panel Divider */
+    .panel-divider {
+      width: 6px;
+      flex: none;
+      cursor: col-resize;
+      background: transparent;
+      border-left: 1px solid var(--border);
+      transition: background 150ms;
+    }
+    .panel-divider:hover, .panel-divider.dragging { background: color-mix(in srgb, var(--info) 35%, transparent); }
+    .panel-divider[hidden] { display: none; }
+    .app-frame.mobile .panel-divider { display: none; }
+
+    /* Right Meeting Side Panel */
+    .meeting-panel {
+      width: var(--panel-width);
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--bg);
+      position: relative;
+    }
+    .meeting-panel[hidden] { display: none; }
+    .app-frame.mobile .meeting-panel {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      z-index: 30;
+    }
+
+    .panel-head {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      min-height: 50px;
+    }
+    .panel-head h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .panel-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Pre-meeting Cards & Warnings */
+    .info-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .info-box.warn {
+      border-left: 4px solid var(--warn);
+      background: color-mix(in srgb, var(--warn) 8%, var(--bg));
+    }
+    .info-box.error {
+      border-left: 4px solid var(--danger);
+      background: color-mix(in srgb, var(--danger) 7%, var(--bg));
+    }
+    .info-box-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .sim-picker {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px dashed var(--border);
+      background: var(--surface);
+    }
+    .sim-picker select {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      padding: 4px 8px;
+      font-size: 12.5px;
+    }
+
+    /* Live Controls Bar */
+    .live-bar {
+      flex: none;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .live-bar-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .live-clock {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .vu-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .vu-item { display: inline-flex; align-items: center; gap: 5px; }
+    .vu-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+    .vu-bars i {
+      display: block;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--ok);
+      height: 4px;
+      transition: height 180ms ease;
+    }
+    .vu-bars.silent i { background: var(--border); height: 3px !important; }
+    .live-actions { display: flex; align-items: center; gap: 6px; position: relative; }
+
+    /* Segmented Control inside Panel */
+    .seg-tabs {
+      flex: none;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .seg-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 10px;
+      padding: 6px 8px;
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .seg-btn:hover { background: var(--surface); color: var(--text); }
+    .seg-btn.on {
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Transcript List */
+    .transcript-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 10px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .seg-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .seg-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: border-color 150ms, background 150ms;
+    }
+    .seg-card.me { background: var(--surface); }
+    .seg-card.starred { border-color: var(--info); }
+    .seg-card.mention { border-left: 3px solid var(--info); }
+    .seg-card.flash {
+      animation: flashHighlight 1.6s ease;
+    }
+    @keyframes flashHighlight {
+      0%, 30% { background: color-mix(in srgb, var(--info) 18%, var(--bg)); border-color: var(--info); }
+      100% { background: var(--bg); }
+    }
+    .seg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .seg-speaker { font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+    .seg-text { font-size: 13.5px; line-height: 1.6; }
+    .seg-foot {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .seg-action {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 8px;
+      padding: 3px 8px;
+      font-size: 12px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .seg-action:hover { color: var(--text); background: var(--surface); }
+    .seg-action.on { color: var(--info); border-color: var(--info); background: color-mix(in srgb, var(--info) 8%, var(--bg)); font-weight: 600; }
+    .gap-line {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+    }
+
+    /* Scratchpad & Context */
+    .notes-pad {
+      flex: 1;
+      min-height: 240px;
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      background: var(--bg);
+      resize: vertical;
+      line-height: 1.7;
+      font-size: 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+    .field label { font-weight: 600; font-size: 12.5px; color: var(--muted); }
+    .field input, .field textarea {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: var(--bg);
+      font-size: 13.5px;
+    }
+
+    /* Modals (Inbox, Summary Confirm, Share, Discard) */
+    .modal-scrim {
+      position: absolute;
+      inset: 0;
+      background: rgb(0 0 0 / 0.42);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-scrim[hidden] { display: none; }
+    .modal {
+      width: min(100%, 480px);
+      max-height: 88%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .app-frame.mobile .modal-scrim { align-items: flex-end; padding: 0; }
+    .app-frame.mobile .modal {
+      width: 100%;
+      max-height: 90%;
+      border-radius: 18px 18px 0 0;
+    }
+    .modal-head {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .modal-head h3 { margin: 0; font-size: 16px; }
+    .modal-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 14px;
+    }
+    .modal-foot {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .choice-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    .choice-card.on { border-color: var(--primary); background: var(--surface); }
+    .choice-card input { margin-top: 4px; }
+
+    /* Inline Toast */
+    .inline-ok {
+      font-size: 12.5px;
+      color: var(--ok);
+      font-weight: 600;
+    }
+    .spinner {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      border-top-color: var(--info);
+      animation: spin 0.8s linear infinite;
+      display: inline-block;
+      flex: none;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .progress-bar {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .progress-bar > span {
+      display: block;
+      height: 100%;
+      background: var(--info);
+      transition: width 220ms ease;
+    }
+  </style>
+</head>
+<body>
+  <!-- Prototype Studio Controls -->
+  <header class="studio-bar" aria-label="原型預覽控制列">
+    <div class="studio-title">
+      <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="9" cy="16" r="6" fill="var(--claude)"/>
+        <circle cx="23" cy="10" r="5" fill="var(--codex)"/>
+        <circle cx="23" cy="23" r="5" fill="var(--grok)"/>
+      </svg>
+      <span>會議筆記 UI/UX 原型</span>
+      <span class="studio-badge">對齊設計語言 v1</span>
+    </div>
+    <nav class="studio-steps" aria-label="流程階段切換">
+      <button type="button" class="studio-pill" data-stage="entry">1. 多元入口</button>
+      <button type="button" class="studio-pill" data-stage="prep">2. 會前準備</button>
+      <button type="button" class="studio-pill on" data-stage="live">3. 會中協作</button>
+      <button type="button" class="studio-pill" data-stage="strip">4. 跨頁錄音條</button>
+      <button type="button" class="studio-pill" data-stage="deliver">5. 會後交付閉環</button>
+    </nav>
+    <div class="studio-controls">
+      <div class="seg-mini" role="group" aria-label="裝置寬度">
+        <button type="button" class="on" data-viewport="desktop">桌機</button>
+        <button type="button" data-viewport="mobile">手機 390</button>
+      </div>
+      <div class="seg-mini" role="group" aria-label="深淺色外觀">
+        <button type="button" class="on" data-theme="light">淺色</button>
+        <button type="button" data-theme="dark">深色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="app-frame" id="appFrame">
+      <div class="drawer-scrim" id="drawerScrim"></div>
+
+      <!-- Sidebar (design §8.4) -->
+      <aside class="sidebar" aria-label="側邊欄">
+        <div class="sidebar-top">
+          <div class="brand-row">
+            <button type="button" class="brand-home" id="goHome">
+              <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+                <circle cx="9" cy="16" r="6" fill="var(--claude)"/>
+                <circle cx="23" cy="10" r="5" fill="var(--codex)"/>
+                <circle cx="23" cy="23" r="5" fill="var(--grok)"/>
+              </svg>
+              <span>Harness Relay</span>
+            </button>
+            <button type="button" class="icon-btn" id="openInbox" aria-label="開啟通知收件匣（2 則提醒）" title="通知收件匣">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span class="bell-badge" id="inboxBadge">2</span>
+            </button>
+          </div>
+
+          <!-- Split New Chat button + ▾ menu -->
+          <div class="split-wrap">
+            <button type="button" class="btn primary split-main" id="newChatBtn">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <span>新對話</span>
+            </button>
+            <button type="button" class="btn primary split-more" id="splitMenuBtn" aria-label="其他新增" aria-expanded="false">
+              <svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="dropdown-menu" id="splitMenu" hidden role="menu">
+              <button type="button" class="menu-item featured" data-create="meeting" role="menuitem">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
+                <span class="menu-item-body">
+                  <span class="menu-item-title">新會議筆記 <span class="badge info">新入口</span></span>
+                  <span class="menu-item-hint">聽取通話並整理摘要、決定與待辦，不加入任何 bot</span>
+                </span>
+              </button>
+              <button type="button" class="menu-item" data-create="project" role="menuitem">
+                <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>
+                <span class="menu-item-body">
+                  <span class="menu-item-title">新專案</span>
+                  <span class="menu-item-hint">一個複雜任務拆成數個子任務（對話），共用目標和看板</span>
+                </span>
+              </button>
+              <button type="button" class="menu-item" data-create="schedule" role="menuitem">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                <span class="menu-item-body">
+                  <span class="menu-item-title">新自動任務</span>
+                  <span class="menu-item-hint">在設定的時間，或有新郵件、檔案時，交給團隊做</span>
+                </span>
+              </button>
+              <button type="button" class="menu-item" data-create="group" role="menuitem">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"/><path d="M12 11v6M9 14h6"/></svg>
+                <span class="menu-item-body">
+                  <span class="menu-item-title">新群組</span>
+                  <span class="menu-item-hint">整理不在專案裡的對話，對話之間不分享任何東西</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <button type="button" class="sidebar-search" id="searchHintBtn">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span>搜尋對話與會議</span>
+          </button>
+        </div>
+
+        <nav class="sidebar-list" aria-label="對話列表">
+          <section>
+            <div class="sec-head">已釘選</div>
+            <div class="sec-empty">還沒有釘選的對話。在對話的選單選「釘選」。</div>
+          </section>
+
+          <section>
+            <div class="sec-head">專案</div>
+            <button type="button" class="nav-item" id="navBoard">
+              <svg class="ico" style="color:var(--info)" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>
+              <span class="nav-item-label">Q4 產品上線</span>
+              <span class="nav-meta" id="boardProgressBadge">2/5</span>
+            </button>
+            <button type="button" class="nav-item indent active" id="navMeetingChat">
+              <span class="nav-item-label" id="sidebarMeetingTitle">Q4 產品週會</span>
+              <span class="status-dot rec" id="sidebarRecDot" title="正在記錄會議"></span>
+              <span class="status-dot warn" id="sidebarWarnDot" hidden title="需要你決定"></span>
+            </button>
+            <button type="button" class="nav-item indent" id="navOtherChat">
+              <span class="nav-item-label">首頁文案與報價核對</span>
+            </button>
+          </section>
+
+          <section>
+            <div class="sec-head">群組</div>
+            <div class="sec-empty">還沒有群組。在「新對話」旁的選單選「新群組」。</div>
+          </section>
+
+          <section>
+            <div class="sec-head">對話</div>
+            <div class="sec-empty">對話都在專案或群組裡。</div>
+          </section>
+        </nav>
+
+        <footer class="sidebar-foot">
+          <span class="member-dots" title="可用的成員：Claude、Codex、Grok">
+            <span class="m-dot" style="background:var(--claude)"></span>
+            <span class="m-dot" style="background:var(--codex)"></span>
+            <span class="m-dot" style="background:var(--grok)"></span>
+            <span>3 位成員可用</span>
+          </span>
+          <span>設定</span>
+        </footer>
+      </aside>
+
+      <!-- Main Column -->
+      <div class="main-col">
+        <!-- Global Cross-Chat Recording Strip -->
+        <div class="global-rec-strip" id="globalRecStrip" hidden role="status" aria-live="polite">
+          <div class="global-rec-left">
+            <span class="status-dot rec" id="stripDot"></span>
+            <span class="global-rec-title" id="stripLabel">正在記錄：Q4 產品週會</span>
+            <span class="mono muted" id="stripClock">06:24</span>
+          </div>
+          <div class="global-rec-actions">
+            <button type="button" class="btn sm" id="stripBackBtn">回到會議</button>
+            <button type="button" class="btn sm ghost" id="stripPauseBtn">暫停</button>
+            <button type="button" class="btn sm primary" id="stripFinishBtn">結束並整理</button>
+          </div>
+        </div>
+
+        <!-- Home View (Stage 1: Entry) -->
+        <section class="home-view" id="homeView" hidden>
+          <svg width="64" height="64" viewBox="0 0 32 32" aria-hidden="true">
+            <circle cx="9" cy="16" r="6" fill="var(--claude)"/>
+            <circle cx="23" cy="10" r="5" fill="var(--codex)"/>
+            <circle cx="23" cy="23" r="5" fill="var(--grok)"/>
+          </svg>
+          <h1>把任務交給一支 AI 團隊</h1>
+          <div class="home-split">
+            <button type="button" class="btn primary split-main" id="homeStartBtn">開始新對話</button>
+            <button type="button" class="btn primary split-more" id="homeSplitBtn" aria-label="其他新增">
+              <svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="dropdown-menu" id="homeSplitMenu" hidden role="menu">
+              <button type="button" class="menu-item featured" data-create="meeting" role="menuitem">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
+                <span class="menu-item-body">
+                  <span class="menu-item-title">新會議筆記</span>
+                  <span class="menu-item-hint">聽取通話並整理摘要、決定與待辦，不加入任何 bot</span>
+                </span>
+              </button>
+              <button type="button" class="menu-item" data-create="project" role="menuitem">
+                <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>
+                <span class="menu-item-body">
+                  <span class="menu-item-title">新專案</span>
+                  <span class="menu-item-hint">一個複雜任務拆成數個子任務（對話），共用目標和看板</span>
+                </span>
+              </button>
+              <button type="button" class="menu-item" data-create="schedule" role="menuitem">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                <span class="menu-item-body">
+                  <span class="menu-item-title">新自動任務</span>
+                  <span class="menu-item-hint">在設定的時間，或有新郵件、檔案時，交給團隊做</span>
+                </span>
+              </button>
+            </div>
+          </div>
+          <div class="home-hint-card">
+            <div>
+              <div class="caption muted">即將開始的會議 · 14:00 · Google Meet</div>
+              <strong>Q4 產品週會（4 位與會者）</strong>
+            </div>
+            <button type="button" class="btn primary sm" id="homeQuickMeetingBtn">開始做筆記</button>
+          </div>
+          <p class="small muted">也可以按左上角鈴鐺看收件匣的行事曆提醒，或在任何對話頂列按「會議」展開側邊面板。</p>
+        </section>
+
+        <!-- Project Board View (Stage 4: Cross-chat strip + Post-meeting board cards) -->
+        <section class="board-view" id="boardView" hidden>
+          <div class="board-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button type="button" class="icon-btn mobile-menu-btn" data-open-drawer aria-label="開啟選單">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+              </button>
+              <span class="board-kicker">
+                <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>
+                專案看板
+              </span>
+            </div>
+            <h1>Q4 產品上線</h1>
+            <p class="small muted" style="margin:0;">資料夾：<span class="mono">q4-product-launch</span> · 在這裡追蹤會後轉進來的待辦卡片，切回會議只需按上方錄音條的「回到會議」。</p>
+          </div>
+
+          <div class="board-cols">
+            <div class="board-col">
+              <div class="board-col-head"><span class="status-dot muted"></span> 待辦 <span class="muted" id="todoColCount">2</span></div>
+              <div id="boardTodoCards" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="task-card">
+                  <strong>確認定價頁 FAQ 英文版</strong>
+                  <span class="caption muted">負責：首頁文案與報價核對</span>
+                </div>
+                <div class="task-card">
+                  <strong>補上新版安裝畫面截圖</strong>
+                  <span class="caption muted">負責：尚未納入任務</span>
+                </div>
+              </div>
+            </div>
+            <div class="board-col">
+              <div class="board-col-head"><span class="status-dot info"></span> 進行中 <span class="muted">1</span></div>
+              <div class="task-card">
+                <strong>整理本週產品週會決策與報價</strong>
+                <span class="caption muted">負責：Q4 產品週會</span>
+              </div>
+            </div>
+            <div class="board-col">
+              <div class="board-col-head"><span class="status-dot ok"></span> 完成 <span class="muted">2</span></div>
+              <div class="task-card">
+                <strong>完成三家供應商初版報價收集</strong>
+                <span class="caption muted">負責：首頁文案與報價核對</span>
+              </div>
+              <div class="task-card">
+                <strong>建立 Q4 發行檢查清單</strong>
+                <span class="caption muted">負責：Q4 產品週會</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Chat + Meeting Split Workspace -->
+        <div class="chat-workspace" id="chatWorkspace">
+          <section class="chat-pane">
+            <header class="chat-head">
+              <div class="chat-head-top">
+                <button type="button" class="icon-btn mobile-menu-btn" data-open-drawer aria-label="開啟選單">
+                  <svg class="ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                </button>
+                <span class="chat-title" id="chatTitle">Q4 產品週會</span>
+                <span class="badge danger" id="fullAccessBadge" hidden>完全存取</span>
+                <div class="chat-head-actions">
+                  <button type="button" class="btn sm ghost head-btn" id="openShareBtn" title="分享對話">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6 12 2 8 6"/><path d="M12 2v13"/></svg>
+                    <span class="btn-label">分享</span>
+                  </button>
+                  <button type="button" class="btn sm head-btn on" id="toggleMeetingPanelBtn" aria-pressed="true" title="開啟或收起會議面板">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
+                    <span class="btn-label">會議</span>
+                  </button>
+                </div>
+              </div>
+              <div class="chat-head-sub">
+                <span class="team-chip" style="--accent:var(--claude)"><span class="avatar">C</span>@Claude</span>
+                <span class="team-chip" style="--accent:var(--codex)"><span class="avatar">X</span>@Codex</span>
+                <span class="team-chip" style="--accent:var(--grok)"><span class="avatar">G</span>@Grok</span>
+                <button type="button" class="badge info" id="chatProjectBadge" title="打開專案看板">
+                  Q4 產品上線
+                </button>
+              </div>
+            </header>
+
+            <div class="messages" id="messagesScroll">
+              <div class="messages-inner" id="messagesInner"></div>
+            </div>
+
+            <div class="member-status-row" id="memberStatusRow" hidden role="status" aria-live="polite"></div>
+
+            <div class="composer-dock">
+              <div class="composer-inner">
+                <div class="composer-context">
+                  <span id="composerRoute">接下來由全隊回答 · 送出時會附帶最新逐字稿</span>
+                  <button type="button" class="decision-reminder" id="decisionReminderBtn" hidden>
+                    <span class="status-dot warn"></span>
+                    <span>還有 1 件事等你決定 ›</span>
+                  </button>
+                </div>
+                <form class="composer-box" id="composerForm">
+                  <button type="button" class="icon-btn" title="附加檔案" aria-label="附加檔案">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                  </button>
+                  <textarea id="composerInput" rows="1" placeholder="開會中隨時問團隊，或點右側逐字稿的「問團隊」…"></textarea>
+                  <button type="button" class="icon-btn" title="短語音輸入" aria-label="短語音輸入">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                  </button>
+                  <button type="submit" class="btn primary sm" id="sendBtn">送出</button>
+                </form>
+              </div>
+            </div>
+          </section>
+
+          <div class="panel-divider" id="panelDivider" title="拖曳調整會議面板寬度"></div>
+
+          <!-- Right Meeting Side Panel -->
+          <aside class="meeting-panel" id="meetingPanel" aria-label="會議筆記面板">
+            <header class="panel-head">
+              <h2>
+                <svg class="ico" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
+                <span>會議筆記</span>
+              </h2>
+              <button type="button" class="btn sm dialog-close" id="closeMeetingPanelBtn">關閉</button>
+            </header>
+
+            <!-- Live Bar (shown while recording / paused / ended) -->
+            <div class="live-bar" id="liveBar" hidden>
+              <div class="live-bar-top">
+                <div class="live-clock">
+                  <span class="status-dot rec" id="liveDot"></span>
+                  <span id="liveStatusText">正在記錄</span>
+                  <span class="mono" id="liveTimer">06:24</span>
+                </div>
+                <div class="live-actions">
+                  <button type="button" class="btn sm" id="pauseBtn">暫停</button>
+                  <button type="button" class="btn sm primary" id="finishBtn">結束並整理</button>
+                  <button type="button" class="icon-btn" id="panelMoreBtn" aria-label="會議更多動作" aria-expanded="false">
+                    <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></svg>
+                  </button>
+                  <div class="dropdown-menu align-right" id="panelMoreMenu" hidden>
+                    <button type="button" class="menu-item" id="moreCopyNotice">
+                      <span class="menu-item-body"><span class="menu-item-title">複製告知文字</span></span>
+                    </button>
+                    <button type="button" class="menu-item" id="moreImportBtn">
+                      <span class="menu-item-body"><span class="menu-item-title">匯入平台逐字稿（Teams / Meet / Zoom）</span></span>
+                    </button>
+                    <div class="menu-sep"></div>
+                    <button type="button" class="menu-item danger" id="moreDiscardBtn">
+                      <span class="menu-item-body"><span class="menu-item-title">捨棄逐字稿</span></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="vu-group" id="vuGroup">
+                <span class="vu-item">我 <span class="vu-bars" id="vuMe"><i></i><i></i><i></i><i></i></span></span>
+                <span class="vu-item">對方 <span class="vu-bars" id="vuThem"><i></i><i></i><i></i><i></i></span></span>
+                <span class="caption muted" style="margin-left:auto;" id="audioModeBadge">雙聲道本機轉寫</span>
+              </div>
+              <div class="info-box warn" id="silentThemWarn" hidden>
+                <div><strong>沒有聽到對方聲音</strong>：已聽到你的麥克風，但會議聲音持續靜音。請到「系統設定 → 隱私權與安全性 → 僅限系統錄音」確認已允許 Harness Relay。</div>
+                <div class="info-box-row">
+                  <button type="button" class="btn sm" id="dismissSilentWarn">我知道了</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel Tabs (Live / Ended) -->
+            <div class="seg-tabs" id="panelTabs" role="tablist" hidden>
+              <button type="button" class="seg-btn on" role="tab" aria-selected="true" data-tab="transcript">即時逐字稿</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="notes">我的速記</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="context">會議背景</button>
+            </div>
+
+            <!-- Panel Dynamic Body -->
+            <div class="panel-body" id="panelBody"></div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Inbox Modal -->
+      <div class="modal-scrim" id="inboxModal" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inboxTitle">
+          <header class="modal-head">
+            <h3 id="inboxTitle">通知收件匣</h3>
+            <button type="button" class="btn sm dialog-close" data-close-modal="inboxModal">關閉</button>
+          </header>
+          <div class="modal-body">
+            <div class="caption muted" style="font-weight:600;">即將開始的會議（行事曆）</div>
+            <div class="info-box">
+              <div class="info-box-row">
+                <strong>Q4 產品週會</strong>
+                <span class="badge info">5 分鐘後 · Google Meet</span>
+              </div>
+              <div class="small muted">與會者：怡君、柏安、思妤、你 · 議程：報價比較與發佈日期確認</div>
+              <div class="info-box-row">
+                <span class="caption muted">開啟後絕不自動啟動麥克風</span>
+                <button type="button" class="btn primary sm" id="inboxStartMeeting">開始做筆記</button>
+              </div>
+            </div>
+            <div class="caption muted" style="font-weight:600;margin-top:4px;">團隊通知</div>
+            <div class="info-box">
+              <div class="info-box-row">
+                <strong>首頁文案與報價核對</strong>
+                <span class="caption muted">12 分鐘前</span>
+              </div>
+              <div class="small muted">團隊已完成三家報價初稿，檔案已放在專案資料夾。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Summary Confirm Modal -->
+      <div class="modal-scrim" id="summaryModal" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="summaryTitle">
+          <header class="modal-head">
+            <h3 id="summaryTitle">結束錄音並整理會議筆記</h3>
+            <button type="button" class="btn sm dialog-close" data-close-modal="summaryModal">關閉</button>
+          </header>
+          <div class="modal-body">
+            <p class="small muted" style="margin:0;">會立即停止麥克風與會議聲音擷取，並整合你的速記、標記重點與逐字稿產出附時間戳的摘要。</p>
+            <div class="field">
+              <label>由誰整理</label>
+              <label class="choice-card on" id="runnerTeamCard">
+                <input type="radio" name="runner" value="team" checked>
+                <span><strong>整個團隊協作整理</strong><br><span class="caption muted">多角度核對決定與待辦，並產出摘要檔與待確認寄件</span></span>
+              </label>
+              <label class="choice-card" id="runnerLeadCard">
+                <input type="radio" name="runner" value="lead">
+                <span><strong>首席成員快速整理</strong><br><span class="caption muted">速度較快、用量較省，直接交出重點摘要與待辦</span></span>
+              </label>
+            </div>
+            <div class="field">
+              <label for="summaryTemplate">摘要格式</label>
+              <select id="summaryTemplate" style="border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--bg);">
+                <option value="onepage">一頁摘要、關鍵決定與待辦（預設）</option>
+                <option value="decisions">決策紀錄與風險追蹤</option>
+                <option value="client">客戶會議跟進信件版</option>
+              </select>
+            </div>
+          </div>
+          <footer class="modal-foot">
+            <button type="button" class="btn" id="endOnlyBtn">先結束，稍後整理</button>
+            <button type="button" class="btn primary" id="confirmSummarizeBtn">開始整理</button>
+          </footer>
+        </div>
+      </div>
+
+      <!-- Share Modal (excludes raw transcript by default) -->
+      <div class="modal-scrim" id="shareModal" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+          <header class="modal-head">
+            <h3 id="shareTitle">把這份會議摘要分享出去</h3>
+            <button type="button" class="btn sm dialog-close" data-close-modal="shareModal">關閉</button>
+          </header>
+          <div class="modal-body">
+            <p class="small muted" style="margin:0;">有連結的人可以看到整理後的摘要與對話內容。連結不會被搜尋到，副本上的所有按鈕皆為停用。</p>
+            <label class="choice-card on">
+              <input type="checkbox" checked disabled>
+              <span><strong>包含會議摘要與成果檔</strong><br><span class="caption muted">2026-12-03-Q4產品週會摘要.md</span></span>
+            </label>
+            <label class="choice-card" id="includeTranscriptWrap">
+              <input type="checkbox" id="includeTranscriptCheck">
+              <span><strong>一併納入原始逐字稿與我的速記</strong><br><span class="caption muted">預設不勾選：逐字稿包含其他與會者的原話發言</span></span>
+            </label>
+            <div class="info-box" id="shareResultBox" hidden>
+              <div class="info-box-row">
+                <strong>分享連結已建立</strong>
+                <span class="inline-ok" id="shareCopyFeedback"></span>
+              </div>
+              <div class="mono small" style="word-break:break-all;">https://relay.example/share/q4-weekly-20261203</div>
+            </div>
+          </div>
+          <footer class="modal-foot">
+            <button type="button" class="btn" data-close-modal="shareModal">取消</button>
+            <button type="button" class="btn primary" id="createShareBtn">建立分享連結</button>
+          </footer>
+        </div>
+      </div>
+
+      <!-- Discard Transcript Confirm Modal -->
+      <div class="modal-scrim" id="discardModal" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="discardTitle">
+          <header class="modal-head">
+            <h3 id="discardTitle">捨棄這場會議的原始逐字稿？</h3>
+            <button type="button" class="btn sm dialog-close" data-close-modal="discardModal">關閉</button>
+          </header>
+          <div class="modal-body">
+            <p style="margin:0;">原始逐字稿與我的速記會立即刪除，無法復原。</p>
+            <p class="small muted" style="margin:0;">已經產出的摘要檔案、成員工作紀錄與長期記憶不會一起刪除。</p>
+          </div>
+          <footer class="modal-foot">
+            <button type="button" class="btn" id="cancelDiscardBtn" data-close-modal="discardModal">取消</button>
+            <button type="button" class="btn primary" style="background:var(--danger);border-color:var(--danger);color:#fff;" id="confirmDiscardBtn">捨棄逐字稿</button>
+          </footer>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const INITIAL_SEGMENTS = [
+        { id: 's1', speaker: '對方', time: '01:15', text: '大家午安，今天主要確認兩件事：三家雲端供應商的報價比較，以及 Q4 公開上線的時間點。', starred: false, mention: false },
+        { id: 's2', speaker: '我', time: '02:04', text: '報價表我們剛剛整理完初版，方案 B 的每小時成本最低，但需要確認法務對資料留存的條款。', starred: true, mention: false },
+        { id: 's3', speaker: '對方', time: '03:42', text: '好，那柏安這邊下週三中午前補上三家報價的最終比較表，並標出資料留存差異。', starred: true, mention: false },
+        { id: 's4', speaker: '對方', time: '05:10', text: '對了，你覺得我們 12 月 18 日直接對外發布，還是先給現有使用者試用一週比較穩妥？', starred: false, mention: true },
+        { id: 's5', speaker: '我', time: '06:18', text: '先發一週預覽版比較安全，怡君下週一前先準備發佈公告草稿，思妤確認客戶名單。', starred: true, mention: false }
+      ];
+
+      const EXTRA_LIVE_LINES = [
+        { speaker: '對方', text: '同意，那就定案 12 月 11 日先開預覽版，12 月 18 日正式上線。', mention: false },
+        { speaker: '對方', text: '會後麻煩你把今天的決定和待辦寄給大家，也順便貼一份到 #product 頻道。', mention: true },
+        { speaker: '我', text: '沒問題，結束後我請團隊整理成一頁摘要，確認完就寄出。', mention: false }
+      ];
+
+      const state = {
+        view: 'chat', // 'home' | 'chat' | 'board'
+        chatId: 'meeting', // 'meeting' | 'other'
+        meetingStatus: 'recording', // 'prep' | 'recording' | 'paused' | 'summarizing' | 'ended'
+        prepScenario: 'desktop', // 'desktop' | 'chrome' | 'mobile-mic' | 'no-engine' | 'perm-denied' | 'full-access' | 'lease-expired'
+        panelOpen: true,
+        panelTab: 'transcript', // 'transcript' | 'notes' | 'context'
+        seconds: 384,
+        segments: INITIAL_SEGMENTS.map(s => ({ ...s })),
+        extraIdx: 0,
+        searchQuery: '',
+        noticeLang: 'zh',
+        notes: '- 報價偏向方案 B，需確認資料留存條款\n- 先開 1 週預覽版（12/11），12/18 正式上線\n- 會後要寄摘要給怡君、柏安、思妤',
+        context: {
+          title: 'Q4 產品週會',
+          time: '今天 14:00 – 14:45',
+          link: 'https://meet.google.com/abc-defg-hij',
+          attendees: '怡君、柏安、思妤、你',
+          agenda: '1. 三家供應商報價比較\n2. Q4 上線時程與風險確認\n3. 對外公告與客戶通知分工'
+        },
+        chatMessages: [],
+        summaryReady: false,
+        mailDecision: 'pending', // 'pending' | 'sent' | 'kept'
+        boardAdded: false,
+        scheduleAccepted: false,
+        calendarPrefilled: true,
+        engineInstallPct: 0,
+        installingEngine: false
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const appFrame = $('appFrame');
+      let timerHandle = null;
+
+      function fmtClock(sec) {
+        const m = String(Math.floor(sec / 60)).padStart(2, '0');
+        const s = String(sec % 60).padStart(2, '0');
+        return m + ':' + s;
+      }
+
+      function esc(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function setStage(stage) {
+        document.querySelectorAll('.studio-pill').forEach(b => b.classList.toggle('on', b.dataset.stage === stage));
+        closeAllMenus();
+        if (stage === 'entry') {
+          state.view = 'home';
+          state.meetingStatus = 'prep';
+          state.panelOpen = false;
+        } else if (stage === 'prep') {
+          state.view = 'chat';
+          state.chatId = 'meeting';
+          state.meetingStatus = 'prep';
+          state.panelOpen = true;
+          state.summaryReady = false;
+          state.chatMessages = [];
+        } else if (stage === 'live') {
+          state.view = 'chat';
+          state.chatId = 'meeting';
+          state.meetingStatus = 'recording';
+          state.panelOpen = true;
+          state.panelTab = 'transcript';
+          state.summaryReady = false;
+          if (!state.segments.length) state.segments = INITIAL_SEGMENTS.map(s => ({ ...s }));
+        } else if (stage === 'strip') {
+          state.meetingStatus = 'recording';
+          state.view = 'board';
+        } else if (stage === 'deliver') {
+          state.view = 'chat';
+          state.chatId = 'meeting';
+          state.meetingStatus = 'ended';
+          state.summaryReady = true;
+          state.mailDecision = 'pending';
+          state.panelOpen = true;
+          state.panelTab = 'transcript';
+        }
+        render();
+      }
+
+      function closeAllMenus() {
+        $('splitMenu').hidden = true;
+        $('homeSplitMenu').hidden = true;
+        $('panelMoreMenu').hidden = true;
+        $('splitMenuBtn').setAttribute('aria-expanded', 'false');
+        $('panelMoreBtn').setAttribute('aria-expanded', 'false');
+      }
+
+      function renderGlobalStrip() {
+        const isLive = state.meetingStatus === 'recording' || state.meetingStatus === 'paused';
+        const awayFromMeeting = state.view !== 'chat' || state.chatId !== 'meeting';
+        const show = isLive && awayFromMeeting;
+        const strip = $('globalRecStrip');
+        strip.hidden = !show;
+        if (!show) return;
+        $('stripDot').className = 'status-dot ' + (state.meetingStatus === 'recording' ? 'rec' : 'muted');
+        $('stripLabel').textContent = (state.meetingStatus === 'recording' ? '正在記錄：' : '已暫停：') + state.context.title;
+        $('stripClock').textContent = fmtClock(state.seconds);
+        $('stripPauseBtn').textContent = state.meetingStatus === 'recording' ? '暫停' : '繼續';
+      }
+
+      function renderSidebar() {
+        $('sidebarMeetingTitle').textContent = state.context.title;
+        $('navBoard').classList.toggle('active', state.view === 'board');
+        $('navMeetingChat').classList.toggle('active', state.view === 'chat' && state.chatId === 'meeting');
+        $('navOtherChat').classList.toggle('active', state.view === 'chat' && state.chatId === 'other');
+
+        const isLive = state.meetingStatus === 'recording' || state.meetingStatus === 'paused';
+        const hasWarn = state.summaryReady && state.mailDecision === 'pending';
+        $('sidebarWarnDot').hidden = !hasWarn;
+        $('sidebarRecDot').hidden = hasWarn || !isLive;
+        $('sidebarRecDot').className = 'status-dot ' + (state.meetingStatus === 'recording' ? 'rec' : 'muted');
+        $('boardProgressBadge').textContent = state.boardAdded ? '2/8' : '2/5';
+      }
+
+      function renderMessages() {
+        const inner = $('messagesInner');
+        if (state.chatId === 'other') {
+          $('chatTitle').textContent = '首頁文案與報價核對';
+          $('fullAccessBadge').hidden = true;
+          $('toggleMeetingPanelBtn').classList.remove('on');
+          $('toggleMeetingPanelBtn').setAttribute('aria-pressed', 'false');
+          inner.innerHTML = `
+            <div class="msg-user">幫我把三家雲端供應商的年費與資料留存條款整理成對照表。</div>
+            <div class="msg-agent">
+              <div class="msg-agent-head" style="--accent:var(--claude)">
+                <span class="avatar">C</span>
+                <span class="msg-agent-name">@Claude</span>
+                <span class="caption muted">剛剛</span>
+              </div>
+              <div class="msg-agent-body">
+                <p style="margin:0;">已完成初版對照表並存於專案資料夾的 <code>pricing-compare.md</code>。注意你目前正在記錄另一場會議，可以隨時點上方狀態條的「回到會議」。</p>
+              </div>
+            </div>`;
+          return;
+        }
+
+        $('chatTitle').textContent = state.context.title;
+        const isFullAccess = state.meetingStatus === 'prep' && state.prepScenario === 'full-access';
+        $('fullAccessBadge').hidden = !isFullAccess;
+        $('toggleMeetingPanelBtn').classList.toggle('on', state.panelOpen);
+        $('toggleMeetingPanelBtn').setAttribute('aria-pressed', String(state.panelOpen));
+
+        let html = '';
+        const starredCount = state.segments.filter(s => s.starred).length;
+        const lastSeg = state.segments[state.segments.length - 1];
+
+        // Compact meeting card in chat stream
+        if (state.meetingStatus === 'prep') {
+          html += `
+            <section class="meeting-card" aria-label="會議準備狀態">
+              <div class="meeting-card-head">
+                <div class="meeting-card-title">
+                  <span class="status-dot info"></span>
+                  <span>準備記錄：${esc(state.context.title)}</span>
+                </div>
+                <span class="caption muted">${esc(state.context.time)}</span>
+              </div>
+              <div class="small muted">請在右側會議面板確認音訊來源與告知文字，按下「開始錄音」後才會啟動麥克風與會議聲音擷取。</div>
+              <div class="meeting-card-actions">
+                <button type="button" class="btn sm" data-action="open-panel">${state.panelOpen ? '會議面板已開啟' : '開啟會議面板'}</button>
+              </div>
+            </section>`;
+        } else {
+          const dotClass = state.meetingStatus === 'recording' ? 'rec' : state.meetingStatus === 'paused' ? 'muted' : 'ok';
+          const statusLabel = state.meetingStatus === 'recording' ? '正在記錄' : state.meetingStatus === 'paused' ? '已暫停' : state.meetingStatus === 'summarizing' ? '正在整理摘要' : '會議已結束';
+          html += `
+            <section class="meeting-card" aria-label="會議紀錄卡">
+              <div class="meeting-card-head">
+                <div class="meeting-card-title">
+                  <span class="status-dot ${dotClass}"></span>
+                  <span>${esc(state.context.title)} · ${statusLabel}</span>
+                </div>
+                <span class="mono small muted">${fmtClock(state.seconds)}</span>
+              </div>
+              <div class="caption muted">${state.segments.length} 段逐字稿 · ${starredCount} 則重點${state.notes.trim() ? ' · 已寫速記' : ''} · 音訊留在本機轉寫，文字交由 Claude、Codex、Grok 整理</div>
+              ${lastSeg ? `<div class="meeting-card-snippet"><strong>${esc(lastSeg.speaker)}</strong>（${esc(lastSeg.time)}）：${esc(lastSeg.text)}</div>` : ''}
+              <div class="meeting-card-actions">
+                <button type="button" class="btn sm" data-action="open-panel">${state.panelOpen ? '查看會議面板' : '開啟會議面板'}</button>
+                ${state.meetingStatus === 'recording' || state.meetingStatus === 'paused' ? `
+                  <button type="button" class="btn sm ghost" data-action="toggle-pause">${state.meetingStatus === 'recording' ? '暫停' : '繼續'}</button>
+                  <button type="button" class="btn sm primary" data-action="open-summary">結束並整理</button>
+                ` : ''}
+              </div>
+            </section>`;
+        }
+
+        // Dynamic mid-meeting Q&A messages
+        for (const m of state.chatMessages) {
+          if (m.role === 'user') {
+            html += `<div class="msg-user">${esc(m.text)}</div>`;
+          } else {
+            html += `
+              <div class="msg-agent">
+                <div class="msg-agent-head" style="--accent:var(--${m.color})">
+                  <span class="avatar">${m.initial}</span>
+                  <span class="msg-agent-name">@${esc(m.name)}</span>
+                  <span class="caption muted">已參考最新逐字稿與專案資料夾</span>
+                </div>
+                <div class="msg-agent-body">${m.html}</div>
+              </div>`;
+          }
+        }
+
+        // Post-meeting structured delivery loop
+        if (state.summaryReady) {
+          html += `
+            <div class="msg-agent">
+              <div class="msg-agent-head" style="--accent:var(--codex)">
+                <span class="avatar">X</span>
+                <span class="msg-agent-name">@Codex</span>
+                <span class="caption muted">已整合你的速記、${starredCount} 則重點與逐字稿</span>
+              </div>
+              <div class="msg-agent-body">
+                <h3>重點摘要</h3>
+                <p style="margin:0;">本次會議確認報價以方案 B 為優先方向，並改採「先開一週預覽、再正式發布」的節奏降低上線風險。點選各項後方的時間戳可直接跳到右側逐字稿原話查證。</p>
+                <h3>關鍵決定</h3>
+                <ul>
+                  <li>報價優先評估方案 B，由法務確認資料留存條款 <button type="button" class="ts-jump" data-jump="s2">02:04</button></li>
+                  <li>12 月 11 日先開放現有使用者預覽一週，12 月 18 日正式對外發布 <button type="button" class="ts-jump" data-jump="s5">06:18</button></li>
+                </ul>
+                <h3>待辦事項</h3>
+                <ul>
+                  <li><strong>柏安</strong>：補上三家報價最終比較表並標出資料留存差異（期限：下週三中午前）<button type="button" class="ts-jump" data-jump="s3">03:42</button></li>
+                  <li><strong>怡君</strong>：準備預覽版發佈公告草稿（期限：下週一前）<button type="button" class="ts-jump" data-jump="s5">06:18</button></li>
+                  <li><strong>思妤</strong>：確認預覽版優先邀請客戶名單（期限：下週一前）<button type="button" class="ts-jump" data-jump="s5">06:18</button></li>
+                </ul>
+              </div>
+
+              <!-- Result Card (design §4) -->
+              <div class="result-card" aria-label="成果卡">
+                <div class="result-file">
+                  <svg class="ico" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4"/></svg>
+                  <span>2026-12-03-Q4產品週會摘要.md</span>
+                  <span class="caption muted" style="margin-left:auto;">3.2 KB · 剛剛由 Codex 建立</span>
+                </div>
+                <div class="result-preview">
+                  Q4 產品週會一頁摘要（2026-12-03）<br>
+                  決定：先開 1 週預覽版（12/11），12/18 正式發布；報價優先推進方案 B。<br>
+                  待辦：柏安（下週三報價比較）、怡君（下週一公告）、思妤（下週一名單）。
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn sm" data-action="preview-file">開啟</button>
+                  <button type="button" class="btn sm" data-action="download-file">下載</button>
+                  <span class="inline-ok" id="fileActionFeedback" style="align-self:center;"></span>
+                </div>
+              </div>
+
+              <!-- Decision Card (Outbox — Single Amber Highlight) -->
+              <div class="decision-card ${state.mailDecision !== 'pending' ? 'resolved' : ''}" id="outboxDecisionCard" tabindex="-1">
+                <h4>${state.mailDecision === 'pending' ? '需要你決定' : state.mailDecision === 'sent' ? '已寄出' : '已留在這台電腦'}</h4>
+                <p class="small" style="margin:0;">
+                  ${state.mailDecision === 'pending'
+                    ? '摘要已放在上面的檔案。要現在寄給 3 位與會者，並同步發到 Slack #product 嗎？'
+                    : state.mailDecision === 'sent'
+                      ? '已透過你的帳號寄給 3 位與會者，並同步到 #product。'
+                      : '沒有寄出。摘要檔案仍留在專案資料夾，可隨時開啟或下載。'}
+                </p>
+                <dl class="decision-meta">
+                  <dt>收件人</dt><dd>怡君、柏安、思妤（＋ Slack #product）</dd>
+                  <dt>主旨</dt><dd>Q4 產品週會摘要與待辦（2026-12-03）</dd>
+                </dl>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn primary sm" data-mail="send" ${state.mailDecision !== 'pending' ? 'disabled' : ''}>確認寄出</button>
+                  <button type="button" class="btn sm" data-mail="keep" ${state.mailDecision !== 'pending' ? 'disabled' : ''}>先不要</button>
+                </div>
+              </div>
+
+              <!-- Project Board & Schedule Follow-through -->
+              <div class="handoff-box">
+                <div class="handoff-row">
+                  <div>
+                    <strong>銜接專案看板與追蹤</strong>
+                    <div class="caption muted">把這次會議的 3 項待辦加入「Q4 產品上線」看板，或建立到期前自動檢查</div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn sm ${state.boardAdded ? '' : 'primary'}" data-action="add-board" ${state.boardAdded ? 'disabled' : ''}>
+                      ${state.boardAdded ? '已加入「Q4 產品上線」看板' : '把 3 項待辦加入看板'}
+                    </button>
+                    <button type="button" class="btn sm" data-action="accept-schedule" ${state.scheduleAccepted ? 'disabled' : ''}>
+                      ${state.scheduleAccepted ? '已排程下週三 09:00 追蹤' : '建立追蹤自動任務'}
+                    </button>
+                  </div>
+                </div>
+                ${state.boardAdded ? `<div class="caption" style="color:var(--ok);">已建立 3 張待辦卡片。點左側「Q4 產品上線」即可查看看板。</div>` : ''}
+              </div>
+            </div>`;
+        }
+
+        inner.innerHTML = html;
+
+        // Decision reminder above composer
+        const showReminder = state.summaryReady && state.mailDecision === 'pending';
+        $('decisionReminderBtn').hidden = !showReminder;
+        $('composerRoute').textContent = state.meetingStatus === 'recording'
+          ? '接下來由全隊回答 · 送出時會附帶最新逐字稿'
+          : '接下來由 Codex 回答 · 改問全隊';
+      }
+
+      function renderMeetingPanel() {
+        const panel = $('meetingPanel');
+        const divider = $('panelDivider');
+        const showPanel = state.view === 'chat' && state.chatId === 'meeting' && state.panelOpen;
+        panel.hidden = !showPanel;
+        divider.hidden = !showPanel;
+        if (!showPanel) return;
+
+        const isPrep = state.meetingStatus === 'prep';
+        $('liveBar').hidden = isPrep;
+        $('panelTabs').hidden = isPrep;
+
+        const body = $('panelBody');
+
+        if (isPrep) {
+          const scenarioText = {
+            desktop: { source: '麥克風（我）＋ 會議聲音（對方）', note: 'macOS / Windows 桌面 App 雙聲道本機轉寫', canStart: true },
+            chrome: { source: '麥克風（我）＋ 分享會議分頁', note: '按開始錄音後會跳出瀏覽器分享分頁視窗，請勾選分享音訊', canStart: true },
+            'mobile-mic': { source: '僅麥克風（適合面對面會議）', note: '目前環境（手機或 Safari／Firefox）不支援擷取系統音訊', canStart: true },
+            'no-engine': { source: '尚未安裝語音引擎', note: '需要安裝本機語音引擎與模型（約 465 MB），音訊不會離開這台電腦', canStart: false },
+            'perm-denied': { source: '無法擷取會議聲音', note: '系統錄音權限目前未開啟，請到系統設定允許後再重試', canStart: true },
+            'full-access': { source: '麥克風（我）＋ 會議聲音（對方）', note: '已偵測此對話為完全存取模式', canStart: true },
+            'lease-expired': { source: '先前錄音已自動暫停', note: '剛剛連線中斷，已轉寫的 5 段逐字稿與速記都完整保留', canStart: true }
+          }[state.prepScenario];
+
+          const noticeText = state.noticeLang === 'zh'
+            ? '我正在本機使用會議筆記工具整理摘要與待辦，音訊不離開我的電腦，會後會分享摘要給大家。'
+            : 'I am taking local meeting notes on my computer (audio stays on device) and will share the summary and action items afterwards.';
+
+          body.innerHTML = `
+            <div class="sim-picker">
+              <span>模擬情境：</span>
+              <select id="prepScenarioSelect" aria-label="模擬會前狀態">
+                <option value="desktop" ${state.prepScenario === 'desktop' ? 'selected' : ''}>桌面 App（雙聲道正常）</option>
+                <option value="chrome" ${state.prepScenario === 'chrome' ? 'selected' : ''}>Chrome / Edge（分享會議分頁）</option>
+                <option value="mobile-mic" ${state.prepScenario === 'mobile-mic' ? 'selected' : ''}>手機 / Safari（僅麥克風面對面）</option>
+                <option value="no-engine" ${state.prepScenario === 'no-engine' ? 'selected' : ''}>部分可用：尚未安裝語音引擎</option>
+                <option value="perm-denied" ${state.prepScenario === 'perm-denied' ? 'selected' : ''}>錯誤：macOS 系統錄音權限被拒</option>
+                <option value="full-access" ${state.prepScenario === 'full-access' ? 'selected' : ''}>安全護欄：對話處於完全存取</option>
+                <option value="lease-expired" ${state.prepScenario === 'lease-expired' ? 'selected' : ''}>離線恢復：租約過期自動暫停</option>
+              </select>
+            </div>
+
+            ${state.prepScenario === 'full-access' ? `
+              <div class="info-box warn">
+                <strong>這個對話目前是完全存取</strong>
+                <div>逐字稿裡包含其他人的發言，在完全存取下團隊可能不經詢問就執行動作。建議先降低權限再開始記錄。</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn primary sm" id="switchSafePerm">改為替我核准</button>
+                  <button type="button" class="btn sm" id="switchReadPerm">改為唯讀</button>
+                </div>
+              </div>` : ''}
+
+            ${state.prepScenario === 'perm-denied' ? `
+              <div class="info-box error">
+                <strong>無法擷取會議聲音：系統錄音權限尚未開啟</strong>
+                <div>請前往 macOS「系統設定 → 隱私權與安全性 → 僅限系統錄音」，開啟 Harness Relay 後按重試。</div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <button type="button" class="btn sm" id="retryPermBtn">重試權限檢查</button>
+                  <details class="caption muted"><summary style="cursor:pointer;">詳細資訊</summary><div>Audio track started in state: ended</div></details>
+                </div>
+              </div>` : ''}
+
+            ${state.prepScenario === 'lease-expired' ? `
+              <div class="info-box">
+                <strong>剛剛連線中斷，錄音已自動暫停</strong>
+                <div class="muted">先前轉寫的 5 段內容與速記都還留著，可以接著繼續錄，或直接結束整理。</div>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn primary sm" id="resumeExpiredBtn">繼續錄音</button>
+                  <button type="button" class="btn sm" data-action="open-summary">直接結束並整理</button>
+                </div>
+              </div>` : ''}
+
+            ${state.calendarPrefilled ? `
+              <div class="info-box">
+                <div class="info-box-row">
+                  <span class="caption muted">已從行事曆帶入會議背景</span>
+                  <span class="badge info">Google Meet</span>
+                </div>
+                <strong>${esc(state.context.title)}</strong>
+                <div class="caption muted">${esc(state.context.time)} · 與會者：${esc(state.context.attendees)}</div>
+              </div>` : ''}
+
+            <div class="info-box">
+              <div class="info-box-row">
+                <strong>音訊來源</strong>
+                <span class="caption muted">${esc(scenarioText.source)}</span>
+              </div>
+              <div class="caption muted">${esc(scenarioText.note)}</div>
+              ${state.prepScenario === 'no-engine' ? `
+                ${state.installingEngine ? `
+                  <div style="display:flex;flex-direction:column;gap:6px;">
+                    <div class="caption">正在下載語音引擎與繁中最佳化模型… ${state.engineInstallPct}%</div>
+                    <div class="progress-bar"><span style="width:${state.engineInstallPct}%"></span></div>
+                  </div>
+                ` : `<button type="button" class="btn primary sm" id="installEngineBtn">安裝並準備（約 465 MB）</button>`}
+              ` : ''}
+            </div>
+
+            <div class="info-box">
+              <div class="info-box-row">
+                <strong>告知其他與會者</strong>
+                <div class="seg-mini">
+                  <button type="button" class="${state.noticeLang === 'zh' ? 'on' : ''}" data-notice-lang="zh">繁中</button>
+                  <button type="button" class="${state.noticeLang === 'en' ? 'on' : ''}" data-notice-lang="en">EN</button>
+                </div>
+              </div>
+              <div class="caption muted">Harness Relay 不加入通話，除非你告訴大家，其他人不會知道正在記錄。</div>
+              <div style="padding:8px 10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);font-size:12.5px;">${esc(noticeText)}</div>
+              <div class="info-box-row">
+                <button type="button" class="btn sm" id="copyNoticeBtn">複製告知文字</button>
+                <span class="inline-ok" id="copyNoticeFeedback"></span>
+              </div>
+            </div>
+
+            <div class="caption muted">
+              音訊只留在這台電腦轉寫並隨即刪除；逐字稿文字會在你提問或整理時交給本次團隊成員（Claude Code、Codex、Grok）。
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:auto;padding-top:6px;">
+              <button type="button" class="btn primary" id="startRecBtn" ${!scenarioText.canStart ? 'disabled' : ''}>開始錄音</button>
+              <button type="button" class="btn" id="importFromPrepBtn">匯入平台逐字稿（Teams / Meet / Zoom）</button>
+            </div>
+          `;
+          return;
+        }
+
+        // Live / Paused / Ended bar updates
+        const liveDot = $('liveDot');
+        if (state.meetingStatus === 'recording') {
+          liveDot.className = 'status-dot rec';
+          $('liveStatusText').textContent = '正在記錄';
+          $('pauseBtn').textContent = '暫停';
+          $('pauseBtn').hidden = false;
+          $('finishBtn').hidden = false;
+          $('vuGroup').hidden = false;
+        } else if (state.meetingStatus === 'paused') {
+          liveDot.className = 'status-dot muted';
+          $('liveStatusText').textContent = '已暫停';
+          $('pauseBtn').textContent = '繼續';
+          $('pauseBtn').hidden = false;
+          $('finishBtn').hidden = false;
+          $('vuGroup').hidden = false;
+        } else {
+          liveDot.className = 'status-dot ok';
+          $('liveStatusText').textContent = '已結束';
+          $('pauseBtn').hidden = true;
+          $('finishBtn').hidden = true;
+          $('vuGroup').hidden = true;
+        }
+        $('liveTimer').textContent = fmtClock(state.seconds);
+
+        // Tabs highlight
+        document.querySelectorAll('#panelTabs .seg-btn').forEach(btn => {
+          const on = btn.dataset.tab === state.panelTab;
+          btn.classList.toggle('on', on);
+          btn.setAttribute('aria-selected', String(on));
+        });
+
+        if (state.panelTab === 'transcript') {
+          const q = state.searchQuery.trim().toLowerCase();
+          const filtered = q
+            ? state.segments.filter(s => s.text.toLowerCase().includes(q) || s.speaker.toLowerCase().includes(q))
+            : state.segments;
+
+          body.innerHTML = `
+            <div class="transcript-tools">
+              <input type="search" class="search-input" id="transcriptSearch" placeholder="搜尋逐字稿關鍵字…" value="${esc(state.searchQuery)}">
+              ${state.meetingStatus === 'recording' ? `<button type="button" class="btn sm" id="simSpeakBtn" title="模擬新增一段即時逐字稿">＋ 模擬發言</button>` : ''}
+            </div>
+            <div class="seg-list" id="segList">
+              ${filtered.length === 0 ? `<div class="small muted" style="text-align:center;padding:24px 0;">沒有符合「${esc(state.searchQuery)}」的逐字稿。</div>` : ''}
+              ${filtered.map(s => `
+                <article class="seg-card ${s.speaker === '我' ? 'me' : ''} ${s.starred ? 'starred' : ''} ${s.mention ? 'mention' : ''}" id="seg-${s.id}">
+                  <div class="seg-head">
+                    <span class="seg-speaker">
+                      <span>${esc(s.speaker)}</span>
+                      ${s.mention ? `<span class="badge info">提到你</span>` : ''}
+                      ${s.starred ? `<span class="caption" style="color:var(--info);">★ 重點</span>` : ''}
+                    </span>
+                    <span class="mono muted">${esc(s.time)}</span>
+                  </div>
+                  <div class="seg-text">${esc(s.text)}</div>
+                  <div class="seg-foot">
+                    <button type="button" class="seg-action ${s.starred ? 'on' : ''}" data-star="${s.id}">
+                      ${s.starred ? '★ 已標記重點' : '☆ 標記重點'}
+                    </button>
+                    <button type="button" class="seg-action" data-ask="${s.id}">問團隊</button>
+                  </div>
+                </article>
+              `).join('')}
+            </div>
+          `;
+        } else if (state.panelTab === 'notes') {
+          body.innerHTML = `
+            <p class="caption muted" style="margin:0;">隨手記下你的想法、決定或關鍵字。會後整理時，團隊會以你的速記作為骨架，再由逐字稿補齊細節與原話時間點。</p>
+            <textarea class="notes-pad" id="scratchNotesInput" placeholder="在這裡記下開會時的關鍵字與重點…">${esc(state.notes)}</textarea>
+            <div class="caption muted" id="notesSavedHint">已自動隨本場會議保存</div>
+          `;
+        } else {
+          body.innerHTML = `
+            <div class="field">
+              <label for="ctxTitle">會議標題</label>
+              <input id="ctxTitle" value="${esc(state.context.title)}">
+            </div>
+            <div class="field">
+              <label for="ctxTime">時間</label>
+              <input id="ctxTime" value="${esc(state.context.time)}">
+            </div>
+            <div class="field">
+              <label for="ctxLink">會議連結</label>
+              <input id="ctxLink" value="${esc(state.context.link)}">
+            </div>
+            <div class="field">
+              <label for="ctxAttendees">與會者（供會後寄件與待辦指派對照）</label>
+              <input id="ctxAttendees" value="${esc(state.context.attendees)}">
+            </div>
+            <div class="field">
+              <label for="ctxAgenda">議程與專有名詞補充</label>
+              <textarea id="ctxAgenda" rows="4">${esc(state.context.agenda)}</textarea>
+            </div>
+          `;
+        }
+      }
+
+      function render() {
+        $('homeView').hidden = state.view !== 'home';
+        $('boardView').hidden = state.view !== 'board';
+        $('chatWorkspace').hidden = state.view !== 'chat';
+        renderSidebar();
+        renderGlobalStrip();
+        if (state.view === 'chat') {
+          renderMessages();
+          renderMeetingPanel();
+        }
+      }
+
+      // Live timer + subtle VU meter animation
+      function startTicker() {
+        if (timerHandle) clearInterval(timerHandle);
+        timerHandle = setInterval(() => {
+          if (state.meetingStatus !== 'recording') return;
+          state.seconds += 1;
+          const t = fmtClock(state.seconds);
+          const lt = $('liveTimer');
+          const st = $('stripClock');
+          if (lt) lt.textContent = t;
+          if (st) st.textContent = t;
+          ['vuMe', 'vuThem'].forEach((id) => {
+            const el = $(id);
+            if (!el) return;
+            el.classList.remove('silent');
+            el.querySelectorAll('i').forEach((bar) => {
+              bar.style.height = (3 + Math.floor(Math.random() * 10)) + 'px';
+            });
+          });
+        }, 1000);
+      }
+
+      function runMemberStatus(steps, onDone) {
+        const row = $('memberStatusRow');
+        row.hidden = false;
+        let idx = 0;
+        function draw() {
+          row.innerHTML = steps.map((s, i) => {
+            const st = i < idx ? 'done' : i === idx ? 'work' : 'wait';
+            const dot = st === 'done'
+              ? '<span style="color:var(--ok);font-weight:700;">✓</span>'
+              : st === 'work'
+                ? '<span class="spinner"></span>'
+                : '<span class="status-dot muted"></span>';
+            const label = st === 'done' ? s.done : st === 'work' ? s.work : '等待中';
+            return `<span class="member-pill" style="--accent:var(--${s.color})"><span class="avatar">${s.initial}</span><b>@${s.name}</b><span>${label}</span>${dot}</span>`;
+          }).join('');
+        }
+        draw();
+        const iv = setInterval(() => {
+          idx += 1;
+          if (idx >= steps.length) {
+            clearInterval(iv);
+            draw();
+            setTimeout(() => {
+              row.hidden = true;
+              onDone();
+            }, 450);
+          } else {
+            draw();
+          }
+        }, 700);
+      }
+
+      // Event wiring
+      document.querySelectorAll('.studio-pill').forEach(btn => {
+        btn.addEventListener('click', () => setStage(btn.dataset.stage));
+      });
+      document.querySelectorAll('[data-viewport]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-viewport]').forEach(b => b.classList.toggle('on', b === btn));
+          appFrame.classList.toggle('mobile', btn.dataset.viewport === 'mobile');
+          appFrame.classList.remove('drawer-open');
+        });
+      });
+      document.querySelectorAll('[data-theme]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-theme]').forEach(b => b.classList.toggle('on', b === btn));
+          document.documentElement.dataset.theme = btn.dataset.theme;
+        });
+      });
+
+      // Mobile drawer
+      document.querySelectorAll('[data-open-drawer]').forEach(btn => {
+        btn.addEventListener('click', () => appFrame.classList.add('drawer-open'));
+      });
+      $('drawerScrim').addEventListener('click', () => appFrame.classList.remove('drawer-open'));
+
+      // Split menus
+      $('splitMenuBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = $('splitMenu').hidden;
+        closeAllMenus();
+        $('splitMenu').hidden = !open;
+        $('splitMenuBtn').setAttribute('aria-expanded', String(open));
+      });
+      $('homeSplitBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = $('homeSplitMenu').hidden;
+        closeAllMenus();
+        $('homeSplitMenu').hidden = !open;
+      });
+      $('panelMoreBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = $('panelMoreMenu').hidden;
+        closeAllMenus();
+        $('panelMoreMenu').hidden = !open;
+        $('panelMoreBtn').setAttribute('aria-expanded', String(open));
+      });
+      document.addEventListener('click', closeAllMenus);
+
+      document.querySelectorAll('[data-create="meeting"]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          appFrame.classList.remove('drawer-open');
+          setStage('prep');
+        });
+      });
+      $('homeQuickMeetingBtn').addEventListener('click', () => setStage('prep'));
+      $('inboxStartMeeting').addEventListener('click', () => {
+        $('inboxModal').hidden = true;
+        setStage('prep');
+      });
+
+      $('goHome').addEventListener('click', () => {
+        appFrame.classList.remove('drawer-open');
+        state.view = 'home';
+        render();
+      });
+      $('navBoard').addEventListener('click', () => {
+        appFrame.classList.remove('drawer-open');
+        state.view = 'board';
+        render();
+      });
+      $('chatProjectBadge').addEventListener('click', () => {
+        state.view = 'board';
+        render();
+      });
+      $('navMeetingChat').addEventListener('click', () => {
+        appFrame.classList.remove('drawer-open');
+        state.view = 'chat';
+        state.chatId = 'meeting';
+        render();
+      });
+      $('navOtherChat').addEventListener('click', () => {
+        appFrame.classList.remove('drawer-open');
+        state.view = 'chat';
+        state.chatId = 'other';
+        render();
+      });
+
+      // Global recording strip actions
+      $('stripBackBtn').addEventListener('click', () => {
+        state.view = 'chat';
+        state.chatId = 'meeting';
+        state.panelOpen = true;
+        render();
+      });
+      $('stripPauseBtn').addEventListener('click', () => {
+        state.meetingStatus = state.meetingStatus === 'recording' ? 'paused' : 'recording';
+        render();
+      });
+      $('stripFinishBtn').addEventListener('click', () => {
+        state.view = 'chat';
+        state.chatId = 'meeting';
+        state.panelOpen = true;
+        render();
+        $('summaryModal').hidden = false;
+      });
+
+      // Toggle & close meeting panel (never stops recording)
+      $('toggleMeetingPanelBtn').addEventListener('click', () => {
+        if (state.chatId !== 'meeting') return;
+        state.panelOpen = !state.panelOpen;
+        render();
+      });
+      $('closeMeetingPanelBtn').addEventListener('click', () => {
+        state.panelOpen = false;
+        render();
+      });
+
+      // Live controls
+      $('pauseBtn').addEventListener('click', () => {
+        state.meetingStatus = state.meetingStatus === 'recording' ? 'paused' : 'recording';
+        render();
+      });
+      $('finishBtn').addEventListener('click', () => { $('summaryModal').hidden = false; });
+      $('moreDiscardBtn').addEventListener('click', () => {
+        $('discardModal').hidden = false;
+        setTimeout(() => $('cancelDiscardBtn').focus(), 20);
+      });
+      $('moreCopyNotice').addEventListener('click', () => {
+        const text = '我正在本機使用會議筆記工具整理摘要與待辦，音訊不離開我的電腦，會後會分享摘要給大家。';
+        navigator.clipboard?.writeText(text).catch(() => {});
+        $('liveStatusText').textContent = '已複製告知文字';
+        setTimeout(() => renderMeetingPanel(), 1800);
+      });
+      $('moreImportBtn').addEventListener('click', () => {
+        state.segments.push({
+          id: 's-imp-' + Date.now(),
+          speaker: '柏安（平台匯入）',
+          time: fmtClock(state.seconds + 12),
+          text: '已從 Google Meet 匯入補齊最後一段對話與說話者姓名。',
+          starred: false,
+          mention: false
+        });
+        state.panelTab = 'transcript';
+        render();
+      });
+      $('confirmDiscardBtn').addEventListener('click', () => {
+        $('discardModal').hidden = true;
+        state.segments = [];
+        state.notes = '';
+        state.meetingStatus = 'prep';
+        render();
+      });
+
+      // Panel tabs
+      document.querySelectorAll('#panelTabs .seg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.panelTab = btn.dataset.tab;
+          renderMeetingPanel();
+        });
+      });
+
+      // Panel body delegated interactions
+      $('panelBody').addEventListener('change', (e) => {
+        if (e.target.id === 'prepScenarioSelect') {
+          state.prepScenario = e.target.value;
+          render();
+        }
+      });
+      $('panelBody').addEventListener('input', (e) => {
+        if (e.target.id === 'transcriptSearch') {
+          state.searchQuery = e.target.value;
+          renderMeetingPanel();
+          const inp = $('transcriptSearch');
+          if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+        } else if (e.target.id === 'scratchNotesInput') {
+          state.notes = e.target.value;
+        } else if (e.target.id === 'ctxTitle') {
+          state.context.title = e.target.value;
+          renderSidebar();
+          $('chatTitle').textContent = state.context.title;
+        } else if (e.target.id === 'ctxAttendees') {
+          state.context.attendees = e.target.value;
+        } else if (e.target.id === 'ctxAgenda') {
+          state.context.agenda = e.target.value;
+        }
+      });
+      $('panelBody').addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        if (btn.id === 'startRecBtn' || btn.id === 'resumeExpiredBtn') {
+          state.meetingStatus = 'recording';
+          state.panelTab = 'transcript';
+          if (!state.segments.length) state.segments = INITIAL_SEGMENTS.map(s => ({ ...s }));
+          document.querySelectorAll('.studio-pill').forEach(b => b.classList.toggle('on', b.dataset.stage === 'live'));
+          render();
+        } else if (btn.id === 'switchSafePerm' || btn.id === 'switchReadPerm' || btn.id === 'retryPermBtn') {
+          state.prepScenario = 'desktop';
+          render();
+        } else if (btn.id === 'installEngineBtn') {
+          state.installingEngine = true;
+          state.engineInstallPct = 15;
+          renderMeetingPanel();
+          const iv = setInterval(() => {
+            state.engineInstallPct += 25;
+            if (state.engineInstallPct >= 100) {
+              clearInterval(iv);
+              state.installingEngine = false;
+              state.prepScenario = 'desktop';
+              render();
+            } else {
+              renderMeetingPanel();
+            }
+          }, 350);
+        } else if (btn.dataset.noticeLang) {
+          state.noticeLang = btn.dataset.noticeLang;
+          renderMeetingPanel();
+        } else if (btn.id === 'copyNoticeBtn') {
+          const fb = $('copyNoticeFeedback');
+          if (fb) {
+            fb.textContent = '已複製';
+            setTimeout(() => { fb.textContent = ''; }, 2000);
+          }
+        } else if (btn.id === 'importFromPrepBtn') {
+          state.meetingStatus = 'ended';
+          state.panelTab = 'transcript';
+          render();
+        } else if (btn.id === 'simSpeakBtn') {
+          const line = EXTRA_LIVE_LINES[state.extraIdx % EXTRA_LIVE_LINES.length];
+          state.extraIdx += 1;
+          state.seconds += 18;
+          state.segments.push({
+            id: 's-live-' + Date.now(),
+            speaker: line.speaker,
+            time: fmtClock(state.seconds),
+            text: line.text,
+            starred: false,
+            mention: line.mention
+          });
+          render();
+          const pb = $('panelBody');
+          pb.scrollTop = pb.scrollHeight;
+        } else if (btn.dataset.star) {
+          const seg = state.segments.find(s => s.id === btn.dataset.star);
+          if (seg) { seg.starred = !seg.starred; render(); }
+        } else if (btn.dataset.ask) {
+          const seg = state.segments.find(s => s.id === btn.dataset.ask);
+          if (seg) {
+            const box = $('composerInput');
+            box.value = `關於逐字稿 ${seg.time}（${seg.speaker}：「${seg.text}」），請幫我對照資料夾裡的報價單並給出建議：`;
+            if (appFrame.classList.contains('mobile')) {
+              state.panelOpen = false;
+              render();
+            }
+            box.focus();
+          }
+        } else if (btn.dataset.action === 'open-summary') {
+          $('summaryModal').hidden = false;
+        }
+      });
+
+      // Messages delegated interactions
+      $('messagesInner').addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        if (btn.dataset.action === 'open-panel') {
+          state.panelOpen = true;
+          render();
+        } else if (btn.dataset.action === 'toggle-pause') {
+          state.meetingStatus = state.meetingStatus === 'recording' ? 'paused' : 'recording';
+          render();
+        } else if (btn.dataset.action === 'open-summary') {
+          $('summaryModal').hidden = false;
+        } else if (btn.dataset.jump) {
+          state.panelOpen = true;
+          state.panelTab = 'transcript';
+          state.searchQuery = '';
+          render();
+          requestAnimationFrame(() => {
+            const target = document.getElementById('seg-' + btn.dataset.jump);
+            if (target) {
+              target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              target.classList.remove('flash');
+              void target.offsetWidth;
+              target.classList.add('flash');
+            }
+          });
+        } else if (btn.dataset.mail) {
+          state.mailDecision = btn.dataset.mail === 'send' ? 'sent' : 'kept';
+          render();
+        } else if (btn.dataset.action === 'preview-file' || btn.dataset.action === 'download-file') {
+          const fb = $('fileActionFeedback');
+          if (fb) {
+            fb.textContent = btn.dataset.action === 'preview-file' ? '已在檔案面板開啟' : '已下載 2026-12-03-Q4產品週會摘要.md';
+            setTimeout(() => { fb.textContent = ''; }, 2000);
+          }
+        } else if (btn.dataset.action === 'add-board') {
+          state.boardAdded = true;
+          const col = $('boardTodoCards');
+          const items = [
+            { title: '補上三家報價最終比較表並標出資料留存差異', meta: '柏安 · 下週三中午前 · 來自 Q4 產品週會' },
+            { title: '準備預覽版發佈公告草稿', meta: '怡君 · 下週一前 · 來自 Q4 產品週會' },
+            { title: '確認預覽版優先邀請客戶名單', meta: '思妤 · 下週一前 · 來自 Q4 產品週會' }
+          ];
+          items.forEach(item => {
+            const div = document.createElement('div');
+            div.className = 'task-card fresh';
+            div.innerHTML = `<strong>${esc(item.title)}</strong><span class="caption muted">${esc(item.meta)}</span>`;
+            col.prepend(div);
+          });
+          $('todoColCount').textContent = '5';
+          render();
+        } else if (btn.dataset.action === 'accept-schedule') {
+          state.scheduleAccepted = true;
+          render();
+        }
+      });
+
+      // Composer submit (Live Q&A with team)
+      $('composerForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = $('composerInput');
+        const text = input.value.trim();
+        if (!text) return;
+        input.value = '';
+        state.chatMessages.push({ role: 'user', text });
+        renderMessages();
+        $('messagesScroll').scrollTop = $('messagesScroll').scrollHeight;
+
+        runMemberStatus(
+          [
+            { name: 'Claude', color: 'claude', initial: 'C', work: '正在對照逐字稿與專案資料夾…', done: '已完成對照' },
+            { name: 'Codex', color: 'codex', initial: 'X', work: '正在整理回覆重點…', done: '已整理完畢' }
+          ],
+          () => {
+            state.chatMessages.push({
+              role: 'agent',
+              name: 'Claude',
+              color: 'claude',
+              initial: 'C',
+              html: `<p style="margin:0;">對照剛才的逐字稿與資料夾中的 <code>pricing-compare.md</code>：方案 B 每月成本低約 18%，但預設保留 90 天紀錄；建議由法務確認是否可調成 0 天不留存 <button type="button" class="ts-jump" data-jump="s2">02:04</button>。需要我先幫你草擬確認信嗎？</p>`
+            });
+            renderMessages();
+            $('messagesScroll').scrollTop = $('messagesScroll').scrollHeight;
+          }
+        );
+      });
+
+      // Summary confirmation
+      document.querySelectorAll('input[name="runner"]').forEach(r => {
+        r.addEventListener('change', () => {
+          $('runnerTeamCard').classList.toggle('on', r.value === 'team' && r.checked);
+          $('runnerLeadCard').classList.toggle('on', r.value === 'lead' && r.checked);
+        });
+      });
+      $('endOnlyBtn').addEventListener('click', () => {
+        $('summaryModal').hidden = true;
+        state.meetingStatus = 'ended';
+        render();
+      });
+      $('confirmSummarizeBtn').addEventListener('click', () => {
+        $('summaryModal').hidden = true;
+        state.meetingStatus = 'summarizing';
+        document.querySelectorAll('.studio-pill').forEach(b => b.classList.toggle('on', b.dataset.stage === 'deliver'));
+        render();
+        runMemberStatus(
+          [
+            { name: 'Claude', color: 'claude', initial: 'C', work: '正在整理逐字稿與你的速記…', done: '已整理完筆記' },
+            { name: 'Codex', color: 'codex', initial: 'X', work: '正在寫成一頁摘要…', done: '已寫好摘要' },
+            { name: 'Grok', color: 'grok', initial: 'G', work: '正在核對與會者與待辦…', done: '已準備好寄出' }
+          ],
+          () => {
+            state.meetingStatus = 'ended';
+            state.summaryReady = true;
+            state.mailDecision = 'pending';
+            render();
+            $('messagesScroll').scrollTop = $('messagesScroll').scrollHeight;
+          }
+        );
+      });
+
+      // Decision reminder jump
+      $('decisionReminderBtn').addEventListener('click', () => {
+        const card = $('outboxDecisionCard');
+        if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.focus(); }
+      });
+
+      // Modals open/close
+      $('openInbox').addEventListener('click', () => { $('inboxModal').hidden = false; });
+      $('openShareBtn').addEventListener('click', () => {
+        $('shareResultBox').hidden = true;
+        $('includeTranscriptCheck').checked = false;
+        $('shareModal').hidden = false;
+      });
+      $('createShareBtn').addEventListener('click', () => {
+        $('shareResultBox').hidden = false;
+        $('shareCopyFeedback').textContent = $('includeTranscriptCheck').checked ? '已含逐字稿' : '不含原始逐字稿';
+      });
+      document.querySelectorAll('[data-close-modal]').forEach(btn => {
+        btn.addEventListener('click', () => { $(btn.dataset.closeModal).hidden = true; });
+      });
+      document.querySelectorAll('.modal-scrim').forEach(scrim => {
+        scrim.addEventListener('click', (e) => { if (e.target === scrim) scrim.hidden = true; });
+      });
+
+      // Escape closes modal or hides side panel (never stops recording)
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const openModal = document.querySelector('.modal-scrim:not([hidden])');
+        if (openModal) { openModal.hidden = true; return; }
+        if (state.panelOpen && state.view === 'chat') {
+          state.panelOpen = false;
+          render();
+        }
+      });
+
+      // Resizable PanelDivider
+      const divider = $('panelDivider');
+      let dragging = false;
+      divider.addEventListener('mousedown', () => { dragging = true; divider.classList.add('dragging'); document.body.style.userSelect = 'none'; });
+      window.addEventListener('mousemove', (e) => {
+        if (!dragging) return;
+        const rect = appFrame.getBoundingClientRect();
+        const nextW = Math.max(300, Math.min(580, rect.right - e.clientX));
+        document.documentElement.style.setProperty('--panel-width', nextW + 'px');
+      });
+      window.addEventListener('mouseup', () => {
+        if (!dragging) return;
+        dragging = false;
+        divider.classList.remove('dragging');
+        document.body.style.userSelect = '';
+      });
+
+      // Init
+      render();
+      startTicker();
+    })();
+  </script>
+</body>
+</html>
