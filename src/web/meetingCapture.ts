@@ -50,11 +50,43 @@ export function detectCaptureEnvironment(): DetectedCaptureEnvironment {
   return { mode: 'mic-only', canCaptureSystemAudio: false, isDesktopApp: desktop, isBrowserTabShare: false };
 }
 
+const PCM_WORKLET_NAME = 'relay-meeting-pcm';
+const PCM_WORKLET_SOURCE = `
+class RelayMeetingPcmProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = new Float32Array(4096);
+    this.offset = 0;
+  }
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (!channel || channel.length === 0) return true;
+    let src = 0;
+    while (src < channel.length) {
+      const space = this.buf.length - this.offset;
+      const take = Math.min(space, channel.length - src);
+      this.buf.set(channel.subarray(src, src + take), this.offset);
+      this.offset += take;
+      src += take;
+      if (this.offset === this.buf.length) {
+        const out = this.buf;
+        this.port.postMessage(out, [out.buffer]);
+        this.buf = new Float32Array(4096);
+        this.offset = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('${PCM_WORKLET_NAME}', RelayMeetingPcmProcessor);
+`;
+
 interface StreamPipeline {
   stream: MeetingStream;
   media: MediaStream;
   cutter: PauseCutter;
-  node: ScriptProcessorNode;
+  node: AudioWorkletNode | ScriptProcessorNode;
+  mute: GainNode;
   source: MediaStreamAudioSourceNode;
   queue: CutPiece[];
   sending: boolean;
@@ -68,6 +100,7 @@ interface StreamPipeline {
  */
 export class MeetingCaptureSession {
   private ctx?: AudioContext;
+  private workletLoaded = false;
   private pipelines: StreamPipeline[] = [];
   private displayStream?: MediaStream;
   private previewVideo?: HTMLVideoElement;
@@ -135,6 +168,7 @@ export class MeetingCaptureSession {
             this.opts.onWarning('system-audio-denied');
           } else {
             gotThem = true;
+            await this.ensureWorklet(this.ctx);
             const themStream = new MediaStream([track]);
             this.attachStream('them', themStream);
             track.addEventListener('ended', () => {
@@ -149,7 +183,12 @@ export class MeetingCaptureSession {
           audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         gotMic = true;
+        await this.ensureWorklet(this.ctx);
         this.attachStream('me', micStream);
+      }
+
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume().catch(() => undefined);
       }
     } catch (err) {
       this.cleanup();
@@ -224,18 +263,27 @@ export class MeetingCaptureSession {
     return finalMs;
   }
 
+  private async ensureWorklet(ctx: AudioContext): Promise<void> {
+    if (this.workletLoaded || !ctx.audioWorklet) return;
+    const url = URL.createObjectURL(new Blob([PCM_WORKLET_SOURCE], { type: 'application/javascript' }));
+    try {
+      await ctx.audioWorklet.addModule(url);
+      this.workletLoaded = true;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
   private attachStream(stream: MeetingStream, media: MediaStream): void {
     const ctx = this.ctx!;
     const source = ctx.createMediaStreamSource(media);
-    // ScriptProcessorNode works reliably across Chromium/Electron/Safari without extra static worklet URLs.
-    const node = ctx.createScriptProcessor(4096, 1, 1);
     const cutter = new PauseCutter({ sampleRate: WHISPER_RATE });
-    const pipeline: StreamPipeline = { stream, media, cutter, node, source, queue: [], sending: false };
-    this.pipelines.push(pipeline);
+    // Connect through a zero-gain node so audio is processed without echoing back to speakers.
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
 
-    node.onaudioprocess = (ev) => {
+    const handleChunk = (input: Float32Array, pipeline: StreamPipeline) => {
       if (this.stopped) return;
-      const input = ev.inputBuffer.getChannelData(0);
       const down = downsampleMono(input, ctx.sampleRate, WHISPER_RATE);
       const nowMs = this.elapsedMs();
       const { rms, speaking, piece } = cutter.push(down, nowMs);
@@ -248,9 +296,28 @@ export class MeetingCaptureSession {
       if (piece) this.enqueuePiece(pipeline, piece);
     };
 
-    // Connect through a zero-gain node so audio is processed without echoing back to speakers.
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
+    let node: AudioWorkletNode | ScriptProcessorNode;
+    if (this.workletLoaded && typeof AudioWorkletNode !== 'undefined') {
+      const worklet = new AudioWorkletNode(ctx, PCM_WORKLET_NAME, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+      });
+      node = worklet;
+      const pipeline: StreamPipeline = { stream, media, cutter, node, mute, source, queue: [], sending: false };
+      this.pipelines.push(pipeline);
+      worklet.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+        if (ev.data instanceof Float32Array) handleChunk(ev.data, pipeline);
+      };
+    } else {
+      // Fallback only when AudioWorklet is unavailable in older environments.
+      const legacy = ctx.createScriptProcessor(4096, 1, 1);
+      node = legacy;
+      const pipeline: StreamPipeline = { stream, media, cutter, node, mute, source, queue: [], sending: false };
+      this.pipelines.push(pipeline);
+      legacy.onaudioprocess = (ev) => handleChunk(ev.inputBuffer.getChannelData(0), pipeline);
+    }
+
     source.connect(node);
     node.connect(mute);
     mute.connect(ctx.destination);
@@ -315,7 +382,10 @@ export class MeetingCaptureSession {
     }
     for (const p of this.pipelines) {
       try {
+        if ('port' in p.node) p.node.port.onmessage = null;
+        else p.node.onaudioprocess = null;
         p.node.disconnect();
+        p.mute.disconnect();
         p.source.disconnect();
       } catch {
         /* ignore */

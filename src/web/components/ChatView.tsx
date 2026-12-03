@@ -503,6 +503,9 @@ export function ChatView({
     };
   }, [id]);
   useEffect(() => {
+    if (meeting) meetingManager.syncFromMeeting(meeting);
+  }, [meeting]);
+  useEffect(() => {
     const open = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== id) return;
       setAppPreview(null);
@@ -685,7 +688,6 @@ export function ChatView({
               elapsedMs: Math.max(cur.elapsedMs, e.segment.endMs),
               updatedAt: e.segment.createdAt,
             };
-            meetingManager.syncFromMeeting(next);
             return next;
           });
           return;

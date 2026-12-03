@@ -72,17 +72,27 @@ class MeetingManager {
       return;
     }
     if (m.status === 'recording' || m.status === 'paused') {
-      this.set({
-        active: {
-          id: m.id,
-          conversationId: m.conversationId,
-          title: m.title,
-          status: m.status,
-          elapsedMs: this.isCapturing(m.conversationId) ? this.session!.elapsedMs() : m.elapsedMs,
-          startedAt: m.startedAt,
-          updatedAt: m.updatedAt,
-        },
-      });
+      const next = {
+        id: m.id,
+        conversationId: m.conversationId,
+        title: m.title,
+        status: m.status,
+        elapsedMs: this.isCapturing(m.conversationId) ? this.session!.elapsedMs() : m.elapsedMs,
+        startedAt: m.startedAt,
+        updatedAt: m.updatedAt,
+      };
+      const cur = this.snapshot.active;
+      if (
+        cur &&
+        cur.id === next.id &&
+        cur.conversationId === next.conversationId &&
+        cur.title === next.title &&
+        cur.status === next.status &&
+        cur.updatedAt === next.updatedAt
+      ) {
+        return;
+      }
+      this.set({ active: next });
     } else if (this.snapshot.active?.conversationId === m.conversationId) {
       this.set({ active: null });
     }
