@@ -112,6 +112,8 @@ export class MeetingService {
   private activeLease: { conversationId: string; meetingId: string; expiresAt: number; lastSpeechAt: number } | null = null;
   /** Per-stream transcription serialization queues so segments stay strictly ordered. */
   private streamQueues = new Map<string, Promise<unknown>>();
+  /** Monotonic per-conversation epoch bumped on discard/delete so in-flight transcriptions drop cleanly. */
+  private generations = new Map<string, number>();
   private leaseTimer?: NodeJS.Timeout;
 
   constructor(
@@ -354,12 +356,19 @@ export class MeetingService {
     if (row.status !== 'recording' && row.status !== 'paused') {
       throw new HttpError(409, t().meetingNotRecording);
     }
+    const gen = this.generations.get(conversationId) ?? 0;
     const queueKey = `${row.id}:${input.stream}`;
     const prev = this.streamQueues.get(queueKey) ?? Promise.resolve();
     const job = prev
       .catch(() => undefined)
       .then(async (): Promise<{ segment: MeetingSegment | null }> => {
         const text = (await this.voice.transcribe(input.wav)).trim();
+        // Drop late-arriving transcription if the meeting was discarded, ended or deleted while in-flight.
+        if ((this.generations.get(conversationId) ?? 0) !== gen) return { segment: null };
+        const latest = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;
+        if (!latest || latest.id !== row.id || (latest.status !== 'recording' && latest.status !== 'paused')) {
+          return { segment: null };
+        }
         const ts = this.now();
         if (this.activeLease?.conversationId === conversationId) {
           this.activeLease.expiresAt = ts + MEETING_LIMITS.leaseMs;
@@ -384,7 +393,11 @@ export class MeetingService {
 
   /** Records a transcription gap marker when client-side chunk queue drops older audio. */
   recordGap(conversationId: string, input: { stream: MeetingStream; startMs: number; endMs: number }): MeetingSegment {
+    this.checkLease();
     const row = this.requireRow(conversationId);
+    if (row.status !== 'recording' && row.status !== 'paused') {
+      throw new HttpError(409, t().meetingNotRecording);
+    }
     return this.appendSegment(conversationId, row.id, {
       stream: input.stream,
       startMs: Math.max(0, Math.floor(input.startMs)),
@@ -411,6 +424,7 @@ export class MeetingService {
 
   /** Imports pasted text / VTT / SRT transcript into the conversation's meeting. */
   importTranscript(conversationId: string, rawText: string, title?: string): MeetingView {
+    if (rawText.length > 512 * 1024) throw new HttpError(400, t().invalidField('text'));
     const parsed = parseImportedTranscript(rawText);
     if (!parsed.length) throw new HttpError(400, t().meetingImportEmpty);
     const existing = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;
@@ -426,6 +440,7 @@ export class MeetingService {
       };
       let seq = countRow.maxSeq + 1;
       const room = Math.max(0, MEETING_LIMITS.maxSegments - countRow.n);
+      if (room === 0) throw new HttpError(409, t().meetingLimitReached);
       const batch = parsed.slice(0, room);
       const insert = this.db.prepare(
         `INSERT INTO meeting_segments (id, meeting_id, seq, stream, speaker, start_ms, end_ms, text, starred, gap, created_at)
@@ -451,6 +466,7 @@ export class MeetingService {
   /** Discards all transcript segments and personal scratch notes for a conversation's meeting. */
   discard(conversationId: string): MeetingView {
     const row = this.requireRow(conversationId);
+    this.generations.set(conversationId, (this.generations.get(conversationId) ?? 0) + 1);
     if (this.activeLease?.conversationId === conversationId) this.activeLease = null;
     const ts = this.now();
     transaction(this.db, () => {
@@ -467,17 +483,19 @@ export class MeetingService {
     return view;
   }
 
-  /** Releases any in-memory lease when a conversation is deleted. */
+  /** Releases any in-memory lease and invalidates in-flight transcriptions when a conversation is deleted. */
   onConversationDeleted(conversationId: string): void {
+    this.generations.set(conversationId, (this.generations.get(conversationId) ?? 0) + 1);
     if (this.activeLease?.conversationId === conversationId) this.activeLease = null;
   }
 
   /**
    * Builds the `<meeting_transcript>` data block to inject into an agent's turn prompt, containing
-   * new segments since the team's previous turn plus current scratch notes, context and starred items.
-   * All participant speech and user notes pass through `dataBody()` so tags cannot be closed.
+   * new segments since `sinceSeqOverride` (or the meeting's saved `last_prompt_seq`) plus current
+   * scratch notes, context and starred items. All participant speech and user notes pass through
+   * `dataBody()` so tags cannot be closed.
    */
-  forPrompt(conversationId: string, lang: Lang = currentLang()): { block: string; maxSeq: number } | undefined {
+  forPrompt(conversationId: string, lang: Lang = currentLang(), sinceSeqOverride?: number): { block: string; maxSeq: number } | undefined {
     const row = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;
     if (!row) return undefined;
     const segRows = this.db
@@ -486,9 +504,10 @@ export class MeetingService {
     const segments = segRows.map(rowToSegment);
     const context = parseContext(row.context_json);
     const notes = row.notes.trim();
-    const maxSeq = segments.length ? segments[segments.length - 1]!.seq : row.last_prompt_seq;
+    const sinceSeq = sinceSeqOverride ?? row.last_prompt_seq;
+    const maxSeq = segments.length ? segments[segments.length - 1]!.seq : sinceSeq;
     const delta = formatTranscriptWindow(segments, {
-      sinceSeq: row.last_prompt_seq,
+      sinceSeq,
       maxChars: MEETING_LIMITS.maxTranscriptPromptChars,
       lang,
     });

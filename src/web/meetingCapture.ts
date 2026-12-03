@@ -19,6 +19,7 @@ export interface CaptureOptions {
   onLevels: (levels: { me: number; them: number }) => void;
   onWarning: (warning: CaptureWarning | null) => void;
   onError: (message: string) => void;
+  onVideoEnded?: () => void;
   onEndedBySystem: () => void;
 }
 
@@ -156,6 +157,15 @@ export class MeetingCaptureSession {
           video.srcObject = new MediaStream(videoTracks);
           await video.play().catch(() => undefined);
           this.previewVideo = video;
+          videoTracks[0]!.addEventListener('ended', () => {
+            if (!this.stopped) {
+              if (this.previewVideo) {
+                this.previewVideo.srcObject = null;
+                this.previewVideo = undefined;
+              }
+              this.opts.onVideoEnded?.();
+            }
+          });
         } else {
           // Drop video tracks right away when screen capture is not requested.
           for (const t of videoTracks) t.stop();
@@ -172,9 +182,19 @@ export class MeetingCaptureSession {
             const themStream = new MediaStream([track]);
             this.attachStream('them', themStream);
             track.addEventListener('ended', () => {
-              if (!this.stopped) this.opts.onWarning('system-audio-denied');
+              if (this.stopped) return;
+              if (!this.opts.mic) {
+                // System/tab-only capture has no remaining audio stream once the user stops sharing.
+                this.stopped = true;
+                this.cleanup();
+                this.opts.onEndedBySystem();
+              } else {
+                this.opts.onWarning('system-audio-denied');
+              }
             });
           }
+        } else {
+          for (const t of audioTracks) t.stop();
         }
       }
 
@@ -238,15 +258,23 @@ export class MeetingCaptureSession {
     return new File([blob], `screen-${mm}-${ss}.jpg`, { type: 'image/jpeg' });
   }
 
-  /** Flushes remaining speech, stops all media tracks and returns final elapsed ms. */
-  async stop(): Promise<number> {
+  /** Stops all media tracks, optionally flushing remaining speech, and returns final elapsed ms. */
+  async stop(options: { flush?: boolean } = {}): Promise<number> {
+    const flush = options.flush !== false;
     const finalMs = this.elapsedMs();
     this.stopped = true;
-    for (const p of this.pipelines) {
-      const piece = p.cutter.flush(finalMs);
-      if (piece) this.enqueuePiece(p, piece);
+    if (flush) {
+      for (const p of this.pipelines) {
+        const piece = p.cutter.flush(finalMs);
+        if (piece) this.enqueuePiece(p, piece);
+      }
+    } else {
+      for (const p of this.pipelines) {
+        p.queue.length = 0;
+      }
     }
     this.cleanup();
+    if (!flush) return finalMs;
     // Wait briefly for in-flight pieces to land before returning.
     await Promise.race([
       Promise.allSettled(

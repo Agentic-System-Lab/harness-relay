@@ -720,13 +720,12 @@ law publish_requires_unchanged_snapshot:
 law meeting_single_recording_lock:
   {Feat.meeting_start_gate(True{}) == Feat.MeetConflict{} : Feat.MeetingStartOutcome}
 
-law meeting_lease_expiry_ends_recording:
+law meeting_lease_expiry_pauses_recording:
   for sil: Bool
-  {Feat.meeting_lease_tick(Feat.MeetRecording{}, True{}, sil) == Feat.MeetEnded{} : Feat.MeetingState}
+  {Feat.meeting_lease_tick(Feat.MeetRecording{}, True{}, sil) == Feat.MeetPaused{} : Feat.MeetingState}
 
 law meeting_silence_timeout_ends_recording:
-  for exp: Bool
-  {Feat.meeting_lease_tick(Feat.MeetRecording{}, exp, True{}) == Feat.MeetEnded{} : Feat.MeetingState}
+  {Feat.meeting_lease_tick(Feat.MeetRecording{}, False{}, True{}) == Feat.MeetEnded{} : Feat.MeetingState}
 
 law meeting_paused_never_expires_on_lease:
   for exp: Bool
@@ -741,9 +740,16 @@ law meeting_audio_refused_at_segment_limit:
   for st: Feat.MeetingState
   {Feat.can_append_meeting_audio(st, False{}) == False{} : Bool}
 
-law meeting_audio_refused_when_paused:
+law meeting_audio_refused_in_prep_and_ended:
   for lim: Bool
-  {Feat.can_append_meeting_audio(Feat.MeetPaused{}, lim) == False{} : Bool}
+  {Feat.can_append_meeting_audio(Feat.MeetPrep{}, lim) == False{} : Bool}
+
+law meeting_audio_refused_when_ended:
+  for lim: Bool
+  {Feat.can_append_meeting_audio(Feat.MeetEnded{}, lim) == False{} : Bool}
+
+law meeting_audio_allowed_while_paused_flush:
+  {Feat.can_append_meeting_audio(Feat.MeetPaused{}, True{}) == True{} : Bool}
 
 law voice_cloud_ready_without_local_engine:
   {Feat.voice_is_ready(Feat.VoiceCloud{}, False{}, False{}, True{}, True{}) == True{} : Bool}

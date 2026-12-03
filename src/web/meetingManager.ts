@@ -22,6 +22,7 @@ type Listener = (s: MeetingClientSnapshot) => void;
 class MeetingManager {
   private session: MeetingCaptureSession | null = null;
   private convId: string | null = null;
+  private activeOpts: { mic: boolean; systemAudio: boolean; captureScreen: boolean } | null = null;
   private snapshot: MeetingClientSnapshot = {
     active: null,
     levels: { me: 0, them: 0 },
@@ -42,6 +43,10 @@ class MeetingManager {
 
   isCapturing(convId: string): boolean {
     return this.session !== null && this.convId === convId;
+  }
+
+  captureOptions(convId: string): { mic: boolean; systemAudio: boolean; captureScreen: boolean } | null {
+    return this.convId === convId ? this.activeOpts : null;
   }
 
   currentElapsedMs(fallbackMs: number): number {
@@ -102,7 +107,12 @@ class MeetingManager {
     convId: string,
     opts: { title?: string; initialElapsedMs: number; mic: boolean; systemAudio: boolean; captureScreen: boolean },
   ): Promise<MeetingView> {
-    if (this.session) await this.stopLocalCapture();
+    // If another conversation is actively recording in this tab, fail cleanly via the server's 409 lock
+    // without tearing down the active capture or prompting for media permissions.
+    if (this.session && this.convId !== convId) {
+      await api.startMeeting(convId, { title: opts.title });
+    }
+    if (this.session && this.convId === convId) await this.stopLocalCapture({ flush: false });
     this.set({ warning: null, error: '' });
     const capture = new MeetingCaptureSession({
       convId,
@@ -113,11 +123,19 @@ class MeetingManager {
       onLevels: (levels) => this.set({ levels }),
       onWarning: (warning) => this.set({ warning }),
       onError: (error) => this.set({ error }),
+      onVideoEnded: () => this.set({ hasVideoFrame: false }),
       onEndedBySystem: () => {
+        const endedConv = this.convId;
         this.session = null;
         this.convId = null;
+        this.activeOpts = null;
         this.set({ hasVideoFrame: false, levels: { me: 0, them: 0 } });
-        void this.refreshActive();
+        if (endedConv)
+          void api
+            .pauseMeeting(endedConv, {})
+            .catch(() => undefined)
+            .finally(() => void this.refreshActive());
+        else void this.refreshActive();
       },
     });
     const { audioMode, hasScreen } = await capture.start();
@@ -129,11 +147,12 @@ class MeetingManager {
       });
       this.session = capture;
       this.convId = convId;
+      this.activeOpts = { mic: opts.mic, systemAudio: opts.systemAudio, captureScreen: hasScreen };
       this.set({ hasVideoFrame: hasScreen });
       this.syncFromMeeting(meeting);
       return meeting;
     } catch (err) {
-      await capture.stop().catch(() => undefined);
+      await capture.stop({ flush: false }).catch(() => undefined);
       throw err;
     }
   }
@@ -160,7 +179,7 @@ class MeetingManager {
   }
 
   async discard(convId: string): Promise<MeetingView> {
-    if (this.isCapturing(convId)) await this.stopLocalCapture();
+    if (this.isCapturing(convId)) await this.stopLocalCapture({ flush: false });
     const { meeting } = await api.discardMeeting(convId);
     this.syncFromMeeting(meeting);
     return meeting;
@@ -171,13 +190,14 @@ class MeetingManager {
     return this.session.captureFrameFile();
   }
 
-  private async stopLocalCapture(): Promise<number | undefined> {
+  private async stopLocalCapture(options: { flush?: boolean } = {}): Promise<number | undefined> {
     const s = this.session;
     this.session = null;
     this.convId = null;
+    this.activeOpts = null;
     this.set({ hasVideoFrame: false, levels: { me: 0, them: 0 } });
     if (!s) return undefined;
-    return s.stop();
+    return s.stop(options);
   }
 
   private set(patch: Partial<MeetingClientSnapshot>): void {

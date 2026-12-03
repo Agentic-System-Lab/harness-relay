@@ -734,7 +734,8 @@ export class VoiceService {
       baseUrl = ep.baseUrl;
       key = ep.apiKey || undefined;
     }
-    if (cloud.resolvedApi === 'chat-audio') return this.transcribeCloudChatAudio(wav, baseUrl, key, cloud.model);
+    const root = baseUrl.replace(/\/+$/, '');
+    if (cloud.resolvedApi === 'chat-audio') return this.transcribeCloudChatAudio(wav, root, key, cloud.model);
     const { language, prompt } = whisperLanguage(this.settings.voice.language, currentLang());
     const form = new FormData();
     form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'speech.wav');
@@ -747,7 +748,7 @@ export class VoiceService {
     let res: Response;
     let body: string;
     try {
-      res = await this.host.fetch(`${baseUrl}/audio/transcriptions`, {
+      res = await this.host.fetch(`${root}/audio/transcriptions`, {
         method: 'POST',
         headers: key ? { Authorization: `Bearer ${key}` } : undefined,
         body: form,
@@ -758,24 +759,30 @@ export class VoiceService {
       throw new HttpError(503, t().voiceTranscribeFailed((err as Error).message));
     }
     let data: { text?: unknown; error?: unknown } = {};
+    let parsed = false;
     try {
-      data = JSON.parse(body) as typeof data;
+      const raw = JSON.parse(body);
+      if (raw && typeof raw === 'object') {
+        data = raw as typeof data;
+        parsed = true;
+      }
     } catch {
       /* not JSON */
     }
-    if (!res.ok || data.error) throw new HttpError(503, t().voiceTranscribeFailed(cloudErrorDetail(data, body, res.status)));
+    if (!res.ok || !parsed || data.error) throw new HttpError(503, t().voiceTranscribeFailed(cloudErrorDetail(data, body, res.status)));
     return cleanTranscript(String(data.text ?? ''));
   }
 
   /** Standard 2: sends base64 WAV via `/chat/completions` (`input_audio`) for multimodal models (Gemini, OpenRouter, Qwen-Audio…). */
   private async transcribeCloudChatAudio(wav: Buffer, baseUrl: string, key: string | undefined, model: string): Promise<string> {
+    const root = baseUrl.replace(/\/+$/, '');
     const uiLang = currentLang();
     const { language } = whisperLanguage(this.settings.voice.language, uiLang);
     const instruction = chatAudioInstruction(language, uiLang);
     let res: Response;
     let body: string;
     try {
-      res = await this.host.fetch(`${baseUrl}/chat/completions`, {
+      res = await this.host.fetch(`${root}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -802,12 +809,17 @@ export class VoiceService {
       throw new HttpError(503, t().voiceTranscribeFailed((err as Error).message));
     }
     let data: { choices?: { message?: { content?: unknown } }[]; error?: unknown } = {};
+    let parsed = false;
     try {
-      data = JSON.parse(body) as typeof data;
+      const raw = JSON.parse(body);
+      if (raw && typeof raw === 'object') {
+        data = raw as typeof data;
+        parsed = true;
+      }
     } catch {
       /* not JSON */
     }
-    if (!res.ok || data.error) throw new HttpError(503, t().voiceTranscribeFailed(cloudErrorDetail(data, body, res.status)));
+    if (!res.ok || !parsed || data.error) throw new HttpError(503, t().voiceTranscribeFailed(cloudErrorDetail(data, body, res.status)));
     return cleanTranscript(chatCompletionText(data.choices?.[0]?.message?.content));
   }
 

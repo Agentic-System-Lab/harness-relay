@@ -497,6 +497,10 @@ interface Run {
   steers?: Map<string, TurnSteer>;
   /** The members of the parallel round under way: a message is steered into all of them, or none. */
   round?: string[];
+  /** Meeting notes prompt cursor per agent during this run (so every speaker sees the run's delta once). */
+  meetingPromptedBy?: Map<string, number>;
+  /** Highest meeting segment seq delivered to at least one speaker in this run (committed at run end). */
+  meetingPromptedSeq?: number;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -3198,7 +3202,12 @@ export class Orchestrator {
     uploads?: AttachmentUpload[],
     interrupt = false,
     request?: TaskRequest,
-    { answers, followUp, openingSource }: { answers?: string; followUp?: string; openingSource?: ChatMessage['openingSource'] } = {},
+    {
+      answers,
+      followUp,
+      openingSource,
+      only,
+    }: { answers?: string; followUp?: string; openingSource?: ChatMessage['openingSource']; only?: AgentConfig[] } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
     const content = Boolean(text || uploads?.length);
@@ -3215,6 +3224,7 @@ export class Orchestrator {
     let source: FollowUpSource | undefined;
     if (
       eligible &&
+      !only?.length &&
       followUp !== 'team' &&
       !addressedFollowUp(
         text,
@@ -3261,6 +3271,7 @@ export class Orchestrator {
           queue: true,
           openingSource,
           request,
+          ...(only?.length ? { only } : {}),
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(source ? { followUp: source } : {}),
@@ -5076,6 +5087,9 @@ export class Orchestrator {
         try {
           // A review stopped says so on its card.
           if (run.abort.signal.aborted && !run.reviewing) this.systemNote(conv, t().stoppedNote);
+          if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
+            this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
+          }
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);
           this.store.saveMeta(conv);
@@ -8410,7 +8424,10 @@ export class Orchestrator {
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
-      const meetingDelta = hasMeeting && repair === undefined ? this.meetings?.forPrompt(conv.id, currentLang()) : undefined;
+      const meetingDelta =
+        hasMeeting && repair === undefined
+          ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))
+          : undefined;
       const groups: GatewayGroup[] = [
         ...tools.relayGroups,
         ...(jobsOn ? (['jobs'] as const) : []),
@@ -8513,7 +8530,10 @@ export class Orchestrator {
           ...(onSteer ? { onSteer } : {}),
         });
         spent = addUsage(spent, result);
-        if (meetingDelta) this.meetings?.markPrompted(conv.id, meetingDelta.maxSeq);
+        if (meetingDelta) {
+          (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
+          run.meetingPromptedSeq = Math.max(run.meetingPromptedSeq ?? -1, meetingDelta.maxSeq);
+        }
         if (result.sessionId) state.sessionId = result.sessionId;
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);

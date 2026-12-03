@@ -131,12 +131,24 @@ export class PauseCutter {
   }
 }
 
-/** Downsamples mono float PCM from `fromRate` to `toRate` (simple box-filter averaging). */
+/** Resamples mono float PCM from `fromRate` to `toRate` (box-filter when downsampling, linear interpolation when upsampling). */
 export function downsampleMono(input: Float32Array, fromRate: number, toRate = WHISPER_RATE): Float32Array {
   if (fromRate === toRate || !input.length) return input;
   const ratio = fromRate / toRate;
   const outLength = Math.max(1, Math.round(input.length / ratio));
   const out = new Float32Array(outLength);
+  if (fromRate < toRate) {
+    // Upsample (e.g. 8 kHz Bluetooth HFP/SCO -> 16 kHz) via linear interpolation to avoid zero-filled gaps.
+    const last = input.length - 1;
+    for (let i = 0; i < outLength; i++) {
+      const src = i * ratio;
+      const idx = Math.min(last, Math.floor(src));
+      const next = Math.min(last, idx + 1);
+      const frac = src - idx;
+      out[i] = input[idx]! * (1 - frac) + input[next]! * frac;
+    }
+    return out;
+  }
   let pos = 0;
   for (let i = 0; i < outLength; i++) {
     const nextPos = Math.min(input.length, Math.round((i + 1) * ratio));
@@ -146,7 +158,7 @@ export function downsampleMono(input: Float32Array, fromRate: number, toRate = W
       sum += input[j]!;
       count++;
     }
-    out[i] = count ? sum / count : 0;
+    out[i] = count ? sum / count : input[Math.min(input.length - 1, pos)]!;
     pos = nextPos;
   }
   return out;

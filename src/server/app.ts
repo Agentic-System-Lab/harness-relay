@@ -1586,7 +1586,7 @@ export function createApp({
 
   app.post('/api/conversations/:id/meeting/summarize', async (c) => {
     const id = c.req.param('id');
-    getConv(id);
+    const conv = getConv(id);
     const b = await body<{ runner?: unknown; template?: unknown; elapsedMs?: unknown }>(c);
     const current = meetings.get(id);
     if (!current) throw new HttpError(404, t().meetingNotFound);
@@ -1596,7 +1596,16 @@ export function createApp({
     const template = b.template === 'decisions' || b.template === 'client' ? b.template : 'onepage';
     meetings.resetPromptCursor(id);
     const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
-    await orchestrator.send(id, promptText);
+    let only: Conversation['agents'] | undefined;
+    if (runner === 'lead' && conv.agents.length > 0) {
+      const lead = settings.lead;
+      const match =
+        conv.agents.find((a) => a.provider === lead.provider && (a.account ?? '') === (lead.account ?? '')) ??
+        conv.agents.find((a) => a.provider === lead.provider) ??
+        conv.agents[0]!;
+      only = [match];
+    }
+    await orchestrator.send(id, promptText, undefined, false, undefined, only ? { only } : {});
     return c.json({ meeting: meetings.get(id) });
   });
 

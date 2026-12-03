@@ -115,7 +115,7 @@ def meeting_lease_tick(
 ) -> MeetingState:
   match state lease_expired silent_expired:
     case MeetRecording{} True{} _:
-      MeetEnded{}
+      MeetPaused{}
     case MeetRecording{} False{} True{}:
       MeetEnded{}
     case _ _ _:
@@ -127,6 +127,8 @@ def can_agent_read_meeting(same_conversation: Bool, has_meeting: Bool) -> Bool:
 def can_append_meeting_audio(state: MeetingState, within_segment_limit: Bool) -> Bool:
   match state within_segment_limit:
     case MeetRecording{} True{}:
+      True{}
+    case MeetPaused{} True{}:
       True{}
     case _ _:
       False{}

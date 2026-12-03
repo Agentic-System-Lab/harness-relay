@@ -589,6 +589,64 @@ describe('voice settings', () => {
       model: 'gemini-2.5-flash',
       audioFormat: 'wav',
     });
+
+    // prepare() is a no-op in cloud mode (never spawns local whisper-server)
+    expect(() => svc.prepare()).not.toThrow();
+
+    // Empty cloudModel makes cloud mode not ready
+    const noModel = svc.update({ cloudModel: '' });
+    expect(noModel.ready).toBe(false);
+    expect(noModel.cloud.problem).toBeTruthy();
+
+    // Deleted custom endpoint reports cloud.problem and rejects transcription with 503
+    svc.update({ cloudBackend: 'gemini', cloudModel: 'gemini-2.5-flash' });
+    s.backends.deleteEndpoint('gemini');
+    expect(svc.status().ready).toBe(false);
+    expect(svc.status().cloud.problem).toBeTruthy();
+    await expect(svc.transcribe(wav(1))).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('parses multimodal array content and fails cleanly on upstream errors or non-JSON 200 responses', async () => {
+    const db = openDatabase(':memory:');
+    const s = new SettingsStore(db);
+    s.backends.putEndpoint('mm', {
+      name: 'MM',
+      baseUrl: 'https://openrouter.ai/api/v1/',
+      apiKey: 'or-key',
+      models: ['google/gemini-2.5-flash'],
+    });
+    let nextResponse: () => Response = () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: [
+                  { type: 'text', text: 'Part one ' },
+                  { type: 'text', text: 'Part two' },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    const svc = new VoiceService(s, {
+      ...fakeHost(dir).host,
+      fetch: async () => nextResponse(),
+    });
+    svc.update({ mode: 'cloud', cloudBackend: 'mm', cloudModel: 'google/gemini-2.5-flash' });
+    expect(await svc.transcribe(wav(1))).toBe('Part one Part two');
+
+    // Non-JSON 200 HTML response (e.g., proxy/captive portal) must error with 503, never return ''
+    nextResponse = () => new Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    await expect(svc.transcribe(wav(1))).rejects.toMatchObject({ status: 503 });
+
+    // Upstream JSON error object and plain-text 500
+    nextResponse = () => new Response(JSON.stringify({ error: { message: 'quota exceeded' } }), { status: 429 });
+    await expect(svc.transcribe(wav(1))).rejects.toThrow(/quota exceeded/);
+    nextResponse = () => new Response('bad gateway', { status: 502 });
+    await expect(svc.transcribe(wav(1))).rejects.toThrow(/bad gateway/);
   });
 });
 
@@ -624,6 +682,8 @@ describe('voice HTTP API', () => {
     expect(await res.json()).toMatchObject({ ready: false, model: 'small', language: 'follow' });
     expect((await a.request('/api/voice/settings', json('PUT', { language: 'klingon' }))).status).toBe(400);
     expect((await a.request('/api/voice/settings', json('PUT', { model: 'huge' }))).status).toBe(400);
+    expect((await a.request('/api/voice/settings', json('PUT', { mode: 'quantum' }))).status).toBe(400);
+    expect((await a.request('/api/voice/settings', json('PUT', { cloudApi: 'grpc' }))).status).toBe(400);
     const ok = await a.request('/api/voice/settings', json('PUT', { language: 'en' }));
     expect(await ok.json()).toMatchObject({ language: 'en' });
     expect((await a.request('/api/voice/install', json('POST', { model: 'huge' }))).status).toBe(400);

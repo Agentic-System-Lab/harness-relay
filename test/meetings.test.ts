@@ -59,7 +59,7 @@ describe('meetingCutter (pure audio pause-cutting)', () => {
     expect(forced.piece!.endMs).toBe(4700);
   });
 
-  it('flushes buffered speech on stop and downsamples mono PCM', () => {
+  it('flushes buffered speech on stop, drops clips shorter than 350ms, and resamples up & down cleanly', () => {
     const cutter = new PauseCutter({ sampleRate: 1000, speechThreshold: 0.05 });
     cutter.push(makeFrame(600, 0.2), 100);
     const flushed = cutter.flush(700);
@@ -67,9 +67,19 @@ describe('meetingCutter (pure audio pause-cutting)', () => {
     expect(flushed!.samples.length).toBe(600);
     expect(cutter.flush(800)).toBeUndefined();
 
+    // Clip shorter than 350ms is dropped by flush()
+    cutter.push(makeFrame(200, 0.2), 900);
+    expect(cutter.flush(1100)).toBeUndefined();
+
     const down = downsampleMono(new Float32Array([1, 1, 0, 0, -1, -1]), 48000, 16000);
     expect(down.length).toBe(2);
     expect(down[0]).toBeCloseTo(2 / 3, 2);
+
+    // Upsample 8 kHz (Bluetooth HFP/SCO) -> 16 kHz (1:2) must not insert zero-filled gaps
+    const up = downsampleMono(new Float32Array([0.4, 0.8, 0.4, 0.8]), 8000, 16000);
+    expect(up.length).toBe(8);
+    for (const s of up) expect(s).toBeGreaterThanOrEqual(0.4 - 1e-5);
+    expect(up[1]).toBeCloseTo(0.6, 4);
   });
 });
 
@@ -312,5 +322,173 @@ describe('MeetingService & HTTP routes', () => {
     );
     expect(otherResult.text).toContain('no meeting transcript');
     expect(otherResult.text).not.toContain('Attacker');
+  });
+
+  it('drops in-flight transcription cleanly on discard or conversation delete without ghost segments or FK errors', async () => {
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const hub = new Hub();
+    let resolveTx!: (text: string) => void;
+    const slowVoice = {
+      prepare: vi.fn(),
+      transcribe: vi.fn(() => new Promise<string>((r) => (resolveTx = r))),
+    };
+    const meetings = new MeetingService(db, slowVoice, hub);
+    store.create({
+      id: 'conv-race',
+      title: 'Race Test',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root },
+    });
+    meetings.start('conv-race', { title: 'Race Test' });
+
+    // Start an in-flight transcription, then discard before it resolves
+    const pendingDiscard = meetings.ingestAudio('conv-race', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 1000 });
+    await vi.waitFor(() => expect(slowVoice.transcribe).toHaveBeenCalledTimes(1));
+    meetings.discard('conv-race');
+    resolveTx('ghost text after discard');
+    expect(await pendingDiscard).toEqual({ segment: null });
+    expect(meetings.get('conv-race')!.segments).toHaveLength(0);
+
+    // Start another in-flight transcription, then delete the conversation before it resolves
+    meetings.start('conv-race', { title: 'Race Test' });
+    const pendingDelete = meetings.ingestAudio('conv-race', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 1000 });
+    await vi.waitFor(() => expect(slowVoice.transcribe).toHaveBeenCalledTimes(2));
+    meetings.onConversationDeleted('conv-race');
+    store.delete('conv-race');
+    resolveTx('ghost text after delete');
+    expect(await pendingDelete).toEqual({ segment: null });
+    expect(meetings.active()).toBeNull();
+    meetings.shutdown();
+    db.close();
+  });
+
+  it('validates HTTP routes, status guards, SRT/Me imports, query filters, and lead vs team summarize', async () => {
+    const HOST = { host: '127.0.0.1:8787' };
+    const jsonReq = (method: string, body?: unknown) => ({
+      method,
+      headers: { ...HOST, 'Content-Type': 'application/json' },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const store = new Store(db);
+    const hub = new Hub();
+    let clock = 2_000_000;
+    const voice = { prepare: vi.fn(), transcribe: vi.fn(async () => 'segment') };
+    const meetings = new MeetingService(db, voice, hub, () => clock);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockResolvedValue({ queued: false });
+
+    const agents = [
+      { id: 'a1', name: 'Claude', provider: 'claude' as const, role: '' },
+      { id: 'a2', name: 'Codex', provider: 'codex' as const, role: '' },
+    ];
+    store.create({
+      id: 'conv-http',
+      title: 'Weekly Sync',
+      createdAt: 1,
+      updatedAt: 1,
+      agents,
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root },
+    });
+    const app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator,
+      providers: new ProviderService(settings),
+      meetings,
+    });
+
+    // Ensure + GET + PATCH + 404 on unknown conversation
+    expect((await app.request('/api/conversations/missing/meeting', { headers: HOST })).status).toBe(404);
+    expect((await app.request('/api/conversations/conv-http/meeting', jsonReq('POST', { title: 'Weekly Sync' }))).status).toBe(200);
+    expect((await app.request('/api/conversations/conv-http/meeting', jsonReq('PATCH', { notes: 'My notes' }))).status).toBe(200);
+
+    // Audio & gap refused while in prep
+    expect((await app.request('/api/conversations/conv-http/meeting/audio', jsonReq('POST', { stream: 'me', audio: 'AA==' }))).status).toBe(
+      409,
+    );
+    expect(
+      (await app.request('/api/conversations/conv-http/meeting/gap', jsonReq('POST', { stream: 'me', startMs: 0, endMs: 1000 }))).status,
+    ).toBe(409);
+    expect(
+      (await app.request('/api/conversations/conv-http/meeting/audio', jsonReq('POST', { stream: 'bad', audio: 'AA==' }))).status,
+    ).toBe(400);
+
+    // Import SRT + Me:/我: mapping + query filters
+    const srt = [
+      '1',
+      '00:00:05,000 --> 00:00:10,000',
+      'Me: Ship it Friday',
+      '',
+      '2',
+      '00:01:00,000 --> 00:01:05,000',
+      'Alice: Agreed on scope',
+    ].join('\n');
+    const imp = await app.request('/api/conversations/conv-http/meeting/import', jsonReq('POST', { text: srt }));
+    expect(imp.status).toBe(200);
+    const impBody = (await imp.json()) as { meeting: { segments: { id: string; stream: string; speaker?: string }[] } };
+    expect(impBody.meeting.segments[0]!.stream).toBe('me');
+    expect(impBody.meeting.segments[1]!.speaker).toBe('Alice');
+    expect(meetings.queryTranscript('conv-http', { fromSeconds: 50, toSeconds: 70 })).toContain('Agreed on scope');
+    expect(meetings.queryTranscript('conv-http', { fromSeconds: 50, toSeconds: 70 })).not.toContain('Ship it Friday');
+    expect(meetings.queryTranscript('conv-http', { starredOnly: true })).toContain('No transcript segments matched');
+
+    // Oversized import rejected with 400
+    expect(
+      (await app.request('/api/conversations/conv-http/meeting/import', jsonReq('POST', { text: 'a'.repeat(512 * 1024 + 1) }))).status,
+    ).toBe(400);
+
+    // Multi-agent prompt delivery: sinceSeqOverride lets agent 2 see the same delta as agent 1 before run commits
+    const deltaA = meetings.forPrompt('conv-http', 'en');
+    const deltaB = meetings.forPrompt('conv-http', 'en');
+    expect(deltaA?.block).toContain('Ship it Friday');
+    expect(deltaB?.block).toContain('Ship it Friday');
+    const deltaARound2 = meetings.forPrompt('conv-http', 'en', deltaA!.maxSeq);
+    expect(deltaARound2?.block).not.toContain('Transcript since last turn');
+
+    // Summarize with runner: 'lead' routes strictly to lead member via `only`; 'team' omits `only`
+    const sumLead = await app.request(
+      '/api/conversations/conv-http/meeting/summarize',
+      jsonReq('POST', { runner: 'lead', template: 'decisions' }),
+    );
+    expect(sumLead.status).toBe(200);
+    expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, { only: [agents[0]] });
+
+    const sumTeam = await app.request(
+      '/api/conversations/conv-http/meeting/summarize',
+      jsonReq('POST', { runner: 'team', template: 'onepage' }),
+    );
+    expect(sumTeam.status).toBe(200);
+    expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, {});
+
+    // Start -> pause -> resume -> lease silence auto-stop
+    expect((await app.request('/api/conversations/conv-http/meeting/start', jsonReq('POST', {}))).status).toBe(200);
+    expect((await app.request('/api/conversations/conv-http/meeting/pause', jsonReq('POST', { elapsedMs: 5000 }))).status).toBe(200);
+    expect((await app.request('/api/conversations/conv-http/meeting/start', jsonReq('POST', {}))).status).toBe(200);
+    let stoppedBySilence = false;
+    for (let i = 0; i < Math.ceil(MEETING_LIMITS.silenceStopMs / 10_000) + 1; i++) {
+      clock += 10_000;
+      const lr = await app.request('/api/conversations/conv-http/meeting/lease', jsonReq('POST', { speechActive: false }));
+      const lm = (await lr.json()) as { meeting: { status: string } };
+      if (lm.meeting.status === 'ended') {
+        stoppedBySilence = true;
+        break;
+      }
+    }
+    expect(stoppedBySilence).toBe(true);
+    meetings.shutdown();
+    db.close();
   });
 });

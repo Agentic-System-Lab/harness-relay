@@ -8,6 +8,7 @@ import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import {
   CHECK_LIMITS,
+  MEETING_LIMITS,
   TASK_LIMITS,
   approvalsOf,
   levelSettings,
@@ -648,8 +649,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const store = new Store(db);
       const settings = new SettingsStore(db);
       const hub = new Hub();
+      let clock = 1_000_000;
+      const stubVoice = {
+        prepare: () => undefined,
+        transcribe: async () => 'ok',
+      };
+      const meetings = new MeetingService(db, stubVoice, hub, () => clock);
       const voice = new VoiceService(settings);
-      const meetings = new MeetingService(db, voice, hub);
       const mkConv = (id: string) =>
         store.create({
           id,
@@ -665,22 +671,61 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       mkConv('m-a');
       mkConv('m-b');
 
+      const toBendState = (s: string) =>
+        s === 'prep' ? 'MeetPrep' : s === 'recording' ? 'MeetRecording' : s === 'paused' ? 'MeetPaused' : 'MeetEnded';
+
+      // 1. Single active recording lock: Bend model vs. real MeetingService
       expect((featMod.meeting_start_gate!(false) as { $: string }).$).toBe('MeetStarted');
       meetings.start('m-a', { title: 'A' });
       expect((featMod.meeting_start_gate!(true) as { $: string }).$).toBe('MeetConflict');
       expect(() => meetings.start('m-b', { title: 'B' })).toThrow();
 
-      // Lease expiry transitions recording -> ended; paused stays paused
-      expect((featMod.meeting_lease_tick!({ $: 'MeetRecording' }, true, false) as { $: string }).$).toBe('MeetEnded');
-      expect((featMod.meeting_lease_tick!({ $: 'MeetRecording' }, false, true) as { $: string }).$).toBe('MeetEnded');
-      expect((featMod.meeting_lease_tick!({ $: 'MeetPaused' }, true, true) as { $: string }).$).toBe('MeetPaused');
+      // 2. Lease expiry transitions recording -> paused; paused stays paused on further lease/silence ticks
+      clock += MEETING_LIMITS.leaseMs + 1000;
+      meetings.checkLease();
+      expect(toBendState(meetings.get('m-a')!.status)).toBe(
+        (featMod.meeting_lease_tick!({ $: 'MeetRecording' }, true, false) as { $: string }).$,
+      );
+      expect(toBendState(meetings.get('m-a')!.status)).toBe('MeetPaused');
+      // Audio ingestion while paused (in-flight flush) is allowed by both Bend and MeetingService
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetPaused' }, true)).toBe(true);
+      expect((await meetings.ingestAudio('m-a', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 500 })).segment).not.toBeNull();
+      // Paused never expires on further ticks
+      clock += MEETING_LIMITS.silenceStopMs + 1000;
+      meetings.checkLease();
+      expect(toBendState(meetings.get('m-a')!.status)).toBe(
+        (featMod.meeting_lease_tick!({ $: 'MeetPaused' }, true, true) as { $: string }).$,
+      );
 
-      // Agent transcript read is strictly scoped to its own conversation
-      expect(featMod.can_agent_read_meeting!(false, true)).toBe(false);
-      expect(featMod.can_agent_read_meeting!(true, true)).toBe(true);
-      expect(featMod.can_append_meeting_audio!({ $: 'MeetPaused' }, true)).toBe(false);
+      // 3. Silence timeout while lease is renewed ends recording in both Bend and MeetingService
+      meetings.start('m-a', { title: 'A' });
+      // Renew lease periodically without speech until silenceStopMs elapses
+      for (let step = 0; step < Math.ceil(MEETING_LIMITS.silenceStopMs / 10_000) + 1; step++) {
+        clock += 10_000;
+        const m = meetings.renewLease('m-a', { speechActive: false });
+        if (m.status === 'ended') break;
+      }
+      expect(toBendState(meetings.get('m-a')!.status)).toBe(
+        (featMod.meeting_lease_tick!({ $: 'MeetRecording' }, false, true) as { $: string }).$,
+      );
+      expect(toBendState(meetings.get('m-a')!.status)).toBe('MeetEnded');
+
+      // 4. Audio ingestion refused when ended, prep, or at segment limit
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetEnded' }, true)).toBe(false);
+      await expect(meetings.ingestAudio('m-a', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 500 })).rejects.toThrow();
+      meetings.ensure('m-b', { title: 'B' });
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetPrep' }, true)).toBe(false);
+      await expect(meetings.ingestAudio('m-b', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 500 })).rejects.toThrow();
       expect(featMod.can_append_meeting_audio!({ $: 'MeetRecording' }, false)).toBe(false);
       expect(featMod.can_append_meeting_audio!({ $: 'MeetRecording' }, true)).toBe(true);
+
+      // 5. Agent transcript read is strictly scoped to its own conversation
+      expect(featMod.can_agent_read_meeting!(false, true)).toBe(false);
+      expect(featMod.can_agent_read_meeting!(true, true)).toBe(true);
+      expect(meetings.queryTranscript('m-a')).toContain('ok');
+      expect(meetings.queryTranscript('m-b')).not.toContain('ok');
+
+      meetings.shutdown();
 
       // Voice cloud readiness and API routing: Bend model vs. real VoiceService / resolveCloudApi
       voice.update({ mode: 'cloud', cloudBackend: 'openai', cloudModel: 'gpt-4o-mini-transcribe' });

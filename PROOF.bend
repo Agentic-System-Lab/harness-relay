@@ -764,15 +764,11 @@ def Laws.publish_requires_unchanged_snapshot(conf, sess):
 def Laws.meeting_single_recording_lock():
   {==}
 
-def Laws.meeting_lease_expiry_ends_recording(sil):
+def Laws.meeting_lease_expiry_pauses_recording(sil):
   {==}
 
-def Laws.meeting_silence_timeout_ends_recording(exp):
-  match exp:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
+def Laws.meeting_silence_timeout_ends_recording():
+  {==}
 
 def Laws.meeting_paused_never_expires_on_lease(exp, sil):
   {==}
@@ -791,7 +787,13 @@ def Laws.meeting_audio_refused_at_segment_limit(st):
     case Feat.MeetEnded{}:
       {==}
 
-def Laws.meeting_audio_refused_when_paused(lim):
+def Laws.meeting_audio_refused_in_prep_and_ended(lim):
+  {==}
+
+def Laws.meeting_audio_refused_when_ended(lim):
+  {==}
+
+def Laws.meeting_audio_allowed_while_paused_flush():
   {==}
 
 def Laws.voice_cloud_ready_without_local_engine():

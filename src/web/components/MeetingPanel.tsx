@@ -71,10 +71,19 @@ export function MeetingPanel({
   const [snap, setSnap] = useState<MeetingClientSnapshot>(() => meetingManager.getSnapshot());
   useEffect(() => meetingManager.subscribe(setSnap), []);
 
-  // Capture source toggles (supports meeting dual-channel AND watching YouTube with mic off + optional screen frames!)
-  const [useSystemAudio, setUseSystemAudio] = useState(env.canCaptureSystemAudio);
-  const [useMic, setUseMic] = useState(true);
-  const [captureScreen, setCaptureScreen] = useState(false);
+  // Capture source toggles (preserved across remounts during an active/paused meeting)
+  const initialCapture = meetingManager.captureOptions(conv.id);
+  const [useSystemAudio, setUseSystemAudio] = useState(() =>
+    initialCapture
+      ? initialCapture.systemAudio
+      : meeting
+        ? meeting.audioMode !== 'mic-only' && env.canCaptureSystemAudio
+        : env.canCaptureSystemAudio,
+  );
+  const [useMic, setUseMic] = useState(() => (initialCapture ? initialCapture.mic : meeting ? meeting.audioMode !== 'system-only' : true));
+  const [captureScreen, setCaptureScreen] = useState(() =>
+    initialCapture ? initialCapture.captureScreen : Boolean(meeting?.captureScreen),
+  );
 
   const [tab, setTab] = useState<PanelTab>('transcript');
   const [search, setSearch] = useState('');
@@ -85,10 +94,11 @@ export function MeetingPanel({
   const [tick, setTick] = useState(0);
   const [flashSegId, setFlashSegId] = useState<string>();
 
-  // Scratchpad & context local state with debounced persistence
+  // Scratchpad & context local state with debounced persistence (flushed on unmount)
   const [notesDraft, setNotesDraft] = useState(meeting?.notes ?? '');
   const [notesState, setNotesState] = useState<'saved' | 'saving'>('saved');
   const notesTimer = useRef<number | undefined>(undefined);
+  const pendingNotes = useRef<{ convId: string; text: string } | null>(null);
   const lastMeetingId = useRef<string | undefined>(meeting?.id);
 
   useEffect(() => {
@@ -99,7 +109,20 @@ export function MeetingPanel({
     }
   }, [meeting]);
 
-  useEffect(() => () => clearTimeout(notesTimer.current), []);
+  useEffect(
+    () => () => {
+      if (notesTimer.current !== undefined) {
+        clearTimeout(notesTimer.current);
+        notesTimer.current = undefined;
+      }
+      const pending = pendingNotes.current;
+      if (pending) {
+        pendingNotes.current = null;
+        void api.updateMeeting(pending.convId, { notes: pending.text }).catch(() => undefined);
+      }
+    },
+    [],
+  );
 
   // Modals
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -125,9 +148,25 @@ export function MeetingPanel({
   }, [meeting?.status]);
   void tick;
 
-  // Timestamp jump from chat summary
+  // Escape closes any open modal dialog cleanly.
   useEffect(() => {
-    if (!jumpTarget || !meeting?.segments.length) return;
+    if (!summaryOpen && !importOpen && !discardOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (discardOpen) setDiscardOpen(false);
+      else if (importOpen) setImportOpen(false);
+      else if (summaryOpen) setSummaryOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [summaryOpen, importOpen, discardOpen]);
+
+  // Timestamp jump from chat summary (gated by jumpTarget.token so live segments never hijack tab/scroll)
+  const lastJumpToken = useRef(0);
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.token === lastJumpToken.current || !meeting?.segments.length) return;
+    lastJumpToken.current = jumpTarget.token;
     setTab('transcript');
     setSearch('');
     const target =
@@ -187,15 +226,15 @@ export function MeetingPanel({
   };
 
   const handlePauseToggle = async () => {
+    if (status !== 'recording') {
+      await handleStart();
+      return;
+    }
     setBusy(true);
     setLocalError('');
     try {
-      if (status === 'recording') {
-        const paused = await meetingManager.pause(conv.id);
-        onMeeting(paused);
-      } else {
-        await handleStart();
-      }
+      const paused = await meetingManager.pause(conv.id);
+      onMeeting(paused);
     } catch (err) {
       setLocalError((err as Error).message);
     } finally {
@@ -295,14 +334,17 @@ export function MeetingPanel({
   const handleNotesChange = (next: string) => {
     setNotesDraft(next);
     setNotesState('saving');
+    pendingNotes.current = { convId: conv.id, text: next };
     clearTimeout(notesTimer.current);
     notesTimer.current = window.setTimeout(async () => {
+      pendingNotes.current = null;
       try {
         await ensureRow();
         const { meeting: updated } = await api.updateMeeting(conv.id, { notes: next });
         onMeeting(updated);
         setNotesState('saved');
-      } catch {
+      } catch (err) {
+        setLocalError((err as Error).message);
         setNotesState('saved');
       }
     }, 550);
@@ -686,7 +728,7 @@ export function MeetingPanel({
               <span className="muted small">{notesState === 'saving' ? m.notesSaving : m.notesSaved}</span>
             </>
           ) : (
-            <MeetingContextForm meeting={meeting} convTitle={conv.title} onSave={handleContextBlur} />
+            <MeetingContextForm key={meeting?.id ?? conv.id} meeting={meeting} convTitle={conv.title} onSave={handleContextBlur} />
           )}
         </div>
       </aside>
@@ -827,6 +869,22 @@ function MeetingContextForm({
   const [link, setLink] = useState(meeting?.context.link ?? '');
   const [attendees, setAttendees] = useState(meeting?.context.attendees ?? '');
   const [agenda, setAgenda] = useState(meeting?.context.agenda ?? '');
+
+  useEffect(() => {
+    setTitle(meeting?.title || convTitle);
+    setTime(meeting?.context.time ?? '');
+    setLink(meeting?.context.link ?? '');
+    setAttendees(meeting?.context.attendees ?? '');
+    setAgenda(meeting?.context.agenda ?? '');
+  }, [
+    meeting?.updatedAt,
+    meeting?.title,
+    meeting?.context.time,
+    meeting?.context.link,
+    meeting?.context.attendees,
+    meeting?.context.agenda,
+    convTitle,
+  ]);
 
   return (
     <>

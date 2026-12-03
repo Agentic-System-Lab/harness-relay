@@ -509,13 +509,17 @@ export function ChatView({
     const open = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== id) return;
       setAppPreview(null);
+      setMeetingOpen(false);
       setComputerOpen(true);
     };
     window.addEventListener(OPEN_COMPUTER, open);
     return () => window.removeEventListener(OPEN_COMPUTER, open);
   }, [id]);
   useEffect(() => {
-    if (appPreview) setComputerOpen(false);
+    if (appPreview) {
+      setComputerOpen(false);
+      setMeetingOpen(false);
+    }
   }, [appPreview]);
   // Hidden by the header's Preview button: it keeps running until it is closed.
   const [previewHidden, setPreviewHidden] = useState(false);

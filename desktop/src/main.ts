@@ -1674,13 +1674,14 @@ function run(): void {
     );
     // Meeting notes: capture system/meeting audio (loopback) and optional screen frames for the server's own pages.
     ses.setDisplayMediaRequestHandler(async (request, callback) => {
-      const url = request.frame?.url;
-      if (displayMediaDecision(url, serverUrl(), process.platform) !== 'loopback') return callback({});
+      const frame = request.frame;
+      if (!frame || frame !== frame.top) return callback({});
+      if (displayMediaDecision(frame.url, serverUrl(), process.platform) !== 'loopback') return callback({});
       try {
         const sources = await desktopCapturer.getSources({ types: ['screen'] });
         const source = sources[0];
         if (!source) return callback({});
-        callback({ video: source, audio: 'loopback' });
+        callback(request.audioRequested === false ? { video: source } : { video: source, audio: 'loopback' });
       } catch {
         callback({});
       }

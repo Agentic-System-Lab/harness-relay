@@ -754,14 +754,28 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `DELETE /api/sandbox-setup/install` | → `SandboxSetupView`：停止進行中的安裝（沒有進行中的安裝時回 409） |
 | `GET /api/git-install` | → `GitInstallView`，包含 Git 是否可用、安裝方式或手動指令，以及進行中或最後一次安裝的狀態。用 `?bash=1` 檢查含 Git Bash 的 Git for Windows。 |
 | `POST /api/git-install` | 在伺服器所在的電腦啟動安裝並回傳 `GitInstallView`。使用相同的查詢選項，接收已登入瀏覽器的 JSON 請求。安裝期間輪詢 GET。 |
-| `GET /api/voice` | → `VoiceStatus`：引擎、模型、選用的模型與語言、進行中或最近一次的安裝（`job`）、引擎程序（`job.state` 為 `running` 時輪詢） |
-| `PUT /api/voice/settings` | `{ model?, language?, bin? }` → `VoiceStatus`（`bin`：`whisper-server` 的路徑，留空代表自動尋找） |
+| `GET /api/voice` | → `VoiceStatus`：模式（`local` / `cloud`）、本機引擎與模型、雲端連線／模型／API 狀態、選用的語言、進行中或最近一次的安裝（`job`）、引擎程序（`job.state` 為 `running` 時輪詢） |
+| `PUT /api/voice/settings` | `{ mode?, model?, language?, bin?, cloudBackend?, cloudModel?, cloudApi? }` → `VoiceStatus`（`bin`：`whisper-server` 路徑，留空代表自動尋找；`cloudApi`：`auto` \| `transcriptions` \| `chat-audio`） |
 | `POST /api/voice/install` | `{ model? }` → `VoiceStatus`：在背景安裝缺少的部分（引擎、模型），完成後改用該模型（已有安裝在進行時 409；這台電腦無法自動安裝或硬碟空間不足時 400） |
 | `DELETE /api/voice/install` | 取消安裝 |
 | `DELETE /api/voice/models/:model` | 刪除下載的模型 |
 | `DELETE /api/voice` | 刪除下載的模型與引擎（Homebrew 安裝的會保留） |
-| `POST /api/voice/prepare` | 先啟動引擎，準備語音轉文字（開始錄音時送出） |
-| `POST /api/voice/transcribe` | `{ audio }`（base64 的 16 kHz 單聲道 16-bit WAV，最長 120 秒）→ `{ text }`（尚未設定語音輸入時 409） |
+| `POST /api/voice/prepare` | 先啟動本機引擎，準備語音轉文字（雲端模式為空操作；開始錄音時送出） |
+| `POST /api/voice/transcribe` | `{ audio }`（base64 的 16 kHz 單聲道 16-bit WAV，最長 120 秒）→ `{ text }`（尚未設定語音輸入時 409；上游辨識失敗時 503） |
+| `GET /api/meetings/active` | → `{ active: ActiveMeetingSummary \| null }`：伺服器目前進行中或暫停中的會議摘要 |
+| `GET /api/conversations/:id/meeting` | → `{ meeting: MeetingView \| null }`：對話的會議狀態、背景資訊、速記與逐字稿段落 |
+| `POST /api/conversations/:id/meeting` | `{ title?, context?, notes? }` → `{ meeting }`：確保對話已建立會議紀錄 |
+| `PATCH /api/conversations/:id/meeting` | `{ title?, context?, notes? }` → `{ meeting }`：更新會議標題、背景欄位或個人速記 |
+| `POST /api/conversations/:id/meeting/start` | `{ audioMode?, captureScreen?, title? }` → `{ meeting }`：取得伺服器單一錄音鎖並開始／繼續錄音（另一對話錄音中時 409） |
+| `POST /api/conversations/:id/meeting/lease` | `{ elapsedMs?, speechActive? }` → `{ meeting }`：續約心跳租約；靜音或超過上限時自動結束 |
+| `POST /api/conversations/:id/meeting/pause` | `{ elapsedMs? }` → `{ meeting }`：暫停錄音並釋放進行中錄音鎖 |
+| `POST /api/conversations/:id/meeting/stop` | `{ elapsedMs? }` → `{ meeting }`：結束錄音 |
+| `POST /api/conversations/:id/meeting/audio` | `{ stream, audio, startMs, endMs }` → `{ segment \| null }`：依聲道順序轉錄 16 kHz 單聲道 WAV 片段（非錄音／暫停中或達上限時 409） |
+| `POST /api/conversations/:id/meeting/gap` | `{ stream, startMs, endMs }` → `{ segment }`：前端佇列丟棄音訊時記錄缺口標記 |
+| `POST /api/conversations/:id/meeting/segments/:segId/star` | `{ starred? }` → `{ segment }`：切換或設定逐字稿段落的星號重點 |
+| `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`：匯入貼上的純文字、VTT 或 SRT 逐字稿 |
+| `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, elapsedMs? }` → `{ meeting }`：結束進行中錄音、重設提示游標並觸發摘要回合（`runner: 'lead'` 僅執行首席成員；`'team'` 由全團隊協作） |
+| `DELETE /api/conversations/:id/meeting` | → `{ meeting }`：清除逐字稿段落與速記並重設回 `'prep'` |
 
 建立對話與傳送訊息可附上 `requestId`（隨機 32 位小寫十六進位字元）。同一路徑用相同 ID 與內容重試，回傳原對話或原本的 `queued` 結果。不同內容使用同一 ID 會收到 409。
 
