@@ -328,6 +328,8 @@ function VoiceSetupDialog({
                       <strong>{name}</strong>
                       <span className="muted small"> · {m.downloaded ? t.voice.downloaded : formatBytes(m.size)}</span>
                       {m.recommended && <span className="pill ok">{t.voice.recommended}</span>}
+                      {m.englishOnly && <span className="pill">{t.voice.englishOnly}</span>}
+                      {m.legacy && <span className="pill">{t.voice.legacy}</span>}
                       {m.url && (
                         <a
                           className="voice-hf-link small"

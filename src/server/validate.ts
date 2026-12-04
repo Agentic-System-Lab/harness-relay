@@ -41,8 +41,8 @@ import {
   cliSubModelId,
   parseBackendModel,
   parseCliSubModel,
+  ALL_VOICE_MODELS,
   PROVIDER_LABEL,
-  VOICE_MODELS,
   type AgentConfig,
   type AlertPrefs,
   type ApiBackend,
@@ -382,7 +382,7 @@ export function validateAccountUpdate(input: unknown): ProviderAccountUpdate {
 }
 
 export function validVoiceModel(input: unknown): VoiceModelId {
-  if (!VOICE_MODELS.includes(input as VoiceModelId)) bad(t().invalidField('model'));
+  if (!ALL_VOICE_MODELS.includes(input as VoiceModelId)) bad(t().invalidField('model'));
   return input as VoiceModelId;
 }
 

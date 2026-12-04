@@ -5086,9 +5086,24 @@ export type VoiceCloudApi = (typeof VOICE_CLOUD_APIS)[number];
 /** OpenAI cloud transcription models shown as quick picks when using the OpenAI connection. */
 export const VOICE_OPENAI_MODELS = ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'] as const;
 
-/** Speech-recognition models users can pick from (multilingual & Taiwan ggml models of whisper.cpp). */
-export const VOICE_MODELS = ['base', 'small', 'large-v3-turbo-q5_0', 'large-v3-turbo', 'large-v3-q5_0', 'breeze-asr-26-q5_0'] as const;
-export type VoiceModelId = (typeof VOICE_MODELS)[number];
+/** Speech-recognition models currently offered to users (multilingual, English & Taiwan ggml models of whisper.cpp). */
+export const VOICE_MODELS = ['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5', 'breeze-asr-26-q5_0'] as const;
+export type ActiveVoiceModelId = (typeof VOICE_MODELS)[number];
+
+/**
+ * Previously offered models kept for users who already downloaded them: they stay usable and
+ * removable while present on disk, and stay hidden once removed.
+ */
+export const LEGACY_VOICE_MODELS = ['base', 'large-v3-turbo', 'large-v3-q5_0'] as const;
+export type LegacyVoiceModelId = (typeof LEGACY_VOICE_MODELS)[number];
+
+/** Every known voice model ID (active and legacy). */
+export const ALL_VOICE_MODELS = [...VOICE_MODELS, ...LEGACY_VOICE_MODELS] as const;
+export type VoiceModelId = (typeof ALL_VOICE_MODELS)[number];
+
+export function isLegacyVoiceModel(id: VoiceModelId): id is LegacyVoiceModelId {
+  return (LEGACY_VOICE_MODELS as readonly string[]).includes(id);
+}
 
 /** `follow`: the UI language (zh-TW → Chinese written in Traditional characters, en → English). */
 export const VOICE_LANGUAGES = ['follow', 'auto', 'zh', 'en'] as const;
@@ -5138,6 +5153,10 @@ export interface VoiceModelInfo {
   recommended: boolean;
   /** Hugging Face model page URL for reference. */
   url: string;
+  /** Only transcribes English (language setting is overridden to English). */
+  englishOnly?: boolean;
+  /** Previously offered model shown only because it is already downloaded on disk. */
+  legacy?: boolean;
 }
 
 /**

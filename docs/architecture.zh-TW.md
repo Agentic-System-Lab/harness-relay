@@ -1174,9 +1174,9 @@ sequenceDiagram
   | 檢查 | `whisper-server --help`，再用該模型啟動 | 同左 | 同左 |
 
   `RELAY_VOICE_MODEL_BASE_URL` 與 `RELAY_VOICE_ENGINE_BASE_URL` 可以指定其他 http(s) 資料夾，從那裡下載模型與引擎（鏡像站，或辦公室裡的伺服器）；`RELAY_VOICE_DIR` 可以指定 `data/voice/` 以外的資料夾來存放它們。每個下載都會邊寫入 `.part` 檔邊比對固定的大小與 SHA-256，兩者都相符才改名，否則刪除，所以鏡像站能提供檔案，卻改不了內容。下載前會先檢查硬碟空間。移除語音輸入時會刪掉整個 `data/voice/`；但在 `RELAY_VOICE_DIR` 指定的資料夾，只依檔名刪掉 Harness Relay 下載的檔案（模型、這個版本的引擎），以及它建立、已經變空的資料夾。那裡的引擎在沙箱外執行，所以那個資料夾不能在暫存資料夾裡（伺服器會拒絕啟動）；工作目錄包含語音輸入的資料夾或在它裡面時，可編輯模式會被拒絕，`data/voice/` 也一樣。設了 `RELAY_VOICE_DIR` 時，引擎提供靜態檔案的空資料夾（`--public`）是 `data/voice-public/`，不會用到使用者自己的 `public`。電腦上已有的引擎會直接使用（設定中指定的路徑、Harness Relay 下載的，或 PATH 與 Homebrew 目錄中的 `whisper-server`）。
-- **模型**：Base、Small、Large v3 Turbo（q5_0 量化）、Large v3 Turbo、Large v3（q5_0）。Apple Silicon 推薦 Large v3 Turbo q5_0；其他電腦用 CPU 執行引擎，推薦 Small。改用已下載的模型只是改設定；未下載的會先安裝。
+- **模型**：Small（多語言）、Large v3 Turbo（q5_0 量化，多語言）、Distil-Whisper Large v3.5（僅英語）與 Breeze-ASR-26（台灣國語／台語／英語，q5_0 量化）。Apple Silicon 推薦 Large v3 Turbo q5_0；其他電腦用 CPU 執行引擎，推薦 Small。先前提供的舊版模型（Base、Large v3 Turbo、Large v3 q5_0）若已下載在硬碟中仍可繼續使用與移除，移除後即不再顯示。改用已下載的模型只是改設定；未下載的會先安裝。
 - **引擎程序**：`whisper-server` 透過 `process.ts` 啟動，只聽 `127.0.0.1` 上的空閒埠，並加上隨機 128 位元的路徑前綴（`--request-path`），`--public` 指向空資料夾。whisper-server 對任何 origin 都回應（`Access-Control-Allow-Origin: *`），所以是靠這個祕密前綴讓其他網頁無法使用它。第一次使用時（或一開始錄音時）啟動，模型或引擎路徑改變時重新啟動，閒置 10 分鐘或伺服器關閉時停止。
-- **語言**：`follow`（跟隨介面語言）、`auto`、`zh` 或 `en`。中文會附上一段繁體中文的 prompt，引導 Whisper 輸出繁體字。辨識結果會整理過：去掉 `[BLANK_AUDIO]` 之類的標記，中日韓文字之間不留空白。瀏覽器不會送出太短、或從未高過背景噪音的錄音，因為 Whisper 會替靜音編出文字。
+- **語言**：`follow`（跟隨介面語言）、`auto`、`zh` 或 `en`。中文會附上一段繁體中文的 prompt，引導 Whisper 輸出繁體字；僅英語模型（Distil-Whisper）一律以 `en` 辨識且不附中文 prompt。辨識結果會整理過：去掉 `[BLANK_AUDIO]` 之類的標記，中日韓文字之間不留空白。瀏覽器不會送出太短、或從未高過背景噪音的錄音，因為 Whisper 會替靜音編出文字。
 - **設定**：模式（`local` / `cloud`）、本機模型、語言、引擎路徑，以及雲端連線／模型／API 格式以 JSON 存在 `app_settings` 的 `voice` key。
 
 ## 會議筆記

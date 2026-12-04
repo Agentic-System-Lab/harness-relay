@@ -1144,7 +1144,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 
 - **本機（whisper.cpp）**：錄音絕不上傳。第一次按 🎙 時，會先跳出說明，告訴你要下載什麼、放在哪裡：
   - **引擎**（whisper.cpp）：macOS 用 Homebrew 安裝（`brew install whisper-cpp`），使用 GPU（Metal）；Linux 與 Windows 由 Harness Relay 下載官方版本（約 5–10 MB），用 CPU 執行。電腦上已經有 whisper.cpp 的話會直接使用。
-  - **模型**：選一個（每個模型都附上 Hugging Face 頁面連結供參考）；說明視窗會推薦最適合這台電腦的（Apple Silicon 是 Large v3 Turbo，其他電腦是 Small），並提供針對台灣國語、台語與英語夾雜微調的 **Breeze-ASR-26（台灣華／台／英，量化）**（[聯發科 Breeze-ASR-26](https://huggingface.co/MediaTek-Research/Breeze-ASR-26) GGML）。
+  - **模型**：選一個（每個模型都附上 Hugging Face 頁面連結供參考）；說明視窗會推薦最適合這台電腦的（Apple Silicon 是 Large v3 Turbo，其他電腦是 Small），並提供純英語的 **Distil-Whisper Large v3.5**（[distil-whisper/distil-large-v3.5-ggml](https://huggingface.co/distil-whisper/distil-large-v3.5-ggml)）以及針對台灣國語、台語與英語夾雜微調的 **Breeze-ASR-26（台灣華／台／英，量化）**（[聯發科 Breeze-ASR-26](https://huggingface.co/MediaTek-Research/Breeze-ASR-26) GGML）。
 - **雲端模型**：在 **設定 → 進階 → 語音輸入** 把**辨識引擎**切到 **雲端模型**（不用在本機下載引擎或模型）。挑選 **模型連線** 裡的供應商（還沒設定時，旁邊有按鈕可直接跳轉設定），填入模型 ID，**API 格式**保留**自動偵測**或手動指定：
   - **Whisper API（`/audio/transcriptions`）**：OpenAI（`whisper-1`、`gpt-4o-mini-transcribe`）、Groq（`whisper-large-v3-turbo`），或自架 Faster-Whisper / Speaches / vLLM 伺服器（例如掛載支援國語／台語／客語／英語的 CTranslate2 模型 [`adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0`](https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0)）。
   - **多模態對話（`/chat/completions` `input_audio`）**：Google AI Studio Gemini OpenAI 相容端點（`gemini-2.5-flash`）、OpenRouter（`google/gemini-2.5-flash`）或 OpenAI（`gpt-4o-audio-preview`）。

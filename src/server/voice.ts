@@ -7,9 +7,12 @@ import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import {
+  LEGACY_VOICE_MODELS,
   VOICE_MAX_SECONDS,
   VOICE_MODELS,
   VOICE_OPENAI_MODELS,
+  isLegacyVoiceModel,
+  type ActiveVoiceModelId,
   type Lang,
   type LoginState,
   type VoiceCloudApi,
@@ -48,6 +51,7 @@ import { expandPath } from './validate';
 /** Multilingual whisper.cpp models on Hugging Face, pinned to one commit of each repository. */
 const MODEL_COMMIT = '5359861c739e955e79d9a303bcbc70fb988958b1';
 const BREEZE_ASR_26_COMMIT = '0d1ddeff646ece69185303baed5326e466a129b8';
+const DISTIL_V35_COMMIT = '960ecb5c2ecfba3ebb9ebe485c1032ec266cf436';
 const WHISPER_HF_BLOB = 'https://huggingface.co/ggerganov/whisper.cpp/blob/main';
 
 export interface VoiceModelFile {
@@ -58,15 +62,12 @@ export interface VoiceModelFile {
   repoUrl: string;
   /** Explicit pinned resolve URL when hosted outside `ggerganov/whisper.cpp` (overridden by `RELAY_VOICE_MODEL_BASE_URL`). */
   downloadUrl?: string;
+  /** Only transcribes English (language is forced to `en` without Chinese prompts). */
+  englishOnly?: boolean;
 }
 
 export const MODEL_FILES: Record<VoiceModelId, VoiceModelFile> = {
-  base: {
-    file: 'ggml-base.bin',
-    size: 147_951_465,
-    sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
-    repoUrl: `${WHISPER_HF_BLOB}/ggml-base.bin`,
-  },
+  // Active models
   small: {
     file: 'ggml-small.bin',
     size: 487_601_967,
@@ -78,6 +79,28 @@ export const MODEL_FILES: Record<VoiceModelId, VoiceModelFile> = {
     size: 574_041_195,
     sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
     repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-turbo-q5_0.bin`,
+  },
+  'distil-large-v3.5': {
+    file: 'ggml-distil-large-v3.5.bin',
+    size: 1_519_521_155,
+    sha256: 'ec2498919b498c5f6b00041adb45650124b3cd9f26f545fffa8f5d11c28dcf26',
+    repoUrl: 'https://huggingface.co/distil-whisper/distil-large-v3.5-ggml',
+    downloadUrl: `https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/${DISTIL_V35_COMMIT}/ggml-model.bin`,
+    englishOnly: true,
+  },
+  'breeze-asr-26-q5_0': {
+    file: 'ggml-breeze-asr-26-q5_0.bin',
+    size: 1_080_732_108,
+    sha256: '60f25e3a21feca12ec082e6d36f08f94455d9900d6343f7fcb2906f71cc7c449',
+    repoUrl: 'https://huggingface.co/MediaTek-Research/Breeze-ASR-26',
+    downloadUrl: `https://huggingface.co/doggy8088/Breeze-ASR-26-GGML/resolve/${BREEZE_ASR_26_COMMIT}/ggml-model-q5_0.bin`,
+  },
+  // Legacy models (kept so existing downloads continue working and can be deleted cleanly)
+  base: {
+    file: 'ggml-base.bin',
+    size: 147_951_465,
+    sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-base.bin`,
   },
   'large-v3-turbo': {
     file: 'ggml-large-v3-turbo.bin',
@@ -91,13 +114,6 @@ export const MODEL_FILES: Record<VoiceModelId, VoiceModelFile> = {
     sha256: 'd75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1',
     repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-q5_0.bin`,
   },
-  'breeze-asr-26-q5_0': {
-    file: 'ggml-breeze-asr-26-q5_0.bin',
-    size: 1_080_732_108,
-    sha256: '60f25e3a21feca12ec082e6d36f08f94455d9900d6343f7fcb2906f71cc7c449',
-    repoUrl: 'https://huggingface.co/MediaTek-Research/Breeze-ASR-26',
-    downloadUrl: `https://huggingface.co/doggy8088/Breeze-ASR-26-GGML/resolve/${BREEZE_ASR_26_COMMIT}/ggml-model-q5_0.bin`,
-  },
 };
 
 /** Where the models come from unless `RELAY_VOICE_MODEL_BASE_URL` names another folder holding them. */
@@ -106,8 +122,8 @@ export const MODEL_BASE_URL = `https://huggingface.co/ggerganov/whisper.cpp/reso
 /** A model's address: in `base` (custom mirror) when given, else its pinned Hugging Face resolve URL. */
 export function modelUrl(id: VoiceModelId, base?: string): string {
   const m = MODEL_FILES[id];
-  if (base !== undefined) return `${base}/${m.file}`;
-  return m.downloadUrl ?? `${MODEL_BASE_URL}/${m.file}`;
+  if (base !== undefined && base !== MODEL_BASE_URL) return `${base}/${m.file}`;
+  return m.downloadUrl ?? `${base ?? MODEL_BASE_URL}/${m.file}`;
 }
 
 /** The official prebuilt engines of one whisper.cpp release (v1.9.5), per `<platform>-<arch>`. */
@@ -172,12 +188,13 @@ const SPARE_BYTES = 200 * 1024 * 1024;
 const ZH_HANT_PROMPT = '以下是繁體中文的句子。';
 
 /** The model suggested for a computer: Apple silicon runs the large model on its GPU; elsewhere it runs on the CPU. */
-export function recommendedModel(platform: string, arch: string): VoiceModelId {
+export function recommendedModel(platform: string, arch: string): ActiveVoiceModelId {
   return platform === 'darwin' && arch === 'arm64' ? 'large-v3-turbo-q5_0' : 'small';
 }
 
 /** What to ask whisper.cpp for: the spoken language, and a prompt that picks the script. */
-export function whisperLanguage(setting: VoiceLanguage, ui: Lang): { language: string; prompt?: string } {
+export function whisperLanguage(setting: VoiceLanguage, ui: Lang, model?: VoiceModelId): { language: string; prompt?: string } {
+  if (model && MODEL_FILES[model].englishOnly) return { language: 'en' };
   if (setting === 'en' || (setting === 'follow' && ui === 'en')) return { language: 'en' };
   if (setting === 'auto') return ui === 'zh-TW' ? { language: 'auto', prompt: ZH_HANT_PROMPT } : { language: 'auto' };
   return { language: 'zh', prompt: ZH_HANT_PROMPT };
@@ -482,9 +499,18 @@ export class VoiceService {
     }
   }
 
-  /** The selected model, or the one recommended for this computer. */
+  /** The fallback active model: the recommended one if downloaded, else any downloaded active model, else recommended. */
+  private fallbackModel(): ActiveVoiceModelId {
+    const rec = recommendedModel(this.host.platform, this.host.arch);
+    if (this.hasModel(rec)) return rec;
+    return VOICE_MODELS.find((m) => this.hasModel(m)) ?? rec;
+  }
+
+  /** The selected model (keeping a legacy one only while it is still on disk), or the fallback active model. */
   private model(): VoiceModelId {
-    return this.settings.voice.model ?? recommendedModel(this.host.platform, this.host.arch);
+    const saved = this.settings.voice.model;
+    if (saved && (!isLegacyVoiceModel(saved) || this.hasModel(saved))) return saved;
+    return this.fallbackModel();
   }
 
   private installer(): Installer {
@@ -582,17 +608,20 @@ export class VoiceService {
     const { mode, language, bin } = this.settings.voice;
     const cloud = this.cloudStatus();
     const localReady = engine.installed && this.hasModel(model);
+    const visibleModels: VoiceModelId[] = [...VOICE_MODELS, ...LEGACY_VOICE_MODELS.filter((id) => this.hasModel(id))];
     return {
       ready: mode === 'cloud' ? cloud.ready : localReady,
       mode,
       cloud,
       engine,
-      models: VOICE_MODELS.map((id) => ({
+      models: visibleModels.map((id) => ({
         id,
         size: MODEL_FILES[id].size,
         downloaded: this.hasModel(id),
         recommended: id === recommended,
         url: MODEL_FILES[id].repoUrl,
+        ...(MODEL_FILES[id].englishOnly ? { englishOnly: true } : {}),
+        ...(isLegacyVoiceModel(id) ? { legacy: true } : {}),
       })),
       model,
       language,
@@ -605,6 +634,7 @@ export class VoiceService {
   }
 
   update(u: VoiceSettingsUpdate): VoiceStatus {
+    if (u.model && isLegacyVoiceModel(u.model) && !this.hasModel(u.model)) throw new HttpError(400, t().invalidField('model'));
     const before = this.settings.voice;
     const next: VoiceSettingsUpdate = { ...u };
     if (next.cloudBackend !== undefined && next.cloudModel === undefined) {
@@ -634,6 +664,7 @@ export class VoiceService {
 
   /** Starts a background install of whatever is missing for `model`, which then becomes the selected model. */
   install(model: VoiceModelId): VoiceStatus {
+    if (isLegacyVoiceModel(model) && !this.hasModel(model)) throw new HttpError(400, t().invalidField('model'));
     if (this.job?.state === 'running') throw new HttpError(409, t().voiceBusy);
     const engine = this.engine();
     const steps: VoiceJobStep[] = [];
@@ -673,6 +704,7 @@ export class VoiceService {
     if (this.proc?.model === id) this.stopServer();
     rmSync(this.modelPath(id), { force: true });
     rmSync(`${this.modelPath(id)}.part`, { force: true });
+    if (isLegacyVoiceModel(id) && this.settings.voice.model === id) this.settings.setVoice({ model: this.fallbackModel() });
     return this.status();
   }
 
@@ -719,14 +751,15 @@ export class VoiceService {
     if (seconds === undefined) throw new HttpError(400, t().voiceBadAudio);
     if (seconds > VOICE_MAX_SECONDS + 5) throw new HttpError(400, t().voiceTooLong(VOICE_MAX_SECONDS));
     if (this.settings.voice.mode === 'cloud') return this.transcribeCloud(wav);
+    const model = this.model();
     let base: string;
     try {
-      base = await this.ensureServer();
+      base = await this.ensureServer(model);
     } catch (err) {
       if (err instanceof HttpError) throw err;
       throw new HttpError(503, (err as Error).message);
     }
-    const { language, prompt } = whisperLanguage(this.settings.voice.language, currentLang());
+    const { language, prompt } = whisperLanguage(this.settings.voice.language, currentLang(), model);
     const form = new FormData();
     form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'speech.wav');
     form.set('response_format', 'json');

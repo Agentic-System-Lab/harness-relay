@@ -172,21 +172,26 @@ describe('voice helpers', () => {
   it('pins every download to a version and a SHA-256', () => {
     for (const m of [
       REAL_SMALL,
-      MODEL_FILES.base,
       MODEL_FILES['large-v3-turbo-q5_0'],
+      MODEL_FILES['distil-large-v3.5'],
+      MODEL_FILES['breeze-asr-26-q5_0'],
+      MODEL_FILES.base,
       MODEL_FILES['large-v3-turbo'],
       MODEL_FILES['large-v3-q5_0'],
-      MODEL_FILES['breeze-asr-26-q5_0'],
     ]) {
       expect(m.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(m.size).toBeGreaterThan(1e8);
       expect(m.repoUrl).toMatch(/^https:\/\/huggingface\.co\//);
     }
     expect(modelUrl('base')).toMatch(/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[0-9a-f]{40}\/ggml-base\.bin$/);
+    expect(modelUrl('distil-large-v3.5')).toMatch(
+      /^https:\/\/huggingface\.co\/distil-whisper\/distil-large-v3\.5-ggml\/resolve\/[0-9a-f]{40}\/ggml-model\.bin$/,
+    );
     expect(modelUrl('breeze-asr-26-q5_0')).toMatch(
       /^https:\/\/huggingface\.co\/doggy8088\/Breeze-ASR-26-GGML\/resolve\/[0-9a-f]{40}\/ggml-model-q5_0\.bin$/,
     );
     expect(modelUrl('base', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-base.bin');
+    expect(modelUrl('distil-large-v3.5', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-distil-large-v3.5.bin');
     expect(modelUrl('breeze-asr-26-q5_0', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-breeze-asr-26-q5_0.bin');
     expect(engineUrl(REAL_BUILD, 'http://mirror.lan/whisper')).toBe(`http://mirror.lan/whisper/${REAL_BUILD.asset}`);
     for (const b of [REAL_BUILD, ENGINE_BUILDS['linux-arm64']!, ENGINE_BUILDS['win32-x64']!, ENGINE_BUILDS['win32-arm64']!]) {
@@ -209,6 +214,9 @@ describe('voice helpers', () => {
     expect(whisperLanguage('en', 'zh-TW')).toEqual({ language: 'en' });
     expect(whisperLanguage('auto', 'zh-TW')).toEqual({ language: 'auto', prompt: expect.stringContaining('繁體') });
     expect(whisperLanguage('auto', 'en')).toEqual({ language: 'auto' });
+    expect(whisperLanguage('follow', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
+    expect(whisperLanguage('zh', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
+    expect(whisperLanguage('auto', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
   });
 
   it('cleans up what Whisper heard', () => {
@@ -242,7 +250,9 @@ describe('VoiceService', () => {
     expect(s.engine).toMatchObject({ installed: false, installer: 'download', downloadSize: ENGINE_BYTES.length });
     expect(s.dir).toBe(dir);
     expect(s.model).toBe('small');
-    expect(s.models.every((m) => !m.downloaded)).toBe(true);
+    expect(s.models.map((m) => m.id)).toEqual(['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5', 'breeze-asr-26-q5_0']);
+    expect(s.models.find((m) => m.id === 'distil-large-v3.5')?.englishOnly).toBe(true);
+    expect(s.models.every((m) => !m.downloaded && !m.legacy)).toBe(true);
     expect(s.models.find((m) => m.recommended)?.id).toBe('small');
     expect(s.server).toBe('stopped');
     expect(existsSync(join(dir, 'models'))).toBe(false); // nothing is written until asked
@@ -373,8 +383,8 @@ describe('VoiceService', () => {
     expect(svc.status().server).toBe('running');
 
     // Another model: the running engine has the old one loaded, so it stops.
-    let s = svc.update({ model: 'base' });
-    expect(s).toMatchObject({ model: 'base', ready: false, server: 'stopped' });
+    let s = svc.update({ model: 'large-v3-turbo-q5_0' });
+    expect(s).toMatchObject({ model: 'large-v3-turbo-q5_0', ready: false, server: 'stopped' });
     s = svc.update({ model: 'small' });
     expect(s.ready).toBe(true);
 
@@ -385,6 +395,64 @@ describe('VoiceService', () => {
     svc.uninstall();
     expect(existsSync(dir)).toBe(false);
     expect(svc.status()).toMatchObject({ ready: false, job: undefined });
+  });
+
+  it('keeps previously downloaded legacy models usable and removable, hides absent ones, and rejects fresh installs', async () => {
+    const realBase = { ...MODEL_FILES.base };
+    MODEL_FILES.base = { ...realBase, size: MODEL_BYTES.length, sha256: sha(MODEL_BYTES) };
+    try {
+      const f = fakeHost(dir);
+      const svc = service(f.host);
+
+      // Absent legacy model: hidden from status, rejected for fresh install or selection.
+      expect(svc.status().models.some((m) => m.id === 'base')).toBe(false);
+      expect(() => svc.install('base')).toThrow(HttpError);
+      expect(() => svc.update({ model: 'base' })).toThrow(HttpError);
+
+      // Put a previously downloaded legacy model on disk and select it (as an upgraded user would have).
+      mkdirSync(join(dir, 'models'), { recursive: true });
+      writeFileSync(join(dir, 'models', MODEL_FILES.base.file), MODEL_BYTES);
+      settings.setVoice({ model: 'base' });
+      svc.install('base');
+      expect((await settle(svc)).state).toBe('success');
+
+      const ready = svc.status();
+      expect(ready.ready).toBe(true);
+      expect(ready.model).toBe('base');
+      expect(ready.models.find((m) => m.id === 'base')).toMatchObject({ id: 'base', downloaded: true, legacy: true });
+      expect(await withLang('zh-TW', () => svc.transcribe(wav(1)))).toBe('你好世界');
+
+      // Deleting the active legacy model hides it again and falls back to an active model.
+      const afterDelete = svc.deleteModel('base');
+      expect(afterDelete.models.some((m) => m.id === 'base')).toBe(false);
+      expect(afterDelete.model).toBe('small');
+      expect(afterDelete.ready).toBe(false);
+      expect(settings.voice.model).toBe('small');
+    } finally {
+      MODEL_FILES.base = realBase;
+    }
+  });
+
+  it('forces English transcription when Distil-Whisper is active, even in a zh-TW UI', async () => {
+    const realDistil = { ...MODEL_FILES['distil-large-v3.5'] };
+    MODEL_FILES['distil-large-v3.5'] = { ...realDistil, size: MODEL_BYTES.length, sha256: sha(MODEL_BYTES) };
+    try {
+      const f = fakeHost(dir);
+      const origFetch = f.host.fetch!;
+      f.host.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === modelUrl('distil-large-v3.5')) return new Response(MODEL_BYTES);
+        return origFetch(input, init);
+      }) as typeof fetch;
+      const svc = service(f.host);
+      svc.install('distil-large-v3.5');
+      expect((await settle(svc)).state).toBe('success');
+      await withLang('zh-TW', () => svc.transcribe(wav(1)));
+      const form = f.forms.at(-1)!;
+      expect(form.get('language')).toBe('en');
+      expect(form.get('prompt')).toBeNull();
+    } finally {
+      MODEL_FILES['distil-large-v3.5'] = realDistil;
+    }
   });
 
   it('downloads from the folders RELAY_VOICE_MODEL_BASE_URL and RELAY_VOICE_ENGINE_BASE_URL name, checked all the same', async () => {
@@ -435,6 +503,7 @@ describe('VoiceService', () => {
     svc.install('small');
     expect((await settle(svc)).state).toBe('success');
     writeFileSync(join(dir, 'models', 'my-model.bin'), 'mine');
+    writeFileSync(join(dir, 'models', MODEL_FILES.base.file), 'legacy');
     mkdirSync(join(dir, 'engine', 'b1234'));
     // The engine serves an empty folder of Harness Relay's own.
     const server = f.calls.find((c) => c.args.includes('--model'))!;

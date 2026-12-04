@@ -62,6 +62,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
 
   const { engine, job, cloud } = status;
   const isCloud = status.mode === 'cloud';
+  const selectedModel = status.models.find((m) => m.id === status.model);
   const running = job?.state === 'running';
   const pill = voicePill(status);
   const canInstall = engine.installed || (engine.installer !== 'none' && !engine.problem);
@@ -256,6 +257,8 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                           <strong>{name}</strong>
                           <span className="muted small">{formatBytes(m.size)}</span>
                           {m.recommended && <span className="pill">{t.voice.recommended}</span>}
+                          {m.englishOnly && <span className="pill">{t.voice.englishOnly}</span>}
+                          {m.legacy && <span className="pill">{t.voice.legacy}</span>}
                           {activeModel && <span className="pill ok">{t.voice.inUse}</span>}
                           {m.downloaded && !activeModel && <span className="muted small">{t.voice.downloaded}</span>}
                           {m.url && (
@@ -290,7 +293,10 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                           <button
                             className="ghost small-button"
                             disabled={busy || downloading}
-                            onClick={() => confirm(t.voice.confirmDelete(name)) && void act(() => api.deleteVoiceModel(m.id))}
+                            onClick={() =>
+                              confirm(m.legacy ? t.voice.confirmDeleteLegacy(name) : t.voice.confirmDelete(name)) &&
+                              void act(() => api.deleteVoiceModel(m.id))
+                            }
                           >
                             {t.common.remove}
                           </button>
@@ -322,7 +328,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
               </button>
             ))}
           </div>
-          <p className="muted small">{t.voice.languageHint}</p>
+          <p className="muted small">{!isCloud && selectedModel?.englishOnly ? t.voice.languageEnglishOnly : t.voice.languageHint}</p>
         </div>
       </div>
 
