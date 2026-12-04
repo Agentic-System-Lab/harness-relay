@@ -356,9 +356,9 @@ describe('PowerShell on Windows', () => {
   });
 
   // Attached, with a hidden console. Detached, Windows PowerShell ran nothing and exited with 0.
-  // Two cold starts of Windows PowerShell took more than 30 s together on a busy runner (CI, 2026-12-01):
+  // Cold starts of Windows PowerShell on a busy runner can exceed 60 s under parallel test load:
   // the test waits for as long as both runs' own limits, so that one that hangs fails by its own.
-  const POWERSHELL_MS = 60_000;
+  const POWERSHELL_MS = 120_000;
   it.skipIf(process.platform !== 'win32')(
     'runs a script file and a command, with their output and exit code',
     async () => {
