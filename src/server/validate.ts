@@ -409,6 +409,10 @@ export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
   }
   const bin = optionalString(u.bin, 'bin', 4096);
   if (bin !== undefined) out.bin = bin;
+  if (u.diarization !== undefined) {
+    if (typeof u.diarization !== 'boolean') bad(t().invalidField('diarization'));
+    out.diarization = u.diarization;
+  }
   return out;
 }
 

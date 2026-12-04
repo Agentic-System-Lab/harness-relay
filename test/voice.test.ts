@@ -174,7 +174,6 @@ describe('voice helpers', () => {
       REAL_SMALL,
       MODEL_FILES['large-v3-turbo-q5_0'],
       MODEL_FILES['distil-large-v3.5'],
-      MODEL_FILES['breeze-asr-26-q5_0'],
       MODEL_FILES.base,
       MODEL_FILES['large-v3-turbo'],
       MODEL_FILES['large-v3-q5_0'],
@@ -187,12 +186,8 @@ describe('voice helpers', () => {
     expect(modelUrl('distil-large-v3.5')).toMatch(
       /^https:\/\/huggingface\.co\/distil-whisper\/distil-large-v3\.5-ggml\/resolve\/[0-9a-f]{40}\/ggml-model\.bin$/,
     );
-    expect(modelUrl('breeze-asr-26-q5_0')).toMatch(
-      /^https:\/\/huggingface\.co\/doggy8088\/Breeze-ASR-26-GGML\/resolve\/[0-9a-f]{40}\/ggml-model-q5_0\.bin$/,
-    );
     expect(modelUrl('base', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-base.bin');
     expect(modelUrl('distil-large-v3.5', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-distil-large-v3.5.bin');
-    expect(modelUrl('breeze-asr-26-q5_0', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-breeze-asr-26-q5_0.bin');
     expect(engineUrl(REAL_BUILD, 'http://mirror.lan/whisper')).toBe(`http://mirror.lan/whisper/${REAL_BUILD.asset}`);
     for (const b of [REAL_BUILD, ENGINE_BUILDS['linux-arm64']!, ENGINE_BUILDS['win32-x64']!, ENGINE_BUILDS['win32-arm64']!]) {
       expect(b.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -250,7 +245,7 @@ describe('VoiceService', () => {
     expect(s.engine).toMatchObject({ installed: false, installer: 'download', downloadSize: ENGINE_BYTES.length });
     expect(s.dir).toBe(dir);
     expect(s.model).toBe('small');
-    expect(s.models.map((m) => m.id)).toEqual(['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5', 'breeze-asr-26-q5_0']);
+    expect(s.models.map((m) => m.id)).toEqual(['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5']);
     expect(s.models.find((m) => m.id === 'distil-large-v3.5')?.englishOnly).toBe(true);
     expect(s.models.every((m) => !m.downloaded && !m.legacy)).toBe(true);
     expect(s.models.find((m) => m.recommended)?.id).toBe('small');
@@ -284,7 +279,7 @@ describe('VoiceService', () => {
     expect(text).toBe('你好世界');
     expect(f.urls.at(-1)).toBe(`http://127.0.0.1:54321${prefix}/inference`);
     const form = f.forms[0]!;
-    expect(form.get('language')).toBe('zh');
+    expect(form.get('language')).toBe('auto');
     expect(String(form.get('prompt'))).toContain('繁體');
     expect(form.get('file')).toBeInstanceOf(Blob);
     // Only one engine process for several requests.
@@ -545,6 +540,7 @@ describe('voice settings', () => {
       model: 'base',
       language: 'en',
       bin: '/opt/w/whisper-server',
+      diarization: false,
     });
     db.prepare("UPDATE app_settings SET value = ? WHERE key = 'voice'").run(
       '{"mode":"mars","cloudApi":"soap","model":"huge","language":"xx"}',
@@ -555,8 +551,9 @@ describe('voice settings', () => {
       cloudModel: 'gpt-4o-mini-transcribe',
       cloudApi: 'auto',
       model: undefined,
-      language: 'follow',
+      language: 'auto',
       bin: '',
+      diarization: false,
     });
   });
 
@@ -754,7 +751,7 @@ describe('voice HTTP API', () => {
     const a = app();
     const res = await a.request('/api/voice', { headers: HOST });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ready: false, model: 'small', language: 'follow' });
+    expect(await res.json()).toMatchObject({ ready: false, model: 'small', language: 'auto' });
     expect((await a.request('/api/voice/settings', json('PUT', { language: 'klingon' }))).status).toBe(400);
     expect((await a.request('/api/voice/settings', json('PUT', { model: 'huge' }))).status).toBe(400);
     expect((await a.request('/api/voice/settings', json('PUT', { mode: 'quantum' }))).status).toBe(400);

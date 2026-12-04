@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   levelSettings,
   type Conversation,
@@ -15,7 +14,7 @@ import { detectCaptureEnvironment } from '../meetingCapture';
 import { meetingManager, type MeetingClientSnapshot } from '../meetingManager';
 import { settingsHref } from '../route';
 import { useVoiceStatus } from '../useVoice';
-import { DialogClose } from './DialogShell';
+import { DialogClose, DialogShell } from './DialogShell';
 import { MeetingIcon, MoreIcon } from './icons';
 import { MenuButton } from './MenuButton';
 import { PanelDivider } from './PanelDivider';
@@ -733,122 +732,108 @@ export function MeetingPanel({
         </div>
       </aside>
 
-      {summaryOpen &&
-        createPortal(
-          <div className="modal-scrim" onClick={() => setSummaryOpen(false)}>
-            <div
-              className="modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="meeting-summary-title"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <header className="drawer-head">
-                <h2 id="meeting-summary-title">{m.summaryModalTitle}</h2>
-                <DialogClose onClick={() => setSummaryOpen(false)} />
-              </header>
-              <p className="muted small">{m.summaryModalIntro}</p>
-              <div className="field">
-                <span>{m.summaryRunnerLabel}</span>
-                <label className={`meeting-choice ${runner === 'team' ? 'on' : ''}`}>
-                  <input type="radio" name="meeting-runner" checked={runner === 'team'} onChange={() => setRunner('team')} />
-                  <span>
-                    <strong>{m.summaryRunnerTeam}</strong>
-                    <div className="muted small">{m.summaryRunnerTeamHint}</div>
-                  </span>
-                </label>
-                <label className={`meeting-choice ${runner === 'lead' ? 'on' : ''}`}>
-                  <input type="radio" name="meeting-runner" checked={runner === 'lead'} onChange={() => setRunner('lead')} />
-                  <span>
-                    <strong>{m.summaryRunnerLead}</strong>
-                    <div className="muted small">{m.summaryRunnerLeadHint}</div>
-                  </span>
-                </label>
-              </div>
-              <label className="field">
-                <span>{m.summaryTemplateLabel}</span>
-                <select value={template} onChange={(e) => setTemplate(e.target.value as MeetingSummaryTemplate)}>
-                  <option value="onepage">{m.summaryTemplates.onepage}</option>
-                  <option value="decisions">{m.summaryTemplates.decisions}</option>
-                  <option value="client">{m.summaryTemplates.client}</option>
-                </select>
-              </label>
-              <footer className="drawer-foot">
-                <button type="button" className="ghost" disabled={busy} onClick={() => void handleStopOnly()}>
-                  {m.endOnly}
-                </button>
-                <button type="button" className="primary" disabled={busy} onClick={() => void handleSummarize()}>
-                  {m.startSummarize}
-                </button>
-              </footer>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {summaryOpen && (
+        <DialogShell
+          portal
+          title={m.summaryModalTitle}
+          onClose={() => setSummaryOpen(false)}
+          closeDisabled={busy}
+          footer={() => (
+            <>
+              <button type="button" className="ghost" disabled={busy} onClick={() => void handleStopOnly()}>
+                {m.endOnly}
+              </button>
+              <button type="button" className="primary relay-dialog-primary" disabled={busy} onClick={() => void handleSummarize()}>
+                {m.startSummarize}
+              </button>
+            </>
+          )}
+        >
+          <p className="relay-dialog-intro">{m.summaryModalIntro}</p>
+          <div className="field">
+            <span>{m.summaryRunnerLabel}</span>
+            <label className={`meeting-choice ${runner === 'team' ? 'on' : ''}`}>
+              <input type="radio" name="meeting-runner" checked={runner === 'team'} onChange={() => setRunner('team')} />
+              <span>
+                <strong>{m.summaryRunnerTeam}</strong>
+                <div className="muted small">{m.summaryRunnerTeamHint}</div>
+              </span>
+            </label>
+            <label className={`meeting-choice ${runner === 'lead' ? 'on' : ''}`}>
+              <input type="radio" name="meeting-runner" checked={runner === 'lead'} onChange={() => setRunner('lead')} />
+              <span>
+                <strong>{m.summaryRunnerLead}</strong>
+                <div className="muted small">{m.summaryRunnerLeadHint}</div>
+              </span>
+            </label>
+          </div>
+          <label className="field">
+            <span>{m.summaryTemplateLabel}</span>
+            <select value={template} onChange={(e) => setTemplate(e.target.value as MeetingSummaryTemplate)}>
+              <option value="onepage">{m.summaryTemplates.onepage}</option>
+              <option value="decisions">{m.summaryTemplates.decisions}</option>
+              <option value="client">{m.summaryTemplates.client}</option>
+            </select>
+          </label>
+        </DialogShell>
+      )}
 
-      {importOpen &&
-        createPortal(
-          <div className="modal-scrim" onClick={() => setImportOpen(false)}>
-            <div
-              className="modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="meeting-import-title"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <header className="drawer-head">
-                <h2 id="meeting-import-title">{m.importModalTitle}</h2>
-                <DialogClose onClick={() => setImportOpen(false)} />
-              </header>
-              <p className="muted small">{m.importModalIntro}</p>
-              <textarea
-                rows={8}
-                value={importText}
-                placeholder={m.importPlaceholder}
-                onChange={(e) => setImportText(e.target.value)}
-                style={{ width: '100%' }}
-              />
-              <footer className="drawer-foot">
-                <button type="button" className="ghost" onClick={() => setImportOpen(false)}>
-                  {t.common.cancel}
-                </button>
-                <button type="button" className="primary" disabled={busy || !importText.trim()} onClick={() => void handleImport()}>
-                  {m.importSubmit}
-                </button>
-              </footer>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {importOpen && (
+        <DialogShell
+          portal
+          wide
+          title={m.importModalTitle}
+          onClose={() => setImportOpen(false)}
+          dirty={Boolean(importText.trim())}
+          closeDisabled={busy}
+          footer={(close) => (
+            <>
+              <button type="button" className="ghost" disabled={busy} onClick={close}>
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                className="primary relay-dialog-primary"
+                disabled={busy || !importText.trim()}
+                onClick={() => void handleImport()}
+              >
+                {m.importSubmit}
+              </button>
+            </>
+          )}
+        >
+          <p className="relay-dialog-intro">{m.importModalIntro}</p>
+          <textarea
+            rows={8}
+            value={importText}
+            placeholder={m.importPlaceholder}
+            onChange={(e) => setImportText(e.target.value)}
+            data-autofocus
+          />
+        </DialogShell>
+      )}
 
-      {discardOpen &&
-        createPortal(
-          <div className="modal-scrim" onClick={() => setDiscardOpen(false)}>
-            <div
-              className="modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="meeting-discard-title"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <header className="drawer-head">
-                <h2 id="meeting-discard-title">{m.discardModalTitle}</h2>
-                <DialogClose onClick={() => setDiscardOpen(false)} />
-              </header>
-              <p>{m.discardModalBody}</p>
-              <p className="muted small">{m.discardModalKeep}</p>
-              <footer className="drawer-foot">
-                <button type="button" className="ghost" autoFocus onClick={() => setDiscardOpen(false)}>
-                  {t.common.cancel}
-                </button>
-                <button type="button" className="danger" disabled={busy} onClick={() => void handleDiscard()}>
-                  {m.discardConfirm}
-                </button>
-              </footer>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {discardOpen && (
+        <DialogShell
+          portal
+          title={m.discardModalTitle}
+          onClose={() => setDiscardOpen(false)}
+          closeDisabled={busy}
+          footer={(close) => (
+            <>
+              <button type="button" className="ghost" data-autofocus disabled={busy} onClick={close}>
+                {t.common.cancel}
+              </button>
+              <button type="button" className="ghost danger relay-dialog-primary" disabled={busy} onClick={() => void handleDiscard()}>
+                {m.discardConfirm}
+              </button>
+            </>
+          )}
+        >
+          <p className="relay-dialog-intro">{m.discardModalBody}</p>
+          <p className="muted small">{m.discardModalKeep}</p>
+        </DialogShell>
+      )}
     </>
   );
 }

@@ -1481,6 +1481,22 @@ export function createApp({
   // Delete the downloaded models and engine.
   app.delete('/api/voice', (c) => c.json(voice.uninstall()));
 
+  // Optional local multi-speaker diarization (sherpa-onnx) for meeting notes.
+  app.post('/api/voice/diarization/install', (c) => {
+    voice.diarization.install();
+    return c.json(voice.status());
+  });
+
+  app.delete('/api/voice/diarization/install', (c) => {
+    voice.diarization.cancel();
+    return c.json(voice.status());
+  });
+
+  app.delete('/api/voice/diarization', (c) => {
+    voice.diarization.uninstall();
+    return c.json(voice.status());
+  });
+
   // The user started recording: load the model while they speak.
   app.post('/api/voice/prepare', (c) => {
     voice.prepare();
@@ -1551,7 +1567,8 @@ export function createApp({
     getConv(id);
     const b = await body<{ elapsedMs?: unknown }>(c);
     const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
-    return c.json({ meeting: meetings.stop(id, { elapsedMs }) });
+    meetings.stop(id, { elapsedMs });
+    return c.json({ meeting: await meetings.refineSpeakers(id) });
   });
 
   app.post('/api/conversations/:id/meeting/audio', async (c) => {
@@ -1603,7 +1620,8 @@ export function createApp({
     const current = meetings.get(id);
     if (!current) throw new HttpError(404, t().meetingNotFound);
     const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
-    const meeting = current.status === 'recording' || current.status === 'paused' ? meetings.stop(id, { elapsedMs }) : current;
+    if (current.status === 'recording' || current.status === 'paused') meetings.stop(id, { elapsedMs });
+    const meeting = await meetings.refineSpeakers(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
     const template = b.template === 'decisions' || b.template === 'client' ? b.template : 'onepage';
     meetings.resetPromptCursor(id);

@@ -2490,10 +2490,6 @@ export const en: Messages = {
       small: ['Small', 'Fast and usable for Chinese; recommended without GPU acceleration'],
       'large-v3-turbo-q5_0': ['Large v3 Turbo (quantized)', 'Accurate and fast for multiple languages; recommended on Apple silicon'],
       'distil-large-v3.5': ['Distil-Whisper Large v3.5', 'English only; fast and accurate with fewer hallucinations'],
-      'breeze-asr-26-q5_0': [
-        'Breeze-ASR-26 (Taiwan, quantized)',
-        'MediaTek Breeze-ASR-26 GGML: fine-tuned for Taiwan Mandarin, Taiwanese Hokkien & English; supports Metal GPU',
-      ],
       base: ['Base', 'Legacy model; smallest and fastest, makes more mistakes in Chinese'],
       'large-v3-turbo': ['Large v3 Turbo', 'Legacy unquantized model; about three times the size'],
       'large-v3-q5_0': ['Large v3 (quantized)', 'Legacy model; accurate, but much slower than Turbo'],
@@ -2530,6 +2526,23 @@ export const en: Messages = {
     uninstallBrew: 'whisper.cpp installed with Homebrew stays; run brew uninstall whisper-cpp yourself if you want it gone.',
     confirmUninstall: 'Delete all downloaded speech models and the engine?',
     removed: 'Voice input removed',
+    diarization: {
+      label: 'Multi-speaker diarization',
+      hint: 'Separates multiple speakers locally using sherpa-onnx (CPU) into Speaker 1, Speaker 2, etc. (for remote audio in dual-stream mode or the microphone in mic-only mode), followed by a global refinement pass when the meeting ends. Current limits: CPU-only, tracks up to 6 live speaker anchors during recording, works best with 2–6 speakers taking turns; overlapping speech or noisy rooms reduce accuracy.',
+      unsupported: 'No prebuilt sherpa-onnx package is available for this platform.',
+      installSize: (size: string) => `Download and enable (${size})`,
+      install: 'Download and enable',
+      enable: 'Separate multiple speakers in meeting notes',
+      remove: 'Remove',
+      confirmRemove: 'Delete downloaded sherpa-onnx diarization engine and models?',
+      removed: 'Speaker diarization removed',
+      steps: {
+        engine: 'Download sherpa-onnx engine',
+        segmentation: 'Download Pyannote segmentation model',
+        embedding: 'Download 3D-Speaker embedding model',
+        check: 'Verify engine',
+      },
+    },
   },
 
   queue: {

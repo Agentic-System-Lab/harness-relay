@@ -2999,7 +2999,6 @@ details.sub .model-picker {
   color: var(--muted);
   text-decoration: none;
   white-space: nowrap;
-  margin-inline-start: 4px;
 }
 
 .voice-hf-link:hover {
@@ -6404,7 +6403,15 @@ details.sub summary {
   flex-wrap: wrap;
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 8px 12px;
+  padding: 10px 12px;
+}
+
+.voice-models li > .grow {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .voice-models li.on {
@@ -6413,15 +6420,39 @@ details.sub summary {
 
 .voice-model-name {
   display: flex;
-  gap: 8px;
+  row-gap: 4px;
+  column-gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+
+.voice-job:not(.login-panel) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-job-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 @media (max-width: 560px) {
   .voice-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
+  }
+
+  .voice-models li {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .voice-models li > .grow {
+    flex-basis: auto;
   }
 }
 

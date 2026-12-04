@@ -20,7 +20,7 @@ export function useVoiceStatus() {
     void refresh();
   }, [refresh]);
 
-  const busy = status?.job?.state === 'running' || status?.server === 'starting';
+  const busy = status?.job?.state === 'running' || status?.diarization?.job?.state === 'running' || status?.server === 'starting';
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => void refresh(), 1000);

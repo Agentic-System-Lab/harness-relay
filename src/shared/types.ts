@@ -5086,8 +5086,8 @@ export type VoiceCloudApi = (typeof VOICE_CLOUD_APIS)[number];
 /** OpenAI cloud transcription models shown as quick picks when using the OpenAI connection. */
 export const VOICE_OPENAI_MODELS = ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'] as const;
 
-/** Speech-recognition models currently offered to users (multilingual, English & Taiwan ggml models of whisper.cpp). */
-export const VOICE_MODELS = ['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5', 'breeze-asr-26-q5_0'] as const;
+/** Speech-recognition models currently offered to users (multilingual and English ggml models of whisper.cpp). */
+export const VOICE_MODELS = ['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5'] as const;
 export type ActiveVoiceModelId = (typeof VOICE_MODELS)[number];
 
 /**
@@ -5106,7 +5106,7 @@ export function isLegacyVoiceModel(id: VoiceModelId): id is LegacyVoiceModelId {
 }
 
 /** `follow`: the UI language (zh-TW → Chinese written in Traditional characters, en → English). */
-export const VOICE_LANGUAGES = ['follow', 'auto', 'zh', 'en'] as const;
+export const VOICE_LANGUAGES = ['auto', 'follow', 'zh', 'en'] as const;
 export type VoiceLanguage = (typeof VOICE_LANGUAGES)[number];
 
 /** The longest recording that is transcribed, in seconds. */
@@ -5203,6 +5203,37 @@ export interface VoiceJobView {
   error?: string;
 }
 
+export type DiarizationJobStep = 'engine' | 'segmentation' | 'embedding' | 'check';
+
+export interface DiarizationJobView {
+  id: string;
+  state: LoginState;
+  steps: DiarizationJobStep[];
+  step: DiarizationJobStep;
+  received?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  startedAt: number;
+  finishedAt?: number;
+  log: string;
+  error?: string;
+}
+
+export interface DiarizationStatus {
+  /** Installed and enabled for meeting `them` audio. */
+  ready: boolean;
+  /** User toggle in Voice settings. */
+  enabled: boolean;
+  /** Engine + segmentation model + embedding model are all present on disk. */
+  installed: boolean;
+  /** Whether a prebuilt sherpa-onnx archive exists for this platform/arch. */
+  supported: boolean;
+  /** Total download size in bytes when not yet installed. */
+  downloadSize?: number;
+  dir: string;
+  job?: DiarizationJobView;
+}
+
 export interface VoiceStatus {
   /** Ready to transcribe using the currently selected mode (`local` or `cloud`). */
   ready: boolean;
@@ -5224,6 +5255,8 @@ export interface VoiceStatus {
   job?: VoiceJobView;
   /** The engine process: started on first use, stopped after a while without use. */
   server: 'stopped' | 'starting' | 'running';
+  /** Optional local multi-speaker diarization (sherpa-onnx) for meeting notes. */
+  diarization?: DiarizationStatus;
 }
 
 export interface VoiceSettingsUpdate {
@@ -5234,6 +5267,7 @@ export interface VoiceSettingsUpdate {
   model?: VoiceModelId;
   language?: VoiceLanguage;
   bin?: string;
+  diarization?: boolean;
 }
 
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------

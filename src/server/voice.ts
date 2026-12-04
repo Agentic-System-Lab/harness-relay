@@ -27,6 +27,7 @@ import {
   type VoiceStatus,
 } from '../shared/types';
 import { API_BACKEND_HOST } from './backends';
+import { DiarizationService } from './diarization';
 import { BREW_DIRS, fileExists, findOnPath } from './executable';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
@@ -50,7 +51,6 @@ import { expandPath } from './validate';
 
 /** Multilingual whisper.cpp models on Hugging Face, pinned to one commit of each repository. */
 const MODEL_COMMIT = '5359861c739e955e79d9a303bcbc70fb988958b1';
-const BREEZE_ASR_26_COMMIT = '0d1ddeff646ece69185303baed5326e466a129b8';
 const DISTIL_V35_COMMIT = '960ecb5c2ecfba3ebb9ebe485c1032ec266cf436';
 const WHISPER_HF_BLOB = 'https://huggingface.co/ggerganov/whisper.cpp/blob/main';
 
@@ -87,13 +87,6 @@ export const MODEL_FILES: Record<VoiceModelId, VoiceModelFile> = {
     repoUrl: 'https://huggingface.co/distil-whisper/distil-large-v3.5-ggml',
     downloadUrl: `https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/${DISTIL_V35_COMMIT}/ggml-model.bin`,
     englishOnly: true,
-  },
-  'breeze-asr-26-q5_0': {
-    file: 'ggml-breeze-asr-26-q5_0.bin',
-    size: 1_080_732_108,
-    sha256: '60f25e3a21feca12ec082e6d36f08f94455d9900d6343f7fcb2906f71cc7c449',
-    repoUrl: 'https://huggingface.co/MediaTek-Research/Breeze-ASR-26',
-    downloadUrl: `https://huggingface.co/doggy8088/Breeze-ASR-26-GGML/resolve/${BREEZE_ASR_26_COMMIT}/ggml-model-q5_0.bin`,
   },
   // Legacy models (kept so existing downloads continue working and can be deleted cleanly)
   base: {
@@ -460,6 +453,7 @@ export class VoiceService {
   private job?: InstallJob;
   private proc?: EngineProcess;
   private idle?: NodeJS.Timeout;
+  readonly diarization: DiarizationService;
 
   constructor(
     private settings: SettingsStore,
@@ -481,6 +475,15 @@ export class VoiceService {
       brewDirs: BREW_DIRS,
       ...host,
     };
+    this.diarization = new DiarizationService(settings, {
+      platform: this.host.platform,
+      arch: this.host.arch,
+      env: this.host.env,
+      dir: join(this.host.dir, 'diarization'),
+      fetch: this.host.fetch,
+      run: this.host.run,
+      freeBytes: this.host.freeBytes,
+    });
   }
 
   private get modelsDir(): string {
@@ -630,6 +633,7 @@ export class VoiceService {
       platform: `${this.host.platform}-${this.host.arch}`,
       job: this.job?.view(),
       server: this.proc?.state ?? 'stopped',
+      diarization: this.diarization.status(),
     };
   }
 
@@ -894,6 +898,7 @@ export class VoiceService {
 
   shutdown(): void {
     if (this.job?.state === 'running') this.job.abort.abort();
+    this.diarization.shutdown();
     this.stopServer();
   }
 

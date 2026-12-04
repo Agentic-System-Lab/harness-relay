@@ -332,6 +332,75 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
         </div>
       </div>
 
+      {status.diarization && (
+        <div className="voice-row">
+          <span className="voice-label">{t.voice.diarization.label}</span>
+          <div className="voice-value">
+            <p className="muted small">{t.voice.diarization.hint}</p>
+            {status.diarization.job && (
+              <div className="voice-job">
+                <div className="voice-job-head">
+                  <strong>{t.voice.jobState[status.diarization.job.state]}</strong>
+                  {status.diarization.job.state === 'running' && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      onClick={() => void act(api.cancelVoiceDiarizationInstall)}
+                      disabled={busy}
+                    >
+                      {t.voice.cancelInstall}
+                    </button>
+                  )}
+                </div>
+                <p className="muted small">
+                  {t.voice.diarization.steps[status.diarization.job.step]}
+                  {status.diarization.job.total
+                    ? ` · ${t.voice.progress(formatBytes(status.diarization.job.received ?? 0), formatBytes(status.diarization.job.total))}`
+                    : ''}
+                  {status.diarization.job.bytesPerSecond ? ` (${t.voice.speed(formatBytes(status.diarization.job.bytesPerSecond))})` : ''}
+                </p>
+                {status.diarization.job.error && <p className="warn-line">{status.diarization.job.error}</p>}
+              </div>
+            )}
+            {status.diarization.installed ? (
+              <div className="button-row">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={status.diarization.enabled}
+                    disabled={busy}
+                    onChange={(e) => void act(() => api.updateVoice({ diarization: e.target.checked }))}
+                  />
+                  <span>{t.voice.diarization.enable}</span>
+                </label>
+                <button
+                  type="button"
+                  className="ghost small-button"
+                  disabled={busy || status.diarization.job?.state === 'running'}
+                  onClick={() =>
+                    confirm(t.voice.diarization.confirmRemove) && void act(api.uninstallVoiceDiarization, t.voice.diarization.removed)
+                  }
+                >
+                  {t.voice.diarization.remove}
+                </button>
+              </div>
+            ) : status.diarization.supported ? (
+              status.diarization.job?.state !== 'running' && (
+                <div className="button-row">
+                  <button type="button" className="ghost" disabled={busy} onClick={() => void act(api.installVoiceDiarization)}>
+                    {status.diarization.downloadSize
+                      ? t.voice.diarization.installSize(formatBytes(status.diarization.downloadSize))
+                      : t.voice.diarization.install}
+                  </button>
+                </div>
+              )
+            ) : (
+              <p className="muted small">{t.voice.diarization.unsupported}</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {!isCloud && (
         <details className="sub">
           <summary>{t.voice.advanced}</summary>

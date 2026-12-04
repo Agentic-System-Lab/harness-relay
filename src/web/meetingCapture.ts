@@ -107,6 +107,8 @@ export class MeetingCaptureSession {
   private previewVideo?: HTMLVideoElement;
   private leaseTimer?: number;
   private levelTimer?: number;
+  private wakeLock?: WakeLockSentinel;
+  private onVisibility?: () => void;
   private startedAt = 0;
   private baseElapsedMs = 0;
   private stopped = false;
@@ -221,6 +223,15 @@ export class MeetingCaptureSession {
     }
 
     this.startedAt = Date.now();
+    void this.acquireWakeLock();
+    if (typeof document !== 'undefined') {
+      this.onVisibility = () => {
+        if (this.stopped || document.visibilityState !== 'visible') return;
+        if (this.ctx?.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+        void this.acquireWakeLock();
+      };
+      document.addEventListener('visibilitychange', this.onVisibility);
+    }
     this.leaseTimer = window.setInterval(() => void this.tickLease(), MEETING_LIMITS.leaseRenewMs);
     this.levelTimer = window.setInterval(() => {
       this.opts.onLevels({ ...this.levels });
@@ -399,7 +410,39 @@ export class MeetingCaptureSession {
     }
   }
 
+  private async acquireWakeLock(): Promise<void> {
+    if (this.stopped || this.wakeLock) return;
+    const wl = typeof navigator !== 'undefined' ? navigator.wakeLock : undefined;
+    if (!wl?.request) return;
+    try {
+      const sentinel = await wl.request('screen');
+      if (this.stopped) {
+        void sentinel.release().catch(() => undefined);
+        return;
+      }
+      this.wakeLock = sentinel;
+      sentinel.addEventListener(
+        'release',
+        () => {
+          if (this.wakeLock === sentinel) this.wakeLock = undefined;
+        },
+        { once: true },
+      );
+    } catch {
+      /* Unsupported, non-HTTPS context, or OS declined the wake lock — non-fatal. */
+    }
+  }
+
   private cleanup(): void {
+    if (this.onVisibility && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibility);
+      this.onVisibility = undefined;
+    }
+    if (this.wakeLock) {
+      const wl = this.wakeLock;
+      this.wakeLock = undefined;
+      void wl.release().catch(() => undefined);
+    }
     if (this.leaseTimer !== undefined) {
       clearInterval(this.leaseTimer);
       this.leaseTimer = undefined;

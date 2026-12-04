@@ -69,6 +69,7 @@ export interface VoiceSettings {
   model?: VoiceModelId;
   language: VoiceLanguage;
   bin: string;
+  diarization: boolean;
 }
 
 /** A CLI's settings, with its default account's key, name and run settings. */
@@ -310,8 +311,9 @@ export class SettingsStore {
     cloudBackend: 'openai',
     cloudModel: VOICE_OPENAI_MODELS[0],
     cloudApi: 'auto',
-    language: 'follow',
+    language: 'auto',
     bin: '',
+    diarization: false,
   };
   /** Folder of the CLIs' own homes (absolute); empty = their usual homes. */
   private agentHomeDir: string;
@@ -462,8 +464,9 @@ export class SettingsStore {
           cloudModel: typeof v.cloudModel === 'string' ? v.cloudModel.trim() : VOICE_OPENAI_MODELS[0],
           cloudApi: VOICE_CLOUD_APIS.includes(v.cloudApi as VoiceCloudApi) ? v.cloudApi! : 'auto',
           model: ALL_VOICE_MODELS.includes(v.model as VoiceModelId) ? v.model : undefined,
-          language: VOICE_LANGUAGES.includes(v.language as VoiceLanguage) ? v.language! : 'follow',
+          language: VOICE_LANGUAGES.includes(v.language as VoiceLanguage) ? v.language! : 'auto',
           bin: typeof v.bin === 'string' ? v.bin : '',
+          diarization: Boolean(v.diarization),
         };
       } catch {
         /* keep the defaults */
@@ -939,6 +942,7 @@ export class SettingsStore {
     if (update.model !== undefined) next.model = update.model;
     if (update.language !== undefined) next.language = update.language;
     if (update.bin !== undefined) next.bin = update.bin.trim();
+    if (update.diarization !== undefined) next.diarization = Boolean(update.diarization);
     this.voiceSettings = next;
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('voice', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")

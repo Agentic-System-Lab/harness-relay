@@ -1143,6 +1143,9 @@ export const api = {
   cancelVoiceInstall: () => request<VoiceStatus>('DELETE', '/api/voice/install'),
   deleteVoiceModel: (model: VoiceModelId) => request<VoiceStatus>('DELETE', `/api/voice/models/${model}`),
   uninstallVoice: () => request<VoiceStatus>('DELETE', '/api/voice'),
+  installVoiceDiarization: () => request<VoiceStatus>('POST', '/api/voice/diarization/install'),
+  cancelVoiceDiarizationInstall: () => request<VoiceStatus>('DELETE', '/api/voice/diarization/install'),
+  uninstallVoiceDiarization: () => request<VoiceStatus>('DELETE', '/api/voice/diarization'),
   prepareVoice: () => request<{ ok: true }>('POST', '/api/voice/prepare'),
   /** `audio`: base64 16 kHz mono WAV. */
   transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),

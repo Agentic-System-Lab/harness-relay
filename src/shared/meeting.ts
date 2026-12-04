@@ -35,9 +35,17 @@ export function parseMeetingTime(text: string): number | undefined {
   return (a * 60 + b) * 1000;
 }
 
-/** Label shown for a segment's speaker (platform speaker name when imported, else Me / Others). */
+/** Label shown for a segment's speaker (platform speaker name when imported, diarized `speaker:<n>`, else Me / Others). */
 export function segmentSpeakerLabel(seg: Pick<MeetingSegment, 'stream' | 'speaker'>, lang: Lang): string {
-  if (seg.speaker?.trim()) return seg.speaker.trim();
+  const raw = seg.speaker?.trim();
+  if (raw) {
+    const m = /^speaker:(\d+)$/.exec(raw);
+    if (m) {
+      if (lang === 'zh-TW') return seg.stream === 'me' ? `講者 ${m[1]}` : `對方 ${m[1]}`;
+      return `Speaker ${m[1]}`;
+    }
+    return raw;
+  }
   if (lang === 'zh-TW') return seg.stream === 'me' ? '我' : '對方';
   return seg.stream === 'me' ? 'Me' : 'Others';
 }

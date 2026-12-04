@@ -2508,10 +2508,6 @@ export const zhTW = {
       small: ['Small', '快，中文堪用；沒有 GPU 加速時的推薦'],
       'large-v3-turbo-q5_0': ['Large v3 Turbo（量化）', '多語言準確又快；Apple Silicon 的推薦'],
       'distil-large-v3.5': ['Distil-Whisper Large v3.5', '僅支援英語；辨識快、準確度高且較少幻覺'],
-      'breeze-asr-26-q5_0': [
-        'Breeze-ASR-26（台灣華／台／英，量化）',
-        '聯發科 Breeze-ASR-26 GGML：針對台灣國語、台語與英語夾雜微調，支援 Metal GPU',
-      ],
       base: ['Base', '舊版模型；最小最快，中文錯字較多'],
       'large-v3-turbo': ['Large v3 Turbo', '舊版未量化模型，檔案大約三倍'],
       'large-v3-q5_0': ['Large v3（量化）', '舊版模型；準確度高，但比 Turbo 慢很多'],
@@ -2549,6 +2545,23 @@ export const zhTW = {
     uninstallBrew: 'Homebrew 安裝的 whisper.cpp 不會被移除；需要的話自己執行 brew uninstall whisper-cpp。',
     confirmUninstall: '刪除所有下載的語音模型與引擎？',
     removed: '已移除語音輸入',
+    diarization: {
+      label: '多人語者區分',
+      hint: '在會議筆記本機以 sherpa-onnx（CPU）區分多位講者（雙軌模式標成對方 1、對方 2…；單麥克風模式標成講者 1、講者 2…），錄音結束後會做一次全域精排。目前限制：僅以 CPU 執行、錄音中最多即時追蹤 6 位講者，2–6 人輪流發言效果最佳，多人同時插話或環境吵雜時準確度會下降。',
+      unsupported: '目前系統架構沒有對應的 sherpa-onnx 預編譯版本。',
+      installSize: (size: string) => `下載並啟用（${size}）`,
+      install: '下載並啟用',
+      enable: '在會議筆記中自動區分多位對方講者',
+      remove: '移除',
+      confirmRemove: '刪除下載的 sherpa-onnx 語者分離引擎與模型？',
+      removed: '已移除多人語者區分',
+      steps: {
+        engine: '下載 sherpa-onnx 引擎',
+        segmentation: '下載 Pyannote 分段模型',
+        embedding: '下載 3D-Speaker 聲紋模型',
+        check: '驗證引擎',
+      },
+    },
   },
 
   queue: {

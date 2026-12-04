@@ -13,6 +13,7 @@ import {
 } from '../shared/types';
 import { formatSegmentLine, formatTranscriptWindow, parseImportedTranscript } from '../shared/meeting';
 import { nul, transaction, type Database } from './db';
+import { assignGlobalSpeakers } from './diarization';
 import { HttpError } from './errors';
 import { dataBody, dataLine, type GatewayTool } from './gateway';
 import type { Hub } from './hub';
@@ -114,11 +115,13 @@ export class MeetingService {
   private streamQueues = new Map<string, Promise<unknown>>();
   /** Monotonic per-conversation epoch bumped on discard/delete so in-flight transcriptions drop cleanly. */
   private generations = new Map<string, number>();
+  /** In-flight end-of-meeting global speaker diarization refinement promises, deduplicated per conversation. */
+  private refinements = new Map<string, Promise<MeetingView>>();
   private leaseTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly db: Database,
-    private readonly voice: Pick<VoiceService, 'transcribe' | 'prepare'>,
+    private readonly voice: Pick<VoiceService, 'transcribe' | 'prepare'> & Partial<Pick<VoiceService, 'diarization'>>,
     private readonly hub: Hub,
     private readonly now: () => number = () => Date.now(),
   ) {
@@ -325,7 +328,7 @@ export class MeetingService {
     return view;
   }
 
-  /** Stops recording and marks the meeting ended. */
+  /** Stops recording and marks the meeting ended. Starts global speaker refinement if buffered `them` audio exists. */
   stop(conversationId: string, opts: { elapsedMs?: number; reason?: MeetingPausedReason } = {}): MeetingView {
     const row = this.requireRow(conversationId);
     const ts = this.now();
@@ -334,6 +337,8 @@ export class MeetingService {
         ? Math.floor(opts.elapsedMs)
         : row.elapsed_ms;
     if (this.activeLease?.conversationId === conversationId) this.activeLease = null;
+    const shouldRefine = Boolean(this.voice.diarization?.hasRecordedChunks(row.id));
+    if (!shouldRefine) this.voice.diarization?.clearMeeting(row.id);
     this.db
       .prepare(
         `UPDATE meetings SET status = 'ended', ended_at = ?, elapsed_ms = ?, paused_reason = ?, updated_at = ? WHERE conversation_id = ?`,
@@ -341,7 +346,66 @@ export class MeetingService {
       .run(ts, elapsedMs, nul(opts.reason), ts, conversationId);
     const view = this.get(conversationId)!;
     this.emitMeeting(conversationId, view);
+    if (shouldRefine) void this.refineSpeakers(conversationId).catch(() => undefined);
     return view;
+  }
+
+  /** Which audio stream runs multi-speaker diarization: `me` in `mic-only` room mode, else `them`. */
+  private diarizedStream(row: Pick<MeetingRow, 'audio_mode'>): MeetingStream {
+    return row.audio_mode === 'mic-only' ? 'me' : 'them';
+  }
+
+  /**
+   * Runs one offline global diarization pass over all accumulated audio on the diarized stream for
+   * an ended meeting and refines auto-assigned `speaker:<n>` labels across all segments.
+   * Deduplicated per conversation and safe to call even when no buffered audio exists.
+   */
+  async refineSpeakers(conversationId: string): Promise<MeetingView> {
+    const existing = this.refinements.get(conversationId);
+    if (existing) return existing;
+    const row = this.requireRow(conversationId);
+    const diarizer = this.voice.diarization;
+    if (!diarizer?.hasRecordedChunks(row.id)) {
+      diarizer?.clearMeeting(row.id);
+      return this.get(conversationId)!;
+    }
+    const targetStream = this.diarizedStream(row);
+    const gen = this.generations.get(conversationId) ?? 0;
+    const job = (async (): Promise<MeetingView> => {
+      // Wait for any in-flight chunk on the diarized stream to finish appending before reading and deleting the buffer.
+      const pendingStream = this.streamQueues.get(`${row.id}:${targetStream}`);
+      if (pendingStream) await pendingStream.catch(() => undefined);
+      const spans = await diarizer.diarizeFull(row.id);
+      if ((this.generations.get(conversationId) ?? 0) !== gen) {
+        return this.get(conversationId) ?? this.toView(row);
+      }
+      if (spans.length) {
+        const segRows = this.db
+          .prepare('SELECT * FROM meeting_segments WHERE meeting_id = ? ORDER BY seq ASC')
+          .all(row.id) as unknown as SegmentRow[];
+        const updates = assignGlobalSpeakers(segRows.map(rowToSegment), spans, targetStream);
+        if (updates.length) {
+          const ts = this.now();
+          transaction(this.db, () => {
+            const stmt = this.db.prepare('UPDATE meeting_segments SET speaker = ? WHERE id = ?');
+            for (const u of updates) stmt.run(u.speaker, u.id);
+            this.db.prepare('UPDATE meetings SET updated_at = ? WHERE id = ?').run(ts, row.id);
+          });
+          const updated = this.get(conversationId);
+          if (updated) {
+            this.emitMeeting(conversationId, updated);
+            return updated;
+          }
+        }
+      }
+      return this.get(conversationId) ?? this.toView(row);
+    })();
+    this.refinements.set(conversationId, job);
+    try {
+      return await job;
+    } finally {
+      if (this.refinements.get(conversationId) === job) this.refinements.delete(conversationId);
+    }
   }
 
   /**
@@ -364,26 +428,54 @@ export class MeetingService {
     const job = prev
       .catch(() => undefined)
       .then(async (): Promise<{ segment: MeetingSegment | null }> => {
-        const text = (await this.voice.transcribe(input.wav)).trim();
-        // Drop late-arriving transcription if the meeting was discarded, ended or deleted while in-flight.
-        if ((this.generations.get(conversationId) ?? 0) !== gen) return { segment: null };
-        const latest = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;
-        if (!latest || latest.id !== row.id || (latest.status !== 'recording' && latest.status !== 'paused')) {
-          return { segment: null };
+        const baseStartMs = Math.max(0, Math.floor(input.startMs));
+        const baseEndMs = Math.max(baseStartMs, Math.floor(input.endMs));
+        const diarizer = input.stream === this.diarizedStream(row) ? this.voice.diarization : undefined;
+        let turns: { speaker?: string; startMs: number; endMs: number; wav: Buffer }[] = [];
+        if (diarizer?.isActive()) {
+          try {
+            const rawTurns = await diarizer.diarizeChunk(row.id, input.wav, { startMs: baseStartMs, endMs: baseEndMs });
+            turns = rawTurns.map((turn) => ({
+              speaker: turn.speaker,
+              startMs: baseStartMs + Math.round(turn.startSec * 1000),
+              endMs: Math.min(
+                baseEndMs,
+                Math.max(baseStartMs + Math.round(turn.startSec * 1000), baseStartMs + Math.round(turn.endSec * 1000)),
+              ),
+              wav: turn.wav,
+            }));
+          } catch {
+            turns = [];
+          }
         }
-        const ts = this.now();
-        if (this.activeLease?.conversationId === conversationId) {
-          this.activeLease.expiresAt = ts + MEETING_LIMITS.leaseMs;
-          if (text) this.activeLease.lastSpeechAt = ts;
+        if (!turns.length) {
+          turns = [{ startMs: baseStartMs, endMs: baseEndMs, wav: input.wav }];
         }
-        if (!text) return { segment: null };
-        const seg = this.appendSegment(conversationId, row.id, {
-          stream: input.stream,
-          startMs: Math.max(0, Math.floor(input.startMs)),
-          endMs: Math.max(Math.floor(input.startMs), Math.floor(input.endMs)),
-          text,
-        });
-        return { segment: seg };
+
+        let lastSeg: MeetingSegment | null = null;
+        for (const turn of turns) {
+          const text = (await this.voice.transcribe(turn.wav)).trim();
+          // Drop late-arriving transcription if the meeting was discarded, ended or deleted while in-flight.
+          if ((this.generations.get(conversationId) ?? 0) !== gen) return { segment: lastSeg };
+          const latest = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;
+          if (!latest || latest.id !== row.id || (latest.status !== 'recording' && latest.status !== 'paused')) {
+            return { segment: lastSeg };
+          }
+          const ts = this.now();
+          if (this.activeLease?.conversationId === conversationId) {
+            this.activeLease.expiresAt = ts + MEETING_LIMITS.leaseMs;
+            if (text) this.activeLease.lastSpeechAt = ts;
+          }
+          if (!text) continue;
+          lastSeg = this.appendSegment(conversationId, row.id, {
+            stream: input.stream,
+            ...(turn.speaker ? { speaker: turn.speaker } : {}),
+            startMs: turn.startMs,
+            endMs: turn.endMs,
+            text,
+          });
+        }
+        return { segment: lastSeg };
       });
     this.streamQueues.set(queueKey, job);
     try {
@@ -470,6 +562,7 @@ export class MeetingService {
     const row = this.requireRow(conversationId);
     this.generations.set(conversationId, (this.generations.get(conversationId) ?? 0) + 1);
     if (this.activeLease?.conversationId === conversationId) this.activeLease = null;
+    this.voice.diarization?.clearMeeting(row.id);
     const ts = this.now();
     transaction(this.db, () => {
       this.db.prepare('DELETE FROM meeting_segments WHERE meeting_id = ?').run(row.id);
@@ -489,6 +582,8 @@ export class MeetingService {
   onConversationDeleted(conversationId: string): void {
     this.generations.set(conversationId, (this.generations.get(conversationId) ?? 0) + 1);
     if (this.activeLease?.conversationId === conversationId) this.activeLease = null;
+    const row = this.db.prepare('SELECT id FROM meetings WHERE conversation_id = ?').get(conversationId) as { id: string } | undefined;
+    if (row) this.voice.diarization?.clearMeeting(row.id);
     this.db.prepare('DELETE FROM meetings WHERE conversation_id = ?').run(conversationId);
   }
 
