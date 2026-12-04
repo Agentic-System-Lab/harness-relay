@@ -517,9 +517,9 @@ describe("the desktop app's decisions", () => {
   it('picks a display source via modal BrowserWindow and handles cancel, close, and unknown ids', async () => {
     const img = (url: string) => ({ isEmpty: () => !url, toDataURL: () => url });
     const rawSources = [
-      { id: 'screen:1:0', name: 'Display 1', thumbnail: img('data:image/png;base64,AAA'), display_id: '1', appIcon: null },
-      { id: 'window:2:0', name: 'Slides', thumbnail: img('data:image/png;base64,BBB'), display_id: '', appIcon: null },
-    ] as unknown as Electron.DesktopCapturerSource[];
+      { id: 'screen:1:0', name: 'Display 1', thumbnail: img('data:image/png;base64,AAA'), appIcon: null },
+      { id: 'window:2:0', name: 'Slides', thumbnail: img('data:image/png;base64,BBB'), appIcon: null },
+    ];
     const labels = { title: 'Pick', screens: 'Screens', windows: 'Windows', share: 'Share', cancel: 'Cancel', empty: 'None' };
 
     function makeFakeWindow(behavior: (w: EventEmitter & { webContents: EventEmitter }) => void) {
@@ -531,6 +531,7 @@ describe("the desktop app's decisions", () => {
         destroyed = false;
         setMenuBarVisibility() {}
         show() {}
+        focus() {}
         isDestroyed() {
           return this.destroyed;
         }
@@ -544,7 +545,7 @@ describe("the desktop app's decisions", () => {
             behavior(this);
           });
         }
-      } as unknown as typeof Electron.BrowserWindow;
+      };
     }
 
     const picked = await pickDisplaySource({

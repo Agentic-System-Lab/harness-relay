@@ -3,9 +3,9 @@
  * native OS display picker (Windows, Linux, and macOS < 15).
  *
  * Pure helpers (`toPickerSources`, `parsePickerTitle`, `renderPickerHtml`, `buildPickerInitScript`)
- * are kept separate from Electron so they can be unit-tested without Electron.
+ * and lightweight structural window interfaces avoid importing `electron` directly so root
+ * typecheck and unit tests run without `desktop/node_modules` installed.
  */
-import type { BrowserWindow as BrowserWindowType, DesktopCapturerSource } from 'electron';
 
 export const PICK_TITLE_PREFIX = '__relay_pick__:';
 export const CANCEL_TITLE = '__relay_cancel__';
@@ -257,18 +257,40 @@ window.__relayInit = function (cfg) {
 </html>`;
 }
 
+export interface PickerWebContentsLike {
+  setWindowOpenHandler(handler: () => { action: 'deny' }): void;
+  on(event: 'will-navigate' | 'will-redirect', listener: (event: { preventDefault(): void }) => void): unknown;
+  once(event: 'did-finish-load', listener: () => void): unknown;
+  executeJavaScript(code: string): Promise<unknown>;
+}
+
+export interface PickerWindowLike {
+  readonly webContents: PickerWebContentsLike;
+  setMenuBarVisibility(visible: boolean): void;
+  show(): void;
+  focus(): void;
+  isDestroyed(): boolean;
+  close(): void;
+  loadURL(url: string): Promise<unknown>;
+  once(event: 'ready-to-show', listener: () => void): unknown;
+  on(event: 'page-title-updated', listener: (event: { preventDefault(): void }, title: string) => void): unknown;
+  on(event: 'closed', listener: () => void): unknown;
+}
+
+export type PickerWindowConstructor = new (options: Record<string, unknown>) => PickerWindowLike;
+
 /**
- * Opens a modal screen/window picker window and resolves with the chosen `DesktopCapturerSource`,
+ * Opens a modal screen/window picker window and resolves with the chosen source,
  * or `null` if cancelled or no sources are available.
  */
-export function pickDisplaySource(o: {
-  BrowserWindow: typeof BrowserWindowType;
-  parent?: BrowserWindowType;
-  sources: readonly DesktopCapturerSource[];
+export function pickDisplaySource<S extends RawDesktopSource>(o: {
+  BrowserWindow: PickerWindowConstructor;
+  parent?: { isDestroyed(): boolean };
+  sources: readonly S[];
   labels: DisplayPickerLabels;
   dark: boolean;
   icon?: string;
-}): Promise<DesktopCapturerSource | null> {
+}): Promise<S | null> {
   const items = toPickerSources(o.sources, o.labels.title);
   if (!items.length) return Promise.resolve(null);
   const byId = new Map(o.sources.map((s) => [s.id, s]));
@@ -276,7 +298,7 @@ export function pickDisplaySource(o: {
 
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (choice: DesktopCapturerSource | null) => {
+    const finish = (choice: S | null) => {
       if (settled) return;
       settled = true;
       resolve(choice);
@@ -302,13 +324,21 @@ export function pickDisplaySource(o: {
     picker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     picker.webContents.on('will-navigate', (event) => event.preventDefault());
     picker.webContents.on('will-redirect', (event) => event.preventDefault());
-    picker.once('ready-to-show', () => picker.show());
+    const reveal = () => {
+      if (picker.isDestroyed()) return;
+      picker.show();
+      picker.focus();
+    };
+    picker.once('ready-to-show', reveal);
     picker.webContents.once('did-finish-load', () => {
       if (picker.isDestroyed()) return;
-      void picker.webContents.executeJavaScript(buildPickerInitScript({ sources: items, labels: o.labels })).catch(() => {
-        finish(null);
-        if (!picker.isDestroyed()) picker.close();
-      });
+      void picker.webContents
+        .executeJavaScript(buildPickerInitScript({ sources: items, labels: o.labels }))
+        .then(reveal)
+        .catch(() => {
+          finish(null);
+          if (!picker.isDestroyed()) picker.close();
+        });
     });
     picker.on('page-title-updated', (event, title) => {
       const parsed = parsePickerTitle(title);

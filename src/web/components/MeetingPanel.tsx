@@ -225,7 +225,12 @@ export function MeetingPanel({
       onMeeting(started);
       setTab('transcript');
     } catch (err) {
-      const msg = err instanceof MeetingCaptureError ? m.captureErrors[err.code] : (err as Error).message;
+      const msg =
+        err instanceof MeetingCaptureError
+          ? err.code === 'system-audio-denied' && env.isDesktopApp
+            ? m.warnSystemDeniedDesktop
+            : m.captureErrors[err.code]
+          : (err as Error).message;
       setLocalError(msg);
       onError(msg);
     } finally {
@@ -580,7 +585,9 @@ export function MeetingPanel({
               <div className="meeting-box-row">
                 <span>
                   {snap.warning === 'system-audio-denied'
-                    ? m.warnSystemDenied
+                    ? env.isDesktopApp
+                      ? m.warnSystemDeniedDesktop
+                      : m.warnSystemDenied
                     : snap.warning === 'them-silent'
                       ? m.warnThemSilent
                       : m.warnQueueDropped}

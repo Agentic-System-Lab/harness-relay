@@ -173,10 +173,16 @@ export class MeetingCaptureSession {
     try {
       // Capture meeting / tab / YouTube audio (and optional video frames) first while user gesture is fresh.
       if (this.opts.systemAudio || this.opts.captureScreen) {
-        const displayOpts: DisplayMediaStreamOptions & { systemAudio?: 'include' | 'exclude' } = {
+        // `windowAudio: 'system'` is required on macOS 15+ (`useSystemPicker: true`) so Electron's
+        // SystemPickerRequest.GrantsSystemAudio() attaches system audio loopback when the user picks
+        // a window or application (not only an entire screen).
+        const displayOpts: DisplayMediaStreamOptions & {
+          systemAudio?: 'include' | 'exclude';
+          windowAudio?: 'system' | 'window' | 'exclude';
+        } = {
           video: true,
           audio: this.opts.systemAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
-          ...(this.opts.systemAudio ? { systemAudio: 'include' } : {}),
+          ...(this.opts.systemAudio ? { systemAudio: 'include', windowAudio: 'system' } : {}),
         };
         const display = await navigator.mediaDevices.getDisplayMedia(displayOpts);
         this.displayStream = display;

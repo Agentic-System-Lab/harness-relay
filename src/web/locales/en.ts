@@ -4543,6 +4543,8 @@ export const en: Messages = {
     meLabel: 'Me',
     themLabel: 'Others',
     warnSystemDenied: 'Could not capture meeting audio: System Audio Recording permission is off, or Share audio was unchecked.',
+    warnSystemDeniedDesktop:
+      'Could not capture meeting audio: allow Screen & System Audio Recording for Harness Relay in System Settings (restart the app after granting), then try again.',
     captureErrors: {
       'no-source': 'Select at least one audio source (microphone or meeting/video audio).',
       'no-audio-context': 'This browser does not support Web Audio capture.',
