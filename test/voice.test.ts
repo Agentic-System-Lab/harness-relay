@@ -207,7 +207,7 @@ describe('voice helpers', () => {
     expect(whisperLanguage('follow', 'en')).toEqual({ language: 'en' });
     expect(whisperLanguage('zh', 'en')).toEqual({ language: 'zh', prompt: expect.stringContaining('繁體') });
     expect(whisperLanguage('en', 'zh-TW')).toEqual({ language: 'en' });
-    expect(whisperLanguage('auto', 'zh-TW')).toEqual({ language: 'auto', prompt: expect.stringContaining('繁體') });
+    expect(whisperLanguage('auto', 'zh-TW')).toEqual({ language: 'auto' });
     expect(whisperLanguage('auto', 'en')).toEqual({ language: 'auto' });
     expect(whisperLanguage('follow', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
     expect(whisperLanguage('zh', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
@@ -280,7 +280,7 @@ describe('VoiceService', () => {
     expect(f.urls.at(-1)).toBe(`http://127.0.0.1:54321${prefix}/inference`);
     const form = f.forms[0]!;
     expect(form.get('language')).toBe('auto');
-    expect(String(form.get('prompt'))).toContain('繁體');
+    expect(form.get('prompt')).toBeNull();
     expect(form.get('file')).toBeInstanceOf(Blob);
     // Only one engine process for several requests.
     await svc.transcribe(wav(1));

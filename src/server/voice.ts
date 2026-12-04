@@ -189,7 +189,7 @@ export function recommendedModel(platform: string, arch: string): ActiveVoiceMod
 export function whisperLanguage(setting: VoiceLanguage, ui: Lang, model?: VoiceModelId): { language: string; prompt?: string } {
   if (model && MODEL_FILES[model].englishOnly) return { language: 'en' };
   if (setting === 'en' || (setting === 'follow' && ui === 'en')) return { language: 'en' };
-  if (setting === 'auto') return ui === 'zh-TW' ? { language: 'auto', prompt: ZH_HANT_PROMPT } : { language: 'auto' };
+  if (setting === 'auto') return { language: 'auto' };
   return { language: 'zh', prompt: ZH_HANT_PROMPT };
 }
 
