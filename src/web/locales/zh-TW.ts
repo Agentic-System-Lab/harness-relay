@@ -2551,7 +2551,7 @@ export const zhTW = {
       unsupported: '目前系統架構沒有對應的 sherpa-onnx 預編譯版本。',
       installSize: (size: string) => `下載並啟用（${size}）`,
       install: '下載並啟用',
-      enable: '在會議筆記中自動區分多位對方講者',
+      enable: '在會議筆記中自動區分多位講者',
       remove: '移除',
       confirmRemove: '刪除下載的 sherpa-onnx 語者分離引擎與模型？',
       removed: '已移除多人語者區分',

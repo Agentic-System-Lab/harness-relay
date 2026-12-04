@@ -22,6 +22,7 @@ import { Hub } from '../src/server/hub';
 import { MeetingService } from '../src/server/meetings';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
+import { validateVoiceUpdate } from '../src/server/validate';
 import { segmentSpeakerLabel } from '../src/shared/meeting';
 
 function makeToneWav(seconds: number, sampleRate = 16000): Buffer {
@@ -277,7 +278,7 @@ describe('DiarizationService & MeetingService integration', () => {
     );
 
     meetings.ensure(convId);
-    meetings.start(convId, { audioMode: 'mic+tab' });
+    meetings.start(convId, { audioMode: 'dual' });
     const wav = makeToneWav(4);
     await meetings.ingestAudio(convId, { stream: 'them', wav, startMs: 10_000, endMs: 14_000 });
     await meetings.ingestAudio(convId, { stream: 'me', wav, startMs: 15_000, endMs: 19_000 });
@@ -359,7 +360,7 @@ describe('DiarizationService & MeetingService integration', () => {
     );
 
     meetings.ensure(convId);
-    meetings.start(convId, { audioMode: 'mic+tab' });
+    meetings.start(convId, { audioMode: 'dual' });
     const wav = makeToneWav(4);
     await meetings.ingestAudio(convId, { stream: 'them', wav, startMs: 10_000, endMs: 14_000 });
     await meetings.ingestAudio(convId, { stream: 'them', wav, startMs: 20_000, endMs: 24_000 });
@@ -463,6 +464,107 @@ describe('DiarizationService & MeetingService integration', () => {
       { stream: 'me', speaker: 'speaker:2', text: 'Room speaker B' },
       { stream: 'me', speaker: 'speaker:1', text: 'Room speaker A again' },
     ]);
+    meetings.shutdown();
+  });
+
+  it('drops queued ingestAudio chunks after discard without running diarization or leaking buffers, and clears state on audioMode switch', async () => {
+    const store = new Store(db);
+    const hub = new Hub();
+    const convId = 'c-race-diarize';
+    store.create({
+      id: convId,
+      title: 'Meeting',
+      agents: [],
+      messages: [],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmp },
+      agentState: {},
+      worktrees: {},
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    const dir = join(tmp, 'diarization');
+    const build = SHERPA_BUILDS['darwin-arm64']!;
+    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    mkdirSync(join(dir, 'models'), { recursive: true });
+    mkdirSync(join(binPath, '..'), { recursive: true });
+    writeFileSync(binPath, '#!/bin/sh\n');
+    writeFileSync(join(dir, 'models', SEGMENTATION_MODEL.file), 'seg');
+    writeFileSync(join(dir, 'models', EMBEDDING_MODEL.file), 'emb');
+    settings.setVoice({ diarization: true });
+
+    let diarizeCalls = 0;
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((r) => {
+      markFirstStarted = r;
+    });
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    const diarization = new DiarizationService(settings, {
+      platform: 'darwin',
+      arch: 'arm64',
+      dir,
+      run: async () => {
+        diarizeCalls++;
+        if (diarizeCalls === 1) {
+          markFirstStarted();
+          await firstBlocked;
+        }
+        const out = '0.100 -- 3.900 speaker_00\n';
+        return {
+          code: 0,
+          signal: null,
+          stdout: out,
+          stdoutBytes: Buffer.from(out),
+          stdoutTruncated: false,
+          stdoutSize: Buffer.byteLength(out),
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      },
+    });
+
+    const meetings = new MeetingService(
+      db,
+      {
+        prepare: () => undefined,
+        transcribe: async () => 'spoken text',
+        diarization,
+      },
+      hub,
+    );
+
+    // 1. Validate voice update rejects non-boolean diarization
+    expect(() => validateVoiceUpdate({ diarization: 'yes' })).toThrow();
+    expect(validateVoiceUpdate({ diarization: true })).toEqual({ diarization: true });
+
+    // 2. Discarding while chunk 1 is running and chunk 2 is queued drops chunk 2 before diarization
+    meetings.ensure(convId);
+    const m = meetings.start(convId, { audioMode: 'dual' });
+    const wav = makeToneWav(4);
+    const p1 = meetings.ingestAudio(convId, { stream: 'them', wav, startMs: 0, endMs: 4_000 });
+    const p2 = meetings.ingestAudio(convId, { stream: 'them', wav, startMs: 4_000, endMs: 8_000 });
+    await firstStarted;
+    meetings.discard(convId);
+    releaseFirst();
+    await Promise.all([p1, p2]);
+    // Queued chunk 2 must NOT have called diarizeChunk() after discard!
+    expect(diarizeCalls).toBe(1);
+    expect(diarization.hasRecordedChunks(m.id)).toBe(false);
+
+    // 3. Shutdown cleans up buffered temp PCM files
+    const m2 = meetings.start(convId, { audioMode: 'dual' });
+    await meetings.ingestAudio(convId, { stream: 'them', wav, startMs: 0, endMs: 4_000 });
+    await meetings.ingestAudio(convId, { stream: 'them', wav, startMs: 4_000, endMs: 8_000 });
+    expect(diarization.hasRecordedChunks(m2.id)).toBe(true);
+    meetings.pause(convId);
+    meetings.start(convId, { audioMode: 'mic-only' });
+    expect(diarization.hasRecordedChunks(m2.id)).toBe(false);
+
+    diarization.shutdown();
     meetings.shutdown();
   });
 });

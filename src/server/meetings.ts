@@ -259,8 +259,13 @@ export class MeetingService {
     const current = this.requireRow(conversationId);
     const ts = this.now();
     const startedAt = current.started_at ?? ts;
-    const audioMode =
-      typeof opts.audioMode === 'string' && AUDIO_MODES.has(opts.audioMode as MeetingAudioMode) ? opts.audioMode : current.audio_mode;
+    const audioMode: MeetingAudioMode | null =
+      typeof opts.audioMode === 'string' && AUDIO_MODES.has(opts.audioMode as MeetingAudioMode)
+        ? (opts.audioMode as MeetingAudioMode)
+        : current.audio_mode;
+    if (this.diarizedStream({ audio_mode: audioMode }) !== this.diarizedStream(current)) {
+      this.voice.diarization?.clearMeeting(current.id);
+    }
     const captureScreen = typeof opts.captureScreen === 'boolean' ? (opts.captureScreen ? 1 : 0) : current.capture_screen;
     const title = typeof opts.title === 'string' && opts.title.trim() ? opts.title.trim().slice(0, 200) : current.title;
     this.db
@@ -428,9 +433,16 @@ export class MeetingService {
     const job = prev
       .catch(() => undefined)
       .then(async (): Promise<{ segment: MeetingSegment | null }> => {
+        // Drop queued chunks immediately if the meeting was discarded, ended or deleted while waiting in queue.
+        if ((this.generations.get(conversationId) ?? 0) !== gen) return { segment: null };
+        const currentRow = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as
+          MeetingRow | undefined;
+        if (!currentRow || currentRow.id !== row.id || (currentRow.status !== 'recording' && currentRow.status !== 'paused')) {
+          return { segment: null };
+        }
         const baseStartMs = Math.max(0, Math.floor(input.startMs));
         const baseEndMs = Math.max(baseStartMs, Math.floor(input.endMs));
-        const diarizer = input.stream === this.diarizedStream(row) ? this.voice.diarization : undefined;
+        const diarizer = input.stream === this.diarizedStream(currentRow) ? this.voice.diarization : undefined;
         let turns: { speaker?: string; startMs: number; endMs: number; wav: Buffer }[] = [];
         if (diarizer?.isActive()) {
           try {

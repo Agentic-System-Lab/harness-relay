@@ -416,7 +416,7 @@ export class MeetingCaptureSession {
     if (!wl?.request) return;
     try {
       const sentinel = await wl.request('screen');
-      if (this.stopped) {
+      if (this.stopped || this.wakeLock) {
         void sentinel.release().catch(() => undefined);
         return;
       }

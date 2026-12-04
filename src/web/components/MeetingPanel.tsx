@@ -147,20 +147,6 @@ export function MeetingPanel({
   }, [meeting?.status]);
   void tick;
 
-  // Escape closes any open modal dialog cleanly.
-  useEffect(() => {
-    if (!summaryOpen && !importOpen && !discardOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      if (discardOpen) setDiscardOpen(false);
-      else if (importOpen) setImportOpen(false);
-      else if (summaryOpen) setSummaryOpen(false);
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [summaryOpen, importOpen, discardOpen]);
-
   // Timestamp jump from chat summary (gated by jumpTarget.token so live segments never hijack tab/scroll)
   const lastJumpToken = useRef(0);
   useEffect(() => {

@@ -939,7 +939,10 @@ export class DiarizationService {
       timeoutMs: 5 * 60 * 1000,
     });
     rmSync(archive, { force: true });
-    if (r.aborted) throw new Error('aborted');
+    if (r.aborted) {
+      rmSync(unpacked, { recursive: true, force: true });
+      throw new Error('aborted');
+    }
     if (r.code !== 0 || !fileExists(join(unpacked, build.bin))) {
       rmSync(unpacked, { recursive: true, force: true });
       const detail = tail(r.stderr || r.stdout, 400) || `${build.bin} missing`;
