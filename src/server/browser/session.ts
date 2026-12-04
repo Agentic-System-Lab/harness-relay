@@ -742,6 +742,12 @@ async function untilAnswered<T>(s: BrowserSession, signal: AbortSignal, ms: numb
 /** How soon a hand-over's window that is gone never reached the user (no display it could open on, say). */
 const WINDOW_QUICK_EXIT_MS = 5000;
 
+/**
+ * How long a newly started browser gets to answer its first command (`Browser.getVersion`): longer on
+ * Windows, where a cold Chromium launch under load or antivirus scanning can take more than 30 seconds.
+ */
+const BROWSER_START_MS = process.platform === 'win32' ? 120_000 : 30_000;
+
 /** Whether `url` is the address `asked` names: the same, or its https form (Chromium upgrading it). */
 function sameAddress(url: string, asked: string): boolean {
   try {
@@ -929,7 +935,7 @@ export class BrowserService {
     try {
       // A browser that never answers (one that cannot start here) fails the call now, not after each of the
       // calls below has had its own time.
-      await cdp.send('Browser.getVersion');
+      await cdp.send('Browser.getVersion', {}, undefined, BROWSER_START_MS);
       await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => undefined);
       // No site gets a device, the location, notifications or the clipboard's contents, whatever its profile says.
       for (const name of DENIED_PERMISSIONS)

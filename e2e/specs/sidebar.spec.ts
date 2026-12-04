@@ -159,8 +159,8 @@ test.describe('the sidebar', () => {
     const menu = await openCreateMenu(page);
     await expect(more).toHaveAttribute('aria-expanded', 'true');
     await expect(menu).toHaveAccessibleName('More to create');
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['New project', 'New automation', 'New group']);
-    await expect(menu.locator('.menu-pop-hint')).toHaveCount(3);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New meeting notes', 'New project', 'New automation', 'New group']);
+    await expect(menu.locator('.menu-pop-hint')).toHaveCount(4);
     const items = menu.getByRole('menuitem');
     await expect(items.nth(0)).toBeFocused();
     await page.keyboard.press('ArrowDown');
@@ -174,7 +174,7 @@ test.describe('the sidebar', () => {
     await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await expect(actions).not.toBeInViewport();
     await page.locator('.home-actions').getByRole('button', { name: 'More to create', exact: true }).click();
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['New project', 'New automation', 'New group']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['New meeting notes', 'New project', 'New automation', 'New group']);
     await menu.getByRole('menuitem', { name: /^New group/ }).click();
     const name = page.getByRole('textbox', { name: 'Group name' });
     await expect(name).toBeInViewport();
@@ -382,7 +382,16 @@ test.describe('the sidebar', () => {
     await more.focus();
     await page.keyboard.press('Enter');
     const actions = page.locator('.chat-head-actions');
-    await expect(actions.getByRole('button')).toHaveText(['Pin', 'Share', 'Files', 'Automation', 'Team settings', 'Preview', 'Computer']);
+    await expect(actions.getByRole('button')).toHaveText([
+      'Pin',
+      'Share',
+      'Files',
+      'Automation',
+      'Team settings',
+      'Preview',
+      'Meeting',
+      'Computer',
+    ]);
     await page.keyboard.press(tabToButton);
     await expect(headPin).toBeFocused();
     await page.keyboard.press('Escape');

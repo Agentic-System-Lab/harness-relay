@@ -135,7 +135,16 @@ export class MeetingCaptureSession {
     if (!this.opts.mic && !this.opts.systemAudio) {
       throw new Error('Select at least one audio source (microphone or meeting/tab audio).');
     }
-    this.ctx = new AudioContext();
+    const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) {
+      throw new Error('AudioContext is not supported in this browser.');
+    }
+    this.ctx = new AudioCtx();
+    // Unlock the AudioContext synchronously inside the tap/click gesture before any await: on iOS Safari,
+    // calling resume() only after getUserMedia() / addModule() leaves the context suspended with silent input.
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => undefined);
+    }
     let gotMic = false;
     let gotThem = false;
     let hasScreen = false;
@@ -209,9 +218,15 @@ export class MeetingCaptureSession {
         this.attachStream('me', micStream);
       }
 
-      if (this.ctx.state === 'suspended') {
+      // iOS Safari may transition the AudioContext to 'suspended' or 'interrupted' during the mic prompt.
+      if (this.ctx.state !== 'running') {
         await this.ctx.resume().catch(() => undefined);
       }
+      this.ctx.onstatechange = () => {
+        if (!this.stopped && this.ctx && this.ctx.state !== 'running') {
+          void this.ctx.resume().catch(() => undefined);
+        }
+      };
     } catch (err) {
       this.cleanup();
       throw err;
@@ -227,7 +242,7 @@ export class MeetingCaptureSession {
     if (typeof document !== 'undefined') {
       this.onVisibility = () => {
         if (this.stopped || document.visibilityState !== 'visible') return;
-        if (this.ctx?.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+        if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
         void this.acquireWakeLock();
       };
       document.addEventListener('visibilitychange', this.onVisibility);
@@ -308,6 +323,8 @@ export class MeetingCaptureSession {
     try {
       await ctx.audioWorklet.addModule(url);
       this.workletLoaded = true;
+    } catch {
+      // Fall back to ScriptProcessorNode in attachStream() if AudioWorklet cannot load from a blob URL.
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -472,6 +489,7 @@ export class MeetingCaptureSession {
       this.previewVideo = undefined;
     }
     if (this.ctx) {
+      this.ctx.onstatechange = null;
       void this.ctx.close().catch(() => undefined);
       this.ctx = undefined;
     }

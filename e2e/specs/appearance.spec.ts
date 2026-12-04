@@ -211,7 +211,7 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('The lead member keeps long-term memory and suggests topics to explore, both on.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
-    await expect(tour(page)).toContainText('mic, attach files or folders');
+    await expect(tour(page)).toContainText('local or cloud voice input or attach files');
     await expect(listed(page, 'While the team works')).toContainText('Updated');
     await expect(listed(page, 'After a reply')).toContainText('Updated');
     await expect(listed(page, 'Labs')).not.toContainText('Updated');

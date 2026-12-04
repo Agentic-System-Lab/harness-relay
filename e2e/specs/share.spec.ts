@@ -236,7 +236,8 @@ test.describe('sharing as a secret gist', () => {
     await dialog.getByRole('button', { name: /^Create (share )?link$/ }).click();
     const gists = () => madeGists(relay);
     await expect.poll(gists).toHaveLength(1);
-    const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gists()[0]!));
+    const firstGist = gists()[0]!;
+    const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, firstGist));
     const fold = shared.frame.locator('details.plan-share-fold');
     const line = fold.locator('summary');
     // Folded, as the app showed it: the line, and View team.
@@ -257,6 +258,8 @@ test.describe('sharing as a secret gist', () => {
     await expect(fold.getByRole('button')).toHaveCount(0);
     await expect(fold.getByRole('checkbox')).toHaveCount(0);
     await shared.page.close();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toHaveCount(0);
 
     // Expanded on screen before sharing: the shared page starts open and still folds and unfolds from its line.
     await page.locator('.plan-card.plan-folded .plan-unfold').click();
@@ -265,7 +268,8 @@ test.describe('sharing as a secret gist', () => {
     const openDialog = await shareChat(page);
     await openDialog.getByRole('button', { name: /^Create (share )?link$/ }).click();
     await expect.poll(gists).toHaveLength(2);
-    const sharedOpen = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gists()[1]!));
+    const secondGist = gists().find((id) => id !== firstGist)!;
+    const sharedOpen = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, secondGist));
     const openFold = sharedOpen.frame.locator('details.plan-share-fold');
     const openLine = openFold.locator('summary');
     await expect(openFold.locator('.plan-members')).toContainText('@Claude');

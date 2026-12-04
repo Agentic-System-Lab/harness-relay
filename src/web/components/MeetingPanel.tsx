@@ -191,10 +191,11 @@ export function MeetingPanel({
     setBusy(true);
     setLocalError('');
     try {
-      const current = await ensureRow();
+      // Call meetingManager.start() before any network await so AudioContext.resume() and getUserMedia()
+      // stay inside the user tap gesture on iOS Safari; POST /meeting/start ensures the row on the server.
       const started = await meetingManager.start(conv.id, {
-        title: current.title || conv.title,
-        initialElapsedMs: current.elapsedMs,
+        title: meeting?.title || conv.title,
+        initialElapsedMs: meeting?.elapsedMs ?? 0,
         mic: useMic,
         systemAudio: env.canCaptureSystemAudio && useSystemAudio,
         captureScreen: env.canCaptureSystemAudio && captureScreen,
