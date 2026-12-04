@@ -867,8 +867,31 @@ function repairEarlyNumbering(db: Database, version: number): number {
   return version + missing.length;
 }
 
+/**
+ * On the `feat/local-meeting-notes` branch before `main`'s migration 62 (`messages.ui_reply`) was
+ * merged in, the `meetings` migration had number 62 (now 63). A data folder migrated by that build
+ * has `meetings` at `user_version = 62` (or `>= 63` if it later ran the idempotent `CREATE TABLE IF
+ * NOT EXISTS meetings` at 63) without `messages.ui_reply`. Add the missing column and advance the
+ * version to at least 63 so subsequent migrations run normally.
+ */
+function repairEarlyMeetingsNumbering(db: Database, version: number): number {
+  if (version < 62) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  const missingUiReply =
+    has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meetings'") &&
+    !has("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'");
+  if (!missingUiReply) return version;
+  const nextVersion = Math.max(version, 63);
+  transaction(db, () => {
+    db.exec(MIGRATIONS[61]!);
+    if (nextVersion !== version) db.exec(`PRAGMA user_version = ${nextVersion}`);
+  });
+  return nextVersion;
+}
+
 function migrate(db: Database): void {
-  const current = repairEarlyNumbering(db, Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version));
+  const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+  const current = repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial));
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]!);
