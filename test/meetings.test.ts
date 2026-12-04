@@ -13,7 +13,7 @@ import {
   segmentLooksActionable,
 } from '../src/shared/meeting';
 import { MEETING_LIMITS, type ServerEvent } from '../src/shared/types';
-import { detectCaptureEnvironment } from '../src/web/meetingCapture';
+import { detectCaptureEnvironment, systemAudioDeniedHint } from '../src/web/meetingCapture';
 import { downsampleMono, PauseCutter } from '../src/web/meetingCutter';
 import { encodeWav } from '../src/web/voice';
 
@@ -570,5 +570,17 @@ describe('MeetingService & HTTP routes', () => {
     } finally {
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
     }
+  });
+
+  it('tells where to allow system audio when none arrived, by app and system', () => {
+    // macOS's System Audio Recording permission (Core Audio taps) in the desktop app.
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36')).toBe(
+      'mac-app',
+    );
+    // Windows' loopback asks for no permission.
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36')).toBe('app');
+    // A browser: the permission, or the picker's Share audio box.
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Safari/537.36')).toBe('browser');
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/146.0.0.0 Safari/537.36')).toBe('browser');
   });
 });

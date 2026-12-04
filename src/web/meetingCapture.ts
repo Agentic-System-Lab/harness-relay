@@ -71,6 +71,16 @@ export function detectCaptureEnvironment(): DetectedCaptureEnvironment {
   };
 }
 
+/**
+ * What to tell the user when no system audio arrived: in the desktop app on macOS, the System Audio
+ * Recording permission Core Audio taps need (an audio track that ended at once is how macOS refuses it);
+ * in the desktop app elsewhere (Windows), nothing to allow; in a browser, also the picker's Share audio box.
+ */
+export function systemAudioDeniedHint(userAgent: string): 'mac-app' | 'app' | 'browser' {
+  if (!isAppWindow(userAgent)) return 'browser';
+  return /Macintosh|Mac OS X/.test(userAgent) ? 'mac-app' : 'app';
+}
+
 const PCM_WORKLET_NAME = 'relay-meeting-pcm';
 const PCM_WORKLET_SOURCE = `
 class RelayMeetingPcmProcessor extends AudioWorkletProcessor {
@@ -173,9 +183,9 @@ export class MeetingCaptureSession {
     try {
       // Capture meeting / tab / YouTube audio (and optional video frames) first while user gesture is fresh.
       if (this.opts.systemAudio || this.opts.captureScreen) {
-        // `windowAudio: 'system'` is required on macOS 15+ (`useSystemPicker: true`) so Electron's
-        // SystemPickerRequest.GrantsSystemAudio() attaches system audio loopback when the user picks
-        // a window or application (not only an entire screen).
+        // `systemAudio` / `windowAudio` ask a Chromium browser's own picker to offer the system's audio
+        // when a screen or window (not a tab) is shared. The desktop app's handler (desktop/src/main.ts)
+        // answers by itself: the system's audio (loopback) with whatever screen or window is picked.
         const displayOpts: DisplayMediaStreamOptions & {
           systemAudio?: 'include' | 'exclude';
           windowAudio?: 'system' | 'window' | 'exclude';

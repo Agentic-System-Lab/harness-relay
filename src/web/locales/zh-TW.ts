@@ -4520,8 +4520,9 @@ export const zhTW = {
     meLabel: '我',
     themLabel: '對方',
     warnSystemDenied: '無法擷取會議聲音：系統錄音權限未開啟，或分享分頁時未勾選「分享音訊」。請確認設定後重新開始。',
-    warnSystemDeniedDesktop:
-      '無法擷取會議聲音：請在系統設定開啟 Harness Relay 的「螢幕與系統錄音」權限（剛授權請重新啟動 app），再試一次。',
+    warnSystemDeniedMacApp:
+      '無法擷取會議聲音：請到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」，在「僅限系統錄音」允許 Harness Relay（macOS 剛才詢問時若選了不允許，也在這裡開啟），再重新開始。',
+    warnSystemDeniedApp: '無法擷取這台電腦播放的聲音。請確認聲音從預設的輸出裝置播放，再重新開始；或只用麥克風錄音。',
     captureErrors: {
       'no-source': '請至少選擇一個音訊來源（我的麥克風或會議／影片聲音）。',
       'no-audio-context': '這個瀏覽器不支援網頁音訊擷取。',

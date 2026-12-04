@@ -11,6 +11,9 @@ import { DESKTOP_ICONS, encodePngRgba, rasterizeIcon } from '../desktop/src/icon
 import {
   buildPickerInitScript,
   CANCEL_TITLE,
+  displayStreams,
+  macSystemPickerAvailable,
+  macSystemPickerSource,
   PICK_TITLE_PREFIX,
   parsePickerTitle,
   pickDisplaySource,
@@ -438,6 +441,32 @@ describe("the desktop app's decisions", () => {
     // Notifications' permission, as the page reads it (Notification.permission), for its own pages.
     expect(permissionChecked('notifications', 'http://127.0.0.1:8787', server)).toBe(true);
     expect(permissionChecked('notifications', 'https://evil.example', server)).toBe(false);
+  });
+
+  it("answers a meeting's display request with the system's audio, through macOS's own picker on macOS 15 and later", () => {
+    // macOS's own picker (ScreenCaptureKit) from macOS 15, as Electron's isDisplayMediaSystemPickerAvailable().
+    expect(macSystemPickerAvailable('darwin', '26.6.2')).toBe(true);
+    expect(macSystemPickerAvailable('darwin', '15.0')).toBe(true);
+    expect(macSystemPickerAvailable('darwin', '14.7.1')).toBe(false);
+    expect(macSystemPickerAvailable('darwin', '13.6')).toBe(false);
+    expect(macSystemPickerAvailable('darwin', '')).toBe(false);
+    expect(macSystemPickerAvailable('win32', '10.0.26100')).toBe(false);
+    expect(macSystemPickerAvailable('linux', '6.8.0')).toBe(false);
+    // The video source Electron's own useSystemPicker answers with (window -4), a new id each time.
+    const first = macSystemPickerSource();
+    const second = macSystemPickerSource();
+    expect(first.id).toMatch(/^window:-4:-\d+$/);
+    expect(second.id).toMatch(/^window:-4:-\d+$/);
+    expect(second.id).not.toBe(first.id);
+    expect(first.name).toBe('');
+    // The system's audio goes with the video whenever it may: useSystemPicker answered with the video alone,
+    // so no audio track ever arrived on macOS 15 and later.
+    expect(displayStreams(first, true)).toEqual({ video: first, audio: 'loopback' });
+    expect(displayStreams(first, false)).toEqual({ video: first });
+    expect(displayStreams({ id: 'screen:1:0', name: 'Display 1' }, true)).toEqual({
+      video: { id: 'screen:1:0', name: 'Display 1' },
+      audio: 'loopback',
+    });
   });
 
   it('normalizes display picker sources, parses title signals, and renders safe picker HTML', () => {

@@ -4543,8 +4543,10 @@ export const en: Messages = {
     meLabel: 'Me',
     themLabel: 'Others',
     warnSystemDenied: 'Could not capture meeting audio: System Audio Recording permission is off, or Share audio was unchecked.',
-    warnSystemDeniedDesktop:
-      'Could not capture meeting audio: allow Screen & System Audio Recording for Harness Relay in System Settings (restart the app after granting), then try again.',
+    warnSystemDeniedMacApp:
+      'Could not capture meeting audio: in System Settings → Privacy & Security → Screen & System Audio Recording, allow Harness Relay under System Audio Recording Only (also if you chose Don’t Allow when macOS asked), then start again.',
+    warnSystemDeniedApp:
+      'Could not capture the sound this computer plays. Check that it plays on the default output device, then start again, or record with the microphone only.',
     captureErrors: {
       'no-source': 'Select at least one audio source (microphone or meeting/video audio).',
       'no-audio-context': 'This browser does not support Web Audio capture.',

@@ -10,7 +10,7 @@ import {
 import { formatMeetingTime, meetingNoticeText, segmentLooksActionable, segmentSpeakerLabel } from '../../shared/meeting';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { detectCaptureEnvironment, MeetingCaptureError } from '../meetingCapture';
+import { detectCaptureEnvironment, MeetingCaptureError, systemAudioDeniedHint } from '../meetingCapture';
 import { meetingManager, type MeetingClientSnapshot } from '../meetingManager';
 import { settingsHref } from '../route';
 import { formatBytes } from '../util';
@@ -57,6 +57,10 @@ export function MeetingPanel({
   const panelRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const env = useMemo(() => detectCaptureEnvironment(), []);
+  const systemAudioDenied = useMemo(() => {
+    const hint = systemAudioDeniedHint(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+    return hint === 'mac-app' ? m.warnSystemDeniedMacApp : hint === 'app' ? m.warnSystemDeniedApp : m.warnSystemDenied;
+  }, [m]);
   const { status: voiceStatus, setStatus: setVoiceStatus, refresh: refreshVoice } = useVoiceStatus();
 
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1100px)').matches);
@@ -227,8 +231,8 @@ export function MeetingPanel({
     } catch (err) {
       const msg =
         err instanceof MeetingCaptureError
-          ? err.code === 'system-audio-denied' && env.isDesktopApp
-            ? m.warnSystemDeniedDesktop
+          ? err.code === 'system-audio-denied'
+            ? systemAudioDenied
             : m.captureErrors[err.code]
           : (err as Error).message;
       setLocalError(msg);
@@ -585,9 +589,7 @@ export function MeetingPanel({
               <div className="meeting-box-row">
                 <span>
                   {snap.warning === 'system-audio-denied'
-                    ? env.isDesktopApp
-                      ? m.warnSystemDeniedDesktop
-                      : m.warnSystemDenied
+                    ? systemAudioDenied
                     : snap.warning === 'them-silent'
                       ? m.warnThemSilent
                       : m.warnQueueDropped}

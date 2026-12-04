@@ -1,6 +1,7 @@
 /**
- * Screen & window picker modal for `session.setDisplayMediaRequestHandler` on platforms without a
- * native OS display picker (Windows, Linux, and macOS < 15).
+ * What the chat's window gets for `getDisplayMedia` (`session.setDisplayMediaRequestHandler`): on macOS 15
+ * and later the system's own picker, and elsewhere (Windows, Linux, and macOS < 15) a screen & window
+ * picker modal of the app's own.
  *
  * Pure helpers (`toPickerSources`, `parsePickerTitle`, `renderPickerHtml`, `buildPickerInitScript`)
  * and lightweight structural window interfaces avoid importing `electron` directly so root
@@ -9,6 +10,40 @@
 
 export const PICK_TITLE_PREFIX = '__relay_pick__:';
 export const CANCEL_TITLE = '__relay_cancel__';
+
+/**
+ * Whether macOS has ScreenCaptureKit's own picker (`SCContentSharingPicker`) for Electron to open: macOS
+ * 15 and later, as Electron's `isDisplayMediaSystemPickerAvailable()` decides (`systemVersion` from
+ * `process.getSystemVersion()`).
+ */
+export function macSystemPickerAvailable(platform: string, systemVersion: string): boolean {
+  if (platform !== 'darwin') return false;
+  const major = Number.parseInt(systemVersion, 10);
+  return Number.isFinite(major) && major >= 15;
+}
+
+/** The id of the video source that opens the system's picker (`content::DesktopMediaID`'s window -4). */
+const MAC_SYSTEM_PICKER_ID = -4;
+let systemPickerSession = -1;
+
+/**
+ * A video source for the handler's answer that has Electron open macOS's own picker, the same one its
+ * `useSystemPicker` option answers with (lib/browser/api/session.ts, `systemPickerVideoSource`): each
+ * answer a new id. The option itself is not used: with it, Electron answers every request with this
+ * video alone, never audio, so a meeting's system audio would never arrive (Electron 45).
+ */
+export function macSystemPickerSource(): { id: string; name: string } {
+  return { id: `window:${MAC_SYSTEM_PICKER_ID}:${systemPickerSession--}`, name: '' };
+}
+
+/**
+ * The streams a `getDisplayMedia` request is answered with: the video chosen, and the system's audio
+ * (`'loopback'`: Core Audio taps on macOS 14.2 and later, WASAPI on Windows) when it may and the page
+ * asked for audio.
+ */
+export function displayStreams<V>(video: V, withAudio: boolean): { video: V; audio?: 'loopback' } {
+  return withAudio ? { video, audio: 'loopback' } : { video };
+}
 
 export interface DisplayPickerSource {
   id: string;
