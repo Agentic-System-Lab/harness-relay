@@ -4461,6 +4461,8 @@ export const zhTW = {
     sourceSystemDesktopHint: '擷取桌面系統聲音（Meet、Zoom、Teams、YouTube 皆適用）',
     sourceSystemTabHint: '按開始錄音時挑選會議或 YouTube 分頁，並勾選分享音訊',
     sourceSystemUnsupported: '這個瀏覽器不支援分享系統或分頁音訊，將只錄麥克風（適合面對面會議）。',
+    sourceSystemUnsupportedApp:
+      'Linux 版桌面 app 只錄麥克風（也能擷取畫面）。要錄會議聲音，請在 Chrome 或 Edge 開啟 Harness Relay，分享開啟音訊的分頁。',
     sourceMic: '我的麥克風（我）',
     sourceMicHint: '開會建議開啟；邊看 YouTube 或線上課程時可關掉，避免收到環境音',
     sourceScreen: '同步擷取畫面（讓團隊看得到簡報或影片內容）',
@@ -4523,12 +4525,15 @@ export const zhTW = {
     warnSystemDeniedMacApp:
       '無法擷取會議聲音：請到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」，在「僅限系統錄音」允許 Harness Relay（macOS 剛才詢問時若選了不允許，也在這裡開啟），再重新開始。',
     warnSystemDeniedApp: '無法擷取這台電腦播放的聲音。請確認聲音從預設的輸出裝置播放，再重新開始；或只用麥克風錄音。',
+    capturePickerTimeout: '10 秒內沒有選擇要分享的螢幕或視窗，擷取已取消。請重新開始，並在選擇畫面出現後立刻選擇。',
+    captureScreenDenied: '系統拒絕擷取螢幕：請到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」允許 Harness Relay，再重新開始。',
     captureErrors: {
       'no-source': '請至少選擇一個音訊來源（我的麥克風或會議／影片聲音）。',
       'no-audio-context': '這個瀏覽器不支援網頁音訊擷取。',
       'no-audio-track': '無法擷取任何音訊軌道，請確認麥克風或系統錄音權限後再試。',
       'system-audio-denied': '無法擷取會議聲音：系統錄音權限未開啟，或分享分頁時未勾選「分享音訊」。請確認設定後重新開始。',
     },
+    warnSystemEnded: '分享已停止，接下來只錄麥克風。要再錄會議聲音，請暫停後繼續，再選一次要分享的畫面。',
     warnThemSilent: '已聽到你的麥克風，但對方聲音持續靜音。若在 macOS 上，請檢查「系統設定 → 隱私權與安全性 → 僅限系統錄音」。',
     warnQueueDropped: '轉寫暫時跟不上，已略過較早的一小段並標記在逐字稿中。',
     leasePausedNote: '剛剛連線中斷，錄音已自動暫停。先前轉寫的內容都還留著。',

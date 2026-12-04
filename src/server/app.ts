@@ -1479,7 +1479,7 @@ export function createApp({
   app.delete('/api/voice/models/:model', (c) => c.json(voice.deleteModel(validVoiceModel(c.req.param('model')))));
 
   // Delete the downloaded models and engine.
-  app.delete('/api/voice', (c) => c.json(voice.uninstall()));
+  app.delete('/api/voice', async (c) => c.json(await voice.uninstall()));
 
   // Optional local multi-speaker diarization (sherpa-onnx) for meeting notes.
   app.post('/api/voice/diarization/install', (c) => {
@@ -1492,8 +1492,8 @@ export function createApp({
     return c.json(voice.status());
   });
 
-  app.delete('/api/voice/diarization', (c) => {
-    voice.diarization.uninstall();
+  app.delete('/api/voice/diarization', async (c) => {
+    await voice.diarization.uninstall();
     return c.json(voice.status());
   });
 

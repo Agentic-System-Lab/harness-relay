@@ -23,7 +23,8 @@ export interface CaptureOptions {
   onEndedBySystem: () => void;
 }
 
-export type CaptureWarning = 'system-audio-denied' | 'them-silent' | 'queue-dropped';
+/** `system-audio-ended`: the user stopped sharing mid-meeting; the microphone records on alone. */
+export type CaptureWarning = 'system-audio-denied' | 'system-audio-ended' | 'them-silent' | 'queue-dropped';
 
 export type CaptureErrorCode = 'no-source' | 'no-audio-context' | 'no-audio-track' | 'system-audio-denied';
 
@@ -79,6 +80,23 @@ export function detectCaptureEnvironment(): DetectedCaptureEnvironment {
 export function systemAudioDeniedHint(userAgent: string): 'mac-app' | 'app' | 'browser' {
   if (!isAppWindow(userAgent)) return 'browser';
   return /Macintosh|Mac OS X/.test(userAgent) ? 'mac-app' : 'app';
+}
+
+/**
+ * What a failed start means for the user (`getDisplayMedia`'s and `getUserMedia`'s errors are Chromium's
+ * own English): `cancelled` when they closed the picker (a browser's picker, or the desktop app's, which
+ * answers with no source: Chromium's "Invalid capture constraints"), nothing to report; `picker-timeout`
+ * when macOS's own picker was not answered in time (Chromium gives a capture 10 s to start, the picker's
+ * wait included); `system-denied` when the system refused the screen (macOS's Screen & System Audio
+ * Recording); one of the session's own codes; else `unknown`, told with the error's own message.
+ */
+export function captureFailure(err: unknown): CaptureErrorCode | 'cancelled' | 'picker-timeout' | 'system-denied' | 'unknown' {
+  if (err instanceof MeetingCaptureError) return err.code;
+  const name = (err as { name?: unknown } | null)?.name;
+  const message = String((err as { message?: unknown } | null)?.message ?? '');
+  if (name === 'AbortError') return /timeout starting video source/i.test(message) ? 'picker-timeout' : 'cancelled';
+  if (name === 'NotAllowedError') return /by system/i.test(message) ? 'system-denied' : 'cancelled';
+  return 'unknown';
 }
 
 const PCM_WORKLET_NAME = 'relay-meeting-pcm';
@@ -179,6 +197,7 @@ export class MeetingCaptureSession {
     let gotThem = false;
     let hasScreen = false;
     let systemAudioDenied = false;
+    let micStream: MediaStream | undefined;
 
     try {
       // Capture meeting / tab / YouTube audio (and optional video frames) first while user gesture is fresh.
@@ -245,15 +264,16 @@ export class MeetingCaptureSession {
               if (this.stopped) return;
               if (!this.opts.mic) {
                 // System/tab-only capture has no remaining audio stream once the user stops sharing.
-                this.stopped = true;
-                this.cleanup();
+                // What was said up to then still goes (a paused meeting takes the audio in flight).
+                void this.stop({ flush: true });
                 this.opts.onEndedBySystem();
               } else {
                 if (!this.opts.captureScreen && this.displayStream) {
                   this.displayStream.getTracks().forEach((t) => t.stop());
                   this.displayStream = undefined;
                 }
-                this.opts.onWarning('system-audio-denied');
+                this.levels.them = 0;
+                this.opts.onWarning('system-audio-ended');
               }
             });
           }
@@ -263,7 +283,7 @@ export class MeetingCaptureSession {
       }
 
       if (this.opts.mic) {
-        const micStream = await navigator.mediaDevices.getUserMedia({
+        micStream = await navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         gotMic = true;
@@ -283,6 +303,8 @@ export class MeetingCaptureSession {
     } catch (err) {
       this.opts.onWarning(null);
       this.cleanup();
+      // A microphone granted but not yet in a pipeline (its source could not be made) is stopped too.
+      micStream?.getTracks().forEach((t) => t.stop());
       throw err;
     }
 

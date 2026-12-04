@@ -45,6 +45,16 @@ export function displayStreams<V>(video: V, withAudio: boolean): { video: V; aud
   return withAudio ? { video, audio: 'loopback' } : { video };
 }
 
+/**
+ * The source to capture without the app's picker: on Linux, the one `desktopCapturer.getSources()`
+ * gave when it gave one, which under Wayland is what the user chose in the system's own dialog (the
+ * desktop portal's, which `getSources()` opens there); asking again in a picker of one would only
+ * repeat it. Elsewhere none: the app's picker lists the screens and windows to choose from.
+ */
+export function chosenWithoutPicker<S>(platform: string, sources: readonly S[]): S | undefined {
+  return platform === 'linux' && sources.length === 1 ? sources[0] : undefined;
+}
+
 export interface DisplayPickerSource {
   id: string;
   name: string;
@@ -121,59 +131,86 @@ export function buildPickerInitScript(o: { sources: readonly DisplayPickerSource
   return `window.__relayInit(${payload});`;
 }
 
+/** The app's colours (src/web/styles.css), for the picker's page and its window's background. */
+export function pickerColors(dark: boolean) {
+  return dark
+    ? {
+        bg: '#212121',
+        surface: '#2b2b2d',
+        border: '#3a3a3d',
+        text: '#ececec',
+        muted: '#a1a1aa',
+        primary: '#ececec',
+        primaryText: '#18181b',
+      }
+    : {
+        bg: '#ffffff',
+        surface: '#f4f4f5',
+        border: '#e4e4e7',
+        text: '#18181b',
+        muted: '#71717a',
+        primary: '#18181b',
+        primaryText: '#ffffff',
+      };
+}
+
 /**
  * Renders the self-contained HTML shell shown inside the modal picker BrowserWindow.
  * Thumbnails and source lists are injected after load via `buildPickerInitScript` so the `data:` URL
  * always stays a few kilobytes regardless of how many windows are open.
  */
-export function renderPickerHtml(o: { labels: DisplayPickerLabels; dark: boolean }): string {
+export function renderPickerHtml(o: { labels: DisplayPickerLabels; dark: boolean; lang?: string }): string {
   const { labels, dark } = o;
-  const bg = dark ? '#141415' : '#ffffff';
-  const surface = dark ? '#1d1e20' : '#f5f6f8';
-  const border = dark ? '#2f3136' : '#dfe2e7';
-  const text = dark ? '#f2f3f5' : '#181a1f';
-  const muted = dark ? '#9ea3ad' : '#5e6573';
-  const accent = '#2563eb';
-  const accentText = '#ffffff';
+  // The app's own tokens (src/web/styles.css, design/design-language.md §2–3), light and dark.
+  const c = pickerColors(dark);
 
   return `<!doctype html>
-<html>
+<html lang="${escapeHtml(o.lang ?? 'en')}">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
 <title>${escapeHtml(labels.title)}</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; height: 100%; background: ${bg}; color: ${text}; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; user-select: none; }
+  html, body { margin: 0; padding: 0; height: 100%; background: ${c.bg}; color: ${c.text}; font: 14px/22px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; user-select: none; }
   body { display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px; border-bottom: 1px solid ${border}; }
-  h1 { margin: 0; font-size: 15px; font-weight: 600; }
-  .tabs { display: flex; gap: 6px; }
-  .tab { border: 1px solid ${border}; background: transparent; color: ${muted}; border-radius: 6px; padding: 5px 11px; font: inherit; font-weight: 500; cursor: pointer; }
-  .tab.active { background: ${accent}; border-color: ${accent}; color: ${accentText}; }
+  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px 24px 12px; border-bottom: 1px solid ${c.border}; }
+  .heading { min-width: 0; }
+  h1 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; }
+  .note { margin: 0; color: ${c.muted}; }
+  .tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: ${c.surface}; }
+  .tab { min-height: 30px; border: none; background: transparent; color: ${c.muted}; border-radius: 8px; padding: 0 12px; font: inherit; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; }
+  .tab.active { background: ${c.bg}; color: ${c.text}; font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
   .tab:disabled { opacity: 0.4; cursor: default; }
-  main { flex: 1; overflow: auto; padding: 14px 16px; }
+  main { flex: 1; overflow: auto; padding: 16px 24px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
-  .card { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 8px; border: 2px solid ${border}; background: ${surface}; cursor: pointer; text-align: left; color: inherit; font: inherit; transition: border-color 120ms ease; }
-  .card:hover { border-color: ${muted}; }
-  .card.selected { border-color: ${accent}; box-shadow: 0 0 0 1px ${accent}; }
-  .thumb { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .card { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 14px; border: 1px solid ${c.border}; background: ${c.bg}; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+  .card:hover { background: ${c.surface}; }
+  .card.selected { border-color: ${c.text}; box-shadow: inset 0 0 0 1px ${c.text}; }
+  .thumb { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
   .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .meta { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 4px; }
   .icon { width: 16px; height: 16px; flex: 0 0 16px; object-fit: contain; }
-  .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
-  .empty { text-align: center; color: ${muted}; padding: 48px 16px; }
-  footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid ${border}; }
-  .note { color: ${muted}; font-size: 12px; }
-  .actions { display: flex; gap: 8px; margin-left: auto; }
-  button.btn { border-radius: 6px; padding: 6px 14px; font: inherit; font-weight: 500; cursor: pointer; border: 1px solid ${border}; background: ${surface}; color: ${text}; }
-  button.btn.primary { background: ${accent}; border-color: ${accent}; color: ${accentText}; }
-  button.btn:disabled { opacity: 0.45; cursor: default; }
+  .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; }
+  .empty { text-align: center; color: ${c.muted}; padding: 48px 16px; }
+  footer { display: flex; align-items: center; gap: 8px; padding: 12px 24px 20px; border-top: 1px solid ${c.border}; }
+  button.btn { min-height: 38px; border-radius: 999px; padding: 0 18px; font: inherit; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; border: 1px solid ${c.border}; background: transparent; color: ${c.text}; }
+  button.btn:hover:not(:disabled) { background: ${c.surface}; }
+  button.btn.primary { margin-left: auto; border-color: ${c.primary}; background: ${c.primary}; color: ${c.primaryText}; font-weight: 600; }
+  button.btn:disabled { opacity: 0.4; cursor: default; }
+  button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+  @media (pointer: coarse) {
+    .tab { min-height: 44px; }
+    button.btn { min-height: 44px; }
+  }
 </style>
 </head>
 <body>
   <header>
-    <h1>${escapeHtml(labels.title)}</h1>
+    <div class="heading">
+      <h1>${escapeHtml(labels.title)}</h1>
+      ${labels.audioNote ? `<p class="note">${escapeHtml(labels.audioNote)}</p>` : ''}
+    </div>
     <div class="tabs" role="tablist">
       <button type="button" class="tab" id="tab-screen" role="tab"></button>
       <button type="button" class="tab" id="tab-window" role="tab"></button>
@@ -181,11 +218,8 @@ export function renderPickerHtml(o: { labels: DisplayPickerLabels; dark: boolean
   </header>
   <main id="content"></main>
   <footer>
-    <span class="note">${labels.audioNote ? escapeHtml(labels.audioNote) : ''}</span>
-    <div class="actions">
-      <button type="button" class="btn" id="btn-cancel">${escapeHtml(labels.cancel)}</button>
-      <button type="button" class="btn primary" id="btn-share">${escapeHtml(labels.share)}</button>
-    </div>
+    <button type="button" class="btn" id="btn-cancel">${escapeHtml(labels.cancel)}</button>
+    <button type="button" class="btn primary" id="btn-share">${escapeHtml(labels.share)}</button>
   </footer>
 <script>
 window.__relayInit = function (cfg) {
@@ -217,6 +251,8 @@ window.__relayInit = function (cfg) {
   function render() {
     tabScreen.className = 'tab' + (activeTab === 'screen' ? ' active' : '');
     tabWindow.className = 'tab' + (activeTab === 'window' ? ' active' : '');
+    tabScreen.setAttribute('aria-selected', activeTab === 'screen' ? 'true' : 'false');
+    tabWindow.setAttribute('aria-selected', activeTab === 'window' ? 'true' : 'false');
     var list = activeTab === 'screen' ? screens : windows;
     if (list.length && !list.some(function (s) { return s.id === selectedId; })) {
       selectedId = list[0].id;
@@ -295,7 +331,7 @@ window.__relayInit = function (cfg) {
 export interface PickerWebContentsLike {
   setWindowOpenHandler(handler: () => { action: 'deny' }): void;
   on(event: 'will-navigate' | 'will-redirect', listener: (event: { preventDefault(): void }) => void): unknown;
-  once(event: 'did-finish-load', listener: () => void): unknown;
+  on(event: 'did-finish-load' | 'render-process-gone', listener: () => void): unknown;
   executeJavaScript(code: string): Promise<unknown>;
 }
 
@@ -324,6 +360,8 @@ export function pickDisplaySource<S extends RawDesktopSource>(o: {
   sources: readonly S[];
   labels: DisplayPickerLabels;
   dark: boolean;
+  /** The language the labels are in, for the page's `lang` (CJK fonts and line breaking). */
+  lang?: string;
   icon?: string;
 }): Promise<S | null> {
   const items = toPickerSources(o.sources, o.labels.title);
@@ -351,7 +389,7 @@ export function pickDisplaySource<S extends RawDesktopSource>(o: {
       minimizable: false,
       maximizable: false,
       autoHideMenuBar: true,
-      backgroundColor: o.dark ? '#141415' : '#ffffff',
+      backgroundColor: pickerColors(o.dark).bg,
       ...(o.icon ? { icon: o.icon } : {}),
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
@@ -365,16 +403,20 @@ export function pickDisplaySource<S extends RawDesktopSource>(o: {
       picker.focus();
     };
     picker.once('ready-to-show', reveal);
-    picker.webContents.once('did-finish-load', () => {
+    const fail = () => {
+      finish(null);
+      if (!picker.isDestroyed()) picker.close();
+    };
+    // Each time the page loads (a reload, from the View menu or a key, gives an empty page again).
+    picker.webContents.on('did-finish-load', () => {
       if (picker.isDestroyed()) return;
       void picker.webContents
         .executeJavaScript(buildPickerInitScript({ sources: items, labels: o.labels }))
         .then(reveal)
-        .catch(() => {
-          finish(null);
-          if (!picker.isDestroyed()) picker.close();
-        });
+        .catch(fail);
     });
+    // A page that crashed shows nothing to pick from.
+    picker.webContents.on('render-process-gone', fail);
     picker.on('page-title-updated', (event, title) => {
       const parsed = parsePickerTitle(title);
       if (!parsed) return;
@@ -384,10 +426,7 @@ export function pickDisplaySource<S extends RawDesktopSource>(o: {
     });
     picker.on('closed', () => finish(null));
 
-    const html = renderPickerHtml({ labels: o.labels, dark: o.dark });
-    void picker.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {
-      finish(null);
-      if (!picker.isDestroyed()) picker.close();
-    });
+    const html = renderPickerHtml({ labels: o.labels, dark: o.dark, ...(o.lang ? { lang: o.lang } : {}) });
+    void picker.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(fail);
   });
 }

@@ -10,7 +10,8 @@ import {
 import { formatMeetingTime, meetingNoticeText, segmentLooksActionable, segmentSpeakerLabel } from '../../shared/meeting';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { detectCaptureEnvironment, MeetingCaptureError, systemAudioDeniedHint } from '../meetingCapture';
+import { captureFailure, detectCaptureEnvironment, systemAudioDeniedHint } from '../meetingCapture';
+import { installsDiarizationWithVoice, warmsSpeechEngines } from '../meetingSetup';
 import { meetingManager, type MeetingClientSnapshot } from '../meetingManager';
 import { settingsHref } from '../route';
 import { formatBytes } from '../util';
@@ -189,11 +190,10 @@ export function MeetingPanel({
   const noticeText = meetingNoticeText(lang, voiceCloudLabel);
 
   // Warm up local whisper-server (and multi-speaker diarization when enabled) as soon as a meeting
-  // note is opened, and again once either finishes installing.
-  const canWarm = status !== 'ended';
+  // note is opened before recording starts or resumes, and again once either finishes installing.
+  const warm = warmsSpeechEngines(status, voiceReady, diarizationReady);
   useEffect(() => {
-    if (!canWarm) return;
-    if (!voiceReady && !diarizationReady) return;
+    if (!warm) return;
     let cancelled = false;
     void api
       .prepareVoice({ diarization: diarizationReady })
@@ -204,7 +204,7 @@ export function MeetingPanel({
     return () => {
       cancelled = true;
     };
-  }, [voiceReady, diarizationReady, canWarm, refreshVoice]);
+  }, [warm, voiceReady, diarizationReady, refreshVoice]);
 
   const ensureRow = async (): Promise<MeetingView> => {
     if (meeting) return meeting;
@@ -229,14 +229,22 @@ export function MeetingPanel({
       onMeeting(started);
       setTab('transcript');
     } catch (err) {
-      const msg =
-        err instanceof MeetingCaptureError
-          ? err.code === 'system-audio-denied'
+      const failure = captureFailure(err);
+      // Closing the picker is the user's own choice: nothing to report.
+      if (failure !== 'cancelled') {
+        const msg =
+          failure === 'system-audio-denied'
             ? systemAudioDenied
-            : m.captureErrors[err.code]
-          : (err as Error).message;
-      setLocalError(msg);
-      onError(msg);
+            : failure === 'picker-timeout'
+              ? m.capturePickerTimeout
+              : failure === 'system-denied'
+                ? m.captureScreenDenied
+                : failure === 'unknown'
+                  ? (err as Error).message
+                  : m.captureErrors[failure];
+        setLocalError(msg);
+        onError(msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -396,16 +404,13 @@ export function MeetingPanel({
     if (!voiceStatus) return;
     setBusy(true);
     setLocalError('');
+    // As the button's label says: diarization too only when it offered it (never turning one back on).
+    const withDiarization = installsDiarizationWithVoice(voiceStatus.diarization);
     try {
       const next = await api.installVoice(voiceStatus.model);
       setVoiceStatus(next);
-      const diar = next.diarization;
-      if (diar?.supported) {
-        if (!diar.installed && diar.job?.state !== 'running') {
-          setVoiceStatus(await api.installVoiceDiarization());
-        } else if (diar.installed && !diar.enabled) {
-          setVoiceStatus(await api.updateVoice({ diarization: true }));
-        }
+      if (withDiarization && installsDiarizationWithVoice(next.diarization) && next.diarization?.job?.state !== 'running') {
+        setVoiceStatus(await api.installVoiceDiarization());
       }
     } catch (err) {
       setLocalError((err as Error).message);
@@ -590,9 +595,11 @@ export function MeetingPanel({
                 <span>
                   {snap.warning === 'system-audio-denied'
                     ? systemAudioDenied
-                    : snap.warning === 'them-silent'
-                      ? m.warnThemSilent
-                      : m.warnQueueDropped}
+                    : snap.warning === 'system-audio-ended'
+                      ? m.warnSystemEnded
+                      : snap.warning === 'them-silent'
+                        ? m.warnThemSilent
+                        : m.warnQueueDropped}
                 </span>
                 <button type="button" className="ghost small-button" onClick={() => meetingManager.clearWarning()}>
                   {m.dismiss}
@@ -645,7 +652,7 @@ export function MeetingPanel({
                         <>
                           <strong>{m.voiceMissingTitle}</strong>
                           <span className="muted">
-                            {diarization?.supported && !diarization.installed ? m.voiceMissingBodyWithDiarization : m.voiceMissingBody}
+                            {installsDiarizationWithVoice(diarization) ? m.voiceMissingBodyWithDiarization : m.voiceMissingBody}
                           </span>
                           {voiceStatus.job && (
                             <JobProgress
@@ -661,7 +668,7 @@ export function MeetingPanel({
                           {!voiceInstalling && (
                             <div className="button-row">
                               <button type="button" className="primary small-button" disabled={busy} onClick={() => void installVoice()}>
-                                {diarization?.supported && !diarization.installed ? m.voiceInstallWithDiarization : m.voiceInstallAction}
+                                {installsDiarizationWithVoice(diarization) ? m.voiceInstallWithDiarization : m.voiceInstallAction}
                               </button>
                               <a className="ghost small-button voice-link-btn" href={settingsHref('voice')}>
                                 {m.voiceOpenSettings}
@@ -773,7 +780,7 @@ export function MeetingPanel({
                       </span>
                     </label>
                   ) : (
-                    <div className="muted small">{m.sourceSystemUnsupported}</div>
+                    <div className="muted small">{env.isDesktopApp ? m.sourceSystemUnsupportedApp : m.sourceSystemUnsupported}</div>
                   )}
 
                   <label className="meeting-toggle">

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type Database } from '../src/server/db';
 import {
   assignGlobalSpeakers,
@@ -17,6 +17,7 @@ import {
   SHERPA_BUILDS,
   silencePcm16,
   slicePcm16,
+  WARM_AGAIN_MS,
 } from '../src/server/diarization';
 import { Hub } from '../src/server/hub';
 import { MeetingService } from '../src/server/meetings';
@@ -627,8 +628,13 @@ describe('DiarizationService & MeetingService integration', () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(warmupRuns).toBe(1);
 
-    // Second warmup stays in-flight until shutdown() aborts its AbortSignal
+    // Opening meeting notes again soon after starts no other warm-up; one forced (after an install) does.
     diarization.prepare();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(warmupRuns).toBe(1);
+
+    // Second warmup stays in-flight until shutdown() aborts its AbortSignal
+    diarization.prepare({ force: true });
     await new Promise((r) => setTimeout(r, 20));
     expect(warmupRuns).toBe(2);
     expect(lastSignal?.aborted).toBe(false);
@@ -636,5 +642,82 @@ describe('DiarizationService & MeetingService integration', () => {
     expect(lastSignal?.aborted).toBe(true);
     releaseWarmup?.();
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('warms up again once the last warm-up is old, and removes its files only after a running warm-up ended', async () => {
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    settings.setVoice({ diarization: true });
+    const dir = mkdtempSync(join(tmpdir(), 'relay-diar-uninstall-'));
+    const build = SHERPA_BUILDS['darwin-arm64']!;
+    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    mkdirSync(dirname(binPath), { recursive: true });
+    mkdirSync(join(dir, 'models'), { recursive: true });
+    writeFileSync(binPath, 'fake');
+    writeFileSync(join(dir, 'models', SEGMENTATION_MODEL.file), 'seg');
+    writeFileSync(join(dir, 'models', EMBEDDING_MODEL.file), 'emb');
+
+    let runs = 0;
+    let hold = false;
+    // What the folder looked like when the stopped warm-up's process had exited (Windows keeps its files locked until then).
+    let folderAtExit: boolean | undefined;
+    const diarization = new DiarizationService(settings, {
+      dir,
+      platform: 'darwin',
+      arch: 'arm64',
+      freeBytes: () => 10_000_000_000,
+      fetch: async () => new Response(''),
+      run: async (opts) => {
+        runs += 1;
+        if (hold) {
+          await new Promise<void>((resolve) => opts.signal?.addEventListener('abort', () => resolve(), { once: true }));
+          // The process takes a moment to exit after it was told to stop.
+          await new Promise((r) => setTimeout(r, 30));
+          folderAtExit = existsSync(dir);
+        }
+        return {
+          code: 0,
+          signal: null,
+          stdout: '',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: Boolean(opts.signal?.aborted),
+        };
+      },
+    });
+
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(1_000_000);
+      diarization.prepare();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(runs).toBe(1);
+      now.mockReturnValue(1_000_000 + WARM_AGAIN_MS - 1);
+      diarization.prepare();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(runs).toBe(1);
+      now.mockReturnValue(1_000_000 + WARM_AGAIN_MS + 1);
+      hold = true;
+      diarization.prepare();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(runs).toBe(2);
+    } finally {
+      now.mockRestore();
+    }
+
+    // Removing it while that warm-up runs: stopped and waited for, then the files go.
+    const removing = diarization.uninstall();
+    // Another removal or warm-up meanwhile is refused or skipped.
+    await expect(diarization.uninstall()).rejects.toMatchObject({ status: 409 });
+    diarization.prepare({ force: true });
+    await removing;
+    expect(folderAtExit).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    expect(runs).toBe(2);
+    expect(diarization.status().installed).toBe(false);
+    diarization.shutdown();
   });
 });

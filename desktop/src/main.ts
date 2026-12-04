@@ -31,7 +31,7 @@ import {
   type WebContents,
 } from 'electron';
 import { autostartFile, desktopEntry, isAutostartOn, setAutostart } from './autostart';
-import { displayStreams, macSystemPickerAvailable, macSystemPickerSource, pickDisplaySource } from './displayPicker';
+import { chosenWithoutPicker, displayStreams, macSystemPickerAvailable, macSystemPickerSource, pickDisplaySource } from './displayPicker';
 import { allowedHostsOf, loginShell, loginShellEnv, mergeShellEnv, mergeWindowsEnv, serverEnv, windowsEnv, withCommonPaths } from './env';
 import { capture, spawnDetached } from '../../src/server/process';
 import { RELAY_FOLDER } from '../../src/shared/auth';
@@ -1708,11 +1708,15 @@ function run(): void {
           fetchWindowIcons: true,
         });
         if (!sources.length) return reply({});
+        // On Linux under Wayland the system's own dialog asked already, and only its choice came back.
+        const chosen = chosenWithoutPicker(process.platform, sources);
+        if (chosen) return reply(displayStreams(chosen, wantAudio));
         const source = await pickDisplaySource({
           BrowserWindow,
           parent: win,
           sources,
           dark: nativeTheme.shouldUseDarkColors,
+          lang: appLang(prefs.lang, app.getPreferredSystemLanguages()),
           ...(process.platform === 'darwin' ? {} : { icon: join(iconsDir, 'app.png') }),
           labels: {
             title: t.pickDisplayTitle,

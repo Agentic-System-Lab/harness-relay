@@ -11,6 +11,7 @@ import { DESKTOP_ICONS, encodePngRgba, rasterizeIcon } from '../desktop/src/icon
 import {
   buildPickerInitScript,
   CANCEL_TITLE,
+  chosenWithoutPicker,
   displayStreams,
   macSystemPickerAvailable,
   macSystemPickerSource,
@@ -517,6 +518,18 @@ describe("the desktop app's decisions", () => {
     expect(html).toContain('Choose &lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain('Choose <script>');
     expect(html).toContain('System audio included');
+    // The app's colours, primary button and focus ring (design/design-language.md §2), the labels' language.
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('background: #ececec');
+    expect(html).not.toContain('#141415');
+    expect(html).toContain('outline: 2px solid #2563eb');
+    expect(
+      renderPickerHtml({
+        dark: false,
+        lang: 'zh-TW',
+        labels: { title: 'x', screens: 's', windows: 'w', share: 'go', cancel: 'c', empty: 'e' },
+      }),
+    ).toContain('<html lang="zh-TW">');
 
     // Untrusted window names with script-closing tags and Unicode line separators must be safely escaped.
     const script = buildPickerInitScript({
@@ -608,6 +621,125 @@ describe("the desktop app's decisions", () => {
       dark: false,
     });
     expect(unknown).toBeNull();
+  });
+
+  it("keeps the picker's window to its own page, fills it again on each load, and gives up when it cannot", async () => {
+    const img = (url: string) => ({ isEmpty: () => !url, toDataURL: () => url });
+    const rawSources = [
+      { id: 'screen:1:0', name: 'Display 1', thumbnail: img('data:image/png;base64,AAA'), appIcon: null },
+      { id: 'window:2:0', name: 'Slides', thumbnail: img('data:image/png;base64,BBB'), appIcon: null },
+    ];
+    const labels = { title: 'Pick', screens: 'Screens', windows: 'Windows', share: 'Share', cancel: 'Cancel', empty: 'None' };
+    type Fake = EventEmitter & {
+      options: Record<string, unknown>;
+      webContents: EventEmitter & { scripts: string[]; openHandler?: () => { action: string } };
+      urls: string[];
+      closed: boolean;
+      close(): void;
+    };
+    const made: Fake[] = [];
+    function fakeWindow(o: { load?: (w: Fake) => void; exec?: () => Promise<unknown>; loadFails?: boolean }) {
+      return class FakeWin extends EventEmitter {
+        options: Record<string, unknown>;
+        urls: string[] = [];
+        closed = false;
+        webContents = Object.assign(new EventEmitter(), {
+          scripts: [] as string[],
+          openHandler: undefined as undefined | (() => { action: string }),
+          setWindowOpenHandler(h: () => { action: string }) {
+            this.openHandler = h;
+          },
+          executeJavaScript: async (code: string) => {
+            this.webContents.scripts.push(code);
+            return o.exec ? o.exec() : undefined;
+          },
+        });
+        constructor(options: Record<string, unknown>) {
+          super();
+          this.options = options;
+          made.push(this as unknown as Fake);
+        }
+        setMenuBarVisibility() {}
+        show() {}
+        focus() {}
+        isDestroyed() {
+          return this.closed;
+        }
+        close() {
+          if (this.closed) return;
+          this.closed = true;
+          this.emit('closed');
+        }
+        async loadURL(url: string) {
+          this.urls.push(url);
+          if (o.loadFails) throw new Error('load failed');
+          queueMicrotask(() => o.load?.(this as unknown as Fake));
+        }
+      };
+    }
+
+    // Its window: sandboxed, no Node, isolated, modal to the chat's window, in the app's colours; its page a
+    // data: URL in the labels' language, with no way to open or go anywhere else.
+    const picking = pickDisplaySource({
+      BrowserWindow: fakeWindow({
+        load: (w) => {
+          w.webContents.emit('did-finish-load');
+          // Reloaded (View → Reload, or a key): filled again, not left empty.
+          w.webContents.emit('did-finish-load');
+          queueMicrotask(() => w.emit('page-title-updated', { preventDefault() {} }, `${PICK_TITLE_PREFIX}screen:1:0`));
+        },
+      }),
+      parent: { isDestroyed: () => false },
+      sources: rawSources,
+      labels,
+      dark: true,
+      lang: 'zh-TW',
+    });
+    const win = made.at(-1)!;
+    expect(win.options).toMatchObject({
+      modal: true,
+      show: false,
+      backgroundColor: '#212121',
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    expect(win.webContents.openHandler?.()).toEqual({ action: 'deny' });
+    for (const event of ['will-navigate', 'will-redirect']) {
+      let prevented = false;
+      win.webContents.emit(event, { preventDefault: () => (prevented = true) });
+      expect(prevented).toBe(true);
+    }
+    expect((await picking)?.id).toBe('screen:1:0');
+    expect(win.urls).toHaveLength(1);
+    expect(win.urls[0]).toMatch(/^data:text\/html;charset=utf-8,/);
+    expect(decodeURIComponent(win.urls[0]!)).toContain('<html lang="zh-TW">');
+    expect(win.webContents.scripts).toHaveLength(2);
+    expect(win.closed).toBe(true);
+
+    // The page could not be loaded, could not be filled, or its renderer crashed: nothing picked, the window closed.
+    for (const o of [
+      { loadFails: true },
+      { load: (w: Fake) => w.webContents.emit('did-finish-load'), exec: () => Promise.reject(new Error('gone')) },
+      { load: (w: Fake) => w.webContents.emit('render-process-gone') },
+    ]) {
+      const result = await pickDisplaySource({ BrowserWindow: fakeWindow(o), sources: rawSources, labels, dark: false });
+      expect(result).toBeNull();
+      expect(made.at(-1)!.closed).toBe(true);
+    }
+    // Without the chat's window it is not modal; with no source to list it opens nothing.
+    void pickDisplaySource({ BrowserWindow: fakeWindow({}), sources: rawSources, labels, dark: false });
+    expect(made.at(-1)!.options).toMatchObject({ modal: false, backgroundColor: '#ffffff' });
+    made.at(-1)!.close();
+    const count = made.length;
+    expect(await pickDisplaySource({ BrowserWindow: fakeWindow({}), sources: [], labels, dark: false })).toBeNull();
+    expect(made).toHaveLength(count);
+  });
+
+  it("takes Wayland's own choice on Linux, and lists the screens and windows to choose from elsewhere", () => {
+    expect(chosenWithoutPicker('linux', ['portal'])).toBe('portal');
+    expect(chosenWithoutPicker('linux', ['a', 'b'])).toBeUndefined();
+    expect(chosenWithoutPicker('linux', [])).toBeUndefined();
+    expect(chosenWithoutPicker('win32', ['only'])).toBeUndefined();
+    expect(chosenWithoutPicker('darwin', ['only'])).toBeUndefined();
   });
 
   describe("guarding a window's pages", () => {

@@ -713,10 +713,10 @@ export class VoiceService {
   }
 
   /** Deletes the models and the engine Harness Relay downloaded (an engine from Homebrew stays). */
-  uninstall(): VoiceStatus {
+  async uninstall(): Promise<VoiceStatus> {
     if (this.job?.state === 'running' || this.diarization.status().job?.state === 'running') throw new HttpError(409, t().voiceBusy);
     this.stopServer();
-    this.diarization.uninstall();
+    await this.diarization.uninstall();
     if (this.host.ownDir) rmSync(this.host.dir, { recursive: true, force: true });
     else this.removeOwnFiles();
     this.job = undefined;
