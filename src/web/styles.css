@@ -1112,9 +1112,18 @@ p {
   }
 }
 
+.main-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2928,7 +2937,7 @@ details.sub .model-picker {
   position: relative;
   container: chat-head / inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, auto) auto;
   grid-template-areas:
     'title badges actions'
     'chips badges actions';
@@ -2969,6 +2978,34 @@ details.sub .model-picker {
   max-width: max-content;
 }
 
+.chat-meeting-icon,
+.conv-meeting-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.chat-meeting-icon {
+  margin-inline-end: 2px;
+}
+
+.conv-meeting-icon {
+  margin-inline-end: 1px;
+}
+
+.voice-hf-link {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.voice-hf-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 .head-branch {
   display: inline-flex;
   align-items: center;
@@ -2990,21 +3027,21 @@ details.sub .model-picker {
   grid-area: chips;
 }
 
+/* Keep badges beside ⋯ on the right even in split view; wrap right-aligned only when the chat is very narrow. */
 .chat-head-badges {
   grid-area: badges;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  min-width: 0;
   margin-left: 4px;
 }
 
-/* A wide preview can leave only 360px of chat. Give the badges their own row so ⋯ stays reachable. */
-@container chat-head (width < 580px) {
-  .chat-head-badges {
-    grid-area: 3 / 1 / 4 / -1;
-    min-width: 0;
-    margin-left: 0;
-  }
+.chat-head-badges > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chat-head:has(.chat-head-actions:not([hidden])) {
@@ -3064,6 +3101,14 @@ details.sub .model-picker {
 
 .chat-head-actions[hidden] {
   display: none;
+}
+
+.chat-head-actions .head-button-tip {
+  display: flex;
+}
+
+.chat-head-actions .head-button-tip > .head-button {
+  width: 100%;
 }
 
 .chat-head-actions .head-button {
@@ -5743,7 +5788,7 @@ video.chat-media {
   background: transparent;
   cursor: pointer;
   /* What an automation waits for can be long: the chat's title keeps its room. */
-  max-width: 36ch;
+  max-width: min(36ch, 100%);
   min-width: 0;
 }
 
@@ -6306,6 +6351,42 @@ details.sub summary {
   word-break: break-all;
 }
 
+.voice-cloud-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-cloud-row select {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.voice-link-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.voice-cloud-problem {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voice-cloud-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.voice-cloud-chips button.on {
+  border-color: var(--text);
+  color: var(--text);
+}
+
 .voice-models {
   list-style: none;
   margin: 0;
@@ -6322,7 +6403,15 @@ details.sub summary {
   flex-wrap: wrap;
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 8px 12px;
+  padding: 10px 12px;
+}
+
+.voice-models li > .grow {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .voice-models li.on {
@@ -6331,15 +6420,39 @@ details.sub summary {
 
 .voice-model-name {
   display: flex;
-  gap: 8px;
+  row-gap: 4px;
+  column-gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+
+.voice-job:not(.login-panel) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-job-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 @media (max-width: 560px) {
   .voice-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
+  }
+
+  .voice-models li {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .voice-models li > .grow {
+    flex-basis: auto;
   }
 }
 
@@ -12957,6 +13070,8 @@ summary:focus-visible,
 
 /* "Ask the whole team": a text button, the draft stays. */
 .route-choice {
+  display: inline-flex;
+  align-items: center;
   background: none;
   border: none;
   padding: 0 2px;

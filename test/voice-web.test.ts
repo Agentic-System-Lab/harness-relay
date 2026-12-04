@@ -16,10 +16,33 @@ import {
 function status(over: Partial<VoiceStatus> = {}): VoiceStatus {
   return {
     ready: false,
+    mode: 'local',
+    cloud: {
+      backend: 'openai',
+      model: 'gpt-4o-mini-transcribe',
+      api: 'auto',
+      resolvedApi: 'transcriptions',
+      backends: [{ id: 'openai', label: 'OpenAI', kind: 'openai', configured: false, models: ['gpt-4o-mini-transcribe'] }],
+      ready: false,
+      label: 'OpenAI',
+      problem: 'missing key',
+    },
     engine: { installed: false, installer: 'download', accel: 'cpu' },
     models: [
-      { id: 'base', size: 100, downloaded: true, recommended: false },
-      { id: 'small', size: 500, downloaded: false, recommended: true },
+      {
+        id: 'base',
+        size: 100,
+        downloaded: true,
+        recommended: false,
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin',
+      },
+      {
+        id: 'small',
+        size: 500,
+        downloaded: false,
+        recommended: true,
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin',
+      },
     ],
     model: 'small',
     language: 'follow',
@@ -123,6 +146,8 @@ describe('voice status in the UI', () => {
     expect(voicePill(status({ ready: true }))).toBe('ready');
     expect(voicePill(status({ engine: { installed: true, installer: 'download', accel: 'cpu' } }))).toBe('needsModel');
     expect(voicePill(status({ engine: { installed: false, installer: 'download', accel: 'cpu', problem: 'missing' } }))).toBe('broken');
+    expect(voicePill(status({ mode: 'cloud', ready: false }))).toBe('needsConfig');
+    expect(voicePill(status({ mode: 'cloud', ready: true }))).toBe('ready');
   });
 
   it('shows what is left to download', () => {

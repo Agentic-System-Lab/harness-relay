@@ -18,8 +18,10 @@ describe("the app's links to the website's docs", () => {
     }
   });
 
-  it('send Settings → Advanced → Publish to the cloud to the Render and Neon guides', () => {
+  it('send Settings → Advanced → Publish to the cloud and Voice input to their guides', () => {
     expect(siteDocUrl('en', 'renderSetup')).toBe(`${HARNESS_RELAY_URL}docs/conversations/#render-setup`);
     expect(siteDocUrl('zh-TW', 'neonSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/conversations/#neon-setup`);
+    expect(siteDocUrl('en', 'voiceSetup')).toBe(`${HARNESS_RELAY_URL}docs/tools/#voice-setup`);
+    expect(siteDocUrl('zh-TW', 'voiceSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/tools/#voice-setup`);
   });
 });

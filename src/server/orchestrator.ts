@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { extractMeetingSummaryTitle } from '../shared/meeting';
 import type {
   Suggestion,
   CheckCommand,
@@ -304,6 +305,7 @@ import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { realPath, writeGuard, type WriteGuard } from './writeGuard';
 import { turnHooks, type TurnHooks } from './hooks';
+import type { MeetingService } from './meetings';
 
 /** A member's turn's `guard` (the team's protected paths, for its CLI to refuse writing), none when there is none. */
 function guardOf(list: ConversationSettings['checks'], dirs: string[]): { guard?: WriteGuard } {
@@ -498,6 +500,12 @@ interface Run {
   steers?: Map<string, TurnSteer>;
   /** The members of the parallel round under way: a message is steered into all of them, or none. */
   round?: string[];
+  /** Meeting notes prompt cursor per agent during this run (so every speaker sees the run's delta once). */
+  meetingPromptedBy?: Map<string, number>;
+  /** Highest meeting segment seq delivered to at least one speaker in this run (committed at run end). */
+  meetingPromptedSeq?: number;
+  /** Default meeting title before a summary run; if unchanged when the summary finishes, auto-rename from the summary heading. */
+  meetingAutoTitle?: string;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -517,6 +525,8 @@ interface StartOptions {
   beforePost?: () => void;
   /** Run just these agents, for one round (retrying replies). */
   only?: AgentConfig[];
+  /** Default meeting title before a summary run; auto-renames the conversation after the summary if unchanged by the user. */
+  meetingAutoTitle?: string;
   /**
    * The user's message is a question of their own (sent, or edited): in an auto-team conversation the
    * lead agent designs the team for it first, unless it answers an agent's question (`new` only) or
@@ -1249,6 +1259,8 @@ export class Orchestrator {
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
    */
   jobs!: JobManager;
+  /** Local meeting notes service (`meetings.ts`): supplies transcript deltas and the `meeting_transcript` tool. */
+  meetings?: MeetingService;
   /** Conversations whose job wake waits in the queue while something holds them: tried again a little later. */
   private jobWakeRetries = new Map<string, NodeJS.Timeout>();
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
@@ -1307,6 +1319,11 @@ export class Orchestrator {
     jobs.onUpdate = (job) => this.jobCard(job);
     jobs.onEnd = (job) => this.jobEnded(job);
     this.jobs = jobs;
+  }
+
+  /** Local meeting notes service: supplies `<meeting_transcript>` deltas and grants the `meeting_transcript` tool. */
+  useMeetings(meetings: MeetingService): void {
+    this.meetings = meetings;
   }
 
   /**
@@ -1443,6 +1460,7 @@ export class Orchestrator {
    */
   async deleteConversation(convId: string): Promise<void> {
     this.deleting.add(convId);
+    this.meetings?.onConversationDeleted(convId);
     try {
       // A branch being made from it is still copying its attached files.
       await Promise.allSettled([...(this.branching.get(convId) ?? [])]);
@@ -3291,8 +3309,17 @@ export class Orchestrator {
       answers,
       followUp,
       openingSource,
+      only,
+      meetingAutoTitle,
       uiReply,
-    }: { answers?: string; followUp?: string; openingSource?: ChatMessage['openingSource']; uiReply?: ChatMessage['uiReply'] } = {},
+    }: {
+      answers?: string;
+      followUp?: string;
+      openingSource?: ChatMessage['openingSource'];
+      only?: AgentConfig[];
+      meetingAutoTitle?: string;
+      uiReply?: ChatMessage['uiReply'];
+    } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
     const content = Boolean(text || uploads?.length);
@@ -3309,6 +3336,7 @@ export class Orchestrator {
     let source: FollowUpSource | undefined;
     if (
       eligible &&
+      !only?.length &&
       followUp !== 'team' &&
       !addressedFollowUp(
         text,
@@ -3355,6 +3383,8 @@ export class Orchestrator {
           queue: true,
           openingSource,
           request,
+          ...(only?.length ? { only } : {}),
+          ...(meetingAutoTitle !== undefined ? { meetingAutoTitle } : {}),
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(uiReply ? { uiReply } : {}),
@@ -5151,6 +5181,7 @@ export class Orchestrator {
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
         ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
+        ...(opts.meetingAutoTitle !== undefined ? { meetingAutoTitle: opts.meetingAutoTitle } : {}),
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
@@ -5175,6 +5206,26 @@ export class Orchestrator {
         try {
           // A review stopped says so on its card.
           if (run.abort.signal.aborted && !run.reviewing) this.systemNote(conv, t().stoppedNote);
+          if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
+            this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
+          }
+          // Post-meeting auto-title: only when the user kept the default meeting title before & during the run.
+          if (!run.abort.signal.aborted && run.meetingAutoTitle !== undefined && conv.title === run.meetingAutoTitle) {
+            const summaryMsg = [...conv.messages.slice(run.from)].reverse().find((m) => m.author.kind === 'agent' && m.status === 'done');
+            const summaryText = summaryMsg?.parts
+              .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+              .map((p) => p.text)
+              .join('\n');
+            const nextTitle = summaryText ? extractMeetingSummaryTitle(summaryText) : undefined;
+            if (nextTitle) {
+              conv.title = nextTitle;
+              const currentMeeting = this.meetings?.get(conv.id);
+              if (currentMeeting && currentMeeting.title === run.meetingAutoTitle) {
+                this.meetings?.update(conv.id, { title: nextTitle });
+              }
+              this.emitConversation(conv);
+            }
+          }
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);
           this.store.saveMeta(conv);
@@ -8509,7 +8560,16 @@ export class Orchestrator {
       const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv);
-      const groups: GatewayGroup[] = [...tools.relayGroups, ...(jobsOn ? (['jobs'] as const) : [])];
+      const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
+      const meetingDelta =
+        hasMeeting && repair === undefined
+          ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))
+          : undefined;
+      const groups: GatewayGroup[] = [
+        ...tools.relayGroups,
+        ...(jobsOn ? (['jobs'] as const) : []),
+        ...(hasMeeting ? (['meeting'] as const) : []),
+      ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
           ? this.gateway.grant(
@@ -8561,7 +8621,7 @@ export class Orchestrator {
           nativeItems,
           nativeOn,
           sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-          prompt: prompt + (inputs?.prompt ?? ''),
+          prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
           systemPrompt: buildBriefing(
             conv,
             agent,
@@ -8570,6 +8630,7 @@ export class Orchestrator {
               ...tools,
               grantedGroups: relay ? tools.relayGroups : undefined,
               ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
+              ...(hasMeeting ? { meeting: true } : {}),
               longTerm: this.memory.forBriefing(conv),
               generativeUi: this.settings.generativeUiOn(),
             },
@@ -8607,6 +8668,10 @@ export class Orchestrator {
           ...(onSteer ? { onSteer } : {}),
         });
         spent = addUsage(spent, result);
+        if (meetingDelta) {
+          (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
+          run.meetingPromptedSeq = Math.max(run.meetingPromptedSeq ?? -1, meetingDelta.maxSeq);
+        }
         if (result.sessionId) state.sessionId = result.sessionId;
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);

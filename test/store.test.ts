@@ -1067,6 +1067,34 @@ describe('Store (SQLite)', () => {
     });
   });
 
+  it.each([62, 63])('adds missing messages.ui_reply when meetings ran at early version %i', (version) => {
+    const conv = sampleConversation();
+    new Store(db).create(conv);
+    const latestVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
+
+    db.exec(`ALTER TABLE messages DROP COLUMN ui_reply; PRAGMA user_version = ${version};`);
+    expect(hasUiReply()).toBe(false);
+
+    reopen();
+    expect(Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(latestVersion);
+    expect(hasUiReply()).toBe(true);
+
+    // Saving a message after repair succeeds without ERR_SQLITE_ERROR.
+    const store = new Store(db);
+    const msg = {
+      id: 'm1',
+      author: { kind: 'user' as const },
+      parts: [{ type: 'text' as const, text: 'hello' }],
+      createdAt: 1,
+      status: 'done' as const,
+    };
+    const loaded = store.get(conv.id)!;
+    loaded.messages.push(msg);
+    store.saveMessage(conv.id, msg, true);
+    expect(new Store(reopen()).get(conv.id)!.messages.map((m) => m.id)).toEqual(['m1']);
+  });
+
   it('reopens an accepted request with its original result until its conversation is deleted', () => {
     const conv = sampleConversation();
     const request = { scope: 'new', id: 'a'.repeat(32), digest: 'first' };

@@ -60,7 +60,26 @@ export function permissionAllowed(
 ): boolean {
   if (!requestingUrl || linkAction(requestingUrl, serverUrl) !== 'in-app') return false;
   if (permission === 'media') return mediaTypes.length > 0 && mediaTypes.every((type) => type === 'audio');
-  return permission === 'clipboard-sanitized-write' || permission === 'fullscreen' || permission === 'notifications';
+  return (
+    permission === 'display-capture' ||
+    permission === 'clipboard-sanitized-write' ||
+    permission === 'fullscreen' ||
+    permission === 'notifications'
+  );
+}
+
+/**
+ * Whether a `getDisplayMedia` request from the chat's window gets Electron's system audio loopback
+ * (macOS Core Audio tap, Windows WASAPI loopback): only the server's own pages, and only on macOS
+ * and Windows (Linux has no Electron loopback).
+ */
+export function displayMediaDecision(
+  requestingUrl: string | undefined,
+  serverUrl: string | undefined,
+  platform: NodeJS.Platform,
+): 'loopback' | 'deny' {
+  if (!serverUrl || !requestingUrl || linkAction(requestingUrl, serverUrl) !== 'in-app') return 'deny';
+  return platform === 'darwin' || platform === 'win32' ? 'loopback' : 'deny';
 }
 
 /**

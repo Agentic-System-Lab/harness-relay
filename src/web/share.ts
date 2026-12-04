@@ -198,6 +198,7 @@ export const SHARE_FOLD = { box: 'role-text', folded: 'folded', button: 'show-mo
 export const SHARE_PLAN_FOLD = {
   folded: 'plan-folded',
   full: 'plan-folded-full',
+  summary: 'plan-folded-summary',
   copy: 'plan-card-copy',
   details: 'plan-share-fold',
   view: 'plan-share-view',
@@ -292,6 +293,7 @@ export const SHARE_CSS = `
 .${SHARE_PLAN_FOLD.details} > summary { list-style: none; cursor: pointer; }
 .${SHARE_PLAN_FOLD.details} > summary::-webkit-details-marker { display: none; }
 .${SHARE_PLAN_FOLD.details}[open] > summary { margin-bottom: 8px; }
+.${SHARE_PLAN_FOLD.details} .plan-unfold { display: inline-flex; align-items: center; }
 .${SHARE_PLAN_FOLD.details}[open] .${SHARE_PLAN_FOLD.view},
 .${SHARE_PLAN_FOLD.details}:not([open]) .${SHARE_PLAN_FOLD.hide} { display: none; }
 `;

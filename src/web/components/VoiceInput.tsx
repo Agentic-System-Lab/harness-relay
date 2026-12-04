@@ -252,10 +252,10 @@ function VoiceSetupDialog({
 
   const cancelInstall = () => api.cancelVoiceInstall().then(onStatus, (e: Error) => setError(e.message));
 
-  const openSettings = () => {
+  const openSettings = (target: 'voice' | 'backends' = 'voice') => {
     onClose();
-    if (settingsInNewTab) window.open(settingsHref('voice'), '_blank', 'noopener');
-    else window.location.hash = settingsHref('voice');
+    if (settingsInNewTab) window.open(settingsHref(target), '_blank', 'noopener');
+    else window.location.hash = settingsHref(target);
   };
 
   return (
@@ -276,13 +276,26 @@ function VoiceSetupDialog({
 
         {!status || !engine ? (
           <Loading />
+        ) : status.mode === 'cloud' && !status.ready ? (
+          <>
+            <p>{t.voice.cloudDialogIntro}</p>
+            {status.cloud.problem && <p className="warn-line">{status.cloud.problem}</p>}
+            <div className="button-row end">
+              <button className="ghost" onClick={() => openSettings('voice')}>
+                {t.voice.openSettings}
+              </button>
+              <button className="primary" onClick={() => openSettings('backends')}>
+                {t.voice.cloudOpenBackends}
+              </button>
+            </div>
+          </>
         ) : running || done ? (
           <>
             <JobProgress job={job!} onCancel={cancelInstall} />
             <p className={running ? 'muted small' : ''}>{running ? t.voice.keepsRunning : t.voice.done}</p>
             {error && <p className="error-line">{error}</p>}
             <div className="button-row end">
-              <button className="ghost" onClick={openSettings}>
+              <button className="ghost" onClick={() => openSettings('voice')}>
                 {t.voice.openSettings}
               </button>
               <button className="primary" onClick={onClose}>
@@ -315,6 +328,19 @@ function VoiceSetupDialog({
                       <strong>{name}</strong>
                       <span className="muted small"> · {m.downloaded ? t.voice.downloaded : formatBytes(m.size)}</span>
                       {m.recommended && <span className="pill ok">{t.voice.recommended}</span>}
+                      {m.englishOnly && <span className="pill">{t.voice.englishOnly}</span>}
+                      {m.legacy && <span className="pill">{t.voice.legacy}</span>}
+                      {m.url && (
+                        <a
+                          className="voice-hf-link small"
+                          href={m.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          Hugging Face ↗
+                        </a>
+                      )}
                       <span className="muted small voice-desc">{desc}</span>
                     </span>
                   </label>
@@ -328,7 +354,7 @@ function VoiceSetupDialog({
             </p>
             {error && <p className="error-line">{error}</p>}
             <div className="button-row end">
-              <button className="ghost" onClick={blocked ? openSettings : onClose}>
+              <button className="ghost" onClick={blocked ? () => openSettings('voice') : onClose}>
                 {blocked ? t.voice.openSettings : t.common.cancel}
               </button>
               <button className="primary" onClick={install} disabled={busy || Boolean(blocked)}>

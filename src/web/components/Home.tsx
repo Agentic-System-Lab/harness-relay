@@ -22,6 +22,7 @@ export function Home({
   mobile,
   welcome,
   members,
+  onNewMeeting,
   onNewGroup,
   onChanged,
 }: {
@@ -32,6 +33,8 @@ export function Home({
   welcome?: { onTour: () => void };
   /** How many members can answer; undefined until known. */
   members?: number;
+  /** Starts a fresh conversation ready for local meeting notes. */
+  onNewMeeting?: () => void;
   /** New group, from the ▾: its name field opens in the sidebar. */
   onNewGroup: () => void;
   /** New project made: the groups changed. */
@@ -63,7 +66,7 @@ export function Home({
               <MenuButton
                 className="primary home-more"
                 label={t.sidebar.moreToCreate}
-                items={createItems(t, { newProject: () => setNewProject(true), newGroup: onNewGroup })}
+                items={createItems(t, { newMeeting: onNewMeeting, newProject: () => setNewProject(true), newGroup: onNewGroup })}
               >
                 <ChevronIcon size={15} />
               </MenuButton>

@@ -8,6 +8,7 @@ import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import {
   CHECK_LIMITS,
+  MEETING_LIMITS,
   TASK_LIMITS,
   approvalsOf,
   levelSettings,
@@ -35,6 +36,8 @@ import { messageTarget } from '../src/shared/task';
 import { wakesInARow } from '../src/server/taskGroups';
 import { needsPlanOpening } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
+import { MeetingService } from '../src/server/meetings';
+import { resolveCloudApi, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
 
@@ -637,6 +640,115 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       );
     }
     expect(featMod.can_publish_app!(false, true, true)).toBe(false);
+  });
+
+  it('cross-checks meeting notes lock, lease expiry, conversation scoping and voice cloud routing', async () => {
+    const featMod = await load('features');
+
+    // Single active recording lock: Bend model vs. real MeetingService
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      let clock = 1_000_000;
+      const stubVoice = {
+        prepare: () => undefined,
+        transcribe: async () => 'ok',
+      };
+      const meetings = new MeetingService(db, stubVoice, hub, () => clock);
+      const voice = new VoiceService(settings);
+      const mkConv = (id: string) =>
+        store.create({
+          id,
+          title: id,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+        });
+      mkConv('m-a');
+      mkConv('m-b');
+
+      const toBendState = (s: string) =>
+        s === 'prep' ? 'MeetPrep' : s === 'recording' ? 'MeetRecording' : s === 'paused' ? 'MeetPaused' : 'MeetEnded';
+
+      // 1. Single active recording lock: Bend model vs. real MeetingService
+      expect((featMod.meeting_start_gate!(false) as { $: string }).$).toBe('MeetStarted');
+      meetings.start('m-a', { title: 'A' });
+      expect((featMod.meeting_start_gate!(true) as { $: string }).$).toBe('MeetConflict');
+      expect(() => meetings.start('m-b', { title: 'B' })).toThrow();
+
+      // 2. Lease expiry transitions recording -> paused; paused stays paused on further lease/silence ticks
+      clock += MEETING_LIMITS.leaseMs + 1000;
+      meetings.checkLease();
+      expect(toBendState(meetings.get('m-a')!.status)).toBe(
+        (featMod.meeting_lease_tick!({ $: 'MeetRecording' }, true, false) as { $: string }).$,
+      );
+      expect(toBendState(meetings.get('m-a')!.status)).toBe('MeetPaused');
+      // Audio ingestion while paused (in-flight flush) is allowed by both Bend and MeetingService
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetPaused' }, true)).toBe(true);
+      expect((await meetings.ingestAudio('m-a', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 500 })).segment).not.toBeNull();
+      // Paused never expires on further ticks
+      clock += MEETING_LIMITS.silenceStopMs + 1000;
+      meetings.checkLease();
+      expect(toBendState(meetings.get('m-a')!.status)).toBe(
+        (featMod.meeting_lease_tick!({ $: 'MeetPaused' }, true, true) as { $: string }).$,
+      );
+
+      // 3. Silence timeout while lease is renewed ends recording in both Bend and MeetingService
+      meetings.start('m-a', { title: 'A' });
+      // Renew lease periodically without speech until silenceStopMs elapses
+      for (let step = 0; step < Math.ceil(MEETING_LIMITS.silenceStopMs / 10_000) + 1; step++) {
+        clock += 10_000;
+        const m = meetings.renewLease('m-a', { speechActive: false });
+        if (m.status === 'ended') break;
+      }
+      expect(toBendState(meetings.get('m-a')!.status)).toBe(
+        (featMod.meeting_lease_tick!({ $: 'MeetRecording' }, false, true) as { $: string }).$,
+      );
+      expect(toBendState(meetings.get('m-a')!.status)).toBe('MeetEnded');
+
+      // 4. Audio ingestion refused when ended, prep, or at segment limit
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetEnded' }, true)).toBe(false);
+      await expect(meetings.ingestAudio('m-a', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 500 })).rejects.toThrow();
+      meetings.ensure('m-b', { title: 'B' });
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetPrep' }, true)).toBe(false);
+      await expect(meetings.ingestAudio('m-b', { stream: 'me', wav: Buffer.from('x'), startMs: 0, endMs: 500 })).rejects.toThrow();
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetRecording' }, false)).toBe(false);
+      expect(featMod.can_append_meeting_audio!({ $: 'MeetRecording' }, true)).toBe(true);
+
+      // 5. Agent transcript read is strictly scoped to its own conversation
+      expect(featMod.can_agent_read_meeting!(false, true)).toBe(false);
+      expect(featMod.can_agent_read_meeting!(true, true)).toBe(true);
+      expect(meetings.queryTranscript('m-a')).toContain('ok');
+      expect(meetings.queryTranscript('m-b')).not.toContain('ok');
+
+      meetings.shutdown();
+
+      // Voice cloud readiness and API routing: Bend model vs. real VoiceService / resolveCloudApi
+      voice.update({ mode: 'cloud', cloudBackend: 'openai', cloudModel: 'gpt-4o-mini-transcribe' });
+      expect(voice.status().ready).toBe(featMod.voice_is_ready!({ $: 'VoiceCloud' }, false, false, false, true));
+      settings.backends.setApiKey('openai', 'sk-test');
+      expect(voice.status().ready).toBe(featMod.voice_is_ready!({ $: 'VoiceCloud' }, false, false, true, true));
+
+      const apiCases = [
+        ['auto', 'ApiAuto', 'gpt-4o-mini-transcribe', undefined, false, false],
+        ['auto', 'ApiAuto', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com/v1beta/openai', true, true],
+        ['auto', 'ApiAuto', 'google/gemini-2.5-flash', 'https://openrouter.ai/api/v1', true, true],
+        ['transcriptions', 'ApiTranscriptions', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com/v1beta/openai', true, true],
+        ['chat-audio', 'ApiChatAudio', 'whisper-1', undefined, false, false],
+      ] as const;
+      for (const [tsApi, bendApi, model, baseUrl, mmHost, mmModel] of apiCases) {
+        const expected = resolveCloudApi(tsApi, model, baseUrl) === 'chat-audio' ? 'ResolvedChatAudio' : 'ResolvedTranscriptions';
+        expect((featMod.resolve_cloud_api!({ $: bendApi }, mmHost, mmModel) as { $: string }).$).toBe(expected);
+      }
+    } finally {
+      db.close();
+    }
   });
 
   it('matches Generative UI pause, answer validation, and widget bridge invariants', async () => {

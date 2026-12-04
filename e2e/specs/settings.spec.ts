@@ -439,7 +439,7 @@ test.describe('settings', () => {
     await expect(members).toBeHidden();
     const advanced = page.getByRole('region', { name: 'Advanced', exact: true });
     await expect(advanced.locator('.settings-category-head')).toContainText(
-      'Sandboxes, Labs, environment variables and other things you rarely change.',
+      'Voice input, sandboxes, Labs, environment variables and other things you rarely change.',
     );
     // The version first, then the default folder; Labs last.
     const cards = advanced.locator(':scope > .card');
@@ -461,8 +461,10 @@ test.describe('settings', () => {
     }
     // A card's address: its category, the card at the top.
     await page.goto(relay.base + '/#/settings/voice');
-    await expect(category('Appearance')).toHaveAttribute('aria-current', 'page');
+    await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#settings-voice')).toBeInViewport();
+    await page.goto(relay.base + '/#/settings/tour');
+    await expect(category('Appearance')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' })).toBeVisible();
   });
 

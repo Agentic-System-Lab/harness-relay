@@ -231,7 +231,7 @@ src/
                            MessageItem (incl. plan card), ChangesCard, Composer, Markdown,
                            SettingsPage, UsagePanel (an account's plan usage in Settings), CliFeatures (an account's subagents and workflows), CopyButton, Logo, Onboarding (guided tour), TourArt (each topic's picture), TourNudge (the home page's question about the topics left),
                            MemberDots, icons, VoiceInput (microphone, setup dialog, install progress),
-                           VoiceSettings (Settings → Appearance → Voice input), LabsSettings (Settings → Advanced → Labs: how members use Harness Relay's tools), ToolsSettings (Settings → Apps' Common apps and Settings → Advanced's Tool library, one card each, sharing what they read: `useToolLibrary()`),
+                           VoiceSettings (Settings → Advanced → Voice input), LabsSettings (Settings → Advanced → Labs: how members use Harness Relay's tools), ToolsSettings (Settings → Apps' Common apps and Settings → Advanced's Tool library, one card each, sharing what they read: `useToolLibrary()`),
                            LongTermMemory (Lead member → Long-term memory), SuggestionsSection (Lead member → Suggestions to explore), SuggestionCard (one suggestion, in Settings and the inbox),
                            JobsSettings (Tool library → Background jobs), JobCard (a background job's card in the reply that started it),
                            StepsCard (an agent's steps for the user to take outside Harness Relay, ticked and answered in the chat),
@@ -762,14 +762,28 @@ Every request but `GET /api/auth`, `POST /api/auth/login`, `POST /api/oauth/call
 | `DELETE /api/sandbox-setup/install` | → `SandboxSetupView`: stops the install under way (409 when none runs) |
 | `GET /api/git-install` | → `GitInstallView` with Git availability, the install method or manual command, and the current or last installation job. Use `?bash=1` to check for Git for Windows with Git Bash. |
 | `POST /api/git-install` | → `GitInstallView` after starting installation on the server host. Takes the same query option and a JSON request from a signed-in browser. Poll GET while the job runs. |
-| `GET /api/voice` | → `VoiceStatus`: engine, models, selected model and language, the current or last install (`job`), the engine process (poll while `job.state` is `running`) |
-| `PUT /api/voice/settings` | `{ model?, language?, bin? }` → `VoiceStatus` (`bin`: path to `whisper-server`, empty = find it) |
+| `GET /api/voice` | → `VoiceStatus`: mode (`local` / `cloud`), local engine & models, cloud backend/model/API status, selected language, current or last install (`job`), engine process (poll while `job.state` is `running`) |
+| `PUT /api/voice/settings` | `{ mode?, model?, language?, bin?, cloudBackend?, cloudModel?, cloudApi? }` → `VoiceStatus` (`bin`: path to `whisper-server`, empty = find it; `cloudApi`: `auto` \| `transcriptions` \| `chat-audio`) |
 | `POST /api/voice/install` | `{ model? }` → `VoiceStatus`: installs what is missing (engine, model) in the background, then selects the model (409 while another install runs; 400 when it cannot be installed here or the disk is too full) |
 | `DELETE /api/voice/install` | cancels the install |
 | `DELETE /api/voice/models/:model` | deletes a downloaded model |
 | `DELETE /api/voice` | deletes the downloaded models and engine (one installed with Homebrew stays) |
-| `POST /api/voice/prepare` | starts the engine ahead of a transcription (sent when recording starts) |
-| `POST /api/voice/transcribe` | `{ audio }` (base64 16 kHz mono 16-bit WAV, at most 120 s) → `{ text }` (409 when voice input is not set up) |
+| `POST /api/voice/prepare` | starts the local engine ahead of a transcription (no-op in cloud mode; sent when recording starts) |
+| `POST /api/voice/transcribe` | `{ audio }` (base64 16 kHz mono 16-bit WAV, at most 120 s) → `{ text }` (409 when voice input is not set up; 503 when upstream transcription fails) |
+| `GET /api/meetings/active` | → `{ active: ActiveMeetingSummary \| null }`: currently recording or paused meeting across the server |
+| `GET /api/conversations/:id/meeting` | → `{ meeting: MeetingView \| null }`: meeting state, metadata, scratch notes and transcript segments |
+| `POST /api/conversations/:id/meeting` | `{ title?, context?, notes? }` → `{ meeting }`: ensures a meeting row exists for this conversation |
+| `PATCH /api/conversations/:id/meeting` | `{ title?, context?, notes? }` → `{ meeting }`: updates meeting title, context fields or personal scratch notes |
+| `POST /api/conversations/:id/meeting/start` | `{ audioMode?, captureScreen?, title? }` → `{ meeting }`: acquires the server's single recording lock and starts/resumes recording (409 if another conversation is recording) |
+| `POST /api/conversations/:id/meeting/lease` | `{ elapsedMs?, speechActive? }` → `{ meeting }`: renews heartbeat lease; stops automatically on silence or max-duration timeout |
+| `POST /api/conversations/:id/meeting/pause` | `{ elapsedMs? }` → `{ meeting }`: pauses recording and releases the active recording lock |
+| `POST /api/conversations/:id/meeting/stop` | `{ elapsedMs? }` → `{ meeting }`: ends recording |
+| `POST /api/conversations/:id/meeting/audio` | `{ stream, audio, startMs, endMs }` → `{ segment \| null }`: transcribes a 16 kHz mono WAV piece in per-stream order (409 if not recording/paused or at segment limit) |
+| `POST /api/conversations/:id/meeting/gap` | `{ stream, startMs, endMs }` → `{ segment }`: records a gap marker when client-side audio queue drops audio |
+| `POST /api/conversations/:id/meeting/segments/:segId/star` | `{ starred? }` → `{ segment }`: toggles or sets a segment's starred key-point flag |
+| `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`: imports pasted plain text, VTT or SRT transcript |
+| `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, elapsedMs? }` → `{ meeting }`: stops an active meeting, resets prompt cursor and triggers a summary run (`runner: 'lead'` runs only the lead member; `'team'` runs the full team) |
+| `DELETE /api/conversations/:id/meeting` | → `{ meeting }`: discards transcript segments and scratch notes, resetting to `'prep'` |
 
 Create-chat and send-message requests accept an optional `requestId` (32 lowercase hex digits). Retrying the same payload and ID on the same route returns the same conversation or the original `queued` result. Reusing the ID with different content returns 409.
 

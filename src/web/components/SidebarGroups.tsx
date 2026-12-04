@@ -39,6 +39,7 @@ import {
   ClockIcon,
   FolderIcon,
   FolderPlusIcon,
+  MeetingIcon,
   MoreIcon,
   PencilIcon,
   PinIcon,
@@ -482,6 +483,11 @@ export function SidebarGroups({
               </span>
             )}
             {s && <StatusDot status={s} />}
+            {c.hasMeeting && (
+              <span className="conv-meeting-icon" title={t.meeting.panelTitle} aria-hidden="true">
+                <MeetingIcon size={13} />
+              </span>
+            )}
             {/* Its own element: the text of a flex row cannot end in an ellipsis. */}
             <span className="conv-title-text">{c.title}</span>
           </span>

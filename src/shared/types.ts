@@ -269,7 +269,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
  * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
  * which a turn gets while Settings → Advanced → Tool library has them on and its chat may edit files.
  */
-export type GatewayGroup = RelayToolGroup | 'jobs';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -3868,6 +3868,8 @@ export interface ConversationSummary {
    * the groups, the one pinned last first; each stays in its group too.
    */
   pinnedAt?: number;
+  /** It has a local/cloud meeting notes session attached (shows a meeting icon in the sidebar). */
+  hasMeeting?: boolean;
   /** The lead agent is sorting it into one of the user's groups (by its first message). */
   sorting?: boolean;
   /** It is a thread of a task group (`ConversationGroup.task`): what it is for in the task, when that was said. */
@@ -4207,7 +4209,9 @@ export type ServerEvent =
       worktrees: Record<string, AgentWorktree[]>;
       pause?: RunPause;
       schedule?: ConversationSchedule;
-    };
+    }
+  | { type: 'meeting'; meeting: MeetingView | null }
+  | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment };
 
 // ---------------------------------------------------------------------------
 // Provider settings, health and login
@@ -5069,18 +5073,76 @@ export interface LoginMethod {
   description: string;
 }
 
-// --- Voice input (whisper.cpp, on this computer) -----------------------------------
+// --- Voice input (local whisper.cpp or cloud OpenAI-compatible transcription API) ---
 
-/** Speech-recognition models users can pick from (multilingual ggml models of whisper.cpp). */
-export const VOICE_MODELS = ['base', 'small', 'large-v3-turbo-q5_0', 'large-v3-turbo', 'large-v3-q5_0'] as const;
-export type VoiceModelId = (typeof VOICE_MODELS)[number];
+/** Whether speech is transcribed locally with whisper.cpp or sent to a cloud model connection. */
+export const VOICE_MODES = ['local', 'cloud'] as const;
+export type VoiceEngineMode = (typeof VOICE_MODES)[number];
+
+/** Which OpenAI-compatible HTTP endpoint cloud speech transcription calls. */
+export const VOICE_CLOUD_APIS = ['auto', 'transcriptions', 'chat-audio'] as const;
+export type VoiceCloudApi = (typeof VOICE_CLOUD_APIS)[number];
+
+/** OpenAI cloud transcription models shown as quick picks when using the OpenAI connection. */
+export const VOICE_OPENAI_MODELS = ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'] as const;
+
+/** Speech-recognition models currently offered to users (multilingual and English ggml models of whisper.cpp). */
+export const VOICE_MODELS = ['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5'] as const;
+export type ActiveVoiceModelId = (typeof VOICE_MODELS)[number];
+
+/**
+ * Previously offered models kept for users who already downloaded them: they stay usable and
+ * removable while present on disk, and stay hidden once removed.
+ */
+export const LEGACY_VOICE_MODELS = ['base', 'large-v3-turbo', 'large-v3-q5_0'] as const;
+export type LegacyVoiceModelId = (typeof LEGACY_VOICE_MODELS)[number];
+
+/** Every known voice model ID (active and legacy). */
+export const ALL_VOICE_MODELS = [...VOICE_MODELS, ...LEGACY_VOICE_MODELS] as const;
+export type VoiceModelId = (typeof ALL_VOICE_MODELS)[number];
+
+export function isLegacyVoiceModel(id: VoiceModelId): id is LegacyVoiceModelId {
+  return (LEGACY_VOICE_MODELS as readonly string[]).includes(id);
+}
 
 /** `follow`: the UI language (zh-TW → Chinese written in Traditional characters, en → English). */
-export const VOICE_LANGUAGES = ['follow', 'auto', 'zh', 'en'] as const;
+export const VOICE_LANGUAGES = ['auto', 'follow', 'zh', 'en'] as const;
 export type VoiceLanguage = (typeof VOICE_LANGUAGES)[number];
 
 /** The longest recording that is transcribed, in seconds. */
 export const VOICE_MAX_SECONDS = 120;
+
+export interface VoiceCloudBackend {
+  /** `'openai'` or a custom OpenAI-compatible endpoint id from Settings → Members → Model connections. */
+  id: string;
+  label: string;
+  kind: 'openai' | 'endpoint';
+  /** True when ready to call (OpenAI key is set, or endpoint exists). */
+  configured: boolean;
+  /** Base URL of a custom OpenAI-compatible endpoint. */
+  baseUrl?: string;
+  /** Suggested transcription model ids for quick selection. */
+  models: string[];
+}
+
+export interface VoiceCloudStatus {
+  /** Selected model connection id (`'openai'` or a custom endpoint id). */
+  backend: string;
+  /** Selected transcription model id (e.g. `'gpt-4o-mini-transcribe'`, `'whisper-large-v3-turbo'`, `'gemini-2.5-flash'`). */
+  model: string;
+  /** Selected API format (`'auto'`, `'transcriptions'`, or `'chat-audio'`). */
+  api: VoiceCloudApi;
+  /** Effective API format used for requests after resolving `'auto'`. */
+  resolvedApi: Exclude<VoiceCloudApi, 'auto'>;
+  /** Available connections from Settings → Members → Model connections (`openai` + custom endpoints). */
+  backends: VoiceCloudBackend[];
+  /** True when the selected connection is configured and a model name is set. */
+  ready: boolean;
+  /** Display label of the active cloud destination (e.g. `'OpenAI'`, `'Groq'`, `'Gemini'`). */
+  label?: string;
+  /** Why cloud transcription cannot run yet (e.g. missing API key, deleted endpoint, missing model). */
+  problem?: string;
+}
 
 export interface VoiceModelInfo {
   id: VoiceModelId;
@@ -5089,6 +5151,12 @@ export interface VoiceModelInfo {
   downloaded: boolean;
   /** The model suggested for this computer. */
   recommended: boolean;
+  /** Hugging Face model page URL for reference. */
+  url: string;
+  /** Only transcribes English (language setting is overridden to English). */
+  englishOnly?: boolean;
+  /** Previously offered model shown only because it is already downloaded on disk. */
+  legacy?: boolean;
 }
 
 /**
@@ -5135,12 +5203,47 @@ export interface VoiceJobView {
   error?: string;
 }
 
-export interface VoiceStatus {
-  /** The engine is installed and the selected model is downloaded. */
+export type DiarizationJobStep = 'engine' | 'segmentation' | 'embedding' | 'check';
+
+export interface DiarizationJobView {
+  id: string;
+  state: LoginState;
+  steps: DiarizationJobStep[];
+  step: DiarizationJobStep;
+  received?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  startedAt: number;
+  finishedAt?: number;
+  log: string;
+  error?: string;
+}
+
+export interface DiarizationStatus {
+  /** Installed and enabled for meeting `them` audio. */
   ready: boolean;
+  /** User toggle in Voice settings. */
+  enabled: boolean;
+  /** Engine + segmentation model + embedding model are all present on disk. */
+  installed: boolean;
+  /** Whether a prebuilt sherpa-onnx archive exists for this platform/arch. */
+  supported: boolean;
+  /** Total download size in bytes when not yet installed. */
+  downloadSize?: number;
+  dir: string;
+  job?: DiarizationJobView;
+}
+
+export interface VoiceStatus {
+  /** Ready to transcribe using the currently selected mode (`local` or `cloud`). */
+  ready: boolean;
+  /** Active transcription mode. */
+  mode: VoiceEngineMode;
+  /** Cloud transcription configuration and readiness. */
+  cloud: VoiceCloudStatus;
   engine: VoiceEngineInfo;
   models: VoiceModelInfo[];
-  /** The selected model. */
+  /** The selected local model. */
   model: VoiceModelId;
   language: VoiceLanguage;
   /** `whisper-server` path set in Settings ('' = find it automatically). */
@@ -5152,12 +5255,19 @@ export interface VoiceStatus {
   job?: VoiceJobView;
   /** The engine process: started on first use, stopped after a while without use. */
   server: 'stopped' | 'starting' | 'running';
+  /** Optional local multi-speaker diarization (sherpa-onnx) for meeting notes. */
+  diarization?: DiarizationStatus;
 }
 
 export interface VoiceSettingsUpdate {
+  mode?: VoiceEngineMode;
+  cloudBackend?: string;
+  cloudModel?: string;
+  cloudApi?: VoiceCloudApi;
   model?: VoiceModelId;
   language?: VoiceLanguage;
   bin?: string;
+  diarization?: boolean;
 }
 
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------
@@ -5485,3 +5595,99 @@ export interface StepsWords {
 
 /** Why a name the user typed for a new file is not one (`fileNameProblem()` in `src/shared/fileNames.ts`). */
 export type FileNameProblem = 'empty' | 'separator' | 'dots' | 'control' | 'reserved' | 'git' | 'tooLong';
+
+// ---------------------------------------------------------------------------
+// Meeting notes (local live capture + transcript + scratch notes)
+
+/** Limits shared by the server and browser for local meeting capture and transcription. */
+export const MEETING_LIMITS = {
+  /** Maximum length of one audio piece sent to whisper.cpp (seconds). */
+  chunkSeconds: 30,
+  /** Maximum queued pieces per stream before the browser drops the oldest and records a gap. */
+  maxQueue: 12,
+  /** How long a recording lease lasts without renewal before the server pauses the meeting (ms). */
+  leaseMs: 35_000,
+  /** How often the capturing page renews its lease (ms). */
+  leaseRenewMs: 10_000,
+  /** Auto-stop after this much silence on all streams (ms). */
+  silenceStopMs: 5 * 60 * 1000,
+  /** Maximum continuous duration of one meeting (hours). */
+  maxHours: 4,
+  /** Maximum length of personal scratch notes ("My notes"). */
+  maxNotesChars: 40_000,
+  /** Maximum length of one context field (agenda / attendees). */
+  maxContextChars: 4_000,
+  /** Maximum characters of transcript injected into a turn prompt. */
+  maxTranscriptPromptChars: 24_000,
+  /** Maximum characters returned by one `meeting_transcript` tool call. */
+  maxToolChars: 16_000,
+  /** Maximum segments stored per meeting. */
+  maxSegments: 4_000,
+} as const;
+
+export type MeetingStatus = 'prep' | 'recording' | 'paused' | 'ended';
+export type MeetingStream = 'me' | 'them';
+export type MeetingSource = 'local' | 'import';
+export type MeetingAudioMode = 'dual' | 'tab' | 'mic-only' | 'system-only';
+export type MeetingPausedReason = 'user' | 'lease' | 'silence' | 'limit';
+export type MeetingSummaryRunner = 'team' | 'lead';
+export type MeetingSummaryTemplate = 'onepage' | 'decisions' | 'client';
+
+export interface MeetingContext {
+  time?: string;
+  link?: string;
+  attendees?: string;
+  agenda?: string;
+}
+
+export interface MeetingSegment {
+  id: string;
+  meetingId: string;
+  seq: number;
+  stream: MeetingStream;
+  speaker?: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  starred?: boolean;
+  /** Transcription fell behind and dropped audio for `[startMs, endMs]`. */
+  gap?: boolean;
+  createdAt: number;
+}
+
+export interface MeetingView {
+  id: string;
+  conversationId: string;
+  source: MeetingSource;
+  status: MeetingStatus;
+  title: string;
+  startedAt?: number;
+  endedAt?: number;
+  elapsedMs: number;
+  notes: string;
+  context: MeetingContext;
+  audioMode?: MeetingAudioMode;
+  captureScreen?: boolean;
+  pausedReason?: MeetingPausedReason;
+  segments: MeetingSegment[];
+  segmentCount: number;
+  starredCount: number;
+  updatedAt: number;
+  leaseExpiresAt?: number;
+}
+
+/** Minimal summary of the one meeting currently recording or paused on this server, for the global strip. */
+export interface ActiveMeetingSummary {
+  id: string;
+  conversationId: string;
+  title: string;
+  status: 'recording' | 'paused';
+  elapsedMs: number;
+  startedAt?: number;
+  updatedAt: number;
+}
+
+export interface MeetingSummaryRequest {
+  runner?: MeetingSummaryRunner;
+  template?: MeetingSummaryTemplate;
+}

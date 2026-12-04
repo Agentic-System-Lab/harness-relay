@@ -861,3 +861,62 @@ def Laws.widget_file_rejects_oversized(html, root):
       {==}
     case True{} True{}:
       {==}
+
+# --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
+
+def Laws.meeting_single_recording_lock():
+  {==}
+
+def Laws.meeting_lease_expiry_pauses_recording(sil):
+  {==}
+
+def Laws.meeting_silence_timeout_ends_recording():
+  {==}
+
+def Laws.meeting_paused_never_expires_on_lease(exp, sil):
+  {==}
+
+def Laws.meeting_tool_scoped_to_conversation(has):
+  {==}
+
+def Laws.meeting_audio_refused_at_segment_limit(st):
+  match st:
+    case Feat.MeetPrep{}:
+      {==}
+    case Feat.MeetRecording{}:
+      {==}
+    case Feat.MeetPaused{}:
+      {==}
+    case Feat.MeetEnded{}:
+      {==}
+
+def Laws.meeting_audio_refused_in_prep_and_ended(lim):
+  {==}
+
+def Laws.meeting_audio_refused_when_ended(lim):
+  {==}
+
+def Laws.meeting_audio_allowed_while_paused_flush():
+  {==}
+
+def Laws.voice_cloud_ready_without_local_engine():
+  {==}
+
+def Laws.voice_cloud_requires_backend(le, lm, cm):
+  {==}
+
+def Laws.voice_cloud_requires_model(le, lm, cb):
+  match cb:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.voice_cloud_explicit_transcriptions_overrides(mh, mm):
+  {==}
+
+def Laws.voice_cloud_explicit_chat_audio_overrides(mh, mm):
+  {==}
+
+def Laws.voice_cloud_multimodal_host_auto_uses_chat_audio(mm):
+  {==}

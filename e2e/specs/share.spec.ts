@@ -257,6 +257,27 @@ test.describe('sharing as a secret gist', () => {
     await expect(fold.getByRole('button')).toHaveCount(0);
     await expect(fold.getByRole('checkbox')).toHaveCount(0);
     await shared.page.close();
+
+    // Expanded on screen before sharing: the shared page starts open and still folds and unfolds from its line.
+    await page.locator('.plan-card.plan-folded .plan-unfold').click();
+    await expect(page.locator('.plan-card.plan-folded')).toHaveCount(0);
+    await expect(page.locator('.plan-card .plan-members')).toBeVisible();
+    const openDialog = await shareChat(page);
+    await openDialog.getByRole('button', { name: /^Create (share )?link$/ }).click();
+    await expect.poll(gists).toHaveLength(2);
+    const sharedOpen = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gists()[1]!));
+    const openFold = sharedOpen.frame.locator('details.plan-share-fold');
+    const openLine = openFold.locator('summary');
+    await expect(openFold.locator('.plan-members')).toContainText('@Claude');
+    await expect(openLine).toContainText('Hide', { useInnerText: true });
+    await expect(openLine).not.toContainText('View team', { useInnerText: true });
+    await openLine.click();
+    await expect(openFold.locator('.plan-members')).toBeHidden();
+    await expect(openLine).toContainText('View team', { useInnerText: true });
+    await openLine.click();
+    await expect(openFold.locator('.plan-members')).toContainText('@Claude');
+    await expect(openFold.getByRole('button')).toHaveCount(0);
+    await sharedOpen.page.close();
   });
 
   test('a card still waiting for a decision goes into the copy grey, with its buttons disabled and nothing it held, under the copy’s info bar', async ({

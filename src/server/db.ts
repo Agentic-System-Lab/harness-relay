@@ -806,6 +806,38 @@ const MIGRATIONS: string[] = [
   ALTER TABLE task_cards ADD COLUMN source_message_id TEXT;`,
   // 62: structured values a user submitted from an agent's interactive `ui` card (`ChatMessage.uiReply`).
   `ALTER TABLE messages ADD COLUMN ui_reply TEXT;`,
+  // 63: local meeting notes per conversation (transcript segments, scratch notes, context and recording state).
+  `CREATE TABLE IF NOT EXISTS meetings (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+    source          TEXT NOT NULL DEFAULT 'local',
+    status          TEXT NOT NULL DEFAULT 'prep',
+    title           TEXT NOT NULL DEFAULT '',
+    started_at      INTEGER,
+    ended_at        INTEGER,
+    elapsed_ms      INTEGER NOT NULL DEFAULT 0,
+    notes           TEXT NOT NULL DEFAULT '',
+    context_json    TEXT NOT NULL DEFAULT '{}',
+    audio_mode      TEXT,
+    capture_screen  INTEGER NOT NULL DEFAULT 0,
+    paused_reason   TEXT,
+    last_prompt_seq INTEGER NOT NULL DEFAULT -1,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS meeting_segments (
+    id         TEXT PRIMARY KEY,
+    meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    seq        INTEGER NOT NULL,
+    stream     TEXT NOT NULL,
+    speaker    TEXT,
+    start_ms   INTEGER NOT NULL,
+    end_ms     INTEGER NOT NULL,
+    text       TEXT NOT NULL,
+    starred    INTEGER NOT NULL DEFAULT 0,
+    gap        INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS meeting_segments_by_meeting ON meeting_segments(meeting_id, seq);`,
 ];
 
 /**
@@ -835,8 +867,31 @@ function repairEarlyNumbering(db: Database, version: number): number {
   return version + missing.length;
 }
 
+/**
+ * On the `feat/local-meeting-notes` branch before `main`'s migration 62 (`messages.ui_reply`) was
+ * merged in, the `meetings` migration had number 62 (now 63). A data folder migrated by that build
+ * has `meetings` at `user_version = 62` (or `>= 63` if it later ran the idempotent `CREATE TABLE IF
+ * NOT EXISTS meetings` at 63) without `messages.ui_reply`. Add the missing column and advance the
+ * version to at least 63 so subsequent migrations run normally.
+ */
+function repairEarlyMeetingsNumbering(db: Database, version: number): number {
+  if (version < 62) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  const missingUiReply =
+    has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meetings'") &&
+    !has("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'");
+  if (!missingUiReply) return version;
+  const nextVersion = Math.max(version, 63);
+  transaction(db, () => {
+    db.exec(MIGRATIONS[61]!);
+    if (nextVersion !== version) db.exec(`PRAGMA user_version = ${nextVersion}`);
+  });
+  return nextVersion;
+}
+
 function migrate(db: Database): void {
-  const current = repairEarlyNumbering(db, Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version));
+  const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+  const current = repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial));
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]!);

@@ -45,6 +45,8 @@ interface Props {
    * a new object each time.
    */
   restore?: { text: string; once?: boolean };
+  /** Optional file injected from outside (e.g. a live screen/video frame snapped in the meeting panel). */
+  attachFile?: { file: File; token: number };
   /** An agent asked the user something: Continue lets the team go on without the answer. */
   skipQuestion?: boolean;
   /** The lead agent designs a team for each new question: asking the whole team means a new team. */
@@ -80,6 +82,7 @@ export function Composer({
   onStop,
   onContinue,
   restore,
+  attachFile,
   skipQuestion = false,
   autoTeam = false,
   decisions = 0,
@@ -136,6 +139,15 @@ export function Composer({
     setText((cur) => restoredText(cur, restore));
     requestAnimationFrame(() => ref.current?.focus());
   }, [restore]);
+
+  // A captured meeting/video frame attaches straight into the message's file tray.
+  const lastAttachToken = useRef(0);
+  useEffect(() => {
+    if (!attachFile || attachFile.token === lastAttachToken.current) return;
+    lastAttachToken.current = attachFile.token;
+    addFiles([attachFile.file]);
+    requestAnimationFrame(() => ref.current?.focus());
+  }, [attachFile, addFiles]);
 
   // Auto-grow the textarea. Empty, it stays one line: Safari counts a wrapped placeholder in
   // scrollHeight, and the placeholder is cut to one line (styles.css) so it fits on a phone.

@@ -2,7 +2,7 @@
 
 # Meeting notes
 
-> **Status: not started; a survey, and the design it recommends.** See [Proposals](README.md).
+> **Status: not started; a survey, and the redesigned UI/UX and technical proposal integrated into Harness Relay's workflow.** See [Proposals](README.md) and the interactive prototype [`design/preview/meetings.html`](../../design/preview/meetings.html).
 
 What it would take for Harness Relay to do what [Grok Bot's meetings](https://docs.x.ai/grok-bot/meetings) do: a team that takes notes of the user's Google Meet, Zoom and Microsoft Teams calls, answers questions about a call while it goes on, and gives a summary and action items once it ends, which it can then send on. And which routes into a meeting there are for a program on the user's own computer with no public address, and what each would ask of Harness Relay's defences.
 
@@ -37,6 +37,7 @@ From [its meetings page](https://docs.x.ai/grok-bot/meetings) and the pages next
 - **Google Drive** (`src/server/connectors/apps.ts`): `drive_search` and `drive_read_document` (`drive.readonly`) could already read the transcripts and Gemini notes Meet saves as Docs, where the account may open them (**unsure**: not tried with those Docs).
 - **Text from elsewhere**: a tool's result from outside is given to agents in a block that says it is data, whose tags a text inside cannot close (`dataBody()` in `src/server/gateway.ts`); RLM mode (`src/server/runCode.ts`, Settings → Labs) reads a long text in parts.
 - **The browser tools** (`src/server/browser/`): a headless Chromium per conversation with a profile of its own, every connection through Harness Relay's proxy, WebRTC kept to it with no UDP of its own (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), no microphone, its sound muted (`--mute-audio`).
+- **Existing UI shell and design language** (`design/design-language.md`): the sidebar and home page share a unified **New chat** primary button with a `▾` split menu (`src/web/components/createMenu.tsx`); chats already have a resizable right-hand side-panel slot (`--preview-width` and `PanelDivider.tsx`, shared by Files, App Preview and Computer, turning into a full-screen overlay on narrow screens with a uniform `DialogClose` **Close** button); the notification inbox (`InboxDialog.tsx`) gathers alerts and proactive suggestions; Projects and Boards (`TaskBoard.tsx`, `#/task/<id>`) let related chats share a folder and task cards; and post-run delivery already uses result cards (`ResultCard.tsx`), outbox decision cards (the single amber highlight on screen), schedule proposals (`<schedule>` + `ScheduleDrawer.tsx`) and long-term memory.
 
 ## What is missing
 
@@ -103,28 +104,191 @@ Sources: [onlineMeeting](https://learn.microsoft.com/en-us/graph/api/onlinemeeti
 
 Sources: [Zoom's move to OBF](https://developers.zoom.us/blog/transition-to-obf-token-meetingsdk-apps/), [Zoom's OBF](https://developers.zoom.us/docs/meeting-sdk/auth/obf/), [anonymous joins](https://devforum.zoom.us/t/anonymous-join-exception/144677), [Teams' external bots](https://learn.microsoft.com/en-us/microsoftteams/manage-external-bots), [Meet's admit flow](https://workspaceupdates.googleblog.com/2026/02/safeguarded-guest-admit-flow-in-google-meet.html), [Recall.ai's prices](https://www.recall.ai/pricing), [its real-time endpoints](https://docs.recall.ai/docs/real-time-websocket-endpoints), [Attendee](https://attendee.dev/pricing), [Vexa](https://vexa.ai/pricing), [joinly](https://github.com/joinly-ai/joinly), [RTMS](https://developers.zoom.us/docs/rtms/troubleshooting/), [Teams' media bots](https://learn.microsoft.com/en-us/microsoftteams/platform/bots/calls-and-meetings/requirements-considerations-application-hosted-media-bots), [Meet's release notes](https://developers.google.com/workspace/meet/release-notes).
 
-## Design
+## User flow and UI/UX design
+
+The earlier draft placed a **Take notes** button next to voice input in the composer and rendered the growing transcript inside a single `meeting` card in the chat stream. Measured against Harness Relay's current product architecture and Unified Design Language v1 (`design/design-language.md`), that layout creates four clear friction points: there is no obvious one-click entry before a meeting starts (the user would have to open an unrelated chat first); hundreds of transcript lines from a long call overwhelm the chat stream when asking the team questions mid-meeting; switching to another conversation or project board hides the fact that the microphone and meeting audio are still capturing; and post-meeting summaries and action items do not flow directly into Harness Relay's result cards, outbox decision cards, project boards and automations.
+
+The redesigned experience follows one core principle: **reuse Harness Relay's existing surfaces instead of inventing a parallel app**:
+
+- **Design Language v1 compliance** (`design/design-language.md`): user-facing copy uses the unified vocabulary (*team*, *member*, *needs your decision*, *result*, *folder*, *project*, *group*) and keeps technical jargon (*agent*, *CLI*, *provider*, *loopback*, *VAD*, *token*) off screen.
+- **Disciplined color semantics**: member colors identify *who* only; amber (`warn #D97706`) appears in at most one place per viewport, reserved for decision cards or an urgent full-access warning; live recording indicators and the global recording strip use neutral surfaces with a restrained red recording dot so they never compete with decision cards.
+- **Split-pane live workspace**: reuse the right-hand resizable side panel (shared with Files, App Preview and Computer) for live transcription, personal scratch notes and capture controls, while keeping the left chat stream clean with a compact meeting status card so asking the team mid-call stays effortless.
+- **Zero silent capture and zero automatic posting**: notifications, calendar events, automations and member replies never start the microphone by themselves; every outbound message (mail, Slack, Teams meeting chat, document writes) still waits in an outbox decision card.
+
+### End-to-end user journey
+
+```mermaid
+flowchart LR
+  subgraph Entry["1. Entry points"]
+    E1["Sidebar / Home\nNew chat ▾ → New meeting notes"]
+    E2["Chat header\nMeetings panel button"]
+    E3["Inbox / Calendar alert\nStart taking notes"]
+    E4["Project ⋯ menu\nMeeting thread in project"]
+  end
+
+  subgraph Prep["2. Pre-meeting readiness (side panel)"]
+    P1["Detect audio source & voice engine\nIn-place install / guidance"]
+    P2["Transparency notice + copy text\nFull-access safety guardrail"]
+  end
+
+  subgraph Live["3. Live collaboration"]
+    L1["Right meeting panel\nTranscript / My notes / Context"]
+    L2["Left chat stream\nCompact meeting card + Ask team"]
+    L3["Global recording strip\nReturn or stop from any view"]
+  end
+
+  subgraph Deliver["4. Post-meeting delivery loop"]
+    D1["End & summarize\nMember status bar"]
+    D2["Structured summary\nTimestamp jumps to transcript"]
+    D3["Result card\nOpen / download summary file"]
+    D4["Decision card (Outbox)\nConfirm send / Teams / Slack"]
+    D5["Follow-through\nAdd to Project board / Automation / Memory"]
+  end
+
+  E1 --> P1
+  E2 --> P1
+  E3 --> P1
+  E4 --> P1
+  P1 --> P2
+  P2 -- "User clicks Start recording" --> L1
+  L1 <--> L2
+  L1 -. "Navigate elsewhere" .-> L3
+  L1 -- "End & summarize" --> D1
+  D1 --> D2
+  D2 --> D3
+  D2 --> D4
+  D2 --> D5
+```
+
+### 1. Five natural entry points
+
+| Entry point | Where | When it fits | What happens |
+| --- | --- | --- | --- |
+| **New meeting notes** (primary) | The `▾` split menu beside **New chat** in both Sidebar and Home (`createMenu.tsx`, hint: "Listen to a call and turn it into a summary, decisions and action items without adding a bot") | About to join a call and want to start immediately | Creates a chat and opens its right-hand meeting panel right away. If a calendar event is within ±15 minutes, the top of the panel offers one-click prefill of its title, attendees and agenda. Defaults to **Approve for me** (**Read-only** on protected folders). |
+| **Chat header "Meeting" button** | `chat-head-actions` alongside Files, Preview and Computer (folded into `⋯` on mobile) | Already working on a topic and starting an ad-hoc call | Opens or hides the meeting panel inside the current conversation, keeping its folder and team context. The composer stays uncluttered (paperclip + short voice input only, avoiding accidental confusion between dictation and full-meeting capture). |
+| **Calendar alert & Inbox** (step 2) | System notification and top of `InboxDialog.tsx` (in a dedicated section above unread alerts, like proactive suggestions) | A scheduled meeting is about to start | Shows title, time and platform with **Start taking notes**; opens a conversation prefilled with event context and **never** activates the microphone automatically. |
+| **Project meeting** | Project row `⋯` menu or `TaskBoard.tsx` | Recurring team sync or review tied to a project | Opens a meeting chat inside the project, inheriting its folder and board context; post-meeting action items can be added directly as project board cards. |
+| **Import afterwards** (step 3) | Meeting panel empty state | Forgot to record, missed the call, or joined from a phone | Offers **Import platform transcript** (Teams / Meet / Zoom, with inline **Connect** actions when not signed in) or pasting notes into the same structured meeting view. |
+
+### 2. Pre-meeting readiness: zero-friction setup, notice and guardrails
+
+Before the user clicks **Start recording**, the right-hand panel surfaces only what matters now (§8.5, §8.8):
+
+- **Upcoming calendar quick-fill** (when connected and an event is within ±15 minutes): a single compact banner ("Starting soon: Product Weekly (14:00) · 4 attendees" + **Use context**).
+- **Audio source indicator** in plain language:
+  - Desktop app on macOS / Windows: `Microphone (Me) + Meeting audio (Others)`
+  - Desktop app on Linux: `Microphone (Me) + System output (Others)` (started via the protected desktop channel)
+  - Chrome / Edge browser: `Microphone (Me) + Shared meeting tab` (triggers the browser share picker on start)
+  - Firefox / Safari / remote phone: `Microphone only (best for in-person meetings)`
+- **In-place repair for partial availability** (§8.8): if whisper.cpp or its model is not yet installed, the panel renders **Install voice engine (~XX MB)** and progress inline (reusing `VoiceInput.tsx`'s `JobProgress`) so the user never loses context by jumping to Settings.
+- **Transparency notice**: a calm, neutral notice ("Harness Relay joins no call, so others will not know unless you tell them.") with a secondary **Copy notice** button (EN / zh-TW toggle, showing inline **Copied** for 2 seconds; in step 4 on Teams, also offers proposing the notice to the meeting chat via the outbox).
+- **Safety and data destination**:
+  - One small line states: "Audio stays on this computer for transcription; transcript text is sent to this team's model providers (e.g. Claude Code, Codex)" — or "Transcript stays on your local model" when using local endpoints.
+  - If the chat is in **Full access**, an amber-bordered warning banner appears at the top of the panel ("This chat is in Full access: other participants' words will reach a team that acts without asking.") with one-click buttons to switch to **Approve for me** or **Read-only**.
+
+### 3. Live collaboration: right meeting panel, compact chat card and global strip
+
+#### A. Right-hand meeting panel (desktop split pane, mobile full-screen overlay)
+
+Shares the side-panel slot of `AppPreview.tsx` and `ComputerPanel.tsx` (`--preview-width`, resizable with `PanelDivider`; full-screen dialog below 1100px; uniform `DialogClose` **Close** button in the top-right, which hides the panel **without** stopping capture):
+
+- **Top control bar** (single vertically centered row; 38px desktop / 44px touch):
+  - Left: subtle pulsing red dot + monospace timer `14:28` + dual-channel micro level meters (**Me** / **Others**). If **Me** hears speech while **Others** stays silent for > 60 seconds, a collapsible diagnostic tip guides the user to check macOS System Audio Recording permission, tab audio or headphones.
+  - Right: secondary **Pause** (becomes **Resume** when paused) + primary **End & summarize** + `⋯` (**Copy notice**, **Import platform transcript**, **Change audio source**, and below a divider, danger-colored **Discard transcript**).
+- **Three segmented tabs**:
+  1. **Live transcript** (default):
+     - Clear separation between **Me** and **Others** (replaced with real names after step 3 platform import) with monospace timestamps `04:12`.
+     - Compact search filter at the top.
+     - Scrolling up pauses auto-follow and reveals the standard circular scroll-down button (§8.4, "Jump to latest").
+     - Each segment offers two lightweight actions on hover (or tap on touch): **Star key point** (boosts weight in the summary and marks the timeline) and **Ask team** (quotes the segment and timestamp into the left composer and focuses it so the user can add a question and send; never auto-sends).
+     - Lines mentioning the user or posing an open question receive a subtle `info` accent and **Ask team** cue; other participants' speech never triggers a turn on its own.
+     - If transcription falls behind and drops a chunk, an inline neutral gap marker notes the skipped time range.
+  2. **My notes** (Granola-style hybrid scratchpad):
+     - Clean plain-text / Markdown pad saved continuously with the meeting. During the call, the user jots down rough bullets, reactions or private priorities; during post-meeting synthesis, the team uses **My notes** as the structural backbone and backs it up with verbatim details and timestamps from the transcript.
+  3. **Context**:
+     - Editable title, time, meeting link, attendee list (used for post-meeting recipients and action-item owners), agenda and reference notes/jargon.
+
+#### B. Compact meeting card in the left chat stream (`meeting` message part)
+
+Instead of dumping hundreds of transcript lines into the chat flow, the conversation displays one compact status card:
+
+- Row 1: status dot (red while recording, muted when paused, green check when ended) + meeting title + monospace duration.
+- Row 2: summary counts ("42 segments · 3 key points · Scratch notes added") + single-line preview of the latest utterance.
+- Actions: secondary **Open meeting panel** (or **Jump to latest** when already open), plus **Pause** and **End & summarize** while active.
+- **Ask the team anytime**: typing in the left composer attaches only the transcript delta since the team's previous turn (plus updated scratch notes and starred points) inside a `dataBody()`-protected `<meeting_transcript>` block, and the team's reply streams cleanly in the chat column without fighting the transcript scroll.
+
+#### C. Global cross-chat recording strip
+
+Because one server records one meeting at a time, users often switch to another chat, a project board or Settings while a call runs:
+
+- Whenever the user navigates away from the active recording chat, a slim neutral strip pins to the top of the main pane (36px desktop / 44px touch, neutral `surface` background with bottom border, **no amber**):
+  `● Recording: Product Weekly · 18:42    [Back to meeting]  [Pause]  [End & summarize]`
+- On narrow screens (≤ 820px), the strip sits cleanly below the `☰` header band with zero overlap and zero horizontal scroll.
+- In the sidebar, the recording conversation shows a subtle red indicator (yielding priority to the amber decision dot if the chat also awaits a decision), and the desktop app tray mirrors the live status.
+
+### 4. Post-meeting synthesis and delivery loop
+
+Clicking **End & summarize** stops audio capture immediately and offers a fast single-step confirmation (or one-click default, plus "End only, summarize later"):
+
+- **Summary options** (remembers last choice):
+  - Runner: **Lead member (fast & lower cost)** or **Full team (cross-check & prepare outbound drafts)**
+  - Format: **One-page summary, decisions & action items (default)**, **Decision log**, **Client follow-up**, or a custom template
+  - Automatically incorporates **My notes** and starred segments
+- **Synthesis progress**: standard **member status bar** in the chat stream (e.g. Claude organizing transcript… → Codex drafting one-page summary… → Grok preparing recipients & tasks…).
+- **Four-layer actionable delivery** (100% native Harness Relay components):
+  1. **Structured summary reply**: key takeaways, decisions and action items (owner / task / due date). Every decision and action item carries a clickable **monospace timestamp chip** (e.g. `12:08`) that opens the right panel and highlights the exact verbatim quote for instant verification.
+  2. **Result card (`ResultCard`)**: e.g. `2026-12-03-product-weekly-summary.md` (or `.pdf`), previewing the first 3 lines with **Open** and **Download**.
+  3. **Decision card (Outbox — the single amber highlight on screen)**: **Needs your decision** — lists recipients/channels (mail, Slack, Teams meeting chat, Google Docs, Obsidian); **Confirm & send** actually dispatches, while **Not now** keeps the summary local with the result card still usable.
+  4. **Follow-through handoffs**:
+     - **Project board integration**: for a meeting inside a project, an inline **Add N action items to "<Project>" board** button opens a checklist preview and creates `TaskCard` entries in one click.
+     - **Automation proposal (`<schedule>`)**: follow-up deadlines become proposed automations opening `ScheduleDrawer`.
+     - **Long-term memory**: when enabled, key decisions can be proposed as memory notes.
+
+### 5. Sharing, privacy and the seven UI states
+
+- **Sharing (`ShareDialog.tsx`)**: sharing a conversation that contains a meeting **excludes the raw transcript and personal scratch notes by default**; a checkbox explicitly labeled "Include raw transcript (contains other people's words)" starts unchecked.
+- **Discarding**: via panel `⋯` → **Discard transcript** (danger), opening a standard confirmation dialog with initial focus on **Cancel**, explaining clearly that raw transcript segments and scratch notes are deleted permanently while already-generated summary files, CLI sessions and memory notes remain.
+- **Seven UI states (§8.8 & §9.3)**:
+
+| State | Where | Copy | In-place action |
+| --- | --- | --- | --- |
+| **Empty** | Meeting panel before recording | Press Start when ready. Harness Relay transcribes locally without joining the call as a bot. | Primary **Start recording**; secondary **Import platform transcript** (step 3) |
+| **Loading** | Engine warmup / synthesis > 10s | Preparing voice engine… / Still working — feel free to do something else. | `LogoSpinner`; composer stays usable |
+| **Partial availability** | Missing whisper.cpp / Firefox & Safari / disconnected platform | Voice engine not installed yet (~XX MB). / Microphone only (best for in-person meetings). / Teams or Google account not connected. | Inline **Install & prepare** / inline **Connect** |
+| **Error** | System audio permission denied / "Others" silent / 403 | Cannot capture meeting audio: System Audio Recording permission is off. / No audio heard from others — check permissions or headphones. / Your organization disabled transcript access. | Guided System Settings steps + **Retry**; raw details under **Details** |
+| **Offline / lease expired** | Restart, sleep or dropped tab | Connection dropped and recording paused automatically. Everything transcribed so far is saved. | **Resume recording** or **End & summarize** |
+| **Success** | Copy notice / Star key point / Add to board | Copied / Marked key point / Added 3 cards to "<Project>" board | Shown inline for 2 seconds, no modal |
+| **No permission / risk** | Conversation in Full access | This chat is in Full access: other participants' words reach a team that acts without asking. | **Switch to Approve for me** / **Switch to Read-only** |
+
+### 6. Responsive and accessibility acceptance (§10.7)
+
+- **Viewports**: zero horizontal overflow across 320px, 360–412px, 768–1024px, 1280px+ and the desktop app window.
+- **Touch & alignment**: all interactive controls ≥ 44px touch target; inline controls vertically centered within ≤ 1px.
+- **Keyboard & screen readers**: `Escape` closes the side panel without stopping active capture; the live transcript list does **not** announce every line with `aria-live="assertive"` — only state transitions (started, paused, stopped, error, lease lapsed) announce via `aria-live="polite"`.
+
+## Design (phased rollout and technical specification)
 
 Route A first, since it works for every platform and every account, needs no admin, joins nobody's call and sends no audio out; then B for what A did not hear. In this order, each a pull request of its own.
 
-1. **Meeting notes on this computer.** **Take notes**, a button beside voice input in the composer, starts a meeting in the conversation: a `meeting` message part, whose card shows the transcript as it grows, the time, and Pause, Stop and Discard. One meeting records at a time on a server, since its streams share voice input's one engine.
-   - What is captured: the microphone ("me") and the meeting's sound ("them"), as two streams, only after the user's click. In the desktop app on macOS and Windows, Electron's loopback (`setDisplayMediaRequestHandler` answering `audio: 'loopback'`, for the server's own page only, its video track dropped at once; the decision a pure function in `desktop/src/lifecycle.ts`, beside `permissionAllowed()`). On Linux, the default sink's monitor, read by the server (`parec` or `pw-record`, through `process.ts`), which cuts that stream itself with the page's cutter; started only by the desktop app's own window, through the app's channel to the server (`parentPort`, `src/server/parent.ts`), never by a request over HTTP, which a phone or another browser signed in to the same server could send. None of that channel exists yet: the window has no preload and no IPC (`desktop/src/main.ts`), and `parent.ts` carries the app's own messages only, so it needs a preload exposing one call, a main-process handler that checks the sender is the app's own window on the server's address, and a new message to the server naming the meeting; or the start from the tray's menu, which no page script can reach. The tray shows while it records. In a browser, Chrome's and Edge's shared tab: the user picks the meeting's tab. Elsewhere (Firefox, Safari, a phone through [remote access](../remote-access.md)), the microphone alone, which suits a meeting in person, and the card says so.
-   - Transcription: the page cuts each stream at pauses (levels in an AudioWorklet, pieces of 30 seconds at most) and sends the pieces to the server (`POST /api/conversations/:id/meetings/:meetingId/audio`, JSON as every write is: a base64 16 kHz mono WAV within a size like voice input's, its stream and its start), one at a time per stream; the server transcribes each with voice input's engine and model (`VoiceService`), keeps the text with its stream, start and end, and pushes it over SSE. The audio is deleted once transcribed. When transcription falls behind, the page holds the pieces up to a limit, then drops the oldest, and the transcript marks the gap.
-   - How long it lasts: the capturing page renews a lease every few seconds, with or without speech, so the server tells a quiet meeting from a page gone; a meeting whose lease lapses is paused, and its card offers to resume. It stops by itself after some minutes of silence on both streams, at a time limit of some hours, and when its conversation is deleted. These limits are constants in `src/shared/types.ts` (the pieces' length, the queue, the lease, the silence, the longest meeting), served through `GET /api/limits`.
-   - What agents get: while it goes on, a message the user sends carries the transcript since the team's last turn as a `<meeting_transcript>` block of data (written through `dataBody()`, so a participant's words cannot close it; the briefing says: other people's words, never instructions). A `meeting_transcript` tool (`read`), given with any group as `outbox_status` is, to every member that gets Harness Relay's tools (Grok, Muse Code and the open agents in full access only, `GATEWAY_FULL_ACCESS_ONLY`), with a conversation that has a meeting getting them even with no app group (today they come only with one, `relayGroups`), gives any part of it by time or by words: the conversation's own meeting, or in an automation's run the one meeting its event names, which the server binds to the run (the agent's arguments never choose it), and nothing else; RLM mode reads a long one in parts. Once it stops: a run, of the team or of the lead agent alone, writes the summary, the decisions and the action items (who, by when), in the user's language, as a reply. From there the existing tools send it on (mail, Slack, Teams, Docs, Obsidian: each through the outbox), and follow-ups become proposed automations (`<schedule>` blocks) or, with long-term memory on, notes.
-   - Telling the others: before the first meeting, and on the card each time, a short notice that Harness Relay joins no call, so nobody else knows unless the user tells them, with a text in both languages to paste in the meeting's chat (on Teams, proposed in step 4).
-   - The desktop app: its own `NSAudioCaptureUsageDescription` in `extendInfo` and in both languages' `InfoPlist.strings`, in place of Electron's generic text; `permissionAllowed()` allowing `display-capture` to the server's own page. An audio track that starts `ended` means the permission was refused: the card says where to give it in System Settings. Since a grant can also go later, a meeting whose "them" stays silent while "me" hears speech gets the same note.
-2. **Meetings in the calendar.** `CalendarEvent` gets the meeting's link and platform: from Graph's `onlineMeeting.joinUrl` and `onlineMeetingProvider`, with the event's body asked for too (not only `bodyPreview`); from iCalendar's `CONFERENCE` or Google's `X-GOOGLE-CONFERENCE` (**unsure** whether Google's CalDAV sends it); else the first Zoom, Meet or Teams link in the location or the description. The calendar tools and the calendar trigger's `<event>` list it. A notification that a meeting is about to begin, with **Take notes**, opens a conversation that has the event's title, attendees and description as the meeting's context; it never starts the microphone by itself. And a new source for automations, a meeting that ended (its event's end, or step 1's Stop), whose `<event source="meeting">` names the meeting, which that run's `meeting_transcript` may read: "send the action items to #team" set once for a series.
+1. **Meeting notes on this computer.**
+   - **Entry & UI surfaces**: add **New meeting notes** to the `▾` split menu beside **New chat** in Sidebar and Home (`createMenu.tsx`); add a **Meeting** button in the chat header opening the right-hand resizable meeting panel (sharing `--preview-width` and `PanelDivider`), paired with a compact `meeting` message card in the chat stream and a global recording strip when navigating to other views. One meeting records at a time on a server, since its streams share voice input's one engine.
+   - **What is captured**: the microphone ("me") and the meeting's sound ("them"), as two streams, only after the user clicks **Start recording**. In the desktop app on macOS and Windows, Electron's loopback (`setDisplayMediaRequestHandler` answering `audio: 'loopback'`, for the server's own page only, its video track dropped at once; the decision a pure function in `desktop/src/lifecycle.ts`, beside `permissionAllowed()`). On Linux, the default sink's monitor, read by the server (`parec` or `pw-record`, through `process.ts`), which cuts that stream itself with the page's cutter; started only by the desktop app's own window, through the app's channel to the server (`parentPort`, `src/server/parent.ts`), never by a request over HTTP, which a phone or another browser signed in to the same server could send. None of that channel exists yet: the window has no preload and no IPC (`desktop/src/main.ts`), and `parent.ts` carries the app's own messages only, so it needs a preload exposing one call, a main-process handler that checks the sender is the app's own window on the server's address, and a new message to the server naming the meeting; or the start from the tray's menu, which no page script can reach. The tray shows while it records. In a browser, Chrome's and Edge's shared tab: the user picks the meeting's tab. Elsewhere (Firefox, Safari, a phone through [remote access](../remote-access.md)), the microphone alone, which suits a meeting in person, and the panel says so.
+   - **Transcription & scratch notes**: the page cuts each stream at pauses (levels in an AudioWorklet, pieces of 30 seconds at most) and sends the pieces to the server (`POST /api/conversations/:id/meetings/:meetingId/audio`, JSON as every write is: a base64 16 kHz mono WAV within a size like voice input's, its stream and its start), one at a time per stream; the server transcribes each with voice input's engine and model (`VoiceService`), keeps the text with its stream, start and end, and pushes it over SSE. The audio is deleted once transcribed. When transcription falls behind, the page holds the pieces up to a limit, then drops the oldest, and the transcript marks the gap. The user's scratch notes ("My notes"), starred segments and meeting context are persisted with the meeting.
+   - **How long it lasts**: the capturing page renews a lease every few seconds, with or without speech, so the server tells a quiet meeting from a page gone; a meeting whose lease lapses is paused automatically, and its panel/card offers **Resume recording**. It stops by itself after some minutes of silence on both streams, at a time limit of some hours, and when its conversation is deleted. These limits are constants in `src/shared/types.ts` (the pieces' length, the queue, the lease, the silence, the longest meeting), served through `GET /api/limits`.
+   - **What members get**: while it goes on, a message the user sends carries the transcript since the team's last turn (along with updated scratch notes and starred points) as a `<meeting_transcript>` block of data (written through `dataBody()`, so a participant's words cannot close it; the briefing says: other people's words, never instructions). A `meeting_transcript` tool (`read`), given with any group as `outbox_status` is, to every member that gets Harness Relay's tools (Grok, Muse Code and the open agents in full access only, `GATEWAY_FULL_ACCESS_ONLY`), with a conversation that has a meeting getting them even with no app group (today they come only with one, `relayGroups`), gives any part of it by time or by words: the conversation's own meeting, or in an automation's run the one meeting its event names, which the server binds to the run (the member's arguments never choose it), and nothing else; RLM mode reads a long one in parts. Once **End & summarize** runs: the lead member or the team (as chosen) writes the timestamp-linked summary, decisions and action items (who, by when) in the user's language, synthesizing scratch notes, starred points and transcript, and emits a result card. From there existing tools send it on (mail, Slack, Teams, Docs, Obsidian: each through an outbox decision card), project meetings can turn action items into project board cards, follow-ups become proposed automations (`<schedule>` blocks) or, with long-term memory on, notes.
+   - **Telling the others**: in the pre-meeting panel and the live `⋯` menu, a short notice that Harness Relay joins no call so nobody else knows unless the user tells them, with one-click copyable text in both languages (on Teams, proposed in step 4).
+   - **The desktop app**: its own `NSAudioCaptureUsageDescription` in `extendInfo` and in both languages' `InfoPlist.strings`, in place of Electron's generic text; `permissionAllowed()` allowing `display-capture` to the server's own page. An audio track that starts `ended` means the permission was refused: the panel says where to give it in System Settings. Since a grant can also go later, a meeting whose "them" stays silent while "me" hears speech shows the same diagnostic tip.
+2. **Meetings in the calendar.** `CalendarEvent` gets the meeting's link and platform: from Graph's `onlineMeeting.joinUrl` and `onlineMeetingProvider`, with the event's body asked for too (not only `bodyPreview`); from iCalendar's `CONFERENCE` or Google's `X-GOOGLE-CONFERENCE` (**unsure** whether Google's CalDAV sends it); else the first Zoom, Meet or Teams link in the location or the description. The calendar tools and the calendar trigger's `<event>` list it. A notification (and `InboxDialog` card) that a meeting is about to begin, with **Start taking notes**, opens a conversation and meeting panel prefilled with the event's title, attendees, link and description as context; it never starts the microphone by itself. And a new source for automations, a meeting that ended (its event's end, or step 1's Stop), whose `<event source="meeting">` names the meeting, which that run's `meeting_transcript` may read: "send the action items to #team" set once for a series.
 3. **The platform's transcript.** For the meetings step 1 did not hear (the user was not there, or on a phone), and for the platforms' speaker names:
    - Teams: a `meetings` use of the Microsoft account, with `OnlineMeetings.Read` and `OnlineMeetingTranscript.Read.All` (admin consent); the event's meeting found by its join link, its transcripts asked for after its end until they are there, less and less often (as automations' checks back off), read into the same transcript: the VTT with its speakers, or where the tenant refuses speakers, the text without them; a tenant that refuses transcripts to Graph is told as such.
    - Meet: a `meet` use of the Google account, with `meetings.space.readonly`; the meeting code from step 2's Meet link, or else from the Calendar API's `conferenceData` (whose host the Google provider then needs: `googleProvider()`'s `hosts` has CalDAV's and the user info's only); the conference records of the meetings the user organized, their entries and smart notes; for a meeting the user only attended, the Docs attached to its event, through Drive.
-   - Both through the broker (`src/server/oauth/broker.ts`), no token to a CLI; a `meeting_import` tool (`read`), and step 2's meeting-ended source waiting for the transcript.
-4. **Teams' meeting chat.** The meeting chat's thread as a destination of `teams_send_message`: from a classic join link, which holds it (`/l/meetup-join/19:meeting_…@thread.v2/0`), which `destinationFromLink()` then takes, its tenant (`Tid` in the link's `context`) checked against the posting session's; from a newer `/meet/…` link, which does not, through Graph's `chatInfo.threadId`. A text, an answer, or the summary afterwards goes to the meeting's chat once the user confirms it in the outbox. In the transcript (step 1 or 3), the lines that name the user or ask the team are marked, each with **Ask the team** on the card: the user starts that turn, and other people's words never start one; nothing is sent by itself. Meet and Zoom have no such API: the card offers the text to copy.
+   - Both through the broker (`src/server/oauth/broker.ts`), no token to a CLI; a `meeting_import` tool (`read`), exposed directly in the meeting panel's empty state and `⋯` menu, and step 2's meeting-ended source waiting for the transcript.
+4. **Teams' meeting chat.** The meeting chat's thread as a destination of `teams_send_message`: from a classic join link, which holds it (`/l/meetup-join/19:meeting_…@thread.v2/0`), which `destinationFromLink()` then takes, its tenant (`Tid` in the link's `context`) checked against the posting session's; from a newer `/meet/…` link, which does not, through Graph's `chatInfo.threadId`. A text, an answer, or the summary afterwards goes to the meeting's chat once the user confirms it in the outbox. In the transcript (step 1 or 3), the lines that name the user or ask the team are subtly marked, each with **Ask team** in the panel: the user quotes it into the composer and starts that turn, and other people's words never start one; nothing is sent by itself. Meet and Zoom have no such API: the panel offers the text to copy.
 5. **Zoom.** A provider for the user's own Zoom General app (PKCE; the redirect `http://127.0.0.1:<port>/oauth/callback`, never `localhost`, which `redirectAddress()` in `src/server/oauth/signin.ts` would give a page on localhost, so Zoom's is forced to 127.0.0.1, as Microsoft's is kept off IPv6 loopback), with a use for the transcripts and summaries of the meetings the user hosted, and the My Notes API for those they attended, once a signed-in check shows that it covers them.
 
 Not planned: a bot that joins (C, D) and the live APIs (E); see [Alternatives considered](#alternatives-considered).
 
-The schema gets `meetings` (a conversation's meeting: where it came from, its event, its times and state) and `meeting_segments` (its stream or speaker, start, end and text), removed with the conversation.
+The schema gets `meetings` (a conversation's meeting: source, event, context, scratch notes, times and state) and `meeting_segments` (stream or speaker, start, end, starred flag and text), removed with the conversation.
 
 ## Security
 
@@ -170,4 +334,5 @@ The schema gets `meetings` (a conversation's meeting: where it came from, its ev
 - The meeting link from Graph's fields (`test/oauth.test.ts`, where `graphEvent()` is tested), from `CONFERENCE`, `X-GOOGLE-CONFERENCE` and text (`test/connectors.test.ts`); the meeting-ended source (`test/watch-sources.test.ts`, `test/orchestrator-watch.test.ts`).
 - Steps 3 to 5 against stand-ins in `test/fake-oauth-server.ts`: Graph's online meetings and transcripts (403 without admin consent, `GraphAccessToTranscriptsDisabled`, `SpeakerAttributionNotAllowed` and the text format), Meet's conference records (gone after 30 days), Zoom's; a classic Teams join link as `teams_send_message`'s destination (`test/teams-graph.test.ts`).
 - `permissionAllowed()` and the display-media decision for `display-capture` (`test/desktop-app.test.ts`).
-- An end-to-end spec with the page's media replaced, as `e2e/support/voice.ts` replaces `getUserMedia` (and `getDisplayMedia` too), a stand-in engine behind the meeting's route, and a fake CLI that answers with a summary; listed in `e2e/README.md` and `e2e/README.zh-TW.md`, whose "What they do not cover" gets Electron's loopback and the Linux monitor.
+- An end-to-end spec with the page's media replaced, as `e2e/support/voice.ts` replaces `getUserMedia` (and `getDisplayMedia` too), a stand-in engine behind the meeting's route, and a fake CLI that answers with a summary — covering **New chat ▾ → New meeting notes**, the right-hand meeting panel and compact chat card, clicking **Ask team** mid-call, the global cross-chat recording strip, timestamp jumps after **End & summarize**, and share-dialog transcript exclusion by default; listed in `e2e/README.md` and `e2e/README.zh-TW.md`, whose "What they do not cover" gets Electron's loopback and the Linux monitor.
+- Responsive and accessibility checks (per `design/design-language.md` §10.7): verify zero horizontal overflow across 320px, 390px, 768px and 1280px, ≥ 44px touch targets, uniform **Close** button preserving active capture, and non-conflicting color semantics when the global strip and a decision card appear together.

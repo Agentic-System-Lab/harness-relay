@@ -54,6 +54,8 @@ interface Props {
   onOpenInbox: () => void;
   /** New group asked for elsewhere (the home page's ▾): each change opens its name field here. */
   newGroupToken: number;
+  /** Starts a fresh conversation ready for local meeting notes. */
+  onNewMeeting?: () => void;
   /** The logo and name were clicked: on a phone the sidebar closes, also when the home page is open already. */
   onHome: () => void;
 }
@@ -82,6 +84,7 @@ export function Sidebar({
   onHome,
   onBranch,
   newGroupToken,
+  onNewMeeting,
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -151,7 +154,7 @@ export function Sidebar({
     if (newGroupToken) newGroup();
   }, [newGroupToken]);
   /** What the ▾ beside New chat offers, as on the home page. */
-  const more = createItems(t, { newProject: () => setNewProject(true), newGroup });
+  const more = createItems(t, { newMeeting: onNewMeeting, newProject: () => setNewProject(true), newGroup });
 
   return (
     <aside className="sidebar">

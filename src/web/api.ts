@@ -134,6 +134,13 @@ import type {
   VoiceModelId,
   VoiceSettingsUpdate,
   VoiceStatus,
+  ActiveMeetingSummary,
+  MeetingAudioMode,
+  MeetingContext,
+  MeetingSegment,
+  MeetingStream,
+  MeetingSummaryRequest,
+  MeetingView,
   WorkingDirectories,
   ZipCheck,
 } from '../shared/types';
@@ -1136,7 +1143,43 @@ export const api = {
   cancelVoiceInstall: () => request<VoiceStatus>('DELETE', '/api/voice/install'),
   deleteVoiceModel: (model: VoiceModelId) => request<VoiceStatus>('DELETE', `/api/voice/models/${model}`),
   uninstallVoice: () => request<VoiceStatus>('DELETE', '/api/voice'),
+  installVoiceDiarization: () => request<VoiceStatus>('POST', '/api/voice/diarization/install'),
+  cancelVoiceDiarizationInstall: () => request<VoiceStatus>('DELETE', '/api/voice/diarization/install'),
+  uninstallVoiceDiarization: () => request<VoiceStatus>('DELETE', '/api/voice/diarization'),
   prepareVoice: () => request<{ ok: true }>('POST', '/api/voice/prepare'),
   /** `audio`: base64 16 kHz mono WAV. */
   transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),
+
+  // meeting notes
+  activeMeeting: () => request<{ active: ActiveMeetingSummary | null }>('GET', '/api/meetings/active'),
+  getMeeting: (convId: string) => request<{ meeting: MeetingView | null }>('GET', `/api/conversations/${convId}/meeting`),
+  ensureMeeting: (
+    convId: string,
+    b: { title?: string; context?: MeetingContext; audioMode?: MeetingAudioMode; captureScreen?: boolean } = {},
+  ) => request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting`, b),
+  updateMeeting: (
+    convId: string,
+    b: { title?: string; notes?: string; context?: MeetingContext; audioMode?: MeetingAudioMode; captureScreen?: boolean },
+  ) => request<{ meeting: MeetingView }>('PATCH', `/api/conversations/${convId}/meeting`, b),
+  startMeeting: (convId: string, b: { audioMode?: MeetingAudioMode; captureScreen?: boolean; title?: string } = {}) =>
+    request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/start`, b),
+  renewMeetingLease: (convId: string, b: { elapsedMs: number; speechActive: boolean }) =>
+    request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/lease`, b),
+  pauseMeeting: (convId: string, b: { elapsedMs?: number } = {}) =>
+    request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/pause`, b),
+  stopMeeting: (convId: string, b: { elapsedMs?: number } = {}) =>
+    request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/stop`, b),
+  meetingAudio: (convId: string, b: { stream: MeetingStream; audio: string; startMs: number; endMs: number }) =>
+    request<{ segment: MeetingSegment | null }>('POST', `/api/conversations/${convId}/meeting/audio`, b),
+  meetingGap: (convId: string, b: { stream: MeetingStream; startMs: number; endMs: number }) =>
+    request<{ segment: MeetingSegment }>('POST', `/api/conversations/${convId}/meeting/gap`, b),
+  toggleMeetingStar: (convId: string, segId: string, starred?: boolean) =>
+    request<{ segment: MeetingSegment }>('POST', `/api/conversations/${convId}/meeting/segments/${segId}/star`, {
+      ...(starred !== undefined ? { starred } : {}),
+    }),
+  importMeetingTranscript: (convId: string, text: string, title?: string) =>
+    request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/import`, { text, ...(title ? { title } : {}) }),
+  summarizeMeeting: (convId: string, b: MeetingSummaryRequest & { elapsedMs?: number } = {}) =>
+    request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/summarize`, b),
+  discardMeeting: (convId: string) => request<{ meeting: MeetingView }>('DELETE', `/api/conversations/${convId}/meeting`),
 };

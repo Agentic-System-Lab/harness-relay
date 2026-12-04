@@ -1,0 +1,292 @@
+// Pure meeting-notes helpers shared by the server and the web client (no DOM or Node imports).
+
+import {
+  MEETING_LIMITS,
+  type Lang,
+  type MeetingSegment,
+  type MeetingSummaryRunner,
+  type MeetingSummaryTemplate,
+  type MeetingView,
+} from './types';
+
+/** Formats a millisecond offset as `MM:SS`, or `H:MM:SS` once an hour has passed. */
+export function formatMeetingTime(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const mm = String(mins).padStart(2, '0');
+  const ss = String(secs).padStart(2, '0');
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Parses `MM:SS` or `H:MM:SS` into milliseconds, or undefined when invalid. */
+export function parseMeetingTime(text: string): number | undefined {
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text.trim());
+  if (!m) return undefined;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  const c = m[3] !== undefined ? Number(m[3]) : undefined;
+  if (c !== undefined) {
+    if (b >= 60 || c >= 60) return undefined;
+    return (a * 3600 + b * 60 + c) * 1000;
+  }
+  if (b >= 60) return undefined;
+  return (a * 60 + b) * 1000;
+}
+
+/** Label shown for a segment's speaker (platform speaker name when imported, diarized `speaker:<n>`, else Me / Others). */
+export function segmentSpeakerLabel(seg: Pick<MeetingSegment, 'stream' | 'speaker'>, lang: Lang): string {
+  const raw = seg.speaker?.trim();
+  if (raw) {
+    const m = /^speaker:(\d+)$/.exec(raw);
+    if (m) {
+      if (lang === 'zh-TW') return seg.stream === 'me' ? `講者 ${m[1]}` : `對方 ${m[1]}`;
+      return `Speaker ${m[1]}`;
+    }
+    return raw;
+  }
+  if (lang === 'zh-TW') return seg.stream === 'me' ? '我' : '對方';
+  return seg.stream === 'me' ? 'Me' : 'Others';
+}
+
+/** Formats one transcript segment line with timestamp, speaker and optional star marker. */
+export function formatSegmentLine(seg: MeetingSegment, lang: Lang): string {
+  const time = formatMeetingTime(seg.startMs);
+  if (seg.gap) {
+    const end = formatMeetingTime(seg.endMs);
+    return lang === 'zh-TW' ? `[${time}–${end}] （轉寫落後，這段已略過）` : `[${time}–${end}] (transcription fell behind; gap)`;
+  }
+  const star = seg.starred ? '★ ' : '';
+  return `[${time}] ${star}${segmentSpeakerLabel(seg, lang)}: ${seg.text}`;
+}
+
+/**
+ * Formats transcript segments after `sinceSeq` (exclusive) within `maxChars`. Keeps the newest lines
+ * when the range exceeds `maxChars` and marks `truncated: true`.
+ */
+export function formatTranscriptWindow(
+  segments: readonly MeetingSegment[],
+  options: { sinceSeq?: number; maxChars?: number; lang?: Lang } = {},
+): { text: string; truncated: boolean; count: number } {
+  const { sinceSeq = -1, maxChars = MEETING_LIMITS.maxTranscriptPromptChars, lang = 'en' } = options;
+  const fresh = segments.filter((s) => s.seq > sinceSeq);
+  if (!fresh.length) return { text: '', truncated: false, count: 0 };
+  const lines = fresh.map((s) => formatSegmentLine(s, lang));
+  let total = 0;
+  const kept: string[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    const add = line.length + (kept.length ? 1 : 0);
+    if (kept.length > 0 && total + add > maxChars) {
+      return { text: kept.reverse().join('\n'), truncated: true, count: kept.length };
+    }
+    kept.push(line);
+    total += add;
+  }
+  return { text: kept.reverse().join('\n'), truncated: false, count: kept.length };
+}
+
+const MENTION_PATTERN =
+  /[？?]|(?:下週|明天|期限|截止|麻煩你|你覺得|請問|決定|待辦|負責人|action item|follow[- ]?up|deadline|can you|could you|what do you think)/i;
+
+/** Lightweight heuristic marking transcript segments likely asking a question or naming a follow-up. */
+export function segmentLooksActionable(seg: Pick<MeetingSegment, 'stream' | 'text' | 'gap'>): boolean {
+  if (seg.gap || seg.stream === 'me') return false;
+  return MENTION_PATTERN.test(seg.text);
+}
+
+/** Bilingual transparency notices users can paste into a call's chat (local transcription). */
+export const MEETING_NOTICE_TEXT: Record<Lang, string> = {
+  'zh-TW': '我正在本機使用會議筆記工具整理摘要與待辦，音訊不離開我的電腦，會後會分享摘要給大家。',
+  en: 'I am taking local meeting notes on my computer (audio stays on device) and will share the summary and action items afterwards.',
+};
+
+/** Transparency notice matching the active speech engine (local vs. cloud service). */
+export function meetingNoticeText(lang: Lang, cloudLabel?: string): string {
+  if (!cloudLabel) return MEETING_NOTICE_TEXT[lang];
+  return lang === 'zh-TW'
+    ? `我正在使用會議筆記工具整理摘要與待辦（語音透過 ${cloudLabel} 轉寫），會後會分享摘要給大家。`
+    : `I am taking meeting notes to capture a summary and action items (speech transcribed via ${cloudLabel}) and will share the notes afterwards.`;
+}
+
+/**
+ * Parses pasted plain text, WebVTT or SRT into structured segments for post-meeting import.
+ */
+export function parseImportedTranscript(
+  raw: string,
+): Array<{ stream: 'me' | 'them'; speaker?: string; startMs: number; endMs: number; text: string }> {
+  const text = raw.replace(/\r\n/g, '\n').trim();
+  if (!text) return [];
+  const out: Array<{ stream: 'me' | 'them'; speaker?: string; startMs: number; endMs: number; text: string }> = [];
+
+  // WebVTT / SRT cues
+  const cueRe = /(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{3})/;
+  if (cueRe.test(text)) {
+    const blocks = text.split(/\n{2,}/);
+    for (const block of blocks) {
+      const lines = block
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const timeIdx = lines.findIndex((l) => cueRe.test(l));
+      if (timeIdx < 0) continue;
+      const m = cueRe.exec(lines[timeIdx]!)!;
+      const startMs = (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 + Number(m[4]);
+      const endMs = (Number(m[5] ?? 0) * 3600 + Number(m[6]) * 60 + Number(m[7])) * 1000 + Number(m[8]);
+      const body = lines
+        .slice(timeIdx + 1)
+        .join(' ')
+        .trim();
+      if (!body) continue;
+      // VTT voice tag `<v Name>text</v>` or `Name: text`
+      const vTag = /^<v\s+([^>]+)>([\s\S]*?)(?:<\/v>)?$/i.exec(body);
+      if (vTag) {
+        out.push({ stream: 'them', speaker: vTag[1]!.trim(), startMs, endMs, text: vTag[2]!.trim() });
+        continue;
+      }
+      const colon = /^([^:：]{1,40})[:：]\s*(.+)$/.exec(body);
+      if (colon) {
+        const sp = colon[1]!.trim();
+        const stream = sp === '我' || sp.toLowerCase() === 'me' ? 'me' : 'them';
+        out.push({ stream, speaker: stream === 'me' ? undefined : sp, startMs, endMs, text: colon[2]!.trim() });
+      } else {
+        out.push({ stream: 'them', startMs, endMs, text: body });
+      }
+    }
+    if (out.length) return out;
+  }
+
+  // Line-by-line plain text with optional `[MM:SS]` and `Speaker: text`
+  let cursorMs = 0;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let rest = line;
+    let startMs = cursorMs;
+    const ts = /^\[?(\d{1,2}:\d{2}(?::\d{2})?)\]?\s*(.+)$/.exec(rest);
+    if (ts) {
+      const parsed = parseMeetingTime(ts[1]!);
+      if (parsed !== undefined) {
+        startMs = parsed;
+        rest = ts[2]!.trim();
+      }
+    }
+    const colon = /^([^:：]{1,40})[:：]\s*(.+)$/.exec(rest);
+    let speaker: string | undefined;
+    let stream: 'me' | 'them' = 'them';
+    if (colon) {
+      const sp = colon[1]!.trim();
+      if (sp === '我' || sp.toLowerCase() === 'me') stream = 'me';
+      else speaker = sp;
+      rest = colon[2]!.trim();
+    }
+    if (!rest) continue;
+    const endMs = startMs + 5_000;
+    out.push({ stream, speaker, startMs, endMs, text: rest });
+    cursorMs = endMs;
+  }
+  return out;
+}
+
+const DEFAULT_MEETING_TITLES = new Set(['', '會議筆記', 'meeting notes']);
+const GENERIC_SUMMARY_HEADINGS = new Set([
+  '會議筆記',
+  '會議紀錄',
+  '會議紀要',
+  '會議摘要',
+  '一頁重點摘要',
+  '重點摘要',
+  '決策紀錄',
+  '會後跟進摘要',
+  'meeting notes',
+  'meeting summary',
+  'summary',
+  'key takeaways',
+  'decision log',
+  'follow-up summary',
+  'overview',
+]);
+
+/** Whether a conversation/meeting title is still the untouched default meeting title. */
+export function isDefaultMeetingTitle(title: string | undefined): boolean {
+  return DEFAULT_MEETING_TITLES.has((title ?? '').trim().toLowerCase());
+}
+
+/**
+ * Extracts a concise, specific meeting title from an AI-generated summary reply (first Markdown
+ * heading or standalone bold title line), returning `undefined` when only generic headings appear.
+ */
+export function extractMeetingSummaryTitle(replyText: string): string | undefined {
+  const headingMatches = [...replyText.matchAll(/^#{1,3}\s+(.+)$/gm)].map((m) => m[1]!.trim());
+  if (!headingMatches.length) {
+    const bold = replyText.match(/^\*\*([^*\n]{4,80})\*\*\s*$/m);
+    if (bold) headingMatches.push(bold[1]!.trim());
+  }
+  for (const raw of headingMatches) {
+    let cleaned = raw
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .replace(/\s*\[\d{1,2}:\d{2}(?::\d{2})?\]\s*/g, ' ')
+      .replace(/^(?:會議紀錄|會議紀要|會議摘要|會議筆記|Meeting\s+Summary|Meeting\s+Notes|Summary)\s*[:：\-—|｜]\s*/i, '')
+      .replace(/\s*[:：\-—|｜]?\s*(?:會議紀錄|會議紀要|會議摘要|Meeting\s+Summary|Meeting\s+Notes)$/i, '')
+      .replace(/^["'「『【]+|["'」』】]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned || cleaned.length < 2) continue;
+    if (GENERIC_SUMMARY_HEADINGS.has(cleaned.toLowerCase())) continue;
+    if (cleaned.length > 60) cleaned = cleaned.slice(0, 59).trimEnd() + '…';
+    return cleaned;
+  }
+  return undefined;
+}
+
+/** Builds the post-meeting synthesis prompt sent when the user clicks "End & summarize". */
+export function buildMeetingSummaryPrompt(
+  meeting: Pick<MeetingView, 'title' | 'context' | 'notes' | 'segments' | 'elapsedMs'>,
+  options: { runner?: MeetingSummaryRunner; template?: MeetingSummaryTemplate; lang: Lang },
+): string {
+  const { template = 'onepage', lang } = options;
+  const starred = meeting.segments.filter((s) => s.starred && !s.gap);
+  const needsTitle = isDefaultMeetingTitle(meeting.title);
+  if (lang === 'zh-TW') {
+    const formatNote =
+      template === 'decisions'
+        ? '請聚焦在「決策紀錄、理由、風險與未決事項」。'
+        : template === 'client'
+          ? '請寫成「可直接寄給客戶的會後跟進摘要、確認事項與下一步」。'
+          : '請整理成「一頁重點摘要、關鍵決定、待辦事項（負責人／事項／期限）」。';
+    const lines = [
+      `請整理這場「${meeting.title || '會議筆記'}」（時長 ${formatMeetingTime(meeting.elapsedMs)}）的會議紀錄。`,
+      formatNote,
+      '規則：',
+      ...(needsTitle ? ['- 請在回覆第一行以 `# <簡短具體的會議主題>`（15 字以內）作為主標題。'] : []),
+      '- 若我有寫「我的速記」，請以我的速記為結構骨架，再用逐字稿補齊細節與原話佐證。',
+      '- 每條關鍵決定與待辦事項末尾，請用方括號標上逐字稿時間戳（例如 `[03:42]`），方便我點一下就跳回原話查證。',
+      '- 若此對話可修改檔案，請在資料夾存成一份乾淨的 Markdown 會議摘要檔；若有設定郵件或訊息工具且需要通知與會者，請提出待確認草稿（不要省略收件人與主旨）。',
+    ];
+    if (starred.length) {
+      lines.push(`- 請特別納入我標記的 ${starred.length} 則重點段落。`);
+    }
+    return lines.join('\n');
+  }
+  const formatNote =
+    template === 'decisions'
+      ? 'Focus on a decision log: decisions made, rationale, risks and open questions.'
+      : template === 'client'
+        ? 'Write it as a client follow-up summary with confirmed points and clear next steps.'
+        : 'Produce a one-page summary with key takeaways, decisions and action items (owner, task, due date).';
+  const lines = [
+    `Please summarize this meeting "${meeting.title || 'Meeting notes'}" (duration ${formatMeetingTime(meeting.elapsedMs)}).`,
+    formatNote,
+    'Rules:',
+    ...(needsTitle ? ['- Start the reply with a concise `# <Specific meeting topic>` heading (under 10 words).'] : []),
+    '- If I wrote personal scratch notes, use them as the structural backbone and enrich them with details and verbatim evidence from the transcript.',
+    '- Append a bracketed timestamp (e.g. `[03:42]`) to each key decision and action item so I can click to verify the exact quote.',
+    '- When this conversation can edit files, save a clean Markdown summary file in the folder; if mail or messaging tools are available to share with attendees, propose a draft for my confirmation.',
+  ];
+  if (starred.length) {
+    lines.push(`- Give special weight to the ${starred.length} starred key segments.`);
+  }
+  return lines.join('\n');
+}

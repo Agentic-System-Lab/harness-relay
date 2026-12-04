@@ -88,3 +88,91 @@ def can_publish_app(
   snapshot_unchanged: Bool
 ) -> Bool:
   Bool.and(user_confirmed_public, Bool.and(same_browser_session, snapshot_unchanged))
+
+# Meeting notes (`src/server/meetings.ts`): single active recording per server, lease/silence
+# expiry, segment append guard, and conversation-scoped agent transcript reads.
+type MeetingState is Data:
+  MeetPrep{}
+  MeetRecording{}
+  MeetPaused{}
+  MeetEnded{}
+
+type MeetingStartOutcome is Data:
+  MeetStarted{}
+  MeetConflict{}
+
+def meeting_start_gate(other_recording: Bool) -> MeetingStartOutcome:
+  match other_recording:
+    case True{}:
+      MeetConflict{}
+    case False{}:
+      MeetStarted{}
+
+def meeting_lease_tick(
+  state: MeetingState,
+  lease_expired: Bool,
+  silent_expired: Bool
+) -> MeetingState:
+  match state lease_expired silent_expired:
+    case MeetRecording{} True{} _:
+      MeetPaused{}
+    case MeetRecording{} False{} True{}:
+      MeetEnded{}
+    case _ _ _:
+      state
+
+def can_agent_read_meeting(same_conversation: Bool, has_meeting: Bool) -> Bool:
+  Bool.and(same_conversation, has_meeting)
+
+def can_append_meeting_audio(state: MeetingState, within_segment_limit: Bool) -> Bool:
+  match state within_segment_limit:
+    case MeetRecording{} True{}:
+      True{}
+    case MeetPaused{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Voice input (`src/server/voice.ts`): local vs. cloud readiness and OpenAI-compatible API routing.
+type VoiceMode is Data:
+  VoiceLocal{}
+  VoiceCloud{}
+
+def voice_is_ready(
+  mode: VoiceMode,
+  local_engine_ok: Bool,
+  local_model_ok: Bool,
+  cloud_backend_ok: Bool,
+  cloud_model_ok: Bool
+) -> Bool:
+  match mode:
+    case VoiceLocal{}:
+      Bool.and(local_engine_ok, local_model_ok)
+    case VoiceCloud{}:
+      Bool.and(cloud_backend_ok, cloud_model_ok)
+
+type CloudApiSetting is Data:
+  ApiAuto{}
+  ApiTranscriptions{}
+  ApiChatAudio{}
+
+type CloudApiResolved is Data:
+  ResolvedTranscriptions{}
+  ResolvedChatAudio{}
+
+def resolve_cloud_api(
+  setting: CloudApiSetting,
+  is_multimodal_host: Bool,
+  is_multimodal_model: Bool
+) -> CloudApiResolved:
+  match setting is_multimodal_host is_multimodal_model:
+    case ApiTranscriptions{} _ _:
+      ResolvedTranscriptions{}
+    case ApiChatAudio{} _ _:
+      ResolvedChatAudio{}
+    case ApiAuto{} True{} _:
+      ResolvedChatAudio{}
+    case ApiAuto{} False{} True{}:
+      ResolvedChatAudio{}
+    case ApiAuto{} False{} False{}:
+      ResolvedTranscriptions{}

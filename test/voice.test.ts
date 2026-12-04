@@ -26,6 +26,7 @@ import {
   engineUrl,
   modelUrl,
   recommendedModel,
+  resolveCloudApi,
   wavSeconds,
   whisperLanguage,
   type VoiceHost,
@@ -171,16 +172,22 @@ describe('voice helpers', () => {
   it('pins every download to a version and a SHA-256', () => {
     for (const m of [
       REAL_SMALL,
-      MODEL_FILES.base,
       MODEL_FILES['large-v3-turbo-q5_0'],
+      MODEL_FILES['distil-large-v3.5'],
+      MODEL_FILES.base,
       MODEL_FILES['large-v3-turbo'],
       MODEL_FILES['large-v3-q5_0'],
     ]) {
       expect(m.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(m.size).toBeGreaterThan(1e8);
+      expect(m.repoUrl).toMatch(/^https:\/\/huggingface\.co\//);
     }
     expect(modelUrl('base')).toMatch(/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[0-9a-f]{40}\/ggml-base\.bin$/);
+    expect(modelUrl('distil-large-v3.5')).toMatch(
+      /^https:\/\/huggingface\.co\/distil-whisper\/distil-large-v3\.5-ggml\/resolve\/[0-9a-f]{40}\/ggml-model\.bin$/,
+    );
     expect(modelUrl('base', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-base.bin');
+    expect(modelUrl('distil-large-v3.5', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-distil-large-v3.5.bin');
     expect(engineUrl(REAL_BUILD, 'http://mirror.lan/whisper')).toBe(`http://mirror.lan/whisper/${REAL_BUILD.asset}`);
     for (const b of [REAL_BUILD, ENGINE_BUILDS['linux-arm64']!, ENGINE_BUILDS['win32-x64']!, ENGINE_BUILDS['win32-arm64']!]) {
       expect(b.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -200,8 +207,11 @@ describe('voice helpers', () => {
     expect(whisperLanguage('follow', 'en')).toEqual({ language: 'en' });
     expect(whisperLanguage('zh', 'en')).toEqual({ language: 'zh', prompt: expect.stringContaining('繁體') });
     expect(whisperLanguage('en', 'zh-TW')).toEqual({ language: 'en' });
-    expect(whisperLanguage('auto', 'zh-TW')).toEqual({ language: 'auto', prompt: expect.stringContaining('繁體') });
+    expect(whisperLanguage('auto', 'zh-TW')).toEqual({ language: 'auto' });
     expect(whisperLanguage('auto', 'en')).toEqual({ language: 'auto' });
+    expect(whisperLanguage('follow', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
+    expect(whisperLanguage('zh', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
+    expect(whisperLanguage('auto', 'zh-TW', 'distil-large-v3.5')).toEqual({ language: 'en' });
   });
 
   it('cleans up what Whisper heard', () => {
@@ -235,7 +245,9 @@ describe('VoiceService', () => {
     expect(s.engine).toMatchObject({ installed: false, installer: 'download', downloadSize: ENGINE_BYTES.length });
     expect(s.dir).toBe(dir);
     expect(s.model).toBe('small');
-    expect(s.models.every((m) => !m.downloaded)).toBe(true);
+    expect(s.models.map((m) => m.id)).toEqual(['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5']);
+    expect(s.models.find((m) => m.id === 'distil-large-v3.5')?.englishOnly).toBe(true);
+    expect(s.models.every((m) => !m.downloaded && !m.legacy)).toBe(true);
     expect(s.models.find((m) => m.recommended)?.id).toBe('small');
     expect(s.server).toBe('stopped');
     expect(existsSync(join(dir, 'models'))).toBe(false); // nothing is written until asked
@@ -267,8 +279,8 @@ describe('VoiceService', () => {
     expect(text).toBe('你好世界');
     expect(f.urls.at(-1)).toBe(`http://127.0.0.1:54321${prefix}/inference`);
     const form = f.forms[0]!;
-    expect(form.get('language')).toBe('zh');
-    expect(String(form.get('prompt'))).toContain('繁體');
+    expect(form.get('language')).toBe('auto');
+    expect(form.get('prompt')).toBeNull();
     expect(form.get('file')).toBeInstanceOf(Blob);
     // Only one engine process for several requests.
     await svc.transcribe(wav(1));
@@ -366,8 +378,8 @@ describe('VoiceService', () => {
     expect(svc.status().server).toBe('running');
 
     // Another model: the running engine has the old one loaded, so it stops.
-    let s = svc.update({ model: 'base' });
-    expect(s).toMatchObject({ model: 'base', ready: false, server: 'stopped' });
+    let s = svc.update({ model: 'large-v3-turbo-q5_0' });
+    expect(s).toMatchObject({ model: 'large-v3-turbo-q5_0', ready: false, server: 'stopped' });
     s = svc.update({ model: 'small' });
     expect(s.ready).toBe(true);
 
@@ -378,6 +390,64 @@ describe('VoiceService', () => {
     svc.uninstall();
     expect(existsSync(dir)).toBe(false);
     expect(svc.status()).toMatchObject({ ready: false, job: undefined });
+  });
+
+  it('keeps previously downloaded legacy models usable and removable, hides absent ones, and rejects fresh installs', async () => {
+    const realBase = { ...MODEL_FILES.base };
+    MODEL_FILES.base = { ...realBase, size: MODEL_BYTES.length, sha256: sha(MODEL_BYTES) };
+    try {
+      const f = fakeHost(dir);
+      const svc = service(f.host);
+
+      // Absent legacy model: hidden from status, rejected for fresh install or selection.
+      expect(svc.status().models.some((m) => m.id === 'base')).toBe(false);
+      expect(() => svc.install('base')).toThrow(HttpError);
+      expect(() => svc.update({ model: 'base' })).toThrow(HttpError);
+
+      // Put a previously downloaded legacy model on disk and select it (as an upgraded user would have).
+      mkdirSync(join(dir, 'models'), { recursive: true });
+      writeFileSync(join(dir, 'models', MODEL_FILES.base.file), MODEL_BYTES);
+      settings.setVoice({ model: 'base' });
+      svc.install('base');
+      expect((await settle(svc)).state).toBe('success');
+
+      const ready = svc.status();
+      expect(ready.ready).toBe(true);
+      expect(ready.model).toBe('base');
+      expect(ready.models.find((m) => m.id === 'base')).toMatchObject({ id: 'base', downloaded: true, legacy: true });
+      expect(await withLang('zh-TW', () => svc.transcribe(wav(1)))).toBe('你好世界');
+
+      // Deleting the active legacy model hides it again and falls back to an active model.
+      const afterDelete = svc.deleteModel('base');
+      expect(afterDelete.models.some((m) => m.id === 'base')).toBe(false);
+      expect(afterDelete.model).toBe('small');
+      expect(afterDelete.ready).toBe(false);
+      expect(settings.voice.model).toBe('small');
+    } finally {
+      MODEL_FILES.base = realBase;
+    }
+  });
+
+  it('forces English transcription when Distil-Whisper is active, even in a zh-TW UI', async () => {
+    const realDistil = { ...MODEL_FILES['distil-large-v3.5'] };
+    MODEL_FILES['distil-large-v3.5'] = { ...realDistil, size: MODEL_BYTES.length, sha256: sha(MODEL_BYTES) };
+    try {
+      const f = fakeHost(dir);
+      const origFetch = f.host.fetch!;
+      f.host.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === modelUrl('distil-large-v3.5')) return new Response(MODEL_BYTES);
+        return origFetch(input, init);
+      }) as typeof fetch;
+      const svc = service(f.host);
+      svc.install('distil-large-v3.5');
+      expect((await settle(svc)).state).toBe('success');
+      await withLang('zh-TW', () => svc.transcribe(wav(1)));
+      const form = f.forms.at(-1)!;
+      expect(form.get('language')).toBe('en');
+      expect(form.get('prompt')).toBeNull();
+    } finally {
+      MODEL_FILES['distil-large-v3.5'] = realDistil;
+    }
   });
 
   it('downloads from the folders RELAY_VOICE_MODEL_BASE_URL and RELAY_VOICE_ENGINE_BASE_URL name, checked all the same', async () => {
@@ -428,6 +498,7 @@ describe('VoiceService', () => {
     svc.install('small');
     expect((await settle(svc)).state).toBe('success');
     writeFileSync(join(dir, 'models', 'my-model.bin'), 'mine');
+    writeFileSync(join(dir, 'models', MODEL_FILES.base.file), 'legacy');
     mkdirSync(join(dir, 'engine', 'b1234'));
     // The engine serves an empty folder of Harness Relay's own.
     const server = f.calls.find((c) => c.args.includes('--model'))!;
@@ -452,10 +523,202 @@ describe('VoiceService', () => {
 describe('voice settings', () => {
   it('are kept in the database', () => {
     const db = openDatabase(':memory:');
-    new SettingsStore(db).setVoice({ model: 'base', language: 'en', bin: ' /opt/w/whisper-server ' });
-    expect(new SettingsStore(db).voice).toEqual({ model: 'base', language: 'en', bin: '/opt/w/whisper-server' });
-    db.prepare("UPDATE app_settings SET value = ? WHERE key = 'voice'").run('{"model":"huge","language":"xx"}');
-    expect(new SettingsStore(db).voice).toEqual({ model: undefined, language: 'follow', bin: '' });
+    new SettingsStore(db).setVoice({
+      mode: 'cloud',
+      cloudBackend: 'groq',
+      cloudModel: 'whisper-large-v3-turbo',
+      cloudApi: 'chat-audio',
+      model: 'base',
+      language: 'en',
+      bin: ' /opt/w/whisper-server ',
+    });
+    expect(new SettingsStore(db).voice).toEqual({
+      mode: 'cloud',
+      cloudBackend: 'groq',
+      cloudModel: 'whisper-large-v3-turbo',
+      cloudApi: 'chat-audio',
+      model: 'base',
+      language: 'en',
+      bin: '/opt/w/whisper-server',
+      diarization: false,
+    });
+    db.prepare("UPDATE app_settings SET value = ? WHERE key = 'voice'").run(
+      '{"mode":"mars","cloudApi":"soap","model":"huge","language":"xx"}',
+    );
+    expect(new SettingsStore(db).voice).toEqual({
+      mode: 'local',
+      cloudBackend: 'openai',
+      cloudModel: 'gpt-4o-mini-transcribe',
+      cloudApi: 'auto',
+      model: undefined,
+      language: 'auto',
+      bin: '',
+      diarization: false,
+    });
+  });
+
+  it('resolves Whisper vs multimodal chat-audio API format cleanly', () => {
+    expect(resolveCloudApi('auto', 'gpt-4o-mini-transcribe')).toBe('transcriptions');
+    expect(resolveCloudApi('auto', 'whisper-large-v3-turbo', 'https://api.groq.com/openai/v1')).toBe('transcriptions');
+    expect(resolveCloudApi('auto', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com/v1beta/openai')).toBe('chat-audio');
+    expect(resolveCloudApi('auto', 'google/gemini-2.5-flash', 'https://openrouter.ai/api/v1')).toBe('chat-audio');
+    expect(resolveCloudApi('auto', 'gpt-4o-audio-preview')).toBe('chat-audio');
+    expect(resolveCloudApi('transcriptions', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com/v1beta/openai')).toBe(
+      'transcriptions',
+    );
+    expect(resolveCloudApi('chat-audio', 'whisper-1')).toBe('chat-audio');
+  });
+
+  it('transcribes through OpenAI, Groq (/audio/transcriptions) and Gemini (/chat/completions input_audio)', async () => {
+    const db = openDatabase(':memory:');
+    const s = new SettingsStore(db);
+    const seen: {
+      url: string;
+      auth: string | null;
+      model: unknown;
+      language?: unknown;
+      audioFormat?: unknown;
+    }[] = [];
+    const cloudFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      if (url.endsWith('/chat/completions')) {
+        const payload = JSON.parse(String(init?.body)) as {
+          model: string;
+          messages: { content: { type: string; input_audio?: { format: string; data: string } }[] }[];
+        };
+        const audioPart = payload.messages[0]?.content.find((p) => p.type === 'input_audio');
+        seen.push({
+          url,
+          auth: headers.get('authorization'),
+          model: payload.model,
+          audioFormat: audioPart?.input_audio?.format,
+        });
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'Gemini transcript' } }] }), { status: 200 });
+      }
+      const form = init?.body as FormData;
+      seen.push({
+        url,
+        auth: headers.get('authorization'),
+        model: form.get('model'),
+        language: form.get('language'),
+      });
+      return new Response(JSON.stringify({ text: 'Cloud transcript' }), { status: 200 });
+    };
+    const svc = new VoiceService(s, { ...fakeHost(dir).host, fetch: cloudFetch });
+
+    // Cloud mode without OpenAI key is not ready.
+    const notReady = svc.update({ mode: 'cloud', language: 'auto' });
+    expect(notReady.mode).toBe('cloud');
+    expect(notReady.ready).toBe(false);
+    expect(notReady.cloud.problem).toBeTruthy();
+
+    // Adding OpenAI key in Model connections makes cloud mode ready immediately.
+    s.backends.setApiKey('openai', 'sk-test-openai');
+    expect(svc.status().ready).toBe(true);
+    expect(await svc.transcribe(wav(1))).toBe('Cloud transcript');
+    expect(seen[0]).toEqual({
+      url: 'https://api.openai.com/v1/audio/transcriptions',
+      auth: 'Bearer sk-test-openai',
+      model: 'gpt-4o-mini-transcribe',
+      language: null,
+    });
+
+    // Adding and selecting a custom OpenAI-compatible endpoint (e.g. Groq) switches URL and model.
+    s.backends.putEndpoint('groq', {
+      name: 'Groq',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      apiKey: 'gsk-test',
+      models: ['whisper-large-v3-turbo'],
+    });
+    const groqStatus = svc.update({ cloudBackend: 'groq', language: 'zh' });
+    expect(groqStatus.ready).toBe(true);
+    expect(groqStatus.cloud.model).toBe('whisper-large-v3-turbo');
+    expect(groqStatus.cloud.resolvedApi).toBe('transcriptions');
+    expect(await svc.transcribe(wav(1))).toBe('Cloud transcript');
+    expect(seen[1]).toEqual({
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      auth: 'Bearer gsk-test',
+      model: 'whisper-large-v3-turbo',
+      language: 'zh',
+    });
+
+    // Adding and selecting Google AI Studio (Gemini) auto-switches to /chat/completions + input_audio.
+    s.backends.putEndpoint('gemini', {
+      name: 'Gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'AIza-test',
+      models: ['gemini-2.5-flash'],
+    });
+    const geminiStatus = svc.update({ cloudBackend: 'gemini', language: 'zh' });
+    expect(geminiStatus.ready).toBe(true);
+    expect(geminiStatus.cloud.model).toBe('gemini-2.5-flash');
+    expect(geminiStatus.cloud.resolvedApi).toBe('chat-audio');
+    expect(await svc.transcribe(wav(1))).toBe('Gemini transcript');
+    expect(seen[2]).toEqual({
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      auth: 'Bearer AIza-test',
+      model: 'gemini-2.5-flash',
+      audioFormat: 'wav',
+    });
+
+    // prepare() is a no-op in cloud mode (never spawns local whisper-server)
+    expect(() => svc.prepare()).not.toThrow();
+
+    // Empty cloudModel makes cloud mode not ready
+    const noModel = svc.update({ cloudModel: '' });
+    expect(noModel.ready).toBe(false);
+    expect(noModel.cloud.problem).toBeTruthy();
+
+    // Deleted custom endpoint reports cloud.problem and rejects transcription with 503
+    svc.update({ cloudBackend: 'gemini', cloudModel: 'gemini-2.5-flash' });
+    s.backends.deleteEndpoint('gemini');
+    expect(svc.status().ready).toBe(false);
+    expect(svc.status().cloud.problem).toBeTruthy();
+    await expect(svc.transcribe(wav(1))).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('parses multimodal array content and fails cleanly on upstream errors or non-JSON 200 responses', async () => {
+    const db = openDatabase(':memory:');
+    const s = new SettingsStore(db);
+    s.backends.putEndpoint('mm', {
+      name: 'MM',
+      baseUrl: 'https://openrouter.ai/api/v1/',
+      apiKey: 'or-key',
+      models: ['google/gemini-2.5-flash'],
+    });
+    let nextResponse: () => Response = () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: [
+                  { type: 'text', text: 'Part one ' },
+                  { type: 'text', text: 'Part two' },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    const svc = new VoiceService(s, {
+      ...fakeHost(dir).host,
+      fetch: async () => nextResponse(),
+    });
+    svc.update({ mode: 'cloud', cloudBackend: 'mm', cloudModel: 'google/gemini-2.5-flash' });
+    expect(await svc.transcribe(wav(1))).toBe('Part one Part two');
+
+    // Non-JSON 200 HTML response (e.g., proxy/captive portal) must error with 503, never return ''
+    nextResponse = () => new Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    await expect(svc.transcribe(wav(1))).rejects.toMatchObject({ status: 503 });
+
+    // Upstream JSON error object and plain-text 500
+    nextResponse = () => new Response(JSON.stringify({ error: { message: 'quota exceeded' } }), { status: 429 });
+    await expect(svc.transcribe(wav(1))).rejects.toThrow(/quota exceeded/);
+    nextResponse = () => new Response('bad gateway', { status: 502 });
+    await expect(svc.transcribe(wav(1))).rejects.toThrow(/bad gateway/);
   });
 });
 
@@ -488,9 +751,11 @@ describe('voice HTTP API', () => {
     const a = app();
     const res = await a.request('/api/voice', { headers: HOST });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ready: false, model: 'small', language: 'follow' });
+    expect(await res.json()).toMatchObject({ ready: false, model: 'small', language: 'auto' });
     expect((await a.request('/api/voice/settings', json('PUT', { language: 'klingon' }))).status).toBe(400);
     expect((await a.request('/api/voice/settings', json('PUT', { model: 'huge' }))).status).toBe(400);
+    expect((await a.request('/api/voice/settings', json('PUT', { mode: 'quantum' }))).status).toBe(400);
+    expect((await a.request('/api/voice/settings', json('PUT', { cloudApi: 'grpc' }))).status).toBe(400);
     const ok = await a.request('/api/voice/settings', json('PUT', { language: 'en' }));
     expect(await ok.json()).toMatchObject({ language: 'en' });
     expect((await a.request('/api/voice/install', json('POST', { model: 'huge' }))).status).toBe(400);

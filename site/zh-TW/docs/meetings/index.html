@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>會議筆記 · Harness Relay 文件</title>
+    <meta
+      name="description"
+      content="Harness Relay 文件：對話旁的即時會議筆記、音訊與畫面擷取、即時逐字稿與問團隊，以及附可點擊時間戳的會後摘要。"
+    />
+    <link rel="canonical" href="https://harnessrelay.app/zh-TW/docs/meetings/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/meetings/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/meetings/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/meetings/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="會議筆記 · Harness Relay 文件" />
+    <meta
+      property="og:description"
+      content="在 Harness Relay 對話旁即時做會議筆記，不必把任何 bot 加進通話：擷取系統或分頁音訊與麥克風、同步擷取簡報畫面、針對任意逐字稿即時問團隊、會後產出附可點擊時間戳的摘要，並自由切換本機 whisper.cpp 或雲端語音模型。"
+    />
+    <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/meetings/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
+      // so that it does not flash. Until they pick one, the page follows the system's light or dark mode.
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      // The visitor picked English last time: show the English page.
+      try {
+        if (localStorage.getItem('harness-relay.lang') === 'en') location.replace('../../../docs/meetings/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../../assets/site.js" defer></script>
+    <script type="module" src="../../../assets/theme.js"></script>
+    <script type="module" src="../../../assets/docs.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/zh-TW/docs/meetings/#webpage",
+        "url": "https://harnessrelay.app/zh-TW/docs/meetings/",
+        "name": "會議筆記 · Harness Relay 文件",
+        "description": "Harness Relay 文件：對話旁的即時會議筆記、音訊與畫面擷取、即時逐字稿與問團隊，以及附可點擊時間戳的會後摘要。",
+        "inLanguage": "zh-TW",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">跳到主要內容</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="site-nav" aria-label="頁面段落">
+          <a href="../../use-cases/">使用情境</a>
+          <a href="../../#agents">成員</a>
+          <a href="../../#teams">團隊</a>
+          <a href="../../#more">功能</a>
+          <a href="../../#safety">安全</a>
+          <a href="../../#faq">常見問題</a>
+          <a href="../../#start">快速開始</a>
+          <a href="../" aria-current="true">文件</a>
+        </nav>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>探索</summary>
+            <nav aria-label="探索">
+              <a href="../../use-cases/">使用情境</a>
+              <a href="../../#agents">成員</a>
+              <a href="../../#teams">團隊</a>
+              <a href="../../#more">功能</a>
+              <a href="../../#safety">安全</a>
+              <a href="../../#faq">常見問題</a>
+              <a href="../../#start">快速開始</a>
+              <a href="../" aria-current="true">文件</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="語言">
+            <a href="../../../docs/meetings/" hreflang="en" lang="en" data-lang="en">EN</a>
+            <a href="./" hreflang="zh-TW" lang="zh-Hant-TW" aria-current="page" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> 顆星</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="切換成深色主題" data-to-light="切換成淺色主題" aria-label="切換成深色主題">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="文件" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">搜尋文件</label>
+            <input id="doc-q" type="search" placeholder="搜尋文件" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>文件</span>
+          <b>會議筆記</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">開始使用</p>
+          <ul>
+            <li><a href="../">總覽</a></li>
+            <li><a href="../install/">安裝</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">和團隊一起工作</p>
+          <ul>
+            <li><a href="../teams/">團隊與對話模式</a></li>
+            <li><a href="../permissions/">權限與核准</a></li>
+            <li><a href="../conversations/">對話</a></li>
+            <li><a href="../meetings/" aria-current="page">會議筆記</a></li>
+            <li><a href="../projects/">專案</a></li>
+            <li><a href="../automations/">自動任務</a></li>
+            <li><a href="../tools/">工具</a></li>
+          </ul>
+          <p class="doc-nav-title">更多</p>
+          <ul>
+            <li><a href="../phone/">在手機上使用</a></li>
+            <li><a href="../troubleshooting/">疑難排解</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#文件">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            GitHub 上的技術文件
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="導覽路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>和團隊一起工作</li>
+            <li aria-current="page">會議筆記</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>會議筆記</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="已複製" data-failed="無法複製">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>複製本頁</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">讀完你就能在對話旁即時記錄會議筆記、請團隊回答剛才的內容，並在會後產出附時間戳的摘要。</p>
+      </header>
+
+      <nav class="doc-toc" aria-label="本頁內容">
+        <p class="doc-toc-title">本頁內容</p>
+        <ol>
+          <li><a href="#start-meeting">開始會議筆記</a></li>
+          <li><a href="#capture">擷取聲音與畫面</a></li>
+          <li><a href="#live-notes">即時逐字稿、速記與問團隊</a></li>
+          <li><a href="#summarize">結束並整理</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="start-meeting" aria-labelledby="start-meeting-title">
+          <h2 id="start-meeting-title">開始會議筆記</h2>
+          <p>
+            從側邊欄選 <b>新對話 ▾ → 新會議筆記</b> 建立會議對話，不必把任何 bot 加進通話。會議對話會在側邊欄與對話標題加上會議圖示；一般對話右上角選單的 <b>會議</b> 項目會保持停用，提醒你從新會議筆記建立。
+          </p>
+          <p>
+            會議面板會固定在右側、對話留在左側，對話串裡只放一張精簡狀態卡片。錄音或暫停期間切換到別的對話時，主畫面最上方會保留一條狀態列，隨時可以點回會議或結束並整理；刪除該會議對話時，狀態列也會立刻清除。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/meeting-panel-zh-TW.webp">
+              <img src="../../../assets/media/docs/meeting-panel-zh-TW.webp" width="1280" height="760" alt="會議筆記對話畫面：側邊欄與標題列標示會議圖示，左側顯示精簡會議狀態卡片，右側停靠會議筆記面板，呈現即時逐字稿、已標記的重點段落與問團隊按鈕。" loading="lazy" />
+            </a>
+            <figcaption>右側停靠的會議筆記面板，與側邊欄／標題會議圖示、精簡狀態卡片及即時團隊討論並行運作。</figcaption>
+          </figure>
+        </section>
+
+        <section id="capture" aria-labelledby="capture-title">
+          <h2 id="capture-title">擷取聲音與畫面</h2>
+          <p>會議開始前或進行中都可以自由切換擷取來源：</p>
+          <ul>
+            <li><b>會議／影片聲音</b>：桌面 app 支援系統音訊，Chromium 瀏覽器支援分頁音訊——通話、線上講座、YouTube 或課程影片都能錄下轉寫。</li>
+            <li><b>麥克風</b>：錄下你自己的發言；獨自看影片或課程時可關閉。</li>
+            <li><b>同步擷取畫面（選用）</b>：定期擷取共享分頁或視窗畫面，向團隊提問時自動附上當下的簡報或影片截圖。</li>
+          </ul>
+          <p>
+            會議筆記與對話中的語音輸入共用同一套語音轉寫引擎——可選擇在本機執行 <code>whisper.cpp</code> 或切換成雲端語音模型，亦可選配本機多人語者分離（<code>sherpa-onnx</code>，CPU），在雙軌或<b>僅麥克風</b>現場模式自動區分講者並於結束時全域精排（錄音中最多即時追蹤 6 位講者，會後全域精排暫存上限為 2 小時，2–6 人輪流發言效果最佳）。詳細設定與支援清單請見工具頁的<a href="../tools/#voice-setup">語音輸入與語音模型設定</a>。
+          </p>
+          <p>
+            <b>錄音與上限說明</b>：單場會議最長可連續錄音 <b>4 小時</b>（所有音軌連續靜音 <b>5 分鐘</b>會自動結束），最多儲存 <b>4,000 段</b>逐字稿；系統不保存影片檔（畫面擷取僅在手動點擊時以當下 JPEG 截圖送入對話）。在 HTTPS 瀏覽器錄音期間會自動申請 Screen Wake Lock 以減少自動鎖屏中斷。
+          </p>
+          <div class="doc-note is-warn">
+            <svg aria-hidden="true"><use href="#i-shield" /></svg>
+            <div>
+              <p>由於 Harness Relay 不會以 bot 身分加入通話，其他與會者不會看到系統提示。請善用面板內建的「告知其他與會者」範本先行說明，並留意目前使用的是本機轉寫還是雲端語音模型。</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="live-notes" aria-labelledby="live-notes-title">
+          <h2 id="live-notes-title">即時逐字稿、速記與問團隊</h2>
+          <p>語音轉成文字後，右側面板會保持可搜尋、可引用，方便隨時交給團隊延伸討論：</p>
+          <ul>
+            <li><b>標記重點與搜尋</b>：替關鍵決議加上星號、只看重點段落，或搜尋整場逐字稿的關鍵字。</li>
+            <li><b>個人速記與背景資料</b>：記下自己的想法或會議背景，會與逐字稿一起保存並納入會後整理。</li>
+            <li><b>匯入既有逐字稿</b>：貼上或匯入既有的 VTT、SRT 或純文字逐字稿，直接交給團隊整理與討論。</li>
+            <li><b>問團隊</b>：在任意一段逐字稿按 <b>問團隊</b>，立即將原話（與最新簡報截圖）帶入提問框請成員分析。</li>
+          </ul>
+        </section>
+
+        <section id="summarize" aria-labelledby="summarize-title">
+          <h2 id="summarize-title">結束並整理</h2>
+          <p>
+            會議結束時按 <b>結束並整理</b> 即可停止擷取並請團隊整理筆記。可以挑選整理模板（<b>一頁摘要</b>、<b>決策紀錄</b> 或 <b>客戶跟進</b>），並決定由 <b>全體團隊</b> 還是 <b>首席成員</b> 負責整理。
+          </p>
+          <p>
+            摘要裡的每個 <code>[MM:SS]</code> 時間戳點一下就會跳回逐字稿原話方便查證。如果你尚未手動修改對話標題，摘要完成後 Harness Relay 也會依主題自動換成更貼切的名稱。
+          </p>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>如果畫面沒有出現逐字稿，請確認已選取麥克風或分頁音訊，並參考<a href="../tools/#voice-setup">語音輸入與語音模型設定</a>確認 <b>設定 → 進階 → 語音輸入</b> 中的語音引擎已就緒。</p>
+        </section>
+
+        <p class="doc-next"><a href="../projects/">下一步 → 用專案分工</a></p>
+
+        <aside class="doc-more" aria-label="技術細節">
+          <svg aria-hidden="true"><use href="#i-github" /></svg>
+          <div>
+            <p>擷取來源限制、逐字稿儲存細節，以及本機與雲端語音設定都在使用者說明裡：</p>
+            <ul>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#會議筆記">會議筆記</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#語音輸入">語音輸入</a></li>
+            </ul>
+          </div>
+        </aside>
+
+        <nav class="doc-pager" aria-label="頁面">
+          <a href="../conversations/" rel="prev"><span>上一頁</span><b>對話</b></a>
+          <a href="../projects/" rel="next"><span>下一頁</span><b>專案</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="頁尾">
+          <a href="../">文件</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

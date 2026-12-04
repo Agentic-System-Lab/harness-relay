@@ -438,3 +438,16 @@ export function MailIcon({ size }: { size?: number }) {
     </Svg>
   );
 }
+
+/** Audio waveform bars: meeting notes & live transcription. */
+export function MeetingIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M4 10v4" />
+      <path d="M8 6v12" />
+      <path d="M12 3v18" />
+      <path d="M16 7v10" />
+      <path d="M20 10v4" />
+    </Svg>
+  );
+}

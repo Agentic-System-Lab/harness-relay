@@ -12,6 +12,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  desktopCapturer,
   dialog,
   Menu,
   nativeImage,
@@ -37,6 +38,7 @@ import { appLang, messages } from './i18n';
 import {
   chatAddress,
   crashNotice,
+  displayMediaDecision,
   HIDDEN_ARG,
   guardContents,
   launchCommand,
@@ -1670,6 +1672,20 @@ function run(): void {
     ses.setPermissionCheckHandler((_contents, permission, origin, details) =>
       permissionChecked(permission, origin, serverUrl(), (details as { mediaType?: string }).mediaType),
     );
+    // Meeting notes: capture system/meeting audio (loopback) and optional screen frames for the server's own pages.
+    ses.setDisplayMediaRequestHandler(async (request, callback) => {
+      const frame = request.frame;
+      if (!frame || frame !== frame.top) return callback({});
+      if (displayMediaDecision(frame.url, serverUrl(), process.platform) !== 'loopback') return callback({});
+      try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        const source = sources[0];
+        if (!source) return callback({});
+        callback(request.audioRequested === false ? { video: source } : { video: source, audio: 'loopback' });
+      } catch {
+        callback({});
+      }
+    });
   }
 
   // --- Life cycle ---------------------------------------------------------------------------

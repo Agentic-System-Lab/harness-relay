@@ -787,3 +787,68 @@ law widget_file_rejects_oversized:
   for html: Bool
   for root: Bool
   {GenUi.can_serve_widget_file(html, root, False{}) == False{} : Bool}
+
+# --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
+
+law meeting_single_recording_lock:
+  {Feat.meeting_start_gate(True{}) == Feat.MeetConflict{} : Feat.MeetingStartOutcome}
+
+law meeting_lease_expiry_pauses_recording:
+  for sil: Bool
+  {Feat.meeting_lease_tick(Feat.MeetRecording{}, True{}, sil) == Feat.MeetPaused{} : Feat.MeetingState}
+
+law meeting_silence_timeout_ends_recording:
+  {Feat.meeting_lease_tick(Feat.MeetRecording{}, False{}, True{}) == Feat.MeetEnded{} : Feat.MeetingState}
+
+law meeting_paused_never_expires_on_lease:
+  for exp: Bool
+  for sil: Bool
+  {Feat.meeting_lease_tick(Feat.MeetPaused{}, exp, sil) == Feat.MeetPaused{} : Feat.MeetingState}
+
+law meeting_tool_scoped_to_conversation:
+  for has: Bool
+  {Feat.can_agent_read_meeting(False{}, has) == False{} : Bool}
+
+law meeting_audio_refused_at_segment_limit:
+  for st: Feat.MeetingState
+  {Feat.can_append_meeting_audio(st, False{}) == False{} : Bool}
+
+law meeting_audio_refused_in_prep_and_ended:
+  for lim: Bool
+  {Feat.can_append_meeting_audio(Feat.MeetPrep{}, lim) == False{} : Bool}
+
+law meeting_audio_refused_when_ended:
+  for lim: Bool
+  {Feat.can_append_meeting_audio(Feat.MeetEnded{}, lim) == False{} : Bool}
+
+law meeting_audio_allowed_while_paused_flush:
+  {Feat.can_append_meeting_audio(Feat.MeetPaused{}, True{}) == True{} : Bool}
+
+law voice_cloud_ready_without_local_engine:
+  {Feat.voice_is_ready(Feat.VoiceCloud{}, False{}, False{}, True{}, True{}) == True{} : Bool}
+
+law voice_cloud_requires_backend:
+  for le: Bool
+  for lm: Bool
+  for cm: Bool
+  {Feat.voice_is_ready(Feat.VoiceCloud{}, le, lm, False{}, cm) == False{} : Bool}
+
+law voice_cloud_requires_model:
+  for le: Bool
+  for lm: Bool
+  for cb: Bool
+  {Feat.voice_is_ready(Feat.VoiceCloud{}, le, lm, cb, False{}) == False{} : Bool}
+
+law voice_cloud_explicit_transcriptions_overrides:
+  for mh: Bool
+  for mm: Bool
+  {Feat.resolve_cloud_api(Feat.ApiTranscriptions{}, mh, mm) == Feat.ResolvedTranscriptions{} : Feat.CloudApiResolved}
+
+law voice_cloud_explicit_chat_audio_overrides:
+  for mh: Bool
+  for mm: Bool
+  {Feat.resolve_cloud_api(Feat.ApiChatAudio{}, mh, mm) == Feat.ResolvedChatAudio{} : Feat.CloudApiResolved}
+
+law voice_cloud_multimodal_host_auto_uses_chat_audio:
+  for mm: Bool
+  {Feat.resolve_cloud_api(Feat.ApiAuto{}, True{}, mm) == Feat.ResolvedChatAudio{} : Feat.CloudApiResolved}

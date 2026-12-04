@@ -1,0 +1,505 @@
+/* Meeting notes: right-hand side panel, compact chat card and cross-chat global recording strip. */
+
+/* Cross-chat global recording strip (neutral surface, restrained red dot; never competes with amber decision cards). */
+.global-meeting-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 38px;
+  padding: 5px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  flex-shrink: 0;
+  z-index: 5;
+}
+
+.global-meeting-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.global-meeting-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-meeting-clock {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  flex: none;
+}
+
+.global-meeting-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* Status dots */
+.meeting-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+  background: var(--muted);
+}
+
+.meeting-dot.recording {
+  background: var(--danger);
+  animation: meeting-pulse 1.4s ease-in-out infinite;
+}
+
+.meeting-dot.ended {
+  background: var(--ok);
+}
+
+.meeting-dot.prep {
+  background: var(--info);
+}
+
+@keyframes meeting-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meeting-dot.recording {
+    animation: none;
+  }
+}
+
+/* Compact meeting card in the chat stream */
+.meeting-chat-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.meeting-chat-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.meeting-chat-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14.5px;
+  min-width: 0;
+}
+
+.meeting-chat-card-clock {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.meeting-chat-card-snippet {
+  font-size: 13.5px;
+  color: var(--muted);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meeting-chat-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Right-hand meeting side panel: inherits .app-preview positioning, --preview-w width and <= 1100px mobile overlay. */
+.meeting-panel {
+  overflow: hidden;
+}
+
+.meeting-panel-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meeting-live-bar {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.meeting-live-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.meeting-live-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.meeting-live-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.meeting-vu-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.meeting-vu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.meeting-vu-meter {
+  width: 36px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  display: inline-block;
+}
+
+.meeting-vu-fill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  border-radius: 999px;
+  transition: width 140ms ease;
+}
+
+.meeting-tabs {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.meeting-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 10px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.meeting-tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.meeting-tab.on {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.meeting-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.meeting-box {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.meeting-box.warn {
+  border-left: 4px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg));
+}
+
+.meeting-box.error {
+  border-left: 4px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, var(--bg));
+}
+
+.meeting-box-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.meeting-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.meeting-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  font-size: 13.5px;
+}
+
+.meeting-toggle input {
+  margin-top: 3px;
+  flex: none;
+}
+
+.meeting-notice-sample {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.meeting-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.meeting-search-row input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.meeting-seg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.meeting-seg {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.meeting-seg.me {
+  background: var(--surface);
+}
+
+.meeting-seg.starred {
+  border-color: var(--info);
+}
+
+.meeting-seg.actionable {
+  border-left: 3px solid var(--info);
+}
+
+.meeting-seg.flash {
+  animation: meeting-seg-flash 1.6s ease;
+}
+
+@keyframes meeting-seg-flash {
+  0%,
+  30% {
+    background: color-mix(in srgb, var(--info) 18%, var(--bg));
+    border-color: var(--info);
+  }
+  100% {
+    background: var(--bg);
+  }
+}
+
+.meeting-seg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.meeting-seg-speaker {
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.meeting-seg-time {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.meeting-seg-text {
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.meeting-seg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.meeting-seg-btn {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.meeting-seg-btn:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.meeting-seg-btn.on {
+  color: var(--info);
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 8%, var(--bg));
+  font-weight: 600;
+}
+
+.meeting-gap {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+}
+
+.meeting-notes-pad {
+  flex: 1;
+  min-height: 220px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--bg);
+  resize: vertical;
+  line-height: 1.65;
+  font-size: 14px;
+}
+
+.meeting-inline-ok {
+  font-size: 12.5px;
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.meeting-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.meeting-choice.on {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.meeting-choice input {
+  margin-top: 3px;
+}
+
+.meeting-prep-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+@media (max-width: 820px) {
+  .global-meeting-strip {
+    padding: 6px 12px;
+    flex-wrap: wrap;
+  }
+}
+
+@media (pointer: coarse) {
+  .meeting-tab,
+  .meeting-seg-btn {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+  .global-meeting-strip {
+    min-height: 44px;
+  }
+}

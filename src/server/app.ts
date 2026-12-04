@@ -195,6 +195,8 @@ import {
   validateVoiceUpdate,
   validSkillPath,
 } from './validate';
+import { buildMeetingSummaryPrompt, isDefaultMeetingTitle } from '../shared/meeting';
+import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
 import { nextRun, validTimeZone, watchOf } from '../shared/schedule';
@@ -221,6 +223,8 @@ export interface AppDeps {
   providers: ProviderService;
   /** Voice input; created on demand when not given (it does nothing until used). */
   voice?: VoiceService;
+  /** Local meeting notes; created on demand when not given. */
+  meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
   clis?: CliInstaller;
   /** What the agents' sandboxes need that is missing here, and installing it; created when not given. */
@@ -389,6 +393,7 @@ export function createApp({
   orchestrator,
   providers,
   voice = new VoiceService(settings),
+  meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
   gitInstall = new GitInstall(sandboxSetup.linux, {}, clis),
@@ -1476,6 +1481,22 @@ export function createApp({
   // Delete the downloaded models and engine.
   app.delete('/api/voice', (c) => c.json(voice.uninstall()));
 
+  // Optional local multi-speaker diarization (sherpa-onnx) for meeting notes.
+  app.post('/api/voice/diarization/install', (c) => {
+    voice.diarization.install();
+    return c.json(voice.status());
+  });
+
+  app.delete('/api/voice/diarization/install', (c) => {
+    voice.diarization.cancel();
+    return c.json(voice.status());
+  });
+
+  app.delete('/api/voice/diarization', (c) => {
+    voice.diarization.uninstall();
+    return c.json(voice.status());
+  });
+
   // The user started recording: load the model while they speak.
   app.post('/api/voice/prepare', (c) => {
     voice.prepare();
@@ -1487,6 +1508,145 @@ export function createApp({
     const b = await body<{ audio?: unknown }>(c);
     if (typeof b.audio !== 'string' || b.audio.length > VOICE_MAX_BASE64) throw new HttpError(400, t().voiceBadAudio);
     return c.json({ text: await voice.transcribe(Buffer.from(b.audio, 'base64')) });
+  });
+
+  // --- Meeting notes -------------------------------------------------------------
+
+  if (!orchestrator.meetings) orchestrator.useMeetings(meetings);
+
+  app.get('/api/meetings/active', (c) => c.json({ active: meetings.active() }));
+
+  app.get('/api/conversations/:id/meeting', (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    return c.json({ meeting: meetings.get(id) });
+  });
+
+  app.post('/api/conversations/:id/meeting', async (c) => {
+    const id = c.req.param('id');
+    const conv = getConv(id);
+    const b = await body<{ title?: unknown; context?: unknown; audioMode?: unknown; captureScreen?: unknown }>(c);
+    const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
+    return c.json({ meeting: meetings.ensure(id, { title, context: b.context, audioMode: b.audioMode, captureScreen: b.captureScreen }) });
+  });
+
+  app.patch('/api/conversations/:id/meeting', async (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const b = await body<{ title?: unknown; notes?: unknown; context?: unknown; audioMode?: unknown; captureScreen?: unknown }>(c);
+    return c.json({ meeting: meetings.update(id, b) });
+  });
+
+  app.post('/api/conversations/:id/meeting/start', async (c) => {
+    const id = c.req.param('id');
+    const conv = getConv(id);
+    const b = await body<{ audioMode?: unknown; captureScreen?: unknown; title?: unknown }>(c);
+    const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
+    return c.json({ meeting: meetings.start(id, { audioMode: b.audioMode, captureScreen: b.captureScreen, title }) });
+  });
+
+  app.post('/api/conversations/:id/meeting/lease', async (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const b = await body<{ elapsedMs?: unknown; speechActive?: unknown }>(c);
+    const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
+    const speechActive = b.speechActive === true;
+    return c.json({ meeting: meetings.renewLease(id, { elapsedMs, speechActive }) });
+  });
+
+  app.post('/api/conversations/:id/meeting/pause', async (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const b = await body<{ elapsedMs?: unknown }>(c);
+    const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
+    return c.json({ meeting: meetings.pause(id, { elapsedMs, reason: 'user' }) });
+  });
+
+  app.post('/api/conversations/:id/meeting/stop', async (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const b = await body<{ elapsedMs?: unknown }>(c);
+    const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
+    meetings.stop(id, { elapsedMs });
+    return c.json({ meeting: await meetings.refineSpeakers(id) });
+  });
+
+  app.post('/api/conversations/:id/meeting/audio', async (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const b = await body<{ stream?: unknown; audio?: unknown; startMs?: unknown; endMs?: unknown }>(c);
+    const stream = b.stream === 'me' || b.stream === 'them' ? b.stream : undefined;
+    if (!stream) throw new HttpError(400, t().invalidField('stream'));
+    if (typeof b.audio !== 'string' || b.audio.length > VOICE_MAX_BASE64) throw new HttpError(400, t().voiceBadAudio);
+    const startMs = typeof b.startMs === 'number' && Number.isFinite(b.startMs) && b.startMs >= 0 ? b.startMs : 0;
+    const endMs = typeof b.endMs === 'number' && Number.isFinite(b.endMs) && b.endMs >= startMs ? b.endMs : startMs;
+    const result = await meetings.ingestAudio(id, { stream, wav: Buffer.from(b.audio, 'base64'), startMs, endMs });
+    return c.json(result);
+  });
+
+  app.post('/api/conversations/:id/meeting/gap', async (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const b = await body<{ stream?: unknown; startMs?: unknown; endMs?: unknown }>(c);
+    const stream = b.stream === 'me' || b.stream === 'them' ? b.stream : undefined;
+    if (!stream) throw new HttpError(400, t().invalidField('stream'));
+    const startMs = typeof b.startMs === 'number' && Number.isFinite(b.startMs) && b.startMs >= 0 ? b.startMs : 0;
+    const endMs = typeof b.endMs === 'number' && Number.isFinite(b.endMs) && b.endMs >= startMs ? b.endMs : startMs;
+    return c.json({ segment: meetings.recordGap(id, { stream, startMs, endMs }) });
+  });
+
+  app.post('/api/conversations/:id/meeting/segments/:segId/star', async (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const segId = c.req.param('segId');
+    const b = await body<{ starred?: unknown }>(c);
+    const starred = typeof b.starred === 'boolean' ? b.starred : undefined;
+    return c.json({ segment: meetings.toggleStar(id, segId, starred) });
+  });
+
+  app.post('/api/conversations/:id/meeting/import', async (c) => {
+    const id = c.req.param('id');
+    const conv = getConv(id);
+    const b = await body<{ text?: unknown; title?: unknown }>(c);
+    if (typeof b.text !== 'string') throw new HttpError(400, t().meetingImportEmpty);
+    const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
+    return c.json({ meeting: meetings.importTranscript(id, b.text, title) });
+  });
+
+  app.post('/api/conversations/:id/meeting/summarize', async (c) => {
+    const id = c.req.param('id');
+    const conv = getConv(id);
+    const b = await body<{ runner?: unknown; template?: unknown; elapsedMs?: unknown }>(c);
+    const current = meetings.get(id);
+    if (!current) throw new HttpError(404, t().meetingNotFound);
+    const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
+    if (current.status === 'recording' || current.status === 'paused') meetings.stop(id, { elapsedMs });
+    const meeting = await meetings.refineSpeakers(id);
+    const runner = b.runner === 'lead' ? 'lead' : 'team';
+    const template = b.template === 'decisions' || b.template === 'client' ? b.template : 'onepage';
+    meetings.resetPromptCursor(id);
+    const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
+    let only: Conversation['agents'] | undefined;
+    if (runner === 'lead' && conv.agents.length > 0) {
+      const lead = settings.lead;
+      const match =
+        conv.agents.find((a) => a.provider === lead.provider && (a.account ?? '') === (lead.account ?? '')) ??
+        conv.agents.find((a) => a.provider === lead.provider) ??
+        conv.agents[0]!;
+      only = [match];
+    }
+    const autoTitleFrom = isDefaultMeetingTitle(conv.title) ? conv.title : undefined;
+    await orchestrator.send(id, promptText, undefined, false, undefined, {
+      ...(only ? { only } : {}),
+      ...(autoTitleFrom !== undefined ? { meetingAutoTitle: autoTitleFrom } : {}),
+    });
+    return c.json({ meeting: meetings.get(id) });
+  });
+
+  app.delete('/api/conversations/:id/meeting', (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    return c.json({ meeting: meetings.discard(id) });
   });
 
   // --- Presets -------------------------------------------------------------------

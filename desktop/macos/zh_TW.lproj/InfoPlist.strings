@@ -1,3 +1,4 @@
-/* Harness Relay 為什麼要使用麥克風：對話裡的語音輸入。 */
-"NSMicrophoneUsageDescription" = "Harness Relay 使用麥克風做語音輸入：你說的話會在這台電腦上轉成文字。";
+/* Harness Relay 為什麼要使用麥克風與系統錄音：對話裡的語音輸入與本機會議筆記。 */
+"NSMicrophoneUsageDescription" = "Harness Relay 使用麥克風做語音輸入與會議筆記：語音會在本機或由你設定的雲端語音模型轉成文字。";
+"NSAudioCaptureUsageDescription" = "Harness Relay 擷取系統音訊做會議筆記：音訊會由本機 whisper.cpp 或你設定的雲端語音模型轉成文字。";
 "NSAppleEventsUsageDescription" = "需要管理員授權時，Harness Relay 會請 Finder 安裝 Docker Desktop。";

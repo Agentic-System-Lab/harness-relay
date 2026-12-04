@@ -925,7 +925,7 @@ a.task-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 16rem;
+  max-width: min(16rem, 100%);
 }
 
 a.task-badge span {

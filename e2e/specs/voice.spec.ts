@@ -8,7 +8,7 @@ import { openFromSidebar, openTeamChat } from '../support/app';
 const MB = 1024 * 1024;
 
 /**
- * Settings → Appearance → Voice input with an install in it. A real install downloads the engine and a model
+ * Settings → Advanced → Voice input with an install in it. A real install downloads the engine and a model
  * (pinned sizes and SHA-256), which the tests cannot do offline, so the page gets the server's own
  * answer to GET /api/voice with `job` put in.
  */

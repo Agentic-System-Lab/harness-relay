@@ -208,6 +208,7 @@
             <li><a href="../teams/">團隊與對話模式</a></li>
             <li><a href="../permissions/">權限與核准</a></li>
             <li><a href="../conversations/">對話</a></li>
+            <li><a href="../meetings/">會議筆記</a></li>
             <li><a href="../projects/">專案</a></li>
             <li><a href="../automations/">自動任務</a></li>
             <li><a href="../tools/" aria-current="page">工具</a></li>
@@ -374,6 +375,16 @@
                     <ol>
                       <li><a href="#labs" aria-label="實驗室：還在試驗中的功能概覽">概覽</a></li>
                       <li><a href="#labs-tools">成員怎麼使用 Harness Relay 的工具</a></li>
+                    </ol>
+                  </details>
+                </li>
+                <li>
+                  <details>
+                    <summary>語音輸入與語音模型設定</summary>
+                    <ol>
+                      <li><a href="#voice-setup" aria-label="語音輸入與語音模型設定概覽">概覽</a></li>
+                      <li><a href="#voice-local">本機轉寫（whisper.cpp）</a></li>
+                      <li><a href="#voice-cloud">雲端語音模型與介面格式</a></li>
                     </ol>
                   </details>
                 </li>
@@ -790,6 +801,58 @@
               自己的沙箱啟動不了的地方也不行：Linux 上需要 bubblewrap，可以在<b>設定 → 進階 → 沙箱</b>安裝。卡片上會說明。
             </p>
           </section>
+
+          <section id="voice-setup" aria-labelledby="voice-setup-title">
+            <h2 id="voice-setup-title">語音輸入與語音模型設定</h2>
+            <p><a href="../conversations/#voice-input">對話提問框的語音輸入</a>與<a href="../meetings/">會議筆記</a>共用同一套語音轉寫引擎，位置在 <b>設定 → 進階 → 語音輸入</b>。你可以選擇在本機用 <code>whisper.cpp</code> 轉寫，或切換成雲端模型，直接複用 <b>設定 → 成員 → 模型連線</b> 裡的 API Key 或 OpenAI 相容端點。</p>
+            <h3 id="voice-local">本機轉寫（whisper.cpp）</h3>
+            <p>音訊不會離開這台電腦，轉寫完立即刪除。在 Apple Silicon Mac 上，透過 Homebrew 安裝的版本會自動啟用 Metal GPU 加速（使用 <b>Large v3 Turbo（量化）</b> 約佔 0.8–1.2 GB 記憶體）；沒有 GPU 加速的電腦建議改用 <b>Small</b> 以獲得較快反應，另提供僅支援英語的 <b>Distil-Whisper Large v3.5</b>，每個模型旁都附有 Hugging Face 頁面連結供查閱。未按下 <b>下載並安裝</b> 前不會下載任何檔案。</p>
+            <figure class="doc-figure">
+              <a href="../../../assets/media/docs/voice-local-zh-TW.webp">
+                <img src="../../../assets/media/docs/voice-local-zh-TW.webp" width="720" height="865" alt="設定的進階分類中的語音輸入卡片，處於本機 whisper.cpp 模式：顯示 Homebrew 與 Metal GPU 加速、含 Hugging Face 連結的本機模型清單（Small、Large v3 Turbo 量化、Distil-Whisper Large v3.5）、自動偵測辨識語言，以及選配的本機多人語者區分（sherpa-onnx）。" loading="lazy" />
+              </a>
+              <figcaption>設定 → 進階 → 語音輸入：本機（whisper.cpp）模式。</figcaption>
+            </figure>
+            <h3 id="voice-cloud">雲端語音模型與介面格式</h3>
+            <p>將 <b>轉寫方式</b> 切換成 <b>雲端模型</b>，即可免下載本機大型模型檔，直接複用 <b>設定 → 成員 → 模型連線</b> 的 OpenAI API Key 或自訂 OpenAI 相容端點（點選連線下拉選單旁的 <b>前往模型連線設定</b> 即可一鍵跳過去設定）。系統支援兩套通用 HTTP 介面格式，維持 <b>自動偵測</b> 時會依端點與模型自動切換：</p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">服務</th>
+                  <th scope="col">模型連線 Base URL、介面格式（自動偵測）與建議模型</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">OpenAI</th>
+                  <td>內建 <b>OpenAI</b> API Key · <code>/audio/transcriptions</code><br />模型：<code>gpt-4o-mini-transcribe</code>、<code>gpt-4o-transcribe</code>、<code>whisper-1</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Groq</th>
+                  <td><code>https://api.groq.com/openai/v1</code> · <code>/audio/transcriptions</code><br />模型：<code>whisper-large-v3-turbo</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Google AI Studio（Gemini）</th>
+                  <td><code>https://generativelanguage.googleapis.com/v1beta/openai</code><br /><code>/chat/completions</code>（<code>input_audio</code>）· 模型：<code>gemini-2.5-flash</code>、<code>gemini-2.5-flash-lite</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">OpenRouter</th>
+                  <td><code>https://openrouter.ai/api/v1</code> · <code>/chat/completions</code>（<code>input_audio</code>）<br />模型：<code>google/gemini-2.5-flash</code>、<code>openai/gpt-4o-audio-preview</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">自架伺服器（Speaches / faster-whisper）</th>
+                  <td>你的本機位址，例如 <code>http://127.0.0.1:8000/v1</code> · <code>/audio/transcriptions</code><br />模型：<code>whisper-large-v3-turbo</code> 或 CTranslate2 模型，例如 <a href="https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"><code>adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0</code></a>（國語／台語／客語／英語，見 <a href="https://github.com/adi-gov-tw/Taiwan-Tongues-ASR-CE">Taiwan-Tongues-ASR-CE</a>）</td>
+                </tr>
+              </tbody>
+            </table>
+            <figure class="doc-figure">
+              <a href="../../../assets/media/docs/voice-cloud-zh-TW.webp">
+                <img src="../../../assets/media/docs/voice-cloud-zh-TW.webp" width="720" height="683" alt="設定的進階分類中的語音輸入卡片，處於雲端模型模式：已選擇 Gemini (AI Studio) 模型連線、右側有前往模型連線設定按鈕、模型為 gemini-2.5-flash，且介面格式為自動偵測並提示使用 /chat/completions input_audio。" loading="lazy" />
+              </a>
+              <figcaption>雲端模型模式：可一鍵前往模型連線設定，並自動偵測 Whisper 或多模態對話介面格式。</figcaption>
+            </figure>
+            <p>雲端 coding-agent 訂閱制（如 Claude Pro/Max、Codex 的 ChatGPT Plus/Pro、Cursor、GitHub Copilot）不包含語音轉文字 API；雲端轉寫需使用你在 <b>模型連線</b> 中設定的 API Key 或相容端點。切換至雲端模式後，會議筆記的隱私提示與「告知其他與會者」範本也會自動更新為該雲端服務名稱。</p>
+          </section>
         </details>
 
         <aside class="doc-more" aria-label="技術細節">
@@ -803,6 +866,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#互動式回覆">互動式回覆</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#各-cli-自己載入的內容">各成員自己載入的內容</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#實驗室">實驗室</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#語音輸入">語音輸入</a></li>
             </ul>
           </div>
         </aside>

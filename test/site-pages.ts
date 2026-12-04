@@ -15,6 +15,7 @@ export const DOC_SLUGS = [
   'teams/',
   'permissions/',
   'conversations/',
+  'meetings/',
   'projects/',
   'automations/',
   'tools/',

@@ -7,10 +7,17 @@ import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import {
+  LEGACY_VOICE_MODELS,
   VOICE_MAX_SECONDS,
   VOICE_MODELS,
+  VOICE_OPENAI_MODELS,
+  isLegacyVoiceModel,
+  type ActiveVoiceModelId,
   type Lang,
   type LoginState,
+  type VoiceCloudApi,
+  type VoiceCloudBackend,
+  type VoiceCloudStatus,
   type VoiceEngineInfo,
   type VoiceJobStep,
   type VoiceJobView,
@@ -19,6 +26,8 @@ import {
   type VoiceSettingsUpdate,
   type VoiceStatus,
 } from '../shared/types';
+import { API_BACKEND_HOST } from './backends';
+import { DiarizationService } from './diarization';
 import { BREW_DIRS, fileExists, findOnPath } from './executable';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
@@ -40,34 +49,74 @@ import { expandPath } from './validate';
  * browser cannot reach it (whisper-server itself allows any origin).
  */
 
-/** Multilingual whisper.cpp models on Hugging Face, pinned to one commit of the repository. */
+/** Multilingual whisper.cpp models on Hugging Face, pinned to one commit of each repository. */
 const MODEL_COMMIT = '5359861c739e955e79d9a303bcbc70fb988958b1';
-export const MODEL_FILES: Record<VoiceModelId, { file: string; size: number; sha256: string }> = {
-  base: { file: 'ggml-base.bin', size: 147_951_465, sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe' },
-  small: { file: 'ggml-small.bin', size: 487_601_967, sha256: '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b' },
+const DISTIL_V35_COMMIT = '960ecb5c2ecfba3ebb9ebe485c1032ec266cf436';
+const WHISPER_HF_BLOB = 'https://huggingface.co/ggerganov/whisper.cpp/blob/main';
+
+export interface VoiceModelFile {
+  file: string;
+  size: number;
+  sha256: string;
+  /** Hugging Face model / file page shown as a reference link in Settings. */
+  repoUrl: string;
+  /** Explicit pinned resolve URL when hosted outside `ggerganov/whisper.cpp` (overridden by `RELAY_VOICE_MODEL_BASE_URL`). */
+  downloadUrl?: string;
+  /** Only transcribes English (language is forced to `en` without Chinese prompts). */
+  englishOnly?: boolean;
+}
+
+export const MODEL_FILES: Record<VoiceModelId, VoiceModelFile> = {
+  // Active models
+  small: {
+    file: 'ggml-small.bin',
+    size: 487_601_967,
+    sha256: '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-small.bin`,
+  },
   'large-v3-turbo-q5_0': {
     file: 'ggml-large-v3-turbo-q5_0.bin',
     size: 574_041_195,
     sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-turbo-q5_0.bin`,
+  },
+  'distil-large-v3.5': {
+    file: 'ggml-distil-large-v3.5.bin',
+    size: 1_519_521_155,
+    sha256: 'ec2498919b498c5f6b00041adb45650124b3cd9f26f545fffa8f5d11c28dcf26',
+    repoUrl: 'https://huggingface.co/distil-whisper/distil-large-v3.5-ggml',
+    downloadUrl: `https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/${DISTIL_V35_COMMIT}/ggml-model.bin`,
+    englishOnly: true,
+  },
+  // Legacy models (kept so existing downloads continue working and can be deleted cleanly)
+  base: {
+    file: 'ggml-base.bin',
+    size: 147_951_465,
+    sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-base.bin`,
   },
   'large-v3-turbo': {
     file: 'ggml-large-v3-turbo.bin',
     size: 1_624_555_275,
     sha256: '1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-turbo.bin`,
   },
   'large-v3-q5_0': {
     file: 'ggml-large-v3-q5_0.bin',
     size: 1_081_140_203,
     sha256: 'd75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1',
+    repoUrl: `${WHISPER_HF_BLOB}/ggml-large-v3-q5_0.bin`,
   },
 };
 
 /** Where the models come from unless `RELAY_VOICE_MODEL_BASE_URL` names another folder holding them. */
 export const MODEL_BASE_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_COMMIT}`;
 
-/** A model's address: in `base`, a folder holding the model files (each checked by its size and SHA-256 all the same). */
-export function modelUrl(id: VoiceModelId, base = MODEL_BASE_URL): string {
-  return `${base}/${MODEL_FILES[id].file}`;
+/** A model's address: in `base` (custom mirror) when given, else its pinned Hugging Face resolve URL. */
+export function modelUrl(id: VoiceModelId, base?: string): string {
+  const m = MODEL_FILES[id];
+  if (base !== undefined && base !== MODEL_BASE_URL) return `${base}/${m.file}`;
+  return m.downloadUrl ?? `${base ?? MODEL_BASE_URL}/${m.file}`;
 }
 
 /** The official prebuilt engines of one whisper.cpp release (v1.9.5), per `<platform>-<arch>`. */
@@ -132,14 +181,15 @@ const SPARE_BYTES = 200 * 1024 * 1024;
 const ZH_HANT_PROMPT = '以下是繁體中文的句子。';
 
 /** The model suggested for a computer: Apple silicon runs the large model on its GPU; elsewhere it runs on the CPU. */
-export function recommendedModel(platform: string, arch: string): VoiceModelId {
+export function recommendedModel(platform: string, arch: string): ActiveVoiceModelId {
   return platform === 'darwin' && arch === 'arm64' ? 'large-v3-turbo-q5_0' : 'small';
 }
 
 /** What to ask whisper.cpp for: the spoken language, and a prompt that picks the script. */
-export function whisperLanguage(setting: VoiceLanguage, ui: Lang): { language: string; prompt?: string } {
+export function whisperLanguage(setting: VoiceLanguage, ui: Lang, model?: VoiceModelId): { language: string; prompt?: string } {
+  if (model && MODEL_FILES[model].englishOnly) return { language: 'en' };
   if (setting === 'en' || (setting === 'follow' && ui === 'en')) return { language: 'en' };
-  if (setting === 'auto') return ui === 'zh-TW' ? { language: 'auto', prompt: ZH_HANT_PROMPT } : { language: 'auto' };
+  if (setting === 'auto') return { language: 'auto' };
   return { language: 'zh', prompt: ZH_HANT_PROMPT };
 }
 
@@ -317,11 +367,93 @@ interface EngineProcess {
   stop: AbortController;
 }
 
+function cloudHostOf(baseUrl?: string): string {
+  if (!baseUrl) return '';
+  try {
+    return new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Picks whether cloud speech transcription uses `/audio/transcriptions` (Whisper-style) or
+ * `/chat/completions` with `input_audio` (multimodal models such as Gemini or OpenRouter).
+ */
+export function resolveCloudApi(api: VoiceCloudApi, model: string, baseUrl?: string): Exclude<VoiceCloudApi, 'auto'> {
+  if (api !== 'auto') return api;
+  const host = cloudHostOf(baseUrl);
+  if (
+    host === 'generativelanguage.googleapis.com' ||
+    host.endsWith('.googleapis.com') ||
+    host === 'openrouter.ai' ||
+    host.endsWith('.openrouter.ai')
+  ) {
+    return 'chat-audio';
+  }
+  if (/gemini|audio-preview|qwen.*(audio|omni)|voxtral/i.test(model) && !/whisper|transcribe/i.test(model)) {
+    return 'chat-audio';
+  }
+  return 'transcriptions';
+}
+
+function suggestedEndpointModels(baseUrl: string, savedModels: string[]): string[] {
+  const host = cloudHostOf(baseUrl);
+  if (host === 'generativelanguage.googleapis.com' || host.endsWith('.googleapis.com')) {
+    return Array.from(new Set([...savedModels.filter((m) => /gemini/i.test(m)), 'gemini-2.5-flash', 'gemini-2.5-flash-lite']));
+  }
+  if (host === 'openrouter.ai' || host.endsWith('.openrouter.ai')) {
+    return Array.from(
+      new Set([
+        ...savedModels.filter((m) => /gemini|audio|omni|voxtral/i.test(m)),
+        'google/gemini-2.5-flash',
+        'openai/gpt-4o-audio-preview',
+      ]),
+    );
+  }
+  return Array.from(
+    new Set([...savedModels.filter((m) => /whisper|transcrib|stt|audio|gemini|voxtral/i.test(m)), 'whisper-large-v3-turbo', 'whisper-1']),
+  );
+}
+
+function chatAudioInstruction(language: string, uiLang: Lang): string {
+  if (language === 'zh') {
+    return uiLang === 'zh-TW'
+      ? 'Transcribe this audio clip verbatim into Traditional Chinese (繁體中文). Keep any English words or technical terms as spoken. Output ONLY the transcript text with no commentary, timestamps, speaker labels, or markdown. If the clip contains only silence or non-speech noise, output an empty string.'
+      : 'Transcribe this audio clip verbatim in Chinese. Keep any English words or technical terms as spoken. Output ONLY the transcript text with no commentary, timestamps, speaker labels, or markdown. If the clip contains only silence or non-speech noise, output an empty string.';
+  }
+  if (language === 'en') {
+    return 'Transcribe this audio clip verbatim in English. Output ONLY the transcript text with no commentary, timestamps, speaker labels, or markdown. If the clip contains only silence or non-speech noise, output an empty string.';
+  }
+  return 'Transcribe this audio clip verbatim in the spoken language(s), using Traditional Chinese for Chinese speech when appropriate. Output ONLY the transcript text with no commentary, timestamps, speaker labels, or markdown. If the clip contains only silence or non-speech noise, output an empty string.';
+}
+
+function cloudErrorDetail(data: { error?: unknown }, body: string, status: number): string {
+  if (typeof data.error === 'string') return data.error;
+  if (data.error && typeof data.error === 'object' && typeof (data.error as { message?: unknown }).message === 'string') {
+    return (data.error as { message: string }).message;
+  }
+  return body.slice(0, 300) || `HTTP ${status}`;
+}
+
+function chatCompletionText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) =>
+        part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '',
+      )
+      .join('');
+  }
+  return '';
+}
+
 export class VoiceService {
   private host: VoiceHost;
   private job?: InstallJob;
   private proc?: EngineProcess;
   private idle?: NodeJS.Timeout;
+  readonly diarization: DiarizationService;
 
   constructor(
     private settings: SettingsStore,
@@ -343,6 +475,15 @@ export class VoiceService {
       brewDirs: BREW_DIRS,
       ...host,
     };
+    this.diarization = new DiarizationService(settings, {
+      platform: this.host.platform,
+      arch: this.host.arch,
+      env: this.host.env,
+      dir: join(this.host.dir, 'diarization'),
+      fetch: this.host.fetch,
+      run: this.host.run,
+      freeBytes: this.host.freeBytes,
+    });
   }
 
   private get modelsDir(): string {
@@ -361,9 +502,18 @@ export class VoiceService {
     }
   }
 
-  /** The selected model, or the one recommended for this computer. */
+  /** The fallback active model: the recommended one if downloaded, else any downloaded active model, else recommended. */
+  private fallbackModel(): ActiveVoiceModelId {
+    const rec = recommendedModel(this.host.platform, this.host.arch);
+    if (this.hasModel(rec)) return rec;
+    return VOICE_MODELS.find((m) => this.hasModel(m)) ?? rec;
+  }
+
+  /** The selected model (keeping a legacy one only while it is still on disk), or the fallback active model. */
   private model(): VoiceModelId {
-    return this.settings.voice.model ?? recommendedModel(this.host.platform, this.host.arch);
+    const saved = this.settings.voice.model;
+    if (saved && (!isLegacyVoiceModel(saved) || this.hasModel(saved))) return saved;
+    return this.fallbackModel();
   }
 
   private installer(): Installer {
@@ -412,19 +562,69 @@ export class VoiceService {
     return { ...base, installed: true, path: found, source: cellar ? 'homebrew' : 'path', version: cellar?.[1] };
   }
 
+  /** Available cloud speech connections (OpenAI + custom OpenAI-compatible endpoints) and readiness. */
+  cloudStatus(): VoiceCloudStatus {
+    const rb = this.settings.backends.forRun();
+    const openAiReady = Boolean(rb.apis.openai);
+    const backends: VoiceCloudBackend[] = [
+      {
+        id: 'openai',
+        label: 'OpenAI',
+        kind: 'openai',
+        configured: openAiReady,
+        models: [...VOICE_OPENAI_MODELS],
+      },
+      ...rb.endpoints.map((e) => ({
+        id: e.id,
+        label: e.name || e.id,
+        kind: 'endpoint' as const,
+        configured: true,
+        baseUrl: e.baseUrl,
+        models: suggestedEndpointModels(e.baseUrl, e.models),
+      })),
+    ];
+    const backend = this.settings.voice.cloudBackend || 'openai';
+    const model = this.settings.voice.cloudModel.trim();
+    const api = this.settings.voice.cloudApi;
+    const chosen = backends.find((b) => b.id === backend);
+    const resolvedApi = resolveCloudApi(api, model, chosen?.baseUrl);
+    let problem: string | undefined;
+    if (!chosen) problem = t().voiceCloudMissingEndpoint(backend);
+    else if (chosen.kind === 'openai' && !chosen.configured) problem = t().voiceCloudNeedsOpenAiKey;
+    else if (!model) problem = t().voiceCloudNeedsModel;
+    return {
+      backend,
+      model,
+      api,
+      resolvedApi,
+      backends,
+      ready: !problem,
+      label: chosen?.label,
+      problem,
+    };
+  }
+
   status(): VoiceStatus {
     const engine = this.engine();
     const model = this.model();
     const recommended = recommendedModel(this.host.platform, this.host.arch);
-    const { language, bin } = this.settings.voice;
+    const { mode, language, bin } = this.settings.voice;
+    const cloud = this.cloudStatus();
+    const localReady = engine.installed && this.hasModel(model);
+    const visibleModels: VoiceModelId[] = [...VOICE_MODELS, ...LEGACY_VOICE_MODELS.filter((id) => this.hasModel(id))];
     return {
-      ready: engine.installed && this.hasModel(model),
+      ready: mode === 'cloud' ? cloud.ready : localReady,
+      mode,
+      cloud,
       engine,
-      models: VOICE_MODELS.map((id) => ({
+      models: visibleModels.map((id) => ({
         id,
         size: MODEL_FILES[id].size,
         downloaded: this.hasModel(id),
         recommended: id === recommended,
+        url: MODEL_FILES[id].repoUrl,
+        ...(MODEL_FILES[id].englishOnly ? { englishOnly: true } : {}),
+        ...(isLegacyVoiceModel(id) ? { legacy: true } : {}),
       })),
       model,
       language,
@@ -433,19 +633,42 @@ export class VoiceService {
       platform: `${this.host.platform}-${this.host.arch}`,
       job: this.job?.view(),
       server: this.proc?.state ?? 'stopped',
+      diarization: this.diarization.status(),
     };
   }
 
   update(u: VoiceSettingsUpdate): VoiceStatus {
+    if (u.model && isLegacyVoiceModel(u.model) && !this.hasModel(u.model)) throw new HttpError(400, t().invalidField('model'));
     const before = this.settings.voice;
-    this.settings.setVoice(u);
-    // The running engine has the old model or binary loaded: the next use starts the new one.
-    if ((u.model && u.model !== this.proc?.model) || (u.bin !== undefined && u.bin.trim() !== before.bin)) this.stopServer();
+    const next: VoiceSettingsUpdate = { ...u };
+    if (next.cloudBackend !== undefined && next.cloudModel === undefined) {
+      const target = next.cloudBackend.trim() || 'openai';
+      const curModel = before.cloudModel.trim();
+      if (target === 'openai') {
+        if (!curModel || !(VOICE_OPENAI_MODELS as readonly string[]).includes(curModel)) next.cloudModel = VOICE_OPENAI_MODELS[0];
+      } else {
+        const ep = this.settings.backends.forRun().endpoints.find((e) => e.id === target);
+        if (ep) {
+          const suggestions = suggestedEndpointModels(ep.baseUrl, ep.models);
+          if (!curModel || !suggestions.includes(curModel)) next.cloudModel = suggestions[0] ?? 'whisper-large-v3-turbo';
+        }
+      }
+    }
+    this.settings.setVoice(next);
+    // Stop the local engine when switching to cloud or when the local model/binary changed.
+    if (
+      next.mode === 'cloud' ||
+      (next.model && next.model !== this.proc?.model) ||
+      (next.bin !== undefined && next.bin.trim() !== before.bin)
+    ) {
+      this.stopServer();
+    }
     return this.status();
   }
 
   /** Starts a background install of whatever is missing for `model`, which then becomes the selected model. */
   install(model: VoiceModelId): VoiceStatus {
+    if (isLegacyVoiceModel(model) && !this.hasModel(model)) throw new HttpError(400, t().invalidField('model'));
     if (this.job?.state === 'running') throw new HttpError(409, t().voiceBusy);
     const engine = this.engine();
     const steps: VoiceJobStep[] = [];
@@ -485,13 +708,15 @@ export class VoiceService {
     if (this.proc?.model === id) this.stopServer();
     rmSync(this.modelPath(id), { force: true });
     rmSync(`${this.modelPath(id)}.part`, { force: true });
+    if (isLegacyVoiceModel(id) && this.settings.voice.model === id) this.settings.setVoice({ model: this.fallbackModel() });
     return this.status();
   }
 
   /** Deletes the models and the engine Harness Relay downloaded (an engine from Homebrew stays). */
   uninstall(): VoiceStatus {
-    if (this.job?.state === 'running') throw new HttpError(409, t().voiceBusy);
+    if (this.job?.state === 'running' || this.diarization.status().job?.state === 'running') throw new HttpError(409, t().voiceBusy);
     this.stopServer();
+    this.diarization.uninstall();
     if (this.host.ownDir) rmSync(this.host.dir, { recursive: true, force: true });
     else this.removeOwnFiles();
     this.job = undefined;
@@ -521,23 +746,25 @@ export class VoiceService {
     }
   }
 
-  /** Starts the engine ahead of a transcription (while the user speaks). */
+  /** Starts the local engine ahead of a transcription (while the user speaks). No-op in cloud mode. */
   prepare(): void {
-    if (this.status().ready) void this.ensureServer().catch(() => {});
+    if (this.settings.voice.mode === 'local' && this.status().ready) void this.ensureServer().catch(() => {});
   }
 
   async transcribe(wav: Buffer): Promise<string> {
     const seconds = wavSeconds(wav);
     if (seconds === undefined) throw new HttpError(400, t().voiceBadAudio);
     if (seconds > VOICE_MAX_SECONDS + 5) throw new HttpError(400, t().voiceTooLong(VOICE_MAX_SECONDS));
+    if (this.settings.voice.mode === 'cloud') return this.transcribeCloud(wav);
+    const model = this.model();
     let base: string;
     try {
-      base = await this.ensureServer();
+      base = await this.ensureServer(model);
     } catch (err) {
       if (err instanceof HttpError) throw err;
       throw new HttpError(503, (err as Error).message);
     }
-    const { language, prompt } = whisperLanguage(this.settings.voice.language, currentLang());
+    const { language, prompt } = whisperLanguage(this.settings.voice.language, currentLang(), model);
     const form = new FormData();
     form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'speech.wav');
     form.set('response_format', 'json');
@@ -565,8 +792,114 @@ export class VoiceService {
     return cleanTranscript(String(data.text ?? ''));
   }
 
+  /** Sends one WAV clip to OpenAI or a custom OpenAI-compatible endpoint (`/audio/transcriptions` or `/chat/completions`). */
+  private async transcribeCloud(wav: Buffer): Promise<string> {
+    const cloud = this.cloudStatus();
+    if (!cloud.ready) throw new HttpError(503, cloud.problem ?? t().voiceNotReady);
+    const rb = this.settings.backends.forRun();
+    let baseUrl: string;
+    let key: string | undefined;
+    if (cloud.backend === 'openai') {
+      baseUrl = `https://${API_BACKEND_HOST.openai}/v1`;
+      key = rb.apis.openai;
+    } else {
+      const ep = rb.endpoints.find((e) => e.id === cloud.backend);
+      if (!ep) throw new HttpError(503, t().voiceCloudMissingEndpoint(cloud.backend));
+      baseUrl = ep.baseUrl;
+      key = ep.apiKey || undefined;
+    }
+    const root = baseUrl.replace(/\/+$/, '');
+    if (cloud.resolvedApi === 'chat-audio') return this.transcribeCloudChatAudio(wav, root, key, cloud.model);
+    const { language, prompt } = whisperLanguage(this.settings.voice.language, currentLang());
+    const form = new FormData();
+    form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'speech.wav');
+    form.set('model', cloud.model);
+    form.set('response_format', 'json');
+    form.set('temperature', '0');
+    // OpenAI-compatible APIs expect ISO-639-1 (`zh`, `en`) or no language field for auto-detect.
+    if (language !== 'auto') form.set('language', language);
+    if (prompt) form.set('prompt', prompt);
+    let res: Response;
+    let body: string;
+    try {
+      res = await this.host.fetch(`${root}/audio/transcriptions`, {
+        method: 'POST',
+        headers: key ? { Authorization: `Bearer ${key}` } : undefined,
+        body: form,
+        signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+      });
+      body = await res.text();
+    } catch (err) {
+      throw new HttpError(503, t().voiceTranscribeFailed((err as Error).message));
+    }
+    let data: { text?: unknown; error?: unknown } = {};
+    let parsed = false;
+    try {
+      const raw = JSON.parse(body);
+      if (raw && typeof raw === 'object') {
+        data = raw as typeof data;
+        parsed = true;
+      }
+    } catch {
+      /* not JSON */
+    }
+    if (!res.ok || !parsed || data.error) throw new HttpError(503, t().voiceTranscribeFailed(cloudErrorDetail(data, body, res.status)));
+    return cleanTranscript(String(data.text ?? ''));
+  }
+
+  /** Standard 2: sends base64 WAV via `/chat/completions` (`input_audio`) for multimodal models (Gemini, OpenRouter, Qwen-Audio…). */
+  private async transcribeCloudChatAudio(wav: Buffer, baseUrl: string, key: string | undefined, model: string): Promise<string> {
+    const root = baseUrl.replace(/\/+$/, '');
+    const uiLang = currentLang();
+    const { language } = whisperLanguage(this.settings.voice.language, uiLang);
+    const instruction = chatAudioInstruction(language, uiLang);
+    let res: Response;
+    let body: string;
+    try {
+      res = await this.host.fetch(`${root}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: instruction },
+                { type: 'input_audio', input_audio: { data: wav.toString('base64'), format: 'wav' } },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+      });
+      body = await res.text();
+    } catch (err) {
+      throw new HttpError(503, t().voiceTranscribeFailed((err as Error).message));
+    }
+    let data: { choices?: { message?: { content?: unknown } }[]; error?: unknown } = {};
+    let parsed = false;
+    try {
+      const raw = JSON.parse(body);
+      if (raw && typeof raw === 'object') {
+        data = raw as typeof data;
+        parsed = true;
+      }
+    } catch {
+      /* not JSON */
+    }
+    if (!res.ok || !parsed || data.error) throw new HttpError(503, t().voiceTranscribeFailed(cloudErrorDetail(data, body, res.status)));
+    return cleanTranscript(chatCompletionText(data.choices?.[0]?.message?.content));
+  }
+
   shutdown(): void {
     if (this.job?.state === 'running') this.job.abort.abort();
+    this.diarization.shutdown();
     this.stopServer();
   }
 

@@ -208,6 +208,7 @@
             <li><a href="../teams/">團隊與對話模式</a></li>
             <li><a href="../permissions/">權限與核准</a></li>
             <li><a href="../conversations/" aria-current="page">對話</a></li>
+            <li><a href="../meetings/">會議筆記</a></li>
             <li><a href="../projects/">專案</a></li>
             <li><a href="../automations/">自動任務</a></li>
             <li><a href="../tools/">工具</a></li>
@@ -269,6 +270,7 @@
               </ol>
             </details>
           </li>
+          <li><a href="#voice-input">語音輸入</a></li>
           <li>
             <details>
               <summary>瀏覽檔案</summary>
@@ -439,6 +441,13 @@
           </figure>
         </section>
 
+        <section id="voice-input" aria-labelledby="voice-input-title">
+          <h2 id="voice-input-title">語音輸入</h2>
+          <p>
+            按提問框裡的麥克風圖示即可直接口述輸入訊息。語音輸入與<a href="../meetings/">會議筆記</a>共用同一套轉寫引擎，可在本機用 <code>whisper.cpp</code> 轉寫，或切換成 <b>模型連線</b> 裡的雲端語音模型。詳細安裝與切換方式請見工具頁的<a href="../tools/#voice-setup">語音輸入與語音模型設定</a>。
+          </p>
+        </section>
+
         <section id="files" aria-labelledby="files-title">
           <h2 id="files-title">瀏覽檔案</h2>
           <p>聊天畫面上方的 <b>⋯ → 檔案</b> 會打開這個對話的資料夾。點檔案就能預覽：程式碼附行號，Markdown 會排版，Jupyter 筆記本會逐格顯示內容和已儲存的輸出，也能看圖片和影片。</p>
@@ -561,7 +570,7 @@
           <p>側邊欄找不到對話，用上方搜尋，找的是標題。</p>
         </section>
 
-        <p class="doc-next"><a href="../projects/">下一步 → 用專案分工</a></p>
+        <p class="doc-next"><a href="../meetings/">下一步 → 用會議筆記整理通話與影片</a></p>
 
         <details class="doc-advanced">
           <summary>進階</summary>
@@ -707,7 +716,7 @@
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../permissions/" rel="prev"><span>上一頁</span><b>權限與核准</b></a>
-          <a href="../projects/" rel="next"><span>下一頁</span><b>專案</b></a>
+          <a href="../meetings/" rel="next"><span>下一頁</span><b>會議筆記</b></a>
         </nav>
       </div>
     </main>
