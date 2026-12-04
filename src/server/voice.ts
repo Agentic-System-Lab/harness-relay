@@ -713,10 +713,10 @@ export class VoiceService {
   }
 
   /** Deletes the models and the engine Harness Relay downloaded (an engine from Homebrew stays). */
-  uninstall(): VoiceStatus {
+  async uninstall(): Promise<VoiceStatus> {
     if (this.job?.state === 'running' || this.diarization.status().job?.state === 'running') throw new HttpError(409, t().voiceBusy);
     this.stopServer();
-    this.diarization.uninstall();
+    await this.diarization.uninstall();
     if (this.host.ownDir) rmSync(this.host.dir, { recursive: true, force: true });
     else this.removeOwnFiles();
     this.job = undefined;
@@ -747,8 +747,9 @@ export class VoiceService {
   }
 
   /** Starts the local engine ahead of a transcription (while the user speaks). No-op in cloud mode. */
-  prepare(): void {
+  prepare(opts?: { diarization?: boolean }): void {
     if (this.settings.voice.mode === 'local' && this.status().ready) void this.ensureServer().catch(() => {});
+    if (opts?.diarization) this.diarization.prepare();
   }
 
   async transcribe(wav: Buffer): Promise<string> {
@@ -916,6 +917,7 @@ export class VoiceService {
       }
       if (this.settings.voice.model !== job.model) this.update({ model: job.model });
       job.finish('success');
+      if (this.settings.voice.mode === 'local') void this.ensureServer().catch(() => {});
     } catch (err) {
       if (job.abort.signal.aborted) job.finish('cancelled', () => t().voiceCancelled);
       else job.finish('failed', err instanceof VoiceError ? err.render : () => (err as Error).message);

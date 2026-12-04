@@ -182,6 +182,14 @@ const zhTW = {
       start: '無法啟動新版。Harness Relay 繼續執行目前的版本。',
     })[failure],
   updateOpenedInstaller: '已經打開新版的安裝檔：把 Harness Relay 拖到「應用程式」資料夾、取代舊版即可（macOS 可能要求允許「App 管理」）。',
+
+  // Display picker (displayPicker.ts)
+  pickDisplayTitle: '選擇要擷取的畫面',
+  pickDisplayScreens: '螢幕',
+  pickDisplayWindows: '視窗',
+  pickDisplayShare: '開始擷取',
+  pickDisplayEmpty: '找不到可用的螢幕或視窗',
+  pickDisplayAudioNote: '系統與會議聲音會一併錄製',
 };
 
 export type DesktopMessages = typeof zhTW;
@@ -343,6 +351,13 @@ const en: DesktopMessages = {
     })[failure],
   updateOpenedInstaller:
     "The new version's installer is open: drag Harness Relay into Applications, replacing this one (macOS may ask you to allow App Management).",
+
+  pickDisplayTitle: 'Choose what to capture',
+  pickDisplayScreens: 'Screens',
+  pickDisplayWindows: 'Windows',
+  pickDisplayShare: 'Start capture',
+  pickDisplayEmpty: 'No screens or windows are available to capture.',
+  pickDisplayAudioNote: 'System and meeting audio will be captured as well',
 };
 
 export const DESKTOP_MESSAGES: Record<DesktopLang, DesktopMessages> = { 'zh-TW': zhTW, en };

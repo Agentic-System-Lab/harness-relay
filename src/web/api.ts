@@ -1146,7 +1146,7 @@ export const api = {
   installVoiceDiarization: () => request<VoiceStatus>('POST', '/api/voice/diarization/install'),
   cancelVoiceDiarizationInstall: () => request<VoiceStatus>('DELETE', '/api/voice/diarization/install'),
   uninstallVoiceDiarization: () => request<VoiceStatus>('DELETE', '/api/voice/diarization'),
-  prepareVoice: () => request<{ ok: true }>('POST', '/api/voice/prepare'),
+  prepareVoice: (opts?: { diarization?: boolean }) => request<{ ok: true }>('POST', '/api/voice/prepare', opts),
   /** `audio`: base64 16 kHz mono WAV. */
   transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),
 

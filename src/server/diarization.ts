@@ -573,9 +573,17 @@ function formatSize(n: number): string {
   return `${Math.max(1, Math.round(n / 1e6))} MB`;
 }
 
+/** How long a finished warm-up counts: the engine and models stay in the system's file cache meanwhile. */
+export const WARM_AGAIN_MS = 10 * 60_000;
+
 export class DiarizationService {
   private readonly host: DiarizationHost;
   private job?: DiarizationInstallJob;
+  private warming?: Promise<void>;
+  private warmAbort?: AbortController;
+  /** When the last warm-up finished: opening meeting notes again soon after does not start another. */
+  private warmedAt = 0;
+  private removing = false;
   private meetings = new Map<string, MeetingSpeakerState>();
 
   constructor(
@@ -710,18 +718,74 @@ export class DiarizationService {
     return this.status();
   }
 
-  uninstall(): DiarizationStatus {
-    if (this.job?.state === 'running') throw new HttpError(409, t().voiceBusy);
-    this.clearAllMeetings();
-    rmSync(this.host.dir, { recursive: true, force: true });
+  /**
+   * Deletes the engine and models. A warm-up still running is stopped first, and waited for: on Windows
+   * a running sherpa-onnx.exe keeps its files locked, so removing them at once would fail.
+   */
+  async uninstall(): Promise<DiarizationStatus> {
+    if (this.job?.state === 'running' || this.removing) throw new HttpError(409, t().voiceBusy);
+    this.removing = true;
+    try {
+      this.warmAbort?.abort();
+      await this.warming;
+      this.clearAllMeetings();
+      rmSync(this.host.dir, { recursive: true, force: true });
+    } finally {
+      this.removing = false;
+    }
+    this.warmedAt = 0;
     this.job = undefined;
     if (this.settings.voice.diarization) this.settings.setVoice({ diarization: false });
     return this.status();
   }
 
-  /** Cancels any active install and removes ephemeral per-meeting audio buffers on server shutdown. */
+  /**
+   * Warms up the local sherpa-onnx diarization binary and ONNX models in the background by running
+   * a short silent WAV through the CLI (loads shared libraries and model files into OS cache).
+   */
+  prepare(opts: { force?: boolean } = {}): void {
+    if (!this.isActive() || this.warming || this.removing) return;
+    if (!opts.force && this.warmedAt && Date.now() - this.warmedAt < WARM_AGAIN_MS) return;
+    const bin = this.binPath();
+    if (!bin || !fileExists(bin)) return;
+    const abort = new AbortController();
+    this.warmAbort = abort;
+    this.warming = (async () => {
+      const tmpWav = join(tmpdir(), `relay-diarize-warmup-${randomUUID()}.wav`);
+      try {
+        const silent = buildPcm16Wav(silencePcm16(0.25, 16_000, 1), 16_000, 1);
+        writeFileSync(tmpWav, silent, { mode: 0o600 });
+        const threads = String(Math.max(1, Math.min(4, availableParallelism())));
+        await this.host.run({
+          bin,
+          args: [
+            '--print-args=false',
+            `--clustering.cluster-threshold=${DEFAULT_CLUSTER_THRESHOLD}`,
+            `--segmentation.num-threads=${threads}`,
+            `--embedding.num-threads=${threads}`,
+            `--segmentation.pyannote-model=${this.segmentationPath()}`,
+            `--embedding.model=${this.embeddingPath()}`,
+            tmpWav,
+          ],
+          env: this.execEnv(),
+          signal: abort.signal,
+          timeoutMs: 30_000,
+        });
+        if (!abort.signal.aborted) this.warmedAt = Date.now();
+      } catch {
+        /* warmup is best-effort */
+      } finally {
+        rmSync(tmpWav, { force: true });
+        if (this.warmAbort === abort) this.warmAbort = undefined;
+        this.warming = undefined;
+      }
+    })();
+  }
+
+  /** Cancels any active install/warmup and removes ephemeral per-meeting audio buffers on server shutdown. */
   shutdown(): void {
     if (this.job?.state === 'running') this.job.abort.abort();
+    this.warmAbort?.abort();
     this.clearAllMeetings();
   }
 
@@ -913,6 +977,7 @@ export class DiarizationService {
       }
       if (!this.settings.voice.diarization) this.settings.setVoice({ diarization: true });
       job.finish('success');
+      this.prepare({ force: true });
     } catch (err) {
       if (job.abort.signal.aborted) job.finish('cancelled', () => t().voiceCancelled);
       else job.finish('failed', err instanceof DiarizationError ? err.render : () => (err as Error).message);

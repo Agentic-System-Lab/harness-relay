@@ -13,6 +13,8 @@ import {
   segmentLooksActionable,
 } from '../src/shared/meeting';
 import { MEETING_LIMITS, type ServerEvent } from '../src/shared/types';
+import { captureFailure, detectCaptureEnvironment, MeetingCaptureError, systemAudioDeniedHint } from '../src/web/meetingCapture';
+import { installsDiarizationWithVoice, warmsSpeechEngines } from '../src/web/meetingSetup';
 import { downsampleMono, PauseCutter } from '../src/web/meetingCutter';
 import { encodeWav } from '../src/web/voice';
 
@@ -517,5 +519,99 @@ describe('MeetingService & HTTP routes', () => {
     expect(stoppedBySilence).toBe(true);
     meetings.shutdown();
     db.close();
+  });
+
+  it('detects capture capabilities across macOS, Windows, Linux desktop apps and browsers', () => {
+    const origNav = globalThis.navigator;
+    const setNav = (userAgent: string, hasDisplayMedia: boolean) => {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          userAgent,
+          mediaDevices: hasDisplayMedia ? { getDisplayMedia: () => Promise.resolve(null) } : {},
+        },
+      });
+    };
+    try {
+      setNav('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'dual',
+        canCaptureSystemAudio: true,
+        canCaptureScreen: true,
+        isDesktopApp: true,
+        isBrowserTabShare: false,
+      });
+
+      setNav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'dual',
+        canCaptureSystemAudio: true,
+        canCaptureScreen: true,
+        isDesktopApp: true,
+        isBrowserTabShare: false,
+      });
+
+      setNav('Mozilla/5.0 (X11; Linux x86_64) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'mic-only',
+        canCaptureSystemAudio: false,
+        canCaptureScreen: true,
+        isDesktopApp: true,
+        isBrowserTabShare: false,
+      });
+
+      setNav('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'tab',
+        canCaptureSystemAudio: true,
+        canCaptureScreen: true,
+        isDesktopApp: false,
+        isBrowserTabShare: true,
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
+    }
+  });
+
+  it("tells a cancelled picker, an unanswered macOS picker and a refused screen from Chromium's errors", () => {
+    const dom = (name: string, message: string) => Object.assign(new Error(message), { name });
+    // The desktop app's picker closed (Electron answers no source) and a browser's picker cancelled: nothing to report.
+    expect(captureFailure(dom('AbortError', 'Invalid capture constraints'))).toBe('cancelled');
+    expect(captureFailure(dom('NotAllowedError', 'Permission denied'))).toBe('cancelled');
+    expect(captureFailure(dom('NotAllowedError', 'Permission denied by user'))).toBe('cancelled');
+    // macOS's own picker unanswered: Chromium gives a capture 10 s to start.
+    expect(captureFailure(dom('AbortError', 'Timeout starting video source'))).toBe('picker-timeout');
+    expect(captureFailure(dom('NotAllowedError', 'Permission denied by system'))).toBe('system-denied');
+    expect(captureFailure(new MeetingCaptureError('system-audio-denied', 'x'))).toBe('system-audio-denied');
+    expect(captureFailure(new MeetingCaptureError('no-source', 'x'))).toBe('no-source');
+    expect(captureFailure(dom('NotReadableError', 'Could not start audio source'))).toBe('unknown');
+    expect(captureFailure(new Error('network'))).toBe('unknown');
+    expect(captureFailure(undefined)).toBe('unknown');
+  });
+
+  it('warms the speech engines only before recording starts or resumes, and installs diarization only when offered', () => {
+    expect(warmsSpeechEngines('prep', true, false)).toBe(true);
+    expect(warmsSpeechEngines('paused', false, true)).toBe(true);
+    expect(warmsSpeechEngines('recording', true, true)).toBe(false);
+    expect(warmsSpeechEngines('ended', true, true)).toBe(false);
+    expect(warmsSpeechEngines('prep', false, false)).toBe(false);
+    const d = { ready: false, enabled: false, installed: false, supported: true, dir: '/x' };
+    expect(installsDiarizationWithVoice(d)).toBe(true);
+    // Installed and turned off by the user: the voice engine's button leaves it off.
+    expect(installsDiarizationWithVoice({ ...d, installed: true })).toBe(false);
+    expect(installsDiarizationWithVoice({ ...d, supported: false })).toBe(false);
+    expect(installsDiarizationWithVoice(undefined)).toBe(false);
+  });
+
+  it('tells where to allow system audio when none arrived, by app and system', () => {
+    // macOS's System Audio Recording permission (Core Audio taps) in the desktop app.
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36')).toBe(
+      'mac-app',
+    );
+    // Windows' loopback asks for no permission.
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36')).toBe('app');
+    // A browser: the permission, or the picker's Share audio box.
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Safari/537.36')).toBe('browser');
+    expect(systemAudioDeniedHint('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/146.0.0.0 Safari/537.36')).toBe('browser');
   });
 });

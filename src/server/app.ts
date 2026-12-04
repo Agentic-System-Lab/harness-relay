@@ -1479,7 +1479,7 @@ export function createApp({
   app.delete('/api/voice/models/:model', (c) => c.json(voice.deleteModel(validVoiceModel(c.req.param('model')))));
 
   // Delete the downloaded models and engine.
-  app.delete('/api/voice', (c) => c.json(voice.uninstall()));
+  app.delete('/api/voice', async (c) => c.json(await voice.uninstall()));
 
   // Optional local multi-speaker diarization (sherpa-onnx) for meeting notes.
   app.post('/api/voice/diarization/install', (c) => {
@@ -1492,14 +1492,15 @@ export function createApp({
     return c.json(voice.status());
   });
 
-  app.delete('/api/voice/diarization', (c) => {
-    voice.diarization.uninstall();
+  app.delete('/api/voice/diarization', async (c) => {
+    await voice.diarization.uninstall();
     return c.json(voice.status());
   });
 
-  // The user started recording: load the model while they speak.
-  app.post('/api/voice/prepare', (c) => {
-    voice.prepare();
+  // The user started recording or opened a new meeting note: load the model(s) while they prepare.
+  app.post('/api/voice/prepare', async (c) => {
+    const b = await body<{ diarization?: unknown }>(c).catch(() => ({}) as { diarization?: unknown });
+    voice.prepare({ diarization: b?.diarization === true });
     return c.json({ ok: true });
   });
 

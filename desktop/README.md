@@ -47,6 +47,8 @@ src/updateSource.ts  where the app downloads its updates from (RELAY_UPDATES_REP
                      that the installers were built with them and that an app can download the copies
 src/traymenu.ts      the tray menu while it is open
 src/lifecycle.ts     its decisions without Electron, and the window's guards
+src/displayPicker.ts what a meeting's getDisplayMedia gets: macOS's own picker on macOS 15 and later, else the app's
+                     own picker of screens and windows; the system's audio (loopback) beside the video
 ../src/server/tailscale.ts  sharing with the tailnet (tailscale serve)
 src/autostart.ts     open at login on Linux
 src/prefs.ts         desktop.json: the port, the window's size, the tailnet name, the language, where the server runs

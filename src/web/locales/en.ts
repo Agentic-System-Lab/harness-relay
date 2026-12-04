@@ -4478,14 +4478,30 @@ export const en: Messages = {
     sourceSystemDesktopHint: 'Captures desktop system audio (works with Meet, Zoom, Teams and YouTube)',
     sourceSystemTabHint: 'Choose the meeting or YouTube tab in the share picker and check Share audio',
     sourceSystemUnsupported: 'This browser cannot share system or tab audio — microphone only (best for in-person meetings).',
+    sourceSystemUnsupportedApp:
+      'The Linux desktop app records the microphone only (and can capture screen frames). For meeting audio, open Harness Relay in Chrome or Edge and share a tab with audio.',
     sourceMic: 'My microphone (Me)',
     sourceMicHint: 'Keep on for meetings; turn off when watching YouTube or courses to avoid room noise',
     sourceScreen: 'Capture screen frames (let the team see slides or video)',
     sourceScreenHint: 'No large video file is saved; attaches a crisp frame snapshot when you snap or ask the team',
     voiceMissingTitle: 'Local voice engine not installed yet',
     voiceMissingBody: 'Meeting notes transcribe locally with voice input’s engine — audio never leaves this computer.',
+    voiceMissingBodyWithDiarization:
+      'Meeting notes transcribe locally with voice input’s engine and multi-speaker diarization — audio never leaves this computer.',
     voiceInstallAction: 'Install voice engine',
+    voiceInstallWithDiarization: 'Install voice engine & speaker diarization',
     voiceInstalling: 'Installing voice engine…',
+    voiceWarmingUp: 'Starting local voice engine…',
+    voiceEngineReady: 'Local voice engine ready',
+    voiceDiarizationEnabled: 'Multi-speaker diarization enabled',
+    voiceDiarizationInstalling: 'Installing multi-speaker diarization…',
+    diarizationMissingTitle: 'Multi-speaker diarization not installed',
+    diarizationMissingBody:
+      'Distinguishes multiple speakers (Speaker 1, Speaker 2…) locally; automatically enabled and warmed up after install.',
+    diarizationInstallAction: 'Download & enable diarization',
+    diarizationInstallSize: (size: string) => `Download & enable diarization (${size})`,
+    diarizationDisabledTitle: 'Multi-speaker diarization is off',
+    diarizationEnableLabel: 'Enable multi-speaker diarization (distinguish Speaker 1, Speaker 2…)',
     voiceCloudMissingTitle: 'Cloud speech connection not configured',
     voiceCloudOpenBackends: 'Open Model connections',
     voiceOpenSettings: 'Voice settings',
@@ -4529,6 +4545,22 @@ export const en: Messages = {
     meLabel: 'Me',
     themLabel: 'Others',
     warnSystemDenied: 'Could not capture meeting audio: System Audio Recording permission is off, or Share audio was unchecked.',
+    warnSystemDeniedMacApp:
+      'Could not capture meeting audio: in System Settings → Privacy & Security → Screen & System Audio Recording, allow Harness Relay under System Audio Recording Only (also if you chose Don’t Allow when macOS asked), then start again.',
+    warnSystemDeniedApp:
+      'Could not capture the sound this computer plays. Check that it plays on the default output device, then start again, or record with the microphone only.',
+    capturePickerTimeout:
+      'No screen or window was chosen within 10 seconds, so capture was cancelled. Start again and choose one as soon as the picker appears.',
+    captureScreenDenied:
+      'The system refused screen capture: allow Harness Relay in System Settings → Privacy & Security → Screen & System Audio Recording, then start again.',
+    captureErrors: {
+      'no-source': 'Select at least one audio source (microphone or meeting/video audio).',
+      'no-audio-context': 'This browser does not support Web Audio capture.',
+      'no-audio-track': 'Could not capture any audio track. Check microphone or system audio permissions and try again.',
+      'system-audio-denied': 'Could not capture meeting audio: System Audio Recording permission is off, or Share audio was unchecked.',
+    },
+    warnSystemEnded:
+      'Sharing stopped, so only the microphone records now. To record meeting audio again, pause, resume and choose what to share.',
     warnThemSilent:
       'Your microphone is heard, but meeting audio has stayed silent. On macOS, check System Settings → Privacy & Security → System Audio Recording Only.',
     warnQueueDropped: 'Transcription fell behind briefly; an older chunk was skipped and marked in the transcript.',

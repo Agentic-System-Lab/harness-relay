@@ -45,6 +45,8 @@ src/updateSource.ts  app 從哪裡下載更新（建置時的 RELAY_UPDATES_REPO
                      以及發佈 workflow 檢查建置之前讀得到那個 repository、安裝檔是用它們建置的、app 能下載副本
 src/traymenu.ts      系統匣選單開著時的處理
 src/lifecycle.ts     不需要 Electron 的決定，以及視窗的防護
+src/displayPicker.ts 會議的 getDisplayMedia 拿到什麼：macOS 15 以後是 macOS 自己的選擇畫面，否則是 app 自己的
+                     螢幕與視窗選擇畫面；影像旁邊附上系統聲音（loopback）
 ../src/server/tailscale.ts  分享到 tailnet（tailscale serve）
 src/autostart.ts     Linux 上的登入時開啟
 src/prefs.ts         desktop.json：port、視窗大小、tailnet 名稱、語言、伺服器在哪裡執行

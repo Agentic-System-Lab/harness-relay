@@ -387,7 +387,7 @@ describe('VoiceService', () => {
     expect(s.ready).toBe(false);
     expect(s.models.find((m) => m.id === 'small')?.downloaded).toBe(false);
 
-    svc.uninstall();
+    await svc.uninstall();
     expect(existsSync(dir)).toBe(false);
     expect(svc.status()).toMatchObject({ ready: false, job: undefined });
   });
@@ -471,7 +471,7 @@ describe('VoiceService', () => {
     expect(job.log).toContain(model);
 
     // A mirror that serves other bytes is caught by the pinned SHA-256.
-    svc.uninstall();
+    await svc.uninstall();
     const other = fakeHost(dir, {}, { modelBody: () => Buffer.alloc(MODEL_BYTES.length, 1) });
     const bad = service({
       ...other.host,
@@ -505,7 +505,7 @@ describe('VoiceService', () => {
     expect(server.args[server.args.indexOf('--public') + 1]).toBe(publicDir);
     expect(readdirSync(publicDir)).toEqual([]);
 
-    svc.uninstall();
+    await svc.uninstall();
     expect(readdirSync(join(dir, 'public'))).toEqual(['index.html']);
     expect(existsSync(join(dir, 'notes.txt'))).toBe(true);
     expect(readdirSync(join(dir, 'models'))).toEqual(['my-model.bin']);
@@ -515,7 +515,7 @@ describe('VoiceService', () => {
 
     // With nothing else there, the folder goes too.
     for (const p of ['public', 'notes.txt', 'models/my-model.bin', 'engine/b1234', 'bin']) rmSync(join(dir, p), { recursive: true });
-    svc.uninstall();
+    await svc.uninstall();
     expect(existsSync(dir)).toBe(false);
   });
 });
@@ -777,6 +777,19 @@ describe('voice HTTP API', () => {
     const started = await a.request('/api/voice/install', json('POST', { model: 'small' }));
     expect(await started.json()).toMatchObject({ job: { state: 'running' } });
     await until(() => services.at(-1)!.status().job?.state === 'success');
+    // Installing local voice warms up whisper-server automatically.
+    await until(() => services.at(-1)!.status().server === 'running');
+    let diarPrepareCalls = 0;
+    const diar = services.at(-1)!.diarization;
+    const origPrepare = diar.prepare.bind(diar);
+    diar.prepare = () => {
+      diarPrepareCalls += 1;
+      origPrepare();
+    };
+    expect((await a.request('/api/voice/prepare', json('POST', {}))).status).toBe(200);
+    expect(diarPrepareCalls).toBe(0);
+    expect((await a.request('/api/voice/prepare', json('POST', { diarization: true }))).status).toBe(200);
+    expect(diarPrepareCalls).toBe(1);
     const res = await a.request('/api/voice/transcribe', json('POST', { audio }));
     expect(await res.json()).toEqual({ text: '你好世界' });
     expect((await a.request('/api/voice/models/small', json('DELETE', {}))).status).toBe(200);
