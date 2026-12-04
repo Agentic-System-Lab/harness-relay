@@ -1196,6 +1196,32 @@ function PlanCard({
     !plan.leadUnavailable &&
     !plan.declinedAt &&
     (plan.autoConfirmed ? Boolean(answeredBy) : Boolean(plan.confirmedAt));
+  // One line (design 3): only the names give way, cut with an ellipsis, never the words around them
+  // ("answered", before them in English and after them in Chinese) nor View team.
+  const foldedSummary = (() => {
+    if (!foldable) return null;
+    const names = answeredBy ?? (plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator);
+    const sentence = answeredBy ? (answering ? t.plan.answering : t.plan.answered) : t.plan.confirmedTeam;
+    const [before, after] = aroundNames(sentence);
+    return (
+      <>
+        <Logo size={16} />
+        <span className="plan-folded-text">
+          {before && <span>{before}</span>}
+          <span className="plan-folded-names" title={names}>
+            {names}
+          </span>
+          {after && <span>{after}</span>}
+        </span>
+        <span className="plan-fold-sep" aria-hidden>
+          ·
+        </span>
+        <button type="button" className="route-choice plan-unfold" aria-expanded={false} onClick={() => setOpen(true)}>
+          {t.plan.viewTeam}
+        </button>
+      </>
+    );
+  })();
   // The whole design; `copy`: kept hidden under its folded line, for a shared page (sharePage opens it there).
   const card = (copy: boolean) => (
     <PlanCardLayout
@@ -1284,30 +1310,18 @@ function PlanCard({
         {!awaiting && latestPlan && adjust}
         {hasMeta(msg.meta) && <MetaText m={msg.meta} />}
       </div>
+      {/* The folded one-line summary, kept hidden when expanded on screen so a shared page can still fold it. */}
+      {foldable && !copy && (
+        <div className="plan-folded-summary" hidden>
+          {foldedSummary}
+        </div>
+      )}
     </PlanCardLayout>
   );
   if (foldable && !open) {
-    // One line (design 3): only the names give way, cut with an ellipsis, never the words around them
-    // ("answered", before them in English and after them in Chinese) nor View team.
-    const names = answeredBy ?? (plan.agents ?? []).map((a) => `@${a.name}`).join(t.common.listSeparator);
-    const sentence = answeredBy ? (answering ? t.plan.answering : t.plan.answered) : t.plan.confirmedTeam;
-    const [before, after] = aroundNames(sentence);
     return (
       <section className="plan-card plan-folded" aria-label={t.plan.title}>
-        <Logo size={16} />
-        <span className="plan-folded-text">
-          {before && <span>{before}</span>}
-          <span className="plan-folded-names" title={names}>
-            {names}
-          </span>
-          {after && <span>{after}</span>}
-        </span>
-        <span className="plan-fold-sep" aria-hidden>
-          ·
-        </span>
-        <button type="button" className="route-choice plan-unfold" aria-expanded={false} onClick={() => setOpen(true)}>
-          {t.plan.viewTeam}
-        </button>
+        {foldedSummary}
         {/* The whole design, kept in its line (a share copies each message on its own) for a shared page,
             where the line opens it (sharePage). */}
         <div className="plan-folded-full" hidden>

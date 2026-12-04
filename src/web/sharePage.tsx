@@ -159,17 +159,12 @@ function rolesTooLong(copies: Element[], css: string, lang: string): Map<Element
 }
 
 /**
- * A team design folded into one line (SHARE_PLAN_FOLD): a <details> whose summary is that line, its
- * "View team" a toggle reading "Hide" while open, over the whole design the app keeps hidden under it.
+ * A team design that can fold into one line (SHARE_PLAN_FOLD): a <details> whose summary is that line,
+ * its "View team" a toggle reading "Hide" while open, over the whole design. Works both when the card
+ * was folded on screen (starts closed) and when it was expanded on screen (starts open).
  */
 function unfoldablePlans(root: HTMLElement, t: Messages): void {
-  root.querySelectorAll(`.${SHARE_PLAN_FOLD.folded}`).forEach((line) => {
-    const full = line.querySelector(`:scope > .${SHARE_PLAN_FOLD.full}`);
-    const copy = full?.querySelector(`.${SHARE_PLAN_FOLD.copy}`);
-    if (!full || !copy) return;
-    full.remove();
-    copy.classList.replace(SHARE_PLAN_FOLD.copy, 'plan-card');
-    const doc = line.ownerDocument;
+  const makeToggle = (doc: Document) => {
     const toggle = doc.createElement('span');
     toggle.className = 'route-choice plan-unfold';
     for (const [cls, text] of [
@@ -181,7 +176,16 @@ function unfoldablePlans(root: HTMLElement, t: Messages): void {
       word.textContent = text;
       toggle.append(word);
     }
-    line.querySelector('.plan-unfold')?.replaceWith(toggle);
+    return toggle;
+  };
+  root.querySelectorAll(`.${SHARE_PLAN_FOLD.folded}`).forEach((line) => {
+    const full = line.querySelector(`:scope > .${SHARE_PLAN_FOLD.full}`);
+    const copy = full?.querySelector(`.${SHARE_PLAN_FOLD.copy}`);
+    if (!full || !copy) return;
+    full.remove();
+    copy.classList.replace(SHARE_PLAN_FOLD.copy, 'plan-card');
+    const doc = line.ownerDocument;
+    line.querySelector('.plan-unfold')?.replaceWith(makeToggle(doc));
     const summary = doc.createElement('summary');
     summary.className = line.className;
     summary.append(...Array.from(line.childNodes));
@@ -189,6 +193,21 @@ function unfoldablePlans(root: HTMLElement, t: Messages): void {
     details.className = SHARE_PLAN_FOLD.details;
     details.append(summary, copy);
     line.replaceWith(details);
+  });
+  root.querySelectorAll(`.${SHARE_PLAN_FOLD.summary}`).forEach((holder) => {
+    const card = holder.parentElement;
+    if (!card || !card.classList.contains('plan-card')) return;
+    holder.remove();
+    const doc = holder.ownerDocument;
+    holder.querySelector('.plan-unfold')?.replaceWith(makeToggle(doc));
+    const summary = doc.createElement('summary');
+    summary.className = `plan-card ${SHARE_PLAN_FOLD.folded}`;
+    summary.append(...Array.from(holder.childNodes));
+    const details = doc.createElement('details');
+    details.className = SHARE_PLAN_FOLD.details;
+    details.open = true;
+    card.replaceWith(details);
+    details.append(summary, card);
   });
 }
 

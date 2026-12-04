@@ -13039,6 +13039,8 @@ summary:focus-visible,
 
 /* "Ask the whole team": a text button, the draft stays. */
 .route-choice {
+  display: inline-flex;
+  align-items: center;
   background: none;
   border: none;
   padding: 0 2px;
