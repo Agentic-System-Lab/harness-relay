@@ -597,6 +597,32 @@ describe('task groups API', () => {
     expect((await json<ConversationGroup[]>(await get('/api/groups'))).map((g) => g.id)).toEqual([]);
   });
 
+  it('starts deleting every chat in a deleted project together instead of one by one', async () => {
+    const gone = await taskGroup('Gone');
+    conv('c1', 'One');
+    conv('c2', 'Two');
+    await send('PUT', '/api/conversations/c1/group', { groupId: gone.id, confirmTask: true });
+    await send('PUT', '/api/conversations/c2/group', { groupId: gone.id, confirmTask: true });
+    const started: string[] = [];
+    const release: Array<() => void> = [];
+    const orig = orchestrator.deleteConversation.bind(orchestrator);
+    orchestrator.deleteConversation = async (id: string) => {
+      started.push(id);
+      await new Promise<void>((r) => release.push(r));
+      await orig(id);
+    };
+    try {
+      const pending = send('DELETE', `/api/groups/${gone.id}?chats=delete`);
+      await vi.waitFor(() => expect(started.sort()).toEqual(['c1', 'c2']));
+      for (const r of release) r();
+      await json(await pending);
+    } finally {
+      orchestrator.deleteConversation = orig;
+    }
+    expect(store.get('c1')).toBeUndefined();
+    expect(store.get('c2')).toBeUndefined();
+  });
+
   it('sets a thread’s purpose, only in a task group', async () => {
     const group = await taskGroup();
     conv('c1');

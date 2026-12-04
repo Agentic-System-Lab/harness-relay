@@ -1745,10 +1745,16 @@ export function createApp({
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
     await orchestrator.withProjectDeletion(id, async () => {
       if (chats === 'delete') {
-        for (const conv of store.list(() => false).filter((s) => s.groupId === id)) {
-          await orchestrator.deleteConversation(conv.id);
-          await previews.stop(conv.id);
-        }
+        // Stop and delete every chat together so a slow cleanup does not leave the other chats running.
+        await Promise.all(
+          store
+            .list(() => false)
+            .filter((s) => s.groupId === id)
+            .map(async (conv) => {
+              await orchestrator.deleteConversation(conv.id);
+              await previews.stop(conv.id);
+            }),
+        );
       }
       store.deleteGroup(id);
     });

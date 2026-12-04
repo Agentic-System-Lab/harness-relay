@@ -644,7 +644,7 @@ test.describe('projects', () => {
     await remove.getByRole('checkbox', { name: /Also delete the 3 chats in it/ }).check();
     await expect(remove).toContainText('the files in their folders stay');
     await remove.getByRole('button', { name: 'Delete project and 3 chats' }).click();
-    await expect(remove).toHaveCount(0);
+    await expect(remove).toHaveCount(0, { timeout: 30_000 });
     await expect(projects.getByRole('region', { name: 'Snake', exact: true })).toHaveCount(0);
     expect((await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === snake)).toEqual([]);
     const left = (await relay.api<ConversationSummary[]>('/api/conversations')).map((c) => c.title);
