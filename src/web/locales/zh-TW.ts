@@ -4511,6 +4511,7 @@ export const zhTW = {
     warnThemSilent: '已聽到你的麥克風，但對方聲音持續靜音。若在 macOS 上，請檢查「系統設定 → 隱私權與安全性 → 僅限系統錄音」。',
     warnQueueDropped: '轉寫暫時跟不上，已略過較早的一小段並標記在逐字稿中。',
     leasePausedNote: '剛剛連線中斷，錄音已自動暫停。先前轉寫的內容都還留著。',
+    otherRecordingNote: (title: string) => `「${title}」正在錄音中。同時只能有一場會議在錄音，請先暫停或結束那一場。`,
     stripRecording: (title: string) => `正在記錄：${title}`,
     stripPaused: (title: string) => `已暫停：${title}`,
     stripBack: '回到會議',

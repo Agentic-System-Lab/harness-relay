@@ -107,9 +107,12 @@ class MeetingManager {
     convId: string,
     opts: { title?: string; initialElapsedMs: number; mic: boolean; systemAudio: boolean; captureScreen: boolean },
   ): Promise<MeetingView> {
-    // If another conversation is actively recording in this tab, fail cleanly via the server's 409 lock
-    // without tearing down the active capture or prompting for media permissions.
-    if (this.session && this.convId !== convId) {
+    // If another conversation is actively recording (in this tab or another), fail cleanly via the
+    // server's 409 lock without tearing down the active capture or prompting for media permissions.
+    if (
+      (this.session && this.convId !== convId) ||
+      (this.snapshot.active && this.snapshot.active.conversationId !== convId && this.snapshot.active.status === 'recording')
+    ) {
       await api.startMeeting(convId, { title: opts.title });
     }
     if (this.session && this.convId === convId) await this.stopLocalCapture({ flush: false });

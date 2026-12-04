@@ -4533,6 +4533,8 @@ export const en: Messages = {
       'Your microphone is heard, but meeting audio has stayed silent. On macOS, check System Settings → Privacy & Security → System Audio Recording Only.',
     warnQueueDropped: 'Transcription fell behind briefly; an older chunk was skipped and marked in the transcript.',
     leasePausedNote: 'Connection dropped and recording paused automatically. Everything transcribed so far is kept.',
+    otherRecordingNote: (title: string) =>
+      `“${title}” is currently recording. Only one meeting can record at a time — pause or end it before starting here.`,
     stripRecording: (title: string) => `Recording: ${title}`,
     stripPaused: (title: string) => `Paused: ${title}`,
     stripBack: 'Back to meeting',

@@ -387,7 +387,8 @@ export function MeetingPanel({
       : []),
   ];
 
-  const canStart = (useMic || (env.canCaptureSystemAudio && useSystemAudio)) && voiceReady && !busy;
+  const otherRecording = snap.active && snap.active.conversationId !== conv.id && snap.active.status === 'recording' ? snap.active : null;
+  const canStart = (useMic || (env.canCaptureSystemAudio && useSystemAudio)) && voiceReady && !busy && !otherRecording;
 
   return (
     <>
@@ -426,7 +427,12 @@ export function MeetingPanel({
                 )}
                 {(status === 'recording' || status === 'paused') && (
                   <>
-                    <button type="button" className="ghost small-button" disabled={busy} onClick={() => void handlePauseToggle()}>
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={busy || (status === 'paused' && Boolean(otherRecording))}
+                      onClick={() => void handlePauseToggle()}
+                    >
                       {status === 'recording' ? m.pause : m.resume}
                     </button>
                     <button type="button" className="primary small-button" disabled={busy} onClick={() => setSummaryOpen(true)}>
@@ -526,6 +532,12 @@ export function MeetingPanel({
                   {m.dismiss}
                 </button>
               </div>
+            </div>
+          )}
+
+          {otherRecording && (
+            <div className="meeting-box warn" role="status">
+              <span>{m.otherRecordingNote(otherRecording.title || otherRecording.conversationId)}</span>
             </div>
           )}
 
