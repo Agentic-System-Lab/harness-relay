@@ -124,9 +124,10 @@ describe('the Teams Graph PowerShell connection', () => {
     expect(await state).toEqual({ status: 'signed-out' });
   });
 
-  // A real pwsh: this ran in under a second on GitHub's Ubuntu runners, and takes 3 to over 5 s on their
-  // image of 2026-11-16, past Vitest's own 5 s. The test waits longer than the process may run.
-  it.skipIf(!pwsh)('rejects changed package bytes before extracting or importing them', { timeout: slow(30_000) }, async () => {
+  // A real pwsh: this ran in under a second on GitHub's Ubuntu runners, and takes 8 to over 15 s under
+  // parallel test load on their ubuntu-26.04 images, past Vitest's own 5 s and the earlier 15 s process
+  // limit. The test waits longer than the process may run.
+  it.skipIf(!pwsh)('rejects changed package bytes before extracting or importing them', { timeout: slow(60_000) }, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'relay-graph-digest-'));
     try {
       const stage = join(dir, 'modules');
@@ -148,8 +149,9 @@ describe('the Teams Graph PowerShell connection', () => {
           RELAY_TEAMS_USER_MODULES: stage,
           FIXTURE_PACKAGE: file,
         },
-        timeoutMs: slow(15_000),
+        timeoutMs: slow(45_000),
       });
+      expect(result.timedOut).toBe(false);
       expect(result.code).toBe(22);
       expect(await readdir(stage)).toEqual([]);
     } finally {
