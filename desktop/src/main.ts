@@ -31,6 +31,7 @@ import {
   type WebContents,
 } from 'electron';
 import { autostartFile, desktopEntry, isAutostartOn, setAutostart } from './autostart';
+import { pickDisplaySource } from './displayPicker';
 import { allowedHostsOf, loginShell, loginShellEnv, mergeShellEnv, mergeWindowsEnv, serverEnv, windowsEnv, withCommonPaths } from './env';
 import { capture, spawnDetached } from '../../src/server/process';
 import { RELAY_FOLDER } from '../../src/shared/auth';
@@ -1662,6 +1663,8 @@ function run(): void {
       const url = details.requestingUrl ?? contents.getURL();
       const mediaTypes = 'mediaTypes' in details ? (details.mediaTypes ?? []) : [];
       if (!server || !permissionAllowed(permission, url, server, mediaTypes)) return callback(false);
+      // Keep display-capture restricted to the top frame (including macOS 15+ where useSystemPicker bypasses the handler).
+      if (permission === 'display-capture' && 'isMainFrame' in details && details.isMainFrame === false) return callback(false);
       // macOS asks the user once whether Harness Relay may use the microphone (Info.plist says why).
       if (permission === 'media' && process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('microphone') !== 'granted') {
         void systemPreferences.askForMediaAccess('microphone').then(callback, () => callback(false));
@@ -1673,19 +1676,60 @@ function run(): void {
       permissionChecked(permission, origin, serverUrl(), (details as { mediaType?: string }).mediaType),
     );
     // Meeting notes: capture system/meeting audio (loopback) and optional screen frames for the server's own pages.
-    ses.setDisplayMediaRequestHandler(async (request, callback) => {
-      const frame = request.frame;
-      if (!frame || frame !== frame.top) return callback({});
-      if (displayMediaDecision(frame.url, serverUrl(), process.platform) !== 'loopback') return callback({});
-      try {
-        const sources = await desktopCapturer.getSources({ types: ['screen'] });
-        const source = sources[0];
-        if (!source) return callback({});
-        callback(request.audioRequested === false ? { video: source } : { video: source, audio: 'loopback' });
-      } catch {
-        callback({});
-      }
-    });
+    // On macOS 15+, `useSystemPicker: true` invokes the native ScreenCaptureKit picker and properly authorizes
+    // Core Audio system audio loopback. On Windows, Linux, and macOS < 15, the handler opens our own picker modal.
+    let pickingDisplay = false;
+    ses.setDisplayMediaRequestHandler(
+      async (request, callback) => {
+        let answered = false;
+        const reply = (streams: Electron.Streams) => {
+          if (answered) return;
+          answered = true;
+          try {
+            callback(streams);
+          } catch {
+            /* frame destroyed before the user picked a source */
+          }
+        };
+        const frame = request.frame;
+        if (!frame || frame !== frame.top) return reply({});
+        const decision = displayMediaDecision(frame.url, serverUrl(), process.platform);
+        if (decision === 'deny' || pickingDisplay) return reply({});
+        pickingDisplay = true;
+        try {
+          const sources = await desktopCapturer.getSources({
+            types: ['screen', 'window'],
+            thumbnailSize: { width: 320, height: 180 },
+            fetchWindowIcons: true,
+          });
+          if (!sources.length) return reply({});
+          const wantAudio = decision === 'loopback' && request.audioRequested !== false;
+          const source = await pickDisplaySource({
+            BrowserWindow,
+            parent: win,
+            sources,
+            dark: nativeTheme.shouldUseDarkColors,
+            ...(process.platform === 'darwin' ? {} : { icon: join(iconsDir, 'app.png') }),
+            labels: {
+              title: t.pickDisplayTitle,
+              screens: t.pickDisplayScreens,
+              windows: t.pickDisplayWindows,
+              share: t.pickDisplayShare,
+              cancel: t.cancel,
+              empty: t.pickDisplayEmpty,
+              ...(wantAudio ? { audioNote: t.pickDisplayAudioNote } : {}),
+            },
+          });
+          if (!source) return reply({});
+          reply(wantAudio ? { video: source, audio: 'loopback' } : { video: source });
+        } catch {
+          reply({});
+        } finally {
+          pickingDisplay = false;
+        }
+      },
+      process.platform === 'darwin' ? { useSystemPicker: true } : undefined,
+    );
   }
 
   // --- Life cycle ---------------------------------------------------------------------------

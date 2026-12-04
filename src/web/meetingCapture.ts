@@ -25,9 +25,23 @@ export interface CaptureOptions {
 
 export type CaptureWarning = 'system-audio-denied' | 'them-silent' | 'queue-dropped';
 
+export type CaptureErrorCode = 'no-source' | 'no-audio-context' | 'no-audio-track' | 'system-audio-denied';
+
+/** Typed error thrown by `MeetingCaptureSession` so the UI renders a localized message. */
+export class MeetingCaptureError extends Error {
+  constructor(
+    readonly code: CaptureErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'MeetingCaptureError';
+  }
+}
+
 export interface DetectedCaptureEnvironment {
   mode: MeetingAudioMode;
   canCaptureSystemAudio: boolean;
+  canCaptureScreen: boolean;
   isDesktopApp: boolean;
   isBrowserTabShare: boolean;
 }
@@ -35,7 +49,7 @@ export interface DetectedCaptureEnvironment {
 /** Detects whether this environment supports desktop loopback, browser tab share, or mic-only. */
 export function detectCaptureEnvironment(): DetectedCaptureEnvironment {
   if (typeof navigator === 'undefined') {
-    return { mode: 'mic-only', canCaptureSystemAudio: false, isDesktopApp: false, isBrowserTabShare: false };
+    return { mode: 'mic-only', canCaptureSystemAudio: false, canCaptureScreen: false, isDesktopApp: false, isBrowserTabShare: false };
   }
   const desktop = isAppWindow(navigator.userAgent);
   const hasDisplayMedia = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
@@ -43,12 +57,18 @@ export function detectCaptureEnvironment(): DetectedCaptureEnvironment {
   const isChromium = /Chrome|Chromium|Edg\//.test(ua) && !/OPR\//.test(ua);
   const isMobile = /iPhone|iPad|iPod|Android/i.test(ua);
   if (desktop && hasDisplayMedia && !/Linux/i.test(ua)) {
-    return { mode: 'dual', canCaptureSystemAudio: true, isDesktopApp: true, isBrowserTabShare: false };
+    return { mode: 'dual', canCaptureSystemAudio: true, canCaptureScreen: true, isDesktopApp: true, isBrowserTabShare: false };
   }
-  if (!isMobile && isChromium && hasDisplayMedia) {
-    return { mode: 'tab', canCaptureSystemAudio: true, isDesktopApp: false, isBrowserTabShare: true };
+  if (!desktop && !isMobile && isChromium && hasDisplayMedia) {
+    return { mode: 'tab', canCaptureSystemAudio: true, canCaptureScreen: true, isDesktopApp: false, isBrowserTabShare: true };
   }
-  return { mode: 'mic-only', canCaptureSystemAudio: false, isDesktopApp: desktop, isBrowserTabShare: false };
+  return {
+    mode: 'mic-only',
+    canCaptureSystemAudio: false,
+    canCaptureScreen: desktop && hasDisplayMedia,
+    isDesktopApp: desktop,
+    isBrowserTabShare: false,
+  };
 }
 
 const PCM_WORKLET_NAME = 'relay-meeting-pcm';
@@ -133,11 +153,11 @@ export class MeetingCaptureSession {
 
   async start(): Promise<{ audioMode: MeetingAudioMode; hasScreen: boolean }> {
     if (!this.opts.mic && !this.opts.systemAudio) {
-      throw new Error('Select at least one audio source (microphone or meeting/tab audio).');
+      throw new MeetingCaptureError('no-source', 'Select at least one audio source (microphone or meeting/tab audio).');
     }
     const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) {
-      throw new Error('AudioContext is not supported in this browser.');
+      throw new MeetingCaptureError('no-audio-context', 'AudioContext is not supported in this browser.');
     }
     this.ctx = new AudioCtx();
     // Unlock the AudioContext synchronously inside the tap/click gesture before any await: on iOS Safari,
@@ -148,14 +168,17 @@ export class MeetingCaptureSession {
     let gotMic = false;
     let gotThem = false;
     let hasScreen = false;
+    let systemAudioDenied = false;
 
     try {
       // Capture meeting / tab / YouTube audio (and optional video frames) first while user gesture is fresh.
       if (this.opts.systemAudio || this.opts.captureScreen) {
-        const display = await navigator.mediaDevices.getDisplayMedia({
+        const displayOpts: DisplayMediaStreamOptions & { systemAudio?: 'include' | 'exclude' } = {
           video: true,
           audio: this.opts.systemAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
-        });
+          ...(this.opts.systemAudio ? { systemAudio: 'include' } : {}),
+        };
+        const display = await navigator.mediaDevices.getDisplayMedia(displayOpts);
         this.displayStream = display;
         const audioTracks = display.getAudioTracks();
         const videoTracks = display.getVideoTracks();
@@ -177,8 +200,11 @@ export class MeetingCaptureSession {
               this.opts.onVideoEnded?.();
             }
           });
+        } else if (this.opts.systemAudio) {
+          // Keep video tracks alive (only disabled) while system audio is active: stopping the video
+          // track tears down Chromium/Electron's getDisplayMedia session and kills loopback audio.
+          for (const t of videoTracks) t.enabled = false;
         } else {
-          // Drop video tracks right away when screen capture is not requested.
           for (const t of videoTracks) t.stop();
         }
 
@@ -186,7 +212,14 @@ export class MeetingCaptureSession {
           const track = audioTracks[0];
           if (!track || track.readyState === 'ended') {
             // macOS System Audio Recording denied or user unchecked "Share audio" in Chrome picker.
-            this.opts.onWarning('system-audio-denied');
+            // Stop hidden video tracks if screen capture was not requested so the OS sharing indicator clears.
+            systemAudioDenied = true;
+            if (!this.opts.captureScreen) {
+              display.getTracks().forEach((t) => t.stop());
+              this.displayStream = undefined;
+            }
+            // Only emit a non-fatal warning when continuing with mic fallback; otherwise the fatal error below reports it once.
+            if (this.opts.mic) this.opts.onWarning('system-audio-denied');
           } else {
             gotThem = true;
             await this.ensureWorklet(this.ctx);
@@ -200,6 +233,10 @@ export class MeetingCaptureSession {
                 this.cleanup();
                 this.opts.onEndedBySystem();
               } else {
+                if (!this.opts.captureScreen && this.displayStream) {
+                  this.displayStream.getTracks().forEach((t) => t.stop());
+                  this.displayStream = undefined;
+                }
                 this.opts.onWarning('system-audio-denied');
               }
             });
@@ -228,13 +265,18 @@ export class MeetingCaptureSession {
         }
       };
     } catch (err) {
+      this.opts.onWarning(null);
       this.cleanup();
       throw err;
     }
 
     if (!gotMic && !gotThem) {
+      this.opts.onWarning(null);
       this.cleanup();
-      throw new Error('No audio track could be captured. Check microphone or system audio permissions.');
+      throw new MeetingCaptureError(
+        systemAudioDenied ? 'system-audio-denied' : 'no-audio-track',
+        'No audio track could be captured. Check microphone or system audio permissions.',
+      );
     }
 
     this.startedAt = Date.now();

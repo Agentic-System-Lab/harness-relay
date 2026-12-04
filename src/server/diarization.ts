@@ -576,6 +576,8 @@ function formatSize(n: number): string {
 export class DiarizationService {
   private readonly host: DiarizationHost;
   private job?: DiarizationInstallJob;
+  private warming?: Promise<void>;
+  private warmAbort?: AbortController;
   private meetings = new Map<string, MeetingSpeakerState>();
 
   constructor(
@@ -712,6 +714,7 @@ export class DiarizationService {
 
   uninstall(): DiarizationStatus {
     if (this.job?.state === 'running') throw new HttpError(409, t().voiceBusy);
+    this.warmAbort?.abort();
     this.clearAllMeetings();
     rmSync(this.host.dir, { recursive: true, force: true });
     this.job = undefined;
@@ -719,9 +722,51 @@ export class DiarizationService {
     return this.status();
   }
 
-  /** Cancels any active install and removes ephemeral per-meeting audio buffers on server shutdown. */
+  /**
+   * Warms up the local sherpa-onnx diarization binary and ONNX models in the background by running
+   * a short silent WAV through the CLI (loads shared libraries and model files into OS cache).
+   */
+  prepare(): void {
+    if (!this.isActive() || this.warming) return;
+    const bin = this.binPath();
+    if (!bin || !fileExists(bin)) return;
+    const abort = new AbortController();
+    this.warmAbort = abort;
+    this.warming = (async () => {
+      const tmpWav = join(tmpdir(), `relay-diarize-warmup-${randomUUID()}.wav`);
+      try {
+        const silent = buildPcm16Wav(silencePcm16(0.25, 16_000, 1), 16_000, 1);
+        writeFileSync(tmpWav, silent, { mode: 0o600 });
+        const threads = String(Math.max(1, Math.min(4, availableParallelism())));
+        await this.host.run({
+          bin,
+          args: [
+            '--print-args=false',
+            `--clustering.cluster-threshold=${DEFAULT_CLUSTER_THRESHOLD}`,
+            `--segmentation.num-threads=${threads}`,
+            `--embedding.num-threads=${threads}`,
+            `--segmentation.pyannote-model=${this.segmentationPath()}`,
+            `--embedding.model=${this.embeddingPath()}`,
+            tmpWav,
+          ],
+          env: this.execEnv(),
+          signal: abort.signal,
+          timeoutMs: 30_000,
+        });
+      } catch {
+        /* warmup is best-effort */
+      } finally {
+        rmSync(tmpWav, { force: true });
+        if (this.warmAbort === abort) this.warmAbort = undefined;
+        this.warming = undefined;
+      }
+    })();
+  }
+
+  /** Cancels any active install/warmup and removes ephemeral per-meeting audio buffers on server shutdown. */
   shutdown(): void {
     if (this.job?.state === 'running') this.job.abort.abort();
+    this.warmAbort?.abort();
     this.clearAllMeetings();
   }
 
@@ -913,6 +958,7 @@ export class DiarizationService {
       }
       if (!this.settings.voice.diarization) this.settings.setVoice({ diarization: true });
       job.finish('success');
+      this.prepare();
     } catch (err) {
       if (job.abort.signal.aborted) job.finish('cancelled', () => t().voiceCancelled);
       else job.finish('failed', err instanceof DiarizationError ? err.render : () => (err as Error).message);

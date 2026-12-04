@@ -1497,9 +1497,10 @@ export function createApp({
     return c.json(voice.status());
   });
 
-  // The user started recording: load the model while they speak.
-  app.post('/api/voice/prepare', (c) => {
-    voice.prepare();
+  // The user started recording or opened a new meeting note: load the model(s) while they prepare.
+  app.post('/api/voice/prepare', async (c) => {
+    const b = await body<{ diarization?: unknown }>(c).catch(() => ({}) as { diarization?: unknown });
+    voice.prepare({ diarization: b?.diarization === true });
     return c.json({ ok: true });
   });
 

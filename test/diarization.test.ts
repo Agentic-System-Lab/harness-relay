@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type Database } from '../src/server/db';
 import {
@@ -566,5 +566,75 @@ describe('DiarizationService & MeetingService integration', () => {
 
     diarization.shutdown();
     meetings.shutdown();
+  });
+
+  it('warms up the diarization binary when active and ignores prepare() when disabled', async () => {
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const dir = mkdtempSync(join(tmpdir(), 'relay-diar-warmup-'));
+    const build = SHERPA_BUILDS['darwin-arm64']!;
+    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    mkdirSync(dirname(binPath), { recursive: true });
+    mkdirSync(join(dir, 'models'), { recursive: true });
+    writeFileSync(binPath, 'fake');
+    writeFileSync(join(dir, 'models', SEGMENTATION_MODEL.file), 'seg');
+    writeFileSync(join(dir, 'models', EMBEDDING_MODEL.file), 'emb');
+
+    let warmupRuns = 0;
+    let lastSignal: AbortSignal | undefined;
+    let releaseWarmup: (() => void) | undefined;
+    const diarization = new DiarizationService(settings, {
+      dir,
+      platform: 'darwin',
+      arch: 'arm64',
+      freeBytes: () => 10_000_000_000,
+      fetch: async () => new Response(''),
+      run: async (opts) => {
+        warmupRuns += 1;
+        lastSignal = opts.signal;
+        expect(opts.bin).toBe(binPath);
+        expect(opts.args.some((a) => a.startsWith('--segmentation.pyannote-model='))).toBe(true);
+        expect(opts.args.some((a) => a.startsWith('--embedding.model='))).toBe(true);
+        if (warmupRuns === 2) {
+          await new Promise<void>((resolve) => {
+            releaseWarmup = resolve;
+            opts.signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+        }
+        return {
+          code: 0,
+          signal: null,
+          stdout: '',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: Boolean(opts.signal?.aborted),
+        };
+      },
+    });
+
+    // Disabled by default -> prepare() is a no-op
+    diarization.prepare();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(warmupRuns).toBe(0);
+
+    // Enable diarization -> prepare() runs warmup once even if called twice concurrently
+    settings.setVoice({ diarization: true });
+    diarization.prepare();
+    diarization.prepare();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(warmupRuns).toBe(1);
+
+    // Second warmup stays in-flight until shutdown() aborts its AbortSignal
+    diarization.prepare();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(warmupRuns).toBe(2);
+    expect(lastSignal?.aborted).toBe(false);
+    diarization.shutdown();
+    expect(lastSignal?.aborted).toBe(true);
+    releaseWarmup?.();
+    rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -13,6 +13,7 @@ import {
   segmentLooksActionable,
 } from '../src/shared/meeting';
 import { MEETING_LIMITS, type ServerEvent } from '../src/shared/types';
+import { detectCaptureEnvironment } from '../src/web/meetingCapture';
 import { downsampleMono, PauseCutter } from '../src/web/meetingCutter';
 import { encodeWav } from '../src/web/voice';
 
@@ -517,5 +518,57 @@ describe('MeetingService & HTTP routes', () => {
     expect(stoppedBySilence).toBe(true);
     meetings.shutdown();
     db.close();
+  });
+
+  it('detects capture capabilities across macOS, Windows, Linux desktop apps and browsers', () => {
+    const origNav = globalThis.navigator;
+    const setNav = (userAgent: string, hasDisplayMedia: boolean) => {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          userAgent,
+          mediaDevices: hasDisplayMedia ? { getDisplayMedia: () => Promise.resolve(null) } : {},
+        },
+      });
+    };
+    try {
+      setNav('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'dual',
+        canCaptureSystemAudio: true,
+        canCaptureScreen: true,
+        isDesktopApp: true,
+        isBrowserTabShare: false,
+      });
+
+      setNav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'dual',
+        canCaptureSystemAudio: true,
+        canCaptureScreen: true,
+        isDesktopApp: true,
+        isBrowserTabShare: false,
+      });
+
+      setNav('Mozilla/5.0 (X11; Linux x86_64) Chrome/146.0.0.0 Electron/45.2.3 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'mic-only',
+        canCaptureSystemAudio: false,
+        canCaptureScreen: true,
+        isDesktopApp: true,
+        isBrowserTabShare: false,
+      });
+
+      setNav('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Safari/537.36', true);
+      expect(detectCaptureEnvironment()).toEqual({
+        mode: 'tab',
+        canCaptureSystemAudio: true,
+        canCaptureScreen: true,
+        isDesktopApp: false,
+        isBrowserTabShare: true,
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
+    }
   });
 });

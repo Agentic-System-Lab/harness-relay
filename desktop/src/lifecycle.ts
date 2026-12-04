@@ -69,17 +69,18 @@ export function permissionAllowed(
 }
 
 /**
- * Whether a `getDisplayMedia` request from the chat's window gets Electron's system audio loopback
- * (macOS Core Audio tap, Windows WASAPI loopback): only the server's own pages, and only on macOS
- * and Windows (Linux has no Electron loopback).
+ * What a `getDisplayMedia` request from the chat's window may capture: only the server's own pages;
+ * macOS and Windows support Electron's system audio loopback alongside video (`'loopback'`), while
+ * Linux has no Electron loopback so it captures video only (`'video-only'`).
  */
 export function displayMediaDecision(
   requestingUrl: string | undefined,
   serverUrl: string | undefined,
   platform: NodeJS.Platform,
-): 'loopback' | 'deny' {
+): 'loopback' | 'video-only' | 'deny' {
   if (!serverUrl || !requestingUrl || linkAction(requestingUrl, serverUrl) !== 'in-app') return 'deny';
-  return platform === 'darwin' || platform === 'win32' ? 'loopback' : 'deny';
+  if (platform === 'darwin' || platform === 'win32') return 'loopback';
+  return platform === 'linux' ? 'video-only' : 'deny';
 }
 
 /**

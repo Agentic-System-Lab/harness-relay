@@ -9,6 +9,15 @@ import { DESKTOP_MESSAGES, appLang, asDesktopLang, pickLang } from '../desktop/s
 import type { ManualReason, UpdateFailure } from '../desktop/src/update';
 import { DESKTOP_ICONS, encodePngRgba, rasterizeIcon } from '../desktop/src/icons';
 import {
+  buildPickerInitScript,
+  CANCEL_TITLE,
+  PICK_TITLE_PREFIX,
+  parsePickerTitle,
+  pickDisplaySource,
+  renderPickerHtml,
+  toPickerSources,
+} from '../desktop/src/displayPicker';
+import {
   chatAddress,
   crashNotice,
   displayMediaDecision,
@@ -409,7 +418,7 @@ describe("the desktop app's decisions", () => {
     expect(permissionAllowed('display-capture', 'https://evil.example/', server)).toBe(false);
     expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', server, 'darwin')).toBe('loopback');
     expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', server, 'win32')).toBe('loopback');
-    expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', server, 'linux')).toBe('deny');
+    expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', server, 'linux')).toBe('video-only');
     expect(displayMediaDecision('https://evil.example/', server, 'darwin')).toBe('deny');
     expect(displayMediaDecision('http://127.0.0.1:8787/#/c/1', undefined, 'darwin')).toBe('deny');
     for (const p of ['geolocation', 'clipboard-read', 'openExternal', 'pointerLock']) {
@@ -429,6 +438,146 @@ describe("the desktop app's decisions", () => {
     // Notifications' permission, as the page reads it (Notification.permission), for its own pages.
     expect(permissionChecked('notifications', 'http://127.0.0.1:8787', server)).toBe(true);
     expect(permissionChecked('notifications', 'https://evil.example', server)).toBe(false);
+  });
+
+  it('normalizes display picker sources, parses title signals, and renders safe picker HTML', () => {
+    const img = (url: string) => ({ isEmpty: () => !url, toDataURL: () => url });
+    const sources = toPickerSources(
+      [
+        { id: 'screen:1:0', name: 'Entire Screen', thumbnail: img('data:image/png;base64,AAA') },
+        {
+          id: 'window:42:0',
+          name: 'Google Meet - Chrome',
+          thumbnail: img('data:image/png;base64,BBB'),
+          appIcon: img('data:image/png;base64,CCC'),
+        },
+        { id: 'window:43:0', name: '   ', thumbnail: img('data:image/png;base64,DDD') },
+        { id: 'window:44:0', name: 'Choose what to capture', thumbnail: img('data:image/png;base64,EEE') },
+      ],
+      'Choose what to capture',
+    );
+    expect(sources).toEqual([
+      { id: 'screen:1:0', name: 'Entire Screen', kind: 'screen', thumbnail: 'data:image/png;base64,AAA' },
+      {
+        id: 'window:42:0',
+        name: 'Google Meet - Chrome',
+        kind: 'window',
+        thumbnail: 'data:image/png;base64,BBB',
+        icon: 'data:image/png;base64,CCC',
+      },
+    ]);
+
+    expect(parsePickerTitle(`${PICK_TITLE_PREFIX}window:42:0`)).toEqual({ kind: 'pick', id: 'window:42:0' });
+    expect(parsePickerTitle(PICK_TITLE_PREFIX)).toEqual({ kind: 'cancel' });
+    expect(parsePickerTitle(CANCEL_TITLE)).toEqual({ kind: 'cancel' });
+    expect(parsePickerTitle('Choose what to capture')).toBeNull();
+
+    const html = renderPickerHtml({
+      dark: true,
+      labels: {
+        title: 'Choose <script>alert(1)</script>',
+        screens: 'Screens',
+        windows: 'Windows',
+        share: 'Start capture',
+        cancel: 'Cancel',
+        empty: 'None',
+        audioNote: 'System audio included',
+      },
+    });
+    expect(html).toContain("default-src 'none'");
+    expect(html).toContain('Choose &lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('Choose <script>');
+    expect(html).toContain('System audio included');
+
+    // Untrusted window names with script-closing tags and Unicode line separators must be safely escaped.
+    const script = buildPickerInitScript({
+      sources: [
+        ...sources,
+        {
+          id: 'window:99:0',
+          name: '</script><img src=x onerror=alert(1)>\u2028\u2029',
+          kind: 'window',
+          thumbnail: 'data:image/jpeg;base64,ZZZ',
+        },
+      ],
+      labels: {
+        title: 'Choose',
+        screens: 'Screens',
+        windows: 'Windows',
+        share: 'Start',
+        cancel: 'Cancel',
+        empty: 'None',
+      },
+    });
+    expect(script).toContain('\\u003c/script\\u003e\\u003cimg');
+    expect(script).not.toContain('</script>');
+    expect(script).toContain('\\u2028\\u2029');
+  });
+
+  it('picks a display source via modal BrowserWindow and handles cancel, close, and unknown ids', async () => {
+    const img = (url: string) => ({ isEmpty: () => !url, toDataURL: () => url });
+    const rawSources = [
+      { id: 'screen:1:0', name: 'Display 1', thumbnail: img('data:image/png;base64,AAA'), display_id: '1', appIcon: null },
+      { id: 'window:2:0', name: 'Slides', thumbnail: img('data:image/png;base64,BBB'), display_id: '', appIcon: null },
+    ] as unknown as Electron.DesktopCapturerSource[];
+    const labels = { title: 'Pick', screens: 'Screens', windows: 'Windows', share: 'Share', cancel: 'Cancel', empty: 'None' };
+
+    function makeFakeWindow(behavior: (w: EventEmitter & { webContents: EventEmitter }) => void) {
+      return class FakeWin extends EventEmitter {
+        webContents = Object.assign(new EventEmitter(), {
+          setWindowOpenHandler: () => undefined,
+          executeJavaScript: async () => undefined,
+        });
+        destroyed = false;
+        setMenuBarVisibility() {}
+        show() {}
+        isDestroyed() {
+          return this.destroyed;
+        }
+        close() {
+          this.destroyed = true;
+          this.emit('closed');
+        }
+        async loadURL() {
+          queueMicrotask(() => {
+            this.webContents.emit('did-finish-load');
+            behavior(this);
+          });
+        }
+      } as unknown as typeof Electron.BrowserWindow;
+    }
+
+    const picked = await pickDisplaySource({
+      BrowserWindow: makeFakeWindow((w) => w.emit('page-title-updated', { preventDefault() {} }, `${PICK_TITLE_PREFIX}window:2:0`)),
+      sources: rawSources,
+      labels,
+      dark: false,
+    });
+    expect(picked?.id).toBe('window:2:0');
+
+    const cancelled = await pickDisplaySource({
+      BrowserWindow: makeFakeWindow((w) => w.emit('page-title-updated', { preventDefault() {} }, CANCEL_TITLE)),
+      sources: rawSources,
+      labels,
+      dark: false,
+    });
+    expect(cancelled).toBeNull();
+
+    const closed = await pickDisplaySource({
+      BrowserWindow: makeFakeWindow((w) => w.emit('closed')),
+      sources: rawSources,
+      labels,
+      dark: false,
+    });
+    expect(closed).toBeNull();
+
+    const unknown = await pickDisplaySource({
+      BrowserWindow: makeFakeWindow((w) => w.emit('page-title-updated', { preventDefault() {} }, `${PICK_TITLE_PREFIX}window:999:0`)),
+      sources: rawSources,
+      labels,
+      dark: false,
+    });
+    expect(unknown).toBeNull();
   });
 
   describe("guarding a window's pages", () => {

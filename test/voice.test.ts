@@ -777,6 +777,19 @@ describe('voice HTTP API', () => {
     const started = await a.request('/api/voice/install', json('POST', { model: 'small' }));
     expect(await started.json()).toMatchObject({ job: { state: 'running' } });
     await until(() => services.at(-1)!.status().job?.state === 'success');
+    // Installing local voice warms up whisper-server automatically.
+    await until(() => services.at(-1)!.status().server === 'running');
+    let diarPrepareCalls = 0;
+    const diar = services.at(-1)!.diarization;
+    const origPrepare = diar.prepare.bind(diar);
+    diar.prepare = () => {
+      diarPrepareCalls += 1;
+      origPrepare();
+    };
+    expect((await a.request('/api/voice/prepare', json('POST', {}))).status).toBe(200);
+    expect(diarPrepareCalls).toBe(0);
+    expect((await a.request('/api/voice/prepare', json('POST', { diarization: true }))).status).toBe(200);
+    expect(diarPrepareCalls).toBe(1);
     const res = await a.request('/api/voice/transcribe', json('POST', { audio }));
     expect(await res.json()).toEqual({ text: '你好世界' });
     expect((await a.request('/api/voice/models/small', json('DELETE', {}))).status).toBe(200);
