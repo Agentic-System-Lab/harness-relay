@@ -1,8 +1,9 @@
 /*
- * Files on this computer that a reply shows or hands over. Images and videos are embedded with
+ * Files on this computer that a reply shows or hands over. Images, videos and audio are embedded with
  * Markdown image syntax, e.g. ![chart](out/chart.png), and only these types are ever shown; images
  * from other sites stay links, so a reply cannot make the browser contact another site. A link to
- * any other local file, e.g. [Slides](out/deck.pptx), becomes a download.
+ * any other local file, e.g. [Slides](out/deck.pptx), becomes a download; one to a local video or
+ * audio file, e.g. [Narration](out/narration.mp3), is a download that can also be played in place.
  */
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -17,9 +18,18 @@ const MEDIA_TYPES: Record<string, string> = {
   m4v: 'video/mp4',
   webm: 'video/webm',
   mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  flac: 'audio/flac',
+  weba: 'audio/webm',
 };
 
-/** The media type of an image or video file, by its extension (undefined for anything else). */
+/** The media type of an image, video or audio file, by its extension (undefined for anything else). */
 export function mediaType(path: string): string | undefined {
   const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase();
   return ext && Object.hasOwn(MEDIA_TYPES, ext) ? MEDIA_TYPES[ext] : undefined;
@@ -27,6 +37,15 @@ export function mediaType(path: string): string | undefined {
 
 export function isVideo(path: string): boolean {
   return mediaType(path)?.startsWith('video/') ?? false;
+}
+
+export function isAudio(path: string): boolean {
+  return mediaType(path)?.startsWith('audio/') ?? false;
+}
+
+/** Whether a file can be played in the page: a video or audio file, by its extension. */
+export function isPlayable(path: string): boolean {
+  return isVideo(path) || isAudio(path);
 }
 
 /**
@@ -54,7 +73,7 @@ export function localFilePath(url: string): string | undefined {
   return path && !path.includes('\0') && !/(^|[\\/])\.{0,2}$/.test(path) ? path : undefined;
 }
 
-/** The file path an image's URL points to, when it is a local image or video (see `localFilePath`). */
+/** The file path an image's URL points to, when it is a local image, video or audio file (see `localFilePath`). */
 export function localMediaPath(url: string): string | undefined {
   const path = localFilePath(url);
   return path && mediaType(path) ? path : undefined;

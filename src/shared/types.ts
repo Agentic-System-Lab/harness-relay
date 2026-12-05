@@ -1374,7 +1374,7 @@ export interface FileListing {
   readOnly?: string;
 }
 
-export type FilePreviewKind = 'text' | 'image' | 'video' | 'binary';
+export type FilePreviewKind = 'text' | 'image' | 'video' | 'audio' | 'binary';
 
 export interface FilePreview {
   path: string;

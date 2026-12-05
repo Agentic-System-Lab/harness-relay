@@ -975,7 +975,7 @@ const zhTW = {
     `資料夾「${folder}」裡的「${path}」在有些系統上會和另一個名稱撞在一起（只差大小寫、系統不接受的字元被換掉後相同，或同名的檔案和資料夾）`,
   folderBadName: (folder: string, path: string) => `資料夾「${folder}」裡的「${path}」這個名稱或路徑，這台電腦的檔案系統不接受（可能太長）`,
   attachmentNotFound: '找不到這個附加檔案',
-  mediaNotFound: '找不到這個圖片或影片（只能顯示資料夾裡的圖片與影片）',
+  mediaNotFound: '找不到這個圖片、影片或音檔（只能顯示或播放資料夾裡的圖片、影片與音檔）',
   downloadNotFound: '找不到這個檔案（只能下載資料夾裡的檔案）',
   followUpUnavailable: '這則回覆目前無法追問。請重新選擇回覆或改問全隊。',
   busy: '團隊還在回覆中，請先等待或按停止',
@@ -2698,7 +2698,7 @@ const en: ServerMessages = {
   folderBadName: (folder, path) =>
     `This computer's file system does not take the name or path "${path}" in the folder "${folder}" (it may be too long)`,
   attachmentNotFound: 'Attachment not found',
-  mediaNotFound: "Image or video not found (only images and videos in the chat's folders can be shown)",
+  mediaNotFound: "Image, video or audio file not found (only images, videos and audio in the chat's folders can be shown or played)",
   downloadNotFound: "File not found (only files in the chat's folders can be downloaded)",
   followUpUnavailable: 'That reply is unavailable for follow-up. Select a reply again or ask the whole team.',
   busy: 'The team is still replying — wait or press Stop',

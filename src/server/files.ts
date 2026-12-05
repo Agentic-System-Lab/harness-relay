@@ -241,7 +241,7 @@ export function readPreview(real: string, path: string, notFound = t().fileNotFo
   const size = Number(st.size);
   const base = { path, size, mtime: Number(st.mtimeMs) };
   const media = mediaType(file.real);
-  if (media) return { ...base, kind: media.startsWith('video/') ? 'video' : 'image' };
+  if (media) return { ...base, kind: media.startsWith('video/') ? 'video' : media.startsWith('audio/') ? 'audio' : 'image' };
   const length = Math.min(size, FILE_LIMITS.maxPreviewBytes);
   const buf = Buffer.alloc(length);
   const flags = authorizedFile ? constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) : constants.O_RDONLY;
@@ -275,7 +275,7 @@ export function fileInRoot(root: string, rel: string): string {
   return file.real;
 }
 
-/** The real path of an image or video inside `root`, for serving it; 404 for anything else. */
+/** The real path of an image, video or audio file inside `root`, for serving it; 404 for anything else. */
 export function mediaInRoot(root: string, rel: string): string {
   const file = fileInRoot(root, rel);
   if (!mediaType(file)) throw new HttpError(404, t().fileNotFound);

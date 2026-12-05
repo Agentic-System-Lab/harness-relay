@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { fileName, isVideo, localFilePath, localMediaPath, mediaType } from '../src/shared/media';
+import { fileName, isAudio, isPlayable, isVideo, localFilePath, localMediaPath, mediaType } from '../src/shared/media';
 import { TEAM_WORKTREE, type ChatMessage, type Conversation } from '../src/shared/types';
 import { attachmentsDir } from '../src/server/attachments';
 import {
@@ -27,6 +27,22 @@ describe('local media in replies', () => {
     expect(mediaType('.env')).toBeUndefined();
     expect(isVideo('demo.webm')).toBe(true);
     expect(isVideo('demo.gif')).toBe(false);
+  });
+
+  it('knows audio files by extension, to be played like videos', () => {
+    expect(mediaType('out/Narration.MP3')).toBe('audio/mpeg');
+    expect(mediaType('take.m4a')).toBe('audio/mp4');
+    expect(mediaType('tone.wav')).toBe('audio/wav');
+    expect(mediaType('song.flac')).toBe('audio/flac');
+    expect(mediaType('note.opus')).toBe('audio/ogg');
+    expect(isAudio('voice.ogg')).toBe(true);
+    expect(isAudio('demo.mp4')).toBe(false);
+    expect(isVideo('voice.mp3')).toBe(false);
+    for (const playable of ['demo.mp4', 'demo.mov', 'voice.mp3', 'voice.aac', 'voice.weba'])
+      expect(isPlayable(playable), playable).toBe(true);
+    for (const other of ['chart.png', 'deck.pptx', 'voice.mp3.txt', 'mp3', 'midi.mid']) expect(isPlayable(other), other).toBe(false);
+    expect(localMediaPath('out/narration.mp3')).toBe('out/narration.mp3');
+    expect(localMediaPath('https://evil.example/a.mp3')).toBeUndefined();
   });
 
   it('takes relative and absolute paths and file: URLs, never other sites', () => {
@@ -66,6 +82,17 @@ describe('local media in replies', () => {
     expect(resolveMedia('missing.png', [cwd])).toBeUndefined();
     // Later roots are tried in turn.
     expect(resolveMedia('other.png', [cwd, outside])).toBe(join(outside, 'other.png'));
+  });
+
+  it('serves audio files inside the allowed directories, never what an audio name links to', () => {
+    const cwd = join(root, 'audio');
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(cwd, 'voice.mp3'), 'ID3');
+    writeFileSync(join(cwd, 'notes.txt'), 'secret');
+    symlinkSync(join(cwd, 'notes.txt'), join(cwd, 'notes.mp3'));
+    expect(resolveMedia('voice.mp3', [cwd])).toBe(join(cwd, 'voice.mp3'));
+    expect(resolveMedia('notes.mp3', [cwd])).toBeUndefined();
+    expect(resolveMedia('notes.txt', [cwd])).toBeUndefined();
   });
 
   it('serves no media from a .git folder', () => {
