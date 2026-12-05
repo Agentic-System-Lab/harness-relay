@@ -377,7 +377,6 @@ const SILENT = new Set([
   '[',
   '[[',
   'exit',
-  'trap',
   'local',
   'declare',
   'typeset',
@@ -401,6 +400,7 @@ const SILENT = new Set([
   'get-date',
   'get-location',
   'out-null',
+  'let',
 ]);
 
 /** The shell's words before a command (`then rm x`): what follows is the command. */
@@ -516,22 +516,100 @@ interface HereDoc {
 }
 
 /**
- * The substitution that starts at `i` (`$(` or a backtick): the command it runs and the index of its last
- * character; no command for arithmetic (`$(( 1 + 2 ))`).
+ * A here-document's delimiter after `<<`, `i` the index of its second `<`: the word, whether `<<-` strips
+ * tabs, whether it is quoted, and the index of its last character. None for arithmetic's `<<` (`1 << 4`):
+ * a number or a variable after it.
  */
-function substitutionAt(text: string, i: number): { body?: string; end: number } {
+function delimiterAt(text: string, i: number): { word: string; tabs: boolean; quoted: boolean; end: number } | undefined {
+  let j = i;
+  const tabs = text[j + 1] === '-';
+  if (tabs) j++;
+  while (text[j + 1] === ' ' || text[j + 1] === '\t') j++;
+  let raw = '';
+  while (j + 1 < text.length && !/[\s;&|<>()]/.test(text[j + 1]!)) raw += text[++j];
+  const word = raw.replace(/['"\\]/g, '');
+  if (!word || /^\d+$/.test(word) || word.startsWith('$')) return undefined;
+  return { word, tabs, quoted: word !== raw, end: j };
+}
+
+/** The here-documents' lines after the line that ends at `i` (its newline): each one's text, and the index of the last character they take. */
+function bodiesAt(text: string, i: number, docs: readonly { word: string; tabs: boolean }[]): { bodies: string[]; end: number } {
+  let at = i + 1;
+  const bodies: string[] = [];
+  for (const doc of docs) {
+    const lines: string[] = [];
+    while (at < text.length) {
+      const nl = text.indexOf('\n', at);
+      const stop = nl < 0 ? text.length : nl;
+      const line = text.slice(at, stop).replace(/\r$/, '');
+      at = stop + 1;
+      if ((doc.tabs ? line.replace(/^\t+/, '') : line) === doc.word) break;
+      lines.push(line);
+    }
+    bodies.push(lines.join('\n'));
+  }
+  return { bodies, end: Math.min(at, text.length) - 1 };
+}
+
+/**
+ * A backtick in double quotes runs a command only when its pair comes before the quote ends; else it is
+ * PowerShell's escape (`"Done`n"`), a character of the word.
+ */
+function backtickCloses(text: string, i: number): boolean {
+  const close = text.indexOf('`', i + 1);
+  const quote = text.indexOf('"', i + 1);
+  return close >= 0 && (quote < 0 || close < quote);
+}
+
+/** The index of the `"` that closes the double-quoted text opening at `i`, past the substitutions in it. */
+function quoteEnd(text: string, i: number): number {
+  for (let j = i + 1; j < text.length; j++) {
+    const c = text[j];
+    if (c === '\\') j++;
+    else if (c === '"') return j;
+    else if ((c === '$' && text[j + 1] === '(') || (c === '`' && backtickCloses(text, j))) j = substitutionEnd(text, j);
+  }
+  return text.length - 1;
+}
+
+/**
+ * The index of the last character of the substitution that starts at `i` (`$(` … `)`, or a backtick's
+ * pair): its parentheses counted outside quotes and here-documents' lines (a commit message's `(part 1`).
+ */
+function substitutionEnd(text: string, i: number): number {
   if (text[i] === '`') {
     const j = text.indexOf('`', i + 1);
-    return j < 0 ? { body: text.slice(i + 1), end: text.length - 1 } : { body: text.slice(i + 1, j), end: j };
+    return j < 0 ? text.length - 1 : j;
   }
   let depth = 1;
-  let j = i + 2;
-  for (; j < text.length && depth > 0; j++) {
-    if (text[j] === '(') depth++;
-    else if (text[j] === ')') depth--;
+  const docs: { word: string; tabs: boolean }[] = [];
+  for (let j = i + 2; j < text.length; j++) {
+    const c = text[j];
+    if (c === '\\') j++;
+    else if (c === "'") {
+      const k = text.indexOf("'", j + 1);
+      if (k < 0) return text.length - 1;
+      j = k;
+    } else if (c === '"') j = quoteEnd(text, j);
+    else if (c === '`' || (c === '$' && text[j + 1] === '(')) j = substitutionEnd(text, j);
+    else if (c === '<' && text[j + 1] === '<' && text[j + 2] !== '<') {
+      const doc = delimiterAt(text, j + 1);
+      if (doc) docs.push(doc);
+      j = doc ? doc.end : j + 1;
+    } else if (c === '\n' && docs.length) {
+      j = bodiesAt(text, j, docs).end;
+      docs.length = 0;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return j;
   }
-  const body = text.slice(i + 2, depth ? j : j - 1);
-  return { ...(text[i + 2] === '(' ? {} : { body }), end: j - 1 };
+  return text.length - 1;
+}
+
+/** The command a substitution from `i` to `end` runs; none for arithmetic (`$(( 1 + 2 ))`). */
+function substitutionBody(text: string, i: number, end: number): string | undefined {
+  if (text[i] === '`') return text.slice(i + 1, text[end] === '`' && end > i ? end : end + 1);
+  if (text[i + 2] === '(') return undefined;
+  return text.slice(i + 2, text[end] === ')' ? end : end + 1);
 }
 
 /** The commands run in a text by `$( … )` and backticks (an unquoted here-document's lines). */
@@ -540,7 +618,8 @@ function substitutions(text: string): string[] {
   for (let i = 0; i < text.length; i++) {
     if (text[i] === '\\') i++;
     else if ((text[i] === '$' && text[i + 1] === '(') || text[i] === '`') {
-      const { body, end } = substitutionAt(text, i);
+      const end = substitutionEnd(text, i);
+      const body = substitutionBody(text, i, end);
       if (body !== undefined) found.push(body);
       i = end;
     }
@@ -573,26 +652,16 @@ function words(command: string, depth = 0): string[] {
     out.push(op);
     partStart = out.length;
   };
-  const nested = (text: string) => (depth < 8 ? words(text, depth + 1) : []);
+  const nested = (text: string) => (depth < 8 ? words(text, depth + 1) : ['sh']);
   /** The here-documents' lines after the line that ends at `i`; returns where that line's text ends. */
   const readBodies = (i: number): number => {
-    let at = i + 1;
-    for (const doc of docs) {
-      const lines: string[] = [];
-      while (at < command.length) {
-        const end = command.indexOf('\n', at);
-        const stop = end < 0 ? command.length : end;
-        const line = command.slice(at, stop).replace(/\r$/, '');
-        at = stop + 1;
-        if ((doc.tabs ? line.replace(/^\t+/, '') : line) === doc.word) break;
-        lines.push(line);
-      }
-      const body = lines.join('\n');
-      if (doc.commands) out.push(';', ...nested(body), ';');
-      else if (doc.expands) for (const sub of substitutions(body)) out.push(';', ...nested(sub), ';');
-    }
+    const { bodies, end } = bodiesAt(command, i, docs);
+    docs.forEach((doc, n) => {
+      if (doc.commands) out.push(';', ...nested(bodies[n]!), ';');
+      else if (doc.expands) for (const sub of substitutions(bodies[n]!)) out.push(';', ...nested(sub), ';');
+    });
     docs.length = 0;
-    return Math.min(at, command.length) - 1;
+    return end;
   };
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
@@ -600,9 +669,10 @@ function words(command: string, depth = 0): string[] {
       if (c === quote) quote = undefined;
       // In double quotes a backslash escapes only these (a Windows path keeps its backslashes).
       else if (c === '\\' && quote === '"' && /["\\$`]/.test(command[i + 1] ?? '')) word += command[++i];
-      else if (quote === '"' && ((c === '$' && command[i + 1] === '(') || c === '`')) {
+      else if (quote === '"' && ((c === '$' && command[i + 1] === '(') || (c === '`' && backtickCloses(command, i)))) {
         // What `$( )` and backticks run in double quotes runs too: read after the line.
-        const { body, end } = substitutionAt(command, i);
+        const end = substitutionEnd(command, i);
+        const body = substitutionBody(command, i, end);
         if (body !== undefined) quoted.push(';', ...nested(body), ';');
         word += command.slice(i, end + 1);
         i = end;
@@ -638,6 +708,20 @@ function words(command: string, depth = 0): string[] {
       i++;
       continue;
     }
+    // PowerShell's line continued on the next (a backtick at the end of the line).
+    if (c === '`' && /^\r?\n/.test(command.slice(i + 1, i + 3))) {
+      i += command[i + 1] === '\r' ? 2 : 1;
+      continue;
+    }
+    // `(( n = 1 << 4 ))`: arithmetic, which runs nothing (unless it holds a command line: then read as one).
+    if (c === '(' && command[i + 1] === '(' && !word && out.length === partStart) {
+      const end = command.indexOf('))', i);
+      if (end >= 0 && !/[;\n|&`'"]|\$\(/.test(command.slice(i + 2, end))) {
+        separate();
+        i = end + 1;
+        continue;
+      }
+    }
     if (c === '\n') {
       flush();
       if (docs.length) i = readBodies(i);
@@ -666,22 +750,23 @@ function words(command: string, depth = 0): string[] {
       continue;
     }
     if (c === '>' || c === '<') {
-      flush();
-      let op = c;
-      while (/[<>&]/.test(command[i + 1] ?? '') || (command[i + 1] === '|' && op === '>')) op += command[++i];
-      if (op === '<<') {
-        // A here-document: its delimiter, and whether its lines are commands or text.
-        const tabs = command[i + 1] === '-';
-        if (tabs) i++;
-        while (command[i + 1] === ' ' || command[i + 1] === '\t') i++;
-        let raw = '';
-        while (i + 1 < command.length && !/[\s;&|<>()]/.test(command[i + 1]!)) raw += command[++i];
-        const runsLines = [...out.slice(partStart), word].some((w) => RUNS_LINES.has(program(w)));
-        docs.push({ word: raw.replace(/['"\\]/g, ''), tabs, expands: !/['"\\]/.test(raw), commands: runsLines });
-        out.push('<<', raw.replace(/['"\\]/g, '') || '-');
+      // `2>err.log`, `exec 3>out.txt`: the descriptor's number belongs to the redirection.
+      let op = /^\d+$/.test(word) ? word : '';
+      if (op) word = '';
+      else flush();
+      op += c;
+      while (/[<>&]/.test(command[i + 1] ?? '') || (command[i + 1] === '|' && op.endsWith('>'))) op += command[++i];
+      const doc = op === '<<' && out[partStart] !== 'let' ? delimiterAt(command, i) : undefined;
+      if (doc) {
+        // A here-document: its lines are commands when a shell (or ssh) is given them, else text.
+        i = doc.end;
+        const runsLines = out.slice(partStart).some((w) => RUNS_LINES.has(program(w)));
+        docs.push({ word: doc.word, tabs: doc.tabs, expands: !doc.quoted, commands: runsLines });
+        out.push('<<', doc.word);
         continue;
       }
-      out.push(op);
+      // Arithmetic's `<<` (`let x=1<<2`) is taken as a here-string's, whose word is no file.
+      out.push(op === '<<' ? '<<<' : op);
       continue;
     }
     word += c;
@@ -692,7 +777,7 @@ function words(command: string, depth = 0): string[] {
 
 /** Whether a redirection writes to a file (not only the terminal's streams, or nowhere). */
 const writesFile = (op: string, target: string | undefined) =>
-  /^\d?>[>|]?$/.test(op) &&
+  /^\d*>[>|]?$/.test(op) &&
   target !== undefined &&
   !/^&?\d$/.test(target) &&
   !/^\/dev\/(null|stdout|stderr)$/i.test(target) &&
@@ -747,9 +832,11 @@ function gitAction(args: string[]): CommandAction {
   if (sub === 'config')
     return {
       key:
-        options.some((o) => /^(--get|--get-all|--get-regexp|--list|-l|--show-origin)$/.test(o)) ||
-        ['get', 'list'].includes(plain[0] ?? '') ||
-        plain.length === 1
+        !options.some((o) => /^(--unset|--unset-all|--add|--replace-all|--rename-section|--remove-section|--edit|-e)$/.test(o)) &&
+        !['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(plain[0] ?? '') &&
+        (options.some((o) => /^(--get|--get-all|--get-regexp|--list|-l|--show-origin)$/.test(o)) ||
+          ['get', 'list'].includes(plain[0] ?? '') ||
+          plain.length === 1)
           ? 'git-read'
           : 'git-change',
     };
@@ -762,6 +849,9 @@ function packageAction(name: string, rest: string[]): CommandAction[] {
   const args = afterOptions(rest, PACKAGE_VALUED);
   const sub = args[0];
   if (sub === undefined) return [{ key: name === 'npm' ? 'look' : 'install' }];
+  // `yarn npm publish`: Yarn's own npm commands.
+  if (name === 'yarn' && sub === 'npm')
+    return [args[1] === 'publish' ? { key: 'publish' } : { key: 'program', name: `yarn npm ${args[1] ?? ''}`.trim() }];
   if (INSTALL.has(sub)) return [{ key: 'install' }];
   if (UNINSTALL.has(sub)) return [{ key: 'uninstall' }];
   if (sub === 'publish') return [{ key: 'publish' }];
@@ -791,7 +881,7 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
   for (let i = 0; i < parts.length; i++) {
     const w = parts[i]!;
     if (w === '<<') hereDoc = true;
-    if (/^\d?[<>]/.test(w)) {
+    if (/^\d*[<>]/.test(w)) {
       const target = parts[i + 1];
       if (writesFile(w, target)) out.push({ key: 'write' });
       i++;
@@ -804,8 +894,12 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
   while (at < args.length) {
     const w = args[at]!;
     const wrapper = WRAPPERS[program(w)];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || /^\$env:/i.test(w)) at++;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || /^\$env:[^=]+=/i.test(w)) at++;
     else if (wrapper) {
+      // `env -S "rm -rf x"`: the string is the command line.
+      const split = program(w) === 'env' ? args.findIndex((a, n) => n > at && /^(-S|--split-string)$/.test(a)) : -1;
+      if (split > 0 && args[split + 1] !== undefined)
+        return [...(depth < 6 ? readLine(args.slice(split + 1).join(' '), depth + 1) : [{ key: 'code', name: 'shell' } as const]), ...out];
       at++;
       while (at < args.length && (args[at]!.startsWith('-') || (program(w).includes('timeout') && /^\d+(\.\d+)?[smhd]?$/.test(args[at]!))))
         at += wrapper.has(args[at]!.replace(/=.*/, '')) && !args[at]!.includes('=') ? 2 : 1;
@@ -814,6 +908,14 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
   const words = args.slice(at);
   const first = words[0];
   if (!first) return out;
+  // `$(echo rm) -rf x`: the program is what a substitution printed, which only running it tells.
+  if (/^-/.test(first)) return [{ key: 'code', name: 'shell' }, ...out];
+  // PowerShell's `$r = Invoke-WebRequest …`: the command whose value it keeps, when it names one.
+  if (/^\$/.test(first) && words[1] === '=') {
+    const value = words.slice(2);
+    const known = value[0] !== undefined && (PROGRAMS[program(value[0])] !== undefined || CODE[program(value[0])] !== undefined);
+    return known ? actionsOf(value, false, depth).concat(out) : out;
+  }
   let name = program(first);
   if (/^pip\d*(\.\d+)?$/.test(name)) name = 'pip';
   const rest = words.slice(1);
@@ -822,7 +924,12 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
   if (SILENT.has(name) || BLOCK_WORDS.has(name)) return out;
   // `if test -f x; then rm x; fi`: the commands inside.
   if (KEYWORDS.has(name)) return with_(actionsOf(rest, false, depth));
-  const read = (line: string) => (depth < 6 ? readLine(line, depth + 1) : []);
+  const read = (line: string): CommandAction[] => (depth < 6 ? readLine(line, depth + 1) : [{ key: 'code', name: 'shell' }]);
+  /** A line that runs what it downloads or computes (`bash -c "$(curl …)"`): its commands, and the code it runs. */
+  const runs = (line: string): CommandAction[] => [
+    ...read(line),
+    ...(/\$\(|`|<\(/.test(line) ? [{ key: 'code', name: 'shell' } as const] : []),
+  ];
   // `sudo -u root rm x`, `sudo sh -c '…'`: as the system's administrator, then what it runs.
   if (PROGRAMS[name] === 'admin') {
     const after = afterOptions(rest, new Set(['-u', '-g', '-C', '-D', '-h', '-p', '-R', '-r', '-T', '-U']));
@@ -841,7 +948,7 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
     if (command >= 0) {
       const script = rest.slice(command + 1).find((w) => !/^-/.test(w));
       if (/^-(encodedcommand|e|ec)$/i.test(rest[command]!)) return with_([{ key: 'code', name: 'PowerShell' }]);
-      if (script !== undefined) return with_(read(name === 'cmd' ? rest.slice(command + 1).join(' ') : script));
+      if (script !== undefined) return with_(runs(name === 'cmd' ? rest.slice(command + 1).join(' ') : script));
     }
     // `bash ./deploy.sh`: the script, by its name.
     const file = afterOptions(
@@ -854,9 +961,20 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
     return with_([{ key: 'code', name: powershell ? 'PowerShell' : name === 'cmd' ? 'cmd' : 'shell' }]);
   }
   // `eval "rm x"`: the line it is given.
-  if (name === 'eval') return with_(read(rest.join(' ')));
-  // `source ./setup.sh`, `. ./x.sh`: the script, by its name.
-  if (name === 'source' || name === '.') return with_(rest[0] ? [{ key: 'program', name: rest[0].split(/[\\/]/).pop() || rest[0] }] : []);
+  if (name === 'eval') return with_(runs(rest.join(' ')));
+  // `trap 'rm -rf /tmp/x' EXIT`: what it runs later.
+  if (name === 'trap') return with_(rest[0] && !rest[0].startsWith('-') && rest.length > 1 ? read(rest[0]) : []);
+  // `source ./setup.sh`, `. ./x.sh`: the script, by its name; `source <(curl …)`, what it downloads.
+  if (name === 'source' || name === '.')
+    return with_(rest[0] ? [{ key: 'program', name: rest[0].split(/[\\/]/).pop() || rest[0] }] : [{ key: 'code', name: 'shell' }]);
+  // `su -c 'rm x' root`: as another user (the administrator, often), then the line it runs.
+  if (name === 'su') {
+    const command = rest.findIndex((w) => w === '-c' || w === '--command');
+    return with_([
+      { key: 'admin' },
+      ...(command >= 0 && rest[command + 1] !== undefined ? runs(rest[command + 1]!) : [{ key: 'code', name: 'shell' } as const]),
+    ]);
+  }
   if (name === 'git') return with_([gitAction(rest)]);
   // `find . -delete`, `find . -exec rm {} ;`: what it does with each file it finds.
   if (name === 'find') {
@@ -921,9 +1039,19 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
   }
   // `ssh host rm -rf x`: on another computer, then what it runs there.
   if (name === 'ssh') {
-    const [, ...remote] = afterOptions(rest, SSH_VALUED);
+    // Options may follow the host too (`ssh host -p 2222 'rm -rf x'`).
+    const remote = afterOptions(afterOptions(rest, SSH_VALUED).slice(1), SSH_VALUED);
     return with_([{ key: 'remote' }, ...(remote.length ? read(remote.join(' ')) : [])]);
   }
+  // PowerShell's downloads: `(New-Object Net.WebClient).DownloadString(…)`, an address alone.
+  if (
+    (name === 'new-object' && rest.some((w) => /webclient|httpclient/i.test(w))) ||
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(first) ||
+    /^\.?download(string|file|data)/i.test(name)
+  )
+    return with_([{ key: 'network' }]);
+  // `.Invoke()`, `.Trim()`: a method of what came before, nothing of its own.
+  if (/^\.[a-z]/i.test(first) && !first.includes('/') && !first.includes('\\')) return out;
   const key = PROGRAMS[name];
   // `cat > notes.md <<EOF`: what it is given, not a file it reads.
   if (key === 'read' && hereDoc && !rest.some((w) => !w.startsWith('-'))) return out;

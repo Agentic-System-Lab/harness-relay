@@ -75,7 +75,7 @@ test.describe('approvals', () => {
 
   test.describe(() => {
     withClis('cursor');
-    test('a command its CLI gives no description of is said in plain words above it', async ({ page, relay }) => {
+    test('a command is said in plain words above it, also for a CLI that describes none (Cursor)', async ({ page, relay }) => {
       needsBelowFull('cursor');
       const cursor = CLIS.find((c) => c.provider === 'cursor')!;
       await openTeamChat(page, relay, [member(cursor)], { permission: 'read-only' });
