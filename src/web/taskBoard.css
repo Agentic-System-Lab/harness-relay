@@ -1567,3 +1567,344 @@ a.task-badge span {
     justify-content: space-between;
   }
 }
+
+/* --- The tasks as a list or as a map (TaskMap.tsx, design 10.8) ----------------------------------------- */
+
+/* The choice of view, under the Tasks heading: each name whole, as wide as it needs. */
+.segmented.task-views {
+  width: max-content;
+  max-width: 100%;
+  margin: 0;
+}
+
+.segmented.task-views button {
+  flex: 1 0 auto;
+  min-width: 5rem;
+}
+
+.task-map-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Its tasks over its lines; the lines in one picture under them, measured from where the tasks are. */
+.task-map {
+  position: relative;
+  min-width: 0;
+}
+
+.task-map.columns {
+  display: grid;
+  column-gap: 64px;
+  justify-content: center;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.task-map.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-map-layer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.task-map.stack .task-map-layer {
+  gap: 8px;
+}
+
+.task-map-lines {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* A task: its state and title (three lines at most), then its members and its state in words. */
+.task-map-node {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    opacity 150ms,
+    border-color 150ms,
+    box-shadow 150ms;
+}
+
+@media (hover: hover) {
+  .task-map-node:hover {
+    border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+  }
+}
+
+.task-map-node.selected {
+  border-color: var(--info);
+  box-shadow: inset 0 0 0 1px var(--info);
+}
+
+.task-map-node.dim {
+  opacity: 0.45;
+}
+
+.task-map-node-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+/* The state's dot on the middle of the title's first line. */
+.task-map-node-title .status-dot {
+  margin-top: calc((1.5em - 8px) / 2);
+}
+
+.task-map-node-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.task-map-node-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 18px;
+}
+
+.task-map-path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 55%, var(--bg));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  transition:
+    stroke 150ms,
+    opacity 150ms;
+}
+
+.task-map-arrow {
+  fill: color-mix(in srgb, var(--muted) 55%, var(--bg));
+  transition: fill 150ms;
+}
+
+.task-map-line {
+  transition: opacity 150ms;
+}
+
+.task-map-line.w2 .task-map-path {
+  stroke-width: 2.5;
+}
+
+.task-map-line.w3 .task-map-path {
+  stroke-width: 3.5;
+}
+
+.task-map-line.dashed .task-map-path {
+  stroke-dasharray: 4 4;
+  stroke-linecap: butt;
+}
+
+.task-map-line.on .task-map-path {
+  stroke: var(--info);
+}
+
+.task-map-line.on .task-map-arrow {
+  fill: var(--info);
+}
+
+.task-map-line.off {
+  opacity: 0.35;
+}
+
+/* What the lines say, with a piece of each. */
+.task-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-map-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-map-legend svg {
+  flex: none;
+}
+
+.task-map-sample {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 55%, var(--bg));
+  stroke-width: 1.5;
+}
+
+.task-map-sample.thick {
+  stroke-width: 3.5;
+}
+
+.task-map-sample.dashed {
+  stroke-dasharray: 4 4;
+}
+
+.task-map-sample-arrow {
+  fill: color-mix(in srgb, var(--muted) 55%, var(--bg));
+}
+
+.task-map-subhead {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.task-map-loose {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  gap: 8px;
+}
+
+/* The selected task: what went to and from each other task. */
+.task-map-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.task-map-details p {
+  margin: 0;
+}
+
+.task-map-details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.task-map-details-head h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+a.task-map-open {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.task-map-purpose {
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.task-map-relations h4 {
+  margin: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.task-map-relations ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-map-relations li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  font-size: 14px;
+}
+
+.task-map-goto {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .task-map-goto:hover {
+    text-decoration: underline;
+  }
+}
+
+/* Touch: 44 to tap. */
+@media (pointer: coarse) {
+  .segmented.task-views button,
+  a.task-map-open,
+  .task-map-goto {
+    min-height: 44px;
+  }
+
+  .task-map-relations li {
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-map-node,
+  .task-map-line,
+  .task-map-path,
+  .task-map-arrow {
+    transition: none;
+  }
+}
+
+/* Where a line passes a column between its two tasks: room for it between that column's tasks. */
+.task-map-waypoint {
+  display: block;
+  height: 8px;
+}

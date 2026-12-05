@@ -63,6 +63,7 @@ import type {
   TaskCard,
   TaskCardStatus,
   TaskGroupInfo,
+  TaskLink,
   TaskMessage,
   TaskPartAction,
   TaskThread,
@@ -3002,6 +3003,24 @@ export class Store {
     return { messages: rows.reverse().map(messageOfRow), total: n };
   }
 
+  /**
+   * How many messages each thread of a project sent another by name, over every message kept (`TaskLink`), both
+   * threads still in it (`threads`, the project's now), the pair that wrote first first: the board's map of tasks.
+   */
+  taskLinks(groupId: string, threads: readonly Pick<TaskThread, 'id'>[]): TaskLink[] {
+    const ids = new Set(threads.map((thread) => thread.id));
+    const rows = this.db
+      .prepare(
+        `SELECT from_conversation_id AS sender, to_conversation_id AS receiver, COUNT(*) AS n, MIN(created_at) AS first, MAX(created_at) AS last
+         FROM task_messages WHERE group_id = ? AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+         GROUP BY from_conversation_id, to_conversation_id ORDER BY first, sender, receiver`,
+      )
+      .all(groupId) as { sender: string; receiver: string; n: number; first: number; last: number }[];
+    return rows
+      .filter((r) => r.sender !== r.receiver && ids.has(r.sender) && ids.has(r.receiver))
+      .map((r) => ({ from: r.sender, to: r.receiver, count: r.n, first: r.first, last: r.last }));
+  }
+
   /** Where a thread's agents start taking the task's messages, and the newest they took. */
   taskCursor(convId: string): { joined: number; read: number } {
     const row = this.db.prepare('SELECT task_joined_seq, task_read_seq FROM conversations WHERE id = ?').get(convId) as
@@ -3054,6 +3073,7 @@ export class Store {
     const plan = this.taskPlan(groupId);
     const adjustmentPlan = this.publicAdjustments(groupId);
     const goalAttachments = this.storedFileList('project', groupId);
+    const threads = this.taskThreads(groupId);
     return {
       ...(goalAttachments.length ? { goalAttachments } : {}),
       groupId,
@@ -3061,9 +3081,10 @@ export class Store {
       goal: group.task_goal ?? '',
       since: group.task_since,
       updatedAt: group.task_updated_at ?? group.task_since,
-      threads: this.taskThreads(groupId),
+      threads,
       cards: this.taskCards(groupId),
       messages: this.taskMessages(groupId),
+      links: this.taskLinks(groupId, threads),
       pendingForUser: (
         this.db
           .prepare('SELECT * FROM task_messages WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL ORDER BY seq')

@@ -579,6 +579,44 @@ describe('task groups API', () => {
     expect((await json<TaskBoard>(await get(base))).messages).toEqual(history.slice(-messagesShown));
   });
 
+  it('counts the messages each task sent another by name for the map, over every kept message, only between tasks in the project', async () => {
+    const project = await taskGroup();
+    const other = await taskGroup('Other project');
+    for (const [id, title] of [
+      ['m1', 'Research'],
+      ['m2', 'Plan'],
+      ['m3', 'Build'],
+      ['m4', 'Leaving'],
+    ] as const) {
+      conv(id, title);
+      store.moveToGroup(id, project.id);
+    }
+    const from = (id: string) => ({ threadId: id, title: id, name: 'Ann' });
+    const to = (id: string) => ({ threadId: id, title: id });
+    // More than the board shows: the counts take them all.
+    const { messagesShown } = TASK_LIMITS;
+    for (let n = 0; n < messagesShown; n++) store.addTaskMessage(project.id, { from: from('m1'), to: to('m2'), text: 'notes' }, 1_000 + n);
+    store.addTaskMessage(project.id, { from: from('m2'), to: to('m3'), text: 'build it' }, 5_000);
+    store.addTaskMessage(project.id, { from: from('m3'), to: to('m2'), text: 'done' }, 6_000);
+    store.addTaskMessage(project.id, { from: from('m2'), to: to('m3'), text: 'thanks' }, 7_000);
+    // Not drawn: to every task, to the user, from the user, to itself, with a task that left, in another project.
+    store.addTaskMessage(project.id, { from: from('m1'), text: 'shared' }, 8_000);
+    store.addTaskMessage(project.id, { from: from('m1'), toUser: true, text: 'for you' }, 8_000);
+    store.addTaskMessage(project.id, { to: to('m1'), text: 'from you' }, 8_000);
+    store.addTaskMessage(project.id, { from: from('m1'), to: to('m1'), text: 'self' }, 8_000);
+    store.addTaskMessage(project.id, { from: from('m4'), to: to('m1'), text: 'bye' }, 8_000);
+    store.addTaskMessage(other.id, { from: from('m1'), to: to('m2'), text: 'elsewhere' }, 8_000);
+    store.moveToGroup('m4', null);
+    const board = await json<TaskBoard>(await get(`/api/groups/${project.id}/task`));
+    expect(board.messages).toHaveLength(messagesShown);
+    expect(board.links).toEqual([
+      { from: 'm1', to: 'm2', count: messagesShown, first: 1_000, last: 1_000 + messagesShown - 1 },
+      { from: 'm2', to: 'm3', count: 2, first: 5_000, last: 7_000 },
+      { from: 'm3', to: 'm2', count: 1, first: 6_000, last: 6_000 },
+    ]);
+    expect((await json<TaskBoard>(await get(`/api/groups/${other.id}/task`))).links).toEqual([]);
+  });
+
   it('deletes a project with its chats only when asked: else they go back to Chats', async () => {
     const kept = await taskGroup('Kept');
     const gone = await taskGroup('Gone');

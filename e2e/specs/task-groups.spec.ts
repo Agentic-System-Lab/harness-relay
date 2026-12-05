@@ -62,6 +62,43 @@ const groupOf = async (relay: RelayServer, id: string) =>
 const groupId = async (relay: RelayServer, name: string) =>
   (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === name)!.id;
 
+/** A project made through the API, with chats of one member each made in it (their ids by title). */
+async function projectWithChats(
+  relay: RelayServer,
+  name: string,
+  titles: string[],
+): Promise<{ id: string; chats: Record<string, string> }> {
+  const project = await relay.api<ConversationGroup>('/api/groups', { body: { name } });
+  await relay.api(`/api/groups/${project.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship v2' } });
+  const chats: Record<string, string> = {};
+  for (const title of titles) {
+    const conv = await relay.api<Conversation>('/api/conversations', {
+      body: {
+        title,
+        groupId: project.id,
+        agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 8, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    chats[title] = conv.id;
+  }
+  return { id: project.id, chats };
+}
+
+/** In a chat of a project, the user's message, after which the board knows `links` messages sent by name in all. */
+async function sendInProject(relay: RelayServer, project: string, chat: string, text: string, links: number) {
+  await relay.api(`/api/conversations/${chat}/messages`, { body: { text } });
+  await expect
+    .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${project}/task`)).links.reduce((n, l) => n + l.count, 0), {
+      timeout: 30_000,
+    })
+    .toBe(links);
+}
+
+/** A task on the board's map, by its title. */
+const mapNode = (page: Page, title: string) =>
+  page.locator('.task-map-node').filter({ has: page.locator('.task-map-node-name', { hasText: new RegExp(`^${title}$`) }) });
+
 test.describe('projects', () => {
   test('a member can send me an action and I can handle it from the project overview', async ({ page, relay }) => {
     const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Planning');
@@ -813,9 +850,136 @@ test.describe('projects', () => {
     await expect(more).toBeVisible();
   });
 
+  test('the board can show its tasks as a map of which reached which, remembered in this browser, in one column where its columns do not fit', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const { id, chats } = await projectWithChats(relay, 'Launch', ['Research', 'Plan', 'Build', 'Notes']);
+    // Research sends Plan a message by name, then Build; Plan sends Build one and adds a card it handles.
+    await sendInProject(relay, id, chats.Research!, 'Findings are ready e2e:taskmsg=Plan', 1);
+    await sendInProject(relay, id, chats.Research!, 'Prices are in e2e:taskmsg=Build', 2);
+    await sendInProject(relay, id, chats.Plan!, 'Build the API e2e:taskmsg=Build e2e:taskcard=Build', 3);
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${id}/task`)).cards.map((c) => c.threadId))
+      .toEqual([chats.Build]);
+
+    await page.goto(`${relay.base}/#/task/${id}`);
+    const views = page.getByRole('radiogroup', { name: 'Show tasks as' });
+    await expect(views.getByRole('radio', { name: 'List' })).toBeChecked();
+    await expect(page.locator('.task-thread')).toHaveCount(4);
+    await views.getByRole('radio', { name: 'Map' }).click();
+    await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
+    await expect(page.locator('.task-thread')).toHaveCount(0);
+    await expect(page.getByText('Select a task to see which tasks it works with.')).toBeVisible();
+
+    // In columns: each task right of those that reached it; the line from Research past Plan to Build goes
+    // through a waypoint in Plan's column; an arrow into each task that received.
+    const map = page.getByRole('group', { name: 'Map of the tasks in "Launch"' });
+    await expect(map).toHaveClass(/\bcolumns\b/);
+    const box = async (title: string) => (await mapNode(page, title).boundingBox())!;
+    expect((await box('Research')).x + (await box('Research')).width).toBeLessThan((await box('Plan')).x);
+    expect((await box('Plan')).x + (await box('Plan')).width).toBeLessThan((await box('Build')).x);
+    await expect(map.locator('.task-map-line')).toHaveCount(3);
+    await expect(map.locator('.task-map-arrow')).toHaveCount(3);
+    await expect(map.locator('.task-map-waypoint')).toHaveCount(1);
+    await expect(page.locator('.task-map-legend')).toContainText('Arrows point to the task that received');
+    // A task that reached none, and was reached by none, apart.
+    const loose = page.locator('.task-map-unlinked');
+    await expect(loose.getByRole('heading', { name: 'Not connected yet' })).toBeVisible();
+    await expect(loose.locator('.task-map-node-name')).toHaveText(['Notes']);
+
+    // Selected, a task's own lines stand out, and below the map what went each way.
+    await mapNode(page, 'Plan').click();
+    await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'true');
+    await expect(map.locator('.task-map-line.on')).toHaveCount(2);
+    await expect(map.locator('.task-map-line.off')).toHaveCount(1);
+    await expect(mapNode(page, 'Notes')).toHaveClass(/\bdim\b/);
+    const details = page.locator('.task-map-details');
+    await expect(details.getByRole('heading', { name: 'Plan' })).toBeVisible();
+    await expect(details.getByRole('link', { name: 'Open task' })).toHaveAttribute('href', `#/c/${chats.Plan}`);
+    const sent = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Sent to' }) });
+    const received = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Received from' }) });
+    await expect(sent.locator('li')).toHaveText([/^Build\s*1 message, 1 card · /]);
+    await expect(received.locator('li')).toHaveText([/^Research\s*1 message · /]);
+    // On to another task from there, and selected again, none.
+    await sent.getByRole('button', { name: 'Build' }).click();
+    await expect(mapNode(page, 'Build')).toHaveAttribute('aria-pressed', 'true');
+    await expect(details.getByRole('heading', { name: 'Build' })).toBeVisible();
+    await expect(
+      details
+        .locator('.task-map-relations')
+        .filter({ has: page.getByRole('heading', { name: 'Received from' }) })
+        .locator('li'),
+    ).toHaveCount(2);
+    await mapNode(page, 'Build').click();
+    await expect(details).toHaveText('Select a task to see whom it sent to and who sent to it.');
+    // The mouse on a task shows its lines too, until it leaves.
+    await expect(map.locator('.task-map-line.on')).toHaveCount(2);
+    await page.mouse.move(1, 1);
+    await expect(map.locator('.task-map-line.on, .task-map-line.off')).toHaveCount(0);
+
+    // The map again after a reload: this browser remembers the choice.
+    await page.reload();
+    await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
+    await expect(map).toBeVisible();
+
+    // Too narrow for its columns: one column, upstream first, the lines beside it, and the page does not scroll sideways.
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(map).toHaveClass(/\bstack\b/);
+    await expect(map.locator('.task-map-waypoint')).toHaveCount(0);
+    await expect(map.locator('.task-map-line')).toHaveCount(3);
+    expect((await box('Research')).y).toBeLessThan((await box('Plan')).y);
+    expect((await box('Plan')).y).toBeLessThan((await box('Build')).y);
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await views.getByRole('radio', { name: 'List' }).click();
+    await expect(page.locator('.task-thread')).toHaveCount(4);
+    await expect(map).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('relay:taskView'))).toBe('list');
+  });
+
   test.describe('on a phone, by touch', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
+
+    test('the map of tasks is one column, the lines beside it, its tasks and buttons 44 to tap, nothing scrolling sideways', async ({
+      page,
+      relay,
+    }) => {
+      test.setTimeout(60_000);
+      const { id, chats } = await projectWithChats(relay, '產品化', ['市場研究', '定位']);
+      await sendInProject(relay, id, chats['市場研究']!, '競品定價已整理好 e2e:taskmsg=定位', 1);
+      await page.goto(`${relay.base}/#/task/${id}`);
+      const views = page.getByRole('radiogroup', { name: '任務的顯示方式' });
+      await views.getByRole('radio', { name: '關聯圖' }).tap();
+      const map = page.getByRole('group', { name: '專案「產品化」的任務關聯圖' });
+      await expect(map).toHaveClass(/\bstack\b/);
+      await expect(map.locator('.task-map-line')).toHaveCount(1);
+      await mapNode(page, '定位').tap();
+      const details = page.locator('.task-map-details');
+      await expect(details.getByRole('heading', { name: '定位' })).toBeVisible();
+      await expect(details.locator('li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
+      for (const control of [
+        views.getByRole('radio', { name: '列表' }),
+        views.getByRole('radio', { name: '關聯圖' }),
+        mapNode(page, '市場研究'),
+        mapNode(page, '定位'),
+        details.getByRole('link', { name: '開啟任務' }),
+        details.getByRole('button', { name: '市場研究' }),
+      ]) {
+        expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
+      }
+      expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      // Its line runs beside the tasks inside the map, ending at their edge (its shape, without its stroke).
+      const line = await map.locator('.task-map-path').evaluate((path: SVGPathElement) => {
+        const box = path.getBBox();
+        const svg = path.ownerSVGElement!.getBoundingClientRect();
+        return { left: svg.left + box.x, right: svg.left + box.x + box.width };
+      });
+      const [mapBox, node] = [(await map.boundingBox())!, (await mapNode(page, '定位').boundingBox())!];
+      expect(line.left).toBeGreaterThan(mapBox.x);
+      expect(Math.abs(line.right - node.x), JSON.stringify({ line, node })).toBeLessThanOrEqual(0.5);
+    });
 
     test("the board keeps its columns in one row that scrolls sideways, nothing scrolls under the menu button, its controls are 44 to tap, and a move from a chat's ⋯ menu warns first", async ({
       page,

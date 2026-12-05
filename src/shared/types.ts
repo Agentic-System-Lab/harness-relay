@@ -3999,6 +3999,20 @@ export interface TaskMessage {
   createdAt: number;
 }
 
+/**
+ * The messages one thread of a project sent another by name (`TaskBoard.links`), counted over every message the
+ * project keeps (`TASK_LIMITS.messagesKept`), not only those the board shows: what its map of tasks draws.
+ */
+export interface TaskLink {
+  /** The thread that sent them, and the one they went to (both in the project now). */
+  from: string;
+  to: string;
+  count: number;
+  /** When the first and the latest of them were sent. */
+  first: number;
+  last: number;
+}
+
 /** A task group's board (`GET /api/groups/:id/task`); its threads are the group's conversations. */
 export interface TaskBoard {
   /** The files and folders the user attached to the project's goal. */
@@ -4014,6 +4028,8 @@ export interface TaskBoard {
   cards: TaskCard[];
   /** The newest messages (at most `TASK_LIMITS.messagesShown`), oldest first. */
   messages: TaskMessage[];
+  /** How many messages each thread sent another by name, over all the messages kept, the earliest first. */
+  links: TaskLink[];
   /** All messages awaiting the user's action, oldest first, including those outside the preview. */
   pendingForUser: TaskMessage[];
   /** How many messages wait for each thread (by its id): sent to it, or to every thread, since its agents last took theirs. */

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 63 個 spec 檔、771 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 63 個 spec 檔、773 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -75,7 +75,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 21 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts) | 17 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts) | 19 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 14 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -694,7 +694,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 專案
 
-[`task-groups.spec.ts`](specs/task-groups.spec.ts)：專案（程式裡叫 task group）：新專案、把側邊欄的群組轉成專案、移進移出、成員的任務區塊、看板與專案資料夾。Claude Code 的假 CLI 以 `e2e:taskmsg=<對話標題>`（`<task-message>` 區塊）、`e2e:taskcard`（`<task-card>` 區塊）與 `e2e:share`（`<task-share>` 區塊，把它對話的資料夾分享到專案資料夾）寫出區塊，以 `e2e:taskread` 說出它這回合被告知了什麼；它的首席 agent 規劃專案的對話（兩個，目標裡有 `e2e:plan3` 時三個，有 `e2e:planfail` 時沒有規劃）。
+[`task-groups.spec.ts`](specs/task-groups.spec.ts)：專案（程式裡叫 task group）：新專案、把側邊欄的群組轉成專案、移進移出、成員的任務區塊、看板與專案資料夾。Claude Code 的假 CLI 以 `e2e:taskmsg=<對話標題>`（`<task-message>` 區塊）、`e2e:taskcard`（`<task-card>` 區塊，`=<對話標題>` 時放在那個對話）與 `e2e:share`（`<task-share>` 區塊，把它對話的資料夾分享到專案資料夾）寫出區塊，以 `e2e:taskread` 說出它這回合被告知了什麼；它的首席 agent 規劃專案的對話（兩個，目標裡有 `e2e:plan3` 時三個，有 `e2e:planfail` 時沒有規劃）。
 
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
@@ -711,6 +711,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 新專案可以請首席成員規劃任務：先給你看，或直接開始；規劃失敗時寫出原因；連同對話刪除專案 | Claude Code | 選「首席成員規劃任務，我先看過」（The lead member plans the tasks; I look first）建立**新專案**：看板上的規劃寫出首席的方向和兩個對話，第一則訊息可以展開，取消勾選一個、按**開始 1 個任務**（Start 1 task）開始另一個，看板與伺服器都把它列在專案裡、帶著它負責什麼，規劃隨即消失。選「…直接開始」（並加上 `e2e:plan3`）時，三個對話自己開始，下次的新專案又預設先看過。加上 `e2e:planfail` 時，規劃寫出沒能規劃，提供**重新規劃**（Plan again），按**不用了**（Not now）就放下。從 ⋯ 刪除有三個對話的專案：對話框寫出看板和專案訊息會刪除，勾選**一併刪除裡面的 3 個對話**（Also delete the 3 chats in it）後寫出工作資料夾裡的檔案不會刪除，按**刪除專案和 3 個對話**（Delete project and 3 chats）後專案和它的對話都刪除。 |
 | 專案資料夾：新專案會建議一個，看板顯示它和它的「檔案」，在專案裡開始的對話以「替我核准」在那裡工作，團隊在自己的 worktree 裡，檔案面板列出它，並從回覆或修改卡把成果分享到專案 | Claude Code | 為「Minesweeper」建立**新專案**時，**專案資料夾**（Project folder）裡是伺服器的建議（名為 `Minesweeper` 的資料夾），建立專案時一起建立（選「我自己建立任務」）；看板在目標下方顯示伺服器上的資料夾，它的**檔案**（*Files of “Minesweeper”*）在專案資料夾打開面板。從看板的**新對話**開始的對話，工作目錄是專案資料夾，用「替我核准」（`edit` 加上 `approvals: auto`），裡面沒有建立 `chats/`；它的 **⋯ → 檔案** 在 *Minesweeper* 打開，資料夾選單裡有 *This chat's worktree*。它的**團隊設定**寫出它在專案資料夾裡工作，**Approve for me** 是選取的，選**完全存取**前會先問（*Full access has no sandbox*）：拒絕後維持不選。帶 `e2e:write=rules.md e2e:share` 的回覆在專案卡片上寫出 *Shared with the project’s folder* 與 `rules.md`，之後它就在專案資料夾裡。只帶 `e2e:write=notes.md` 的回覆不改專案資料夾，看板上這個對話那一列寫 *Has changes not shared yet*，有 **Share with the project**；它的修改卡沒有 **Apply to folder**，而是 **Share with the project**，先問（*checks them first*），之後寫出 *Shared with the project’s folder: 1 file*，`notes.md` 就在專案資料夾裡。看板的專案訊息寫出分享了什麼，這個對話那一列不再提供分享，它的**檔案**列出 `rules.md` 與 `notes.md`。 |
 | 新專案排在最前面，側邊欄的列表捲回頂端讓它看得到；列表底部的捲動提示表示下面還有 | — | 有一個較早的專案和 16 個群組時，下面還有內容就在列表底部顯示捲動提示（**往下捲動清單**），按它會把列表往下捲，捲到底就消失。在捲到底的狀態下用側邊欄的 ▾ 建立新專案後，它排在**專案**的第一個（在較早的那個前面），列表捲回頂端、看得到新專案，捲動提示又出現。 |
+| 看板可以把任務顯示成彼此往來的關聯圖，這個瀏覽器記住選擇，放不下分欄時改成一欄 | Claude Code | 專案「Launch」的四個對話：Research 指名傳訊息給 Plan、再給 Build，Plan 傳一則給 Build 並新增一張 Build 負責的卡片（`e2e:taskcard=Build`），Notes 沒有往來。看板的**任務**預設勾選**列表**（List）；選**關聯圖**（Map）就換成關聯圖和它的說明：Research 在 Plan 左邊、Plan 在 Build 左邊，三條線、三個箭頭，Research 到 Build 的線在 Plan 那一欄有一個中繼點，有圖例，Notes 列在**還沒有往來的任務**（Not connected yet）下。選取 Plan 會凸顯它的兩條線（第三條淡出）、Notes 變淡，圖下方顯示它的名稱、**開啟任務**（Open task，`#/c/<id>`）、**它傳給**（Sent to）Build「1 message, 1 card」與**傳給它**（Received from）Research「1 message」；按那裡的 Build 改選 Build，它收到兩個任務的；再點一次取消選取，滑鼠指著它時顯示它的線，離開後恢復。重新載入後仍勾選**關聯圖**。寬 360 時改成一欄（Research 在 Plan 上面、Plan 在 Build 上面，沒有中繼點，三條線），頁面不左右捲動；選**列表**回到列表，瀏覽器記住的也是它（`relay:taskView`）。 |
+| 在手機上用觸控：任務關聯圖是一欄，線在旁邊，任務與按鈕都有 44 可點，不左右捲動 | Claude Code | 在 Pixel 7、繁體中文下，專案裡「市場研究」傳了一則訊息給「定位」：點**關聯圖**顯示一欄、一條線；點「定位」顯示它從「市場研究」收到「1 則訊息」；切換的兩個按鈕、兩個任務、**開啟任務**與說明裡另一個任務的按鈕都至少 44 高；頁面不左右捲動，線的形狀在圖裡、終點在任務的邊上。 |
 | 在手機上用觸控：看板的四欄維持一列、可以左右捲動，內容不從選單按鈕底下經過，控制項都有 44 可點，用對話的 ⋯ 選單移動前會先提醒 | — | 在 Pixel 7、繁體中文下，對話的 ⋯（不必懸停就顯示）→ **移到…** 把對話移進專案會打開提醒，確認後對話就移過去；頁面不會左右捲動，四欄並排成一列、每欄至少 220 寬，這一列自己左右捲動到「完成」，卡片標題欄、負責的任務與欄的選單、編輯按鈕都至少 44 高，卡片的「刪除」是右上角的小文字按鈕，與標題第一行垂直置中，44 的觸控範圍不占版面（點在它上方一點也會先問），卡片編輯時一起改為完成並指派給 API，儲存後生效；有三張卡片的「待辦」露出一張半，其餘在欄裡捲動到最後一張；捲到最下面時，選單按鈕底下是一條與頁面同色的帶子（按鈕的四角與中央底下都沒有別的內容），標題捲走後帶子寫出專案名稱、與按鈕垂直置中，捲回頂端又空著。也驗證底部五個入口會將焦點移到對應標題並標出所在區段，新增卡片表單展開與收合後仍保留草稿。 |
 
 ## 首席 agent 在團隊之外的協助

@@ -28,6 +28,7 @@ import {
   taskThreads,
   type CardSort,
 } from '../taskGroups';
+import { lastTaskView, rememberTaskView, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
 import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
@@ -41,6 +42,7 @@ import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 import { MenuButton, type MenuItem } from './MenuButton';
+import { TaskMap } from './TaskMap';
 
 /** The Files panel, loaded when first opened (as the chat's). */
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
@@ -118,6 +120,12 @@ export function TaskBoard({ id, conversations, seen }: Props) {
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [editingGoalFor, setEditingGoalFor] = useState<string | null>(null);
+  /** The tasks as a list or as their map, as last chosen in this browser. */
+  const [view, setView] = useState<TaskView>(lastTaskView);
+  const showView = (next: TaskView) => {
+    setView(next);
+    rememberTaskView(next);
+  };
   const projectMenu = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
 
@@ -388,7 +396,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
                 <h2 id={`${id}-threads`} tabIndex={-1}>
                   {k.threads}
                 </h2>
-                <p className="muted small">{k.threadsHelp}</p>
+                <p className="muted small">{threads.length && view === 'map' ? k.map.help : k.threadsHelp}</p>
               </div>
               <div className="project-task-actions">
                 <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
@@ -398,7 +406,25 @@ export function TaskBoard({ id, conversations, seen }: Props) {
               </div>
             </div>
             <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
-            {threads.length ? (
+            {threads.length > 0 && (
+              <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
+                {(['list', 'map'] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={view === v}
+                    className={view === v ? 'on' : ''}
+                    onClick={() => showView(v)}
+                  >
+                    {v === 'map' ? k.viewMap : k.viewList}
+                  </button>
+                ))}
+              </div>
+            )}
+            {threads.length && view === 'map' ? (
+              <TaskMap name={board.name} threads={threads} board={board} seen={seen} />
+            ) : threads.length ? (
               <ul className="task-threads">
                 {threads.map((c) => (
                   <ThreadRow
