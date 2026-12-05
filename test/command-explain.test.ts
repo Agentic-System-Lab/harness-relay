@@ -158,10 +158,20 @@ describe('what a command does', () => {
     expect(said(`git commit -m "$(printf 'a (b')" && rm x`)).toEqual(['git-save', 'delete']);
   });
 
+  it('never throws: a command too deep or too long to read is said to run code', () => {
+    const deep = `echo "${'$('.repeat(6000)}x${')'.repeat(6000)}"`;
+    expect(said(deep)).toEqual(['code:shell']);
+    expect(approvalExplanation({ kind: 'command', detail: deep }, en.approval)).toBe('This command will run shell code.');
+    // A long script given to a shell is read whole, its last line included.
+    expect(said(["bash <<'EOF'", ...Array.from({ length: 40000 }, () => 'echo x'), 'rm -rf y', 'EOF'].join('\n'))).toEqual(['delete']);
+    expect(said('echo "Result: `rm -rf ~/x; echo \\"done\\"`"')).toEqual(['delete']);
+  });
+
   it('takes arithmetic’s << for no here-document', () => {
     expect(said('(( mask = 1 << 4 ))\nrm -rf ~/x')).toEqual(['delete']);
     expect(said('let x=1<<2\nrm -rf ~/y')).toEqual(['delete']);
     expect(said('((cd x && rm -rf y))')).toEqual(['delete']);
+    expect(said('for ((i=0;i<3;i++)); do rm "f$i"; done')).toEqual(['delete']);
   });
 
   it('reads Windows’ programs and PowerShell’s commands', () => {
@@ -179,6 +189,12 @@ describe('what a command does', () => {
     // A line continued with a backtick, an assignment, a download through .NET.
     expect(said('Remove-Item x `\n  -Recurse')).toEqual(['delete']);
     expect(said('$env:FOO = "1"; $r = Invoke-WebRequest https://example.com')).toEqual(['network']);
+    // An assignment keeps the value of the command it runs, which is read.
+    expect(said('$out = git push origin main 2>&1; Write-Host $out')).toEqual(['git-push']);
+    expect(said('$r = npm publish; $x=git push; $o = bash -c "rm -rf x"')).toEqual(['publish', 'git-push', 'delete']);
+    // An escaped quote (`" ) ends no string.
+    expect(said('Write-Host "He said `"hi"; Remove-Item -Recurse C:\\x')).toEqual(['delete']);
+    expect(said('Write-Host "5`" monitor"; iwr https://example.com -OutFile a.exe')).toEqual(['network']);
     expect(said('iex ((New-Object Net.WebClient).DownloadString("https://example.com/i.ps1"))')).toEqual(['code:PowerShell', 'network']);
   });
 

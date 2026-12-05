@@ -770,9 +770,13 @@ function ApprovalCard({
   const t = useT();
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
-  // Read once per command, not at every render of a streaming reply (a long here-document takes a while).
-  const explained = useMemo(() => approvalExplanation({ kind: part.kind, detail: part.detail }, t.approval), [part.kind, part.detail, t]);
   const status = part.status === 'pending' && !live ? 'expired' : part.status;
+  // Read once per command, not at every render of a streaming reply (a long here-document takes a while),
+  // and only while it waits: an answered card shows no such line.
+  const explained = useMemo(
+    () => (status === 'pending' ? approvalExplanation({ kind: part.kind, detail: part.detail }, t.approval) : undefined),
+    [status, part.kind, part.detail, t],
+  );
   const heading = `@${agentName} ${t.approval.heading[part.kind]}${part.kind === 'other' && part.tool ? ` ${part.tool}` : ''}`;
 
   if (status !== 'pending') {

@@ -556,9 +556,12 @@ function bodiesAt(text: string, i: number, docs: readonly { word: string; tabs: 
  * PowerShell's escape (`"Done`n"`), a character of the word.
  */
 function backtickCloses(text: string, i: number): boolean {
-  const close = text.indexOf('`', i + 1);
-  const quote = text.indexOf('"', i + 1);
-  return close >= 0 && (quote < 0 || close < quote);
+  for (let j = i + 1; j < text.length; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === '`') return true;
+    else if (text[j] === '"') return false;
+  }
+  return false;
 }
 
 /** The index of the `"` that closes the double-quoted text opening at `i`, past the substitutions in it. */
@@ -568,6 +571,8 @@ function quoteEnd(text: string, i: number): number {
     if (c === '\\') j++;
     else if (c === '"') return j;
     else if ((c === '$' && text[j + 1] === '(') || (c === '`' && backtickCloses(text, j))) j = substitutionEnd(text, j);
+    // PowerShell's escape: the character after it is the text's (`"He said `"hi"`).
+    else if (c === '`') j++;
   }
   return text.length - 1;
 }
@@ -657,8 +662,8 @@ function words(command: string, depth = 0): string[] {
   const readBodies = (i: number): number => {
     const { bodies, end } = bodiesAt(command, i, docs);
     docs.forEach((doc, n) => {
-      if (doc.commands) out.push(';', ...nested(bodies[n]!), ';');
-      else if (doc.expands) for (const sub of substitutions(bodies[n]!)) out.push(';', ...nested(sub), ';');
+      if (doc.commands) append(out, nested(bodies[n]!));
+      else if (doc.expands) for (const sub of substitutions(bodies[n]!)) append(out, nested(sub));
     });
     docs.length = 0;
     return end;
@@ -673,9 +678,13 @@ function words(command: string, depth = 0): string[] {
         // What `$( )` and backticks run in double quotes runs too: read after the line.
         const end = substitutionEnd(command, i);
         const body = substitutionBody(command, i, end);
-        if (body !== undefined) quoted.push(';', ...nested(body), ';');
+        if (body !== undefined) append(quoted, nested(body));
         word += command.slice(i, end + 1);
         i = end;
+      } else if (quote === '"' && c === '`') {
+        // PowerShell's escape: the character after it is the word's (`"He said `"hi"`, `"Done`n"`).
+        word += c + (command[i + 1] ?? '');
+        i++;
       } else word += c;
       continue;
     }
@@ -714,9 +723,10 @@ function words(command: string, depth = 0): string[] {
       continue;
     }
     // `(( n = 1 << 4 ))`: arithmetic, which runs nothing (unless it holds a command line: then read as one).
-    if (c === '(' && command[i + 1] === '(' && !word && out.length === partStart) {
+    const forLoop = out.length === partStart + 1 && out[partStart] === 'for';
+    if (c === '(' && command[i + 1] === '(' && !word && (out.length === partStart || forLoop)) {
       const end = command.indexOf('))', i);
-      if (end >= 0 && !/[;\n|&`'"]|\$\(/.test(command.slice(i + 2, end))) {
+      if (end >= 0 && (forLoop || !/[;\n|&`'"]|\$\(/.test(command.slice(i + 2, end)))) {
         separate();
         i = end + 1;
         continue;
@@ -772,7 +782,14 @@ function words(command: string, depth = 0): string[] {
     word += c;
   }
   flush();
-  return [...out, ...quoted];
+  return out.concat(quoted);
+}
+
+/** `list`'s words as a command line of their own, added to `into` (a loop: a long script spread into a call overflows the stack). */
+function append(into: string[], list: readonly string[]) {
+  into.push(';');
+  for (const w of list) into.push(w);
+  into.push(';');
 }
 
 /** Whether a redirection writes to a file (not only the terminal's streams, or nowhere). */
@@ -910,11 +927,14 @@ function actionsOf(parts: string[], afterPipe: boolean, depth: number): CommandA
   if (!first) return out;
   // `$(echo rm) -rf x`: the program is what a substitution printed, which only running it tells.
   if (/^-/.test(first)) return [{ key: 'code', name: 'shell' }, ...out];
-  // PowerShell's `$r = Invoke-WebRequest …`: the command whose value it keeps, when it names one.
-  if (/^\$/.test(first) && words[1] === '=') {
-    const value = words.slice(2);
-    const known = value[0] !== undefined && (PROGRAMS[program(value[0])] !== undefined || CODE[program(value[0])] !== undefined);
-    return known ? actionsOf(value, false, depth).concat(out) : out;
+  // PowerShell's `$r = git push`, `$x=npm publish`: the command whose value it keeps. A value that is no
+  // command it knows (`$env:FOO = "1"`) is said as nothing, not as a program of that name.
+  const assigned = /^\$[\w:]+=?$/.test(first) && (first.endsWith('=') || words[1] === '=');
+  const inline = /^\$[\w:]+=(.+)$/.exec(first);
+  if (assigned || inline) {
+    const value = inline ? [inline[1]!, ...words.slice(1)] : words.slice(first.endsWith('=') ? 1 : 2);
+    const actions = value.length ? actionsOf(value, false, depth) : [];
+    return actions.every((a) => a.key === 'program' && !/[\\/.]/.test(a.name)) ? out : actions.concat(out);
   }
   let name = program(first);
   if (/^pip\d*(\.\d+)?$/.test(name)) name = 'pip';
@@ -1076,7 +1096,7 @@ function readLine(command: string, depth: number): CommandAction[] {
   let part: string[] = [];
   let afterPipe = false;
   const end = (op: string | undefined) => {
-    out.push(...actionsOf(part, afterPipe, depth));
+    for (const action of actionsOf(part, afterPipe, depth)) out.push(action);
     part = [];
     afterPipe = op === '|';
   };
@@ -1094,7 +1114,14 @@ function readLine(command: string, depth: number): CommandAction[] {
  */
 export function explainCommand(command: string): CommandAction[] {
   const said = new Set<string>();
-  return readLine(command, 0).filter((action) => {
+  let actions: CommandAction[];
+  try {
+    actions = readLine(command, 0);
+  } catch {
+    // Too deep or too long to read (a stack overflow): it runs code, which is all that can be said.
+    actions = [{ key: 'code', name: 'shell' }];
+  }
+  return actions.filter((action) => {
     const id = 'name' in action ? `${action.key}:${action.name}` : action.key;
     if (said.has(id)) return false;
     said.add(id);
