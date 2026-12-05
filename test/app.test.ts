@@ -3760,6 +3760,12 @@ describe('browsing files', () => {
     expect(audio.status).toBe(200);
     expect(audio.headers.get('content-type')).toBe('audio/mp4');
     expect(audio.headers.get('content-security-policy')).toContain('sandbox');
+    // Never what an audio name links to (a file link needs a privilege on Windows).
+    if (process.platform !== 'win32') {
+      symlinkSync(join(project, 'src', 'a.ts'), join(project, 'take.mp3'));
+      expect((await get(`${base}/raw?path=take.mp3`)).status).toBe(404);
+      rmSync(join(project, 'take.mp3'));
+    }
 
     // Any file can be downloaded, never so that it runs in the app.
     const download = await get(`${base}/download?path=src/a.ts`);

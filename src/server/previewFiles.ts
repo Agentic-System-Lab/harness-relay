@@ -50,13 +50,18 @@ const PUBLIC_TYPES = new Map(
     '.wasm': 'application/wasm',
   }),
 );
+/** A page's images and videos, by the chat's media types; its audio only as PUBLIC_TYPES lists it, not every kind a reply may play. */
+function pageMedia(file: string): string | undefined {
+  const type = mediaType(file);
+  return type?.startsWith('audio/') ? undefined : type;
+}
 const privateSource = /^(?:src|server|backend|api|test|tests|config|db|database|migrations|private|coverage)$/i;
 function publicType(path: string): string | undefined {
   const names = path.split('/');
   if (!names.every(safeName) || names.slice(0, -1).some((n) => privateSource.test(n))) return;
   const file = names.at(-1)!;
   if (/(?:^|[.-])(?:config|server|backend|test|spec)(?:[.-]|$)/i.test(file)) return;
-  return PUBLIC_TYPES.get(extname(file).toLowerCase()) ?? mediaType(file);
+  return PUBLIC_TYPES.get(extname(file).toLowerCase()) ?? pageMedia(file);
 }
 
 /** Public output only. Also applied when the runtime hands the server a map of built files. */
@@ -67,7 +72,7 @@ export function isPreviewAsset(path: string): boolean {
 /** Files the npm project may need to install offline, build and start. They are never served by this map. */
 function sourceFile(path: string): boolean {
   return (
-    Boolean(PUBLIC_TYPES.get(extname(path).toLowerCase()) ?? mediaType(path)) ||
+    Boolean(PUBLIC_TYPES.get(extname(path).toLowerCase()) ?? pageMedia(path)) ||
     /\.(?:[cm]?[jt]sx?|json|s[ac]ss|less|vue|svelte|astro|sql|mdx?|ya?ml|toml|graphql|gql|sh|ejs|pug|hbs)$/i.test(path)
   );
 }

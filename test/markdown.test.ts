@@ -184,8 +184,19 @@ describe('generative UI fallback blocks', () => {
     );
     expect(out).toContain('ui-card');
     expect(out).toContain('ui-card-tools');
+    // The reply's actions reach the card (by context, not through the reply's components).
+    expect(out).toContain('>Ask to fix</button>');
+    expect(out).toContain('>Retry reply</button>');
     // Raw broken JSON is collapsed by default, never dumped directly into the chat
     expect(out).not.toContain('{&quot;broken&quot;: true');
+
+    // Without them (while the team works, say), the card offers neither.
+    const working = renderToStaticMarkup(
+      createElement(I18nProvider, null, createElement(Markdown, { text: '```relay-ui\n{"broken": true\n```' })),
+    );
+    expect(working).toContain('ui-card-tools');
+    expect(working).not.toContain('Ask to fix');
+    expect(working).not.toContain('Retry reply');
   });
 });
 
@@ -313,9 +324,7 @@ describe('files a reply links to', () => {
   it('to a video or audio file can be played in place, by a Play button beside the link', () => {
     const out = reply('- [Heidi 品牌句](out/heidi.mp3)\n- [Demo](out/demo.mp4)\n- [Tone](out/tone.wav)');
     expect(out).toContain(`href="${base}?path=out%2Fheidi.mp3" class="file-link" download="heidi.mp3"`);
-    expect(out).toContain(
-      '<button class="link-button reply-play-button" type="button" aria-expanded="false" aria-label="Play heidi.mp3">Play</button>',
-    );
+    expect(out).toContain('<button class="link-button reply-play-button" type="button" aria-label="Play heidi.mp3">Play</button>');
     expect(out).toContain('aria-label="Play demo.mp4">Play</button>');
     expect(out).toContain('aria-label="Play tone.wav">Play</button>');
     // Nothing loads until it is played.

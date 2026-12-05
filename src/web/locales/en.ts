@@ -1324,6 +1324,7 @@ export const en: Messages = {
   message: {
     openImage: (name) => `Open ${name}`,
     mediaMissing: (path) => `⚠ Can't show ${path}`,
+    mediaCantPlay: (path) => `⚠ Can't play ${path}`,
     download: (name) => `Download ${name}`,
     downloadFolder: (name) => `Download ${name} as a ZIP file`,
     downloadMissing: '⚠ Cannot download: not a file in the folder (click again once it is made)',
@@ -3835,6 +3836,7 @@ export const en: Messages = {
     truncated: (n) => `Too many entries; only the first ${n} are listed.`,
     pick: 'Pick a file to preview it.',
     binary: "This file can't be shown here.",
+    cantPlay: "This file can't be played here.",
     listFailed: "Couldn't open this folder.",
     fileFailed: "Couldn't open this file.",
     changedBy: (name, when) => `Changed by ${name} ${when}`,

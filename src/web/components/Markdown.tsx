@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
@@ -196,17 +196,18 @@ export function generativeUiFallbackSource(pre: HtmlNode | undefined): { kind: '
   return undefined;
 }
 
-function GenerativeUiFallback({
-  kind,
-  code,
-  onFixUi,
-  onRetryUi,
-}: {
-  kind: 'relay-ui' | 'relay-html';
-  code: string;
+/**
+ * What a card or canvas that could not be shown offers: asking to fix it, retrying the reply. Given by context,
+ * not to the reply's components, as these change with every turn (Retry only while no one works): a change
+ * of the components would mount every link and image of the reply anew, closing the players opened from them.
+ */
+const UiFallbackActions = createContext<{
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
-}) {
+}>({});
+
+function GenerativeUiFallback({ kind, code }: { kind: 'relay-ui' | 'relay-html'; code: string }) {
+  const { onFixUi, onRetryUi } = useContext(UiFallbackActions);
   const t = useT();
   const g = t.generativeUi;
   const [showRaw, setShowRaw] = useState(false);
@@ -294,15 +295,16 @@ export function FileLink({
   // The state belongs to one URL: another one (a reference definition still streaming in) starts over.
   const [checked, setChecked] = useState<{ href: string; state: DownloadState }>({ href, state: initial });
   const state = checked.href === href ? checked.state : 'unknown';
-  useEffect(() => checkLater(href, (s) => setChecked({ href, state: s })), [href]);
-  const click = useMemo(
-    () =>
-      fileClicks(
-        () => checkDownload(href),
-        (s) => setChecked({ href, state: s }),
-      ),
-    [href],
-  );
+  // A file found missing closes its player, whose Hide button goes with Play.
+  const checkedNow = (s: DownloadState) => {
+    setChecked({ href, state: s });
+    if (s === 'missing') setPlaying(false);
+  };
+  // checkedNow changes only with href (its state setters stay the same).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => checkLater(href, checkedNow), [href]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const click = useMemo(() => fileClicks(() => checkDownload(href), checkedNow), [href]);
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!click(state, e.currentTarget)) e.preventDefault();
   };
@@ -340,7 +342,6 @@ export function FileLink({
         <button
           className="link-button reply-play-button"
           type="button"
-          aria-expanded={playing}
           aria-controls={playing ? playerId : undefined}
           aria-label={playing ? t.message.hidePlayerName(name) : t.message.playName(name)}
           onClick={togglePlay}
@@ -354,11 +355,11 @@ export function FileLink({
           {t.message.downloadMissing}
         </span>
       )}
-      {playSrc && playing && (
+      {playSrc && playing && state !== 'missing' && (
         <span className="reply-player" id={playerId}>
           {playFailed ? (
             <span className="media-missing" title={path}>
-              {t.message.mediaMissing(path)}
+              {t.message.mediaCantPlay(path)}
             </span>
           ) : (
             <MediaPlayer ref={player} src={playSrc} path={path} title={name} onError={() => setPlayFailed(true)} />
@@ -374,8 +375,6 @@ function makeComponents(
   downloadBase: string | undefined,
   onPreview?: (path: string) => void,
   attachments?: ReadonlyMap<string, string>,
-  onFixUi?: (kind: 'relay-ui' | 'relay-html') => void,
-  onRetryUi?: () => void,
 ): Components {
   return {
     th: ({ node, ...props }) => <th {...props} className={tableCellClass(node ? textOf(node as HtmlNode) : '')} />,
@@ -403,7 +402,7 @@ function makeComponents(
       const mermaid = mermaidSource(node as HtmlNode | undefined);
       if (mermaid !== undefined) return <MermaidBlock code={mermaid} />;
       const uiFallback = generativeUiFallbackSource(node as HtmlNode | undefined);
-      if (uiFallback) return <GenerativeUiFallback kind={uiFallback.kind} code={uiFallback.code} onFixUi={onFixUi} onRetryUi={onRetryUi} />;
+      if (uiFallback) return <GenerativeUiFallback kind={uiFallback.kind} code={uiFallback.code} />;
       return <pre {...props}>{children}</pre>;
     },
     // Only local media and the notebook cell's embedded raster images reach here.
@@ -448,22 +447,26 @@ export const Markdown = memo(function Markdown({
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
 }) {
+  // The same components for as long as these stay the same: a new one mounts what it renders anew.
   const components = useMemo(
-    () => makeComponents(mediaBase, downloadBase, onPreview, attachments, onFixUi, onRetryUi),
-    [mediaBase, downloadBase, onPreview, attachments, onFixUi, onRetryUi],
+    () => makeComponents(mediaBase, downloadBase, onPreview, attachments),
+    [mediaBase, downloadBase, onPreview, attachments],
   );
+  const actions = useMemo(() => ({ onFixUi, onRetryUi }), [onFixUi, onRetryUi]);
   return (
     <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={[
-          remarkGfm,
-          [remarkRelay, { mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }],
-        ]}
-        rehypePlugins={rehypePlugins}
-        components={components}
-      >
-        {text}
-      </ReactMarkdown>
+      <UiFallbackActions.Provider value={actions}>
+        <ReactMarkdown
+          remarkPlugins={[
+            remarkGfm,
+            [remarkRelay, { mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }],
+          ]}
+          rehypePlugins={rehypePlugins}
+          components={components}
+        >
+          {text}
+        </ReactMarkdown>
+      </UiFallbackActions.Provider>
     </div>
   );
 });

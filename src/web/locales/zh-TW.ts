@@ -1343,6 +1343,8 @@ export const zhTW = {
   message: {
     openImage: (name: string) => `開啟 ${name}`,
     mediaMissing: (path: string) => `⚠ 無法顯示 ${path}`,
+    /** A video or audio file the browser could not play (not there, or not a format it plays). */
+    mediaCantPlay: (path: string) => `⚠ 無法播放 ${path}`,
     download: (name: string) => `下載 ${name}`,
     downloadFolder: (name: string) => `下載 ${name}（ZIP 檔）`,
     downloadMissing: '⚠ 無法下載：這不是資料夾裡的檔案（檔案做好後再點一次）',
@@ -3818,6 +3820,8 @@ export const zhTW = {
     truncated: (n: number) => `項目太多，只列出前 ${n} 項。`,
     pick: '選一個檔案，就能預覽。',
     binary: '這個檔案無法在這裡看。',
+    /** A video or audio file the browser could not play. */
+    cantPlay: '這個檔案無法在這裡播放。',
     listFailed: '沒能打開這個資料夾。',
     fileFailed: '沒能打開這個檔案。',
     /** A file's second line: the member whose turn changed it last, and when (`when`: 剛剛, 5 分鐘前…). */

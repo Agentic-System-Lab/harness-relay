@@ -48,14 +48,15 @@ export function LocalMedia({ src, path, alt }: { src: string; path: string; alt:
   const [failed, setFailed] = useState(false);
   const name = path.split('/').pop() || path;
 
+  const playable = isVideo(path) || isAudio(path);
   if (failed) {
     return (
       <span className="media-missing" title={path}>
-        {t.message.mediaMissing(path)}
+        {playable ? t.message.mediaCantPlay(path) : t.message.mediaMissing(path)}
       </span>
     );
   }
-  if (isVideo(path) || isAudio(path)) return <MediaPlayer src={src} path={path} title={alt || name} onError={() => setFailed(true)} />;
+  if (playable) return <MediaPlayer src={src} path={path} title={alt || name} onError={() => setFailed(true)} />;
   return (
     <a className="chat-media-link" href={src} target="_blank" rel="noreferrer" title={t.message.openImage(alt || name)}>
       <img className="chat-media" src={src} alt={alt || name} loading="lazy" onError={() => setFailed(true)} />

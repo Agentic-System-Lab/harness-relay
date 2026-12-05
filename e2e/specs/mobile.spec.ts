@@ -1422,6 +1422,21 @@ test.describe('on a phone', () => {
     await play.tap();
     const player = last.locator('.reply-player audio');
     await expect.poll(() => player.evaluate((a: HTMLAudioElement) => !a.paused && a.currentTime > 0), { timeout: 10_000 }).toBe(true);
+    // The player under it, the reply's last thing, takes a tap at its foot over the icons' reach too.
+    const iconsNow = await reply
+      .locator('.msg-actions .icon-action')
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left + e.getBoundingClientRect().width / 2));
+    const foot = await player.evaluate((a, xs) => {
+      const r = a.getBoundingClientRect();
+      return xs
+        .filter((x) => r.left < x && x < r.right)
+        .map((x) => {
+          const hit = document.elementFromPoint(x, r.bottom - 1);
+          return hit === a || a.contains(hit);
+        });
+    }, iconsNow);
+    expect(foot.length).toBeGreaterThan(0);
+    expect(foot).not.toContain(false);
     // The player stays inside the reply, and nothing scrolls sideways.
     const [box, body] = [(await player.boundingBox())!, (await reply.locator('.markdown').boundingBox())!];
     expect(box.x + box.width).toBeLessThanOrEqual(body.x + body.width + 0.5);

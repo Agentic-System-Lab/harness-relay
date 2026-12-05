@@ -43,7 +43,7 @@ const DIRECTIVES = {
   long: 'answer with forty short paragraphs, before what `e2e:markdown` writes (a reply taller than the window)',
   markdown: 'answer with a heading, a list, a table and a code block',
   links:
-    "end the reply with the Markdown links in the user's message as a list, one item each, in their order (the quote of the message runs them together on one line)",
+    "end the reply with the Markdown links and embeds (`![…](…)`) in the user's message as a list, one item each, in their order (the quote of the message runs them together on one line); `=table` as a table's rows instead",
   mermaid: 'answer with a Mermaid diagram (a ```mermaid code block)',
   widecode: 'answer with a code block of one line far wider than a phone, which scrolls sideways',
   memory: "say the tool library's memory notes its briefing holds",
@@ -556,8 +556,9 @@ function plan(prompt, turn) {
       ' | yes |\n\n```js\nconst answer = 42;\n```';
   }
   if (d.links) {
-    const links = [...user.matchAll(/\[[^\]\n]+\]\([^()\s]+\)/g)].map((m) => `- ${m[0]}`);
-    if (links.length) text += `\n\n${links.join('\n')}`;
+    const found = [...user.matchAll(/!?\[[^\]\n]*\]\([^()\s]+\)/g)].map((m) => m[0]);
+    const rows = d.links === 'table' ? ['| File |', '| --- |', ...found.map((l) => `| ${l} |`)] : found.map((l) => `- ${l}`);
+    if (found.length) text += `\n\n${rows.join('\n')}`;
   }
   if (d.mermaid) text += '\n\n```mermaid\ngraph TD\n  Question --> Answer\n```';
   if (d.widecode) text += `\n\n\`\`\`js\nconst wide = '${'wide '.repeat(80).trim()}';\n\`\`\``;

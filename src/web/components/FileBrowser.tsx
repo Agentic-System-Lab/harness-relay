@@ -747,14 +747,8 @@ function Preview({
         <div className="preview-media">
           <img src={raw} alt={name} />
         </div>
-      ) : preview.kind === 'video' ? (
-        <div className="preview-media">
-          <video src={raw} controls preload="metadata" />
-        </div>
-      ) : preview.kind === 'audio' ? (
-        <div className="preview-media">
-          <audio src={raw} controls preload="metadata" title={name} />
-        </div>
+      ) : preview.kind === 'video' || preview.kind === 'audio' ? (
+        <MediaPreview key={`${raw}:${preview.mtime}`} video={preview.kind === 'video'} src={raw} name={name} download={download} />
       ) : showNotebook ? (
         <NotebookPreview key={`${preview.size}:${preview.mtime}`} notebook={notebook} />
       ) : (
@@ -762,6 +756,29 @@ function Preview({
           {notebookText && !notebook && <p className="warn-line small">{t.files.notebookUnreadable}</p>}
           <TextContent name={name} preview={preview} source={source} download={download} />
         </>
+      )}
+    </div>
+  );
+}
+
+/** A video or audio file in the browser's own player; one it cannot play (not a format it plays, or broken) says so, with its download. */
+function MediaPreview({ video, src, name, download }: { video: boolean; src: string; name: string; download: ReactNode }) {
+  const t = useT();
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="preview-empty preview-unshown">
+        <p className="muted">{t.files.cantPlay}</p>
+        {download}
+      </div>
+    );
+  }
+  return (
+    <div className="preview-media">
+      {video ? (
+        <video src={src} controls preload="metadata" title={name} onError={() => setFailed(true)} />
+      ) : (
+        <audio src={src} controls preload="metadata" title={name} onError={() => setFailed(true)} />
       )}
     </div>
   );
