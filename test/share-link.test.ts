@@ -90,6 +90,10 @@ const get = (url: string, o: { ua?: string; lang?: string; method?: string } = {
     method: o.method ?? 'GET',
     headers: { 'User-Agent': o.ua ?? SAFARI, ...(o.lang ? { 'Accept-Language': o.lang } : {}) },
   });
+/** A script element's start tag, in any case and with any attributes; and the whole element, its text the group. */
+const SCRIPT_TAG = /<script\b[^>]*>/i;
+const SCRIPT = /<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi;
+
 /** A tag's content, as a preview reads it (its entities decoded). */
 const meta = (html: string, key: string) => {
   const found = new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)">`).exec(html)?.[1];
@@ -252,7 +256,7 @@ describe('a share link’s page', () => {
     expect(meta(html, 'twitter:title')).toBe('巴菲特投資與人生之道');
     expect(meta(html, 'robots')).toBe('noindex, nofollow');
     expect(html).toContain(`<link rel="canonical" href="${LINK}">`);
-    expect(html).not.toContain('<script');
+    expect(html).not.toMatch(SCRIPT_TAG);
     // A link to the viewer all the same, for a fetcher that follows it.
     expect(html).toContain(`<a id="open" href="${shareViewerUrl(OWNER, ID)}">打開分享的對話</a>`);
   });
@@ -260,7 +264,7 @@ describe('a share link’s page', () => {
   it('sends a reader on to the viewer with its one script, which its policy allows by its hash alone', async () => {
     const res = await handle(get(LINK), github(page()).fetcher);
     const html = await res.text();
-    expect([...html.matchAll(/<script>([^<]*)<\/script>/g)].map((m) => m[1])).toEqual([GO_ON]);
+    expect([...html.matchAll(SCRIPT)].map((m) => m[1])).toEqual([GO_ON]);
     expect(html.indexOf('id="open"')).toBeLessThan(html.indexOf('<script>'));
     const hash = createHash('sha256').update(GO_ON).digest('base64');
     expect(res.headers.get('content-security-policy')).toBe(
@@ -293,13 +297,13 @@ describe('a share link’s page', () => {
   });
 
   it('escapes what a page says, wherever it goes', async () => {
-    const hostile = '"><script>alert(1)</script><img src=x onerror=alert(2)>';
+    const hostile = '"><script>alert(1)</script><SCRIPT>alert(3)</SCRIPT><img src=x onerror=alert(2)>';
     const html = await (await handle(get(LINK), github(page({ title: hostile, description: hostile })).fetcher)).text();
-    expect(html).not.toContain('<script>alert');
+    expect(html).not.toMatch(/<script>alert/i);
     expect(html).not.toContain('<img');
     expect(meta(html, 'og:title')).toBe(hostile);
     expect(meta(html, 'og:description')).toBe(hostile);
-    expect([...html.matchAll(/<script>/g)]).toHaveLength(1);
+    expect(html.match(new RegExp(SCRIPT_TAG, 'gi'))).toHaveLength(1);
   });
 
   it('speaks the page’s language, and shows the website’s card for a page without one of its own (shared before cards)', async () => {
