@@ -9,7 +9,7 @@ import { PROVIDER_LABEL, SHARE_MAX_BYTES, type ChatMessage, type ReviewKind, typ
 import { Logo } from './components/Logo';
 import { LinkIcon } from './components/icons';
 import type { Messages } from './i18n';
-import { quoteFinder, replyElementId, reviewElementId } from './review';
+import { formulaOf, quoteFinder, replyElementId, reviewElementId } from './review';
 import { drawShareCard } from './shareCard';
 import {
   IMAGE_STEPS,
@@ -23,6 +23,8 @@ import {
   byteLength,
   fileLinkRoom,
   fitSharePage,
+  cssWithoutKatex,
+  SHARE_LONG_MATH,
   linkedFileRefs,
   type ShareAnchor,
   messageElements,
@@ -56,12 +58,12 @@ export class ShareTooLargeError extends Error {
   }
 }
 
-/** Every rule of the app's stylesheets. */
+/** Every rule of the app's stylesheets, but KaTeX's (`cssWithoutKatex`: formulas are MathML there). */
 function appCss(): string {
   const rules: string[] = [];
   for (const sheet of Array.from(document.styleSheets)) {
     try {
-      for (const rule of Array.from(sheet.cssRules)) rules.push(rule.cssText);
+      rules.push(...cssWithoutKatex(Array.from(sheet.cssRules)));
     } catch {
       /* a stylesheet from another origin cannot be read; the app has none */
     }
@@ -93,6 +95,36 @@ function placeholder(text: string): HTMLElement {
   span.className = 'media-missing';
   span.textContent = text;
   return span;
+}
+
+/**
+ * Marks the inline formulas of `copies` (the messages a page holds, copied from the chat's `items`, the
+ * same one at the same index) that have a part wider than SHARE_LONG_MATH, measured in the chat, as long
+ * (`math-long`), and leaves out whether one is too wide for the chat now (`math-wide`, MathTex's): the
+ * shared page lets a long one wrap and scroll by itself, at whatever width it is read.
+ */
+function markLongMath(items: Element[], copies: Element[]): void {
+  copies.forEach((copy, i) => {
+    const copied = copy.querySelectorAll('.math-inline');
+    items[i]?.querySelectorAll('.math-inline').forEach((math, j) => {
+      const copy = copied[j];
+      if (!copy) return;
+      copy.classList.remove('math-wide');
+      const parts = Array.from(math.querySelectorAll('.katex-html > .katex-base'));
+      if (parts.some((part) => part.getBoundingClientRect().width > SHARE_LONG_MATH)) copy.classList.add('math-long');
+    });
+  });
+}
+
+/**
+ * Each formula KaTeX typeset, as the MathML KaTeX made beside its HTML: the browser draws MathML by
+ * itself, while KaTeX's HTML needs KaTeX's fonts, which a shared page may not load (SHARE_CSP).
+ */
+function mathAsMathml(root: HTMLElement): void {
+  root.querySelectorAll('.math .katex').forEach((katex) => {
+    const math = katex.querySelector('.katex-mathml > math');
+    if (math) (katex.closest('.katex-display') ?? katex).replaceWith(math);
+  });
 }
 
 /** A link of the chat as anchorPlan() takes it. */
@@ -222,6 +254,7 @@ function unfoldablePlans(root: HTMLElement, t: Messages): void {
  */
 function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[] = [], long = new Map<Element, boolean>()): number {
   unfoldablePlans(root, t);
+  mathAsMathml(root);
   // The cards that waited for a decision stay, neutral and with nothing to press (shareDecision): each
   // waits in a slot of its own while the rest goes, then comes back once the buttons have gone.
   const decisions = Array.from(root.querySelectorAll(SHARE_DECISIONS.join(','))).map((card) => {
@@ -292,7 +325,11 @@ const BLOCK_ELEMENTS =
 /** Whether a text node is beside a block (the space between two list items, a paragraph and a list…). */
 const besideBlock = (text: Text) => [text.previousSibling, text.nextSibling].some((n) => n instanceof Element && n.matches(BLOCK_ELEMENTS));
 
-/** Wrap the words of `range` in <mark> elements of a quote of kind `kind`, one for each text node it covers; the first has the id `id`. */
+/**
+ * Wrap the words of `range` in <mark> elements of a quote of kind `kind`, one for each text node it
+ * covers, and one around each formula it covers (whose text is MathML's and KaTeX's: a mark goes in
+ * neither); the first has the id `id`.
+ */
 function wrapQuote(range: Range, kind: ReviewKind, id: string): void {
   const doc = range.startContainer.ownerDocument ?? document;
   const root = range.commonAncestorContainer;
@@ -303,18 +340,24 @@ function wrapQuote(range: Range, kind: ReviewKind, id: string): void {
     for (let n = walker.nextNode(); n; n = walker.nextNode()) if (range.intersectsNode(n)) texts.push(n as Text);
   }
   // Where in each node, read before any is split: splitting moves the range.
-  const pieces = texts.map((text) => ({
-    text,
-    start: text === range.startContainer ? range.startOffset : 0,
-    end: text === range.endContainer ? range.endOffset : text.data.length,
-  }));
+  const pieces: { node: Text | Element; start: number; end: number }[] = [];
+  for (const text of texts) {
+    const formula = formulaOf(text);
+    if (!formula) {
+      const start = text === range.startContainer ? range.startOffset : 0;
+      pieces.push({ node: text, start, end: text === range.endContainer ? range.endOffset : text.data.length });
+    } else if (pieces[pieces.length - 1]?.node !== formula) pieces.push({ node: formula, start: 0, end: 1 });
+  }
   let first = true;
-  for (const { text, start, end } of pieces) {
-    // Nothing of it, or only the space beside a block (between two list items, say), where a mark would
-    // sit in a list or table. The space between two words of a paragraph, in two elements, is marked.
-    if (end <= start || (!/\S/.test(text.data.slice(start, end)) && besideBlock(text))) continue;
-    if (end < text.data.length) text.splitText(end);
-    const words = start > 0 ? text.splitText(start) : text;
+  for (const { node, start, end } of pieces) {
+    let words: Text | Element = node;
+    if (node instanceof Text) {
+      // Nothing of it, or only the space beside a block (between two list items, say), where a mark would
+      // sit in a list or table. The space between two words of a paragraph, in two elements, is marked.
+      if (end <= start || (!/\S/.test(node.data.slice(start, end)) && besideBlock(node))) continue;
+      if (end < node.data.length) node.splitText(end);
+      words = start > 0 ? node.splitText(start) : node;
+    }
     const mark = doc.createElement('mark');
     mark.className = `review-quote-mark ${kind}`;
     if (first) mark.id = id;
@@ -440,6 +483,7 @@ export async function sharePage(o: {
   const list = document.createElement('div');
   list.className = 'messages-inner';
   const copies = items.slice(0, end).map((el) => el.cloneNode(true) as Element);
+  markLongMath(items, copies);
   list.append(...copies);
   scroller.append(list);
   page.append(head.cloneNode(true), scroller);

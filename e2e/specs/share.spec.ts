@@ -251,6 +251,81 @@ test.describe('sharing as a secret gist', () => {
     expect(body).not.toContain('reply-play-button');
   });
 
+  test("LaTeX math is typeset in the chat, money left alone, and goes on the shared page as MathML, without KaTeX's fonts", async ({
+    page,
+    relay,
+  }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Explain compound interest e2e:math');
+    const reply = await finishedReply(page, 'Claude');
+    // `$r$`, `\(n\)` and a mean inline; a `$$…$$` line and a `\[ … \]` block displayed, each on a line of its own.
+    await expect(reply.locator('.math-inline .katex')).toHaveCount(3);
+    await expect(reply.locator('.markdown > .math-display .katex-display')).toHaveCount(2);
+    await expect(reply.locator('.math-source')).toHaveCount(0);
+    await expect(reply.getByText('periods, and it costs $5 and $10.')).toBeVisible();
+    await expect(reply.getByText('Prices written 100$ or 80$ stay, and so does array[0].', { exact: true })).toBeVisible();
+    // Each part of an inline formula draws only in its own place on the line.
+    expect(
+      await reply.locator('.math-inline .katex-base').evaluateAll((els) => els.map((el) => getComputedStyle(el).clipPath)),
+    ).not.toContain('none');
+    expect(await page.evaluate(() => document.fonts.ready.then(() => document.fonts.check('16px KaTeX_Math')))).toBe(true);
+    const mean = reply.locator('.math-inline').nth(2);
+    await expect(mean).not.toHaveClass(/math-wide/);
+    // On a narrow phone, a formula wider than the reply scrolls in its own box, never the chat or the page:
+    // a displayed one, and the inline mean, which has no place to break, on a line of its own.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(mean).toHaveClass(/math-wide/);
+    const sideways = () =>
+      page.evaluate(() => [document.documentElement, document.querySelector('.messages')!].map((el) => el.scrollWidth - el.clientWidth));
+    await expect.poll(sideways).toEqual([0, 0]);
+    expect(
+      await reply
+        .locator('.math-display')
+        .first()
+        .evaluate((el) => getComputedStyle(el).overflowX),
+    ).toBe('auto');
+    expect(await mean.evaluate((el) => [getComputedStyle(el).overflowX, el.scrollWidth > el.clientWidth])).toEqual(['auto', true]);
+    // Back on a wide screen, the mean is inline again.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(mean).not.toHaveClass(/math-wide/);
+
+    const dialog = await shareChat(page);
+    await dialog.getByRole('button', { name: 'Create share link' }).click();
+    const link = dialog.getByRole('textbox', { name: 'Public link' });
+    await expect(link).toHaveValue(SHARE_LINK);
+    const html = readFileSync(join(fakeGist(relay, gistOfLink(await link.inputValue())).dir, 'index.html'), 'utf8');
+    const body = html.slice(html.indexOf('<body'));
+    expect(body.match(/<math\b/g)).toHaveLength(5);
+    expect(body.match(/<math [^>]*display="block"/g)).toHaveLength(2);
+    expect(body).toContain('<annotation encoding="application/x-tex">A = P\\left(1+\\frac{r}{n}\\right)^{nt}</annotation>');
+    expect(body).toContain('it costs $5 and $10.');
+    expect(body).toContain('<p>Prices written 100$ or 80$ stay, and so does array[0].</p>');
+    // KaTeX's HTML, styles and fonts stay behind: the browser draws MathML itself, and the page may load no font.
+    expect(html).not.toMatch(/class="katex|\.katex\b|KaTeX_|\.woff2/);
+    // The mean, long enough not to fit a phone, may wrap to a line of its own and scroll there, as the page
+    // runs no script to measure it: on a phone it does, and neither the page nor the frame scrolls sideways.
+    expect(body.match(/class="math math-inline math-long"/g)).toHaveLength(1);
+    expect(body).not.toContain('math-wide');
+    const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gistOfLink(await link.inputValue())));
+    await shared.page.setViewportSize({ width: 320, height: 640 });
+    const long = shared.frame.locator('.math-long');
+    await expect(long.locator('math')).toBeVisible();
+    // An inline formula draws only in its own place there too.
+    const clips = await shared.frame.locator('.math-inline math').evaluateAll((els) => els.map((el) => getComputedStyle(el).clipPath));
+    expect(clips).toHaveLength(3);
+    expect(clips).not.toContain('none');
+    await expect
+      .poll(() =>
+        long.evaluate((el) => [
+          getComputedStyle(el).overflowX,
+          el.scrollWidth > el.clientWidth,
+          el.getBoundingClientRect().right <= document.documentElement.clientWidth,
+          document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ]),
+      )
+      .toEqual(['auto', true, true, 0]);
+  });
+
   test('a team design folded into one line still opens on the shared page, from its line, with no script', async ({ page, relay }) => {
     await startChat(page, 'Plan the trip');
     await confirmTeam(page);

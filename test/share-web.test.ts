@@ -22,6 +22,8 @@ import {
   fileRefsOf,
   fileSelection,
   filesGistUrl,
+  cssWithoutKatex,
+  isKatexCss,
   linkedFileRefs,
   looksSecret,
   nextFileSelection,
@@ -377,6 +379,58 @@ describe('fitting a page with its card', () => {
   it('measures the page in UTF-8 bytes, as GitHub does', () => {
     expect(byteLength('abc')).toBe(3);
     expect(byteLength('分享')).toBe(6);
+  });
+});
+
+describe("KaTeX's stylesheet on a shared page", () => {
+  it('is left out, every rule of it, and nothing else: formulas are MathML there', () => {
+    // KaTeX's rules, as the stylesheet lists them at the top level (`@font-face`, `.katex …`, its counters).
+    const css = readFileSync(join(process.cwd(), 'node_modules/katex/dist/katex.min.css'), 'utf8');
+    const rules: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}' && --depth === 0) {
+        rules.push(css.slice(start, i + 1));
+        start = i + 1;
+      }
+    }
+    expect(rules.length).toBeGreaterThan(100);
+    expect(rules.filter((r) => !isKatexCss(r))).toEqual([]);
+    // The app's own rules for math stay, but those that style KaTeX's HTML.
+    const app = readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8');
+    expect(app).toContain('.markdown .math-display {');
+    expect(isKatexCss('.markdown .math-display { display: block; overflow-x: auto; }')).toBe(false);
+    expect(isKatexCss('.markdown code { font-family: var(--mono); }')).toBe(false);
+    expect(isKatexCss('.markdown .math .katex { font-size: 1.1em; }')).toBe(true);
+  });
+
+  it("leaves out only KaTeX's rules of a rule that groups them, keeping the app's beside them", () => {
+    const media = (rules: string[]) => ({
+      cssText: `@media (max-width: 720px) { ${rules.join(' ')} }`,
+      cssRules: rules.map((cssText) => ({ cssText })),
+    });
+    const app = '.markdown .math-display { margin: 4px 0; }';
+    const katex = '.markdown .math .katex { font-size: 1em; }';
+    expect(cssWithoutKatex([{ cssText: '.a { color: red; }' }, { cssText: katex }, media([app, katex]), media([katex])])).toEqual([
+      '.a { color: red; }',
+      `@media (max-width: 720px) {\n${app}\n}`,
+    ]);
+    // Grouped twice over.
+    const inner = media([katex, app]);
+    expect(cssWithoutKatex([{ cssText: `@supports (display: grid) { ${inner.cssText} }`, cssRules: [inner] }])).toEqual([
+      `@supports (display: grid) {\n@media (max-width: 720px) {\n${app}\n}\n}`,
+    ]);
+  });
+
+  it("is replaced by the page's own rules for MathML, which load no font", () => {
+    expect(SHARE_CSS).toContain("font-family: 'STIX Two Math', 'Cambria Math'");
+    expect(SHARE_CSS).toContain('.markdown .math-long {');
+    // An inline formula draws in its own place only.
+    expect(SHARE_CSS).toMatch(/\.markdown \.math-inline math \{\s*clip-path: inset\(-0\.25em\);/);
+    expect(SHARE_CSS).not.toMatch(/url\(|@font-face|@import/);
+    expect(isKatexCss(SHARE_CSS)).toBe(false);
   });
 });
 

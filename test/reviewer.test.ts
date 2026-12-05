@@ -1,6 +1,6 @@
 import { createElement, type FunctionComponent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { slow } from './timeouts';
 import type { ChatMessage } from '../src/shared/types';
 import {
@@ -13,12 +13,18 @@ import {
   quoteChecker,
   quoteKey,
   reviewStart,
+  texText,
 } from '../src/shared/review';
 import { buildReviewPrompt, decideReview, hasNewReplies, parseReviewReply, reviewMaterial } from '../src/server/reviewer';
 import { Markdown } from '../src/web/components/Markdown';
+import { loadMath } from '../src/web/components/MathTex';
 import { I18nProvider, currentLang, loadMessages } from '../src/web/i18n';
 import { MessageItem } from '../src/web/components/MessageItem';
+import { MATH_CLASSES } from '../src/web/review';
 import { SHARE_DROP } from '../src/web/share';
+
+// KaTeX's copy-tex listens to the page's copy events, and there is no page here.
+vi.mock('katex/contrib/copy-tex', () => ({}));
 
 // As the page does before it draws anything: its language's messages.
 beforeAll(() => loadMessages(currentLang()));
@@ -280,10 +286,13 @@ describe('the marks in the chat', () => {
 
 /**
  * The text nodes of a reply as the chat renders it (the app's Markdown, as static HTML), and which of
- * them start a block, as `markQuotes` in src/web/review.ts reads them from the page.
+ * them start a block, as `markQuotes` in src/web/review.ts reads them from the page: a formula (an element
+ * with one of its `MATH_CLASSES`) as one, its TeX (MathML's annotation, or the source's code) with its
+ * escapes read (`texText`).
  */
 function renderedParts(md: string): { parts: string[]; breaks: boolean[] } {
   const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(Markdown, { text: md, mentions: [] })));
+  const FORMULA = new RegExp(`\\sclass="(?:[^"]*\\s)?(?:${MATH_CLASSES.join('|')})(?:\\s[^"]*)?"`);
   const BLOCKS = new Set(['p', 'li', 'td', 'th', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'dt', 'dd', 'div']);
   const VOID = new Set(['br', 'hr', 'img', 'input']);
   const decode = (t: string) =>
@@ -293,17 +302,28 @@ function renderedParts(md: string): { parts: string[]; breaks: boolean[] } {
   const breaks: boolean[] = [];
   let ids = 0;
   let block: number | undefined;
+  let math: { depth: number; own: number | undefined; tex?: string; code: string } | undefined;
+  const blockOf = () => [...stack].reverse().find((e) => BLOCKS.has(e.tag))?.id;
+  const push = (own: number | undefined, text: string) => {
+    breaks.push(parts.length > 0 && own !== block);
+    block = own;
+    parts.push(text);
+  };
   for (const m of html.matchAll(/<(\/?)([a-z0-9]+)[^>]*?(\/?)>|([^<]+)/gi)) {
-    const [, close, tag, selfClose, text] = m;
+    const [all, close, tag, selfClose, text] = m;
     if (text !== undefined) {
-      const own = [...stack].reverse().find((e) => BLOCKS.has(e.tag))?.id;
-      breaks.push(parts.length > 0 && own !== block);
-      block = own;
-      parts.push(decode(text));
+      if (!math) push(blockOf(), decode(text));
+      else if (stack.at(-1)?.tag === 'annotation') math.tex = (math.tex ?? '') + decode(text);
+      else if (stack.slice(math.depth).some((e) => e.tag === 'code')) math.code += decode(text);
     } else if (close) {
       const at = stack.map((e) => e.tag).lastIndexOf(tag!.toLowerCase());
       if (at >= 0) stack.length = at;
+      if (math && stack.length <= math.depth) {
+        push(math.own, texText(math.tex ?? math.code));
+        math = undefined;
+      }
     } else if (!selfClose && !VOID.has(tag!.toLowerCase())) {
+      if (!math && FORMULA.test(all)) math = { depth: stack.length, own: blockOf(), code: '' };
       stack.push({ tag: tag!.toLowerCase(), id: ++ids });
     }
   }
@@ -526,6 +546,70 @@ describe('small things of the review', () => {
   });
 });
 
+describe('a quote with math in it', () => {
+  const reply = [
+    'The rate is $r$ over \\(n\\) periods, and it costs $5 and $10.',
+    '',
+    '$$A = P\\left(1+\\frac{r}{n}\\right)^{nt}$$',
+    '',
+    '\\[',
+    '\\{x \\mid x > 0\\}',
+    '\\]',
+    '',
+    'Press \\[Enter\\] to go on.',
+    '',
+    'The set $\\{a, b\\}$ has two.',
+    '',
+    '$$',
+    'f(x) = a',
+    '  + b',
+    '  - c',
+    '$$',
+    '',
+    'Note \\(see below.',
+  ].join('\n');
+  const found = [
+    // As the reply wrote it, or without what sets its math off: `$`, `\(`… are marks, as `*` is.
+    'rate is $r$ over \\(n\\) periods',
+    'rate is r over n periods',
+    'costs $5 and $10',
+    '$$A = P\\left(1+\\frac{r}{n}\\right)^{nt}$$',
+    'periods, and it costs $5 and $10. A = P\\left(1+',
+    // Its escapes read, as the chat's Markdown reads those of its text.
+    '{x \\mid x > 0}',
+    'Press Enter to go on',
+    'The set {a, b} has two',
+    // A displayed block's lines as they are: their `+ ` and `- ` are no list's.
+    'f(x) = a + b - c',
+    // An escaped parenthesis that sets no math off: brackets and parentheses are marks, wherever they are.
+    'Note (see below',
+    'Note \\(see below',
+  ];
+  const missing = ['rate is rrr over', 'rate is $r$ under', 'P(1+r/n)^{nt}'];
+
+  for (const [state, load] of [
+    ['shown as its source, before KaTeX has loaded', async () => {}],
+    ['typeset', () => loadMath()],
+  ] as const) {
+    it(`is found in the Markdown and in the reply as the chat shows it, ${state}`, async () => {
+      await load();
+      const page = renderedParts(reply);
+      // Each formula is one piece: its TeX, whichever way it is shown.
+      expect(page.parts.slice(0, 5)).toEqual(['The rate is ', 'r', ' over ', 'n', ' periods, and it costs $5 and $10.']);
+      expect(page.parts).toContain('{x \\mid x > 0}');
+      expect(page.parts).toContain('{a, b}');
+      for (const quote of found) {
+        expect(hasQuote(reply, quote), quote).toBe(true);
+        expect(findQuote(page.parts, quote, page.breaks), quote).toBeDefined();
+      }
+      for (const quote of missing) {
+        expect(hasQuote(reply, quote), quote).toBe(false);
+        expect(findQuote(page.parts, quote, page.breaks), quote).toBeUndefined();
+      }
+    });
+  }
+});
+
 describe('quotes and the pieces of a reply', () => {
   it("keeps a quote only when one piece of the reply's text has it: the chat shows each on its own, between its tool calls", () => {
     const split: ChatMessage = {
@@ -573,6 +657,10 @@ describe('quotes and the pieces of a reply', () => {
       '```\n',
       '\n    x\n',
       '- a\n\n    b\n',
+      // Displayed formulas' openings that never close: each would have looked to the next blank line.
+      '\\[\n',
+      '$$\nx\n\\[\n',
+      '> $$\n',
     ]) {
       const text = unit.repeat(Math.ceil(100_000 / unit.length));
       const started = performance.now();

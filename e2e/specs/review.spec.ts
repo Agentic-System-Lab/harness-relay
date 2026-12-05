@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import type { RelayServer } from '../support/relay';
-import { fakeGithub, openShared } from '../support/share';
+import { FAKE_OWNER, fakeGithub, openShared } from '../support/share';
+import { shareViewerUrl } from '../../src/shared/share';
 import {
   chooseChatAction,
   composer,
@@ -29,15 +30,18 @@ import {
  * look and suggests the next steps. The fake lead agent flags the first words of the first reply as a
  * risk, and suggests a step for the user and one for the team (`reviewReply` in e2e/fake-cli/lib/plan.cjs).
  */
-/** Shares the open chat as a link (into the fake `gh`'s gist) and returns the page made, its body and the gist's id. */
+/**
+ * Shares the open chat as a link (into the fake `gh`'s gist) and returns the page made, its body, the
+ * gist's id and the viewer's address the share link goes on to.
+ */
 async function shareOpenChat(page: Page, relay: RelayServer): Promise<{ html: string; body: string; gistId: string; url: string }> {
   await chooseChatAction(page, 'Share');
   const dialog = page.getByRole('dialog', { name: 'Share this conversation' });
   await dialog.getByRole('button', { name: 'Create share link' }).click();
   const link = dialog.getByRole('textbox', { name: 'Public link' });
-  await expect(link).toHaveValue(/^https:\/\/harnessrelay\.app\/share\/#relay-e2e\/[0-9a-f]{32}$/);
-  const url = await link.inputValue();
-  const gistId = url.split('/').pop()!;
+  await expect(link).toHaveValue(/^https:\/\/share\.harnessrelay\.app\/relay-e2e\/[0-9a-f]{32}$/);
+  const gistId = (await link.inputValue()).split('/').pop()!;
+  const url = shareViewerUrl(FAKE_OWNER, gistId);
   const html = readFileSync(join(relay.root, 'fake-github', 'gists', gistId, 'index.html'), 'utf8');
   await dialog.getByRole('button', { name: 'Close' }).first().click();
   return { html, body: html.slice(html.indexOf('<body')), gistId, url };
@@ -438,6 +442,44 @@ test.describe('lead review', () => {
     expect(body).toMatch(
       /<li><mark class="review-quote-mark decision" id="[^"]+">first point<\/mark><\/li>\s*<li><mark class="review-quote-mark decision">second point<\/mark><\/li>/,
     );
+  });
+
+  test('marks words it quotes across formulas, each formula whole, in the chat and on a shared page', async ({ page, relay }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { leadReview: true });
+    await send(page, 'Explain it e2e:math e2e:reviewquote=math');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reviewCards(page).locator('.review-quote')).toHaveText('rate is $r$ over \\(n\\) periods');
+    await settled(relay, id);
+    // The server found the words in the reply's Markdown, the chat in its typeset formulas' TeX: one
+    // range, from the words before the first formula to those after the second, each formula in it whole.
+    await expect(reply.locator('.math-inline .katex')).toHaveCount(3);
+    await expect
+      .poll(() =>
+        reply.evaluate((el) => {
+          const ranges = [...(CSS.highlights.get('review-risk') ?? [])] as Range[];
+          const maths = [...el.querySelectorAll('.math-inline')];
+          return ranges.map((r) => {
+            const text = r.toString();
+            const whole = (m: Element) => r.comparePoint(m, 0) === 0 && r.comparePoint(m, m.childNodes.length) === 0;
+            return [text.startsWith('rate is '), text.endsWith(' periods'), maths.map(whole)];
+          });
+        }),
+      )
+      .toEqual([[true, true, [true, true, false]]]);
+
+    // On a shared page, a mark around each formula, its MathML untouched, and one around each run of words.
+    const { body } = await shareOpenChat(page, relay);
+    const marks = [...body.matchAll(/<mark class="review-quote-mark risk"(?: id="[^"]+")?>([\s\S]*?)<\/mark>/g)].map((m) => m[1]!);
+    expect(marks.map((m) => (m.startsWith('<span class="math math-inline"><math') ? 'formula' : m))).toEqual([
+      'rate is ',
+      'formula',
+      ' over ',
+      'formula',
+      ' periods',
+    ]);
+    expect(marks[1]).toContain('<annotation encoding="application/x-tex">r</annotation>');
+    expect(marks[3]).toContain('<annotation encoding="application/x-tex">n</annotation>');
+    for (const formula of body.match(/<math[\s\S]*?<\/math>/g) ?? []) expect(formula).not.toContain('<mark');
   });
 
   test('a point about a reply without words of it goes to the reply, and on a shared page its @name links to the reply', async ({

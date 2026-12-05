@@ -1,5 +1,5 @@
 import type { ReviewHighlight, ReviewKind } from '../shared/types';
-import { findQuote } from '../shared/review';
+import { findQuote, texText } from '../shared/review';
 
 /*
  * The lead agent's review marks the words it quotes in the replies they come from, with the CSS Custom
@@ -26,44 +26,68 @@ function highlightFor(kind: ReviewKind | 'focus'): Highlight | undefined {
 /** The elements that are blocks of a reply's text: words in two of them are apart, with no space between their nodes. */
 const BLOCKS = 'p, li, td, th, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, dt, dd, div';
 
-/** The text nodes of one piece of rendered reply text, in order, and which of them start a new block. */
-function textNodes(el: Element): { nodes: Text[]; breaks: boolean[] } {
-  const nodes: Text[] = [];
+/**
+ * The classes of a formula of a reply (MathTex): typeset (`math`), or shown as its source, inline
+ * (`math-source`, a `code` of its own) or displayed (both).
+ */
+export const MATH_CLASSES = ['math', 'math-source'] as const;
+const MATH = MATH_CLASSES.map((c) => `.${c}`).join(', ');
+
+/** A formula's TeX, as the reply wrote it: KaTeX keeps it beside the formula (MathML's annotation). */
+const texOf = (math: Element): string =>
+  texText((math.querySelector('annotation') ?? math.querySelector('code') ?? math).textContent ?? '');
+
+/**
+ * The pieces of one piece of rendered reply text, in order: its text nodes, and each formula as one,
+ * read as its TeX (the reply's Markdown has that, not the typeset glyphs: `src/shared/review.ts`);
+ * their texts; and which of them start a new block.
+ */
+function textNodes(el: Element): { nodes: (Text | Element)[]; texts: string[]; breaks: boolean[] } {
+  const nodes: (Text | Element)[] = [];
+  const texts: string[] = [];
   const breaks: boolean[] = [];
   let block: Element | null = null;
   const walker = (el.ownerDocument ?? document).createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const own = n.parentElement?.closest(BLOCKS) ?? null;
+    const math = n.parentElement?.closest(MATH) ?? null;
+    if (math && math === nodes[nodes.length - 1]) continue;
+    const node = math ?? (n as Text);
+    const own = (math ?? n).parentElement?.closest(BLOCKS) ?? null;
     breaks.push(nodes.length > 0 && own !== block);
     block = own;
-    nodes.push(n as Text);
+    nodes.push(node);
+    texts.push(math ? texOf(math) : (n as Text).data);
   }
-  return { nodes, breaks };
+  return { nodes, texts, breaks };
 }
 
 /**
  * What finds quotes in the reply rendered in `root` (its `.markdown` pieces, each on its own: a quote
- * does not run from one into the next): the range of a quote's words in the first piece that has them.
- * Read once, for the text as it is now: a reply that re-renders needs a new one.
+ * does not run from one into the next): the range of a quote's words in the first piece that has them,
+ * a formula it starts or ends in taken whole. Read once, for the text as it is now: a reply that
+ * re-renders needs a new one.
  */
 export function quoteFinder(root: Element): (quote: string) => Range | undefined {
   const blocks = [...root.querySelectorAll('.markdown')].map(textNodes);
   return (quote) => {
-    for (const { nodes, breaks } of blocks) {
-      const span = findQuote(
-        nodes.map((n) => n.data),
-        quote,
-        breaks,
-      );
+    for (const { nodes, texts, breaks } of blocks) {
+      const span = findQuote(texts, quote, breaks);
       if (!span) continue;
       const range = (root.ownerDocument ?? document).createRange();
-      range.setStart(nodes[span.start.part]!, span.start.offset);
-      range.setEnd(nodes[span.end.part]!, span.end.offset);
+      const start = nodes[span.start.part]!;
+      const end = nodes[span.end.part]!;
+      if (start.nodeType === Node.TEXT_NODE) range.setStart(start, span.start.offset);
+      else range.setStartBefore(start);
+      if (end.nodeType === Node.TEXT_NODE) range.setEnd(end, span.end.offset);
+      else range.setEndAfter(end);
       return range;
     }
     return undefined;
   };
 }
+
+/** The formula (MathTex's) a node of a reply is in, if any: marked whole on a shared page (`wrapQuote`). */
+export const formulaOf = (node: Node): Element | null => node.parentElement?.closest(MATH) ?? null;
 
 /**
  * Mark the words each highlight quotes in the reply rendered in `root` (see quoteFinder). Returns what

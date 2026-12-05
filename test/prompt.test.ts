@@ -243,6 +243,14 @@ describe('the rule about waiting for its own subagents', () => {
 });
 
 describe('buildBriefing', () => {
+  it('tells members how the chat typesets LaTeX math, and when a dollar sign for money needs escaping', () => {
+    const briefing = buildBriefing(conv, team[0]!);
+    expect(briefing).toContain('LaTeX math is typeset: `$…$` or `\\(…\\)` inline, `$$…$$` or `\\[…\\]` (alone on its lines) displayed.');
+    expect(briefing).toContain(
+      'A dollar sign for money stays as it is (`$5 and $10`, `100$`); write `\\$` for one that could pair with another into math (`$10, or 100\\$ in all`), and `\\(…\\)` for math right after a digit. Put shell variables and other code in backticks.',
+    );
+  });
+
   it('includes the Drive and Teams confirmation rules only for the groups actually granted to this turn', () => {
     const withGroups = (groups: ('drive' | 'teams')[]) => buildBriefing(conv, team[0]!, undefined, { skills: [], grantedGroups: groups });
     const neither = withGroups([]);

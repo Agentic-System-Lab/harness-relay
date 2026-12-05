@@ -45,6 +45,7 @@ const DIRECTIVES = {
   links:
     "end the reply with the Markdown links and embeds (`![…](…)`) in the user's message as a list, one item each, in their order (the quote of the message runs them together on one line); `=table` as a table's rows instead",
   mermaid: 'answer with a Mermaid diagram (a ```mermaid code block)',
+  math: 'answer with LaTeX math: inline (`$r$`, `\\(n\\)`), money that is not math (`$5 and $10`), a `$$…$$` line, a `\\[ … \\]` block and an inline formula with no place to break, wider than a phone',
   widecode: 'answer with a code block of one line far wider than a phone, which scrolls sideways',
   memory: "say the tool library's memory notes its briefing holds",
   env: 'say whether each variable named (`=NAME,OTHER`) is set in its environment, never its value',
@@ -373,6 +374,7 @@ function reviseReply(prompt) {
 /**
  * The lead agent's review of the team's replies: one highlight quoting the first words of the first
  * reply (`e2e:reviewquote=list` for the words of the list `e2e:markdown` writes, across its two items;
+ * `e2e:reviewquote=math` for words of the reply `e2e:math` writes with two formulas in them, as written;
  * `e2e:reviewquote=none` for none: the point is about the reply, with no words of it;
  * `e2e:reviewkind=<kind>` for its kind, a risk by default), a step for the user and one for the
  * team, which asks the first reply's member to go on. Not JSON at all with `e2e:badreview`, and slow
@@ -389,15 +391,18 @@ function reviewReply(prompt) {
     text: m[3],
   }));
   const first = replies[0];
-  // `e2e:reviewquote=list`: words across the two items of the list `e2e:markdown` writes; `none`: no words.
+  // `e2e:reviewquote=list`: words across the two items of the list `e2e:markdown` writes; `math`: words
+  // of `e2e:math`'s reply, two formulas among them, as the reply wrote them; `none`: no words.
   const words =
     d.reviewquote === 'none'
       ? ''
       : d.reviewquote === 'list'
         ? 'first point second point'
-        : first
-          ? first.text.split(/\s+/).slice(0, 4).join(' ')
-          : '';
+        : d.reviewquote === 'math'
+          ? 'rate is $r$ over \\(n\\) periods'
+          : first
+            ? first.text.split(/\s+/).slice(0, 4).join(' ')
+            : '';
   const kind = typeof d.reviewkind === 'string' ? d.reviewkind : 'risk';
   return {
     text: json({
@@ -577,6 +582,13 @@ function plan(prompt, turn) {
     if (found.length) text += `\n\n${rows.join('\n')}`;
   }
   if (d.mermaid) text += '\n\n```mermaid\ngraph TD\n  Question --> Answer\n```';
+  if (d.math) {
+    text +=
+      '\n\nThe rate is $r$ over \\(n\\) periods, and it costs $5 and $10.\n\nPrices written 100$ or 80$ stay, and so does array\\[0\\].\n\n' +
+      '$$A = P\\left(1+\\frac{r}{n}\\right)^{nt}$$\n\n\\[\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n\\]\n\n' +
+      // An inline formula with no place to break, wider than a phone.
+      'The mean is $\\left(\\frac{a_1+a_2+a_3+a_4+a_5+a_6+a_7+a_8+a_9+a_{10}+a_{11}+a_{12}+a_{13}+a_{14}}{n}\\right)$ here.';
+  }
   if (d.widecode) text += `\n\n\`\`\`js\nconst wide = '${'wide '.repeat(80).trim()}';\n\`\`\``;
   if (typeof d.handoff === 'string' && d.handoff.toLowerCase() !== me.toLowerCase()) text += ` @${d.handoff}, over to you.`;
   if (d.ask) text += '\n\nWhich option do you prefer, A or B? [ASK_USER]';

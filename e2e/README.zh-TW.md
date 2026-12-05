@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 63 個 spec 檔、776 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 63 個 spec 檔、778 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -44,7 +44,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊) | [`chat.spec.ts`](specs/chat.spec.ts) | 20 | [使用者說明 → 自動組隊](../docs/user-guide.zh-TW.md#自動組隊)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
-| [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 13 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
+| [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 14 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
@@ -74,7 +74,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [直接連結 Microsoft Teams](#直接連結-microsoft-teams) | [`teams.spec.ts`](specs/teams.spec.ts) | 3 | [使用者說明 → 連結 Microsoft Teams](../docs/user-guide.zh-TW.md#連結-microsoft-teams-並發送訊息) |
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
-| [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 22 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
+| [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 23 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
 | [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts) | 21 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 14 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
@@ -216,6 +216,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 重點上的 @名稱 把它引用的文字帶到對話中間，即使在比視窗還高的回覆開頭 | Claude Code | 用 `e2e:long`（回覆多了四十段），卡片引用回覆開頭的幾個字，在畫面中的卡片上方很遠處；按它的 **@Claude** 會捲動對話，直到那段標記離中間不到 30px，並在標記上加強顯示（`review-focus`），對話停在那裡。 |
 | 分享的對話保留審閱與它的標記，每個重點的 @名稱 連到它引用的文字，但不含 app 的按鈕與設計卡片的勾選框 | Claude Code | 直接採用的設計在回答後收合，按 **View team** 展開後有勾選框。分享頁面（假 `gh` 的 gist）有審閱的摘要、那一點與下一步；引用的文字在回覆中是 `<mark class="review-quote-mark risk">`，那一點的 **@Claude** 變成連結（`#quote-…`），指向它的 id。在 Harness Relay 的分享頁開啟（離線攔截），在它不執行腳本的框架裡捲到底後，點連結會把標記帶進畫面，成為框架的 `:target`（`about:srcdoc#quote-…`）並加上底線，分享頁本身的網址不變。沒有設計卡片的勾選框、**交給團隊**（Ask the team）、回覆的標籤，也沒有任何按鈕。 |
 | 標出回覆中跨越清單項目的引用，用它類型的顏色 | Claude Code | 用 `e2e:markdown`、`e2e:reviewquote=list` 與 `e2e:reviewkind=decision`，卡片以**待你決定**（Your call）引用「first point second point」，`CSS.highlights` 中（`review-decision`）有一個範圍從第一個項目延伸到第二個（聊天畫面在區塊之間視為有空白）。在分享頁上它們是兩個標記，每個項目各一個、項目之間沒有，那一點的 **@Claude** 連到第一個。 |
+| 標出回覆中跨越數學式的引用，每個數學式整個標出，在聊天室與分享頁都是 | Claude Code | 用 `e2e:math` 與 `e2e:reviewquote=math`，卡片照回覆原本的寫法引用 *rate is $r$ over \(n\) periods*：伺服器在回覆的 Markdown 裡找到它，聊天畫面在排版好的數學式的 TeX 裡找到。`CSS.highlights` 中（`review-risk`）有一個範圍從 *rate is* 延伸到 *periods*，中間的兩個數學式整個在範圍裡，後面第三個不在。在分享頁上，每一段文字與每個數學式外面各有一個標記，數學式的 MathML（含 TeX 註記）原封不動，任何數學式裡面都沒有標記。 |
 | 針對回覆但沒有引用文字的重點會跳到回覆，在分享頁上它的 @名稱 連到回覆 | Claude Code | 用 `e2e:reviewquote=none`，那一點不引用任何文字：它的 **@Claude** 讓回覆閃一下並取得焦點，不加強顯示任何文字；在分享頁上它連到回覆（`#msg-…`），也沒有任何標記。 |
 | 伺服器拒絕變更時，設計卡片的勾選框會恢復原狀並說明原因 | Claude Code | 變更被拒絕時（以替代的回應模擬），勾選框恢復為未勾選，錯誤列說明原因。 |
 | 中文、窄手機上的審閱卡片 | Claude Code | 在 320px、中文介面下，卡片有標題、類型（風險）、下一步、讀了幾則回覆與 **交給團隊**，頁面不會左右捲動。 |
@@ -656,6 +657,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 分享的對話是瀏覽器產生的頁面做成的 secret gist，在 Harness Relay 的網站上打開，在設定中列出直到移除 | Claude Code | `gh gist create --filename index.html …` 存下一個 secret gist，頁面有問題與回答，但沒有中間的步驟（思考、工具）；對話框裡直接寫著**連結已建立。**，不再有**建立分享連結**；連結是它的分享連結（`https://share.harnessrelay.app/relay-e2e/<id>`），旁邊是 gist 本身的連結；頁面的 head 寫出誰回答、對話怎麼開頭（`<meta name="description">`），並在樣式之前放著瀏覽器畫的卡片。打開時（分享連結由 `share-link/link.ts` 回應，儲存庫的 `site/` 放在網站的網址、假 `gh` 的 gist 放在 GitHub 原始檔的網址，都由測試攔截，離線進行），連結只讀一次 gist 的原始 `index.html` 就前往分享頁（`https://harnessrelay.app/share/#relay-e2e/<id>`），分享頁再讀一次，完全不呼叫 GitHub 的 API，說明這是誰的 gist 並附上它在 GitHub 上的連結，使用頁面的標題，並把回覆顯示在只允許彈出視窗的 sandbox 框架裡。**設定 → 分享**列出它，按**移除**會刪掉 gist（`gist delete <id> --yes`）；之後它的連結會在問過一次 GitHub 的 API 它是否在別處（這裡被拒絕）後，說這個分享已經不在了，並附上**回到首頁**（Back to the home page）。 |
 | 分享連結的預覽有對話的標題、誰回答、對話怎麼開頭，以及瀏覽器畫的卡片 | Claude Code、Codex | Claude Code 與 Codex 的團隊，對話標題 *Pelican facts*。它的分享連結以 Apple 連結預覽的方式（`facebookexternalhit`）讀取：`og:title` 是 *Pelican facts*，`og:description` 與 `description` 是 *Claude Code and Codex answered: What do pelicans eat?*，`og:url` 是連結本身，`og:image` 是它的 `/card.png`（1200×630，`summary_large_image`），英文，沒有腳本。它提供的卡片是 1200×630 的 PNG，標誌、標題與底部三個區塊都有字，底部邊界以下沒有。Chromium 與 WebKit。 |
 | 分享頁上的音檔改成一句說明，從連結打開的播放器不放進去，連結保留 | Claude Code | 回覆嵌入一個 WAV 檔（`![Voice](voice.wav)`）也連到它（`[Take two](voice.wav)`），並按**播放**打開了播放器：分享出去的頁面（沒有附上檔案）在嵌入播放器的位置寫 *(Audio not included: Voice)*，保留 *Take two*，沒有 `<audio>`、播放器，也沒有**播放**。 |
+| LaTeX 數學式在聊天室裡排版、金額不動，分享頁上改用 MathML，不帶 KaTeX 的字型 | Claude Code | 回覆裡有數學式（`e2e:math`）：`$r$`、`\(n\)` 與一個平均值在行內排版，一行 `$$…$$` 與一個 `\[ … \]` 區塊各自獨立成一行顯示，*it costs $5 and $10.* and *Prices written 100$ or 80$ stay, and so does array[0].* 照原樣顯示（寫在數字前或後的金額，以及跳脫的方括號），沒有顯示原始碼，KaTeX 的字型已載入，行內數學式的每一段都裁在自己的位置（`clip-path`）；在 320px 寬時頁面與聊天室都不會左右捲動，獨立一行的數學式在自己的框裡捲動，沒有地方可斷行的平均值獨立成一行、在自己的框裡捲動，回到 1280px 時又回到行內。分享頁上五個數學式都是 MathML（兩個獨立一行，各附它的 LaTeX），沒有 KaTeX 的 HTML、樣式或字型；行內的在那裡同樣裁在自己的位置；平均值在那裡標為長的，在 320px 寬的檢視頁上換到下一行並在自己的框裡捲動，頁面與框架都不會左右捲動。 |
 | 收合成一行的團隊設計，在分享頁上仍能從那一行展開，不需要腳本 | Claude Code | 確認並回答後，設計在聊天中是一行；在檢視器上是一個 `<details>`（*Answered: @Claude · View team*），按那一行展開整份設計（成員與角色；那一行改寫 *Hide*），再按一次收合，裡面沒有 app 的按鈕或勾選框。 |
 | 分享時還在等待決定的卡片，在副本裡是灰色的，按鈕停用，也不含卡片裡的內容，上方有副本的資訊列 | Claude Code | 在完全存取下提議的 Obsidian 筆記成為待送出匣卡片；分享出去的頁面最上方是資訊列（標題、*Shared on* 與日期、*This is a shared copy*，沒有連結），卡片是 `share-decision`：卡片的種類、*Was waiting for a decision*（當時等待決定），**Create note** 與 **Not now** 都停用，旁邊是 *This is a shared copy*；頁面內文沒有 *Needs your decision*（需要你決定）也沒有 `decision-card`，卡片裡沒有筆記的內容與路徑。在分享頁的**免費下載**（Download free）下方，框架顯示資訊列（沒有連結）與卡片，按鈕停用。 |
 | gh 未登入時，分享會說明如何登入，什麼都不分享 | Grok | `E2E_FAKE_SIGNED_OUT=gh`：說明中寫著 `gh auth login`，可以再按一次**建立分享連結**，也沒有存下任何東西。 |
