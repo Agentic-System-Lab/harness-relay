@@ -5631,7 +5631,8 @@ export type MeetingSource = 'local' | 'import';
 export type MeetingAudioMode = 'dual' | 'tab' | 'mic-only' | 'system-only';
 export type MeetingPausedReason = 'user' | 'lease' | 'silence' | 'limit';
 export type MeetingSummaryRunner = 'team' | 'lead';
-export type MeetingSummaryTemplate = 'onepage' | 'decisions' | 'client';
+/** The summary format End & summarize asks for; `auto` (Auto-detect, the default) leaves it to the members, from what they know of the meeting. */
+export type MeetingSummaryTemplate = 'auto' | 'onepage' | 'decisions' | 'client';
 
 export interface MeetingContext {
   time?: string;

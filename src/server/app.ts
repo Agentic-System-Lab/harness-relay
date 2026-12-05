@@ -66,6 +66,7 @@ import {
   type HandoverAnswer,
   type HandoverScreenEvent,
   type CheckList,
+  type AgentConfig,
   type Conversation,
   type ServerLimits,
   type ConversationSchedule,
@@ -195,7 +196,7 @@ import {
   validateVoiceUpdate,
   validSkillPath,
 } from './validate';
-import { buildMeetingSummaryPrompt, isDefaultMeetingTitle } from '../shared/meeting';
+import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
@@ -1624,7 +1625,7 @@ export function createApp({
     if (current.status === 'recording' || current.status === 'paused') meetings.stop(id, { elapsedMs });
     const meeting = await meetings.refineSpeakers(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
-    const template = b.template === 'decisions' || b.template === 'client' ? b.template : 'onepage';
+    const template = meetingSummaryTemplate(b.template);
     meetings.resetPromptCursor(id);
     const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
     let only: Conversation['agents'] | undefined;
@@ -1636,10 +1637,12 @@ export function createApp({
         conv.agents[0]!;
       only = [match];
     }
-    const autoTitleFrom = isDefaultMeetingTitle(conv.title) ? conv.title : undefined;
+    // In a chat with no team yet, the lead member alone: no team is designed for the summary (`leadAlone()`).
+    const soleMember = runner === 'lead' && !only ? await orchestrator.leadAlone(conv) : undefined;
+    // The chat is named after the summary once the team answered it (`Orchestrator.nameMeetingChat()`).
     await orchestrator.send(id, promptText, undefined, false, undefined, {
       ...(only ? { only } : {}),
-      ...(autoTitleFrom !== undefined ? { meetingAutoTitle: autoTitleFrom } : {}),
+      ...(soleMember ? { soleMember } : {}),
     });
     return c.json({ meeting: meetings.get(id) });
   });

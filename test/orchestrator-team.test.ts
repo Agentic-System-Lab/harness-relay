@@ -11,6 +11,7 @@ import type { PlannerContext } from '../src/server/planner';
 import { TEAM_WORKTREE, type Conversation, type ConversationSchedule } from '../src/shared/types';
 import { AgentRunError } from '../src/server/agents/types';
 import { HttpError } from '../src/server/errors';
+import { buildMeetingSummaryPrompt } from '../src/shared/meeting';
 import {
   agentMessages,
   agents,
@@ -33,6 +34,8 @@ import {
   Store,
   textOf,
 } from './orchestrator-harness';
+
+const { MeetingService } = await import('../src/server/meetings');
 
 describe('a team the lead agent designs', () => {
   it('streams lead activity and checks each distinct proposed model before showing the team', async () => {
@@ -1331,5 +1334,231 @@ describe('sorting new conversations into sidebar groups', () => {
     await orchestrator.deleteConversation(conv.id);
     expect(orchestrator.isSorting(conv.id)).toBe(false);
     expect(store.list(() => false).some((c) => c.id === conv.id)).toBe(false);
+  });
+});
+
+describe('naming a meeting chat after its summary, and the lead member alone', () => {
+  const MEETING_TITLE = '會議筆記';
+  const pair = JSON.stringify({
+    choice: 'custom',
+    name: 'Notes pair',
+    description: 'Summarize it, then check it',
+    mode: 'roundtable',
+    rounds: 1,
+    agents: [
+      { name: 'Alice', provider: 'claude', role: 'Summarize it.' },
+      { name: 'Bob', provider: 'claude', role: 'Check it.' },
+    ],
+    reason: 'Two views beat one.',
+  });
+  /** What End & summarize sends: the request the chat is named after. */
+  const REQUEST = buildMeetingSummaryPrompt(
+    { title: MEETING_TITLE, context: {}, notes: '', segments: [], elapsedMs: 60_000 },
+    { lang: 'en' },
+  );
+  const withMeetings = () => {
+    const meetings = new MeetingService(db, { prepare: vi.fn(), transcribe: vi.fn(async () => '') }, new Hub(), () => 1);
+    orchestrator.useMeetings(meetings);
+    return meetings;
+  };
+  const meetingChat = (settings: Parameters<typeof conversation>[0], agentsOf = true) => {
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1, ...settings });
+    conv.title = MEETING_TITLE;
+    if (!agentsOf) conv.agents = [];
+    store.saveMeta(conv);
+    withMeetings().importTranscript(conv.id, '[00:05] Alice: We ship the beta on Friday.', MEETING_TITLE);
+    // The summary's heading opens the first member's reply; the last one only comments, under a heading of its own.
+    fake.reply = (name) => (name === 'Bob' ? '## 補充\n\nLooks right to me.' : '# Q4 launch plan\n\n- Ship the beta on Friday [00:05]');
+    return conv;
+  };
+  const answered = (conv: Conversation) => agentMessages(conv).filter((m) => m.status === 'done').length;
+
+  it('takes the title from the latest reply that opens with one, and names the meeting too', async () => {
+    const conv = meetingChat({});
+    await orchestrator.send(conv.id, REQUEST);
+    await finish(conv.id);
+    expect(conv.title).toBe('Q4 launch plan');
+    expect(new Store(db).get(conv.id)!.title).toBe('Q4 launch plan');
+  });
+
+  it('names it once the team the lead agent designed for the summary answered: at once, or confirmed after a restart', async () => {
+    const now = meetingChat({ autoTeam: true, autoConfirm: true }, false);
+    fake.leadReply = pair;
+    await orchestrator.send(now.id, REQUEST);
+    await vi.waitFor(() => expect(answered(now)).toBe(2), { timeout: 20_000 });
+    await finish(now.id);
+    expect(now.title).toBe('Q4 launch plan');
+
+    const later = meetingChat({ autoTeam: true }, false);
+    await orchestrator.send(later.id, REQUEST);
+    await finish(later.id);
+    // The design is not the summary: nothing to name the chat after yet.
+    expect(later.title).toBe(MEETING_TITLE);
+    // A restart while the design waits: the request is what the chat is named after, so nothing else is kept.
+    setOrchestrator(new Orchestrator(store, new Hub(), settings));
+    withMeetings();
+    const reloaded = store.get(later.id)!;
+    orchestrator.confirmPlan(reloaded.id, reloaded.messages.find((m) => m.plan)!.id);
+    await vi.waitFor(() => expect(answered(reloaded)).toBe(2), { timeout: 20_000 });
+    await finish(reloaded.id);
+    expect(reloaded.title).toBe('Q4 launch plan');
+  });
+
+  it('names it after a summary that waited in the queue, one a member asked the user about, a design stopped and continued, or a declined design', async () => {
+    // Sent while the team answered a question: queued, then answered.
+    const queued = meetingChat({});
+    fake.reply = (_name, prompt) => (prompt.includes('Please summarize this meeting') ? '# Q4 launch plan' : 'Alice promised the beta.');
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await orchestrator.send(queued.id, 'What did Alice promise?');
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'Alice')).toBe(true), { timeout: 20_000 });
+    expect(await orchestrator.send(queued.id, REQUEST)).toEqual({ queued: true });
+    fake.gate = Promise.resolve();
+    release();
+    await vi.waitFor(() => expect(queued.title).toBe('Q4 launch plan'), { timeout: 20_000 });
+    await finish(queued.id);
+
+    // A member asks the user which format to use; the summary comes after the answer.
+    const asking = meetingChat({});
+    fake.reply = (name, prompt) =>
+      name === 'Alice'
+        ? prompt.includes('ANSWER:')
+          ? '# Q4 launch plan'
+          : 'A decision log, or a one-page summary?\n\n[ASK_USER]'
+        : undefined;
+    await orchestrator.send(asking.id, REQUEST);
+    await finish(asking.id);
+    expect(asking.title).toBe(MEETING_TITLE);
+    await orchestrator.send(asking.id, 'ANSWER: a decision log');
+    await finish(asking.id);
+    expect(asking.title).toBe('Q4 launch plan');
+    fake.reply = (name) => (name === 'Bob' ? '## 補充\n\nLooks right to me.' : '# Q4 launch plan\n\n- Ship the beta on Friday [00:05]');
+
+    // Stopped while the lead agent designed the team for it: Continue designs again, and its team answers.
+    const stopped = meetingChat({ autoTeam: true, autoConfirm: true }, false);
+    let reject!: (error: Error) => void;
+    fake.leadGate = new Promise((_, r) => (reject = r));
+    fake.leadReply = pair;
+    calls.length = 0;
+    await orchestrator.send(stopped.id, REQUEST);
+    await vi.waitFor(() => expect(calls.map((c) => c.name)).toContain('lead'), { interval: 20 });
+    orchestrator.stop(stopped.id);
+    reject(new Error('lead run cancelled'));
+    await finish(stopped.id);
+    expect(stopped.title).toBe(MEETING_TITLE);
+    fake.leadGate = undefined;
+    await orchestrator.send(stopped.id, '');
+    await vi.waitFor(() => expect(answered(stopped)).toBe(2), { timeout: 20_000 });
+    await finish(stopped.id);
+    expect(stopped.title).toBe('Q4 launch plan');
+
+    // A design declined: the current team answers the summary.
+    const declined = meetingChat({ autoTeam: true });
+    await orchestrator.send(declined.id, REQUEST);
+    await finish(declined.id);
+    orchestrator.declinePlan(declined.id, declined.messages.find((m) => m.plan)!.id);
+    await vi.waitFor(() => expect(answered(declined)).toBe(2), { timeout: 20_000 });
+    await finish(declined.id);
+    expect(declined.title).toBe('Q4 launch plan');
+  });
+
+  it('leaves a title the user gave, a question that is not the summary, and a chat with no meeting', async () => {
+    const renamed = meetingChat({ autoTeam: true }, false);
+    fake.leadReply = pair;
+    await orchestrator.send(renamed.id, REQUEST);
+    await finish(renamed.id);
+    renamed.title = 'Weekly sync';
+    store.saveMeta(renamed);
+    orchestrator.confirmPlan(renamed.id, renamed.messages.find((m) => m.plan)!.id);
+    await vi.waitFor(() => expect(answered(renamed)).toBe(2), { timeout: 20_000 });
+    await finish(renamed.id);
+    expect(renamed.title).toBe('Weekly sync');
+
+    // After the summary, a question: its replies are not the summary.
+    const asked = meetingChat({});
+    fake.reply = () => 'No heading here.';
+    await orchestrator.send(asked.id, REQUEST);
+    await finish(asked.id);
+    fake.reply = () => '# What Alice promised';
+    await orchestrator.send(asked.id, 'What did Alice promise?');
+    await finish(asked.id);
+    expect(asked.title).toBe(MEETING_TITLE);
+
+    const plain = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1 });
+    plain.title = MEETING_TITLE;
+    store.saveMeta(plain);
+    await orchestrator.send(plain.id, REQUEST);
+    await finish(plain.id);
+    expect(plain.title).toBe(MEETING_TITLE);
+  });
+
+  it('has the lead member alone answer a summary in a chat with no team yet, as its team of one, with no design', async () => {
+    settings.setLead({ provider: 'claude', model: 'sonnet', effort: 'high' });
+    const conv = meetingChat({ autoTeam: true, autoConfirm: true }, false);
+    const member = await orchestrator.leadAlone(conv);
+    expect(member).toMatchObject({
+      name: 'Claude',
+      provider: 'claude',
+      model: 'sonnet',
+      effort: 'high',
+      role: expect.stringContaining('首席成員'),
+    });
+    expect(conv.agents).toEqual([]);
+    fake.reply = () => '# Q4 launch plan';
+    await orchestrator.send(conv.id, REQUEST, undefined, false, undefined, { soleMember: member });
+    await finish(conv.id);
+    expect(conv.messages.some((m) => m.plan)).toBe(false);
+    expect(calls.map((c) => c.name)).toEqual(['Claude']);
+    expect(agentMessages(conv).map((m) => m.author.kind === 'agent' && m.author.agentId)).toEqual([member!.id]);
+    expect(new Store(db).get(conv.id)!.agents).toEqual([member]);
+    expect(conv.title).toBe('Q4 launch plan');
+  });
+
+  it('has no lead member alone with a team, a design waiting, a busy chat or a lead agent that cannot run, and undoes one that did not start', async () => {
+    const team = meetingChat({});
+    expect(await orchestrator.leadAlone(team)).toBeUndefined();
+
+    const waiting = meetingChat({ autoTeam: true }, false);
+    fake.leadReply = pair;
+    await orchestrator.send(waiting.id, REQUEST);
+    await finish(waiting.id);
+    expect(await orchestrator.leadAlone(waiting)).toBeUndefined();
+
+    const busy = meetingChat({ autoTeam: true, autoConfirm: true }, false);
+    fake.leadGate = new Promise(() => {});
+    void orchestrator.send(busy.id, 'What did Alice promise?');
+    await vi.waitFor(() => expect(orchestrator.isRunning(busy.id)).toBe(true), { interval: 20 });
+    expect(await orchestrator.leadAlone(busy)).toBeUndefined();
+    orchestrator.stop(busy.id);
+    fake.leadGate = undefined;
+    await finish(busy.id);
+
+    // The lead agent's account cannot run now (as a design would find it: out of its limits, signed out).
+    setOrchestrator(
+      new Orchestrator(store, new Hub(), settings, {
+        context: async () => ({ available: [], catalog: [], presets: [], accounts: {}, staffing: { now: Date.now(), usage: [] } }),
+      }),
+    );
+    const unavailable = meetingChat({ autoTeam: true }, false);
+    expect(await orchestrator.leadAlone(unavailable)).toBeUndefined();
+
+    // A run that does not start leaves the chat with no team, as it was.
+    const hub = new Hub();
+    setOrchestrator(new Orchestrator(store, hub, settings));
+    const failed = meetingChat({ autoTeam: true }, false);
+    const member = await orchestrator.leadAlone(failed);
+    expect(member).toBeDefined();
+    // Its folder cannot be prepared: the member was the team for a moment, as the run started.
+    const shown: number[] = [];
+    hub.subscribe(failed.id, (e) => {
+      if (e.type === 'conversation') shown.push(e.agents.length);
+    });
+    vi.spyOn(orchestrator as unknown as { prepareWorkspace: () => Promise<never> }, 'prepareWorkspace').mockRejectedValueOnce(
+      new Error('disk full'),
+    );
+    await expect(orchestrator.send(failed.id, REQUEST, undefined, false, undefined, { soleMember: member })).rejects.toThrow();
+    expect(shown).toEqual([1, 0]);
+    expect(failed.agents).toEqual([]);
+    expect(new Store(db).get(failed.id)!.agents).toEqual([]);
   });
 });

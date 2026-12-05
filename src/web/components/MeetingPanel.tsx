@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   levelSettings,
   type Conversation,
@@ -7,7 +7,13 @@ import {
   type MeetingSummaryTemplate,
   type MeetingView,
 } from '../../shared/types';
-import { formatMeetingTime, meetingNoticeText, segmentLooksActionable, segmentSpeakerLabel } from '../../shared/meeting';
+import {
+  MEETING_SUMMARY_TEMPLATES,
+  formatMeetingTime,
+  meetingNoticeText,
+  segmentLooksActionable,
+  segmentSpeakerLabel,
+} from '../../shared/meeting';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { captureFailure, detectCaptureEnvironment, systemAudioDeniedHint } from '../meetingCapture';
@@ -132,7 +138,8 @@ export function MeetingPanel({
   // Modals
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [runner, setRunner] = useState<MeetingSummaryRunner>('team');
-  const [template, setTemplate] = useState<MeetingSummaryTemplate>('onepage');
+  const [template, setTemplate] = useState<MeetingSummaryTemplate>('auto');
+  const choiceId = useId();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -921,31 +928,42 @@ export function MeetingPanel({
           )}
         >
           <p className="relay-dialog-intro">{m.summaryModalIntro}</p>
-          <div className="field">
-            <span>{m.summaryRunnerLabel}</span>
-            <label className={`meeting-choice ${runner === 'team' ? 'on' : ''}`}>
-              <input type="radio" name="meeting-runner" checked={runner === 'team'} onChange={() => setRunner('team')} />
-              <span>
-                <strong>{m.summaryRunnerTeam}</strong>
-                <div className="muted small">{m.summaryRunnerTeamHint}</div>
-              </span>
-            </label>
-            <label className={`meeting-choice ${runner === 'lead' ? 'on' : ''}`}>
-              <input type="radio" name="meeting-runner" checked={runner === 'lead'} onChange={() => setRunner('lead')} />
-              <span>
-                <strong>{m.summaryRunnerLead}</strong>
-                <div className="muted small">{m.summaryRunnerLeadHint}</div>
-              </span>
-            </label>
-          </div>
-          <label className="field">
-            <span>{m.summaryTemplateLabel}</span>
-            <select value={template} onChange={(e) => setTemplate(e.target.value as MeetingSummaryTemplate)}>
-              <option value="onepage">{m.summaryTemplates.onepage}</option>
-              <option value="decisions">{m.summaryTemplates.decisions}</option>
-              <option value="client">{m.summaryTemplates.client}</option>
-            </select>
-          </label>
+          <fieldset className="choice-cards" disabled={busy}>
+            <legend>{m.summaryRunnerLabel}</legend>
+            {(['team', 'lead'] as const).map((value) => (
+              <label key={value} className="choice-card">
+                <input
+                  type="radio"
+                  name={`${choiceId}-runner`}
+                  value={value}
+                  checked={runner === value}
+                  onChange={() => setRunner(value)}
+                />
+                <span className="choice-card-text">
+                  <strong>{value === 'team' ? m.summaryRunnerTeam : m.summaryRunnerLead}</strong>
+                  <small>{value === 'team' ? m.summaryRunnerTeamHint : m.summaryRunnerLeadHint}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset className="choice-cards" disabled={busy}>
+            <legend>{m.summaryTemplateLabel}</legend>
+            {MEETING_SUMMARY_TEMPLATES.map((value) => (
+              <label key={value} className="choice-card">
+                <input
+                  type="radio"
+                  name={`${choiceId}-template`}
+                  value={value}
+                  checked={template === value}
+                  onChange={() => setTemplate(value)}
+                />
+                <span className="choice-card-text">
+                  <strong>{m.summaryTemplates[value]}</strong>
+                  <small>{m.summaryTemplateHints[value]}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
         </DialogShell>
       )}
 
