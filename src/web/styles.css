@@ -9914,9 +9914,17 @@ summary + .checks-editor-body {
   align-items: start;
 }
 
-.settings-categories {
+/* The left column: the link back to the draft, the search, then the categories, kept in view as the page scrolls. */
+.settings-side {
   position: sticky;
   top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.settings-categories {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -9952,7 +9960,7 @@ summary + .checks-editor-body {
   font-weight: 600;
 }
 
-.settings-categories .settings-return-draft,
+.settings-side > .settings-return-draft,
 .settings-return-phone .settings-return-draft {
   align-self: flex-start;
   padding: 0 4px;
@@ -9993,6 +10001,140 @@ summary + .checks-editor-body {
   color: var(--muted);
   font-size: 14px;
   line-height: 22px;
+}
+
+/* Settings' search (design 9.2): a field as the sidebar's search is, as tall as a category's row (44 to touch);
+   its results in place of the category, list rows (8.6): the name, its sentence, where it is, and ›. */
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 0 4px 0 12px;
+  color: var(--muted);
+}
+
+.settings-search:focus-within {
+  border-color: color-mix(in srgb, var(--text) 45%, var(--border));
+}
+
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  /* The field draws the rounded border (as the sidebar's search does). */
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.settings-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.settings-search .icon-button {
+  width: 32px;
+  height: 32px;
+}
+
+@media (pointer: coarse) {
+  .settings-search {
+    height: 44px;
+  }
+
+  /* The clear button 44 to tap: the field's whole height inside its border, and over the border. */
+  .settings-search .icon-button {
+    position: relative;
+    width: 44px;
+    height: 42px;
+    margin-right: -4px;
+  }
+
+  .settings-search .icon-button::before {
+    content: '';
+    position: absolute;
+    inset: -1px 0;
+  }
+}
+
+.settings-result-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.settings-result-list > li {
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.settings-result:hover,
+.settings-result:focus-visible {
+  background: var(--surface);
+}
+
+.settings-result > svg {
+  color: var(--muted);
+}
+
+.settings-result-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-result-title {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.settings-result-description {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.settings-result-where {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-result mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
 }
 
 /* The members who can start (one row each, 44px at least), then ＋ Add a member and those not ready yet. */
@@ -10094,7 +10236,7 @@ a.settings-member-row:hover {
 
 /* With the sidebar collapsed its buttons sit in the corner: the names start below them. */
 @media (min-width: 821px) and (max-width: 1140px) {
-  .sidebar-collapsed .settings-categories {
+  .sidebar-collapsed .settings-side {
     top: 60px;
   }
 }
@@ -10105,9 +10247,16 @@ a.settings-member-row:hover {
     gap: 16px;
   }
 
+  /* The left column's parts go apart: the search under the title (it scrolls away), the categories alone
+     in the band below. */
+  .settings-side {
+    display: contents;
+  }
+
   /* At the top of the page as it scrolls, a band of the page's colour from edge to edge, its links in
      the middle of the menu button's height and, once there, beside it. */
   .settings-categories {
+    position: sticky;
     top: 0;
     z-index: 5;
     margin: -6px calc(-1 * var(--page-pad));
@@ -10122,7 +10271,7 @@ a.settings-member-row:hover {
   }
 
   /* The band holds the categories alone: the link back to the draft is under the title. */
-  .settings-categories .settings-return-draft {
+  .settings-side > .settings-return-draft {
     display: none;
   }
 
@@ -10154,10 +10303,15 @@ a.settings-member-row:hover {
   }
 }
 
-/* A row of Apps and tools its own link opened (openItem in route.ts): ringed for a moment. */
+/* A row of Apps and tools its own link opened (openItem in route.ts), or a card or row Settings' search led to:
+   ringed for a moment (a card keeping its own corners). */
 .settings-item-flash {
   border-radius: 6px;
   animation: review-flash 1.6s ease-out;
+}
+
+.card.settings-item-flash {
+  border-radius: var(--radius);
 }
 
 .section-title {

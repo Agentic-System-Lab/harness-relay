@@ -15,6 +15,7 @@ import { ApiError, api } from '../api';
 import { useI18n, useT } from '../i18n';
 import { accountActions, accountServices, calendarName, oauthClientStatus, redirectAddresses, sayPopupBlocked, waiting } from '../oauth';
 import { isAppWindow } from '../update';
+import { OAUTH_SETTINGS } from '../settingsSearch';
 
 type AccountUse = 'mail' | 'calendar';
 
@@ -96,7 +97,7 @@ export function OAuthSetupHint({ client, kind, id }: { client: OAuthClientView; 
         {disabled ? o.disabledSetup(name) : o.missingSetup(name)}
       </p>
       <div className="form-actions small">
-        <button type="button" className="link-button" aria-controls="oauth-client-settings" onClick={() => configure(provider, kind)}>
+        <button type="button" className="link-button" aria-controls={OAUTH_SETTINGS} onClick={() => configure(provider, kind)}>
           {disabled ? o.settingsFor[provider] : o.configure[provider]}
         </button>
         <OAuthGuideLink provider={provider} />
@@ -150,7 +151,7 @@ export function OAuthClientSettings({ view, onSaved }: { view: OAuthView | null;
     if (editor) (enableButton.current ?? form.current?.querySelector('input'))?.focus();
   }, [editor, client?.provider]);
   return (
-    <details ref={setupPanel} className="library-category oauth-settings" id="oauth-client-settings">
+    <details ref={setupPanel} className="library-category oauth-settings" id={OAUTH_SETTINGS}>
       <summary>
         <h4>{o.settingsTitle}</h4>
       </summary>

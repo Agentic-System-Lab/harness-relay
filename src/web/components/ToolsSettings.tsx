@@ -222,12 +222,24 @@ type Change = (call: () => Promise<ToolLibraryView>) => Promise<boolean>;
  * A row of a folded list (the tool library's parts, and what the lead member does by itself in its card): its
  * title and a few words, opened on a click. A native disclosure keeps its editors and any unsaved changes
  * mounted when folded. `item`: which part of the library it is, for its own link (#/settings/tools/<item>),
- * which opens it; a row with none has no link of its own.
+ * which opens it; a row with none has no link of its own, but may have an `id` (Settings' search opens it).
  */
-export function LibraryCategory({ item, title, hint, children }: { item?: LibraryItem; title: string; hint: string; children: ReactNode }) {
+export function LibraryCategory({
+  item,
+  id,
+  title,
+  hint,
+  children,
+}: {
+  item?: LibraryItem;
+  id?: string;
+  title: string;
+  hint: string;
+  children: ReactNode;
+}) {
   const hintId = useId();
   return (
-    <details id={item && itemId(item)} className="library-category" aria-label={title}>
+    <details id={item ? itemId(item) : id} className="library-category" aria-label={title}>
       <summary aria-label={title} aria-describedby={hintId}>
         <h4 aria-label={title}>
           {title}
