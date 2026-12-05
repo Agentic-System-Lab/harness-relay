@@ -174,8 +174,10 @@ test.describe('projects', () => {
     const heading = page.getByRole('heading', { name: 'Board', exact: true });
     /** The Board heading's distance below the page's top edge. */
     const below = () => heading.evaluate((el) => el.getBoundingClientRect().top - el.closest('.task-page')!.getBoundingClientRect().top);
-    /** How far it is from 8 below the band (56): within a pixel and a half (WebKit scrolls by whole pixels). */
-    const offBand = async () => Math.abs((await below()) - 64);
+    /** How far it is from `at` below the page's top edge (WebKit scrolls by whole pixels: within a pixel and a half). */
+    const off = (at: number) => async () => Math.abs((await below()) - at);
+    /** 8 below the band (56). */
+    const offBand = off(64);
     const open = async () => {
       hold();
       await page.goto(`${relay.base}/#/task/${project.id}/board`);
@@ -209,6 +211,15 @@ test.describe('projects', () => {
     listed();
     await expect(page.locator('.task-map-node')).toHaveCount(5);
     expect(await below()).toBeGreaterThan(before + 200);
+
+    // Wider, with no band: 24 below the page's top edge, the page going on below it.
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await open();
+    listed();
+    await expect(page.locator('.task-map-node')).toHaveCount(5);
+    expect(await scroller.evaluate((el) => el.scrollTop + el.clientHeight < el.scrollHeight - 1)).toBe(true);
+    await expect.poll(off(24)).toBeLessThan(1.5);
+    await expect(heading).toBeFocused();
   });
 
   test('processes pending messages from an idle task’s menu and opens a question for a real answer', async ({ page, relay }) => {

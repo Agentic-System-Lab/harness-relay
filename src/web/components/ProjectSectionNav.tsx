@@ -110,7 +110,7 @@ export function ProjectSectionNav({ id, page, start }: { id: string; page: RefOb
   );
 }
 
-/** The page's scroll padding at its top: set where the phone's band is, `auto` (none) elsewhere. */
+/** The page's scroll padding at its top (taskBoard.css: 24, and 64 where ☰'s band is); 0 were it unset (`auto`). */
 function paddingTop(scroller: HTMLElement) {
   return parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
 }
