@@ -15,7 +15,7 @@ import { ApiError, api } from '../api';
 import { useI18n, useT } from '../i18n';
 import { accountActions, accountServices, calendarName, oauthClientStatus, redirectAddresses, sayPopupBlocked, waiting } from '../oauth';
 import { isAppWindow } from '../update';
-import { OAUTH_SETTINGS } from '../settingsSearch';
+import { OAUTH_SETTINGS } from '../route';
 
 type AccountUse = 'mail' | 'calendar';
 

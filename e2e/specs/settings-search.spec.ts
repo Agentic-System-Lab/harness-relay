@@ -11,7 +11,10 @@ function settings(page: Page, lang: 'en' | 'zh-TW' = 'en') {
     field,
     results,
     nav,
-    status: results.getByRole('status'),
+    /** The count as a screen reader hears it: a live region always on the page, by the field. */
+    status: page.getByRole('search', { name: en ? 'Search settings' : '搜尋設定' }).getByRole('status'),
+    /** The count as the results show it. */
+    count: results.locator('.settings-search-count'),
     rows: results.getByRole('listitem'),
     /** A result by its name (the first line of its link). */
     result: (name: string) => results.getByRole('link').filter({ has: page.locator('.settings-result-title', { hasText: name }) }),
@@ -24,12 +27,15 @@ test('Settings’ search finds a setting by its name or other words and opens it
   const s = settings(page);
   await expect(s.category('Members')).toHaveAttribute('aria-current', 'page');
   await expect(s.results).toHaveCount(0);
+  // The live region is there before anything is typed, empty, so that the first count is read out too.
+  await expect(s.status).toHaveText('');
 
   // A word it is also called by: the result in place of the category, the word marked, where it is beside it.
   await s.field.fill('dark mode');
   await expect(s.results).toBeVisible();
   await expect(page.locator('#settings-category-members')).toBeHidden();
   await expect(s.status).toHaveText('1 setting found');
+  await expect(s.count).toHaveText('1 setting found');
   const theme = s.result('Appearance');
   await expect(theme).toHaveAttribute('href', '#/settings/theme');
   await expect(theme.locator('mark').first()).toHaveText('dark');
@@ -62,7 +68,19 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(page.locator('#settings-tools-mcp > summary')).toBeFocused();
   await expect(s.category('Advanced')).toHaveAttribute('aria-current', 'page');
 
-  // ↓ moves to the results, ↑ and Escape back to the field; a folded row of the lead member opens in its card.
+  // ↓ moves to the results, End and Home to the last and the first.
+  await s.field.fill('memory');
+  await expect(s.rows).toHaveCount(3);
+  await s.field.press('ArrowDown');
+  await expect(s.rows.nth(0).getByRole('link')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(s.rows.nth(2).getByRole('link')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(s.rows.nth(2).getByRole('link')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(s.rows.nth(0).getByRole('link')).toBeFocused();
+
+  // ↑ and Escape back to the field; a folded row of the lead member opens in its card.
   await s.field.fill('long-term memory');
   await s.field.press('ArrowDown');
   const memory = s.result('Long-term memory');
@@ -89,15 +107,23 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(page.locator('#oauth-client-settings')).toHaveAttribute('open', '');
   await expect(page.locator('#oauth-client-settings')).toBeInViewport();
 
+  // The tour's card has no title to focus: its one button takes the focus.
+  await s.field.fill('guided tour');
+  await s.field.press('Enter');
+  await expect(page).toHaveURL(/#\/settings\/tour$/);
+  await expect(page.locator('#settings-tour').getByRole('button')).toBeFocused();
+
   // Every word must match: none here, which says so and how to go on.
   await s.field.fill('mail zzzz');
   await expect(s.status).toHaveText('No settings match “mail zzzz”. Try another word, or pick a category.');
+  await expect(s.count).toHaveText('No settings match “mail zzzz”. Try another word, or pick a category.');
   await expect(s.rows).toHaveCount(0);
   // Escape in the field clears it: the category shown before comes back.
   await s.field.press('Escape');
   await expect(s.field).toHaveValue('');
   await expect(s.results).toHaveCount(0);
-  await expect(s.category('Apps')).toHaveAttribute('aria-current', 'page');
+  await expect(s.status).toHaveText('');
+  await expect(s.category('Appearance')).toHaveAttribute('aria-current', 'page');
 
   // A category clicked while searching shows that category, the search cleared; so does the one shown before.
   await s.field.fill('voice');
@@ -122,6 +148,15 @@ test('a result opened with a modifier key keeps the search, and a card a link re
 }) => {
   await page.goto(relay.base + '/#/settings/advanced');
   const s = settings(page);
+  // Searching from down the category, then clearing the search: the category as it was scrolled.
+  const scroller = page.locator('.settings-page');
+  // Once the settings came (a category goes back to its top when they do): the work history shows with them.
+  await expect(page.locator('#settings-sessions')).toBeVisible();
+  await scroller.evaluate((el) => (el.scrollTop = 400));
+  await s.field.fill('labs');
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+  await s.field.press('Escape');
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(400);
   await s.field.fill('labs');
   // Ctrl or ⌘ + click: the browser's own (a new tab, where it opens one); this page keeps its search and address.
   await s.result('Labs').click({ modifiers: ['ControlOrMeta'] });
@@ -134,10 +169,68 @@ test('a result opened with a modifier key keeps the search, and a card a link re
   await expect(page.locator('#settings-labs .section-title a')).toBeFocused();
   await s.category('Members').click();
   await expect(page.locator('#settings-labs')).toBeHidden();
+  // Whether it rings again: its first ring taken off, then each time it is put on recorded (it is off again in
+  // 1.6s, so a look at the card later could miss it).
+  await page.evaluate(() => {
+    const card = document.getElementById('settings-labs')!;
+    card.classList.remove('settings-item-flash');
+    const w = window as unknown as { rang: boolean };
+    w.rang = false;
+    new MutationObserver(() => (w.rang ||= card.classList.contains('settings-item-flash'))).observe(card, { attributeFilter: ['class'] });
+  });
   await page.evaluate(() => (location.hash = '#/settings/labs'));
   await expect(page.locator('#settings-labs')).toBeInViewport();
-  await expect(page.locator('#settings-labs')).not.toHaveClass(/settings-item-flash/);
   await expect(page.locator('#settings-labs .section-title a')).not.toBeFocused();
+  // Two frames: a ring is put on in the frame after the card is shown.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await page.evaluate(() => (window as unknown as { rang: boolean }).rang)).toBe(false);
+});
+
+test.describe('on a touch tablet', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1024, height: 768 }, lang: 'zh-TW' });
+  // Firefox has no mobile emulation.
+  test.skip(({ browserName }) => browserName === 'firefox', 'no mobile emulation in Firefox');
+
+  test('the field keeps its column beside the categories, 44 to tap, with room for the words, and a tap opens a result', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(relay.base + '/#/settings');
+    const s = settings(page, 'zh-TW');
+    const box = (selector: string) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+    for (const width of [1024, 834]) {
+      await page.setViewportSize({ width, height: 768 });
+      await s.field.fill('長期記憶');
+      await expect(s.rows.first().locator('.settings-result-title')).toHaveText('長期記憶');
+      // The wide layout: the field above the categories, on the left of the results.
+      const [field, nav, results, clear, input] = await Promise.all(
+        [
+          '.settings-search',
+          '.settings-categories',
+          '#settings-search-results',
+          '.settings-search .icon-button',
+          '.settings-search input',
+        ].map(box),
+      );
+      expect(field.height, `${width}`).toBe(44);
+      expect(nav.top, `${width}`).toBeGreaterThanOrEqual(field.bottom);
+      expect(results.left, `${width}`).toBeGreaterThan(field.right);
+      expect(input.width, `${width}: room for the words`).toBeGreaterThanOrEqual(100);
+      // The clear button's reach: its ::before, a pixel over the field's border above and below.
+      expect(clear.width, `${width}`).toBeGreaterThanOrEqual(44);
+      expect(clear.height + 2, `${width}`).toBeGreaterThanOrEqual(44);
+      expect(await page.locator('.settings-page').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const row = await s.rows
+        .first()
+        .getByRole('link')
+        .evaluate((el) => el.getBoundingClientRect().height);
+      expect(row).toBeGreaterThanOrEqual(44);
+    }
+    await s.rows.first().getByRole('link').tap();
+    await expect(page).toHaveURL(/#\/settings\/lead$/);
+    await expect(page.locator('#settings-lead-memory')).toHaveAttribute('open', '');
+    await expect(s.field).toHaveValue('');
+  });
 });
 
 test.describe('in Chinese', () => {

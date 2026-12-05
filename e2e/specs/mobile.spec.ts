@@ -916,7 +916,7 @@ test.describe('on a phone', () => {
           await clear.tap();
           await expect(field).toHaveValue('');
         }
-        // A result tapped, scrolled down the page first: its card below the band, not under it, the search cleared.
+        // A result tapped: the page scrolled down to its card, below the band and not under it, the search cleared.
         await field.fill(lang === 'en' ? 'publish' : '發布');
         await page.getByRole('region', { name: t.settings.search.results }).getByRole('link').first().tap();
         await expect(page).toHaveURL(/#\/settings\/publish$/);

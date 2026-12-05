@@ -10003,7 +10003,7 @@ summary + .checks-editor-body {
   line-height: 22px;
 }
 
-/* Settings' search (design 9.2): a field as the sidebar's search is, as tall as a category's row (44 to touch);
+/* Settings' search (design 9.2): a field as tall as a category's row, its words as large (44 to touch);
    its results in place of the category, list rows (8.6): the name, its sentence, where it is, and ›. */
 .settings-search {
   display: flex;
@@ -10047,11 +10047,13 @@ summary + .checks-editor-body {
     height: 44px;
   }
 
-  /* The clear button 44 to tap: the field's whole height inside its border, and over the border. */
+  /* The clear button 44 to tap: the field's whole height inside its border, and over the border; flush with
+     the words, its own width around the × spacing them (a tablet's column keeps 100px or more for them). */
   .settings-search .icon-button {
     position: relative;
     width: 44px;
     height: 42px;
+    margin-left: -8px;
     margin-right: -4px;
   }
 
@@ -10060,6 +10062,11 @@ summary + .checks-editor-body {
     position: absolute;
     inset: -1px 0;
   }
+}
+
+/* The count, or a search that found nothing, which repeats what was typed: a long word breaks, not the page. */
+.settings-search-count {
+  overflow-wrap: anywhere;
 }
 
 .settings-result-list {

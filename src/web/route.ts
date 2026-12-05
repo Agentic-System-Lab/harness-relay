@@ -104,6 +104,9 @@ export const itemTab = (item: SettingsItem): 'apps' | 'tools' => (isAppsItem(ite
 /** The element id of a row of Apps and tools (`settings-apps-computer`, `settings-tools-mcp`). */
 export const itemId = (item: SettingsItem) => `settings-${itemTab(item)}-${item}`;
 
+/** The sign-in settings (OAuth 2.0) at the bottom of Apps, which has no address of its own: its element id. */
+export const OAUTH_SETTINGS = 'oauth-client-settings';
+
 /** Whether a settings card is an agent's (one per CLI). */
 export const isAgentSection = (section: SettingsSection): section is Provider => (PROVIDERS as readonly string[]).includes(section);
 
@@ -220,8 +223,10 @@ function openRow(row: HTMLElement | null): HTMLElement | null {
  * moment as a row its link opens is.
  */
 export function markCard(card: HTMLElement): void {
-  const title = card.querySelector<HTMLElement>('.section-title a');
-  if (title) title.focus({ preventScroll: true });
+  // Its title's link; a card without one (the tour's line) its only control, else itself.
+  const controls = card.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea');
+  const target = card.querySelector<HTMLElement>('.section-title a') ?? (controls.length === 1 ? controls[0]! : undefined);
+  if (target) target.focus({ preventScroll: true });
   else focusItself(card);
   flash(card);
 }

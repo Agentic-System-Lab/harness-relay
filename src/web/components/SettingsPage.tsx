@@ -339,17 +339,32 @@ export function SettingsPage({
 
   // The settings that match the search, of those the page shows now.
   const entries = useMemo(() => settingsEntries(t), [t]);
-  const envShown = Boolean(settings?.providers.some((p) => !isOpenProvider(p.provider) && p.environment));
+  const envShown = envClis(settings).length > 0;
   const hits = useMemo(
     () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown })),
     [entries, query, loaded, envShown],
   );
   const shownCategory = searching ? undefined : category;
-  /** Typing in the search: its results from their top (the page may have been scrolled down a category). */
+  /** Where the category was scrolled to when a search began: cleared, the search goes back there. */
+  const scrolledTo = useRef(0);
+  /**
+   * Typing in the search: its results from their top (the page may have been scrolled down a category), a
+   * result chosen before done with; cleared (Escape, ×), the category as it was.
+   */
   const search = (next: string) => {
-    setQuery(next);
     const scroller = document.querySelector<HTMLElement>('.settings-page');
-    if (scroller && next.trim()) scroller.scrollTop = 0;
+    const now = next.trim() !== '';
+    if (now && !searching) {
+      scrolledTo.current = scroller?.scrollTop ?? 0;
+      setArrival(undefined);
+    }
+    setQuery(next);
+    if (!scroller) return;
+    if (now) scroller.scrollTop = 0;
+    else if (searching) {
+      const top = scrolledTo.current;
+      requestAnimationFrame(() => (scroller.scrollTop = top));
+    }
   };
   /** A result chosen: the search cleared, and the result's link followed, its card or row opened once there. */
   const choose = (entry: SettingsEntry, event?: MouseEvent) => {
@@ -390,7 +405,13 @@ export function SettingsPage({
               away, and the categories alone in the band kept at the top. */}
           <div className="settings-side">
             {draftLink}
-            <SettingsSearchField query={query} onQuery={search} onOpenFirst={() => hits[0] && choose(hits[0])} inputRef={searchInput} />
+            <SettingsSearchField
+              query={query}
+              found={hits.length}
+              onQuery={search}
+              onOpenFirst={() => hits[0] && choose(hits[0])}
+              inputRef={searchInput}
+            />
             <nav ref={categories} className={`settings-categories ${stuck ? 'stuck' : ''}`} aria-label={t.settings.categoriesLabel}>
               <ul>
                 {SETTINGS_CATEGORIES.map((c) => {
@@ -752,9 +773,12 @@ function MembersOverview({
  * The environment variables each member's CLI is given beyond its own (9.2: under Advanced, off the
  * members' cards): one fold per CLI with a sign-in.
  */
+/** The CLIs with environment variables to pass on: the Environment variables card shows only with one. */
+const envClis = (settings: SettingsView | null) => settings?.providers.filter((p) => !isOpenProvider(p.provider) && p.environment) ?? [];
+
 function EnvCard({ settings, onSettings }: { settings: SettingsView; onSettings: (s: SettingsView) => void }) {
   const t = useT();
-  const clis = settings.providers.filter((p) => !isOpenProvider(p.provider) && p.environment);
+  const clis = envClis(settings);
   if (!clis.length) return null;
   return (
     <section className="card" id={sectionId('env')}>

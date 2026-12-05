@@ -6,6 +6,7 @@ import {
   APPS_ITEMS,
   CATEGORY_SECTIONS,
   LIBRARY_ITEMS,
+  OAUTH_SETTINGS,
   SETTINGS_CATEGORIES,
   categoryOf,
   itemHref,
@@ -14,8 +15,8 @@ import {
 } from '../src/web/route';
 import {
   LEAD_ROWS,
-  OAUTH_SETTINGS,
   entryHref,
+  entryShown,
   keywordList,
   searchSettings,
   settingsEntries,
@@ -168,8 +169,67 @@ describe('settings search: ranking', () => {
     expect(first('en', 'anthropic')).toBe('claude');
   });
 
-  it('takes at most eight words, without repeats', () => {
+  it('takes at most eight words, without repeats, and none of marks alone', () => {
     expect(settingsTerms('a b c d e f g h i j')).toHaveLength(8);
     expect(settingsTerms('Mail mail MAIL')).toEqual(['mail']);
+    // A mark alone would match nearly every sentence.
+    expect(settingsTerms('. - ,')).toEqual([]);
+    expect(searchSettings(entries.en, '.')).toEqual([]);
+    expect(searchSettings(entries['zh-TW'], '、')).toEqual([]);
+    expect(first('en', 'mail .')).toBe('mail');
+  });
+
+  it('puts a category’s first card first for the category’s name, before the cards named after it', () => {
+    // Members' work history starts with the word; the members list is what Members is.
+    expect(first('en', 'members')).toBe('overview');
+    expect(first('zh-TW', '成員')).toBe('overview');
+    expect(ids(searchSettings(entries.en, 'members'))[1]).toBe('sessions');
+    expect(first('en', 'advanced')).toBe('version');
+    expect(first('zh-TW', '進階')).toBe('version');
+    // A card named as its category still comes first: Appearance (the theme) before the language.
+    expect(first('en', 'appearance')).toBe('theme');
+    expect(first('en', 'notifications')).toBe('notifications');
+  });
+
+  it('finds a word in the plural as its singular, and the words people use to sign in and for limits', () => {
+    expect(first('en', 'models')).toBe('backends');
+    expect(first('en', 'endpoints')).toBe('backends');
+    // As typed first: a plural that matches as it is keeps its own score.
+    const exact = searchSettings(entries.en, 'servers');
+    expect(exact[0]?.id).toBe('mcp');
+    for (const word of ['login', 'logout', 'quota', 'credits']) expect(first('en', word), word).toBe('claude');
+    expect(first('en', 'workflows')).toBe('claude');
+    expect(first('en', 'ultracode')).toBe('claude');
+    expect(first('zh-TW', '額度')).toBe('claude');
+    for (const word of ['暗黑模式', '佈景主題', '主題']) expect(first('zh-TW', word), word).toBe('theme');
+    // A name in the plural finds what the name does; a word that ends in s as it is (canvas) is found as it is.
+    expect(ids(searchSettings(entries.en, 'gmails'))).toEqual(ids(searchSettings(entries.en, 'gmail')));
+    expect(first('en', 'canvas')).toBe('ui');
+  });
+});
+
+describe('settings search: what the page shows', () => {
+  const entry = (id: string) => entries.en.find((e) => e.id === id)!;
+  const none = { settings: false, env: false };
+  const loaded = { settings: true, env: false };
+  const all = { settings: true, env: true };
+
+  it('lists what comes with the settings only once they came', () => {
+    for (const id of ['lead', 'lead#longTerm', 'lead#suggestions', 'lead#chatTitles', 'sessions', 'hooks', 'checks']) {
+      expect(entryShown(entry(id), none), id).toBe(false);
+      expect(entryShown(entry(id), loaded), id).toBe(true);
+    }
+  });
+
+  it('lists Environment variables only while a member’s CLI has variables to pass on', () => {
+    expect(entryShown(entry('env'), none)).toBe(false);
+    expect(entryShown(entry('env'), loaded)).toBe(false);
+    expect(entryShown(entry('env'), all)).toBe(true);
+  });
+
+  it('lists every other card, row and member whatever the page has', () => {
+    const always = entries.en.filter((e) => !['lead', 'sessions', 'env'].includes(e.section) && e.item !== 'hooks' && e.item !== 'checks');
+    expect(always.length).toBeGreaterThan(40);
+    for (const e of always) expect(entryShown(e, none), e.id).toBe(true);
   });
 });

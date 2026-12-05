@@ -20,11 +20,14 @@ const resultLinks = () => Array.from(document.querySelectorAll<HTMLAnchorElement
  */
 export function SettingsSearchField({
   query,
+  found,
   onQuery,
   onOpenFirst,
   inputRef,
 }: {
   query: string;
+  /** How many settings match, while searching. */
+  found: number;
   onQuery: (query: string) => void;
   /** Enter: opens the first result, if any. */
   onOpenFirst: () => void;
@@ -76,6 +79,10 @@ export function SettingsSearchField({
           ×
         </button>
       )}
+      {/* Always on the page, so that a screen reader reads each count as it changes, the first included. */}
+      <p role="status" className="visually-hidden">
+        {searching ? (found ? s.count(found) : s.none(query.trim())) : ''}
+      </p>
     </div>
   );
 }
@@ -119,7 +126,7 @@ export function SettingsSearchResults({
     <section className="settings-category settings-search-results" id={RESULTS_ID} aria-labelledby={headingId}>
       <header className="settings-category-head">
         <h2 id={headingId}>{s.results}</h2>
-        <p role="status">{hits.length ? s.count(hits.length) : s.none(query.trim())}</p>
+        <p className="settings-search-count">{hits.length ? s.count(hits.length) : s.none(query.trim())}</p>
       </header>
       {hits.length > 0 && (
         <ul className="settings-result-list" aria-labelledby={headingId} onKeyDown={move}>

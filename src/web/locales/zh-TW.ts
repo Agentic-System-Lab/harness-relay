@@ -3961,9 +3961,9 @@ export const zhTW = {
         lead: '首席, 組隊, 團隊, 範本, 自動組隊, 規劃, 首席助理, lead, team, template',
         chatTitles: '標題, 命名, 對話名稱, 自動命名, 重新命名, title',
         longTerm: '記憶, 長期記憶, 記住, 忘記, 筆記, memory',
-        suggestions: '提議, 建議, 探索, 推薦, 主題, 收件匣, suggestion, explore',
+        suggestions: '提議, 建議, 探索, 推薦, 探索主題, 收件匣, suggestion, explore',
         member:
-          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 安裝, 更新, 退回, 用量, 方案, 子代理, subagent, model',
+          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
         openAgent: '開源, 模型連線, 端點, 安裝, 更新, 模型, 步數, open source, endpoint, model',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
@@ -3983,7 +3983,7 @@ export const zhTW = {
         notifications: '通知, 提示音, 聲音, 推播, 提醒, 鈴聲, notification, push, sound',
         homeScreen: '手機, 平板, 其他裝置, 主畫面, 配對, 連接手機, QR, iPhone, Android, phone',
         language: '語言, 中文, 繁體中文, 英文, English, language',
-        theme: '主題, 深色, 淺色, 深色模式, 暗色, 夜間模式, 跟隨系統, 顏色, dark, light, theme',
+        theme: '主題, 佈景主題, 深色, 淺色, 深色模式, 暗色, 暗黑模式, 夜間模式, 跟隨系統, 顏色, dark, light, theme',
         tour: '導覽, 教學, 新手, 入門, 說明, 上手, tour, onboarding',
         version: '版本, 更新, 升級, 新版, 版本號, 關於, update, version',
         cwd: '資料夾, 預設資料夾, 工作目錄, 目錄, 路徑, 專案, folder, directory, cwd',

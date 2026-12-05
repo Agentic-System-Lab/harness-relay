@@ -9,6 +9,7 @@ import type { Messages } from './i18n';
 import {
   APPS_ITEMS,
   LIBRARY_ITEMS,
+  OAUTH_SETTINGS,
   categoryOf,
   itemHref,
   settingsHref,
@@ -40,6 +41,8 @@ export interface SettingsEntry {
   keywords: string[];
   /** Words every card of its kind shares (each member's sign-in, models…), which count less than its own. */
   shared: string[];
+  /** The first card of its category: a search for the category's name finds it first. */
+  first?: boolean;
 }
 
 /** The lead member's folded rows, which have no link of their own: their element ids in its card. */
@@ -49,12 +52,9 @@ export const LEAD_ROWS = {
   suggestions: 'settings-lead-suggestions',
 } as const;
 
-/** The sign-in settings (OAuth 2.0) at the bottom of Apps: its element id. */
-export const OAUTH_SETTINGS = 'oauth-client-settings';
-
 /** Names a member's CLI also goes by (its program, its maker), the same in every language. */
 const PROVIDER_WORDS: Record<Provider, string> = {
-  claude: 'claude, Anthropic',
+  claude: 'claude, Anthropic, workflows, ultracode',
   codex: 'codex, OpenAI, ChatGPT',
   grok: 'grok, xAI',
   cursor: 'cursor-agent',
@@ -210,6 +210,11 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   card('shares', t.share.list.title, t.share.list.hint, 'shares');
   card('browsers', t.browsers.title, t.browsers.hint, 'browsers');
   card('labs', t.labs.title, t.labs.hint, 'labs');
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!seen.has(entry.where[0]!)) entry.first = true;
+    seen.add(entry.where[0]!);
+  }
   return entries;
 }
 
@@ -245,6 +250,8 @@ function wordScore(words: string[], term: string, [whole, start, within]: [numbe
 function termScore(entry: Folded, term: string): number {
   const { title } = entry;
   if (title === term) return 100;
+  // A category's name: its first card (Members → Available members), before the cards named after it.
+  if (entry.first && entry.where[0] === term) return 90;
   if (title.startsWith(term)) return 80;
   if (startsWord(title, term)) return 60;
   if (title.includes(term)) return 50;
@@ -257,6 +264,7 @@ function termScore(entry: Folded, term: string): number {
 }
 
 interface Folded {
+  first: boolean;
   title: string;
   description: string;
   where: string[];
@@ -264,8 +272,20 @@ interface Folded {
   shared: string[];
 }
 
-/** The search's words as compared (searchTerms' words, folded): empty for a search of spaces. */
-export const settingsTerms = (query: string): string[] => searchTerms(fold(query.trim()));
+/** The search's words as compared (searchTerms' words, folded), those with a letter or a digit: empty for a search of spaces or marks. */
+export const settingsTerms = (query: string): string[] => searchTerms(fold(query.trim())).filter((term) => /[\p{L}\p{N}]/u.test(term));
+
+/** A word's singular, for one in the plural that matched nothing (models → model, switches → switch). */
+function singular(term: string): string | undefined {
+  if (!/^[a-z][a-z-]*[a-z]s$/.test(term) || term.endsWith('ss') || term.length < 4) return undefined;
+  return /(ch|sh|x|ss)es$/.test(term) ? term.slice(0, -2) : term.slice(0, -1);
+}
+
+/** A plural word that matched nothing as typed, matched as its singular: a little less than the word itself. */
+function singularScore(entry: Folded, term: string): number {
+  const one = singular(term);
+  return one ? termScore(entry, one) * 0.9 : 0;
+}
 
 /**
  * The entries every word of the search matches (in its name, its other words, where it is or its sentence),
@@ -278,6 +298,7 @@ export function searchSettings(entries: readonly SettingsEntry[], query: string)
   const hits: { entry: SettingsEntry; score: number; at: number }[] = [];
   entries.forEach((entry, at) => {
     const folded: Folded = {
+      first: Boolean(entry.first),
       title: fold(entry.title),
       description: fold(entry.description),
       where: entry.where.map(fold),
@@ -286,7 +307,7 @@ export function searchSettings(entries: readonly SettingsEntry[], query: string)
     };
     let score = 0;
     for (const term of terms) {
-      const one = termScore(folded, term);
+      const one = termScore(folded, term) || singularScore(folded, term);
       if (!one) return;
       score += one;
     }

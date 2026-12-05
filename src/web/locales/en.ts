@@ -3973,7 +3973,7 @@ export const en: Messages = {
       hints: {
         member: 'Install or update it, sign in and accounts, API keys, default model and reasoning effort, executable.',
         openAgent: 'Install or update it, the model connection it uses, its default model and its own settings.',
-        homeScreen: 'Open the Harness Relay on this computer from a phone or tablet, and add it to the Home Screen.',
+        homeScreen: 'Open Harness Relay on a phone or tablet, as it runs on this computer, and add it to the Home Screen.',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
       keywords: {
@@ -3983,7 +3983,7 @@ export const en: Messages = {
         longTerm: 'memory, remember, forget, notes',
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         member:
-          'sign in, sign out, log in, account, API key, token, model, reasoning effort, executable, path, install, update, roll back, usage, plan, subagents',
+          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, install, update, roll back, usage, plan, quota, credits, limits, subagents',
         openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
@@ -4461,7 +4461,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add any member in Settings (install or sign in); open-source ones need an API key or endpoint. The lead member keeps long-term memory and suggests topics. Search settings finds any option.',
+        body: 'Add any member in Settings (install or sign in); open-source ones need an API key or endpoint. The lead member keeps long-term memory and suggests topics. Search settings finds any setting.',
         action: 'Open Settings',
       },
       {

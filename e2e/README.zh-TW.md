@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 62 個 spec 檔、762 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 62 個 spec 檔、763 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -38,7 +38,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 分區 | Spec | 測試數 | 相關文件 |
 | --- | --- | --- | --- |
-| [文件目錄](#文件目錄) | [`docs-navigation.spec.ts`](specs/docs-navigation.spec.ts) | 10 | [工具文件](../site/zh-TW/docs/tools/index.html) |
+| [文件目錄](#文件目錄) | [`docs-navigation.spec.ts`](specs/docs-navigation.spec.ts) | 11 | [工具文件](../site/zh-TW/docs/tools/index.html) |
 | [登入](#登入) | [`signin.spec.ts`](specs/signin.spec.ts) | 14 | [架構 → 登入](../docs/architecture.zh-TW.md#登入) |
 | [首頁](#首頁) | [`home.spec.ts`](specs/home.spec.ts) | 13 | [使用者說明 → 開始對話](../docs/user-guide.zh-TW.md#對話規則) |
 | [新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊) | [`chat.spec.ts`](specs/chat.spec.ts) | 20 | [使用者說明 → 自動組隊](../docs/user-guide.zh-TW.md#自動組隊)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
@@ -80,7 +80,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 26 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
-| [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 3 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
+| [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
 | [安裝 CLI](#安裝-cli) | [`install.spec.ts`](specs/install.spec.ts) | 5 | [使用者說明 → 從設定頁安裝 CLI](../docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[架構 → 從設定頁安裝 CLI](../docs/architecture.zh-TW.md#從設定頁安裝-cli) |
 | [安裝 Git](#安裝-git) | [`git-install.spec.ts`](specs/git-install.spec.ts) | 3 | [使用者說明 → 對話設定](../docs/user-guide.zh-TW.md#對話規則) |
 | [沙箱需要的元件](#沙箱需要的元件) | [`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts) | 6 | [使用者說明 → 安裝沙箱需要的元件](../docs/user-guide.zh-TW.md#安裝沙箱需要的元件)、[各平台的 OS 沙箱 → 由 Harness Relay 安裝它們需要的東西](../docs/sandboxing.zh-TW.md#由-harness-relay-安裝它們需要的東西) |
@@ -777,8 +777,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 用名稱或其他說法找到設定，並打開到它自己的連結會去的地方 | — | *dark mode* 找到一項設定 **Appearance**（`#/settings/theme`），顯示在分類的位置，*dark* 被標出、旁邊寫著它在哪裡，沒有任何分類是目前的分類；點下去在 **Appearance** 打開那張卡片，焦點在它的標題，搜尋清空；在同一個網址再選一次，也一樣會過去。*mcp* 按 Enter，打開 `#/settings/tools/mcp` 的 **MCP servers**，已展開、焦點在標題。↓ 移到結果，↑ 與 Escape 回到搜尋框；*long-term memory* 打開首席成員卡片裡的 **Long-term memory** 那一列（`#/settings/lead`），已展開、有焦點。*oauth* 打開 **Apps** 最下方的登入設定。*mail zzzz* 說沒有符合的設定、可以怎麼做；Escape 清空搜尋框，回到原本的分類；搜尋時點分類或 ×，也會清空。 |
-| 按著修飾鍵打開結果時保留搜尋，之後由連結回到那張卡片時不會再標示一次 | — | Ctrl 或 ⌘ + 點擊時，頁面、網址與搜尋都不變。選了一個結果、換到別的分類，再由連結回到那張卡片：卡片顯示，但焦點不在它的標題。 |
+| 用名稱或其他說法找到設定，並打開到它自己的連結會去的地方 | — | *dark mode* 找到一項設定 **Appearance**（`#/settings/theme`），顯示在分類的位置，*dark* 被標出、旁邊寫著它在哪裡，沒有任何分類是目前的分類，數量由一個打字前就在頁面上（內容是空的）的即時區域念出；點下去在 **Appearance** 打開那張卡片，焦點在它的標題，搜尋清空；在同一個網址再選一次，也一樣會過去。*mcp* 按 Enter，打開 `#/settings/tools/mcp` 的 **MCP servers**，已展開、焦點在標題。↓ 移到結果，End 與 Home 移到最後一筆與第一筆，↑ 與 Escape 回到搜尋框；*long-term memory* 打開首席成員卡片裡的 **Long-term memory** 那一列（`#/settings/lead`），已展開、有焦點。*oauth* 打開 **Apps** 最下方的登入設定；*guided tour* 打開導覽那張沒有標題的卡片，焦點在它唯一的按鈕。*mail zzzz* 說沒有符合的設定、可以怎麼做；Escape 清空搜尋框，回到原本的分類；搜尋時點分類或 ×，也會清空。 |
+| 按著修飾鍵打開結果時保留搜尋，之後由連結回到那張卡片時不會再標示一次 | — | 在 **Advanced** 往下捲之後開始搜尋，結果從頂端顯示，按 Escape 回到原本捲到的位置。Ctrl 或 ⌘ + 點擊時，頁面、網址與搜尋都不變。選了一個結果、換到別的分類，再由連結回到那張卡片：卡片顯示，但焦點不在它的標題，也不會再閃一次（卡片出現時就開始觀察，因為閃動只有 1.6 秒）。 |
+| 觸控平板上，搜尋框留在分類旁的那一欄，觸控範圍 44、留得下要打的字，點一筆結果就打開它 | — | 中文介面、用觸控，在 1024 與 834px 寬：搜尋框高 44px，在分類上方、結果左邊，留給文字至少 100px，清除按鈕與每一筆結果的觸控範圍至少 44，頁面不左右捲動；點 長期記憶 打開 `#/settings/lead` 的首席成員那一列，搜尋清空。 |
 | 中文介面用中文詞，以及大家會打的英文詞找到設定，名稱符合的排在前面 | — | 記憶先找到工具庫的 **記憶**（進階 › 工具庫），再來是首席成員的 **長期記憶**（成員 › 首席成員）；更新把 **版本** 排在成員之前；*dark* 與 *Gmail* 找到 **外觀** 與 **郵件**，點下去打開 `#/settings/apps/mail`；沒有符合時用中文說明。 |
 
 ## 安裝 CLI
@@ -1127,7 +1128,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - 選擇資料夾視窗的測試只在 Linux 上執行：Linux 從 PATH 找它的視窗，假的視窗可以替代；macOS 與 Windows 以完整路徑開啟自己的視窗。
 - 「對話沒有的資料夾碰不到」在 Windows 上跳過 Grok，因為它在那裡沒有沙箱（[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md)）。
 - Copilot 在 macOS、Linux 與 Windows 上都以完全存取以外的權限執行，就像它自己的沙箱一樣：它的假 CLI 遵守這次執行的設定給的政策，所以它的測試不需要執行測試的電腦上有沙箱。
-- [要使用者做的步驟](#要使用者做的步驟)的手機測試在 Firefox 中跳過，因為 Firefox 沒有手機模擬；[主動提議探索](#主動提議探索)的手機測試也是。
+- [要使用者做的步驟](#要使用者做的步驟)的手機測試在 Firefox 中跳過，因為 Firefox 沒有手機模擬；[主動提議探索](#主動提議探索)的手機測試與[搜尋設定](#搜尋設定)的觸控平板測試也是。
 - [密鑰與固定指令](#密鑰與固定指令)：三個固定指令的測試在 Harness Relay 自己的沙箱不能執行的地方會略過（Windows；CI 上沒有 bubblewrap 的 Linux 會失敗，`E2E_REQUIRE_RELAY_SANDBOX=1`），漏掉卡片的測試在 Windows 上略過：那裡不執行固定指令，Harness Relay 也就不會要卡片。
 - [在手機上](#在手機上)在 Firefox 中跳過；其中用瀏覽器自己的觸控的測試只在 Chromium 執行（觸控透過它的 DevTools 協定送出）。
 - Chromium 啟動時開著平滑捲動（`--enable-smooth-scrolling`，`playwright.config.ts`），和動畫開著的電腦一樣：GitHub 的 Windows runner 把動畫關了，Chromium 在那裡會讓每次平滑捲動都瞬間完成，[在手機上](#在手機上)就看不到團隊狀態列滑回失敗的成員。

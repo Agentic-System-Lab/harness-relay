@@ -209,7 +209,7 @@ test.describe('the guided tour', () => {
     // Getting a member ready changed since: it tells of the lead member's long-term memory and suggestions, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(tour(page)).toContainText('The lead member keeps long-term memory and suggests topics.');
-    await expect(tour(page)).toContainText('Search settings finds any option.');
+    await expect(tour(page)).toContainText('Search settings finds any setting.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
     await expect(tour(page)).toContainText('local or cloud voice input or attach files');
