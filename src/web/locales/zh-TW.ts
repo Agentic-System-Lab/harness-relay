@@ -1343,9 +1343,15 @@ export const zhTW = {
   message: {
     openImage: (name: string) => `開啟 ${name}`,
     mediaMissing: (path: string) => `⚠ 無法顯示 ${path}`,
+    /** A video or audio file the browser could not play (not there, or not a format it plays). */
+    mediaCantPlay: (path: string) => `⚠ 無法播放 ${path}`,
     download: (name: string) => `下載 ${name}`,
     downloadFolder: (name: string) => `下載 ${name}（ZIP 檔）`,
     downloadMissing: '⚠ 無法下載：這不是資料夾裡的檔案（檔案做好後再點一次）',
+    play: '播放',
+    playName: (name: string) => `播放 ${name}`,
+    hidePlayer: '收合',
+    hidePlayerName: (name: string) => `收合 ${name} 的播放器`,
     actions: (n: number) => `${n} 個動作`,
     thoughts: (n: number) => `${n} 段思考`,
     failed: (n: number) => `${n} 個失敗`,
@@ -2916,6 +2922,7 @@ export const zhTW = {
       site: 'Harness Relay 網站',
       image: (name: string) => `（未附上圖片${name ? `：${name}` : ''}）`,
       video: (name: string) => `（未附上影片${name ? `：${name}` : ''}）`,
+      audio: (name: string) => `（未附上音檔${name ? `：${name}` : ''}）`,
     },
     /** What to do when the GitHub CLI cannot be used (GhHelp). */
     gh: {
@@ -3813,6 +3820,8 @@ export const zhTW = {
     truncated: (n: number) => `項目太多，只列出前 ${n} 項。`,
     pick: '選一個檔案，就能預覽。',
     binary: '這個檔案無法在這裡看。',
+    /** A video or audio file the browser could not play. */
+    cantPlay: '這個檔案無法在這裡播放。',
     listFailed: '沒能打開這個資料夾。',
     fileFailed: '沒能打開這個檔案。',
     /** A file's second line: the member whose turn changed it last, and when (`when`: 剛剛, 5 分鐘前…). */

@@ -1,16 +1,17 @@
-import { memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import { endBareUrls } from '../../shared/links';
-import { fileName, localFilePath, localMediaPath } from '../../shared/media';
+import { fileName, isPlayable, localFilePath, localMediaPath } from '../../shared/media';
 import { findMentions } from '../../shared/mentions';
 import { checkDownload, checkLater, fileClicks, type DownloadState } from '../download';
 import { filePreviewTarget } from '../appPreview';
 import { useT } from '../i18n';
 import { attachmentImage } from '../notebook';
 import { DownloadIcon } from './icons';
-import { LocalMedia } from './LocalMedia';
+import { LocalMedia, MediaPlayer } from './LocalMedia';
 import { MermaidBlock } from './Mermaid';
 
 export { findMentions };
@@ -129,8 +130,8 @@ function transform(node: MdNode, inLink: boolean, opts: RelayOptions): void {
 
 /**
  * Agent output is untrusted. Images become links: loading them would let a prompt-injected agent call
- * any URL. With `media`, images and videos that are files on this computer are kept, to be shown from
- * this app's server. With `files`, links to other files on this computer (a PDF, slides…) are marked
+ * any URL. With `media`, images, videos and audio that are files on this computer are kept, to be shown
+ * from this app's server. With `files`, links to other files on this computer (a PDF, slides…) are marked
  * to be downloaded from this app's server; a browser opens no file: link from a web page, and none
  * on another device. And @mentions of the team (and `@user`) are highlighted in prose, not in code or link text.
  * With `breaks`, every line break in prose is kept (Markdown joins the lines of a paragraph). A bare URL
@@ -195,17 +196,18 @@ export function generativeUiFallbackSource(pre: HtmlNode | undefined): { kind: '
   return undefined;
 }
 
-function GenerativeUiFallback({
-  kind,
-  code,
-  onFixUi,
-  onRetryUi,
-}: {
-  kind: 'relay-ui' | 'relay-html';
-  code: string;
+/**
+ * What a card or canvas that could not be shown offers: asking to fix it, retrying the reply. Given by context,
+ * not to the reply's components, as these change with every turn (Retry only while no one works): a change
+ * of the components would mount every link and image of the reply anew, closing the players opened from them.
+ */
+const UiFallbackActions = createContext<{
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
-}) {
+}>({});
+
+function GenerativeUiFallback({ kind, code }: { kind: 'relay-ui' | 'relay-html'; code: string }) {
+  const { onFixUi, onRetryUi } = useContext(UiFallbackActions);
   const t = useT();
   const g = t.generativeUi;
   const [showRaw, setShowRaw] = useState(false);
@@ -265,6 +267,8 @@ export function tableCellClass(text: string): 'one-line' | 'wrap' {
  * is checked first, so that a file the server cannot hand over says why instead of failing to
  * download. The link stays: a click checks again (the file may have been made since), and downloads
  * once it is there. `initial` is the state before the first check (for tests rendered on the server).
+ * `playSrc`: where the media endpoint serves it, for a video or audio file, which a Play button then
+ * plays under the link.
  */
 export function FileLink({
   href,
@@ -273,6 +277,7 @@ export function FileLink({
   children,
   initial = 'unknown',
   onPreview,
+  playSrc,
 }: {
   href: string;
   path: string;
@@ -280,24 +285,41 @@ export function FileLink({
   children: ReactNode;
   initial?: DownloadState;
   onPreview?: (path: string) => void;
+  playSrc?: string;
 }) {
   const t = useT();
+  const [playing, setPlaying] = useState(false);
+  const [playFailed, setPlayFailed] = useState(false);
+  const player = useRef<HTMLMediaElement>(null);
+  const playerId = useId();
   // The state belongs to one URL: another one (a reference definition still streaming in) starts over.
   const [checked, setChecked] = useState<{ href: string; state: DownloadState }>({ href, state: initial });
   const state = checked.href === href ? checked.state : 'unknown';
-  useEffect(() => checkLater(href, (s) => setChecked({ href, state: s })), [href]);
-  const click = useMemo(
-    () =>
-      fileClicks(
-        () => checkDownload(href),
-        (s) => setChecked({ href, state: s }),
-      ),
-    [href],
-  );
+  // A file found missing closes its player, whose Hide button goes with Play.
+  const checkedNow = (s: DownloadState) => {
+    setChecked({ href, state: s });
+    if (s === 'missing') setPlaying(false);
+  };
+  // checkedNow changes only with href (its state setters stay the same).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => checkLater(href, checkedNow), [href]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const click = useMemo(() => fileClicks(() => checkDownload(href), checkedNow), [href]);
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!click(state, e.currentTarget)) e.preventDefault();
   };
   const name = fileName(path);
+  const togglePlay = () => {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    setPlayFailed(false);
+    flushSync(() => setPlaying(true));
+    // Within the click itself, so that a browser that plays sound only on a gesture (Safari) plays it;
+    // a refusal leaves the player's own play button.
+    player.current?.play().catch(() => undefined);
+  };
 
   return (
     <>
@@ -316,10 +338,32 @@ export function FileLink({
           {t.appPreview.open}
         </button>
       )}
+      {playSrc && state !== 'missing' && (
+        <button
+          className="link-button reply-play-button"
+          type="button"
+          aria-controls={playing ? playerId : undefined}
+          aria-label={playing ? t.message.hidePlayerName(name) : t.message.playName(name)}
+          onClick={togglePlay}
+        >
+          {playing ? t.message.hidePlayer : t.message.play}
+        </button>
+      )}
       {state === 'missing' && (
         <span className="media-missing file-missing" title={path}>
           {' '}
           {t.message.downloadMissing}
+        </span>
+      )}
+      {playSrc && playing && state !== 'missing' && (
+        <span className="reply-player" id={playerId}>
+          {playFailed ? (
+            <span className="media-missing" title={path}>
+              {t.message.mediaCantPlay(path)}
+            </span>
+          ) : (
+            <MediaPlayer ref={player} src={playSrc} path={path} title={name} onError={() => setPlayFailed(true)} />
+          )}
         </span>
       )}
     </>
@@ -331,8 +375,6 @@ function makeComponents(
   downloadBase: string | undefined,
   onPreview?: (path: string) => void,
   attachments?: ReadonlyMap<string, string>,
-  onFixUi?: (kind: 'relay-ui' | 'relay-html') => void,
-  onRetryUi?: () => void,
 ): Components {
   return {
     th: ({ node, ...props }) => <th {...props} className={tableCellClass(node ? textOf(node as HtmlNode) : '')} />,
@@ -341,7 +383,13 @@ function makeComponents(
       // Marked by remarkRelay (only with a download URL): its href would point into this app, or nowhere.
       const file = (node as HtmlNode | undefined)?.properties?.dataFile;
       return typeof file === 'string' && downloadBase ? (
-        <FileLink href={`${downloadBase}?path=${encodeURIComponent(file)}`} path={file} className={className} onPreview={onPreview}>
+        <FileLink
+          href={`${downloadBase}?path=${encodeURIComponent(file)}`}
+          path={file}
+          className={className}
+          onPreview={onPreview}
+          playSrc={mediaBase && isPlayable(file) ? `${mediaBase}?path=${encodeURIComponent(file)}` : undefined}
+        >
           {children}
         </FileLink>
       ) : (
@@ -354,7 +402,7 @@ function makeComponents(
       const mermaid = mermaidSource(node as HtmlNode | undefined);
       if (mermaid !== undefined) return <MermaidBlock code={mermaid} />;
       const uiFallback = generativeUiFallbackSource(node as HtmlNode | undefined);
-      if (uiFallback) return <GenerativeUiFallback kind={uiFallback.kind} code={uiFallback.code} onFixUi={onFixUi} onRetryUi={onRetryUi} />;
+      if (uiFallback) return <GenerativeUiFallback kind={uiFallback.kind} code={uiFallback.code} />;
       return <pre {...props}>{children}</pre>;
     },
     // Only local media and the notebook cell's embedded raster images reach here.
@@ -373,8 +421,8 @@ function makeComponents(
 }
 
 /**
- * `mediaBase`: the URL that serves this message's images and videos (`…/media`); without it, every
- * image is a link. `downloadBase`: the URL that serves the files its links point to (`…/download`);
+ * `mediaBase`: the URL that serves this message's images, videos and audio (`…/media`); without it, every
+ * image is a link, and a link to a video or audio file has no Play button. `downloadBase`: the URL that serves the files its links point to (`…/download`);
  * without it, such a link stays as written. `breaks`: show each line break as it was typed (the user's
  * own messages), instead of joining the lines of a paragraph as Markdown does.
  */
@@ -399,22 +447,26 @@ export const Markdown = memo(function Markdown({
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
 }) {
+  // The same components for as long as these stay the same: a new one mounts what it renders anew.
   const components = useMemo(
-    () => makeComponents(mediaBase, downloadBase, onPreview, attachments, onFixUi, onRetryUi),
-    [mediaBase, downloadBase, onPreview, attachments, onFixUi, onRetryUi],
+    () => makeComponents(mediaBase, downloadBase, onPreview, attachments),
+    [mediaBase, downloadBase, onPreview, attachments],
   );
+  const actions = useMemo(() => ({ onFixUi, onRetryUi }), [onFixUi, onRetryUi]);
   return (
     <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={[
-          remarkGfm,
-          [remarkRelay, { mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }],
-        ]}
-        rehypePlugins={rehypePlugins}
-        components={components}
-      >
-        {text}
-      </ReactMarkdown>
+      <UiFallbackActions.Provider value={actions}>
+        <ReactMarkdown
+          remarkPlugins={[
+            remarkGfm,
+            [remarkRelay, { mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }],
+          ]}
+          rehypePlugins={rehypePlugins}
+          components={components}
+        >
+          {text}
+        </ReactMarkdown>
+      </UiFallbackActions.Provider>
     </div>
   );
 });

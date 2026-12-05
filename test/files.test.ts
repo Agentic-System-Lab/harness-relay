@@ -136,6 +136,18 @@ describe('previewFile', () => {
     for (const git of ['.GIT/HEAD', '.Git/HEAD', 'Docs/.git/config']) expect(() => previewFile(project, git), git).toThrow(notFound);
   });
 
+  it('marks videos and audio files to be played, by their extension', () => {
+    const media = join(root, 'media');
+    mkdirSync(media, { recursive: true });
+    for (const name of ['clip.mp4', 'voice.MP3', 'take.m4a', 'tone.wav', 'song.flac', 'note.opus']) writeFileSync(join(media, name), 'ID3');
+    expect(previewFile(media, 'clip.mp4')).toMatchObject({ kind: 'video' });
+    for (const name of ['voice.MP3', 'take.m4a', 'tone.wav', 'song.flac', 'note.opus']) {
+      expect(previewFile(media, name), name).toMatchObject({ kind: 'audio' });
+      expect(previewFile(media, name).text, name).toBeUndefined();
+      expect(mediaInRoot(media, name), name).toBe(join(media, name));
+    }
+  });
+
   it('cuts a long file at the limit without a broken character', () => {
     const text = '中'.repeat(FILE_LIMITS.maxPreviewBytes / 3 + 10);
     writeFileSync(join(project, 'long.txt'), text);

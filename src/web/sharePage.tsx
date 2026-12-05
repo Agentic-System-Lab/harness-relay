@@ -260,7 +260,10 @@ function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[
     }
     return plan;
   });
+  // A player opened from a link to a video or audio file is this browser's own: the link stays.
+  root.querySelectorAll('.reply-player').forEach((p) => p.remove());
   root.querySelectorAll('video').forEach((v) => v.replaceWith(placeholder(t.share.page.video(v.title || ''))));
+  root.querySelectorAll('audio').forEach((a) => a.replaceWith(placeholder(t.share.page.audio(a.title || ''))));
   // A reply that was only tool calls and thinking says nothing now.
   root.querySelectorAll('.msg-agent').forEach((m) => {
     const body = m.querySelector('.msg-body');

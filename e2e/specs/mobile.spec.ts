@@ -22,6 +22,7 @@ import {
   TURN_MS,
 } from '../support/app';
 import { logged, withClis } from '../support/clis';
+import { toneWav } from '../support/media';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
@@ -1402,6 +1403,47 @@ test.describe('on a phone', () => {
         expect(parts.inside).toBe(true);
       });
     });
+
+  test("Play beside a list's last link takes the tap over the reply's icons, and its player fits the phone", async ({ page, relay }) => {
+    writeFileSync(join(relay.workDir, 'heidi.wav'), toneWav(2));
+    writeFileSync(join(relay.workDir, 'kate.wav'), toneWav(2));
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await composer(page).fill('Clips [Heidi](heidi.wav) [Kate](kate.wav) e2e:links');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    const reply = await finishedReply(page, 'Claude');
+    const last = reply.locator('.markdown > ul > li').last();
+    const play = last.getByRole('button', { name: 'Play kate.wav' });
+    // On the reply's last line, within the reach its icons have by touch (16px up from their row).
+    const at = (await play.boundingBox())!;
+    const icons = await reply
+      .locator('.msg-actions .icon-action')
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+    expect(icons.some((i) => at.x < i.right && i.left < at.x + at.width && i.top - 16 < at.y + at.height)).toBe(true);
+    await play.tap();
+    const player = last.locator('.reply-player audio');
+    await expect.poll(() => player.evaluate((a: HTMLAudioElement) => !a.paused && a.currentTime > 0), { timeout: 10_000 }).toBe(true);
+    // The player under it, the reply's last thing, takes a tap at its foot over the icons' reach too.
+    const iconsNow = await reply
+      .locator('.msg-actions .icon-action')
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left + e.getBoundingClientRect().width / 2));
+    const foot = await player.evaluate((a, xs) => {
+      const r = a.getBoundingClientRect();
+      return xs
+        .filter((x) => r.left < x && x < r.right)
+        .map((x) => {
+          const hit = document.elementFromPoint(x, r.bottom - 1);
+          return hit === a || a.contains(hit);
+        });
+    }, iconsNow);
+    expect(foot.length).toBeGreaterThan(0);
+    expect(foot).not.toContain(false);
+    // The player stays inside the reply, and nothing scrolls sideways.
+    const [box, body] = [(await player.boundingBox())!, (await reply.locator('.markdown').boundingBox())!];
+    expect(box.x + box.width).toBeLessThanOrEqual(body.x + body.width + 0.5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await last.getByRole('button', { name: 'Hide player for kate.wav' }).tap();
+    await expect(last.locator('.reply-player')).toHaveCount(0);
+  });
 
   test('a row is added to a CSV file from Files by touch, and nothing scrolls sideways', async ({ page, relay }) => {
     writeFileSync(

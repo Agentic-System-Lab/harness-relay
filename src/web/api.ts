@@ -597,7 +597,7 @@ export const api = {
   /** Take back a message still waiting to be delivered; returns it. */
   withdraw: (id: string, messageId: string) => request<ChatMessage>('DELETE', `/api/conversations/${id}/queue/${messageId}`),
   attachmentUrl: (convId: string, attachmentId: string) => `/api/conversations/${convId}/attachments/${attachmentId}`,
-  /** Serves the images and videos a message embeds; add `?path=`. */
+  /** Serves the images, videos and audio a message embeds or plays; add `?path=`. */
   mediaBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/media`,
   /** Downloads the files a message links to; add `?path=`. */
   downloadBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/download`,

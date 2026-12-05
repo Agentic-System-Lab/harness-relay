@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { withholdFile } from '../src/server/db';
-import { pageReferences, previewFileResponse, previewPrivatePath, previewSnapshot, resolvePageReference } from '../src/server/previewFiles';
+import {
+  isPreviewAsset,
+  pageReferences,
+  previewFileResponse,
+  previewPrivatePath,
+  previewSnapshot,
+  resolvePageReference,
+} from '../src/server/previewFiles';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-preview-files-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -392,6 +399,22 @@ describe('public preview files', () => {
     const head = get('/', 'HEAD');
     expect(head.status).toBe(200);
     expect(await head.text()).toBe('');
+  });
+
+  it("takes a page's images and videos as the chat shows them, but only the audio it always took (not every kind a reply plays)", () => {
+    for (const path of ['img/logo.png', 'media/intro.webm', 'sounds/click.mp3', 'sounds/hit.ogg', 'sounds/beep.wav']) {
+      expect(isPreviewAsset(path), path).toBe(true);
+    }
+    for (const path of [
+      'sounds/take.m4a',
+      'sounds/take.aac',
+      'sounds/take.flac',
+      'sounds/take.opus',
+      'sounds/take.oga',
+      'sounds/take.weba',
+    ]) {
+      expect(isPreviewAsset(path), path).toBe(false);
+    }
   });
 
   it('rejects methods and paths outside the public asset allowlist, even if the map contains them', () => {

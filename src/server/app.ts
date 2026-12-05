@@ -2941,8 +2941,9 @@ export function createApp({
     });
   });
 
-  // An image or video a reply embeds, e.g. ![chart](out/chart.png): only media files inside the
-  // working directory (or the agent's worktree, or the attachments), served so they never run here.
+  // An image, video or audio file a reply embeds, e.g. ![chart](out/chart.png), or plays from a link
+  // to it: only media files inside the working directory (or the agent's worktree, or the
+  // attachments), served so they never run here.
   app.get('/api/conversations/:id/messages/:messageId/media', async (c) => {
     const conv = getConv(c.req.param('id'));
     const msg = conv.messages.find((m) => m.id === c.req.param('messageId'));
@@ -3262,7 +3263,7 @@ export function createApp({
     return c.json(previewFile(rootPath(roots, root), path));
   });
 
-  // Images and videos only, served like the media endpoint; text comes as JSON from /preview.
+  // Images, videos and audio only, served like the media endpoint; text comes as JSON from /preview.
   filesGet('/files/raw', (c) => {
     const { roots, root, path } = fileTarget(c);
     return sendFile(c, mediaInRoot(rootPath(roots, root), path));
@@ -3363,7 +3364,7 @@ export function createApp({
   });
 
   /**
-   * An image or video to show, or (`download`) any file to save, so that it can never run in this
+   * An image, video or audio file to show, or (`download`) any file to save, so that it can never run in this
    * origin: a download has no type the browser could render, and both are sandboxed.
    */
   async function sendFile(c: Context, file: string, download = false): Promise<Response> {
