@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useT } from '../i18n';
 
-const sections = ['overview', 'pending', 'board', 'threads', 'messages'] as const;
+const sections = ['overview', 'pending', 'threads', 'board', 'messages'] as const;
 type Section = (typeof sections)[number];
 
 export function ProjectSectionNav({ id, page }: { id: string; page: RefObject<HTMLDivElement | null> }) {
   const k = useT().taskGroup;
-  const labels = { overview: k.overview, pending: k.pendingNav, board: k.board, threads: k.threads, messages: k.messagesNav };
+  const labels = { overview: k.overview, pending: k.pendingNav, threads: k.threads, board: k.board, messages: k.messagesNav };
   const nav = useRef<HTMLElement>(null);
   const destination = useRef<number | null>(null);
   const [current, setCurrent] = useState<Section>('overview');

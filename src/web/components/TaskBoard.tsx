@@ -380,42 +380,6 @@ export function TaskBoard({ id, conversations, seen }: Props) {
             />
           )}
 
-          <section className="task-section" aria-labelledby={`${id}-board`}>
-            <div className="task-section-head task-card-section-head">
-              <h2 id={`${id}-board`} tabIndex={-1}>
-                {k.board}
-              </h2>
-              <button
-                type="button"
-                className="ghost task-card-disclosure"
-                aria-expanded={addingCard}
-                aria-controls={`${id}-add-card`}
-                onClick={() => setAddingCard(!addingCard)}
-              >
-                {!addingCard && <PlusIcon size={14} />} {addingCard ? k.hideCardForm : k.addCard}
-              </button>
-            </div>
-            <div id={`${id}-add-card`} className={addingCard ? undefined : 'task-card-form-folded'}>
-              <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
-            </div>
-            <CardBrowser key={board.groupId} cards={board.cards} threads={threads} titleOf={titleOf}>
-              {(card, onEdit) => (
-                <CardItem
-                  key={card.id}
-                  card={card}
-                  onEdit={onEdit}
-                  formatTime={cardTime.format}
-                  threads={threads}
-                  threadTitle={titleOf(card.threadId)}
-                  onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
-                  onDelete={() => {
-                    if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
-                  }}
-                />
-              )}
-            </CardBrowser>
-          </section>
-
           <section className="task-section" aria-labelledby={`${id}-threads`}>
             <div className="task-section-head task-section-head-action">
               <div>
@@ -461,6 +425,42 @@ export function TaskBoard({ id, conversations, seen }: Props) {
             ) : (
               <p className="task-empty">{k.noThreads}</p>
             )}
+          </section>
+
+          <section className="task-section" aria-labelledby={`${id}-board`}>
+            <div className="task-section-head task-card-section-head">
+              <h2 id={`${id}-board`} tabIndex={-1}>
+                {k.board}
+              </h2>
+              <button
+                type="button"
+                className="ghost task-card-disclosure"
+                aria-expanded={addingCard}
+                aria-controls={`${id}-add-card`}
+                onClick={() => setAddingCard(!addingCard)}
+              >
+                {!addingCard && <PlusIcon size={14} />} {addingCard ? k.hideCardForm : k.addCard}
+              </button>
+            </div>
+            <div id={`${id}-add-card`} className={addingCard ? undefined : 'task-card-form-folded'}>
+              <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
+            </div>
+            <CardBrowser key={board.groupId} cards={board.cards} threads={threads} titleOf={titleOf}>
+              {(card, onEdit) => (
+                <CardItem
+                  key={card.id}
+                  card={card}
+                  onEdit={onEdit}
+                  formatTime={cardTime.format}
+                  threads={threads}
+                  threadTitle={titleOf(card.threadId)}
+                  onChange={(change) => act(() => api.updateTaskCard(id, card.id, change))}
+                  onDelete={() => {
+                    if (confirm(k.confirmDeleteCard(card.title))) void act(() => api.deleteTaskCard(id, card.id));
+                  }}
+                />
+              )}
+            </CardBrowser>
           </section>
 
           <ProjectMessages key={board.groupId} id={board.groupId} recent={board.messages} pending={board.pendingForUser} titleOf={titleOf}>
