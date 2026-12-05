@@ -4278,7 +4278,12 @@ export class Orchestrator {
       previous?.length === threads.length &&
       threads.every((thread, i) => {
         const old = previous[i]!;
-        return thread.title === old.title && thread.purpose === old.purpose && thread.message === old.message;
+        return (
+          thread.title === old.title &&
+          thread.purpose === old.purpose &&
+          thread.message === old.message &&
+          (thread.dependsOn ?? []).join('\n') === (old.dependsOn ?? []).join('\n')
+        );
       });
     if (prior?.launch?.complete) {
       if (same) return prior.launch.ids;
@@ -4344,10 +4349,11 @@ export class Orchestrator {
       settings = validateSettings({ ...base, permission: 'read-only' }, where);
     }
     const now = Date.now();
-    return threads.map((thread) => ({
+    return threads.map((thread, index) => ({
       id: randomUUID(),
       title: thread.title,
-      createdAt: now,
+      // A millisecond apart, the plan's first the oldest: the board and the map list them in the plan's order.
+      createdAt: now - (threads.length - 1 - index),
       updatedAt: now,
       agents: [],
       settings: structuredClone(settings),

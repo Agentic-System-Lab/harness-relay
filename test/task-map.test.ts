@@ -1,0 +1,417 @@
+/*
+ * The project board's map of tasks (src/web/taskMap.ts): which relations it draws between tasks, where it puts
+ * each task (layers, the order in each, waypoints for the lines that pass a layer, lanes in one column), the
+ * lines' shapes and arrows from the tasks' boxes, and the view remembered in this browser.
+ */
+import { describe, expect, it } from 'vitest';
+import type { ConversationSummary, TaskCard, TaskLink } from '../src/shared/types';
+import {
+  ARROW,
+  MAP_SIZES,
+  TASK_VIEW_KEY,
+  arrowPath,
+  isWaypoint,
+  laneSpacing,
+  lastTaskView,
+  mapColumnsFit,
+  mapLines,
+  relationsOf,
+  rememberTaskView,
+  stackGutter,
+  stackLanes,
+  taskMapLayout,
+  taskRelations,
+  type Box,
+  type MapEdge,
+  type TaskRelation,
+} from '../src/web/taskMap';
+
+const thread = (id: string, over: Partial<ConversationSummary> = {}): Pick<ConversationSummary, 'id' | 'createdAt' | 'branchFrom'> => ({
+  id,
+  createdAt: Number(id.replace(/\D/g, '')) || 1,
+  ...over,
+});
+const link = (from: string, to: string, count: number, first: number, last = first): TaskLink => ({ from, to, count, first, last });
+const card = (id: string, over: Partial<TaskCard>): TaskCard => ({
+  id,
+  title: id,
+  status: 'todo',
+  author: { kind: 'user' },
+  createdAt: 1,
+  updatedAt: 1,
+  ...over,
+});
+const agent = (threadId: string) => ({ kind: 'agent' as const, name: 'Ann', threadId });
+/** Messages only, `from` to `to`, at `first`. */
+const rel = (from: string, to: string, first: number, over: Partial<TaskRelation> = {}): TaskRelation => ({
+  from,
+  to,
+  messages: 1,
+  cards: 0,
+  branch: false,
+  depends: false,
+  first,
+  last: first,
+  ...over,
+});
+
+/** How many pairs of lines cross between two neighbouring layers (lines between them only). */
+function crossings(layers: string[][], edges: MapEdge[]): number {
+  let n = 0;
+  for (let i = 0; i + 1 < layers.length; i++) {
+    const at = (id: string, layer: number) => layers[layer]!.indexOf(id);
+    const segments: [number, number][] = [];
+    for (const e of edges) {
+      const chain = [e.from, ...(e.via ?? []), e.to];
+      for (let k = 1; k < chain.length; k++) {
+        const [a, b] = [at(chain[k - 1]!, i), at(chain[k]!, i + 1)];
+        if (a >= 0 && b >= 0) segments.push([a, b]);
+      }
+    }
+    for (const [a, b] of segments) for (const [c, d] of segments) if (a < c && b > d) n++;
+  }
+  return n;
+}
+
+describe('the relations between a project’s tasks', () => {
+  const threads = ['t1', 't2', 't3', 't4'].map((id) => thread(id));
+
+  it('counts the messages sent by name, one relation for each way between two tasks, the earliest first', () => {
+    const relations = taskRelations(threads, [link('t2', 't3', 2, 50, 70), link('t1', 't2', 3, 10, 40), link('t2', 't1', 1, 20)], []);
+    expect(relations).toEqual([
+      { from: 't1', to: 't2', messages: 3, cards: 0, branch: false, depends: false, first: 10, last: 40 },
+      { from: 't2', to: 't1', messages: 1, cards: 0, branch: false, depends: false, first: 20, last: 20 },
+      { from: 't2', to: 't3', messages: 2, cards: 0, branch: false, depends: false, first: 50, last: 70 },
+    ]);
+  });
+
+  it('counts a card a task’s members added or last changed for another task, once for each of them: its author as of when it was added, another as of its last change', () => {
+    const cards = [
+      // Added by t1's members for t2, then changed by t3's: both reached t2.
+      card('c1', { threadId: 't2', author: agent('t1'), source: { threadId: 't3', messageId: 'm' }, createdAt: 5, updatedAt: 9 }),
+      // Added and changed by t1's members, for t2: one card.
+      card('c2', { threadId: 't2', author: agent('t1'), source: { threadId: 't1', messageId: 'm' }, createdAt: 6, updatedAt: 7 }),
+      // Its own, the user's, nobody's, or a task's no longer in the project: none.
+      card('c3', { threadId: 't2', author: agent('t2') }),
+      card('c4', { threadId: 't2' }),
+      card('c5', { author: agent('t1') }),
+      card('c6', { threadId: 't2', author: agent('gone') }),
+    ];
+    expect(taskRelations(threads, [link('t1', 't2', 1, 1)], cards)).toEqual([
+      { from: 't1', to: 't2', messages: 1, cards: 2, branch: false, depends: false, first: 1, last: 6 },
+      // t3 changed it after it was added: never as early as t1's adding it.
+      { from: 't3', to: 't2', messages: 0, cards: 1, branch: false, depends: false, first: 9, last: 9 },
+    ]);
+    // The user's later change of a card (moved to Done, renamed: its updatedAt) moves no author's line.
+    const moved = cards.map((c) => (c.id === 'c1' ? c : { ...c, updatedAt: 1000 }));
+    expect(taskRelations(threads, [link('t1', 't2', 1, 1)], moved)).toEqual(taskRelations(threads, [link('t1', 't2', 1, 1)], cards));
+  });
+
+  it('draws what each task depends on, from the task it depends on, as of when it was made, and only between tasks of the project', () => {
+    const made = [thread('t1'), thread('t2', { createdAt: 20 }), thread('t3', { createdAt: 30 })];
+    const depends = new Map([
+      ['t2', ['t1']],
+      ['t3', ['t1', 't2', 'gone', 't3']],
+    ]);
+    expect(taskRelations(made, [link('t1', 't2', 2, 25)], [], depends)).toEqual([
+      { from: 't1', to: 't2', messages: 2, cards: 0, branch: false, depends: true, first: 20, last: 25 },
+      { from: 't1', to: 't3', messages: 0, cards: 0, branch: false, depends: true, first: 30, last: 30 },
+      { from: 't2', to: 't3', messages: 0, cards: 0, branch: false, depends: true, first: 30, last: 30 },
+    ]);
+  });
+
+  it('draws a branch from the chat it came from, but not one that started a topic of its own', () => {
+    const branched = [
+      thread('t1'),
+      thread('t2', { createdAt: 30, branchFrom: { id: 't1', title: 'T1' } }),
+      thread('t3', { createdAt: 40, branchFrom: { id: 't1', title: 'T1', independent: true } }),
+      thread('t4', { createdAt: 50, branchFrom: { id: 'elsewhere', title: 'Out' } }),
+    ];
+    expect(taskRelations(branched, [], [])).toEqual([
+      { from: 't1', to: 't2', messages: 0, cards: 0, branch: true, depends: false, first: 30, last: 30 },
+    ]);
+  });
+
+  it('leaves out a task no longer in the project, and a task’s messages to itself', () => {
+    expect(taskRelations(threads, [link('t1', 'gone', 4, 1), link('gone', 't1', 1, 1), link('t1', 't1', 2, 1)], [])).toEqual([]);
+  });
+
+  it('lists one task’s relations each way, the latest first, but not a dependency alone', () => {
+    const relations = [
+      rel('a', 'b', 1, { last: 5 }),
+      rel('a', 'c', 2, { last: 9 }),
+      rel('c', 'a', 3),
+      rel('b', 'c', 4),
+      rel('d', 'a', 5, { messages: 0, depends: true }),
+      rel('a', 'e', 6, { messages: 0, depends: true, cards: 1 }),
+    ];
+    expect(relationsOf('a', relations)).toEqual({ sends: [relations[1], relations[5], relations[0]], receives: [relations[2]] });
+    expect(relationsOf('z', relations)).toEqual({ sends: [], receives: [] });
+  });
+});
+
+describe('the map’s layout', () => {
+  it('puts each task after those that reached it, and lists apart the tasks that reached none', () => {
+    const layout = taskMapLayout(['a', 'b', 'c', 'd'], [rel('a', 'b', 1), rel('b', 'c', 2)]);
+    expect(layout.layers).toEqual([['a'], ['b'], ['c']]);
+    expect(layout.unlinked).toEqual(['d']);
+    expect(layout.edges.map((e) => `${e.from}>${e.to}`)).toEqual(['a>b', 'b>c']);
+  });
+
+  it('draws one line for two tasks that reached each other, from the one that reached the other first', () => {
+    const there = rel('a', 'b', 20);
+    const back = rel('b', 'a', 10);
+    const { layers, edges } = taskMapLayout(['a', 'b'], [back, there]);
+    expect(edges).toEqual([{ from: 'b', to: 'a', forward: back, back: there }]);
+    expect(layers).toEqual([['b'], ['a']]);
+  });
+
+  it('draws a branch from the chat it came from, even after a message the other way', () => {
+    const message = rel('b', 'a', 1);
+    const branch = rel('a', 'b', 5, { messages: 0, branch: true });
+    expect(taskMapLayout(['a', 'b'], [message, branch]).edges).toEqual([{ from: 'a', to: 'b', forward: branch, back: message }]);
+  });
+
+  it('draws a dependency from the task depended on, even after a branch and a message the other way', () => {
+    const message = rel('b', 'a', 1);
+    const branch = rel('b', 'a', 2, { messages: 0, branch: true });
+    const depends = rel('a', 'b', 9, { messages: 0, depends: true });
+    expect(taskMapLayout(['a', 'b'], [message, depends]).edges).toEqual([{ from: 'a', to: 'b', forward: depends, back: message }]);
+    expect(taskMapLayout(['a', 'b'], [branch, depends]).edges).toEqual([{ from: 'a', to: 'b', forward: depends, back: branch }]);
+  });
+
+  it('places the dependencies first and never turns one: a message that would close a loop with them is turned instead', () => {
+    // a → b → c by messages, then a depends on c (c → a): the line b → c is the one turned.
+    const ab = rel('a', 'b', 1);
+    const bc = rel('b', 'c', 2);
+    const ca = rel('c', 'a', 3, { messages: 0, depends: true });
+    const { layers, edges } = taskMapLayout(['a', 'b', 'c'], [ab, bc, ca]);
+    expect(edges.map((e) => `${e.from}>${e.to}`).sort()).toEqual(['a>b', 'c>a', 'c>b']);
+    expect(edges.find((e) => e.from === 'c' && e.to === 'a')!.forward).toBe(ca);
+    const turned = edges.find((e) => e.from === 'c' && e.to === 'b')!;
+    expect(turned.forward).toBeUndefined();
+    expect(turned.back).toBe(bc);
+    // c → b passes a's layer through a gap.
+    expect(layers.map((ids) => ids.filter((id) => !isWaypoint(id)))).toEqual([['c'], ['a'], ['b']]);
+    expect(turned.via).toHaveLength(1);
+  });
+
+  it('draws the line that would close a loop the other way, so every line goes to a later layer', () => {
+    const relations = [rel('a', 'b', 1), rel('b', 'c', 2), rel('c', 'a', 3)];
+    const { layers, edges } = taskMapLayout(['a', 'b', 'c'], relations);
+    const layerOf = (id: string) => layers.findIndex((ids) => ids.includes(id));
+    const closing = edges.find((e) => e.from === 'a' && e.to === 'c')!;
+    expect(closing.back).toBe(relations[2]);
+    expect(closing.forward).toBeUndefined();
+    for (const e of edges) expect(layerOf(e.from)).toBeLessThan(layerOf(e.to));
+  });
+
+  it('moves a task that only reached others up to just before the first of them', () => {
+    // x reached only d, which comes after a → b → c: x goes in c's layer, not in a's.
+    const { layers } = taskMapLayout(['a', 'b', 'c', 'd', 'x'], [rel('a', 'b', 1), rel('b', 'c', 2), rel('c', 'd', 3), rel('x', 'd', 4)]);
+    expect(layers).toEqual([['a'], ['b'], ['c', 'x'], ['d']]);
+  });
+
+  it('passes a line through a waypoint in each layer between its tasks', () => {
+    const { layers, edges } = taskMapLayout(['a', 'b', 'c', 'd'], [rel('a', 'b', 1), rel('b', 'c', 2), rel('c', 'd', 3), rel('a', 'd', 4)]);
+    const long = edges.find((e) => e.from === 'a' && e.to === 'd')!;
+    expect(long.via).toHaveLength(2);
+    expect(long.via!.every(isWaypoint)).toBe(true);
+    expect(layers[1]).toContain(long.via![0]);
+    expect(layers[2]).toContain(long.via![1]);
+    expect(edges.filter((e) => e !== long).every((e) => !e.via)).toBe(true);
+    expect(['a', 'b', 'c', 'd'].some(isWaypoint)).toBe(false);
+  });
+
+  it('orders each layer so that lines do not cross where they need not, the same way each time', () => {
+    // In the project's order, a1 → b2 and a2 → b1 would cross.
+    const relations = [rel('a1', 'b2', 1), rel('a2', 'b1', 2), rel('a3', 'b3', 3)];
+    const order = ['a1', 'a2', 'a3', 'b1', 'b2', 'b3'];
+    const layout = taskMapLayout(order, relations);
+    expect(crossings(layout.layers, layout.edges)).toBe(0);
+    expect(taskMapLayout(order, relations)).toEqual(layout);
+  });
+
+  it('keeps the project’s order among tasks with nothing to choose between them', () => {
+    expect(taskMapLayout(['a', 'b', 'c'], [rel('a', 'c', 1), rel('b', 'c', 2)]).layers).toEqual([['a', 'b'], ['c']]);
+  });
+
+  it('has nothing to draw without relations, or with relations of tasks no longer in it', () => {
+    expect(taskMapLayout(['a', 'b'], [])).toEqual({ layers: [], unlinked: ['a', 'b'], edges: [] });
+    expect(taskMapLayout(['a'], [rel('a', 'gone', 1)])).toEqual({ layers: [], unlinked: ['a'], edges: [] });
+  });
+});
+
+describe('the map’s width', () => {
+  it('shows its layers in columns only where each fits at its narrowest, else in one column', () => {
+    const { column, gap } = MAP_SIZES;
+    expect(mapColumnsFit(3 * column + 2 * gap, 3)).toBe(true);
+    expect(mapColumnsFit(3 * column + 2 * gap - 1, 3)).toBe(false);
+    expect(mapColumnsFit(320, 2)).toBe(false);
+  });
+
+  it('gives each line in one column a lane: nested lines apart, the shorter nearer, lines that meet at a task apart', () => {
+    const rows = ['a', 'b', 'c', 'd', 'e'];
+    const edges: MapEdge[] = [
+      { from: 'a', to: 'e' },
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'd', to: 'e' },
+    ];
+    // a–b and d–e share the nearest lane (they never run beside the same task); b–c meets a–b at b, so it moves out.
+    expect(stackLanes(rows, edges)).toEqual({ lanes: [2, 0, 1, 0], count: 3 });
+    expect(stackLanes(rows, [])).toEqual({ lanes: [], count: 0 });
+  });
+
+  it('narrows the room between lanes when there are many', () => {
+    expect(laneSpacing(1)).toBe(MAP_SIZES.lane);
+    expect(laneSpacing(4)).toBe(MAP_SIZES.lane);
+    expect(laneSpacing(13)).toBe(MAP_SIZES.maxLanes / 12);
+    expect(stackGutter(1)).toBe(ARROW + 6 + 4);
+    expect(stackGutter(13)).toBe(ARROW + 6 + MAP_SIZES.maxLanes + 4);
+  });
+});
+
+describe('the map’s lines', () => {
+  const box = (left: number, top: number, width = 100, height = 60): Box => ({ left, top, right: left + width, bottom: top + height });
+
+  it('in columns, curves from the right of the upstream task to the left of the downstream one, its arrows into each that received', () => {
+    const boxes = new Map([
+      ['a', box(0, 0)],
+      ['b', box(200, 0)],
+    ]);
+    const [one] = mapLines('columns', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1) }]);
+    expect(one).toEqual({
+      from: 'a',
+      to: 'b',
+      d: `M100 30 C146.5 30 146.5 30 ${200 - ARROW} 30`,
+      arrows: [{ x: 200, y: 30, dir: 1 }],
+      weight: 1,
+      dashed: false,
+      dotted: false,
+    });
+    const [both] = mapLines('columns', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), back: rel('b', 'a', 2) }]);
+    expect(both!.d.startsWith(`M${100 + ARROW} 30 `)).toBe(true);
+    expect(both!.arrows).toEqual([
+      { x: 200, y: 30, dir: 1 },
+      { x: 100, y: 30, dir: -1 },
+    ]);
+  });
+
+  it('shares a task’s side between its lines, in the order of where they go', () => {
+    const boxes = new Map([
+      ['a', box(0, 0, 100, 90)],
+      ['low', box(200, 200)],
+      ['high', box(200, -200)],
+    ]);
+    const lines = mapLines('columns', boxes, [
+      { from: 'a', to: 'low', forward: rel('a', 'low', 1) },
+      { from: 'a', to: 'high', forward: rel('a', 'high', 2) },
+    ]);
+    // The line going up leaves from higher on the side.
+    expect(lines.map((l) => l.d.split(' ').slice(0, 2).join(' '))).toEqual(['M100 60', 'M100 30']);
+  });
+
+  it('runs a line straight across each waypoint, level where it meets it', () => {
+    const boxes = new Map([
+      ['a', box(0, 0)],
+      ['w', box(200, 100, 100, 8)],
+      ['b', box(400, 0)],
+    ]);
+    const [line] = mapLines('columns', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), via: ['w'] }]);
+    expect(line!.d).toBe(`M100 30 C150 30 150 104 200 104 H300 C346.5 104 346.5 30 ${400 - ARROW} 30`);
+  });
+
+  it('in one column, goes out of each task’s left side to its lane, its arrows pointing in at both', () => {
+    const boxes = new Map([
+      ['a', box(40, 0)],
+      ['b', box(40, 100)],
+    ]);
+    const [line] = mapLines('stack', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), back: rel('b', 'a', 2) }], [1], 2);
+    const lane = 40 - ARROW - 6 - MAP_SIZES.lane;
+    expect(line!.d).toBe(`M${40 - ARROW} 30 H${lane + 6} Q${lane} 30 ${lane} 36 V124 Q${lane} 130 ${lane + 6} 130 H${40 - ARROW}`);
+    expect(line!.arrows).toEqual([
+      { x: 40, y: 130, dir: 1 },
+      { x: 40, y: 30, dir: 1 },
+    ]);
+  });
+
+  it('is thicker the more went between two tasks, and dashed when nothing but a branch did', () => {
+    const boxes = new Map([
+      ['a', box(0, 0)],
+      ['b', box(200, 0)],
+    ]);
+    const weight = (forward: Partial<TaskRelation>, back?: Partial<TaskRelation>) =>
+      mapLines('columns', boxes, [
+        { from: 'a', to: 'b', forward: rel('a', 'b', 1, forward), ...(back ? { back: rel('b', 'a', 1, back) } : {}) },
+      ])[0]!;
+    expect(weight({ messages: 2 }).weight).toBe(1);
+    expect(weight({ messages: 1, cards: 1 }, { messages: 1 }).weight).toBe(2);
+    expect(weight({ messages: 9, branch: true }).weight).toBe(3);
+    expect(weight({ messages: 0, branch: true }).dashed).toBe(true);
+    expect(weight({ messages: 0, branch: true }, { messages: 1 }).dashed).toBe(false);
+  });
+
+  it('is dotted when one task depends on the other and nothing went between them yet, and not once something did', () => {
+    const boxes = new Map([
+      ['a', box(0, 0)],
+      ['b', box(200, 0)],
+    ]);
+    const line = (forward: Partial<TaskRelation>, back?: Partial<TaskRelation>) =>
+      mapLines('columns', boxes, [
+        { from: 'a', to: 'b', forward: rel('a', 'b', 1, forward), ...(back ? { back: rel('b', 'a', 1, back) } : {}) },
+      ])[0]!;
+    const waiting = line({ messages: 0, depends: true });
+    expect([waiting.dotted, waiting.dashed, waiting.weight]).toEqual([true, false, 1]);
+    // Its arrow points to the task that waits.
+    expect(waiting.arrows).toHaveLength(1);
+    expect(line({ messages: 2, depends: true }).dotted).toBe(false);
+    expect(line({ messages: 0, depends: true }, { messages: 1 }).dotted).toBe(false);
+    expect(line({ messages: 0, depends: true }, { messages: 0, cards: 1 }).dotted).toBe(false);
+    const branched = line({ messages: 0, depends: true, branch: true });
+    expect([branched.dotted, branched.dashed]).toEqual([false, true]);
+  });
+
+  it('draws nothing for a line whose task is not on the page', () => {
+    expect(mapLines('columns', new Map([['a', box(0, 0)]]), [{ from: 'a', to: 'b' }])).toEqual([]);
+  });
+
+  it('draws an arrowhead with its tip on the task’s edge', () => {
+    expect(arrowPath({ x: 50, y: 10, dir: 1 })).toBe(`M50 10 L${50 - ARROW} 6 L${50 - ARROW} 14 Z`);
+    expect(arrowPath({ x: 50, y: 10, dir: -1 })).toBe(`M50 10 L${50 + ARROW} 6 L${50 + ARROW} 14 Z`);
+  });
+});
+
+describe('the view the board’s tasks show in', () => {
+  const storage = () => {
+    const saved = new Map<string, string>();
+    return { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), saved };
+  };
+
+  it('is the list until the map is chosen, and then the map in this browser', () => {
+    const store = storage();
+    expect(lastTaskView(store)).toBe('list');
+    rememberTaskView('map', store);
+    expect(store.saved.get(TASK_VIEW_KEY)).toBe('map');
+    expect(lastTaskView(store)).toBe('map');
+    rememberTaskView('list', store);
+    expect(lastTaskView(store)).toBe('list');
+  });
+
+  it('is the list when the browser keeps nothing, or something else', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+    };
+    expect(lastTaskView(broken)).toBe('list');
+    expect(() => rememberTaskView('map', broken)).not.toThrow();
+    expect(lastTaskView(undefined)).toBe('list');
+    const odd = storage();
+    odd.setItem(TASK_VIEW_KEY, 'grid');
+    expect(lastTaskView(odd)).toBe('list');
+  });
+});

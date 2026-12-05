@@ -253,6 +253,47 @@ def Laws.scheduled_new_chat_never_joins_project():
 def Laws.agent_never_overwrites_user_owned_field():
   {==}
 
+def Laws.agent_reply_never_sets_depends():
+  {==}
+
+def Laws.depends_never_closes_loop(p, w):
+  match p:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.depends_only_within_project(l, w):
+  {==}
+
+def Laws.depends_bounded(p, l):
+  match p l:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.leaving_task_drops_its_depends(other, kept):
+  {==}
+
+def Laws.leaving_prerequisite_drops_depends(other, kept):
+  match other:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.plain_group_drops_depends(a, b):
+  match a b:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
 def Laws.project_chat_never_writes_root():
   {==}
 

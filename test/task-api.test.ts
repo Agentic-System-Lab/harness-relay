@@ -579,6 +579,44 @@ describe('task groups API', () => {
     expect((await json<TaskBoard>(await get(base))).messages).toEqual(history.slice(-messagesShown));
   });
 
+  it('counts the messages each task sent another by name for the map, over every kept message, only between tasks in the project', async () => {
+    const project = await taskGroup();
+    const other = await taskGroup('Other project');
+    for (const [id, title] of [
+      ['m1', 'Research'],
+      ['m2', 'Plan'],
+      ['m3', 'Build'],
+      ['m4', 'Leaving'],
+    ] as const) {
+      conv(id, title);
+      store.moveToGroup(id, project.id);
+    }
+    const from = (id: string) => ({ threadId: id, title: id, name: 'Ann' });
+    const to = (id: string) => ({ threadId: id, title: id });
+    // More than the board shows: the counts take them all.
+    const { messagesShown } = TASK_LIMITS;
+    for (let n = 0; n < messagesShown; n++) store.addTaskMessage(project.id, { from: from('m1'), to: to('m2'), text: 'notes' }, 1_000 + n);
+    store.addTaskMessage(project.id, { from: from('m2'), to: to('m3'), text: 'build it' }, 5_000);
+    store.addTaskMessage(project.id, { from: from('m3'), to: to('m2'), text: 'done' }, 6_000);
+    store.addTaskMessage(project.id, { from: from('m2'), to: to('m3'), text: 'thanks' }, 7_000);
+    // Not drawn: to every task, to the user, from the user, to itself, with a task that left, in another project.
+    store.addTaskMessage(project.id, { from: from('m1'), text: 'shared' }, 8_000);
+    store.addTaskMessage(project.id, { from: from('m1'), toUser: true, text: 'for you' }, 8_000);
+    store.addTaskMessage(project.id, { to: to('m1'), text: 'from you' }, 8_000);
+    store.addTaskMessage(project.id, { from: from('m1'), to: to('m1'), text: 'self' }, 8_000);
+    store.addTaskMessage(project.id, { from: from('m4'), to: to('m1'), text: 'bye' }, 8_000);
+    store.addTaskMessage(other.id, { from: from('m1'), to: to('m2'), text: 'elsewhere' }, 8_000);
+    store.moveToGroup('m4', null);
+    const board = await json<TaskBoard>(await get(`/api/groups/${project.id}/task`));
+    expect(board.messages).toHaveLength(messagesShown);
+    expect(board.links).toEqual([
+      { from: 'm1', to: 'm2', count: messagesShown, first: 1_000, last: 1_000 + messagesShown - 1 },
+      { from: 'm2', to: 'm3', count: 2, first: 5_000, last: 7_000 },
+      { from: 'm3', to: 'm2', count: 1, first: 6_000, last: 6_000 },
+    ]);
+    expect((await json<TaskBoard>(await get(`/api/groups/${other.id}/task`))).links).toEqual([]);
+  });
+
   it('deletes a project with its chats only when asked: else they go back to Chats', async () => {
     const kept = await taskGroup('Kept');
     const gone = await taskGroup('Gone');
@@ -631,6 +669,69 @@ describe('task groups API', () => {
     expect((await send('PUT', '/api/conversations/c1/task-purpose', { purpose: '  Writes   the tests ' })).status).toBe(200);
     expect(store.taskThreads(group.id)[0]).toMatchObject({ purpose: 'Writes the tests', purposeBy: 'user' });
     expect((await send('PUT', '/api/conversations/c1/task-purpose', { purpose: 'x'.repeat(400) })).status).toBe(400);
+  });
+
+  it('starts a task depending on tasks of its project, and refuses others, as it refuses dependencies outside a project', async () => {
+    const group = await taskGroup();
+    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root };
+    const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+    const make = (title: string, more: Record<string, unknown>) => send('POST', '/api/conversations', { title, agents, settings, ...more });
+    const research = await json<Conversation>(await make('Research', { groupId: group.id }));
+    const plan = await json<Conversation>(await make('Plan', { groupId: group.id, dependsOn: [research.id, research.id] }));
+    expect(store.taskThreads(group.id).find((th) => th.id === plan.id)?.dependsOn).toEqual([research.id]);
+    // The board says it, for the map.
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).threads.map((th) => th.dependsOn)).toEqual([
+      undefined,
+      [research.id],
+    ]);
+
+    const elsewhere = conv('elsewhere');
+    const refused = async (more: Record<string, unknown>, says: RegExp) =>
+      expect((await json<{ error: string }>(await make('Refused', more), 400)).error).toMatch(says);
+    await refused({ groupId: group.id, dependsOn: [elsewhere.id] }, /only on tasks of its own project/);
+    await refused({ dependsOn: [research.id] }, /only on tasks of its own project/);
+    await refused({ groupId: group.id, dependsOn: 'Research' }, /dependsOn/);
+    await refused({ groupId: group.id, dependsOn: [1] }, /dependsOn/);
+    // Nothing made by a refused one.
+    expect(store.taskThreads(group.id).map((th) => th.title)).toEqual(['Research', 'Plan']);
+    expect((await json<{ title: string }[]>(await get('/api/conversations'))).map((c) => c.title)).not.toContain('Refused');
+    // None, in a plain group or none: nothing to check.
+    await json(await make('Loose', { dependsOn: [] }));
+  });
+
+  it('sets what a task depends on, in place of what it did: only in a project, only on its tasks, never in a loop nor past the limit', async () => {
+    const group = await taskGroup();
+    for (const id of ['c1', 'c2', 'c3']) {
+      conv(id);
+      await json(await send('PUT', `/api/conversations/${id}/group`, { groupId: group.id, confirmTask: true }));
+    }
+    const put = (id: string, dependsOn: unknown) => send('PUT', `/api/conversations/${id}/task-depends`, { dependsOn });
+    const dependsOn = () => Object.fromEntries(store.taskThreads(group.id).map((th) => [th.id, th.dependsOn ?? []]));
+    await json(await put('c3', ['c2', 'c1']));
+    await json(await put('c2', ['c1']));
+    expect(dependsOn()).toEqual({ c1: [], c2: ['c1'], c3: ['c1', 'c2'] });
+    // A loop, directly or through another task, and its own task: refused, nothing changed.
+    expect((await json<{ error: string }>(await put('c1', ['c3']), 400)).error).toMatch(/depend on each other/);
+    expect((await json<{ error: string }>(await put('c1', ['c2']), 400)).error).toMatch(/depend on each other/);
+    await json(await put('c2', ['c2']), 400);
+    expect(dependsOn()).toEqual({ c1: [], c2: ['c1'], c3: ['c1', 'c2'] });
+    // Its own replaced: c2 no longer depending on c1, c1 may depend on c2.
+    await json(await put('c2', []));
+    await json(await put('c1', ['c2']));
+    expect(dependsOn()).toEqual({ c1: ['c2'], c2: [], c3: ['c1', 'c2'] });
+
+    conv('out');
+    expect((await json<{ error: string }>(await put('c1', ['out']), 400)).error).toMatch(/only on tasks of its own project/);
+    await json(await put('out', []), 409);
+    await json(await put('c1', 'c2'), 400);
+    await json(await put('nope', []), 404);
+    const many = Array.from({ length: TASK_LIMITS.dependsOn + 1 }, (_, i) => `x${i}`);
+    for (const id of many) {
+      conv(id);
+      await json(await send('PUT', `/api/conversations/${id}/group`, { groupId: group.id, confirmTask: true }));
+    }
+    expect((await json<{ error: string }>(await put('c1', many), 400)).error).toMatch(new RegExp(`at most ${TASK_LIMITS.dependsOn} tasks`));
+    await json(await put('c1', many.slice(1)));
   });
 
   it('refuses the board of a plain group', async () => {

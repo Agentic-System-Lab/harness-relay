@@ -363,6 +363,75 @@ describe('task groups in the store', () => {
   });
 });
 
+describe('what a project’s tasks depend on', () => {
+  beforeEach(() => {
+    store.createGroup({ id: 'g', name: 'Launch' });
+    store.setTaskGroup('g', true, 'Ship v2');
+    for (const [id, title] of [
+      ['c1', 'Research'],
+      ['c2', 'Plan'],
+      ['c3', 'Build'],
+    ]) {
+      conv(id!, title);
+      store.moveToGroup(id!, 'g');
+    }
+  });
+  const dependsOn = () => Object.fromEntries(store.taskThreads('g').map((th) => [th.id, th.dependsOn]));
+
+  it('lists what each task depends on in the project’s order, and replaces it whole', () => {
+    store.setTaskDepends('c3', 'g', ['c2', 'c1']);
+    expect(dependsOn()).toEqual({ c1: undefined, c2: undefined, c3: ['c1', 'c2'] });
+    store.setTaskDepends('c3', 'g', ['c2']);
+    store.setTaskDepends('c2', 'g', ['c1']);
+    expect(dependsOn()).toEqual({ c1: undefined, c2: ['c1'], c3: ['c2'] });
+    store.setTaskDepends('c3', 'g', []);
+    expect(dependsOn()).toEqual({ c1: undefined, c2: ['c1'], c3: undefined });
+  });
+
+  it('forgets both ways of a task that leaves the project, which come back with it no more', () => {
+    store.setTaskDepends('c2', 'g', ['c1']);
+    store.setTaskDepends('c3', 'g', ['c1', 'c2']);
+    store.moveToGroup('c2', null);
+    expect(dependsOn()).toEqual({ c1: undefined, c3: ['c1'] });
+    store.moveToGroup('c2', 'g');
+    expect(dependsOn()).toEqual({ c1: undefined, c2: undefined, c3: ['c1'] });
+  });
+
+  it('forgets them all when the project becomes a plain group, and a deleted task’s with it', () => {
+    store.setTaskDepends('c3', 'g', ['c1', 'c2']);
+    store.delete('c2');
+    expect(dependsOn()).toEqual({ c1: undefined, c3: ['c1'] });
+    store.setTaskGroup('g', false);
+    store.setTaskGroup('g', true);
+    expect(dependsOn()).toEqual({ c1: undefined, c3: undefined });
+  });
+
+  it('forgets them with a deleted project: its tasks in a new one depend on nothing', () => {
+    store.setTaskDepends('c2', 'g', ['c1']);
+    store.setTaskDepends('c3', 'g', ['c1', 'c2']);
+    store.deleteGroup('g');
+    store.createGroup({ id: 'g', name: 'Launch again' });
+    store.setTaskGroup('g', true, 'Ship v3');
+    for (const id of ['c1', 'c2', 'c3']) store.moveToGroup(id, 'g');
+    expect(dependsOn()).toEqual({ c1: undefined, c2: undefined, c3: undefined });
+  });
+
+  it('tells each member what the tasks depend on, again when it changes', () => {
+    store.setTaskDepends('c3', 'g', ['c1', 'c2']);
+    const c3 = store.get('c3')!;
+    const first = taskNow(store, c3, new Set())!;
+    expect(first.task).toContain('This thread: "Build" (id c3): no purpose said yet; depends on "Research", "Plan"');
+    expect(first.task).toContain('A thread "depends on" others when the user');
+    const told = taskNow(store, store.get('c1')!, new Set())!.task!;
+    expect(told).toContain('- "Build" (id c3): no purpose said yet; depends on "Research", "Plan"');
+    expect(told).toContain('- "Plan" (id c2): no purpose said yet\n');
+    const seen = new Set(first.keys);
+    expect(taskNow(store, c3, seen)).toBeUndefined();
+    store.setTaskDepends('c3', 'g', ['c2']);
+    expect(taskNow(store, c3, seen)!.task).toContain('; depends on "Plan"');
+  });
+});
+
 describe('the group suggestions leave task groups alone', () => {
   const groups = [
     { id: 'g', name: 'Launch', task: { goal: '', since: 1 } },

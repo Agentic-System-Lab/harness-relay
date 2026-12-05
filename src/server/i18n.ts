@@ -1,7 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, JobStatus } from '../shared/types';
-import { FIXED_COMMAND_NEWS, INTERACTIVE_LIMITS, LANGS, type FixedCommandRun, type InteractiveSession, type Lang } from '../shared/types';
+import {
+  FIXED_COMMAND_NEWS,
+  INTERACTIVE_LIMITS,
+  LANGS,
+  TASK_LIMITS,
+  type FixedCommandRun,
+  type InteractiveSession,
+  type Lang,
+} from '../shared/types';
 import { refusedHostsToTell } from '../shared/handoffs';
 
 /*
@@ -1585,6 +1593,11 @@ const zhTW = {
   projectBeingDeleted: '這個專案正在刪除。',
   projectBusyMove: '這個對話的成員正在工作，等它們做完再移進專案',
   notTaskThread: '這個對話不在專案裡',
+  taskDepends: {
+    notInProject: '依賴的任務要在同一個專案裡',
+    loop: '這樣任務會互相依賴：選一個它沒有直接或間接依賴的任務',
+    tooMany: `一個任務最多依賴 ${TASK_LIMITS.dependsOn} 個任務`,
+  },
   taskUserMessageNotFound: '這個專案中沒有這則給你的訊息',
   taskCardNotFound: '看板上沒有這張卡片',
   taskBoardFull: (max: number) => `看板最多放 ${max} 張卡片`,
@@ -3334,6 +3347,11 @@ const en: ServerMessages = {
   projectBeingDeleted: 'This project is being deleted.',
   projectBusyMove: 'This chat’s members are at work: move it into the project once they are done',
   notTaskThread: 'This chat is not in a project',
+  taskDepends: {
+    notInProject: 'A task can depend only on tasks of its own project',
+    loop: 'That would make tasks depend on each other: pick a task that does not depend on this one, directly or not',
+    tooMany: `A task can depend on at most ${TASK_LIMITS.dependsOn} tasks`,
+  },
   taskUserMessageNotFound: 'This project has no such message addressed to you',
   taskCardNotFound: 'This card is not on the board',
   taskBoardFull: (max) => `A board holds at most ${max} cards`,
