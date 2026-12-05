@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   LANGS,
   MAX_ACCOUNT_LABEL,
@@ -41,6 +41,8 @@ import {
   SETTINGS_CATEGORIES,
   categoryOf,
   isCategory,
+  markCard,
+  openAnchor,
   openItem,
   scrollToSection,
   sectionId,
@@ -52,6 +54,8 @@ import {
   type SettingsReturn,
 } from '../route';
 import { hasNativePanel, hasSubagents } from '../native';
+import { LEAD_ROWS, entryHref, entryShown, searchSettings, settingsEntries, type SettingsEntry } from '../settingsSearch';
+import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
 import { CliFeatures } from './CliFeatures';
 import { AgentEnvSettings } from './AgentEnvSettings';
 import { assistantReadiness, cliUpdate, statusBeforeInstall } from '../clis';
@@ -184,6 +188,17 @@ export function SettingsPage({
   const noneReady = providers.length > 0 && ready.size === 0;
   const addOpen = adding ?? noneReady;
 
+  // Settings' search: while it has words, the settings that match show in place of the category. A result
+  // chosen clears it and goes where the result's link does; `arrival` says what to open and focus once there
+  // (a new one for each choice, so that choosing the result shown already goes there again).
+  const [query, setQuery] = useState('');
+  const searching = query.trim() !== '';
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [arrival, setArrival] = useState<{ entry: SettingsEntry; key: number }>();
+  const arrivals = useRef(0);
+  /** The result chosen, once the page shows its card (or row). */
+  const landing = arrival && arrival.entry.section === section && arrival.entry.item === item ? arrival : undefined;
+
   // Account and CLI cards above a deep link fill in asynchronously. Keep the target in place
   // as its offset changes, until the reader takes over scrolling or follows a different link.
   // A row of Apps and tools is opened once it is on the page (the library loads by itself), and kept in
@@ -191,17 +206,22 @@ export function SettingsPage({
   const loaded = settings !== null;
   useEffect(() => {
     const scroller = document.querySelector<HTMLElement>('.settings-page');
+    /** A search result's folded row with no link of its own, and whether the card it leads to takes the focus. */
+    const anchor = landing?.entry.anchor;
+    const mark = Boolean(landing && !item && !anchor);
     // A category (Apps and Notifications too, though their address is also their first card's): its top,
-    // its name and first sentence in view, as for the others. A row of Apps and tools goes on to the row.
+    // its name and first sentence in view, as for the others. A row of Apps and tools goes on to the row,
+    // and so does a search result's row in it (the sign-in settings).
     if (!section || isCategory(section)) {
       if (scroller && !item) scroller.scrollTop = 0;
-      if (!item) return;
+      if (!item && !anchor && !mark) return;
     }
     if (!loaded) return;
     const layout = scroller?.querySelector<HTMLElement>('.page-inner');
     if (!layout || !scroller) return;
     let previous: string | undefined;
     let row: HTMLElement | null = null;
+    let marked = false;
     // Found again each time: a card can come after the settings (its own status first), and the page
     // grows when it does. Aligned again when it moves, or when the page grows under it: a page not yet
     // tall enough stopped it short of the top.
@@ -209,6 +229,11 @@ export function SettingsPage({
       const card = document.getElementById(sectionId(section!));
       if (!card) return;
       if (item && !row) row = openItem(item);
+      if (anchor && !row) row = openAnchor(anchor);
+      if (mark && !marked) {
+        marked = true;
+        markCard(card);
+      }
       const target = row ?? card;
       const offset = Math.round(target.getBoundingClientRect().top - layout.getBoundingClientRect().top);
       const where = `${offset}:${layout.offsetHeight}`;
@@ -227,7 +252,9 @@ export function SettingsPage({
     watch.observe(layout);
     for (const event of gestures) window.addEventListener(event, stop, { capture: true, passive: true });
     return stop;
-  }, [section, item, loaded]);
+    // `landing` only by its key: the result chosen, once its card shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, item, loaded, landing?.key]);
 
   useEffect(() => {
     api.getSettings().then(
@@ -310,6 +337,52 @@ export function SettingsPage({
     };
   }, []);
 
+  // The settings that match the search, of those the page shows now.
+  const entries = useMemo(() => settingsEntries(t), [t]);
+  const envShown = envClis(settings).length > 0;
+  const hits = useMemo(
+    () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown })),
+    [entries, query, loaded, envShown],
+  );
+  const shownCategory = searching ? undefined : category;
+  /** Where the category was scrolled to when a search began: cleared, the search goes back there. */
+  const scrolledTo = useRef(0);
+  /**
+   * Typing in the search: its results from their top (the page may have been scrolled down a category), a
+   * result chosen before done with; cleared (Escape, ×), the category as it was.
+   */
+  const search = (next: string) => {
+    const scroller = document.querySelector<HTMLElement>('.settings-page');
+    const now = next.trim() !== '';
+    if (now && !searching) {
+      scrolledTo.current = scroller?.scrollTop ?? 0;
+      setArrival(undefined);
+    }
+    setQuery(next);
+    if (!scroller) return;
+    if (now) scroller.scrollTop = 0;
+    else if (searching) {
+      const top = scrolledTo.current;
+      requestAnimationFrame(() => (scroller.scrollTop = top));
+    }
+  };
+  /** A result chosen: the search cleared, and the result's link followed, its card or row opened once there. */
+  const choose = (entry: SettingsEntry, event?: MouseEvent) => {
+    // A new tab or window (a modifier key, the middle button): the browser follows the link, the search stays.
+    if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return;
+    event?.preventDefault();
+    setQuery('');
+    setArrival({ entry, key: ++arrivals.current });
+    const href = entryHref(entry);
+    if (location.hash !== href) location.hash = href;
+  };
+  // Another way to another card (a link, Back): the search gives way to it, and a result chosen before is
+  // done with once the page leaves it (a link back to its card later only shows the card).
+  useEffect(() => {
+    setQuery('');
+    setArrival((last) => (last && last.entry.section === section && last.entry.item === item ? last : undefined));
+  }, [section, item]);
+
   return (
     <div className="page scroll settings-page">
       <div className="page-inner settings-layout">
@@ -327,25 +400,43 @@ export function SettingsPage({
             categories alone stay at the top (one of the two copies shows, by the screen's width). */}
         {draftLink && <div className="settings-return-phone">{draftLink}</div>}
         <div className="settings-body">
-          <nav ref={categories} className={`settings-categories ${stuck ? 'stuck' : ''}`} aria-label={t.settings.categoriesLabel}>
+          {/* The left column on a wide screen, kept in view as the page scrolls: the link back to the draft, the
+              search, then the categories. On a phone its parts go apart: the search under the title, scrolling
+              away, and the categories alone in the band kept at the top. */}
+          <div className="settings-side">
             {draftLink}
-            <ul>
-              {SETTINGS_CATEGORIES.map((c) => (
-                <li key={c}>
-                  <a
-                    href={settingsHref(c)}
-                    className={category === c ? 'active' : undefined}
-                    aria-current={category === c ? 'page' : undefined}
-                  >
-                    {t.settings.categories[c]}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
+            <SettingsSearchField
+              query={query}
+              found={hits.length}
+              onQuery={search}
+              onOpenFirst={() => hits[0] && choose(hits[0])}
+              inputRef={searchInput}
+            />
+            <nav ref={categories} className={`settings-categories ${stuck ? 'stuck' : ''}`} aria-label={t.settings.categoriesLabel}>
+              <ul>
+                {SETTINGS_CATEGORIES.map((c) => {
+                  // While searching no category shows: none is the current one.
+                  const current = category === c && !searching;
+                  return (
+                    <li key={c}>
+                      <a
+                        href={settingsHref(c)}
+                        className={current ? 'active' : undefined}
+                        aria-current={current ? 'page' : undefined}
+                        onClick={() => setQuery('')}
+                      >
+                        {t.settings.categories[c]}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+          </div>
 
           <div className="settings-panels">
-            <CategoryPanel category="members" shown={category}>
+            {searching && <SettingsSearchResults query={query} hits={hits} onChoose={choose} inputRef={searchInput} />}
+            <CategoryPanel category="members" shown={shownCategory}>
               {/* The members who can start first, as the category's sentence says; then the lead member, one of them. */}
               <MembersOverview
                 providers={providers}
@@ -407,16 +498,16 @@ export function SettingsPage({
               </div>
             </CategoryPanel>
 
-            <CategoryPanel category="apps" shown={category}>
+            <CategoryPanel category="apps" shown={shownCategory}>
               <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
             </CategoryPanel>
 
-            <CategoryPanel category="notifications" shown={category}>
+            <CategoryPanel category="notifications" shown={shownCategory}>
               <NotificationsCard />
               <HomeScreenGuide phone={browsers.phone} />
             </CategoryPanel>
 
-            <CategoryPanel category="appearance" shown={category}>
+            <CategoryPanel category="appearance" shown={shownCategory}>
               <section className="card" id={sectionId('language')}>
                 <SectionTitle section="language">{t.settings.language}</SectionTitle>
                 <p className="muted small">{t.settings.languageHint}</p>
@@ -469,7 +560,7 @@ export function SettingsPage({
               </section>
             </CategoryPanel>
 
-            <CategoryPanel category="advanced" shown={category}>
+            <CategoryPanel category="advanced" shown={shownCategory}>
               {/* What is changed most first (the version, the default folder, voice input, the tool library), Labs last. */}
               <VersionCard status={update} onUpdate={onInstallUpdate} />
 
@@ -514,9 +605,10 @@ export function SettingsPage({
 
 /**
  * One of Settings' five categories: its name, its first sentence and its cards. Every category stays on the
- * page, the others hidden, so that what is typed in one is kept while another is read.
+ * page, the others hidden, so that what is typed in one is kept while another is read (or while searching,
+ * when none shows).
  */
-function CategoryPanel({ category, shown, children }: { category: SettingsCategory; shown: SettingsCategory; children: ReactNode }) {
+function CategoryPanel({ category, shown, children }: { category: SettingsCategory; shown?: SettingsCategory; children: ReactNode }) {
   const t = useT();
   const headingId = useId();
   return (
@@ -681,9 +773,12 @@ function MembersOverview({
  * The environment variables each member's CLI is given beyond its own (9.2: under Advanced, off the
  * members' cards): one fold per CLI with a sign-in.
  */
+/** The CLIs with environment variables to pass on: the Environment variables card shows only with one. */
+const envClis = (settings: SettingsView | null) => settings?.providers.filter((p) => !isOpenProvider(p.provider) && p.environment) ?? [];
+
 function EnvCard({ settings, onSettings }: { settings: SettingsView; onSettings: (s: SettingsView) => void }) {
   const t = useT();
-  const clis = settings.providers.filter((p) => !isOpenProvider(p.provider) && p.environment);
+  const clis = envClis(settings);
   if (!clis.length) return null;
   return (
     <section className="card" id={sectionId('env')}>
@@ -834,13 +929,13 @@ function LeadCard({
       {/* What the lead member does by itself besides designing teams, each on unless turned off here: a folded row
           each, as the tool library's, opened on a click. */}
       <div className="library-categories lead-rows">
-        <LibraryCategory title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
+        <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
           <ChatTitlesSection on={titles} onChange={setTitles} />
         </LibraryCategory>
-        <LibraryCategory title={t.longTerm.title} hint={t.longTerm.summary}>
+        <LibraryCategory id={LEAD_ROWS.longTerm} title={t.longTerm.title} hint={t.longTerm.summary}>
           <LongTermMemorySection settingsDraft={memoryDraft} onDraft={setMemoryDraft} saved={memorySaved} />
         </LibraryCategory>
-        <LibraryCategory title={t.suggestions.title} hint={t.suggestions.summary}>
+        <LibraryCategory id={LEAD_ROWS.suggestions} title={t.suggestions.title} hint={t.suggestions.summary}>
           <SuggestionsSection settingsDraft={suggestionsDraft} onDraft={setSuggestionsDraft} saved={suggestionsSaved} />
         </LibraryCategory>
       </div>

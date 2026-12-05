@@ -1,0 +1,332 @@
+// Searching Settings: every card, every row of Apps and the tool library, and the lead member's folded rows,
+// found by their names, their sentences and a few words people use for them (`settings.search.keywords`),
+// ranked, each leading where its own link does (#/settings/<section>, #/settings/apps/<item>). Pure: the page
+// gives it the shown language's words; tests give it both locales.
+
+import { OPEN_PROVIDERS, PROVIDERS, PROVIDER_LABEL, isOpenProvider, type Provider } from '../shared/types';
+import { searchTerms } from '../shared/search';
+import type { Messages } from './i18n';
+import {
+  APPS_ITEMS,
+  LIBRARY_ITEMS,
+  OAUTH_SETTINGS,
+  categoryOf,
+  itemHref,
+  settingsHref,
+  type AppsItem,
+  type LibraryItem,
+  type SettingsItem,
+  type SettingsSection,
+} from './route';
+
+/** The words each entry is also found by, in the shown language (`settings.search.keywords`). */
+export type SearchKeywordKey = keyof Messages['settings']['search']['keywords'];
+
+/** One thing Settings' search finds. */
+export interface SettingsEntry {
+  /** Unique: its section, its row, or its section and folded row. */
+  id: string;
+  /** The card that holds it (a category's top for Apps' card). */
+  section: SettingsSection;
+  /** The row of Apps and tools it is, opened by its link. */
+  item?: SettingsItem;
+  /** The element id of a folded row in its card with no link of its own, opened once there. */
+  anchor?: string;
+  title: string;
+  /** Its sentence, as the page says it. */
+  description: string;
+  /** Where it is: its category, then the card or group holding it. */
+  where: string[];
+  /** Other words for it, matched but not shown. */
+  keywords: string[];
+  /** Words every card of its kind shares (each member's sign-in, models…), which count less than its own. */
+  shared: string[];
+  /** The first card of its category: a search for the category's name finds it first. */
+  first?: boolean;
+}
+
+/** The lead member's folded rows, which have no link of their own: their element ids in its card. */
+export const LEAD_ROWS = {
+  chatTitles: 'settings-lead-titles',
+  longTerm: 'settings-lead-memory',
+  suggestions: 'settings-lead-suggestions',
+} as const;
+
+/** Names a member's CLI also goes by (its program, its maker), the same in every language. */
+const PROVIDER_WORDS: Record<Provider, string> = {
+  claude: 'claude, Anthropic, workflows, ultracode',
+  codex: 'codex, OpenAI, ChatGPT',
+  grok: 'grok, xAI',
+  cursor: 'cursor-agent',
+  antigravity: 'agy, Gemini, Google',
+  copilot: 'copilot, GitHub',
+  muse: 'muse, Meta',
+  opencode: 'opencode',
+  goose: 'goose, Block',
+  cline: 'cline',
+  openhands: 'openhands, All Hands',
+  pi: 'pi',
+};
+
+/** A keywords string as the locales write it: words or phrases separated by commas (or 、). */
+export function keywordList(words: string): string[] {
+  return words
+    .split(/[,，、]/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+}
+
+/** Everything Settings' search can find, in page order (the order results with the same score keep). */
+export function settingsEntries(t: Messages): SettingsEntry[] {
+  const s = t.settings;
+  const k = s.search.keywords;
+  const cat = s.categories;
+  const words = (key: SearchKeywordKey) => keywordList(k[key]);
+  const entries: SettingsEntry[] = [];
+  const card = (section: SettingsSection, title: string, description: string, key: SearchKeywordKey) =>
+    entries.push({ id: section, section, title, description, where: [cat[categoryOf(section)]], keywords: words(key), shared: [] });
+
+  // Members: the list, the lead member and its folded rows, each member's card, then the model connections.
+  card('overview', s.assistants.title, s.categoryLead.members, 'overview');
+  card('lead', s.lead, s.leadHint, 'lead');
+  const leadRow = (row: keyof typeof LEAD_ROWS, title: string, description: string) =>
+    entries.push({
+      id: `lead#${row}`,
+      section: 'lead',
+      anchor: LEAD_ROWS[row],
+      title,
+      description,
+      where: [cat.members, s.lead],
+      keywords: words(row),
+      shared: [],
+    });
+  leadRow('chatTitles', s.chatTitles, s.chatTitlesSummary);
+  leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
+  leadRow('suggestions', t.suggestions.title, t.suggestions.summary);
+  for (const p of [...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS]) {
+    const open = isOpenProvider(p);
+    entries.push({
+      id: p,
+      section: p,
+      title: PROVIDER_LABEL[p],
+      description: open ? s.search.hints.openAgent : s.search.hints.member,
+      where: [cat.members],
+      keywords: keywordList(PROVIDER_WORDS[p]),
+      shared: words(open ? 'openAgent' : 'member'),
+    });
+  }
+  card('backends', s.backends.title, s.backends.hint, 'backends');
+
+  // Apps: Common apps, its rows group by group, and the sign-in settings at its bottom.
+  card('apps', t.apps.title, s.categoryLead.apps, 'apps');
+  const a = t.apps;
+  const groups: Record<AppsItem, string> = {
+    mail: a.categories.schedule,
+    calendar: a.categories.schedule,
+    teams: a.categories.team,
+    slack: a.categories.team,
+    drive: a.categories.notes,
+    notion: a.categories.notes,
+    heptabase: a.categories.notes,
+    obsidian: a.categories.notes,
+    github: a.categories.dev,
+    browser: a.categories.dev,
+    computer: a.categories.dev,
+  };
+  const appNames: Record<AppsItem, string> = {
+    mail: t.tools.relay.groups.mail,
+    calendar: t.tools.relay.groups.calendar,
+    teams: 'Microsoft Teams',
+    slack: 'Slack',
+    drive: 'Google Drive',
+    notion: 'Notion',
+    heptabase: 'Heptabase',
+    obsidian: 'Obsidian',
+    github: 'GitHub',
+    browser: t.tools.relay.groups.browser,
+    computer: a.computerRow.name,
+  };
+  for (const item of APPS_ITEMS) {
+    entries.push({
+      id: item,
+      section: 'apps',
+      item,
+      title: appNames[item],
+      description: a.details[item],
+      where: [cat.apps, groups[item]],
+      keywords: words(item),
+      shared: [],
+    });
+  }
+  entries.push({
+    id: 'apps#oauth',
+    section: 'apps',
+    anchor: OAUTH_SETTINGS,
+    title: t.connectors.oauth.settingsTitle,
+    description: t.connectors.oauth.settingsHint,
+    where: [cat.apps, t.apps.title],
+    keywords: words('oauth'),
+    shared: [],
+  });
+
+  // Notifications, then Appearance.
+  card('notifications', t.notifications.title, t.notifications.hint, 'notifications');
+  card('home-screen', t.homeScreen.title, s.search.hints.homeScreen, 'homeScreen');
+  card('language', s.language, s.languageHint, 'language');
+  card('theme', s.appearance, s.appearanceHint, 'theme');
+  card('tour', s.tour, s.tourHint, 'tour');
+
+  // Advanced, in page order: the tool library's rows after its card.
+  card('version', s.version.title, s.version.hint, 'version');
+  card('cwd', s.cwd, s.cwdHint, 'cwd');
+  card('voice', t.voice.title, t.voice.hint, 'voice');
+  card('tools', t.tools.title, t.tools.hint, 'tools');
+  const library: Record<LibraryItem, string> = {
+    mcp: t.tools.mcp,
+    skills: t.tools.skills,
+    memory: t.tools.memory,
+    jobs: t.tools.jobs.title,
+    ui: t.tools.generativeUi.title,
+    hooks: t.checks.hooks,
+    checks: t.tools.checksDefault,
+  };
+  for (const item of LIBRARY_ITEMS) {
+    entries.push({
+      id: item,
+      section: 'tools',
+      item,
+      title: library[item],
+      description: t.tools.categories[item],
+      where: [cat.advanced, t.tools.title],
+      keywords: words(item),
+      shared: [],
+    });
+  }
+  card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
+  card('env', t.agentEnv.cardTitle, t.agentEnv.cardHint, 'env');
+  card('handoffs', s.handoffsTitle, t.handoffs.settings.intro, 'handoffs');
+  card('sessions', s.sessions, s.sessionsHint, 'sessions');
+  card('publish', t.publish.card.title, t.publish.card.hint, 'publish');
+  card('shares', t.share.list.title, t.share.list.hint, 'shares');
+  card('browsers', t.browsers.title, t.browsers.hint, 'browsers');
+  card('labs', t.labs.title, t.labs.hint, 'labs');
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!seen.has(entry.where[0]!)) entry.first = true;
+    seen.add(entry.where[0]!);
+  }
+  return entries;
+}
+
+/** The link an entry leads to: its row's, else its card's (a folded row is opened once there). */
+export const entryHref = (entry: SettingsEntry): string => (entry.item ? itemHref(entry.item) : settingsHref(entry.section));
+
+/** Text as compared: compatibility forms folded (full-width letters, ligatures), case ignored. */
+const fold = (text: string) => text.normalize('NFKC').toLowerCase();
+
+/** Whether `term` starts a word of `text` (its start, or after a space or a punctuation mark). */
+function startsWord(text: string, term: string): boolean {
+  for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + 1)) {
+    if (at === 0 || /[\s\p{P}\p{S}]/u.test(text[at - 1]!)) return true;
+  }
+  return false;
+}
+
+/** How well a word of the search matches one of a list of words: the whole word, the start of one, or within. */
+function wordScore(words: string[], term: string, [whole, start, within]: [number, number, number]): number {
+  let best = 0;
+  for (const word of words) {
+    if (word === term) return whole;
+    if (startsWord(word, term)) best = Math.max(best, start);
+    else if (word.includes(term)) best = Math.max(best, within);
+  }
+  return best;
+}
+
+/**
+ * How well one word of the search matches an entry: 0 where it does not. Its name counts most, then its own
+ * other words, the words its kind shares, where it is, and last its sentence.
+ */
+function termScore(entry: Folded, term: string): number {
+  const { title } = entry;
+  if (title === term) return 100;
+  // A category's name: its first card (Members → Available members), before the cards named after it.
+  if (entry.first && entry.where[0] === term) return 90;
+  if (title.startsWith(term)) return 80;
+  if (startsWord(title, term)) return 60;
+  if (title.includes(term)) return 50;
+  return (
+    wordScore(entry.keywords, term, [45, 40, 30]) ||
+    wordScore(entry.shared, term, [28, 26, 24]) ||
+    (entry.where.some((w) => w.includes(term)) ? 20 : 0) ||
+    (entry.description.includes(term) ? 10 : 0)
+  );
+}
+
+interface Folded {
+  first: boolean;
+  title: string;
+  description: string;
+  where: string[];
+  keywords: string[];
+  shared: string[];
+}
+
+/** The search's words as compared (searchTerms' words, folded), those with a letter or a digit: empty for a search of spaces or marks. */
+export const settingsTerms = (query: string): string[] => searchTerms(fold(query.trim())).filter((term) => /[\p{L}\p{N}]/u.test(term));
+
+/** A word's singular, for one in the plural that matched nothing (models → model, switches → switch). */
+function singular(term: string): string | undefined {
+  if (!/^[a-z][a-z-]*[a-z]s$/.test(term) || term.endsWith('ss') || term.length < 4) return undefined;
+  return /(ch|sh|x|ss)es$/.test(term) ? term.slice(0, -2) : term.slice(0, -1);
+}
+
+/** A plural word that matched nothing as typed, matched as its singular: a little less than the word itself. */
+function singularScore(entry: Folded, term: string): number {
+  const one = singular(term);
+  return one ? termScore(entry, one) * 0.9 : 0;
+}
+
+/**
+ * The entries every word of the search matches (in its name, its other words, where it is or its sentence),
+ * best first: a match in its name before one in its own other words, those before the words its kind shares,
+ * where it is and its sentence; the same score in page order. None for an empty search.
+ */
+export function searchSettings(entries: readonly SettingsEntry[], query: string): SettingsEntry[] {
+  const terms = settingsTerms(query);
+  if (!terms.length) return [];
+  const hits: { entry: SettingsEntry; score: number; at: number }[] = [];
+  entries.forEach((entry, at) => {
+    const folded: Folded = {
+      first: Boolean(entry.first),
+      title: fold(entry.title),
+      description: fold(entry.description),
+      where: entry.where.map(fold),
+      keywords: entry.keywords.map(fold),
+      shared: entry.shared.map(fold),
+    };
+    let score = 0;
+    for (const term of terms) {
+      const one = termScore(folded, term) || singularScore(folded, term);
+      if (!one) return;
+      score += one;
+    }
+    hits.push({ entry, score, at });
+  });
+  return hits.sort((x, y) => y.score - x.score || x.at - y.at).map((hit) => hit.entry);
+}
+
+/** What the page has now, for the entries it shows only once it does. */
+export interface SettingsShown {
+  /** The settings came from the server (the lead member's card, the work history, the default hooks and checks). */
+  settings: boolean;
+  /** A member's CLI has environment variables to pass on (their card shows only then). */
+  env: boolean;
+}
+
+/** Whether the page shows what an entry leads to now: the search lists only those. */
+export function entryShown(entry: SettingsEntry, shown: SettingsShown): boolean {
+  if (entry.section === 'env') return shown.settings && shown.env;
+  if (entry.section === 'lead' || entry.section === 'sessions' || entry.item === 'hooks' || entry.item === 'checks') return shown.settings;
+  return true;
+}

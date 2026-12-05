@@ -104,6 +104,9 @@ export const itemTab = (item: SettingsItem): 'apps' | 'tools' => (isAppsItem(ite
 /** The element id of a row of Apps and tools (`settings-apps-computer`, `settings-tools-mcp`). */
 export const itemId = (item: SettingsItem) => `settings-${itemTab(item)}-${item}`;
 
+/** The sign-in settings (OAuth 2.0) at the bottom of Apps, which has no address of its own: its element id. */
+export const OAUTH_SETTINGS = 'oauth-client-settings';
+
 /** Whether a settings card is an agent's (one per CLI). */
 export const isAgentSection = (section: SettingsSection): section is Provider => (PROVIDERS as readonly string[]).includes(section);
 
@@ -190,7 +193,18 @@ export function scrollToSection(section: SettingsSection, focusTitle = false): v
  * opened, or null while the page does not show it.
  */
 export function openItem(item: SettingsItem): HTMLElement | null {
-  const row = document.getElementById(itemId(item));
+  return openRow(document.getElementById(itemId(item)));
+}
+
+/**
+ * Opens a folded row with no link of its own by its element id, as openItem opens one (Settings' search leads
+ * to the lead member's rows and the sign-in settings so). The row opened, or null while the page does not show it.
+ */
+export function openAnchor(id: string): HTMLElement | null {
+  return openRow(document.getElementById(id));
+}
+
+function openRow(row: HTMLElement | null): HTMLElement | null {
   // Not on the page yet (its tab not shown, the library still loading): the route's change does it.
   if (!row || row.closest('[hidden]')) return null;
   const details = row instanceof HTMLDetailsElement ? row : row.querySelector<HTMLDetailsElement>(':scope > details');
@@ -199,16 +213,36 @@ export function openItem(item: SettingsItem): HTMLElement | null {
   // Its title, or the row itself where it shows none (a service not connected yet: its action is the row).
   const title = details.querySelector<HTMLElement>(':scope > summary');
   if (title && !title.hidden) title.focus({ preventScroll: true });
-  else {
-    if (!row.hasAttribute('tabindex')) row.setAttribute('tabindex', '-1');
-    row.focus({ preventScroll: true });
-  }
-  row.classList.remove('settings-item-flash');
-  requestAnimationFrame(() => {
-    row.classList.add('settings-item-flash');
-    setTimeout(() => row.classList.remove('settings-item-flash'), 1600);
-  });
+  else focusItself(row);
+  flash(row);
   return row;
+}
+
+/**
+ * A card Settings' search led to: its title given the focus (else the card itself), and the card flashed for a
+ * moment as a row its link opens is.
+ */
+export function markCard(card: HTMLElement): void {
+  // Its title's link; a card without one (the tour's line) its only control, else itself.
+  const controls = card.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea');
+  const target = card.querySelector<HTMLElement>('.section-title a') ?? (controls.length === 1 ? controls[0]! : undefined);
+  if (target) target.focus({ preventScroll: true });
+  else focusItself(card);
+  flash(card);
+}
+
+function focusItself(element: HTMLElement): void {
+  if (!element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
+  element.focus({ preventScroll: true });
+}
+
+/** Rings an element for a moment (`settings-item-flash`). */
+function flash(element: HTMLElement): void {
+  element.classList.remove('settings-item-flash');
+  requestAnimationFrame(() => {
+    element.classList.add('settings-item-flash');
+    setTimeout(() => element.classList.remove('settings-item-flash'), 1600);
+  });
 }
 
 /** Opens a row of Apps and tools and scrolls to it, for a link whose address may be the one shown already. */
