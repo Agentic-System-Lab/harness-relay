@@ -26,8 +26,12 @@ function highlightFor(kind: ReviewKind | 'focus'): Highlight | undefined {
 /** The elements that are blocks of a reply's text: words in two of them are apart, with no space between their nodes. */
 const BLOCKS = 'p, li, td, th, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, dt, dd, div';
 
-/** A formula of a reply (MathTex), typeset or shown as its source. */
-const MATH = '.math';
+/**
+ * The classes of a formula of a reply (MathTex): typeset (`math`), or shown as its source, inline
+ * (`math-source`, a `code` of its own) or displayed (both).
+ */
+export const MATH_CLASSES = ['math', 'math-source'] as const;
+const MATH = MATH_CLASSES.map((c) => `.${c}`).join(', ');
 
 /** A formula's TeX, as the reply wrote it: KaTeX keeps it beside the formula (MathML's annotation). */
 const texOf = (math: Element): string =>

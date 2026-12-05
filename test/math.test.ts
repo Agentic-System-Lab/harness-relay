@@ -75,11 +75,17 @@ describe('math in a paragraph', () => {
       ['Press \\[Enter\\] then go', 'Press [Enter] then go'],
       ['\\[x\\] at the start, not the end', '[x] at the start, not the end'],
       ['at the end, not the start \\[x\\]', 'at the end, not the start [x]'],
+      // The first `\\]` decides: with more after it on its line, the `\\[` was an escaped bracket too,
+      // not one formula running to the last `\\]` (which KaTeX could not typeset).
+      ['\\[Ctrl\\] + \\[C\\]', '[Ctrl] + [C]'],
+      ['\\[x = 1\\] or \\[x = 2\\].', '[x = 1] or [x = 2].'],
+      ['\\[ f\\[0\\] + 1 \\],', '[ f[0] + 1 ],'],
+      ['\\[a \\] b\n\\[c\\]', '[a ] b\n[d:c]'],
     ])
       expect(read(text), text).toBe(shown);
-    // Punctuation may follow it on its line, in any script; and a `\\]` inside it does not end it.
+    // Punctuation may follow it on its line, in any script; and `\\left[`, `\\right]` are part of it.
     expect(read('\\[a\\]。')).toBe('[d:a]。');
-    expect(read('\\[ f\\[0\\] + 1 \\],')).toBe('[d:f\\[0\\] + 1],');
+    expect(read('\\[ \\left[ x \\right] \\],')).toBe('[d:\\left[ x \\right]],');
   });
 
   it('keeps a backslash and the character after it together inside math', () => {
@@ -151,7 +157,9 @@ describe('math that never closes', () => {
     // About 50 ms each here; looked for again at every opening, each would take seconds (and grow with the square).
     // Lines of dollar signs, longest first, would each have looked for its own closing.
     const fences = Array.from({ length: 1_000 }, (_, i) => '$'.repeat(1_000 - i)).join('\n');
-    for (const text of ['\\( '.repeat(8_000), '\\[ '.repeat(8_000), '\\[\n'.repeat(4_000), '$$\nx\n'.repeat(4_000), fences]) {
+    // A `\\[` whose first `\\]` has more after it on its line, then many more `\\]`: each would have looked to the line's end.
+    const brackets = ['\\[a' + ' \\]'.repeat(8_000) + ' b', '\\[a' + '\\],'.repeat(8_000) + 'b'];
+    for (const text of ['\\( '.repeat(8_000), '\\[ '.repeat(8_000), '\\[\n'.repeat(4_000), '$$\nx\n'.repeat(4_000), fences, ...brackets]) {
       const started = performance.now();
       read(text);
       expect(performance.now() - started, JSON.stringify(text.slice(0, 4))).toBeLessThan(slow(1500));

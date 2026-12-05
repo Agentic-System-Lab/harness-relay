@@ -10,7 +10,8 @@ import type { Code, Construct, Effects, Extension, State, TokenizeContext, Token
  *   no digit ("100$"), and the next `$` closes it, as in TeX, when it follows a non-space and no digit
  *   follows it (pandoc's rule); otherwise neither is math ("costs $5 and $10", "$5-$10", "100$-200$").
  * - `$$…$$` in a paragraph: displayed, on a line of its own. `\[…\]` too, when it starts a line and
- *   ends one (but for punctuation): elsewhere `\[` is an escaped bracket ("array\[0\]").
+ *   its first `\]` ends one (but for punctuation): elsewhere `\[` is an escaped bracket ("array\[0\]",
+ *   "\[Ctrl\] + \[C\]").
  * - `\(…\)`: inline.
  * - A `$$` or `\[` line, the formula's lines, then a `$$` or `\]` line: a displayed block, its lines
  *   taken as they are (as a fenced code block's). Only once it is closed, before a blank line: until
@@ -85,10 +86,10 @@ type MathKind = 'dollar' | 'double-dollar' | 'paren' | 'bracket' | 'block-dollar
 
 /**
  * Where math of each kind was looked for in vain, by parse: from an opening that found no closing
- * before its text (or its container) ended. An opening of the same kind after it, before that end,
- * finds none either (what closes depends only on the characters around the closing, or on the closing
- * line alone, and a block ends at a blank line), so it is not looked for again: a paragraph of a
- * thousand `\(`, or a thousand `\[` lines, is read once, not a thousand times.
+ * before its text (or its container) ended, or whose first `\]` refused it. An opening of the same kind
+ * after it, before that end, finds none either (what closes depends only on the characters around the
+ * closing, or on the closing line alone, and a block ends at a blank line), so it is not looked for
+ * again: a paragraph of a thousand `\(`, or a thousand `\[` lines, is read once, not a thousand times.
  */
 const unclosed = new WeakMap<object, Map<MathKind, { from: number; to: number }>>();
 
@@ -285,11 +286,19 @@ function tokenizeBracketMath(this: TokenizeContext, effects: Effects, ok: State,
     if (code === closer) {
       // `\(\)` and `\[ \]` are no formula.
       if (!filled) return nok(code);
-      // Displayed math ends its line, but for punctuation (`\].`): elsewhere `\]` is part of it.
-      if (closer === RIGHT_BRACKET) return effects.check(lineEndAfter, close, notTheEnd)(code);
+      // Displayed math ends its line, but for punctuation (`\].`). The first `\]` decides: one with
+      // more after it ("\[Ctrl\] + \[C\]", "\[a\] or \[b\]") means the `\[` was an escaped bracket.
+      if (closer === RIGHT_BRACKET) return effects.check(lineEndAfter, close, refuse)(code);
       return close(code);
     }
     return notTheEnd(code);
+  }
+
+  // So would any other `\[` before this `\]`, at the start of a line too (a backslash and the character
+  // after it go together, never across lines): it is not looked for again.
+  function refuse(code: Code): State | undefined {
+    markUnclosed(self, 'bracket', from);
+    return nok(code);
   }
 
   function close(code: Code): State | undefined {

@@ -9,11 +9,13 @@ import type { ChatMessage, LeadReview, ReviewHighlight, ReviewKind } from './typ
  * items, table cells). Both ignore case, runs of whitespace and Markdown's marks, and a list marker at
  * the start of the quote (a list's numbers are not text in the chat). A formula is its TeX, as the reply
  * wrote it, without what sets it off (`$`, `\(`, `\[`…, which are marks too): the chat reads a typeset
- * one by its source (`texText`).
+ * one by its source (`texText`), the server its lines in a displayed block as they are (`lineKinds`).
+ * Brackets and parentheses are marks wherever they are, so that whether `\(` set math off or was an
+ * escaped parenthesis ("Note \(see below") never matters: the server cannot tell.
  */
 
-/** Characters left out when looking for a quote (by UTF-16 code): Markdown's marks, which a rendered reply does not show, and math's `$`. */
-const MARKS = new Set([...'*_`#>|[]~$'].map((c) => c.charCodeAt(0)));
+/** Characters left out when looking for a quote (by UTF-16 code): Markdown's marks, which a rendered reply does not show, math's `$`, and parentheses. */
+const MARKS = new Set([...'*_`#>|[]()~$'].map((c) => c.charCodeAt(0)));
 
 /** What follows a backslash in the marks of math left out with it: `\(`, `\)`, `\[` and `\]`. */
 const MATH_MARKS = new Set([...'()[]'].map((c) => c.charCodeAt(0)));
@@ -128,10 +130,18 @@ const ruleLine = (line: string) => (line.includes('-') && /^[ \t|:-]+$/.test(lin
 /** A line that ends in a hard line break written as a backslash (an odd number of them: an even one is text). */
 const breakLine = (line: string) => line.endsWith('\\') && /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
 
-/** What a line of a reply is: text, code the chat shows as written, or a code fence (no text). */
+/** What a line of a reply is: text, code the chat shows as written, a code or math fence (no text), or a displayed formula's. */
 const PROSE = 0;
 const CODE = 1;
 const FENCE = 2;
+const MATH = 3;
+
+/** A displayed formula's opening line (`$$` or `\[` alone on it, in a quote too), and its closing line for each. */
+const MATH_OPEN = /^(?:[ \t]*>)*[ \t]*(\$\$|\\\[)[ \t]*$/;
+const MATH_CLOSE: Record<string, RegExp> = { $$: /^(?:[ \t]*>)*[ \t]*\$\$[ \t]*$/, '\\[': /^(?:[ \t]*>)*[ \t]*\\\][ \t]*$/ };
+
+/** A line with nothing on it, in a quote too. */
+const emptyLine = (line: string) => /^(?:[ \t]*>)*[ \t]*$/.test(line);
 
 /** A list item's first line: its indented lines are its text, not code. */
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
@@ -140,7 +150,9 @@ const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
  * Which of a reply's lines are code the chat shows as written: a fenced block's (between fences of the
  * same character, the closing one at least as long; a backtick fence's info has no backtick, so
  * "```a``` b" is inline code; one never closed runs to the end), and an indented block's (four spaces
- * or a tab, after a blank line and not in a list, with the blank lines inside it).
+ * or a tab, after a blank line and not in a list, with the blank lines inside it). And which are a
+ * displayed formula's (`src/shared/math.ts`): between a `$$` line and the next, or a `\[` line and a `\]`
+ * one, with no blank line between (the chat reads it by its TeX, so a line's `+ ` or `- ` is no list's).
  */
 function lineKinds(lines: readonly string[]): Uint8Array {
   const kinds = new Uint8Array(lines.length);
@@ -148,7 +160,11 @@ function lineKinds(lines: readonly string[]): Uint8Array {
   let blank = true; // the line before is blank, or there is none, or a block of code ended there
   let list = false;
   let indented = false; // in an indented block of code
-  lines.forEach((line, i) => {
+  // Up to where an opening of each kind found no closing: one before it would find none either, so
+  // each line is looked at once for each (a reply of a thousand `\[` lines is read in time).
+  const unclosed: Record<string, number> = {};
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     if (fence) {
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
       if (close && close[1]![0] === fence.char && close[1]!.length >= fence.size) {
@@ -156,30 +172,45 @@ function lineKinds(lines: readonly string[]): Uint8Array {
         fence = undefined;
         blank = true;
       } else kinds[i] = CODE;
-      return;
+      continue;
     }
     const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
       kinds[i] = FENCE;
       fence = { char: open[1]![0]!, size: open[1]!.length };
       indented = false;
-      return;
+      continue;
     }
     if (!line.trim()) {
       blank = true;
-      return;
+      continue;
     }
     if (/^(?: {4}|\t)/.test(line) && (indented || (blank && !list))) {
       kinds[i] = CODE;
       indented = true;
       blank = false;
-      return;
+      continue;
+    }
+    const math = MATH_OPEN.exec(line)?.[1];
+    if (math && i >= (unclosed[math] ?? 0)) {
+      let end = i + 1;
+      while (end < lines.length && !emptyLine(lines[end]!) && !MATH_CLOSE[math]!.test(lines[end]!)) end++;
+      if (end < lines.length && !emptyLine(lines[end]!)) {
+        kinds[i] = FENCE;
+        kinds.fill(MATH, i + 1, end);
+        kinds[end] = FENCE;
+        i = end;
+        blank = true;
+        indented = false;
+        continue;
+      }
+      unclosed[math] = end;
     }
     if (LIST_ITEM.test(line)) list = true;
     else if (blank && !/^[ \t]/.test(line)) list = false;
     blank = false;
     indented = false;
-  });
+  }
   return kinds;
 }
 
@@ -274,7 +305,7 @@ export function markdownText(md: string): string {
       return;
     }
     flush();
-    out.push(kinds[i] === FENCE ? ' ' : line);
+    out.push(kinds[i] === FENCE ? ' ' : kinds[i] === MATH ? texText(line) : line);
   });
   flush();
   return out.join('\n');

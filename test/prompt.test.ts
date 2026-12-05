@@ -243,13 +243,11 @@ describe('the rule about waiting for its own subagents', () => {
 });
 
 describe('buildBriefing', () => {
-  it('tells members how the chat typesets LaTeX math, and that money needs no escaping', () => {
+  it('tells members how the chat typesets LaTeX math, and when a dollar sign for money needs escaping', () => {
     const briefing = buildBriefing(conv, team[0]!);
+    expect(briefing).toContain('LaTeX math is typeset: `$…$` or `\\(…\\)` inline, `$$…$$` or `\\[…\\]` (alone on its lines) displayed.');
     expect(briefing).toContain(
-      'LaTeX math is typeset: `$…$` or `\\(…\\)` inline, `$$…$$` or `\\[…\\]` (from the start of a line to its end) displayed;',
-    );
-    expect(briefing).toContain(
-      'a dollar sign for money stays as it is (`$5 and $10`, `100$`), and `\\$` writes one wherever it could open math. Put shell variables and other code in backticks.',
+      'A dollar sign for money stays as it is (`$5 and $10`, `100$`); write `\\$` for one that could pair with another into math (`$10, or 100\\$ in all`), and `\\(…\\)` for math right after a digit. Put shell variables and other code in backticks.',
     );
   });
 

@@ -20,6 +20,7 @@ import { Markdown } from '../src/web/components/Markdown';
 import { loadMath } from '../src/web/components/MathTex';
 import { I18nProvider, currentLang, loadMessages } from '../src/web/i18n';
 import { MessageItem } from '../src/web/components/MessageItem';
+import { MATH_CLASSES } from '../src/web/review';
 import { SHARE_DROP } from '../src/web/share';
 
 // KaTeX's copy-tex listens to the page's copy events, and there is no page here.
@@ -285,12 +286,13 @@ describe('the marks in the chat', () => {
 
 /**
  * The text nodes of a reply as the chat renders it (the app's Markdown, as static HTML), and which of
- * them start a block, as `markQuotes` in src/web/review.ts reads them from the page: a formula (`.math`, or
- * its source, `.math-source`) as one, its TeX (MathML's annotation, or the source's code) with its
+ * them start a block, as `markQuotes` in src/web/review.ts reads them from the page: a formula (an element
+ * with one of its `MATH_CLASSES`) as one, its TeX (MathML's annotation, or the source's code) with its
  * escapes read (`texText`).
  */
 function renderedParts(md: string): { parts: string[]; breaks: boolean[] } {
   const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(Markdown, { text: md, mentions: [] })));
+  const FORMULA = new RegExp(`\\sclass="(?:[^"]*\\s)?(?:${MATH_CLASSES.join('|')})(?:\\s[^"]*)?"`);
   const BLOCKS = new Set(['p', 'li', 'td', 'th', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'dt', 'dd', 'div']);
   const VOID = new Set(['br', 'hr', 'img', 'input']);
   const decode = (t: string) =>
@@ -321,7 +323,7 @@ function renderedParts(md: string): { parts: string[]; breaks: boolean[] } {
         math = undefined;
       }
     } else if (!selfClose && !VOID.has(tag!.toLowerCase())) {
-      if (!math && /\sclass="(?:[^"]*\s)?math(?:-source)?(?:\s[^"]*)?"/.test(all)) math = { depth: stack.length, own: blockOf(), code: '' };
+      if (!math && FORMULA.test(all)) math = { depth: stack.length, own: blockOf(), code: '' };
       stack.push({ tag: tag!.toLowerCase(), id: ++ids });
     }
   }
@@ -555,6 +557,16 @@ describe('a quote with math in it', () => {
     '\\]',
     '',
     'Press \\[Enter\\] to go on.',
+    '',
+    'The set $\\{a, b\\}$ has two.',
+    '',
+    '$$',
+    'f(x) = a',
+    '  + b',
+    '  - c',
+    '$$',
+    '',
+    'Note \\(see below.',
   ].join('\n');
   const found = [
     // As the reply wrote it, or without what sets its math off: `$`, `\(`… are marks, as `*` is.
@@ -566,6 +578,12 @@ describe('a quote with math in it', () => {
     // Its escapes read, as the chat's Markdown reads those of its text.
     '{x \\mid x > 0}',
     'Press Enter to go on',
+    'The set {a, b} has two',
+    // A displayed block's lines as they are: their `+ ` and `- ` are no list's.
+    'f(x) = a + b - c',
+    // An escaped parenthesis that sets no math off: brackets and parentheses are marks, wherever they are.
+    'Note (see below',
+    'Note \\(see below',
   ];
   const missing = ['rate is rrr over', 'rate is $r$ under', 'P(1+r/n)^{nt}'];
 
@@ -579,6 +597,7 @@ describe('a quote with math in it', () => {
       // Each formula is one piece: its TeX, whichever way it is shown.
       expect(page.parts.slice(0, 5)).toEqual(['The rate is ', 'r', ' over ', 'n', ' periods, and it costs $5 and $10.']);
       expect(page.parts).toContain('{x \\mid x > 0}');
+      expect(page.parts).toContain('{a, b}');
       for (const quote of found) {
         expect(hasQuote(reply, quote), quote).toBe(true);
         expect(findQuote(page.parts, quote, page.breaks), quote).toBeDefined();
@@ -638,6 +657,10 @@ describe('quotes and the pieces of a reply', () => {
       '```\n',
       '\n    x\n',
       '- a\n\n    b\n',
+      // Displayed formulas' openings that never close: each would have looked to the next blank line.
+      '\\[\n',
+      '$$\nx\n\\[\n',
+      '> $$\n',
     ]) {
       const text = unit.repeat(Math.ceil(100_000 / unit.length));
       const started = performance.now();

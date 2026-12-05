@@ -15,8 +15,8 @@ beforeAll(() => loadMessages(currentLang()));
 const html = (text: string) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(Markdown, { text, mentions: [] })));
 
 it('shows a formula as its source when KaTeX cannot be loaded, and says so, as it does for one it cannot typeset', async () => {
-  await expect(loadMath()).rejects.toThrow();
-  // Not asked again: the page shows the sources, and reloads nothing.
+  // It fails as a lazy part does when the page's version is gone; the page shows the sources, and
+  // reloads nothing (as for a Mermaid diagram), and every formula after it says so at once.
   await expect(loadMath()).rejects.toThrow();
   const failed = currentMessages().message.mathFailed;
   expect(html('where $r$ is the rate, at $5 and $10')).toContain(
