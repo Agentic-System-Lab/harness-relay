@@ -906,6 +906,8 @@ export const zhTW = {
     waiting: (n: number) => `${n} 則訊息等它讀`,
     readNow: '立即處理待讀訊息',
     taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務' },
+    /** The link in For me to handle, for a screen reader: the action and the task it opens. */
+    decideIn: (action: string, task: string) => `${action}：${task}`,
     unshared: '有尚未分享的修改',
     wakeTag: (attempt: number, of: number) => `Relay 依專案訊息接續 ${attempt}/${of}`,
     wakeTagTitle: '專案裡有任務指名傳訊息給這個任務時，Relay 自動送出的訊息。連續幾次後就等你。',
@@ -958,7 +960,7 @@ export const zhTW = {
     fromUser: '你',
     toMe: '我',
     forMe: '待我處理',
-    noneForMe: '目前沒有待處理訊息',
+    noneForMe: '目前沒有待處理事項',
     markHandled: '標記已處理',
     handled: '已處理',
     showPending: (n: number) => `顯示其餘 ${n} 則`,

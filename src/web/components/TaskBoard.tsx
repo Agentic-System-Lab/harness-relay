@@ -23,6 +23,8 @@ import {
   boardCardsHeight,
   boardColumns,
   boardProgress,
+  decisionThreads,
+  taskDecision,
   taskThreads,
   type CardSort,
 } from '../taskGroups';
@@ -328,6 +330,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
           )}
           <PendingProjectMessages
             heading={`${id}-pending`}
+            decisions={decisionThreads(threads)}
             messages={board.pendingForUser}
             threads={board.threads}
             formatTime={cardTime.format}
@@ -672,8 +675,8 @@ function ThreadRow({
     return () => document.removeEventListener('click', cancelOutside, true);
   }, [editing, busy]);
   const href = hashFor({ page: 'chat', id: conv.id });
-  const decision =
-    status === 'answer' || status === 'confirm' || status === 'waiting' || status === 'blocked' ? k.taskDecision[status] : undefined;
+  const decided = taskDecision(status);
+  const decision = decided && k.taskDecision[decided];
   const purpose = thread?.purpose ?? conv.taskPurpose ?? '';
   const save = async () => {
     setBusy(true);

@@ -1,38 +1,61 @@
 import { useId, useRef, useState } from 'react';
-import type { TaskMessage, TaskThread } from '../../shared/types';
+import type { ConversationSummary, TaskMessage, TaskThread } from '../../shared/types';
 import { useT } from '../i18n';
 import { hashFor } from '../route';
+import type { TaskDecision } from '../taskGroups';
 
 const PREVIEW = 3;
 
+/**
+ * The board's For me to handle: the tasks that wait for the user's decision (an approval, a team to confirm, a
+ * question, a goal held up), each linking to its chat, where deciding takes it off; then the messages members
+ * addressed to the user, the oldest three first, each marked as handled here.
+ */
 export function PendingProjectMessages({
   heading,
+  decisions,
   messages,
   threads,
   formatTime,
   onHandle,
 }: {
   heading: string;
+  decisions: { conv: ConversationSummary; status: TaskDecision }[];
   messages: TaskMessage[];
   threads: TaskThread[];
   formatTime: (ms: number) => string;
   onHandle: (messageId: string) => Promise<boolean>;
 }) {
-  const k = useT().taskGroup;
+  const t = useT();
+  const k = t.taskGroup;
   const list = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const [all, setAll] = useState(false);
   const [saving, setSaving] = useState<string>();
+  const count = decisions.length + messages.length;
   return (
     <section className="project-pending" aria-labelledby={heading}>
       <div className="project-pending-head">
         <h2 id={heading} ref={title} tabIndex={-1}>
           {k.forMe}
         </h2>
-        {messages.length > 0 ? <span className="group-count">{messages.length}</span> : <span className="muted small">{k.noneForMe}</span>}
+        {count > 0 ? <span className="group-count">{count}</span> : <span className="muted small">{k.noneForMe}</span>}
       </div>
-      {messages.length > 0 && (
+      {count > 0 && (
         <ol id={list}>
+          {decisions.map(({ conv, status }) => (
+            <li key={`decision-${conv.id}`} className="project-pending-decision">
+              <div className="project-pending-meta muted small">
+                <span>{conv.title}</span>
+              </div>
+              <p className="task-message-text">{t.sidebar.status[status]}</p>
+              <div className="project-pending-actions">
+                <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(k.taskDecision[status], conv.title)}>
+                  {k.taskDecision[status]}
+                </a>
+              </div>
+            </li>
+          ))}
           {(all ? messages : messages.slice(0, PREVIEW)).map((message) => {
             const from = message.from;
             const chat = from && threads.find((thread) => thread.id === from.threadId);

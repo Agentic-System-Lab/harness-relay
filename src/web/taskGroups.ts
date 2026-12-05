@@ -6,7 +6,9 @@ import {
   type TaskCard,
   type TaskCardStatus,
 } from '../shared/types';
+import type { ConvStatus } from './locales/zh-TW';
 import { familyIds } from './sidebar';
+import { convStatus } from './util';
 
 /*
  * Task groups in the page (docs/architecture.md, "Task groups"): what a move into or out of one warns
@@ -76,6 +78,22 @@ export function taskMove(
 /** A task's threads: the conversations of its group, the oldest first. */
 export function taskThreads(conversations: readonly ConversationSummary[], groupId: string): ConversationSummary[] {
   return conversations.filter((c) => c.groupId === groupId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+}
+
+/** What a thread waits for the user to do: an approval, a team to confirm, a question, a tracked goal held up. */
+export type TaskDecision = Extract<ConvStatus, 'waiting' | 'confirm' | 'answer' | 'blocked'>;
+
+/** The decision a thread waits for, as its row and the sidebar say it (`convStatus()`), or none. */
+export function taskDecision(status: ConvStatus | undefined): TaskDecision | undefined {
+  return status === 'waiting' || status === 'confirm' || status === 'answer' || status === 'blocked' ? status : undefined;
+}
+
+/** The threads that wait for the user's decision, in the threads' order: listed first in the board's For me to handle. */
+export function decisionThreads(threads: readonly ConversationSummary[]): { conv: ConversationSummary; status: TaskDecision }[] {
+  return threads.flatMap((conv) => {
+    const status = taskDecision(convStatus(conv, undefined));
+    return status ? [{ conv, status }] : [];
+  });
 }
 
 export const CARD_SORTS = ['board', 'updated', 'created', 'title'] as const;
