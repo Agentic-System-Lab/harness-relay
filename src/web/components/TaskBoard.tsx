@@ -122,7 +122,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [editingGoalFor, setEditingGoalFor] = useState<string | null>(null);
-  /** The tasks as a list or as their map, as last chosen in this browser. */
+  /** The tasks as their map or as a list, as last chosen in this browser (the map until one is). */
   const [view, setView] = useState<TaskView>(lastTaskView);
   const showView = (next: TaskView) => {
     setView(next);
@@ -434,7 +434,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
             <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
             {threads.length > 0 && (
               <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
-                {(['list', 'map'] as const).map((v) => (
+                {(['map', 'list'] as const).map((v) => (
                   <button
                     key={v}
                     type="button"

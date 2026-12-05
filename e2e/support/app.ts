@@ -177,6 +177,17 @@ export async function moveWithMenu(page: Page, row: Locator, to: string): Promis
   await menu.getByRole('menuitem', { name: to, exact: true }).click();
 }
 
+/**
+ * Shows a project board's tasks as a list, each one's row with its actions (`.task-thread`): the board opens
+ * on their map until the list is chosen, which this browser then keeps. `name` is the list's label in the
+ * page's language.
+ */
+export async function showTaskList(page: Page, name: 'List' | '列表' = 'List'): Promise<void> {
+  const list = page.locator('.task-views').getByRole('radio', { name, exact: true });
+  await list.click();
+  await expect(list).toBeChecked();
+}
+
 /** The first question's box on the New chat page. */
 export const firstQuestion = (page: Page) => page.getByRole('textbox', { name: 'What would you like the team to do?' });
 
