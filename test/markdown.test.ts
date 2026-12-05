@@ -237,7 +237,7 @@ describe("the user's own messages", () => {
   });
 });
 
-describe('images and videos from this computer', () => {
+describe('images, videos and audio from this computer', () => {
   const media = (text: string) =>
     renderToStaticMarkup(
       createElement(I18nProvider, null, createElement(Markdown, { text, mediaBase: '/api/conversations/c/messages/m/media' })),
@@ -250,6 +250,14 @@ describe('images and videos from this computer', () => {
     expect(out).toContain('href="https://evil.example/x.png"');
     const video = media('![Demo](file:///Users/me/p/demo.mp4)');
     expect(video).toContain('<video class="chat-media" src="/api/conversations/c/messages/m/media?path=%2FUsers%2Fme%2Fp%2Fdemo.mp4"');
+    const audio = media('![Narration](out/narration.wav)');
+    expect(audio).toContain(
+      '<audio class="chat-audio" src="/api/conversations/c/messages/m/media?path=out%2Fnarration.wav" controls="" preload="metadata" title="Narration">',
+    );
+    expect(media('![](out/voice.MP3)')).toContain(
+      '<audio class="chat-audio" src="/api/conversations/c/messages/m/media?path=out%2Fvoice.MP3"',
+    );
+    expect(media('![voice](https://evil.example/voice.mp3)')).not.toContain('<audio');
   });
 
   it('stay links without a media URL, inside links, and for other files', () => {
@@ -300,6 +308,49 @@ describe('files a reply links to', () => {
     const wrapped = reply('[![chart](out/chart.png)](out/data.csv)');
     expect(wrapped).toContain(`href="${base}?path=out%2Fdata.csv"`);
     expect(wrapped).not.toContain('<img');
+  });
+
+  it('to a video or audio file can be played in place, by a Play button beside the link', () => {
+    const out = reply('- [Heidi 品牌句](out/heidi.mp3)\n- [Demo](out/demo.mp4)\n- [Tone](out/tone.wav)');
+    expect(out).toContain(`href="${base}?path=out%2Fheidi.mp3" class="file-link" download="heidi.mp3"`);
+    expect(out).toContain(
+      '<button class="link-button reply-play-button" type="button" aria-expanded="false" aria-label="Play heidi.mp3">Play</button>',
+    );
+    expect(out).toContain('aria-label="Play demo.mp4">Play</button>');
+    expect(out).toContain('aria-label="Play tone.wav">Play</button>');
+    // Nothing loads until it is played.
+    expect(out).not.toContain('<audio');
+    expect(out).not.toContain('<video');
+    expect(out).not.toContain('reply-player');
+    // Other files, and links on a page that serves no media, have no Play button.
+    expect(reply('[the deck](out/deck.pptx) [chart](out/chart.png)')).not.toContain('reply-play-button');
+    const noMedia = renderToStaticMarkup(
+      createElement(I18nProvider, null, createElement(Markdown, { text: '[voice](out/voice.mp3)', downloadBase: base })),
+    );
+    expect(noMedia).toContain('file-link');
+    expect(noMedia).not.toContain('reply-play-button');
+    // A site's audio stays a link.
+    expect(reply('[voice](https://example.com/voice.mp3)')).not.toContain('reply-play-button');
+  });
+
+  it('to a video or audio file that is not there have no Play button', () => {
+    const link = (initial?: 'missing' | 'ok') =>
+      renderToStaticMarkup(
+        createElement(
+          I18nProvider,
+          null,
+          createElement(FileLink, {
+            href: `${base}?path=out%2Fvoice.mp3`,
+            path: 'out/voice.mp3',
+            playSrc: '/api/conversations/c/messages/m/media?path=out%2Fvoice.mp3',
+            initial,
+            children: 'voice',
+          }),
+        ),
+      );
+    expect(link('ok')).toContain('reply-play-button');
+    expect(link('missing')).not.toContain('reply-play-button');
+    expect(link('missing')).toContain('file-missing');
   });
 
   it('leave links to sites, anchors and folders alone, and every link without a download URL', () => {

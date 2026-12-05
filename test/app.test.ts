@@ -2322,7 +2322,7 @@ describe('POST /api/presets', () => {
   });
 });
 
-describe('images and videos in replies', () => {
+describe('images, videos and audio in replies', () => {
   async function replyIn(): Promise<{ conv: Conversation; base: string }> {
     const conv = await createConversation({ permission: 'read-only' });
     const live = store.get(conv.id)!;
@@ -2337,6 +2337,7 @@ describe('images and videos in replies', () => {
     mkdirSync(join(project, 'out'), { recursive: true });
     writeFileSync(join(project, 'out', 'chart.png'), 'not really a png');
     writeFileSync(join(project, 'out', 'demo.mp4'), '0123456789');
+    writeFileSync(join(project, 'out', 'voice.mp3'), 'ID3abcdefg');
     writeFileSync(join(project, 'notes.txt'), 'secret');
     return { conv, base: `/api/conversations/${conv.id}/messages/reply-1/media?path=` };
   }
@@ -2364,6 +2365,19 @@ describe('images and videos in replies', () => {
     expect(res.headers.get('content-range')).toBe('bytes 2-5/10');
     expect(await res.text()).toBe('2345');
     expect((await get(base + 'out/demo.mp4', { range: 'bytes=50-' })).status).toBe(416);
+  });
+
+  it('serves audio to play, in byte ranges, so that it cannot run in the app', async () => {
+    const { base } = await replyIn();
+    const res = await get(base + 'out/voice.mp3');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('audio/mpeg');
+    expect(res.headers.get('content-disposition')).toContain('inline');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('content-security-policy')).toContain('sandbox');
+    const part = await get(base + 'out/voice.mp3', { range: 'bytes=3-5' });
+    expect(part.status).toBe(206);
+    expect(await part.text()).toBe('abc');
   });
 
   it('refuses anything else', async () => {
@@ -3738,6 +3752,14 @@ describe('browsing files', () => {
     expect(raw.headers.get('x-content-type-options')).toBe('nosniff');
     expect(raw.headers.get('content-security-policy')).toContain('sandbox');
     expect((await get(`${base}/raw?path=src/a.ts`)).status).toBe(404);
+
+    // An audio file is played from the same route.
+    writeFileSync(join(project, 'voice.m4a'), 'ftypM4A ');
+    expect((await (await get(`${base}/preview?path=voice.m4a`)).json()).kind).toBe('audio');
+    const audio = await get(`${base}/raw?path=voice.m4a`);
+    expect(audio.status).toBe(200);
+    expect(audio.headers.get('content-type')).toBe('audio/mp4');
+    expect(audio.headers.get('content-security-policy')).toContain('sandbox');
 
     // Any file can be downloaded, never so that it runs in the app.
     const download = await get(`${base}/download?path=src/a.ts`);

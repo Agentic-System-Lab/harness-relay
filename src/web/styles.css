@@ -3384,6 +3384,14 @@ details.sub .model-picker {
     top: -16px;
     bottom: 0;
   }
+
+  /* That reach goes up over the reply's last line: there, the reply's own links and buttons (a file's
+     link, Play beside it) take the tap, and the icons the rest. */
+  .msg-body .markdown a,
+  .msg-body .markdown .link-button {
+    position: relative;
+    z-index: 2;
+  }
 }
 
 .msg-action:hover:not(:disabled) {
@@ -4370,7 +4378,7 @@ a.branch-source:hover {
   padding: 0;
 }
 
-/* An image or video from this computer that a reply embeds */
+/* An image, video or audio file from this computer that a reply embeds */
 .chat-media-link {
   display: inline-block;
   max-width: 100%;
@@ -4391,6 +4399,20 @@ video.chat-media {
   width: 100%;
   max-width: 640px;
   background: #000;
+}
+
+/* The browser's own audio controls, as wide as a phone's column allows. */
+.chat-audio {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin: 4px 0;
+}
+
+/* A video or audio file a reply links to, played under its link (Play beside the link). */
+.reply-player {
+  display: block;
+  margin: 4px 0 8px;
 }
 
 .media-missing {
@@ -9572,6 +9594,10 @@ summary + .checks-editor-body {
   border-radius: 6px;
 }
 
+.preview-media audio {
+  width: min(100%, 480px);
+}
+
 .preview-markdown,
 .notebook-preview {
   flex: 1;
@@ -11958,9 +11984,12 @@ a.share-action {
   }
 }
 
-/* App previews open alongside the conversation on wide screens. */
-.reply-preview-button {
-  margin-inline: 0.4em;
+/* App previews open alongside the conversation on wide screens. Preview and Play beside a link: the room
+   on either side of their word is theirs to tap (padding, not margin), which helps a finger most; never
+   more above or below it, where the text's next line is. */
+.reply-preview-button,
+.reply-play-button {
+  padding-inline: 0.4em;
   font-size: 0.85em;
 }
 

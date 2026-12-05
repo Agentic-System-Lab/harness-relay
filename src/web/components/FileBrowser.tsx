@@ -679,7 +679,7 @@ function Preview({
               </button>
             </div>
           )}
-          {(preview?.kind === 'image' || preview?.kind === 'video') && (
+          {(preview?.kind === 'image' || preview?.kind === 'video' || preview?.kind === 'audio') && (
             <a className="ghost small-button button-link" href={raw} target="_blank" rel="noreferrer" title={t.files.openRaw}>
               <ExternalIcon size={14} />
               <span className="action-label">{t.files.openRaw}</span>
@@ -750,6 +750,10 @@ function Preview({
       ) : preview.kind === 'video' ? (
         <div className="preview-media">
           <video src={raw} controls preload="metadata" />
+        </div>
+      ) : preview.kind === 'audio' ? (
+        <div className="preview-media">
+          <audio src={raw} controls preload="metadata" title={name} />
         </div>
       ) : showNotebook ? (
         <NotebookPreview key={`${preview.size}:${preview.mtime}`} notebook={notebook} />

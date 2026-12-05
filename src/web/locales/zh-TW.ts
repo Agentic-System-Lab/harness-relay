@@ -1346,6 +1346,10 @@ export const zhTW = {
     download: (name: string) => `下載 ${name}`,
     downloadFolder: (name: string) => `下載 ${name}（ZIP 檔）`,
     downloadMissing: '⚠ 無法下載：這不是資料夾裡的檔案（檔案做好後再點一次）',
+    play: '播放',
+    playName: (name: string) => `播放 ${name}`,
+    hidePlayer: '收合',
+    hidePlayerName: (name: string) => `收合 ${name} 的播放器`,
     actions: (n: number) => `${n} 個動作`,
     thoughts: (n: number) => `${n} 段思考`,
     failed: (n: number) => `${n} 個失敗`,
@@ -2916,6 +2920,7 @@ export const zhTW = {
       site: 'Harness Relay 網站',
       image: (name: string) => `（未附上圖片${name ? `：${name}` : ''}）`,
       video: (name: string) => `（未附上影片${name ? `：${name}` : ''}）`,
+      audio: (name: string) => `（未附上音檔${name ? `：${name}` : ''}）`,
     },
     /** What to do when the GitHub CLI cannot be used (GhHelp). */
     gh: {

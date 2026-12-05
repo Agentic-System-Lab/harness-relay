@@ -17,6 +17,7 @@ import {
   startChat,
 } from '../support/app';
 import type { RelayServer } from '../support/relay';
+import { toneWav } from '../support/media';
 import { FAKE_OWNER, fakeGithub, openShared, writeGist } from '../support/share';
 import { shareViewerUrl } from '../../src/shared/share';
 import { withClis } from '../support/clis';
@@ -224,6 +225,29 @@ test.describe('sharing as a secret gist', () => {
     await expect(earlier.getByRole('region', { name: 'Attach the files the replies link to' })).toHaveCount(0);
     expect(prefix).toContain('Hello from Claude (Claude Code). You said: “Outline the slides”.');
     expect(prefix).not.toContain('Build the deck');
+  });
+
+  test('audio leaves a note on the shared page, and a player opened from a link is left out, its link kept', async ({ page, relay }) => {
+    writeFileSync(join(relay.workDir, 'voice.wav'), toneWav(1));
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Hear it\n![Voice](voice.wav) and [Take two](voice.wav)');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply.locator('audio.chat-audio')).toHaveCount(1);
+    await reply.getByRole('button', { name: 'Play voice.wav' }).click();
+    await expect(reply.locator('.reply-player audio')).toHaveCount(1);
+
+    const dialog = await shareChat(page);
+    await dialog.getByRole('checkbox', { name: /voice\.wav/ }).uncheck();
+    await dialog.getByRole('button', { name: 'Create share link' }).click();
+    const link = dialog.getByRole('textbox', { name: 'Public link' });
+    await expect(link).toHaveValue(VIEWER_LINK);
+    const html = readFileSync(join(fakeGist(relay, gistOfLink(await link.inputValue())).dir, 'index.html'), 'utf8');
+    const body = html.slice(html.indexOf('<body'));
+    expect(body).toContain('(Audio not included: Voice)');
+    expect(body).toContain('Take two');
+    expect(body).not.toContain('<audio');
+    expect(body).not.toContain('reply-player');
+    expect(body).not.toContain('reply-play-button');
   });
 
   test('a team design folded into one line still opens on the shared page, from its line, with no script', async ({ page, relay }) => {

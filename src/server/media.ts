@@ -53,7 +53,7 @@ export function replyWorktrees(
 }
 
 /**
- * The directories a message's images and videos may come from, in the order a relative path is
+ * The directories a message's images, videos and audio may come from, in the order a relative path is
  * tried: where its agent worked (its own worktrees for an isolated turn, see `replyWorktrees`, else
  * the working directories), then the others, then the conversation's attachments. Each working
  * directory is taken inside every worktree of its repository.
@@ -116,7 +116,7 @@ function resolveIn(ref: string, roots: string[], accept: (real: string) => boole
 }
 
 /**
- * The real path of the image or video `ref` names, when it is one (by extension, also after
+ * The real path of the image, video or audio file `ref` names, when it is one (by extension, also after
  * following symlinks) and lies inside one of `roots`. A relative `ref` is resolved against each root.
  */
 export function resolveMedia(ref: string, roots: string[]): string | undefined {

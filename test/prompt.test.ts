@@ -421,9 +421,11 @@ describe('buildBriefing', () => {
     expect(buildBriefing(branch, team[0]!)).toContain('This chat was branched from an earlier one');
   });
 
-  it('tells agents how to show images and videos in the chat', () => {
+  it('tells agents how to show images, videos and audio in the chat', () => {
     const briefing = buildBriefing(conv, team[0]!);
     expect(briefing).toContain('![Sales by month](charts/sales.png)');
+    expect(briefing).toContain('![Narration](out/narration.mp3)');
+    expect(briefing).toContain('[Narration](out/narration.mp3)`, can be played in place too');
     expect(briefing).toContain('Images from websites are shown only as links');
   });
 

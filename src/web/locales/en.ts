@@ -1327,6 +1327,10 @@ export const en: Messages = {
     download: (name) => `Download ${name}`,
     downloadFolder: (name) => `Download ${name} as a ZIP file`,
     downloadMissing: '⚠ Cannot download: not a file in the folder (click again once it is made)',
+    play: 'Play',
+    playName: (name) => `Play ${name}`,
+    hidePlayer: 'Hide player',
+    hidePlayerName: (name) => `Hide player for ${name}`,
     actions: (n) => (n === 1 ? '1 action' : `${n} actions`),
     thoughts: (n) => (n === 1 ? '1 thought' : `${n} thoughts`),
     failed: (n) => `${n} failed`,
@@ -2893,6 +2897,7 @@ export const en: Messages = {
       site: "Harness Relay's website",
       image: (name) => `(Image not included${name ? `: ${name}` : ''})`,
       video: (name) => `(Video not included${name ? `: ${name}` : ''})`,
+      audio: (name) => `(Audio not included${name ? `: ${name}` : ''})`,
     },
     gh: {
       missingTitle: 'GitHub CLI (gh) not found',

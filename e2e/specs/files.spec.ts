@@ -17,6 +17,7 @@ import {
   confirmTeam,
 } from '../support/app';
 import { CLIS, eachCli, eachHalf, endsTurnNote, logged, member, needsBelowFull, teamOf, teams, withClis } from '../support/clis';
+import { toneWav } from '../support/media';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
@@ -234,6 +235,47 @@ test.describe('files and changes', () => {
     await browser.locator('.file-list').getByText('broken.pdf', { exact: true }).click();
     await expect(browser.locator('.preview-unshown')).toContainText("This file can't be shown here.");
     await expect(browser.locator('.preview-unshown').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'broken.pdf');
+  });
+
+  test('a video or audio file a reply links to plays under its link, and Files plays audio', async ({ page, relay }) => {
+    writeFileSync(join(relay.workDir, 'voice.wav'), toneWav(2));
+    writeFileSync(join(relay.workDir, 'clip.mp4'), 'not a video\n');
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Listen and watch\n[Voice](voice.wav) and [Clip](clip.mp4)');
+    const reply = await finishedReply(page, 'Claude');
+
+    // The link still downloads it; Play beside it plays it under the link, at once, from the click.
+    await expect(reply.getByRole('link', { name: 'Voice' })).toHaveAttribute('download', 'voice.wav');
+    const play = reply.getByRole('button', { name: 'Play voice.wav' });
+    await expect(play).toHaveText('Play');
+    await expect(play).toHaveAttribute('aria-expanded', 'false');
+    await expect(reply.locator('audio, video')).toHaveCount(0);
+    await play.click();
+    const player = reply.locator('.reply-player audio');
+    await expect(player).toHaveAttribute('src', /\/media\?path=voice\.wav$/);
+    await expect.poll(() => player.evaluate((a: HTMLAudioElement) => !a.paused && a.currentTime > 0), { timeout: 10_000 }).toBe(true);
+    const hide = reply.getByRole('button', { name: 'Hide player for voice.wav' });
+    await expect(hide).toHaveText('Hide player');
+    await expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await expect(hide).toHaveAttribute('aria-controls', (await reply.locator('.reply-player').getAttribute('id'))!);
+    await hide.click();
+    await expect(reply.locator('.reply-player')).toHaveCount(0);
+    await expect(play).toHaveAttribute('aria-expanded', 'false');
+
+    // A video the browser cannot play says so under its link.
+    await reply.getByRole('button', { name: 'Play clip.mp4' }).click();
+    await expect(reply.locator('.reply-player')).toHaveText("⚠ Can't show clip.mp4");
+    await expect(reply.getByRole('link', { name: 'Clip' })).toHaveAttribute('download', 'clip.mp4');
+
+    // Files plays an audio file, with Open in a new tab and Download.
+    await chooseChatAction(page, 'Files');
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    await browser.locator('.file-list').getByText('voice.wav', { exact: true }).click();
+    const audio = browser.locator('.preview-media audio');
+    await expect(audio).toHaveAttribute('src', /\/files\/raw\?.*path=voice\.wav/);
+    await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.duration)).toBeCloseTo(2, 1);
+    await expect(browser.getByRole('link', { name: 'Open in a new tab' })).toBeVisible();
+    await expect(browser.locator('.preview-head').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'voice.wav');
   });
 
   test('grok: a read-only chat that refuses automatically says why', async ({ page, relay }) => {
