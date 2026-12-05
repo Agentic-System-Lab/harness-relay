@@ -2289,8 +2289,12 @@ details.sub .model-picker {
   font-weight: 600;
 }
 
+/* Harness Relay's note in a reply. What it quotes (git's or a CLI's error, a path) may have nothing to break at:
+   it breaks anywhere rather than running past the reply, where it would be cut off. */
 .msg-notice {
   margin: 6px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* An HTTP MCP server's own sign-in, under its row in the tool library. */

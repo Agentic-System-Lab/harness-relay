@@ -594,6 +594,18 @@ async function claudeTurn(steps, o) {
         isError: false,
       }));
     if (step.type === 'subagent') await subagent(step);
+    // A retried request to its model, as Claude Code 2.1 reports it (`system`/`api_retry`).
+    if (step.type === 'retry')
+      out({
+        type: 'system',
+        subtype: 'api_retry',
+        session_id: o.sessionId,
+        attempt: 1,
+        max_retries: 10,
+        retry_delay_ms: 500,
+        error_status: 500,
+        error: step.error,
+      });
     if (step.type === 'mcp') {
       const spec = o.mcpSpecs[step.server];
       const name = `mcp__${step.server}__${step.tool}`;

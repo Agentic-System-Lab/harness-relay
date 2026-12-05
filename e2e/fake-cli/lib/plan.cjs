@@ -65,6 +65,8 @@ const DIRECTIVES = {
     'end the reply with an <interactive> block: a command for the user to run from its card, which prints a link and a code, asks for a password and prints what it read (`=askpass`: one that asks through the password helper, as `sudo -A` does)',
   mcpserver: 'choose the server for an e2e:mcp call; defaults to the Relay gateway',
   mcp: "call the tool named on Harness Relay's own MCP server (`relay`), with the JSON object in the message as its arguments, and say what it answered (Claude Code's fake only)",
+  retry:
+    "report a retried request to its model first (`system`/`api_retry`), its error naming a long path with no space to break at (`RETRY_ERROR`), which Harness Relay notes in the reply (Claude Code's fake only)",
   subagent:
     "hand the look around to a subagent (Explore, on haiku) that lists the working directory and reads its README, the reading taking `=<seconds>` (one by default), and then a subagent of its own that searches; then report that the CLI compacted its context (Claude Code's fake only)",
   steer:
@@ -414,6 +416,9 @@ const json = (value) => '```json\n' + JSON.stringify(value, null, 2) + '\n```';
  */
 const MODEL_CHECK_PROMPT = 'Reply with exactly RELAY_MODEL_OK.';
 
+/** `e2e:retry`'s error: a path far wider than a phone with nothing to break at, as git's errors name a cache's files. */
+const RETRY_ERROR = `could not open 'runtime-cache/sglang/flashinfer/autotune/0.7.4/sm121/${'b5cbe889c1e3de5'.repeat(6)}.json': Permission denied`;
+
 /**
  * `e2e:approve=long`'s command: longer than an answered approval shows whole (`FOLD_DETAIL_CHARS`), on six
  * lines. The specs ask Claude Code's fake for it, which runs no command (OpenCode's runs what it is given).
@@ -507,6 +512,7 @@ function plan(prompt, turn) {
     });
   }
   if (d.tool) steps.push({ type: 'tool', kind: 'list', output: safeList(turn.cwd) });
+  if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
   if (d.approve)
     steps.push({

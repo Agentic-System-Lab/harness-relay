@@ -720,6 +720,23 @@ test.describe('on a phone', () => {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 
+  test("Harness Relay's note in a reply that names a long path wraps inside the reply, on a narrow phone too", async ({ page, relay }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await composer(page).fill('Look around e2e:retry');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    const reply = await finishedReply(page, 'Claude');
+    const notice = reply.locator('.msg-notice');
+    await expect(notice).toContainText("could not open 'runtime-cache/sglang/flashinfer/autotune/0.7.4/sm121/");
+    for (const width of [viewport.width, 320]) {
+      await page.setViewportSize({ width, height: viewport.height });
+      // The path breaks where the line ends: none of the note runs past it, cut off at the reply's edge.
+      expect(await notice.evaluate((el) => el.scrollWidth - el.clientWidth), `${width}px`).toBeLessThanOrEqual(1);
+      const [note, box] = await Promise.all([notice.boundingBox(), reply.boundingBox()]);
+      expect(note!.x + note!.width, `${width}px`).toBeLessThanOrEqual(box!.x + box!.width + 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  });
+
   test('an answered long command keeps to one line and opens to all of it, and nothing scrolls sideways', async ({ page, relay }) => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await composer(page).fill('Print a line e2e:approve=long');
