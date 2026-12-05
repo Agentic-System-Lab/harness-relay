@@ -15,6 +15,7 @@ import {
   rowMenu,
   send,
   settled,
+  showTaskList,
   sidebarRow,
   submitFirstQuestion,
 } from '../support/app';
@@ -116,9 +117,9 @@ test.describe('projects', () => {
     const boardHeading = page.getByRole('heading', { name: 'Board', exact: true });
     await expect(boardHeading).toBeFocused();
     await expect(boardHeading).toBeInViewport();
-    // Opened by its link alone (a new tab, a reload), the tasks come in after the page: it still opens there.
+    // Opened by its link alone (a new tab, a reload), the tasks come in after the page (on their map): it still opens there.
     await page.reload();
-    await expect(page.locator('.task-thread')).toHaveCount(1);
+    await expect(page.locator('.task-map-node')).toHaveCount(1);
     await expect(boardHeading).toBeFocused();
     await expect(boardHeading).toBeInViewport();
     expect(await page.locator('.task-page').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
@@ -181,7 +182,8 @@ test.describe('projects', () => {
       await page.reload();
       await expect(heading).toBeFocused();
       await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
-      await expect(page.locator('.task-thread')).toHaveCount(0);
+      // The tasks not there yet (they come in on their map, which the board opens on).
+      await expect(page.locator('.task-map-node')).toHaveCount(0);
     };
 
     await open();
@@ -194,7 +196,7 @@ test.describe('projects', () => {
     expect(center).toBe(true);
     expect(await scroller.evaluate((el) => el.scrollTop + el.clientHeight < el.scrollHeight - 1)).toBe(true);
     listed();
-    await expect(page.locator('.task-thread')).toHaveCount(5);
+    await expect(page.locator('.task-map-node')).toHaveCount(5);
     await expect.poll(offBand).toBeLessThan(1.5);
     await expect(heading).toBeFocused();
 
@@ -205,7 +207,7 @@ test.describe('projects', () => {
     await expect.poll(below).toBeGreaterThan(150);
     const before = await below();
     listed();
-    await expect(page.locator('.task-thread')).toHaveCount(5);
+    await expect(page.locator('.task-map-node')).toHaveCount(5);
     expect(await below()).toBeGreaterThan(before + 200);
   });
 
@@ -217,6 +219,7 @@ test.describe('projects', () => {
     await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
     await relay.api(`${base}/messages`, { body: { text: 'The release notes are ready for review.' } });
     await page.goto(`${relay.base}/#/task/${project.id}`);
+    await showTaskList(page);
     const task = page.locator('.task-thread');
     await expect(task).toContainText('1 message waits for it');
     const more = task.getByRole('button', { name: 'More for "Release review"' });
@@ -285,6 +288,7 @@ test.describe('projects', () => {
     await send(page, 'Print a line e2e:approve');
     await expect(page.getByRole('region', { name: '@Claude wants to run a command' })).toBeVisible();
     await page.goto(`${relay.base}/#/task/${project.id}`);
+    await showTaskList(page);
     const task = page.locator('.task-thread');
     await expect(task).toContainText('Needs your decision');
     const pending = page.getByRole('region', { name: 'For me to handle' });
@@ -465,6 +469,7 @@ test.describe('projects', () => {
     await card.getByRole('link', { name: 'Board' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Launch' })).toBeVisible();
     await expect(page.locator('.task-goal')).toContainText('Ship the v2 API');
+    await showTaskList(page);
     const threads = page.locator('.task-thread');
     await expect(threads).toHaveCount(2);
     const apiRow = threads.filter({ hasText: 'API' });
@@ -768,6 +773,7 @@ test.describe('projects', () => {
     await expect(plan.locator('.task-depends-line')).toHaveCount(0);
     await plan.getByRole('button', { name: 'Start 1 task' }).click();
     await expect(plan).toHaveCount(0);
+    await showTaskList(page);
     await expect(page.locator('.task-thread')).toHaveCount(1);
     await expect(page.locator('.task-thread')).toContainText('Build the page');
     await expect(page.locator('.task-thread')).toContainText('Builds the game page from the rules');
@@ -887,6 +893,7 @@ test.describe('projects', () => {
     const chatUrl = page.url();
     const minesweeper = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
     await page.goto(`${relay.base}/#/task/${minesweeper}`);
+    await showTaskList(page);
     const row = page.locator('.task-thread');
     await expect(row).toHaveCount(1);
     await expect(row.locator('.task-share-row')).toContainText('Has changes not shared yet');
@@ -947,7 +954,7 @@ test.describe('projects', () => {
     await expect(more).toBeVisible();
   });
 
-  test('the board can show its tasks as a map of which reached which, remembered in this browser, in one column where its columns do not fit', async ({
+  test('the board shows its tasks as a map of which reached which, or as a list, remembered in this browser, in one column where its columns do not fit', async ({
     page,
     relay,
   }) => {
@@ -963,6 +970,13 @@ test.describe('projects', () => {
 
     await page.goto(`${relay.base}/#/task/${id}`);
     const views = page.getByRole('radiogroup', { name: 'Show tasks as' });
+    // The map first, and what the board opens on until the list is chosen, which this browser then keeps.
+    await expect(views.getByRole('radio')).toHaveText(['Map', 'List']);
+    await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
+    await expect(page.locator('.task-thread')).toHaveCount(0);
+    await views.getByRole('radio', { name: 'List' }).click();
+    await expect(page.locator('.task-thread')).toHaveCount(4);
+    await page.reload();
     await expect(views.getByRole('radio', { name: 'List' })).toBeChecked();
     await expect(page.locator('.task-thread')).toHaveCount(4);
     await views.getByRole('radio', { name: 'Map' }).click();
@@ -1085,9 +1099,9 @@ test.describe('projects', () => {
     expect(board.threads.find((th) => th.id === built)?.dependsOn).toEqual([chats.Research]);
     const title = board.threads.find((th) => th.id === built)!.title;
 
-    // On the map at once: a dotted line from Research, Plan apart; the legend says what dots are.
+    // On the map, which the board opens on, at once: a dotted line from Research, Plan apart; the legend says what dots are.
     await page.goto(`${relay.base}/#/task/${id}`);
-    await page.getByRole('radiogroup', { name: 'Show tasks as' }).getByRole('radio', { name: 'Map' }).click();
+    await expect(page.getByRole('radiogroup', { name: 'Show tasks as' }).getByRole('radio', { name: 'Map' })).toBeChecked();
     const map = page.getByRole('group', { name: 'Map of the tasks in "Launch"' });
     await expect(map.locator('.task-map-line.dotted')).toHaveCount(1);
     await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['Plan']);
@@ -1146,7 +1160,8 @@ test.describe('projects', () => {
       await sendInProject(relay, id, chats['市場研究']!, '競品定價已整理好 e2e:taskmsg=定位', 1);
       await page.goto(`${relay.base}/#/task/${id}`);
       const views = page.getByRole('radiogroup', { name: '任務的顯示方式' });
-      await views.getByRole('radio', { name: '關聯圖' }).tap();
+      await expect(views.getByRole('radio')).toHaveText(['關聯圖', '列表']);
+      await expect(views.getByRole('radio', { name: '關聯圖' })).toBeChecked();
       const map = page.getByRole('group', { name: '專案「產品化」的任務關聯圖' });
       await expect(map).toHaveClass(/\bstack\b/);
       await expect(map.locator('.task-map-line')).toHaveCount(1);
@@ -1156,8 +1171,8 @@ test.describe('projects', () => {
       await expect(details.getByRole('link', { name: '定位', exact: true })).toBeInViewport();
       await expect(details.locator('.task-map-relations li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
       for (const control of [
-        views.getByRole('radio', { name: '列表' }),
         views.getByRole('radio', { name: '關聯圖' }),
+        views.getByRole('radio', { name: '列表' }),
         mapNode(page, '市場研究'),
         mapNode(page, '定位'),
         details.getByRole('link', { name: '定位', exact: true }),
@@ -1197,6 +1212,7 @@ test.describe('projects', () => {
       await expect.poll(() => groupOf(relay, chat)).toBe(group.id);
 
       await page.goto(`${relay.base}/#/task/${group.id}`);
+      await showTaskList(page, '列表');
       await expect(page.locator('.task-thread')).toHaveCount(1);
       await expect(page.getByRole('heading', { name: '任務', exact: true })).toBeVisible();
       const nav = page.getByRole('navigation', { name: '專案頁區段' });

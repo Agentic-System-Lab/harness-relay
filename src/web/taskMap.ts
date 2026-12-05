@@ -435,12 +435,12 @@ const viewStorage = (): ViewStorage | undefined => {
   }
 };
 
-/** The view the board's tasks show in: the last one chosen in this browser, else the list. */
+/** The view the board's tasks show in: the last one chosen in this browser, else the map. */
 export function lastTaskView(store: ViewStorage | undefined = viewStorage()): TaskView {
   try {
-    return store?.getItem(TASK_VIEW_KEY) === 'map' ? 'map' : 'list';
+    return store?.getItem(TASK_VIEW_KEY) === 'list' ? 'list' : 'map';
   } catch {
-    return 'list';
+    return 'map';
   }
 }
 

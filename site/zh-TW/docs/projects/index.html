@@ -286,9 +286,9 @@
           <figure class="doc-figure">
             <picture>
               <source media="(max-width: 600px)" srcset="../../../assets/media/docs/conversations-task-board-phone-zh-TW.webp" width="390" height="954" />
-              <img src="../../../assets/media/docs/conversations-task-board-zh-TW.webp" width="1280" height="1008" loading="lazy" alt="「本週會議摘要」專案頁顯示四張卡片、25% 進度、專案建立與更新時間、成員詢問要列出哪些決議，以及下方的任務。" />
+              <img src="../../../assets/media/docs/conversations-task-board-zh-TW.webp" width="1280" height="1008" loading="lazy" alt="「本週會議摘要」專案頁顯示四張卡片、25% 進度、專案建立與更新時間、成員詢問要列出哪些決議，以及下方任務的關聯圖。" />
             </picture>
-            <figcaption>專案頁先顯示目前進度和等你回覆的事項，接著是任務。</figcaption>
+            <figcaption>專案頁先顯示目前進度和等你回覆的事項，接著是任務的關聯圖。</figcaption>
           </figure>
         </section>
 
@@ -296,12 +296,16 @@
           <h2 id="tasks-title">管理任務</h2>
           <ul>
             <li>
-              <b>任務</b> 列出各任務的分工與待讀訊息，按 <b>新任務</b> 可新增。右上角的 <b>⋯</b> 可選 <b>編輯任務分工</b>，任務的對話開頭會置中顯示目前分工，成員會在下一回合讀到。閒置任務的 <b>⋯</b> 裡可選 <b>立即處理待讀訊息</b>。有問題在等你時，按 <b>前往回答</b>。
+              <b>任務</b> 預設顯示 <b>關聯圖</b>；切到 <b>列表</b>，每個任務一列，列出分工與待讀訊息。按 <b>新任務</b> 可新增。任務的 <b>⋯</b>（在它那一列，或在關聯圖點選它後的圖下方）可選 <b>編輯任務分工</b>，任務的對話開頭會置中顯示目前分工，成員會在下一回合讀到。閒置任務的 <b>⋯</b> 裡可選 <b>立即處理待讀訊息</b>。有問題在等你時，按 <b>前往回答</b>。
             </li>
             <li>任務要先等其他任務的結果時，建立時在 <b>依賴的任務（選填）</b> 勾選它們，之後也能從它的 <b>⋯</b> 選 <b>編輯依賴的任務</b> 修改。雙方的成員都會知道，任務也不會互相等成一圈。首席成員規劃專案的對話或建議新任務時，也會標出每個依賴哪些任務。</li>
-            <li>想看任務之間怎麼合作，把 <b>任務</b> 從 <b>列表</b> 切到 <b>關聯圖</b>。一個任務指名傳訊息給另一個、新增或改了另一個負責的卡片、從它分支出來，或依賴它（一設定就畫成圓點線）時，兩者之間就有一條線。箭頭指向收到或等待的任務，往來越多線越粗。點選任務可看它在列表裡的那一列和動作、它依賴哪些任務，以及它傳給誰、誰傳給它，再從那裡改看另一個任務。瀏覽器會記住你選的顯示方式。</li>
+            <li><b>關聯圖</b> 畫出任務之間怎麼合作。一個任務指名傳訊息給另一個、新增或改了另一個負責的卡片、從它分支出來，或依賴它（一設定就畫成圓點線）時，兩者之間就有一條線。箭頭指向收到或等待的任務，往來越多線越粗。點選任務可看它在列表裡的那一列和動作、它依賴哪些任務，以及它傳給誰、誰傳給它，再從那裡改看另一個任務。瀏覽器會記住你選的顯示方式。</li>
             <li>專案裡的對話上方會顯示它的專案；傳了訊息或改了卡片的回覆，會在內文下方寫出做了什麼。</li>
           </ul>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-task-map-zh-TW.webp" width="956" height="498" loading="lazy" alt="「任務」以關聯圖顯示：整理會議筆記傳了訊息給撰寫摘要，寄給團隊依賴撰寫摘要，畫成圓點線。撰寫摘要已選取，圖下方是它那一列、它依賴的、依賴它的，以及傳給它的任務。" />
+            <figcaption>任務預設顯示關聯圖。點選任務，即可看到它那一列和它與其他任務的關係。</figcaption>
+          </figure>
           <figure class="doc-figure">
             <img src="../../../assets/media/docs/conversations-project-task-purpose-zh-TW.webp" width="1092" height="150" loading="lazy" alt="任務對話頁首下方置中顯示「這個任務負責：收齊五場會議的筆記並整理」。" />
             <figcaption>打開任務即可在訊息上方看到目前分工。</figcaption>
@@ -338,11 +342,11 @@
           <h2 id="review-title">檢視與調整分工</h2>
           <p>成員更新卡片或傳出專案訊息時，首席成員可以檢視分工。若客戶在會議中改了需求，或任務卡住了，也可以在「任務」旁打開「檢視分工」並說明狀況。若是目標本身改變，可在頁首按「⋯ → 編輯專案目標」。專案已有任務時，儲存新目標會觸發一次檢視。每項建議都有原因。選擇想採用的建議再按「套用」，例如只新增付款驗收任務，保留已完成的測試卡。</p>
           <figure class="doc-figure">
-            <img src="../../../assets/media/docs/conversations-project-review-request-zh-TW.webp" width="952" height="179" loading="lazy" alt="展開任務區的「檢視分工」後，可說明哪裡卡住，再按右側的「請首席成員檢視分工」。" />
+            <img src="../../../assets/media/docs/conversations-project-review-request-zh-TW.webp" width="956" height="182" loading="lazy" alt="展開任務區的「檢視分工」後，可說明哪裡卡住，再按右側的「請首席成員檢視分工」。" />
             <figcaption>說明需求變動或卡住的地方後，桌面版按輸入框右側的按鈕。手機和平板的按鈕在輸入框右下方。</figcaption>
           </figure>
           <figure class="doc-figure">
-            <img src="../../../assets/media/docs/conversations-project-adjustments-zh-TW.webp" width="956" height="479" loading="lazy" alt="「任務」區展開三項調整建議。使用者選擇新增任務與重開卡片，保留原來撰寫任務的分工。" />
+            <img src="../../../assets/media/docs/conversations-project-adjustments-zh-TW.webp" width="956" height="502" loading="lazy" alt="「任務」區展開三項調整建議。使用者選擇新增任務與重開卡片，保留原來撰寫任務的分工。" />
             <figcaption>先看每項建議的原因，再選擇想採用的建議。</figcaption>
           </figure>
         </section>
