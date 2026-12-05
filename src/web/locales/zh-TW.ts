@@ -785,7 +785,7 @@ export const zhTW = {
     branchJoins: (name: string) =>
       `這個對話是專案「${name}」的一條線，從它分支出去的對話也會加入這個專案：它的成員會看到專案的目標、看板和其他對話，也能傳訊息給它們。`,
     topicStaysOut: (name: string) => `新議題不會加入專案「${name}」，會放在「對話」；需要時再自己移進去。`,
-    openBoard: (name: string) => `打開「${name}」的專案看板`,
+    openProject: (name: string) => `打開專案「${name}」`,
     make: '轉成專案',
     create: '建立專案',
     nameLabel: '專案名稱',
@@ -817,7 +817,7 @@ export const zhTW = {
       legend: '怎麼開始',
       review: { label: '首席成員規劃任務，我先看過', hint: '它提出方向和各項任務，你看過、勾選後再開始。' },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
-      manual: { label: '我自己建立任務', hint: '用看板上的「新任務」開始，或從側邊欄移入既有對話。' },
+      manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
     } as Record<'review' | 'auto' | 'manual', { label: string; hint: string }> & { legend: string },
     plan: {
       title: '首席成員的規劃',
@@ -946,6 +946,8 @@ export const zhTW = {
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
     unshared: '有尚未分享的修改',
+    /** The same, short, on the task's box in the map. */
+    unsharedShort: '未分享的修改',
     wakeTag: (attempt: number, of: number) => `Relay 依專案訊息接續 ${attempt}/${of}`,
     wakeTagTitle: '專案裡有任務指名傳訊息給這個任務時，Relay 自動送出的訊息。連續幾次後就等你。',
     wakeByUserTag: 'Relay 依你在看板傳的訊息接續',

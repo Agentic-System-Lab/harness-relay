@@ -1,7 +1,7 @@
 import type { ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { finishedReply, openTeamChat, send } from '../support/app';
+import { finishedReply, openTeamChat, send, showTaskList } from '../support/app';
 
 const k = en.taskGroup.adjustments;
 
@@ -79,6 +79,7 @@ test('reviews project changes from the lead and applies only the changes the use
   await choices.check();
   await review.getByRole('button', { name: k.apply(1) }).click();
   await expect(review.getByRole('status')).toHaveText(k.applied(1));
+  await showTaskList(page);
   const added = page.locator('.task-thread').filter({ hasText: 'Verify decision owners' });
   await expect(added).toBeVisible();
   // Depending on the summary from the start: on its row, and on the board for its members.

@@ -64,6 +64,12 @@ a.group-board {
   gap: 32px;
 }
 
+/* Where a jump to a section (a phone's shortcut, a reply's Board link) leaves its heading: a little below the
+   page's top edge, and where the menu button floats, below its band (8 under it, below). */
+.task-page {
+  scroll-padding-top: 24px;
+}
+
 /* The band at the top of the page under a phone's menu button (TaskBoard's `band`): only where that button is. */
 .task-band {
   display: none;
@@ -951,6 +957,10 @@ a.task-badge span {
     background: var(--bg);
   }
 
+  .task-page {
+    scroll-padding-top: 64px;
+  }
+
   .task-band.scrolled,
   .task-band.named {
     box-shadow: 0 1px 0 var(--border);
@@ -1241,7 +1251,6 @@ a.task-badge span {
   .task-page {
     flex: 1 1 0;
     min-height: 0;
-    scroll-padding-top: 64px;
   }
 
   .task-board.page-inner {
@@ -1893,6 +1902,18 @@ a.task-badge span {
   color: var(--info);
   font-size: 12px;
   font-weight: 600;
+  line-height: 18px;
+}
+
+/* Its team's changes not shared with the project yet, on its box: the list row's note, short. */
+.task-map-unshared {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
 /* Which of the project's tasks one depends on: a checkbox for each, side by side, wrapping. */

@@ -748,7 +748,7 @@ export const en: Messages = {
     branchJoins: (name) =>
       `This chat is a thread of the project "${name}", and a branch of it joins the project too: its members see the project's goal, board and other chats, and can send them messages.`,
     topicStaysOut: (name) => `A new topic does not join the project "${name}": it goes to Chats, and you can move it in yourself.`,
-    openBoard: (name) => `Open the project board of "${name}"`,
+    openProject: (name) => `Open the project "${name}"`,
     make: 'Make it a project',
     create: 'Create project',
     nameLabel: 'Project name',
@@ -788,7 +788,10 @@ export const en: Messages = {
         label: 'The lead member plans the tasks and starts them',
         hint: 'They start as soon as they’re planned; you can step into any of them at any time.',
       },
-      manual: { label: 'I’ll start the tasks myself', hint: 'Start them with the board’s New task, or move existing chats in.' },
+      manual: {
+        label: 'I’ll start the tasks myself',
+        hint: 'Start them with New task beside Tasks on the project page, or move existing chats in.',
+      },
     },
     plan: {
       title: 'The lead member’s plan',
@@ -912,6 +915,7 @@ export const en: Messages = {
     noPurpose: 'Not said yet what it handles',
     waiting: (n) => `${n} ${n === 1 ? 'message waits' : 'messages wait'} for it`,
     unshared: 'Has changes not shared yet',
+    unsharedShort: 'Unshared changes',
     readNow: 'Process pending messages now',
     taskDecision: { answer: 'Go to answer', confirm: 'Review team', waiting: 'Review decision', blocked: 'Open blocked task' },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
