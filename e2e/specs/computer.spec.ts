@@ -312,18 +312,20 @@ test.describe('the chat’s computer', () => {
     await viewer.keyboard.press('a');
     await expect.poll(keys).toEqual(['key:a (watch)']);
 
-    // The user takes control in the panel: the viewer reloads by itself, with input and the clipboard.
+    // The user takes control in the panel: the viewer reloads by itself, with input and the clipboard. Its title
+    // first: the page opened to watch may already stream again, under the new ticket, before it reloads, and a
+    // key pressed then would reach the reloaded page before its stream is open (the page sends none then).
     await panel.getByRole('button', { name: 'Take control', exact: true }).click();
+    await expect(viewer).toHaveTitle('Cua viewer, clipboard view', { timeout: 15_000 });
     await expect(viewer.locator('#status')).toHaveText('streaming input', { timeout: 15_000 });
-    await expect(viewer).toHaveTitle('Cua viewer, clipboard view');
     await viewer.keyboard.press('b');
     await expect.poll(keys).toEqual(['key:a (watch)', 'key:b (input)']);
 
-    // Handed back: watching again; nothing goes on a stream with input any more.
+    // Handed back: watching again; nothing goes on a stream with input any more. Reloaded by itself (its title
+    // is set as it loads): the clipboard off again; then its own stream, as above.
     await panel.getByRole('button', { name: 'Hand back to the members', exact: true }).click();
-    await expect(viewer.locator('#status')).toHaveText('streaming watch', { timeout: 15_000 });
-    // Reloaded by itself (its title is set as it loads): the clipboard off again.
     await expect(viewer).toHaveTitle('Cua viewer, clipboard 0', { timeout: 15_000 });
+    await expect(viewer.locator('#status')).toHaveText('streaming watch', { timeout: 15_000 });
     await viewer.keyboard.press('c');
     await expect.poll(keys).toEqual(['key:a (watch)', 'key:b (input)', 'key:c (watch)']);
 
