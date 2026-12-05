@@ -252,8 +252,10 @@
         <p class="doc-toc-title">On this page</p>
         <ol>
           <li><a href="#create">Create a project</a></li>
-          <li><a href="#progress">Read the board</a></li>
-          <li><a href="#tasks">Manage tasks and messages</a></li>
+          <li><a href="#progress">See progress and what needs you</a></li>
+          <li><a href="#tasks">Manage tasks</a></li>
+          <li><a href="#board">Use the board</a></li>
+          <li><a href="#messages">Send and find project messages</a></li>
           <li><a href="#review">Review the division of work</a></li>
           <li><a href="#membership">Move tasks and manage the project</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
@@ -290,40 +292,35 @@
         </section>
 
         <section id="progress" aria-labelledby="progress-title">
-          <h2 id="progress-title">Read the board</h2>
+          <h2 id="progress-title">See progress and what needs you</h2>
           <ul>
             <li>
               Open a project to see its progress, creation and update times, and what waits for you in
               <b>For me to handle</b>: the tasks that need your decision, each with a link to its chat, and requests
               from members. Open the source task for context or mark a request as handled.
-              Search the board and sort its cards. Use a card’s pencil to change its title, notes, status or assigned task,
-              then choose <b>Save</b>. Each card shows when it was created and last updated.
+            </li>
+            <li>
+              Below them come <b>Tasks</b>, the <b>Board</b> and <b>Project messages</b>, in that order. On a phone, the
+              bottom navigation takes you directly to each section.
             </li>
           </ul>
           <figure class="doc-figure">
             <picture>
               <source media="(max-width: 600px)" srcset="../../assets/media/docs/conversations-task-board-phone-en.webp" width="390" height="1000" />
-              <img src="../../assets/media/docs/conversations-task-board-en.webp" width="1280" height="1030" loading="lazy" alt="Weekly summary project showing 25% progress across four cards, when the project was created and updated, and a member asking which decisions to include." />
+              <img src="../../assets/media/docs/conversations-task-board-en.webp" width="1280" height="1030" loading="lazy" alt="Weekly summary project showing 25% progress across four cards, when the project was created and updated, a member asking which decisions to include, and the project’s three tasks below." />
             </picture>
-            <figcaption>The project overview shows how far the work has progressed and which requests need your answer.</figcaption>
-          </figure>
-          <figure class="doc-figure">
-            <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />
-            <figcaption>Open a card’s editor to change its status or assigned task, then select Save.</figcaption>
+            <figcaption>The project page shows how far the work has progressed and which requests need your answer, then the tasks.</figcaption>
           </figure>
         </section>
 
         <section id="tasks" aria-labelledby="tasks-title">
-          <h2 id="tasks-title">Manage tasks and messages</h2>
+          <h2 id="tasks-title">Manage tasks</h2>
           <ul>
             <li>
               <b>Tasks</b> lists each task’s purpose and waiting messages. Choose <b>New task</b> to add one.
               To change what a task covers, choose <b>Edit task purpose</b> in its <b>⋯</b> menu. The current purpose appears in a centered note above the task’s messages. Members read your changes on their next turn.
               To start an idle task, open its <b>⋯</b> menu and choose <b>Process pending messages now</b>.
               If it has a question for you, choose <b>Go to answer</b>.
-              In <b>Project messages</b>, search by text, sender or recipient, or open a match in context.
-              Choose <b>Me</b> in the recipient filter to find requests from members. Send a message to one task or all tasks.
-              On a phone, the bottom navigation takes you directly to each section.
             </li>
             <li>
               When a task needs other tasks’ results first, tick them under <b>Depends on (optional)</b> as you create it, or
@@ -347,6 +344,31 @@
             <img src="../../assets/media/docs/conversations-project-task-purpose-en.webp" width="1092" height="150" loading="lazy" alt="The task’s current responsibility appears in a centered note below the chat header." />
             <figcaption>The task’s current purpose appears above its messages.</figcaption>
           </figure>
+        </section>
+
+        <section id="board" aria-labelledby="board-title">
+          <h2 id="board-title">Use the board</h2>
+          <ul>
+            <li>
+              The <b>Board</b> holds the cards the tasks share, in four columns: To do, In progress, Blocked and Done. Choose
+              <b>Add a card</b> to add one. Search the board and sort its cards. Use a card’s pencil to change its title,
+              notes, status or assigned task, then choose <b>Save</b>. Each card shows when it was created and last updated.
+            </li>
+          </ul>
+          <figure class="doc-figure">
+            <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />
+            <figcaption>Open a card’s editor to change its status or assigned task, then select Save.</figcaption>
+          </figure>
+        </section>
+
+        <section id="messages" aria-labelledby="messages-title">
+          <h2 id="messages-title">Send and find project messages</h2>
+          <ul>
+            <li>
+              In <b>Project messages</b>, search by text, sender or recipient, or open a match in context.
+              Choose <b>Me</b> in the recipient filter to find requests from members. Send a message to one task or all tasks.
+            </li>
+          </ul>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-message-search-en.webp" width="952" height="391" loading="lazy" alt="Project message search shows one result for “decisions” addressed to Me. The matching word is highlighted." />
             <figcaption>Combine a keyword with the recipient filter to find a request. Select the result to read it in context.</figcaption>
@@ -389,7 +411,7 @@
 
         <section id="trouble" aria-labelledby="trouble-title">
           <h2 id="trouble-title">If something goes wrong</h2>
-          <p>If a task is waiting for your decision, open it from the board and answer the question there.</p>
+          <p>If a task is waiting for your decision, open it from <b>For me to handle</b> on the project page and answer the question there.</p>
         </section>
 
         <p class="doc-next"><a href="../automations/">Next → Have it run at a set time</a></p>

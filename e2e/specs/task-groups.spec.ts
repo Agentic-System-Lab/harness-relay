@@ -638,8 +638,9 @@ test.describe('projects', () => {
     const id = (await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } })).id;
     await relay.api(`/api/groups/${id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship v2' } });
     await page.goto(`${relay.base}/#/task/${id}`);
-    // Its sections in the page's order: what waits for the user, the tasks, then the board they share and the messages.
-    await expect(page.locator('.task-board h2')).toHaveText(['For me to handle', 'Tasks', 'Board', 'Project messages']);
+    // Its sections in the page's order: its progress, what waits for the user, the tasks, then the board they share and
+    // the messages.
+    await expect(page.locator('.task-board h2')).toHaveText(['Project progress', 'For me to handle', 'Tasks', 'Board', 'Project messages']);
     await expect(page.getByRole('region', { name: 'Tasks', exact: true })).toContainText('No tasks yet. Choose New task');
     await expect(page.locator('.task-composer')).toHaveCount(0);
     await expect(page.getByText('Create a task to send project messages.')).toBeVisible();
@@ -1119,7 +1120,7 @@ test.describe('projects', () => {
       const nav = page.getByRole('navigation', { name: '專案頁區段' });
       // The shortcuts in the order of the page's sections: the tasks before the board.
       await expect(nav.getByRole('button')).toHaveText(['總覽', '待處理', '任務', '看板', '訊息']);
-      await expect(page.locator('.task-board h2')).toHaveText(['待我處理', '任務', '看板', '專案訊息']);
+      await expect(page.locator('.task-board h2')).toHaveText(['專案進度', '待我處理', '任務', '看板', '專案訊息']);
       for (const [label, heading] of [
         ['訊息', '專案訊息'],
         ['任務', '任務'],

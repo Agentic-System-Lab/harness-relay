@@ -249,8 +249,10 @@
         <p class="doc-toc-title">本頁內容</p>
         <ol>
           <li><a href="#create">建立專案</a></li>
-          <li><a href="#progress">查看進度</a></li>
-          <li><a href="#tasks">管理任務與訊息</a></li>
+          <li><a href="#progress">查看進度與待處理</a></li>
+          <li><a href="#tasks">管理任務</a></li>
+          <li><a href="#board">使用看板</a></li>
+          <li><a href="#messages">傳送與搜尋專案訊息</a></li>
           <li><a href="#review">檢視與調整分工</a></li>
           <li><a href="#membership">移動任務與管理專案</a></li>
           <li><a href="#trouble">遇到問題</a></li>
@@ -274,30 +276,27 @@
         </section>
 
         <section id="progress" aria-labelledby="progress-title">
-          <h2 id="progress-title">查看進度</h2>
+          <h2 id="progress-title">查看進度與待處理</h2>
           <ul>
             <li>
-              點專案名稱即可查看目前進度、建立與更新時間。在等你決定的任務和成員指名給你的訊息都會列在 <b>待我處理</b>：任務附前往對話的連結；訊息可以打開來源任務了解前因後果，處理完再標記。看板支援搜尋和排序，每張卡片都顯示建立與更新時間。按卡片的鉛筆可修改標題、說明、狀態與負責任務，按 <b>儲存</b> 一次套用。
+              點專案名稱即可查看目前進度、建立與更新時間。在等你決定的任務和成員指名給你的訊息都會列在 <b>待我處理</b>：任務附前往對話的連結；訊息可以打開來源任務了解前因後果，處理完再標記。
             </li>
+            <li>再往下依序是 <b>任務</b>、<b>看板</b> 和 <b>專案訊息</b>。手機可用底部導覽直接跳到各區。</li>
           </ul>
           <figure class="doc-figure">
             <picture>
               <source media="(max-width: 600px)" srcset="../../../assets/media/docs/conversations-task-board-phone-zh-TW.webp" width="390" height="954" />
-              <img src="../../../assets/media/docs/conversations-task-board-zh-TW.webp" width="1280" height="1008" loading="lazy" alt="「本週會議摘要」專案總覽顯示四張卡片、25% 進度、專案建立與更新時間，以及成員詢問要列出哪些決議。" />
+              <img src="../../../assets/media/docs/conversations-task-board-zh-TW.webp" width="1280" height="1008" loading="lazy" alt="「本週會議摘要」專案頁顯示四張卡片、25% 進度、專案建立與更新時間、成員詢問要列出哪些決議，以及下方的三個任務。" />
             </picture>
-            <figcaption>專案總覽顯示目前進度，以及等你回覆的事項。</figcaption>
-          </figure>
-          <figure class="doc-figure">
-            <img src="../../../assets/media/docs/conversations-project-card-edit-zh-TW.webp" width="952" height="479" loading="lazy" alt="「本週會議摘要」看板有一張卡片正在編輯，可選擇狀態與負責的任務，再取消或儲存。" />
-            <figcaption>按卡片上的編輯按鈕即可調整狀態或負責的任務，完成後按「儲存」。</figcaption>
+            <figcaption>專案頁先顯示目前進度和等你回覆的事項，接著是任務。</figcaption>
           </figure>
         </section>
 
         <section id="tasks" aria-labelledby="tasks-title">
-          <h2 id="tasks-title">管理任務與訊息</h2>
+          <h2 id="tasks-title">管理任務</h2>
           <ul>
             <li>
-              <b>任務</b> 列出各任務的分工與待讀訊息，按 <b>新任務</b> 可新增。右上角的 <b>⋯</b> 可選 <b>編輯任務分工</b>，任務的對話開頭會置中顯示目前分工，成員會在下一回合讀到。閒置任務的 <b>⋯</b> 裡可選 <b>立即處理待讀訊息</b>。有問題在等你時，按 <b>前往回答</b>。<b>專案訊息</b> 可搜尋內容、依寄件者和收件者篩選，再從結果回到訊息前後文。收件者選 <b>我</b> 可找出成員傳給你的訊息。你可以發訊息給一個或全部任務。手機可用底部導覽直接跳到各區。
+              <b>任務</b> 列出各任務的分工與待讀訊息，按 <b>新任務</b> 可新增。右上角的 <b>⋯</b> 可選 <b>編輯任務分工</b>，任務的對話開頭會置中顯示目前分工，成員會在下一回合讀到。閒置任務的 <b>⋯</b> 裡可選 <b>立即處理待讀訊息</b>。有問題在等你時，按 <b>前往回答</b>。
             </li>
             <li>任務要先等其他任務的結果時，建立時在 <b>依賴的任務（選填）</b> 勾選它們，之後也能從它的 <b>⋯</b> 選 <b>編輯依賴的任務</b> 修改。雙方的成員都會知道，任務也不會互相等成一圈。首席成員規劃專案的對話或建議新任務時，也會標出每個依賴哪些任務。</li>
             <li>想看任務之間怎麼合作，把 <b>任務</b> 從 <b>列表</b> 切到 <b>關聯圖</b>。一個任務指名傳訊息給另一個、新增或改了另一個負責的卡片、從它分支出來，或依賴它（一設定就畫成圓點線）時，兩者之間就有一條線。箭頭指向收到或等待的任務，往來越多線越粗。點選任務可看它在列表裡的那一列和動作、它依賴哪些任務，以及它傳給誰、誰傳給它，再從那裡改看另一個任務。瀏覽器會記住你選的顯示方式。</li>
@@ -307,6 +306,28 @@
             <img src="../../../assets/media/docs/conversations-project-task-purpose-zh-TW.webp" width="1092" height="150" loading="lazy" alt="任務對話頁首下方置中顯示「這個任務負責：收齊五場會議的筆記並整理」。" />
             <figcaption>打開任務即可在訊息上方看到目前分工。</figcaption>
           </figure>
+        </section>
+
+        <section id="board" aria-labelledby="board-title">
+          <h2 id="board-title">使用看板</h2>
+          <ul>
+            <li>
+              <b>看板</b> 放任務共用的卡片，分成待辦、進行中、卡住、完成四欄，按 <b>新增卡片</b> 可新增。看板支援搜尋和排序，每張卡片都顯示建立與更新時間。按卡片的鉛筆可修改標題、說明、狀態與負責任務，按 <b>儲存</b> 一次套用。
+            </li>
+          </ul>
+          <figure class="doc-figure">
+            <img src="../../../assets/media/docs/conversations-project-card-edit-zh-TW.webp" width="952" height="479" loading="lazy" alt="「本週會議摘要」看板有一張卡片正在編輯，可選擇狀態與負責的任務，再取消或儲存。" />
+            <figcaption>按卡片上的編輯按鈕即可調整狀態或負責的任務，完成後按「儲存」。</figcaption>
+          </figure>
+        </section>
+
+        <section id="messages" aria-labelledby="messages-title">
+          <h2 id="messages-title">傳送與搜尋專案訊息</h2>
+          <ul>
+            <li>
+              <b>專案訊息</b> 可搜尋內容、依寄件者和收件者篩選，再從結果回到訊息前後文。收件者選 <b>我</b> 可找出成員傳給你的訊息。你可以發訊息給一個或全部任務。
+            </li>
+          </ul>
           <figure class="doc-figure">
             <img src="../../../assets/media/docs/conversations-project-message-search-zh-TW.webp" width="952" height="391" loading="lazy" alt="專案訊息以「決議」搜尋，收件者選擇「我」，找到一則訊息並標示符合的文字。" />
             <figcaption>輸入關鍵字並選擇收件者，即可找出需要回覆的訊息。點選結果可查看前後文。</figcaption>
@@ -338,7 +359,7 @@
 
         <section id="trouble" aria-labelledby="trouble-title">
           <h2 id="trouble-title">遇到問題</h2>
-          <p>如果任務在等你決定，從看板按「前往回答」，打開任務並回覆問題。</p>
+          <p>如果任務在等你決定，從專案頁的「待我處理」打開任務並回覆問題。</p>
         </section>
 
         <p class="doc-next"><a href="../automations/">下一步 → 到時間自己做</a></p>
