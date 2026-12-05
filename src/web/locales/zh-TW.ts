@@ -2920,6 +2920,15 @@ export const zhTW = {
       waited: '當時等待決定',
       /** The link icon beside the time: it links to Harness Relay's website. */
       site: 'Harness Relay 網站',
+      /**
+       * What link previews say of a shared page (its description): the coding agents that answered, and how
+       * the conversation began; or, without its first message, who took part.
+       */
+      members: (names: string[]) => names.join('、'),
+      answered: (members: string, opening: string) => `${members} 回答：${opening}`,
+      conversation: (members: string) => `與 ${members} 的對話`,
+      /** The card link previews show of a shared page: what it is, over its title. */
+      card: '分享的對話',
       image: (name: string) => `（未附上圖片${name ? `：${name}` : ''}）`,
       video: (name: string) => `（未附上影片${name ? `：${name}` : ''}）`,
       audio: (name: string) => `（未附上音檔${name ? `：${name}` : ''}）`,

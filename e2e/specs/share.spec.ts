@@ -18,15 +18,16 @@ import {
 } from '../support/app';
 import type { RelayServer } from '../support/relay';
 import { toneWav } from '../support/media';
-import { FAKE_OWNER, fakeGithub, openShared, writeGist } from '../support/share';
+import { FAKE_OWNER, fakeGithub, openShared, rawFetcher, writeGist } from '../support/share';
+import { handle } from '../../share-link/link';
 import { shareViewerUrl } from '../../src/shared/share';
 import { withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
 
-/** A share's link: the viewer on Harness Relay's website, naming the gist the fake gh made (its owner, relay-e2e, and id). */
-const VIEWER_LINK = /^https:\/\/harnessrelay\.app\/share\/#relay-e2e\/[0-9a-f]{32}$/;
+/** A share's link: Harness Relay's share links, naming the gist the fake gh made (its owner, relay-e2e, and id) in the path. */
+const SHARE_LINK = /^https:\/\/share\.harnessrelay\.app\/relay-e2e\/[0-9a-f]{32}$/;
 
 /** The gist a share's link names. */
 const gistOfLink = (link: string) => link.split('/').pop()!;
@@ -202,7 +203,7 @@ test.describe('sharing as a secret gist', () => {
     const sharedBody = async (dialog: Locator) => {
       await dialog.getByRole('button', { name: 'Create share link' }).click();
       const link = dialog.getByRole('textbox', { name: 'Public link' });
-      await expect(link).toHaveValue(VIEWER_LINK);
+      await expect(link).toHaveValue(SHARE_LINK);
       const gist = fakeGist(relay, gistOfLink(await link.inputValue()));
       const html = readFileSync(join(gist.dir, 'index.html'), 'utf8');
       return html.slice(html.indexOf('<body'));
@@ -240,7 +241,7 @@ test.describe('sharing as a secret gist', () => {
     await dialog.getByRole('checkbox', { name: /voice\.wav/ }).uncheck();
     await dialog.getByRole('button', { name: 'Create share link' }).click();
     const link = dialog.getByRole('textbox', { name: 'Public link' });
-    await expect(link).toHaveValue(VIEWER_LINK);
+    await expect(link).toHaveValue(SHARE_LINK);
     const html = readFileSync(join(fakeGist(relay, gistOfLink(await link.inputValue())).dir, 'index.html'), 'utf8');
     const body = html.slice(html.indexOf('<body'));
     expect(body).toContain('(Audio not included: Voice)');
@@ -378,7 +379,7 @@ test.describe('sharing as a secret gist', () => {
     await dialog.getByRole('button', { name: 'Create share link' }).click();
     // The link is Harness Relay's viewer of the gist gh made, on its website, shown in the dialog itself.
     const link = dialog.getByRole('textbox', { name: 'Public link' });
-    await expect(link).toHaveValue(VIEWER_LINK);
+    await expect(link).toHaveValue(SHARE_LINK);
     await expect(dialog.getByRole('status').filter({ hasText: 'Link created.' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Create share link' })).toHaveCount(0);
     const url = await link.inputValue();
@@ -398,6 +399,10 @@ test.describe('sharing as a secret gist', () => {
     const html = readFileSync(join(gist.dir, 'index.html'), 'utf8');
     expect(html).toMatch(/^<!doctype html>/i);
     expect(html).toContain('<title>Pelican facts · Harness Relay</title>');
+    // What link previews show of it, before its styles: who answered and how it began, and its card.
+    expect(html).toContain('<meta name="description" content="Claude Code answered: What do pelicans eat? e2e:think e2e:tool">');
+    expect(html).toMatch(/<meta name="share-card" content="data:image\/png;base64,[A-Za-z0-9+/]+={0,2}">/);
+    expect(html.indexOf('name="share-card"')).toBeLessThan(html.indexOf('<style>'));
     const body = html.slice(html.indexOf('<body'));
     expect(body).toContain('What do pelicans eat?');
     expect(body).toContain('Hello from Claude (Claude Code). You said: “What do pelicans eat?”.');
@@ -405,9 +410,11 @@ test.describe('sharing as a secret gist', () => {
     expect(body).not.toContain('is thinking about');
     expect(body).not.toContain('README.md');
 
-    // Opened as its reader opens it: the viewer reads the gist's raw file (never GitHub's API, 60 times
-    // an hour for each reader), says whose gist it is, and shows the page in a frame that runs nothing.
+    // Opened as its reader opens it: its link goes on to the viewer, which reads the gist's raw file (never
+    // GitHub's API, 60 times an hour for each reader), says whose gist it is, and shows the page in a frame
+    // that runs nothing.
     const shared = await openShared(page.context(), fakeGithub(relay), url);
+    await expect(shared.page).toHaveURL(shareViewerUrl(FAKE_OWNER, gistId));
     await expect(shared.page.locator('#share-bar')).toHaveText(/Shared by @relay-e2e as a GitHub gist\s*View on GitHub/);
     await expect(shared.page.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute(
       'href',
@@ -420,6 +427,8 @@ test.describe('sharing as a secret gist', () => {
     );
     expect(shared.rawCalls).toEqual([`https://gist.githubusercontent.com/relay-e2e/${gistId}/raw/index.html`]);
     expect(shared.apiCalls).toEqual([]);
+    // The link read the start of the same raw file, once, for its title (its Worker, not the reader's browser).
+    expect(shared.linkCalls).toEqual([`https://gist.githubusercontent.com/relay-e2e/${gistId}/raw/index.html`]);
     await shared.page.close();
 
     // Settings lists it; removing it there deletes the gist.
@@ -455,6 +464,80 @@ test.describe('sharing as a secret gist', () => {
       `https://gist.github.com/relay-e2e/${gistId}`,
     );
     await gone.page.close();
+  });
+
+  test('a share link previews the conversation: its title, who answered and how it began, and a card the browser drew of it', async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Claude', provider: 'claude' },
+        { name: 'Codex', provider: 'codex' },
+      ],
+      {},
+      'Pelican facts',
+    );
+    await send(page, 'What do pelicans eat?');
+    await finishedReply(page, 'Claude');
+    await finishedReply(page, 'Codex');
+    await settled(relay, id);
+    const dialog = await shareChat(page);
+    await dialog.getByRole('button', { name: 'Create share link' }).click();
+    const field = dialog.getByRole('textbox', { name: 'Public link' });
+    await expect(field).toHaveValue(SHARE_LINK);
+    const link = await field.inputValue();
+
+    // A link preview (Apple's says it is facebookexternalhit) gets the conversation's own words and card,
+    // and no script to take it elsewhere.
+    const fetcher = rawFetcher(fakeGithub(relay));
+    const preview = await handle(
+      new Request(link, { headers: { 'User-Agent': 'facebookexternalhit/1.1 Facebot Twitterbot/1.0' } }),
+      fetcher,
+    );
+    expect(preview.status).toBe(200);
+    const html = await preview.text();
+    const og = (key: string) => new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)">`).exec(html)?.[1];
+    expect(og('og:title')).toBe('Pelican facts');
+    expect(og('og:description')).toBe('Claude Code and Codex answered: What do pelicans eat?');
+    expect(og('og:url')).toBe(link);
+    expect(og('og:image')).toBe(`${link}/card.png`);
+    expect(og('twitter:card')).toBe('summary_large_image');
+    expect(html).not.toContain('<script');
+
+    // The card: the PNG the sharing browser drew, 1200×630, with words on it.
+    const card = await handle(new Request(`${link}/card.png`), fetcher);
+    expect(card.status).toBe(200);
+    expect(card.headers.get('content-type')).toBe('image/png');
+    const png = Buffer.from(await card.arrayBuffer());
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+    const inked = await page.evaluate(
+      async (src) => {
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(img, 0, 0);
+        // How much of a band is drawn on (not white): the mark and name, the title, the agents and the day.
+        const ink = (y: number, h: number) => {
+          const data = ctx.getImageData(0, y, img.width, h).data;
+          let dark = 0;
+          for (let i = 0; i < data.length; i += 4) if (data[i]! + data[i + 1]! + data[i + 2]! < 600) dark++;
+          return dark;
+        };
+        return { brand: ink(64, 40), title: ink(232, 80), foot: ink(530, 40), below: ink(600, 30) };
+      },
+      `data:image/png;base64,${png.toString('base64')}`,
+    );
+    expect(inked.brand).toBeGreaterThan(200);
+    expect(inked.title).toBeGreaterThan(1000);
+    expect(inked.foot).toBeGreaterThan(200);
+    expect(inked.below).toBe(0);
   });
 
   test.describe('with gh signed out', () => {
@@ -505,7 +588,7 @@ test.describe('sharing as a secret gist', () => {
       // Approved on GitHub: gh is signed in, and the dialog makes the link by itself.
       writeFileSync(join(relay.root, 'fake-github', 'approve'), '');
       const link = dialog.getByRole('textbox', { name: 'Public link' });
-      await expect(link).toHaveValue(VIEWER_LINK);
+      await expect(link).toHaveValue(SHARE_LINK);
       await expect(dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) is not signed in' })).toHaveCount(0);
       expect(ghCalls(relay, 'gist')).toEqual([
         ['gist', 'create', '--filename', 'index.html', '--desc', 'Signed in here · Harness Relay', '-'],
@@ -527,7 +610,7 @@ test.describe('sharing as a secret gist', () => {
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
       writeFileSync(join(relay.root, 'fake-github', 'approve'), '');
       const link = dialog.getByRole('textbox', { name: 'Public link' });
-      await expect(link).toHaveValue(VIEWER_LINK);
+      await expect(link).toHaveValue(SHARE_LINK);
       const gistId = gistOfLink(await link.inputValue());
       rmSync(join(relay.root, 'fake-github', 'signed-in'));
       rmSync(join(relay.root, 'fake-github', 'approve'));
@@ -594,7 +677,7 @@ test.describe('sharing as a secret gist', () => {
 
       // Approved: the picked-up sign-in makes the link, once.
       writeFileSync(join(relay.root, 'fake-github', 'approve'), '');
-      await expect(dialog.getByRole('textbox', { name: 'Public link' })).toHaveValue(VIEWER_LINK);
+      await expect(dialog.getByRole('textbox', { name: 'Public link' })).toHaveValue(SHARE_LINK);
       expect(await relay.api('/api/shares')).toHaveLength(1);
     });
 
@@ -656,7 +739,7 @@ test.describe('sharing as a secret gist', () => {
       await help.getByRole('button', { name: 'Sign in to GitHub' }).click();
       await expect(help.getByRole('button', { name: /ABCD-1234/ })).toBeVisible();
       writeFileSync(join(relay.root, 'fake-github', 'approve'), '');
-      await expect(dialog.getByRole('textbox', { name: 'Public link' })).toHaveValue(VIEWER_LINK);
+      await expect(dialog.getByRole('textbox', { name: 'Public link' })).toHaveValue(SHARE_LINK);
       // Answers still on their way when it was signed in make no second link.
       await page.waitForTimeout(6000);
       expect(await relay.api('/api/shares')).toHaveLength(1);

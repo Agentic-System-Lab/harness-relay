@@ -10,7 +10,7 @@ import { USE_CASES, useCase } from '../scripts/demo/use-cases/cases';
 import { posterTime, replaceLinks, useCaseLinks, useCaseRail } from '../scripts/demo/use-cases/publish';
 import { readShare, shareUpTo } from '../scripts/demo/use-cases/share';
 import { parseEvents } from '../src/server/connectors/caldav';
-import { SHARE_VIEWER_URL } from '../src/shared/share';
+import { SHARE_LINK_URL, SHARE_VIEWER_URL } from '../src/shared/share';
 import { PROVIDERS, type ChatMessage } from '../src/shared/types';
 import {
   BOOKS_OPENING,
@@ -250,6 +250,9 @@ describe('sharing a use case', () => {
       expect(readShare(dir)).toEqual({ ...before, url: `${SHARE_VIEWER_URL}#cyyeh/52e54de9aecd4da4f960e139c9722e12` });
       writeFileSync(join(dir, 'share.json'), JSON.stringify({ ...before, url: `${SHARE_VIEWER_URL}#cyyeh/abc` }));
       expect(readShare(dir)!.url).toBe(`${SHARE_VIEWER_URL}#cyyeh/abc`);
+      // A share link, as the share dialog gives one now: the website links its page on the viewer itself.
+      writeFileSync(join(dir, 'share.json'), JSON.stringify({ ...before, url: `${SHARE_LINK_URL}cyyeh/52e54de9aecd4da4f960e139c9722e12` }));
+      expect(readShare(dir)!.url).toBe(`${SHARE_VIEWER_URL}#cyyeh/52e54de9aecd4da4f960e139c9722e12`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

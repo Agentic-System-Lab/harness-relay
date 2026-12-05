@@ -92,8 +92,9 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'site/**',
     ...OAUTH_GUIDES,
     '!site/assets/downloads.js',
-    // The download mirror runs on Cloudflare, the dev container on Linux.
+    // The download mirror and the share links run on Cloudflare, the dev container on Linux.
     'mirror/**',
+    'share-link/**',
     '.devcontainer/**',
     // The other workflows: the tests only read them.
     '.github/workflows/e2e.yml',
@@ -112,6 +113,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     ...OAUTH_GUIDES,
     '!site/assets/downloads.js',
     'mirror/**',
+    'share-link/**',
     '.devcontainer/**',
     'e2e/specs/**',
     'e2e/live/**',

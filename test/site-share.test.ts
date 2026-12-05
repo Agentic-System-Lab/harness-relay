@@ -20,7 +20,7 @@ import {
   WORDS,
 } from '../site/assets/share.js';
 import { parseGistUrl, SHARE_FILE as SERVER_SHARE_FILE } from '../src/server/share';
-import { SHARE_VIEWER_URL, shareViewerUrl } from '../src/shared/share';
+import { gistOfLink, gistOfPath, SHARE_LINK_URL, SHARE_VIEWER_URL, shareViewerUrl } from '../src/shared/share';
 import { HARNESS_RELAY_URL, shareDocument, shareInfoBar } from '../src/web/share';
 import { SITE, VIEWER_FILE } from './site-pages';
 
@@ -42,20 +42,25 @@ describe("the viewer's address", () => {
     expect(exists(VIEWER_FILE)).toBe(true);
   });
 
-  it('names the gist after its #, which the viewer reads back as the server wrote it', () => {
+  it('names the gist after its #, which the viewer reads back as the server wrote it into the share link that leads there', () => {
     const url = shareViewerUrl('some-one', ID);
     expect(url).toBe(`${SHARE_VIEWER_URL}#some-one/${ID}`);
     expect(gistOf(new URL(url).hash)).toEqual({ owner: 'some-one', id: ID });
-    // From what gh prints, through the server's own parsing.
+    // From what gh prints, through the server's own parsing: the share link, whose path names the gist the
+    // viewer reads (share-link/link.ts sends a reader there).
     const link = parseGistUrl(`✓ Created secret gist index.html\nhttps://gist.github.com/Some-One42/${ID}\n`)!;
-    expect(gistOf(new URL(link.url).hash)).toEqual({ owner: 'Some-One42', id: ID });
+    expect(link.url).toBe(`${SHARE_LINK_URL}Some-One42/${ID}`);
+    const gist = gistOfLink(link.url)!;
+    expect(gistOf(new URL(shareViewerUrl(gist.owner, gist.id)).hash)).toEqual({ owner: 'Some-One42', id: ID });
   });
 
   it('names the gist by its id alone when gh printed no owner, which the viewer then asks GitHub for', () => {
     const url = shareViewerUrl(undefined, ID);
     expect(url).toBe(`${SHARE_VIEWER_URL}#${ID}`);
     expect(gistOf(new URL(url).hash)).toEqual({ id: ID });
-    expect(gistOf(new URL(parseGistUrl(`https://gist.github.com/${ID}`)!.url).hash)).toEqual({ id: ID });
+    const link = parseGistUrl(`https://gist.github.com/${ID}`)!;
+    expect(link.url).toBe(`${SHARE_LINK_URL}${ID}`);
+    expect(gistOf(new URL(shareViewerUrl(gistOfLink(link.url)!.owner, ID)).hash)).toEqual({ id: ID });
   });
 
   it('takes a gist with or without the #, and a / after it', () => {
@@ -84,6 +89,14 @@ describe("the viewer's address", () => {
     }
     expect(gistOf(undefined)).toBeUndefined();
     expect(gistOf(42)).toBeUndefined();
+  });
+
+  it('is read by the app and the share links as the viewer reads it (gistOfPath in src/shared/share.ts)', () => {
+    for (const path of [`me/${ID}`, `m%65/${ID}`, ID, `Some-One42/${ID}`]) expect(gistOfPath(path), path).toEqual(gistOf(`#${path}`));
+    for (const hash of ['', `me/${ID}/index.html`, `/${ID}`, `me/me/${ID}`, `me/${ID.toUpperCase()}`, 'me/a1b2c3', `me_you/${ID}`])
+      expect(gistOfPath(hash), hash).toBeUndefined();
+    for (const hash of [`-me/${ID}`, `${'a'.repeat(40)}/${ID}`, `me%2Fyou/${ID}`, `%E0%A4%A/${ID}`, `../${ID}`])
+      expect([gistOfPath(hash), gistOf(`#${hash}`)], hash).toEqual([undefined, undefined]);
   });
 });
 

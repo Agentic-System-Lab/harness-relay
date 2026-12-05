@@ -5,11 +5,12 @@
 
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { SHARE_MAX_BYTES, type ChatMessage, type ReviewKind, type ShareFileRef } from '../shared/types';
+import { PROVIDER_LABEL, SHARE_MAX_BYTES, type ChatMessage, type ReviewKind, type ShareFileRef } from '../shared/types';
 import { Logo } from './components/Logo';
 import { LinkIcon } from './components/icons';
 import type { Messages } from './i18n';
 import { quoteFinder, replyElementId, reviewElementId } from './review';
+import { drawShareCard } from './shareCard';
 import {
   IMAGE_STEPS,
   SHARE_DECISIONS,
@@ -26,6 +27,7 @@ import {
   type ShareAnchor,
   messageElements,
   messagesUpTo,
+  shareAgents,
   shareDecision,
   shareDocument,
   shareFooter,
@@ -33,6 +35,7 @@ import {
   shareQuotes,
   shareReviewLinks,
   shareRoleFolds,
+  shareSummary,
 } from './share';
 
 export interface SharePage {
@@ -450,15 +453,9 @@ export async function sharePage(o: {
   const limit = SHARE_MAX_BYTES - room;
 
   const now = new Date();
+  const sharedOn = t.share.page.sharedOn(new Intl.DateTimeFormat(o.lang, { dateStyle: 'long' }).format(now));
   // At the top, the title, the day and that this is a copy (10.5); the foot keeps the time too.
-  page.insertAdjacentHTML(
-    'afterbegin',
-    shareInfoBar({
-      title: o.title,
-      shared: t.share.page.sharedOn(new Intl.DateTimeFormat(o.lang, { dateStyle: 'long' }).format(now)),
-      copy: t.share.page.copy,
-    }),
-  );
+  page.insertAdjacentHTML('afterbegin', shareInfoBar({ title: o.title, shared: sharedOn, copy: t.share.page.copy }));
   const date = new Intl.DateTimeFormat(o.lang, { dateStyle: 'medium', timeStyle: 'short' }).format(now);
   page.insertAdjacentHTML(
     'beforeend',
@@ -480,8 +477,24 @@ export async function sharePage(o: {
     img.setAttribute('src', '');
   }
   const icon = document.querySelector('link[rel="icon"]')?.getAttribute('href') ?? undefined;
-  const doc = () => shareDocument({ lang: o.lang, title: o.title, css, body: page.outerHTML, icon });
-  const base = byteLength(doc());
+  // What link previews show of the page (the share links read it): what it is, and its card.
+  const description = shareSummary(range, t.share.page);
+  const colours = getComputedStyle(document.documentElement);
+  let card = drawShareCard({
+    title: o.title,
+    label: t.share.page.card,
+    shared: sharedOn,
+    agents: shareAgents(range).map((p) => ({ name: PROVIDER_LABEL[p], color: colours.getPropertyValue(`--${p}`).trim() || '#71717a' })),
+    lang: o.lang,
+    font: getComputedStyle(document.body).fontFamily || 'sans-serif',
+  });
+  const doc = () => shareDocument({ lang: o.lang, title: o.title, css, body: page.outerHTML, icon, description, card });
+  let base = byteLength(doc());
+  // A page that fits only without its card goes without it: previews then show the website's.
+  if (base > limit && card) {
+    card = undefined;
+    base = byteLength(doc());
+  }
   if (base > limit) throw new ShareTooLargeError(base + room);
 
   const loaded = await Promise.all(sources.map(load));

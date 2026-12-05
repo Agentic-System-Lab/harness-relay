@@ -9,7 +9,9 @@ import {
   SHARE_FILE_LINKS_MAX,
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
+  PROVIDER_LABEL,
   type ChatMessage,
+  type Provider,
   type ReviewKind,
   type ShareFileInfo,
   type ShareFileRef,
@@ -17,6 +19,7 @@ import {
 } from '../shared/types';
 import { looksSecret, shareFileHref } from '../shared/share';
 export { looksSecret } from '../shared/share';
+import { messageText } from './copy';
 import type { Messages } from './i18n';
 import { quoteElementId, replyElementId } from './review';
 
@@ -123,6 +126,72 @@ export function shareInfoBar(o: { title: string; shared: string; copy: string })
     `<span class="share-info-copy">${escapeHtml(o.copy)}</span>` +
     '</div>'
   );
+}
+
+/** The most of the opening message a shared page's description quotes, in characters as a reader counts them. */
+export const SHARE_OPENING_CHARS = 120;
+
+/**
+ * The coding agents that answered in `messages`, each once, in the order they first did: not a reply that
+ * failed, nor a member that passed.
+ */
+export function shareAgents(messages: readonly ChatMessage[]): Provider[] {
+  const seen = new Set<Provider>();
+  for (const m of messages) {
+    if (m.author.kind !== 'agent' || !m.provider || m.passed || m.status === 'error') continue;
+    seen.add(m.provider);
+  }
+  return [...seen];
+}
+
+/** The characters of `text` as a reader counts them (graphemes: an emoji with its modifiers is one), or its code points where the browser cannot tell. */
+export function graphemes(text: string): string[] {
+  return typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+    : Array.from(text);
+}
+
+/** `text` cut to `max` characters as a reader counts them (never half of one), ending in … when cut. */
+export function clip(text: string, max: number): string {
+  const chars = graphemes(text);
+  return chars.length <= max
+    ? text
+    : `${chars
+        .slice(0, max - 1)
+        .join('')
+        .trimEnd()}…`;
+}
+
+/** Spaces Chinese and Japanese do without: by their punctuation and full-width forms (。，「」（）…), and between two Han characters. */
+const CJK_SPACE = /(?<=[\u3000-\u303f\uff01-\uff60])\s+|\s+(?=[\u3000-\u303f\uff01-\uff60])|(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu;
+
+/**
+ * A message's Markdown as words on one line, for a description: no fences, code marks, emphasis, headings or
+ * quotes. Lines join with a space, but where Chinese runs on (between two Han characters, by a full stop or a
+ * bracket of its own), as they would read written out.
+ */
+export function plainLine(markdown: string): string {
+  return markdown
+    .replace(/^ {0,3}(?:`{3,}|~{3,}).*$/gm, ' ')
+    .replace(/^ {0,3}(?:#{1,6}\s+|>\s?)+/gm, '')
+    .replace(/`+|\*\*|__/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(CJK_SPACE, '')
+    .trim();
+}
+
+/**
+ * What a shared page says it is, for link previews (its description, which the share links read): the
+ * coding agents that answered, and how the conversation began (the start of its first message of the
+ * user's), in the page's language. Empty when it has neither.
+ */
+export function shareSummary(messages: readonly ChatMessage[], words: Messages['share']['page']): string {
+  const agents = shareAgents(messages).map((p) => PROVIDER_LABEL[p]);
+  const first = messages.find((m) => m.author.kind === 'user');
+  const opening = first ? clip(plainLine(messageText(first)), SHARE_OPENING_CHARS) : '';
+  if (!agents.length) return opening;
+  const members = words.members(agents);
+  return opening ? words.answered(members, opening) : words.conversation(members);
 }
 
 /** MessageItem's roots. Plans, reviews and checks are system messages rendered as plan cards. */
@@ -383,11 +452,33 @@ export function shareFooter(o: { logo: string; icon: string; tagline: string; no
   );
 }
 
-/** The whole page: the app's styles in it (and SHARE_CSS), the chat as `body` (HTML), and the title of the conversation. */
-export function shareDocument(o: { lang: string; title: string; css: string; body: string; icon?: string }): string {
+/** The start of a card's data URL: a PNG, in base64 (share-link/worker.ts serves nothing else as one). */
+export const SHARE_CARD_PREFIX = 'data:image/png;base64,';
+
+/**
+ * The whole page: the app's styles in it (and SHARE_CSS), the chat as `body` (HTML), and the title of the
+ * conversation. What link previews show of it goes before the styles, where the share links read it
+ * (share-link/worker.ts, which reads only the start of the page): its `description` (`shareSummary()`),
+ * and its `card`, a PNG as a data URL (`drawShareCard()`), in `<meta name="share-card">`.
+ */
+export function shareDocument(o: {
+  lang: string;
+  title: string;
+  css: string;
+  body: string;
+  icon?: string;
+  description?: string;
+  card?: string;
+}): string {
   // A stylesheet cannot end the <style> element early.
   const css = o.css.replace(/<\/style/gi, '<\\/style');
   const icon = o.icon?.startsWith('data:') ? `<link rel="icon" href="${escapeHtml(o.icon)}">` : '';
+  const description = o.description?.trim() ? `<meta name="description" content="${escapeHtml(o.description.trim())}">` : '';
+  // Base64 alone after the prefix: nothing in it can end the attribute.
+  const card =
+    o.card?.startsWith(SHARE_CARD_PREFIX) && /^[A-Za-z0-9+/]+={0,2}$/.test(o.card.slice(SHARE_CARD_PREFIX.length))
+      ? `<meta name="share-card" content="${o.card}">`
+      : '';
   return [
     '<!doctype html>',
     `<html lang="${escapeHtml(o.lang)}">`,
@@ -402,6 +493,8 @@ export function shareDocument(o: { lang: string; title: string; css: string; bod
     '<meta name="robots" content="noindex, nofollow">',
     '<meta name="generator" content="Harness Relay">',
     `<title>${escapeHtml(o.title)} · Harness Relay</title>`,
+    description,
+    card,
     icon,
     `<style>${css}\n${SHARE_CSS}</style>`,
     '</head>',

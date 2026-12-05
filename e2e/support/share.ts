@@ -1,16 +1,18 @@
 /**
- * A shared conversation opened as its reader opens it: on Harness Relay's viewer (`site/share/`, the
- * repository's own files, served at the website's address) reading the page from GitHub's raw files,
- * which here are gists in a folder of the test's: the fake gh's (`e2e/fake-cli/fake-gh.cjs`, owner
- * `relay-e2e`), or ones a test writes (`writeGist`). They are served as GitHub serves them: plain text,
- * or a download for a file that is not text, that any page may read (CORS), with GitHub's own sandbox,
- * and only under the gist's owner (in any case). Nothing reaches the network: GitHub's API is refused
- * (`apiCalls` lists what was asked) unless the test answers for it (`api`).
+ * A shared conversation opened as its reader opens it: from its share link (share.harnessrelay.app,
+ * answered by the share links' own code, `share-link/link.ts`, as its Worker answers), which sends it on to
+ * Harness Relay's viewer (`site/share/`, the repository's own files, served at the website's address)
+ * reading the page from GitHub's raw files, which here are gists in a folder of the test's: the fake gh's
+ * (`e2e/fake-cli/fake-gh.cjs`, owner `relay-e2e`), or ones a test writes (`writeGist`). They are served as
+ * GitHub serves them: plain text, or a download for a file that is not text, that any page may read
+ * (CORS), with GitHub's own sandbox, and only under the gist's owner (in any case). Nothing reaches the
+ * network: GitHub's API is refused (`apiCalls` lists what was asked) unless the test answers for it (`api`).
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import type { BrowserContext, Page, Route } from '@playwright/test';
-import { SHARE_VIEWER_URL } from '../../src/shared/share';
+import { handle } from '../../share-link/link';
+import { SHARE_LINK_URL, SHARE_VIEWER_URL } from '../../src/shared/share';
 import { ROOT } from './paths';
 import type { RelayServer } from './relay';
 
@@ -63,6 +65,49 @@ function ownerOf(root: string, id: string): string {
   }
 }
 
+/** GitHub's answer for a raw file of a gist in `root`, as it serves one (`status` in place of any). */
+function rawAnswer(root: string, url: string, status?: number): { status: number; headers: Record<string, string>; body: Buffer | string } {
+  const headers = {
+    'access-control-allow-origin': '*',
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  };
+  const answer = (code: number, contentType: string, body: Buffer | string) => ({
+    status: code,
+    headers: { ...headers, 'content-type': contentType },
+    body,
+  });
+  if (status) return answer(status, 'text/plain', 'Unavailable');
+  // /<owner>/<id>/raw/<file> (the newest version), or /<owner>/<id>/raw/<sha>/<file> (as GitHub's API names it).
+  const m = /^\/([^/]+)\/([0-9a-f]+)\/raw\/(?:[0-9a-f]+\/)?([^/]+)$/.exec(new URL(url).pathname);
+  const file = m ? join(root, 'gists', m[2]!, decodeURIComponent(m[3]!)) : '';
+  const owned = m && decodeURIComponent(m[1]!).toLowerCase() === ownerOf(root, m[2]!).toLowerCase();
+  if (!owned || !existsSync(file)) return answer(404, 'text/plain', '404: Not Found');
+  const data = readFileSync(file);
+  // GitHub serves text as text, and anything else as a download.
+  return answer(200, data.includes(0) ? 'application/octet-stream' : 'text/plain; charset=utf-8', data);
+}
+
+/**
+ * The share links' fetcher (`share-link/link.ts`) on the gists in `root`: GitHub's raw files as rawAnswer()
+ * serves them (their range, when one is asked for, as GitHub serves it), nothing else; `calls` lists what it read.
+ */
+export function rawFetcher(root: string, status?: number, calls: string[] = []) {
+  return async (url: string, init: RequestInit): Promise<Response> => {
+    if (!url.startsWith('https://gist.githubusercontent.com/')) throw new TypeError(`fetch failed: ${url}`);
+    calls.push(url);
+    const a = rawAnswer(root, url, status);
+    const range = /^bytes=0-(\d+)$/.exec(new Headers(init.headers).get('Range') ?? '');
+    const data = typeof a.body === 'string' ? Buffer.from(a.body) : a.body;
+    if (a.status !== 200 || !range || Number(range[1]) + 1 >= data.length)
+      return new Response(new Uint8Array(data), { status: a.status, headers: a.headers });
+    const part = data.subarray(0, Number(range[1]) + 1);
+    return new Response(new Uint8Array(part), {
+      status: 206,
+      headers: { ...a.headers, 'content-range': `bytes 0-${part.length - 1}/${data.length}` },
+    });
+  };
+}
+
 export interface OpenedShare {
   page: Page;
   /** The frame the viewer shows the shared page in. */
@@ -71,6 +116,8 @@ export interface OpenedShare {
   rawCalls: string[];
   /** What it asked GitHub's API. */
   apiCalls: string[];
+  /** The raw files the share links read (their Worker, not the browser). */
+  linkCalls: string[];
 }
 
 export interface OpenOptions {
@@ -102,24 +149,21 @@ export async function openShared(context: BrowserContext, root: string, link: st
   };
   const rawCalls: string[] = [];
   const apiCalls: string[] = [];
+  const linkCalls: string[] = [];
   await route(`${SITE_URL}**`, serveSite);
   await route('https://gist.githubusercontent.com/**', (route) => {
     const url = route.request().url();
     rawCalls.push(url);
-    const headers = {
-      'access-control-allow-origin': '*',
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-    };
-    if (o.rawStatus) return route.fulfill({ status: o.rawStatus, headers, contentType: 'text/plain', body: 'Unavailable' });
-    // /<owner>/<id>/raw/<file> (the newest version), or /<owner>/<id>/raw/<sha>/<file> (as GitHub's API names it).
-    const m = /^\/([^/]+)\/([0-9a-f]+)\/raw\/(?:[0-9a-f]+\/)?([^/]+)$/.exec(new URL(url).pathname);
-    const file = m ? join(root, 'gists', m[2]!, decodeURIComponent(m[3]!)) : '';
-    const owned = m && decodeURIComponent(m[1]!).toLowerCase() === ownerOf(root, m[2]!).toLowerCase();
-    if (!owned || !existsSync(file)) return route.fulfill({ status: 404, headers, contentType: 'text/plain', body: '404: Not Found' });
-    const data = readFileSync(file);
-    // GitHub serves text as text, and anything else as a download.
-    const contentType = data.includes(0) ? 'application/octet-stream' : 'text/plain; charset=utf-8';
-    return route.fulfill({ status: 200, headers, contentType, body: data });
+    return route.fulfill(rawAnswer(root, url, o.rawStatus));
+  });
+  // The share links, answered by their Worker's code, which reads the gists here as GitHub serves them.
+  await route(`${SHARE_LINK_URL}**`, async (route) => {
+    const request = route.request();
+    const res = await handle(
+      new Request(request.url(), { method: request.method(), headers: await request.allHeaders() }),
+      rawFetcher(root, o.rawStatus, linkCalls),
+    );
+    return route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
   });
   await route('https://api.github.com/**', (route) => {
     const url = route.request().url();
@@ -136,5 +180,5 @@ export async function openShared(context: BrowserContext, root: string, link: st
   });
   const page = o.reuse ?? (await context.newPage());
   if (!o.reuse) await page.goto(link);
-  return { page, frame: page.frameLocator('#share-frame'), rawCalls, apiCalls };
+  return { page, frame: page.frameLocator('#share-frame'), rawCalls, apiCalls, linkCalls };
 }

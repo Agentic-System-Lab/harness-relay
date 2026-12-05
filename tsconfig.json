@@ -21,6 +21,7 @@
     "scripts",
     "e2e",
     "mirror",
+    "share-link",
     "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",

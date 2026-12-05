@@ -1,5 +1,5 @@
-// Where a shared page is read (Harness Relay's viewer on its website), and its links to the files that
-// go along with it, into a secret gist of their own. The page is made in the browser before that gist
+// Where a shared page is read (Harness Relay's viewer on its website, which a share's link leads to), and
+// its links to the files that go along with it, into a secret gist of their own. The page is made in the browser before that gist
 // exists, so each such link holds a placeholder (`relay-share-file:<n>`, the n-th file), and the server
 // puts the file's address on GitHub in its place once the gist has one.
 
@@ -18,6 +18,68 @@ export const SHARE_VIEWER_URL = 'https://harnessrelay.app/share/';
  */
 export function shareViewerUrl(owner: string | undefined, id: string): string {
   return `${SHARE_VIEWER_URL}#${owner ? `${encodeURIComponent(owner)}/` : ''}${encodeURIComponent(id)}`;
+}
+
+/**
+ * Where a share's link points: Harness Relay's share links (`share-link/worker.ts`, a Cloudflare Worker
+ * at this address). A link preview (a chat app's, a social network's) never gets what follows a `#`,
+ * so the viewer's own address cannot tell it which conversation it is: this one names the gist in its
+ * path, and the Worker answers a preview with the conversation's title, description and card, read
+ * from the gist's page, and sends a reader on to the viewer.
+ */
+export const SHARE_LINK_URL = 'https://share.harnessrelay.app/';
+
+/** A GitHub account's name, as gist addresses have it (`OWNER` in site/assets/share.js). */
+export const GIST_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+/** A gist's id, as Harness Relay's shares have them (`GIST_ID` in site/assets/share.js). */
+export const GIST_ID = /^[0-9a-f]{20,}$/;
+
+/** A gist a share names: its id, and its owner on GitHub when the link names one. */
+export interface SharedGist {
+  owner?: string;
+  id: string;
+}
+
+/** A share's link: its gist's owner and id in the path (`/<owner>/<id>`), or the id alone when the owner is not known. */
+export function shareLinkUrl(owner: string | undefined, id: string): string {
+  return `${SHARE_LINK_URL}${owner ? `${encodeURIComponent(owner)}/` : ''}${encodeURIComponent(id)}`;
+}
+
+/**
+ * The gist `<owner>/<id>` or `<id>` names (a share link's path without its first `/`, or the viewer's
+ * fragment without its `#`): undefined for anything else, a part that is not one or more of them.
+ */
+export function gistOfPath(path: string): SharedGist | undefined {
+  const parts = path.split('/');
+  if (parts.length > 2) return undefined;
+  let decoded: string[];
+  try {
+    decoded = parts.map((p) => decodeURIComponent(p));
+  } catch {
+    return undefined;
+  }
+  const [owner, id] = decoded.length === 2 ? [decoded[0]!, decoded[1]!] : [undefined, decoded[0]!];
+  if (!GIST_ID.test(id) || (owner !== undefined && !GIST_OWNER.test(owner))) return undefined;
+  return owner === undefined ? { id } : { owner, id };
+}
+
+/** The gist a share's link names: on the share links (`/<owner>/<id>`) or the viewer (`#<owner>/<id>`); else undefined. */
+export function gistOfLink(url: string): SharedGist | undefined {
+  if (url.startsWith(SHARE_LINK_URL)) return gistOfPath(url.slice(SHARE_LINK_URL.length).split(/[?#]/)[0]!);
+  if (url.startsWith(`${SHARE_VIEWER_URL}#`)) return gistOfPath(url.slice(SHARE_VIEWER_URL.length + 1));
+  return undefined;
+}
+
+/**
+ * A share's link as it is given out now: a link kept from before share links (the viewer's address,
+ * `#<owner>/<id>` or `#<id>`) becomes the share link of the same gist; any other (a share link already,
+ * gistpreview.github.io's, none) stays as it is.
+ */
+export function shareLinkOf(url: string): string {
+  if (!url.startsWith(`${SHARE_VIEWER_URL}#`)) return url;
+  const gist = gistOfLink(url);
+  return gist ? shareLinkUrl(gist.owner, gist.id) : url;
 }
 
 /**

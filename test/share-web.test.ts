@@ -49,6 +49,12 @@ import {
   shareQuotes,
   shareReviewLinks,
   shareScope,
+  shareAgents,
+  shareSummary,
+  clip,
+  plainLine,
+  SHARE_CARD_PREFIX,
+  SHARE_OPENING_CHARS,
   ghLoginCommand,
   ghProblem,
   GH_INSTALL,
@@ -341,6 +347,26 @@ describe('the shared page', () => {
     expect(page.startsWith('<!doctype html>')).toBe(true);
   });
 
+  it('says what it is to link previews, before its styles, where the share links read it: its description and card', () => {
+    const card = `${SHARE_CARD_PREFIX}iVBORw0KGgo=`;
+    const doc = shareDocument({ lang: 'en', title: 't', css: '.a{}', body: '', description: ' Codex answered: is 1 < 2 & "so"? ', card });
+    expect(doc).toContain('<meta name="description" content="Codex answered: is 1 &lt; 2 &amp; &quot;so&quot;?">');
+    expect(doc).toContain(`<meta name="share-card" content="${card}">`);
+    expect(doc.indexOf('name="share-card"')).toBeLessThan(doc.indexOf('<style>'));
+    expect(doc.indexOf('name="description"')).toBeGreaterThan(doc.indexOf('<title>'));
+    // Nothing when there is none, and a card only as base64 of a PNG: nothing in it can end the attribute.
+    const none = shareDocument({ lang: 'en', title: 't', css: '', body: '', description: '  ' });
+    expect(none).not.toContain('name="description"');
+    expect(none).not.toContain('name="share-card"');
+    for (const bad of [
+      'data:image/svg+xml;base64,PHN2Zz4=',
+      `${SHARE_CARD_PREFIX}iVBOR"><script>`,
+      'https://example.com/c.png',
+      SHARE_CARD_PREFIX,
+    ])
+      expect(shareDocument({ lang: 'en', title: 't', css: '', body: '', card: bad }), bad).not.toContain('name="share-card"');
+  });
+
   it('takes an icon only as a data URL', () => {
     expect(page).toContain('<link rel="icon" href="data:image/svg+xml,%3Csvg%3E">');
     expect(shareDocument({ lang: 'en', title: 't', css: '', body: '', icon: 'https://evil.example/i.png' })).not.toContain('rel="icon"');
@@ -569,6 +595,67 @@ describe("a folded role's Show more on a shared page", () => {
     expect(button).toHaveLength(1);
     expect(button[0]).toMatch(/aria-expanded=\{/);
     expect(SHARE_KEEP_BUTTONS).not.toContain(SHARE_FOLD.button);
+  });
+});
+
+describe("a shared page's description", () => {
+  const user = (text: string, more: Partial<ChatMessage> = {}): ChatMessage =>
+    ({ id: 'u', author: { kind: 'user' }, parts: [{ type: 'text', text }], status: 'done', createdAt: 0, ...more }) as ChatMessage;
+  const reply = (provider: ChatMessage['provider'], more: Partial<ChatMessage> = {}): ChatMessage =>
+    ({
+      id: `r-${provider}`,
+      author: { kind: 'agent', agentId: String(provider) },
+      parts: [{ type: 'text', text: 'Answer' }],
+      status: 'done',
+      createdAt: 0,
+      provider,
+      ...more,
+    }) as ChatMessage;
+
+  it('names the coding agents that answered, each once, in the order they first did; not one that passed or failed', () => {
+    const messages = [
+      user('Q'),
+      reply('codex'),
+      reply('claude'),
+      reply('codex'),
+      reply('grok', { passed: true }),
+      reply('cursor', { status: 'error' }),
+      { ...reply('muse'), author: { kind: 'system' } } as ChatMessage,
+    ];
+    expect(shareAgents(messages)).toEqual(['codex', 'claude']);
+  });
+
+  it('says who answered and how the conversation began, in the page’s language', () => {
+    const messages = [user('請整理巴菲特的**投資哲學**'), reply('claude'), reply('codex')];
+    expect(shareSummary(messages, zhTW.share.page)).toBe('Claude Code、Codex 回答：請整理巴菲特的投資哲學');
+    expect(shareSummary(messages, en.share.page)).toBe('Claude Code and Codex answered: 請整理巴菲特的投資哲學');
+    expect(shareSummary([user('Hi'), reply('claude'), reply('codex'), reply('grok')], en.share.page)).toBe(
+      'Claude Code, Codex, and Grok answered: Hi',
+    );
+  });
+
+  it('says only what it has: how it began without an answer, who took part without a question of the user’s', () => {
+    expect(shareSummary([user('Just a note')], en.share.page)).toBe('Just a note');
+    expect(shareSummary([reply('claude')], en.share.page)).toBe('A conversation with Claude Code');
+    expect(shareSummary([reply('claude')], zhTW.share.page)).toBe('與 Claude Code 的對話');
+    expect(shareSummary([], en.share.page)).toBe('');
+  });
+
+  it('quotes the start of the first message alone, on one line, without Markdown’s marks, cut where a reader counts', () => {
+    const long = `# Plan\n\n> quoted\n\n\`\`\`ts\nconst x = 1;\n\`\`\`\n__Read__ \`this\` ${'字'.repeat(200)}`;
+    const said = shareSummary([user(long), reply('claude'), user('Second question')], en.share.page);
+    const opening = said.slice('Claude Code answered: '.length);
+    expect(opening.startsWith('Plan quoted const x = 1; Read this 字')).toBe(true);
+    expect(Array.from(opening)).toHaveLength(SHARE_OPENING_CHARS);
+    expect(opening.endsWith('…')).toBe(true);
+    expect(said).not.toContain('Second question');
+    expect(plainLine('a\n\n  b\tc')).toBe('a b c');
+    // Chinese runs on where its lines break, as it reads written out; a Latin word keeps its space.
+    expect(plainLine('請整理這場會議。\n請根據已知的資訊\n判斷格式')).toBe('請整理這場會議。請根據已知的資訊判斷格式');
+    expect(plainLine('用 React\n和 Vite 做「設定頁」 之後\n（不要改 API）')).toBe('用 React 和 Vite 做「設定頁」之後（不要改 API）');
+    // An emoji with its modifiers is one character, never cut in half.
+    expect(clip('👍🏽👍🏽👍🏽', 2)).toBe('👍🏽…');
+    expect(clip('short', 10)).toBe('short');
   });
 });
 
