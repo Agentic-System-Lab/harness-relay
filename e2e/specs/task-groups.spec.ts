@@ -904,6 +904,13 @@ test.describe('projects', () => {
     const chatUrl = page.url();
     const minesweeper = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
     await page.goto(`${relay.base}/#/task/${minesweeper}`);
+    // On the map the board opens on, the task's box says so, short (its whole note on hover and to a screen reader).
+    const box = page.locator('.task-map-node');
+    await expect(box).toHaveCount(1);
+    const unshared = box.locator('.task-map-unshared');
+    await expect(unshared).toHaveText(/^Not shared/);
+    await expect(unshared).toHaveAttribute('title', 'Has changes not shared yet');
+    await expect(box).toHaveAccessibleName(/Has changes not shared yet/);
     await showTaskList(page);
     const row = page.locator('.task-thread');
     await expect(row).toHaveCount(1);
@@ -924,9 +931,12 @@ test.describe('projects', () => {
       `${relay.base}/#/task/${(await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id}`,
     );
     await expect(page.locator('.task-message').filter({ hasText: 'Wrote the rules' })).toHaveCount(1);
-    // Shared: nothing left, so the row offers no share.
+    // Shared: nothing left, so the row offers no share, and the map's box no longer says so.
     await expect(page.locator('.task-thread')).toHaveCount(1);
     await expect(page.locator('.task-thread .task-share-row')).toHaveCount(0);
+    await page.locator('.task-views').getByRole('radio', { name: 'Map', exact: true }).click();
+    await expect(box).toHaveCount(1);
+    await expect(box.locator('.task-map-unshared')).toHaveCount(0);
     await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
     await expect(files.locator('.file-row').filter({ hasText: 'rules.md' })).toHaveCount(1);
     await expect(files.locator('.file-row').filter({ hasText: 'notes.md' })).toHaveCount(1);

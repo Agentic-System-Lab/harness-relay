@@ -946,6 +946,8 @@ export const zhTW = {
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
     unshared: '有尚未分享的修改',
+    /** The same, short, on the task's box in the map. */
+    unsharedShort: '未分享',
     wakeTag: (attempt: number, of: number) => `Relay 依專案訊息接續 ${attempt}/${of}`,
     wakeTagTitle: '專案裡有任務指名傳訊息給這個任務時，Relay 自動送出的訊息。連續幾次後就等你。',
     wakeByUserTag: 'Relay 依你在看板傳的訊息接續',

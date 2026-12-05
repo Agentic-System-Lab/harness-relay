@@ -1904,6 +1904,16 @@ a.task-badge span {
   font-weight: 600;
 }
 
+/* Its team's changes not shared with the project yet, on its box: the list row's note, short. */
+.task-map-unshared {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* Which of the project's tasks one depends on: a checkbox for each, side by side, wrapping. */
 .task-depends-picker {
   display: flex;

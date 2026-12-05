@@ -915,6 +915,7 @@ export const en: Messages = {
     noPurpose: 'Not said yet what it handles',
     waiting: (n) => `${n} ${n === 1 ? 'message waits' : 'messages wait'} for it`,
     unshared: 'Has changes not shared yet',
+    unsharedShort: 'Not shared',
     readNow: 'Process pending messages now',
     taskDecision: { answer: 'Go to answer', confirm: 'Review team', waiting: 'Review decision', blocked: 'Open blocked task' },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
