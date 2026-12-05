@@ -28,7 +28,7 @@ import {
   taskThreads,
   type CardSort,
 } from '../taskGroups';
-import { lastTaskView, rememberTaskView, type TaskView } from '../taskMap';
+import { hasUnshared, lastTaskView, rememberTaskView, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
 import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
@@ -863,7 +863,7 @@ function ThreadRow({
               {shared}
             </span>
           ) : (
-            thread.unshared && <span className="muted small">{k.unshared}</span>
+            hasUnshared(thread) && <span className="muted small">{k.unshared}</span>
           )}
         </div>
       )}

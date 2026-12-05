@@ -3,6 +3,7 @@ import { dependsGraph } from '../../shared/taskDepends';
 import type { ConversationSummary, TaskBoard } from '../../shared/types';
 import { useI18n } from '../i18n';
 import {
+  hasUnshared,
   MAP_SIZES,
   arrowPath,
   isWaypoint,
@@ -58,7 +59,7 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   );
   const byId = new Map(threads.map((c) => [c.id, c]));
   /** The tasks whose team holds changes not shared with the project yet, as their row in the list says. */
-  const unshared = useMemo(() => new Set(board.threads.filter((th) => th.folder && th.unshared).map((th) => th.id)), [board.threads]);
+  const unshared = useMemo(() => new Set(board.threads.filter(hasUnshared).map((th) => th.id)), [board.threads]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   // A task that left the project (or was deleted) is no longer selected.

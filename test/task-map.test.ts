@@ -1,7 +1,8 @@
 /*
  * The project board's map of tasks (src/web/taskMap.ts): which relations it draws between tasks, where it puts
  * each task (layers, the order in each, waypoints for the lines that pass a layer, lanes in one column), the
- * lines' shapes and arrows from the tasks' boxes, and the view remembered in this browser.
+ * lines' shapes and arrows from the tasks' boxes, the view remembered in this browser, and which tasks say they hold
+ * changes not shared with the project.
  */
 import { describe, expect, it } from 'vitest';
 import type { ConversationSummary, TaskCard, TaskLink } from '../src/shared/types';
@@ -10,6 +11,7 @@ import {
   MAP_SIZES,
   TASK_VIEW_KEY,
   arrowPath,
+  hasUnshared,
   isWaypoint,
   laneSpacing,
   lastTaskView,
@@ -413,5 +415,19 @@ describe('the view the board’s tasks show in', () => {
     const odd = storage();
     odd.setItem(TASK_VIEW_KEY, 'grid');
     expect(lastTaskView(odd)).toBe('map');
+  });
+});
+
+describe('unshared changes', () => {
+  it("marks a task, on its box and its row, only while its team in the project's folder holds changes not shared", () => {
+    expect(hasUnshared({ folder: true, unshared: true })).toBe(true);
+    // Shared, or nothing to share.
+    expect(hasUnshared({ folder: true, unshared: false })).toBe(false);
+    // Not known yet (a chat from before it was kept): its row still offers Share, but says nothing it does not know.
+    expect(hasUnshared({ folder: true })).toBe(false);
+    // Not in the project's folder: nothing of its can be shared with the project.
+    expect(hasUnshared({ unshared: true })).toBe(false);
+    expect(hasUnshared({ folder: false, unshared: true })).toBe(false);
+    expect(hasUnshared(undefined)).toBe(false);
   });
 });

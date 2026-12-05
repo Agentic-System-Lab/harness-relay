@@ -1902,6 +1902,7 @@ a.task-badge span {
   color: var(--info);
   font-size: 12px;
   font-weight: 600;
+  line-height: 18px;
 }
 
 /* Its team's changes not shared with the project yet, on its box: the list row's note, short. */
@@ -1911,6 +1912,7 @@ a.task-badge span {
   gap: 3px;
   color: var(--muted);
   font-size: 12px;
+  line-height: 18px;
   white-space: nowrap;
 }
 
