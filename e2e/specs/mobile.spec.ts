@@ -876,6 +876,62 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
   });
 
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`Settings' search sits under the title, 44 to tap; its results come under the categories and a tap opens one below them (${lang})`, async ({
+        page,
+        relay,
+      }) => {
+        const t = lang === 'en' ? en : zhTW;
+        await page.goto(`${relay.base}/#/settings/advanced`);
+        const field = page.getByRole('searchbox', { name: t.settings.search.label });
+        const nav = page.getByRole('navigation', { name: t.settings.categoriesLabel });
+        await expect(field).toBeVisible();
+        for (const width of [320, 412]) {
+          await page.setViewportSize({ width, height: 844 });
+          await page.locator('.settings-page').evaluate((el) => (el.scrollTop = 0));
+          const box = (await page.locator('.settings-search').boundingBox())!;
+          // Under the title, above the band of categories, the page's width but its margins, 44 tall.
+          expect(box.y, `${width}px`).toBeGreaterThan((await page.getByRole('heading', { level: 1 }).boundingBox())!.y);
+          expect(box.y + box.height, `${width}px`).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+          expect(Math.round(box.height), `${width}px`).toBe(44);
+          await field.tap();
+          await field.fill(lang === 'en' ? 'notifications' : '通知');
+          const results = page.getByRole('region', { name: t.settings.search.results });
+          await expect(results).toBeVisible();
+          // The clear button and each result 44 to tap at least; nothing scrolls sideways.
+          const clear = page.getByRole('button', { name: t.settings.search.clear });
+          const tap = await clear.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const before = getComputedStyle(el, '::before');
+            return { width: r.width, height: r.height + parseFloat(before.top) * -1 + parseFloat(before.bottom) * -1 };
+          });
+          expect(tap.width, `${width}px`).toBeGreaterThanOrEqual(44);
+          expect(tap.height, `${width}px`).toBeGreaterThanOrEqual(44);
+          for (const row of await results.locator('.settings-result').all())
+            expect((await row.boundingBox())!.height, `${width}px`).toBeGreaterThanOrEqual(44);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+          expect(await results.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          await clear.tap();
+          await expect(field).toHaveValue('');
+        }
+        // A result tapped: the page scrolled down to its card, below the band and not under it, the search cleared.
+        await field.fill(lang === 'en' ? 'publish' : '發布');
+        await page.getByRole('region', { name: t.settings.search.results }).getByRole('link').first().tap();
+        await expect(page).toHaveURL(/#\/settings\/publish$/);
+        await expect(field).toHaveValue('');
+        await expect(nav).toHaveClass(/stuck/);
+        await expect
+          .poll(async () =>
+            Math.round(
+              (await page.locator('#settings-publish').boundingBox())!.y - (await nav.boundingBox())!.y - (await nav.boundingBox())!.height,
+            ),
+          )
+          .toBeGreaterThanOrEqual(8);
+      });
+    });
+
   test('the lines over the message box run down to it, their words in the middle from the top edge of a line to the box, by touch', async ({
     page,
     relay,
