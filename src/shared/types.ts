@@ -2206,6 +2206,12 @@ export interface TeamPlan {
    * team answers nothing now; it gets the message when the schedule sends it.
    */
   forSchedule?: boolean;
+  /**
+   * Designed for a meeting summary while the chat still had its default meeting title (End &
+   * summarize): the team that answers it renames the chat from its summary's heading, as a team does
+   * that needed no design (`Run.meetingAutoTitle`), if the chat still has this title then.
+   */
+  meetingAutoTitle?: string;
 }
 
 /**
@@ -5631,7 +5637,8 @@ export type MeetingSource = 'local' | 'import';
 export type MeetingAudioMode = 'dual' | 'tab' | 'mic-only' | 'system-only';
 export type MeetingPausedReason = 'user' | 'lease' | 'silence' | 'limit';
 export type MeetingSummaryRunner = 'team' | 'lead';
-export type MeetingSummaryTemplate = 'onepage' | 'decisions' | 'client';
+/** The summary format End & summarize asks for; `auto` (Auto-detect, the default) leaves it to the members, from what they know of the meeting. */
+export type MeetingSummaryTemplate = 'auto' | 'onepage' | 'decisions' | 'client';
 
 export interface MeetingContext {
   time?: string;

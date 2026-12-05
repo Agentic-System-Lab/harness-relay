@@ -8,6 +8,8 @@ import {
   formatMeetingTime,
   formatTranscriptWindow,
   isDefaultMeetingTitle,
+  MEETING_SUMMARY_TEMPLATES,
+  meetingSummaryTemplate,
   parseImportedTranscript,
   parseMeetingTime,
   segmentLooksActionable,
@@ -29,6 +31,7 @@ const { Orchestrator } = await import('../src/server/orchestrator');
 const { ProviderService } = await import('../src/server/providers');
 const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
+const { HttpError } = await import('../src/server/errors');
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -140,6 +143,43 @@ Bob: Agreed, can you confirm the deadline?`;
     expect(prompt).toContain('Q4 Sync');
     expect(prompt).toContain('我的速記');
     expect(prompt).toContain('[03:42]');
+  });
+
+  it('leaves the summary format to the members by default (Auto-detect)', () => {
+    expect(MEETING_SUMMARY_TEMPLATES).toEqual(['auto', 'onepage', 'decisions', 'client']);
+    for (const value of MEETING_SUMMARY_TEMPLATES) expect(meetingSummaryTemplate(value)).toBe(value);
+    for (const value of [undefined, null, '', 'AUTO', 'other', 'custom', 'toString', 'constructor', 3, {}]) {
+      expect(meetingSummaryTemplate(value)).toBe('auto');
+    }
+
+    const meeting = { title: 'Q4 Sync', context: {}, notes: '', elapsedMs: 60_000, segments: [] };
+    for (const lang of ['zh-TW', 'en'] as const) {
+      // Every format asks for something of its own, so none falls back to another's note.
+      const notes = MEETING_SUMMARY_TEMPLATES.map((template) => buildMeetingSummaryPrompt(meeting, { lang, template }).split('\n')[1]);
+      expect(new Set(notes).size).toBe(MEETING_SUMMARY_TEMPLATES.length);
+      // No format given is Auto-detect.
+      expect(buildMeetingSummaryPrompt(meeting, { lang })).toBe(buildMeetingSummaryPrompt(meeting, { lang, template: 'auto' }));
+    }
+
+    const zhTeam = buildMeetingSummaryPrompt(meeting, { lang: 'zh-TW', template: 'auto', runner: 'team' });
+    expect(zhTeam).toContain('判斷這場會議最適合哪種整理格式');
+    expect(zhTeam).toContain('用一句話說明選了哪種格式');
+    expect(zhTeam).toContain('若已有成員先選定格式，請沿用同一種。');
+    expect(zhTeam).not.toContain('一頁重點摘要、關鍵決定');
+    expect(zhTeam).toContain('[03:42]');
+    const zhLead = buildMeetingSummaryPrompt(meeting, { lang: 'zh-TW', template: 'auto', runner: 'lead' });
+    expect(zhLead).toContain('判斷這場會議最適合哪種整理格式');
+    expect(zhLead).not.toContain('若已有成員先選定格式');
+
+    const enTeam = buildMeetingSummaryPrompt(meeting, { lang: 'en', template: 'auto' });
+    expect(enTeam).toContain('Choose the format that fits this meeting best from what is known so far');
+    expect(enTeam).toContain('which format you chose and why');
+    expect(enTeam).toContain('If another member already chose a format, keep to the same one.');
+    expect(enTeam).not.toContain('Produce a one-page summary');
+    const enLead = buildMeetingSummaryPrompt(meeting, { lang: 'en', template: 'auto', runner: 'lead' });
+    expect(enLead).not.toContain('If another member already chose a format');
+    // A format the user picked never carries the note about keeping to another member's format.
+    expect(buildMeetingSummaryPrompt(meeting, { lang: 'en', template: 'decisions' })).not.toContain('If another member');
   });
 
   it('truncates long transcript windows while keeping the newest segments', () => {
@@ -387,6 +427,74 @@ describe('MeetingService & HTTP routes', () => {
     db.close();
   });
 
+  it('summarizes with the lead member alone in a chat with no team yet, rather than designing a team for it', async () => {
+    const HOST = { host: '127.0.0.1:8787' };
+    const jsonReq = (method: string, body?: unknown) => ({
+      method,
+      headers: { ...HOST, 'Content-Type': 'application/json' },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    settings.setLead({ provider: 'codex', model: 'gpt-5.5', effort: 'high' });
+    const store = new Store(db);
+    const hub = new Hub();
+    const meetings = new MeetingService(db, { prepare: vi.fn(), transcribe: vi.fn(async () => 'x') }, hub, () => 3_000_000);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockResolvedValue({ queued: false });
+    const app = createApp({ auth: null, store, settings, hub, orchestrator, providers: new ProviderService(settings), meetings });
+    const chat = (id: string) => {
+      store.create({
+        id,
+        title: '會議筆記',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root, autoTeam: true },
+      });
+      meetings.importTranscript(id, '[00:05] Alice: We ship the beta on Friday.', '會議筆記');
+      return `/api/conversations/${id}/meeting/summarize`;
+    };
+
+    // The lead member alone: a team of one on the lead agent's CLI, model and effort, kept with the chat.
+    const res = await app.request(chat('conv-lead'), jsonReq('POST', { runner: 'lead' }));
+    expect(res.status).toBe(200);
+    const [member] = new Store(db).get('conv-lead')!.agents;
+    expect(member).toMatchObject({ name: 'Lead', provider: 'codex', model: 'gpt-5.5', effort: 'high' });
+    expect(sendSpy.mock.lastCall?.[5]).toEqual({ only: [member], meetingAutoTitle: '會議筆記' });
+    expect(sendSpy.mock.lastCall?.[1]).not.toContain('若已有成員先選定格式');
+
+    // The whole team: the lead agent designs one for it, as before.
+    expect((await app.request(chat('conv-team'), jsonReq('POST', { runner: 'team' }))).status).toBe(200);
+    expect(store.get('conv-team')!.agents).toEqual([]);
+    expect(sendSpy.mock.lastCall?.[5]).toEqual({ meetingAutoTitle: '會議筆記' });
+
+    // A design waiting for confirmation, or a chat that is busy: no team of one; the summary goes as it would have.
+    const waiting = chat('conv-waiting');
+    const conv = store.get('conv-waiting')!;
+    const lead = settings.lead;
+    conv.messages.push({
+      id: 'design',
+      author: { kind: 'system' },
+      createdAt: 2,
+      parts: [],
+      status: 'done',
+      plan: { status: 'ready', lead, awaitingConfirmation: true, agents: [] },
+    });
+    store.saveMessage(conv.id, conv.messages[0]!, true);
+    expect((await app.request(waiting, jsonReq('POST', { runner: 'lead' }))).status).toBe(200);
+    expect(store.get('conv-waiting')!.agents).toEqual([]);
+    expect(sendSpy.mock.lastCall?.[5]).toEqual({ meetingAutoTitle: '會議筆記' });
+    const busy = chat('conv-busy');
+    vi.spyOn(orchestrator, 'exclusive').mockRejectedValueOnce(new HttpError(409, 'busy'));
+    expect((await app.request(busy, jsonReq('POST', { runner: 'lead' }))).status).toBe(200);
+    expect(store.get('conv-busy')!.agents).toEqual([]);
+    expect(sendSpy.mock.lastCall?.[5]).toEqual({ meetingAutoTitle: '會議筆記' });
+  });
+
   it('validates HTTP routes, status guards, SRT/Me imports, query filters, and lead vs team summarize', async () => {
     const HOST = { host: '127.0.0.1:8787' };
     const jsonReq = (method: string, body?: unknown) => ({
@@ -497,6 +605,21 @@ describe('MeetingService & HTTP routes', () => {
     expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, {
       meetingAutoTitle: '會議筆記',
     });
+
+    // The format is the one asked for; none, or one the server does not know, is Auto-detect (the members decide)
+    for (const [template, note] of [
+      ['onepage', '一頁重點摘要、關鍵決定'],
+      ['auto', '判斷這場會議最適合哪種整理格式'],
+      [undefined, '判斷這場會議最適合哪種整理格式'],
+      ['custom', '判斷這場會議最適合哪種整理格式'],
+    ] as const) {
+      const res = await app.request(
+        '/api/conversations/conv-http/meeting/summarize',
+        jsonReq('POST', { runner: 'team', ...(template ? { template } : {}) }),
+      );
+      expect(res.status).toBe(200);
+      expect(sendSpy.mock.lastCall?.[1]).toContain(note);
+    }
 
     // Store.list() flags conversations with meetings via hasMeeting
     const listed = store.list(() => false);

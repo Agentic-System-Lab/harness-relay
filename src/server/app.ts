@@ -66,6 +66,7 @@ import {
   type HandoverAnswer,
   type HandoverScreenEvent,
   type CheckList,
+  type AgentConfig,
   type Conversation,
   type ServerLimits,
   type ConversationSchedule,
@@ -195,7 +196,7 @@ import {
   validateVoiceUpdate,
   validSkillPath,
 } from './validate';
-import { buildMeetingSummaryPrompt, isDefaultMeetingTitle } from '../shared/meeting';
+import { buildMeetingSummaryPrompt, isDefaultMeetingTitle, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
@@ -1614,6 +1615,40 @@ export function createApp({
     return c.json({ meeting: meetings.importTranscript(id, b.text, title) });
   });
 
+  /**
+   * The lead member alone, for a summary the user asked of it in a chat with no team yet (an auto
+   * team's first question): the chat gets a team of one on the lead agent's CLI, account, model and
+   * effort, which answers without a team being designed (a later question is designed for as usual).
+   * None while the chat is busy or a design waits for confirmation: the summary then goes as it would
+   * have (queued, or refused until the design is answered).
+   */
+  const leadAlone = async (conv: Conversation): Promise<AgentConfig[] | undefined> => {
+    if (pendingPlan(conv.messages)) return undefined;
+    try {
+      return await orchestrator.exclusive(conv.id, t().busy, async () => {
+        if (conv.agents.length > 0) return undefined;
+        const lead = settings.lead;
+        const member: AgentConfig = {
+          id: randomUUID(),
+          name: 'Lead',
+          provider: lead.provider,
+          role: "You are the lead member. Write the meeting notes the user asks for, from the meeting's transcript and their scratch notes.",
+          ...(lead.model ? { model: lead.model } : {}),
+          ...(lead.effort ? { effort: lead.effort } : {}),
+          ...(lead.account ? { account: lead.account } : {}),
+        };
+        conv.agents = [member];
+        conv.updatedAt = Date.now();
+        store.saveMeta(conv);
+        orchestrator.emitConversation(conv);
+        return [member];
+      });
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 409) return undefined;
+      throw err;
+    }
+  };
+
   app.post('/api/conversations/:id/meeting/summarize', async (c) => {
     const id = c.req.param('id');
     const conv = getConv(id);
@@ -1624,7 +1659,7 @@ export function createApp({
     if (current.status === 'recording' || current.status === 'paused') meetings.stop(id, { elapsedMs });
     const meeting = await meetings.refineSpeakers(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
-    const template = b.template === 'decisions' || b.template === 'client' ? b.template : 'onepage';
+    const template = meetingSummaryTemplate(b.template);
     meetings.resetPromptCursor(id);
     const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
     let only: Conversation['agents'] | undefined;
@@ -1635,6 +1670,8 @@ export function createApp({
         conv.agents.find((a) => a.provider === lead.provider) ??
         conv.agents[0]!;
       only = [match];
+    } else if (runner === 'lead') {
+      only = await leadAlone(conv);
     }
     const autoTitleFrom = isDefaultMeetingTitle(conv.title) ? conv.title : undefined;
     await orchestrator.send(id, promptText, undefined, false, undefined, {

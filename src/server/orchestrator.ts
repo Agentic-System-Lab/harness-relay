@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { extractMeetingSummaryTitle } from '../shared/meeting';
+import { meetingSummaryTitleFrom } from '../shared/meeting';
 import type {
   Suggestion,
   CheckCommand,
@@ -4732,7 +4732,15 @@ export class Orchestrator {
     const question =
       design?.usageQuestionId ??
       (design && conv.messages.slice(0, conv.messages.indexOf(design)).findLast((m) => m.author.kind === 'user' && !m.queued)?.id);
-    this.startInBackground(conv, { queue: true, keepTeam: true, refuseApprovals, usageQuestionId: question });
+    // A design for a meeting summary: the team's run renames the chat from the summary, as the design's could not.
+    const meetingAutoTitle = design?.plan?.meetingAutoTitle;
+    this.startInBackground(conv, {
+      queue: true,
+      keepTeam: true,
+      refuseApprovals,
+      usageQuestionId: question,
+      ...(meetingAutoTitle !== undefined ? { meetingAutoTitle } : {}),
+    });
     return true;
   }
 
@@ -5210,13 +5218,9 @@ export class Orchestrator {
             this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
           }
           // Post-meeting auto-title: only when the user kept the default meeting title before & during the run.
-          if (!run.abort.signal.aborted && run.meetingAutoTitle !== undefined && conv.title === run.meetingAutoTitle) {
-            const summaryMsg = [...conv.messages.slice(run.from)].reverse().find((m) => m.author.kind === 'agent' && m.status === 'done');
-            const summaryText = summaryMsg?.parts
-              .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-              .map((p) => p.text)
-              .join('\n');
-            const nextTitle = summaryText ? extractMeetingSummaryTitle(summaryText) : undefined;
+          // A design run has no summary: the team it designed renames the chat (`startConfirmed()`).
+          if (!run.abort.signal.aborted && !run.designs && run.meetingAutoTitle !== undefined && conv.title === run.meetingAutoTitle) {
+            const nextTitle = meetingSummaryTitleFrom(conv.messages.slice(run.from));
             if (nextTitle) {
               conv.title = nextTitle;
               const currentMeeting = this.meetings?.get(conv.id);
@@ -6325,6 +6329,8 @@ export class Orchestrator {
         agents,
         ...(now ? { confirmedAt: Date.now(), autoConfirmed: true } : { awaitingConfirmation: true }),
         ...(checkOnConfirm ? { checkOnConfirm: true } : {}),
+        // A meeting summary's rename waits for the team that answers it.
+        ...(run.meetingAutoTitle !== undefined ? { meetingAutoTitle: run.meetingAutoTitle } : {}),
       };
       msg.status = 'done';
       // Used at once, or kept on the card until the user confirms it: until then the current team

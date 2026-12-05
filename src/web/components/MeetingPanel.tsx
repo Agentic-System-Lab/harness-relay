@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   levelSettings,
   type Conversation,
@@ -7,7 +7,13 @@ import {
   type MeetingSummaryTemplate,
   type MeetingView,
 } from '../../shared/types';
-import { formatMeetingTime, meetingNoticeText, segmentLooksActionable, segmentSpeakerLabel } from '../../shared/meeting';
+import {
+  MEETING_SUMMARY_TEMPLATES,
+  formatMeetingTime,
+  meetingNoticeText,
+  segmentLooksActionable,
+  segmentSpeakerLabel,
+} from '../../shared/meeting';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { captureFailure, detectCaptureEnvironment, systemAudioDeniedHint } from '../meetingCapture';
@@ -132,7 +138,8 @@ export function MeetingPanel({
   // Modals
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [runner, setRunner] = useState<MeetingSummaryRunner>('team');
-  const [template, setTemplate] = useState<MeetingSummaryTemplate>('onepage');
+  const [template, setTemplate] = useState<MeetingSummaryTemplate>('auto');
+  const formatId = useId();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -938,14 +945,26 @@ export function MeetingPanel({
               </span>
             </label>
           </div>
-          <label className="field">
-            <span>{m.summaryTemplateLabel}</span>
-            <select value={template} onChange={(e) => setTemplate(e.target.value as MeetingSummaryTemplate)}>
-              <option value="onepage">{m.summaryTemplates.onepage}</option>
-              <option value="decisions">{m.summaryTemplates.decisions}</option>
-              <option value="client">{m.summaryTemplates.client}</option>
+          <div className="field">
+            <span id={`${formatId}-label`}>{m.summaryTemplateLabel}</span>
+            <select
+              value={template}
+              aria-labelledby={`${formatId}-label`}
+              aria-describedby={template === 'auto' ? `${formatId}-hint` : undefined}
+              onChange={(e) => setTemplate(e.target.value as MeetingSummaryTemplate)}
+            >
+              {MEETING_SUMMARY_TEMPLATES.map((value) => (
+                <option key={value} value={value}>
+                  {m.summaryTemplates[value]}
+                </option>
+              ))}
             </select>
-          </label>
+            {template === 'auto' && (
+              <span id={`${formatId}-hint`} className="muted small">
+                {m.summaryAutoHint}
+              </span>
+            )}
+          </div>
         </DialogShell>
       )}
 

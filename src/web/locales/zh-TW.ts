@@ -4656,8 +4656,10 @@ export const zhTW = {
     summaryRunnerLead: '首席成員快速整理',
     summaryRunnerLeadHint: '速度較快、用量較省，直接交出重點摘要與待辦',
     summaryTemplateLabel: '摘要格式',
+    summaryAutoHint: '由成員依目前已知的內容，判斷最適合的格式',
     summaryTemplates: {
-      onepage: '一頁重點摘要、關鍵決定與待辦（預設）',
+      auto: '自動偵測（預設）',
+      onepage: '一頁重點摘要、關鍵決定與待辦',
       decisions: '決策紀錄、理由與風險追蹤',
       client: '客戶會議跟進摘要與下一步',
     },

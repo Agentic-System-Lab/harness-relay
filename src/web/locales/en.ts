@@ -4681,8 +4681,10 @@ export const en: Messages = {
     summaryRunnerLead: 'Lead member (fast)',
     summaryRunnerLeadHint: 'Faster and lower cost; delivers focused summary and action items',
     summaryTemplateLabel: 'Summary format',
+    summaryAutoHint: 'Members pick the format that fits from what they know so far',
     summaryTemplates: {
-      onepage: 'One-page summary, decisions & action items (default)',
+      auto: 'Auto-detect (default)',
+      onepage: 'One-page summary, decisions & action items',
       decisions: 'Decision log, rationale & open risks',
       client: 'Client follow-up summary & next steps',
     },

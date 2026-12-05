@@ -2,6 +2,7 @@
 
 import {
   MEETING_LIMITS,
+  type ChatMessage,
   type Lang,
   type MeetingSegment,
   type MeetingSummaryRunner,
@@ -241,24 +242,62 @@ export function extractMeetingSummaryTitle(replyText: string): string | undefine
   return undefined;
 }
 
+/**
+ * The title a meeting summary's run gives its chat: from the latest finished member reply with a title
+ * of its own (`extractMeetingSummaryTitle`), so that a last member who only comments or passes leaves
+ * the summary's heading to the one before it.
+ */
+export function meetingSummaryTitleFrom(messages: readonly ChatMessage[]): string | undefined {
+  for (const msg of [...messages].reverse()) {
+    if (msg.author.kind !== 'agent' || msg.status !== 'done') continue;
+    const text = msg.parts
+      .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n');
+    const title = text ? extractMeetingSummaryTitle(text) : undefined;
+    if (title) return title;
+  }
+  return undefined;
+}
+
+/** The summary formats End & summarize offers, in the order its dialog lists them: Auto-detect, the default, first. */
+export const MEETING_SUMMARY_TEMPLATES: readonly MeetingSummaryTemplate[] = ['auto', 'onepage', 'decisions', 'client'];
+
+/** A summary format from a request body: one of `MEETING_SUMMARY_TEMPLATES`, else the default, Auto-detect. */
+export function meetingSummaryTemplate(value: unknown): MeetingSummaryTemplate {
+  return MEETING_SUMMARY_TEMPLATES.find((t) => t === value) ?? 'auto';
+}
+
+/** What each summary format asks for, in the summary prompt's language; `auto` leaves the format to the members. */
+const FORMAT_NOTES: Record<Lang, Record<MeetingSummaryTemplate, string>> = {
+  'zh-TW': {
+    auto: '請根據目前已知的資訊（會議標題、背景、我的速記與逐字稿）判斷這場會議最適合哪種整理格式（例如一頁摘要、決策紀錄、客戶跟進、專案進度、訪談紀錄或課程筆記），並在摘要開頭（標題之後）用一句話說明選了哪種格式、為什麼。',
+    onepage: '請整理成「一頁重點摘要、關鍵決定、待辦事項（負責人／事項／期限）」。',
+    decisions: '請聚焦在「決策紀錄、理由、風險與未決事項」。',
+    client: '請寫成「可直接寄給客戶的會後跟進摘要、確認事項與下一步」。',
+  },
+  en: {
+    auto: 'Choose the format that fits this meeting best from what is known so far (its title, context, my scratch notes and the transcript), such as a one-page summary, a decision log, a client follow-up, a project status update, interview notes or study notes, and open the summary (after its heading) with one line saying which format you chose and why.',
+    onepage: 'Produce a one-page summary with key takeaways, decisions and action items (owner, task, due date).',
+    decisions: 'Focus on a decision log: decisions made, rationale, risks and open questions.',
+    client: 'Write it as a client follow-up summary with confirmed points and clear next steps.',
+  },
+};
+
 /** Builds the post-meeting synthesis prompt sent when the user clicks "End & summarize". */
 export function buildMeetingSummaryPrompt(
   meeting: Pick<MeetingView, 'title' | 'context' | 'notes' | 'segments' | 'elapsedMs'>,
   options: { runner?: MeetingSummaryRunner; template?: MeetingSummaryTemplate; lang: Lang },
 ): string {
-  const { template = 'onepage', lang } = options;
+  const { template = 'auto', lang } = options;
   const starred = meeting.segments.filter((s) => s.starred && !s.gap);
   const needsTitle = isDefaultMeetingTitle(meeting.title);
+  const team = options.runner !== 'lead';
   if (lang === 'zh-TW') {
-    const formatNote =
-      template === 'decisions'
-        ? '請聚焦在「決策紀錄、理由、風險與未決事項」。'
-        : template === 'client'
-          ? '請寫成「可直接寄給客戶的會後跟進摘要、確認事項與下一步」。'
-          : '請整理成「一頁重點摘要、關鍵決定、待辦事項（負責人／事項／期限）」。';
     const lines = [
       `請整理這場「${meeting.title || '會議筆記'}」（時長 ${formatMeetingTime(meeting.elapsedMs)}）的會議紀錄。`,
-      formatNote,
+      FORMAT_NOTES['zh-TW'][template],
+      ...(template === 'auto' && team ? ['若已有成員先選定格式，請沿用同一種。'] : []),
       '規則：',
       ...(needsTitle ? ['- 請在回覆第一行以 `# <簡短具體的會議主題>`（15 字以內）作為主標題。'] : []),
       '- 若我有寫「我的速記」，請以我的速記為結構骨架，再用逐字稿補齊細節與原話佐證。',
@@ -270,15 +309,10 @@ export function buildMeetingSummaryPrompt(
     }
     return lines.join('\n');
   }
-  const formatNote =
-    template === 'decisions'
-      ? 'Focus on a decision log: decisions made, rationale, risks and open questions.'
-      : template === 'client'
-        ? 'Write it as a client follow-up summary with confirmed points and clear next steps.'
-        : 'Produce a one-page summary with key takeaways, decisions and action items (owner, task, due date).';
   const lines = [
     `Please summarize this meeting "${meeting.title || 'Meeting notes'}" (duration ${formatMeetingTime(meeting.elapsedMs)}).`,
-    formatNote,
+    FORMAT_NOTES.en[template],
+    ...(template === 'auto' && team ? ['If another member already chose a format, keep to the same one.'] : []),
     'Rules:',
     ...(needsTitle ? ['- Start the reply with a concise `# <Specific meeting topic>` heading (under 10 words).'] : []),
     '- If I wrote personal scratch notes, use them as the structural backbone and enrich them with details and verbatim evidence from the transcript.',

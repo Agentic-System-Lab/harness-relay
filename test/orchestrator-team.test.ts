@@ -1333,3 +1333,91 @@ describe('sorting new conversations into sidebar groups', () => {
     expect(store.list(() => false).some((c) => c.id === conv.id)).toBe(false);
   });
 });
+
+describe('renaming a meeting chat from its summary', () => {
+  const MEETING_TITLE = '會議筆記';
+  const pair = JSON.stringify({
+    choice: 'custom',
+    name: 'Notes pair',
+    description: 'Summarize it, then check it',
+    mode: 'roundtable',
+    rounds: 1,
+    agents: [
+      { name: 'Alice', provider: 'claude', role: 'Summarize it.' },
+      { name: 'Bob', provider: 'claude', role: 'Check it.' },
+    ],
+    reason: 'Two views beat one.',
+  });
+  const meetingChat = (settings: Parameters<typeof conversation>[0]) => {
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1, ...settings });
+    conv.title = MEETING_TITLE;
+    store.saveMeta(conv);
+    // The summary's heading is the first member's; the last one only comments, with none of its own.
+    fake.reply = (name) => (name === 'Alice' ? '# Q4 launch plan\n\n- Ship the beta on Friday [00:05]' : 'Looks right to me.');
+    return conv;
+  };
+  const summarize = (convId: string) =>
+    orchestrator.send(convId, 'Summarize the meeting', undefined, false, undefined, { meetingAutoTitle: MEETING_TITLE });
+  const answered = (conv: Conversation) => agentMessages(conv).filter((m) => m.status === 'done').length;
+
+  it('takes the title from the latest reply that has one, when the chat kept its default title', async () => {
+    const conv = meetingChat({});
+    await summarize(conv.id);
+    await finish(conv.id);
+    expect(conv.title).toBe('Q4 launch plan');
+    expect(new Store(db).get(conv.id)!.title).toBe('Q4 launch plan');
+  });
+
+  it('renames it once the team the lead agent designed for the summary has answered (auto team, used at once)', async () => {
+    const conv = meetingChat({ autoTeam: true, autoConfirm: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    fake.leadReply = pair;
+    await summarize(conv.id);
+    await vi.waitFor(() => expect(answered(conv)).toBe(2), { timeout: 20_000 });
+    await finish(conv.id);
+    expect(conv.title).toBe('Q4 launch plan');
+  });
+
+  it('keeps the rename on the design while it waits for confirmation, also across a restart', async () => {
+    const conv = meetingChat({ autoTeam: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    fake.leadReply = pair;
+    await summarize(conv.id);
+    await finish(conv.id);
+    // The design is not the summary: nothing to name the chat after yet.
+    expect(conv.title).toBe(MEETING_TITLE);
+    const design = conv.messages.find((m) => m.plan)!;
+    expect(design.plan).toMatchObject({ status: 'ready', awaitingConfirmation: true, meetingAutoTitle: MEETING_TITLE });
+    expect(new Store(db).get(conv.id)!.messages.find((m) => m.plan)!.plan!.meetingAutoTitle).toBe(MEETING_TITLE);
+    orchestrator.confirmPlan(conv.id, design.id);
+    await vi.waitFor(() => expect(answered(conv)).toBe(2), { timeout: 20_000 });
+    await finish(conv.id);
+    expect(conv.title).toBe('Q4 launch plan');
+  });
+
+  it('leaves a title the user changed while the design waited, and a design for any other question', async () => {
+    const renamed = meetingChat({ autoTeam: true });
+    renamed.agents = [];
+    store.saveMeta(renamed);
+    fake.leadReply = pair;
+    await summarize(renamed.id);
+    await finish(renamed.id);
+    renamed.title = 'Weekly sync';
+    store.saveMeta(renamed);
+    orchestrator.confirmPlan(renamed.id, renamed.messages.find((m) => m.plan)!.id);
+    await vi.waitFor(() => expect(answered(renamed)).toBe(2), { timeout: 20_000 });
+    await finish(renamed.id);
+    expect(renamed.title).toBe('Weekly sync');
+
+    const asked = meetingChat({ autoTeam: true, autoConfirm: true });
+    asked.agents = [];
+    store.saveMeta(asked);
+    await orchestrator.send(asked.id, 'What did Alice promise?');
+    await vi.waitFor(() => expect(answered(asked)).toBe(2), { timeout: 20_000 });
+    await finish(asked.id);
+    expect(asked.messages.find((m) => m.plan)!.plan).not.toHaveProperty('meetingAutoTitle');
+    expect(asked.title).toBe(MEETING_TITLE);
+  });
+});
