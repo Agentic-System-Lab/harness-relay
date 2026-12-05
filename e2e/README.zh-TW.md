@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 60 個 spec 檔、751 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 60 個 spec 檔、752 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -52,7 +52,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
 | [捲動對話](#捲動對話) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [使用手冊 → 對話](../docs/user-guide.zh-TW.md#4-對話) |
-| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 44 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
+| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 45 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 背景工作](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 28 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
@@ -324,7 +324,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 使用者允許的指令會執行 | 各一 | 卡片顯示指令，側邊欄顯示**需要你決定**（Needs your decision）；按**允許**（Allow）後指令執行，卡片顯示已允許。CLI 只能以完全存取執行的地方跳過。 |
 | 使用者拒絕的指令不會執行，附註會一起交給它 | 各一 | 卡片顯示「Declined: Not now」。Claude Code、Grok、OpenCode、Goose 與 Pi 拒絕時會收到附註；Codex 的回答沒有附註的位置，Cursor、Muse Code、Cline 與 OpenHands 則丟掉附註（回答只說指令被拒絕）；Antigravity 與 Copilot 一被拒絕就結束它們的回合，回答只說明這一點，不再多說。CLI 只能以完全存取執行的地方跳過。 |
-| 「本對話都允許」讓下一次同樣的請求自動通過 | Claude Code | 第二次請求自動允許，沒有卡片。 |
+| 「本對話都允許」讓下一次同樣的請求自動通過 | Claude Code | 卡片在指令上方用成員自己的話說明指令要做什麼（它的 Bash 呼叫的 description）。第二次請求自動允許，沒有卡片。 |
+| CLI 沒給說明的指令，上方用白話說明 | Cursor | Cursor 不給說明：`npm publish e2e-approval`（`e2e:approve=publish`）上方那一行寫 *This command will publish a package for other people to download.*；按**拒絕**（Decline）就拒絕它。 |
 | 請求等待時停止團隊，指令不會執行 | Claude Code | 回答以「(stopped)」結束，請求被拒絕或沒有回答。 |
 | 完全存取時，指令直接執行，也能不詢問就寫到任何地方 | 各一 | 標題列警告**完全存取**（Full access）；指令執行，檔案寫到另一個資料夾，沒有卡片（在每個系統上都一樣：完全存取的 CLI 外面沒有沙箱）。 |
 | 很長的指令回答後只顯示第一行、後面還有幾行與回答，點開可看完整指令 | Claude Code | 等待時卡片顯示完整指令（`e2e:approve=long`）。附上很長的說明拒絕之後，那一行顯示 `python3 - <<'EOF'`、**+5 lines** 和含說明的「Declined: …」；指令本身在點那一行之前是隱藏的，點開後保留換行，在那一行按 Enter 會再收起來。 |
@@ -1007,7 +1008,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 思考、工具呼叫與待辦清單 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | subagent 的呼叫摺進啟動它的那次呼叫，以及 CLI 對自己這次執行的附註 | ✓ | — | — | — | — | — | — |
 | 設定頁的方案用量 | ✓（5 小時與每週額度） | ✓（5 小時與每週時段） | ✓（這週的點數） | 只有方案 | ✓（模型的 5 小時額度、點數） | ✓（以次數計的 premium 請求） | ✓（訂閱額度） |
-| 允許指令，以及附註後拒絕 | ✓（以及回答後摺起來的長指令） | ✓（沒有附註） | ✓ | ✓（丟掉附註） | ✓（被拒絕就結束回合） | ✓（編輯模式下的 `npm publish`；被拒絕就結束回合） | ✓（丟掉附註） |
+| 允許指令，以及附註後拒絕 | ✓（以及回答後摺起來的長指令；它的說明在指令上方） | ✓（沒有附註） | ✓ | ✓（丟掉附註；它不給說明，指令上方改用白話說明） | ✓（被拒絕就結束回合） | ✓（編輯模式下的 `npm publish`；被拒絕就結束回合） | ✓（丟掉附註） |
 | 首席 agent 審查期間，CLI 自己撤回的請求 | ✓ | — | — | — | — | — | — |
 | 背景子代理的請求在這一輪回覆之後才回答 | ✓ | — | — | — | — | — | — |
 | 完全存取：不詢問就執行並寫到任何地方 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

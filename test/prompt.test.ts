@@ -338,6 +338,13 @@ describe('buildBriefing', () => {
     );
   });
 
+  it('asks for a plain description in the user’s language of what the user approves, below full access only', () => {
+    const plain = "write it in the user's language, in plain words someone who does not program understands";
+    for (const permission of ['read-only', 'edit'] as const)
+      expect(buildBriefing({ ...conv, settings: { ...conv.settings, permission } }, team[0]!)).toContain(plain);
+    expect(buildBriefing({ ...conv, settings: { ...conv.settings, permission: 'full' } }, team[0]!)).not.toContain(plain);
+  });
+
   it("adds the agent's memory and skills from the tool library, and nothing without them", () => {
     const briefing = buildBriefing(
       conv,

@@ -8237,6 +8237,21 @@ summary + .checks-editor-body {
   color: var(--muted);
 }
 
+/* The plain-words lines above the command: what the request is about, read before the command itself.
+   Relay's reading of the command, under the agent's own words, is the quieter of the two. */
+.approval-explain {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.approval-explain + .approval-explain-relay {
+  margin-top: -6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 /* "Approve for me": the lead agent still reviews it (the user may answer meanwhile). Nothing waits for
    the user yet, so the card is not the warning-coloured one that does: a plain panel, the logo turning. */
 .approval-card.reviewing {

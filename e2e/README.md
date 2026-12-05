@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 751 tests in 60 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 752 tests in 60 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -52,7 +52,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Steps for the user](#steps-for-the-user) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [What an agent does on its way to a reply](#what-an-agent-does-on-its-way-to-a-reply) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [Architecture → Agent activity](../docs/architecture.md#agent-activity) |
 | [Scrolling the chat](#scrolling-the-chat) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [User guide → Chat](../docs/user-guide.md#4-chat) |
-| [Approvals](#approvals) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 44 | [User guide → Approvals](../docs/user-guide.md#approvals), [Architecture → Approvals](../docs/architecture.md#approvals), [Permission mapping](../docs/architecture.md#permission-mapping) |
+| [Approvals](#approvals) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 45 | [User guide → Approvals](../docs/user-guide.md#approvals), [Architecture → Approvals](../docs/architecture.md#approvals), [Permission mapping](../docs/architecture.md#permission-mapping) |
 | [Commands the user runs](#commands-the-user-runs) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [User guide → Commands you run yourself](../docs/user-guide.md#commands-you-run-yourself), [Architecture → Interactive commands](../docs/architecture.md#interactive-commands) |
 | [Background jobs](#background-jobs) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [User guide → Background jobs](../docs/user-guide.md#background-jobs), [Architecture → Background jobs](../docs/architecture.md#background-jobs) |
 | [Files and changes](#files-and-changes) | [`files.spec.ts`](specs/files.spec.ts) | 28 | [User guide → Reviewing and applying changes](../docs/user-guide.md#reviewing-and-applying-changes), [Browsing files](../docs/user-guide.md#browsing-files), [Architecture → Changing files](../docs/architecture.md#changing-files), [Architecture → Workspaces and file changes](../docs/architecture.md#workspaces-and-file-changes) |
@@ -322,7 +322,8 @@ The three examples stay on one line on the landing pages and the first-chat guid
 | --- | --- | --- |
 | A command the user allows runs | each | The card shows the command and the sidebar **Needs your decision**; after **Allow** the command ran and the card says Allowed. Skipped where the CLI runs only with full access. |
 | A command the user declines does not run, and the note goes with it | each | The card says "Declined: Not now". Claude Code, Grok, OpenCode, Goose and Pi get the note with the refusal; Codex's answer has no room for one, and Cursor, Muse Code, Cline and OpenHands drop it (the reply says only that the command was declined); Antigravity and Copilot end their turn at a refusal, and their reply says so and nothing more. Skipped where the CLI runs only with full access. |
-| "Always allow" answers the same request by itself the next time | Claude Code | The second request is allowed automatically, with no card. |
+| "Always allow" answers the same request by itself the next time | Claude Code | The card says what the command is for in the agent's own words (its Bash call's description), above the command. The second request is allowed automatically, with no card. |
+| A command its CLI gives no description of is said in plain words above it | Cursor | Cursor gives none: for `npm publish e2e-approval` (`e2e:approve=publish`), the line above the command says *This command will publish a package for other people to download.*; **Decline** declines it. |
 | Stopping the team while a request waits ends it without running the command | Claude Code | The reply ends "(stopped)" and the request is declined or unanswered. |
 | With full access, the command runs and files are written anywhere without asking | each | The header warns **Full access**; the command runs and a file is written in another folder, with no card (on every system: no sandbox is around a CLI with full access). |
 | A long command, once answered, shows its first line, how many lines follow and the answer, and opens to all of it | Claude Code | Waiting, the card shows the whole command (`e2e:approve=long`). Declined with a long note, its line shows `python3 - <<'EOF'`, **+5 lines** and "Declined: …" with the note; the command itself is hidden until a click on the line opens it, its line breaks kept, and Enter on the line closes it again. |
@@ -1005,7 +1006,7 @@ The scenarios tried with each CLI (most of them as a test per CLI, the rest with
 | A project's chat in the project's folder on Approve for me, its team's worktree shared with it | ✓ | — | — | — | — | — | — |
 | A subagent's calls folded under the call that started it, and the CLI's note about its own run | ✓ | — | — | — | — | — | — |
 | Plan usage in Settings | ✓ (5-hour and weekly limits) | ✓ (5-hour and weekly windows) | ✓ (the week's credits) | its plan only | ✓ (a model's 5-hour quota, credits) | ✓ (premium requests, counted) | ✓ (the allowance) |
-| A command allowed, and declined with a note | ✓ (and a long one folded once answered) | ✓ (no note) | ✓ | ✓ (the note dropped) | ✓ (the refusal ends its turn) | ✓ (in edit mode, `npm publish`; the refusal ends its turn) | ✓ (the note dropped) |
+| A command allowed, and declined with a note | ✓ (and a long one folded once answered; its description above it) | ✓ (no note) | ✓ | ✓ (the note dropped; said in plain words above it, as it gives no description) | ✓ (the refusal ends its turn) | ✓ (in edit mode, `npm publish`; the refusal ends its turn) | ✓ (the note dropped) |
 | A request the CLI withdraws itself, while the lead agent reviews it | ✓ | — | — | — | — | — | — |
 | A background subagent's request answered after the turn's reply | ✓ | — | — | — | — | — | — |
 | Full access: runs and writes anywhere without asking | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

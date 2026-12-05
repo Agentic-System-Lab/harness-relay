@@ -26,6 +26,7 @@ import { withoutTaskBlocks } from '../../shared/task';
 import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
 import { cardEntry } from '../memory';
+import { approvalExplanation } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
 import {
@@ -832,6 +833,7 @@ function ApprovalCard({
   }
 
   const reviewing = part.review?.status === 'reviewing';
+  const explained = approvalExplanation(part, t.approval);
   const answer = async (a: ApprovalAnswer) => {
     if (!onAnswer) return;
     setSending(true);
@@ -855,8 +857,11 @@ function ApprovalCard({
           {reviewing ? t.approval.reviewing : t.approval.waiting}
         </span>
       </header>
+      {/* What it is about, in plain words, before the command itself: the agent's own words (why), and
+          Relay's reading of the command (what it does), quieter when it follows the agent's. */}
+      {explained.agent && <p className="approval-explain">{explained.agent}</p>}
+      {explained.relay && <p className={`approval-explain${explained.agent ? ' approval-explain-relay' : ''}`}>{explained.relay}</p>}
       {part.detail && <pre className="approval-detail">{part.detail}</pre>}
-      {part.reason && part.reason !== part.detail && <p className="approval-reason">{part.reason}</p>}
       {part.outsideSandbox && <p className="approval-reason approval-sandbox">{t.approval.outsideSandbox}</p>}
       {part.readOnlySandbox && <p className="approval-reason approval-sandbox">{t.approval.readOnlySandbox}</p>}
       {/* "Approve for me": what the lead agent says of it, or Harness Relay's reason it was never reviewed.
