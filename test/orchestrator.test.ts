@@ -323,8 +323,9 @@ describe("each member's own state, and a session that ran with less permission",
     expect(alice().at(-1)!.prompt).toContain('Here is the group chat so far:');
   });
 
-  // POSIX paths, file modes or programs: tried on macOS and Linux.
-  it.skipIf(process.platform === 'win32')(
+  // POSIX paths, file modes or programs: tried on macOS and Linux, as another user than root, who moves
+  // a folder a file mode locks all the same.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'does not run an open agent whose state folder could not be emptied, and empties it at the next turn',
     async () => {
       await withOpenAgents(async () => {

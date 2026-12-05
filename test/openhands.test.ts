@@ -1549,13 +1549,16 @@ describe('its stored sessions', () => {
     ).toMatchObject({ sound: false });
     expect(odd(() => undefined, '{"execution_status":"idle","x":NaN}')).toMatchObject({ sound: false });
     expect(odd(() => undefined, '[]')).toMatchObject({ sound: false });
-    const locked = dir();
-    writeLog(locked, ev.start);
-    chmodSync(join(locked, 'events'), 0o000);
-    try {
-      expect(openhandsEventLog(locked)).toMatchObject({ sound: false });
-    } finally {
-      chmodSync(join(locked, 'events'), 0o700);
+    // A folder it cannot read (root reads it all the same).
+    if (process.getuid?.() !== 0) {
+      const locked = dir();
+      writeLog(locked, ev.start);
+      chmodSync(join(locked, 'events'), 0o000);
+      try {
+        expect(openhandsEventLog(locked)).toMatchObject({ sound: false });
+      } finally {
+        chmodSync(join(locked, 'events'), 0o700);
+      }
     }
     // Its own lock is its own; a session without its state yet is not left waiting.
     expect(odd(() => undefined)).toMatchObject({ sound: true, actions: [expect.objectContaining({ id: 'a1' })] });
@@ -2173,18 +2176,21 @@ describe('turns replayed from the real CLI', () => {
         tool_call_id: 'c1',
         rejection_reason: LEFTOVER_REASON,
       });
-      // When they cannot be rejected, the session is not resumed (the orchestrator starts afresh).
-      const locked = turn('stopped-command-run-on-resume-anthropic', { permission: 'edit', sessionId: id, prompt: 'Say OK.' });
-      const ldir = left(locked);
-      chmodSync(join(ldir, 'events'), 0o500);
-      try {
-        await expect(withLang('en', () => play(locked))).rejects.toThrow(
-          /could not resume the earlier session: its session still holds 1 action\(s\) left unfinished/,
-        );
-      } finally {
-        chmodSync(join(ldir, 'events'), 0o700);
+      // When they cannot be rejected, the session is not resumed (the orchestrator starts afresh); root
+      // writes them all the same.
+      if (process.getuid?.() !== 0) {
+        const locked = turn('stopped-command-run-on-resume-anthropic', { permission: 'edit', sessionId: id, prompt: 'Say OK.' });
+        const ldir = left(locked);
+        chmodSync(join(ldir, 'events'), 0o500);
+        try {
+          await expect(withLang('en', () => play(locked))).rejects.toThrow(
+            /could not resume the earlier session: its session still holds 1 action\(s\) left unfinished/,
+          );
+        } finally {
+          chmodSync(join(ldir, 'events'), 0o700);
+        }
+        expect(locked.log()).toEqual([]); // OpenHands never started
       }
-      expect(locked.log()).toEqual([]); // OpenHands never started
       // A log Harness Relay does not read as OpenHands does (here an event with `Infinity`, which its parser
       // takes): which actions it holds is not known, so the session is not resumed either.
       const odd = turn('stopped-command-run-on-resume-anthropic', { permission: 'edit', sessionId: id, prompt: 'Say OK.' });

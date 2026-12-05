@@ -237,14 +237,27 @@ interface StatusPlace {
   scrolled: boolean;
 }
 
-/** Where the status row's last member ends, in its content (the row is their offset parent). */
-function statusEnd(row: HTMLElement): number {
-  const last = row.lastElementChild as HTMLElement | null;
-  return last ? last.offsetLeft + last.offsetWidth : 0;
+/**
+ * Where a member of the status row starts in its content, to the fraction of a pixel. Not `offsetLeft`, which
+ * rounds it: with a font whose words are not whole pixels wide, the member at work would come a pixel short of
+ * its place, more as the rounding of each member before it adds up.
+ */
+function statusLeft(row: HTMLElement, member: HTMLElement): number {
+  return member.getBoundingClientRect().left - row.getBoundingClientRect().left - row.clientLeft + row.scrollLeft;
 }
 
-/** Sets the room after the status row's last member, when it changed. */
-function writeTail(row: HTMLElement, p: StatusPlace, tail: number) {
+/** Where the status row's last member ends, in its content. */
+function statusEnd(row: HTMLElement): number {
+  const last = row.lastElementChild as HTMLElement | null;
+  return last ? statusLeft(row, last) + last.getBoundingClientRect().width : 0;
+}
+
+/**
+ * Sets the room after the status row's last member, when it changed: in whole pixels, rounded up, since the row
+ * scrolls no further than its whole width, and a fraction short would leave the member at work short of its place.
+ */
+function writeTail(row: HTMLElement, p: StatusPlace, needed: number) {
+  const tail = Math.ceil(needed);
   if (Math.abs(tail - p.tail) < 0.5) return;
   p.tail = tail;
   row.style.setProperty('--status-tail', `${tail}px`);
@@ -285,7 +298,7 @@ function placeStatus(row: HTMLElement, p: StatusPlace, lead: number, leadId: str
   const moved = now < p.at - 1 && now >= row.scrollWidth - width - 1;
   if (member) {
     const inset = parseFloat(getComputedStyle(row).getPropertyValue('--status-inset')) || 0;
-    const place = statusScroll({ left: member.offsetLeft, end, width, inset });
+    const place = statusScroll({ left: statusLeft(row, member), end, width, inset });
     p.need = place.tail;
     if (how === 'instant') {
       writeTail(row, p, place.tail);

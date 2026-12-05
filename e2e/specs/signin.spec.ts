@@ -191,9 +191,11 @@ test.describe('signing in', () => {
     await expect(homePage(page)).toBeVisible();
 
     // The server no longer knows this browser (its session gone): the page finds out on its next
-    // request, without loading again, and shows the sign-in page without the old link's error.
+    // request, without loading again, and shows the sign-in page without the old link's error. Settings
+    // is opened by its address, as its link does: a request the page makes by itself (the list of chats,
+    // refreshed every few seconds) may find out first, and take the link away before a click lands.
     await page.context().clearCookies();
-    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await page.evaluate(() => (window.location.hash = '#/settings'));
     await expect(page.getByRole('heading', { name: 'Continue on this device' })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
   });

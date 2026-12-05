@@ -408,31 +408,35 @@ describe.skipIf(process.platform === 'win32')('keeping the copy an update replac
     expect(readdirSync(dirname(folder)).sort()).toEqual(['cua', 'cua.previous']);
   });
 
-  it('keeps nothing it cannot vouch for: what is left of a copy kept before that could not be deleted is never offered', async () => {
-    const folder = join(root, 'keep-locked', 'cua');
-    putCua(folder, '0.31.0');
-    putCua(cuaPreviousFolder(folder), '0.31.1');
-    // The copy kept before cannot be written: neither deleted nor moved aside, its `cua` (0.31.1) stays.
-    chmodSync(cuaPreviousFolder(folder), 0o555);
-    try {
-      const job = new InstallJob();
-      await withLang('en', () => installCua(job, { folder, ...standInRelease() }));
-      // The update stands, says it kept nothing, and offers no rollback to what is left.
-      expect(versionOf(folder)).toBe(CUA_VERSION);
-      expect(job.view().log).not.toContain('Kept Cua');
-      expect(previousCua(folder)).toBeUndefined();
-      await withLang('en', async () => expect(rollbackCua(new InstallJob(), folder)).rejects.toThrow('No earlier copy of Cua is kept'));
-    } finally {
-      chmodSync(cuaPreviousFolder(folder), 0o755);
-    }
-    // Remove Cua clears it, and its mark.
-    await uninstallCua(folder, () => undefined);
-    expect(readdirSync(dirname(folder))).toEqual([]);
-    // A later update keeps the copy it replaces again.
-    putCua(folder, '0.31.0');
-    await installCua(new InstallJob(), { folder, ...standInRelease() });
-    expect(previousCua(folder)).toEqual({ version: '0.31.0' });
-  });
+  // Root writes through any file mode: tried as another user.
+  it.skipIf(process.getuid?.() === 0)(
+    'keeps nothing it cannot vouch for: what is left of a copy kept before that could not be deleted is never offered',
+    async () => {
+      const folder = join(root, 'keep-locked', 'cua');
+      putCua(folder, '0.31.0');
+      putCua(cuaPreviousFolder(folder), '0.31.1');
+      // The copy kept before cannot be written: neither deleted nor moved aside, its `cua` (0.31.1) stays.
+      chmodSync(cuaPreviousFolder(folder), 0o555);
+      try {
+        const job = new InstallJob();
+        await withLang('en', () => installCua(job, { folder, ...standInRelease() }));
+        // The update stands, says it kept nothing, and offers no rollback to what is left.
+        expect(versionOf(folder)).toBe(CUA_VERSION);
+        expect(job.view().log).not.toContain('Kept Cua');
+        expect(previousCua(folder)).toBeUndefined();
+        await withLang('en', async () => expect(rollbackCua(new InstallJob(), folder)).rejects.toThrow('No earlier copy of Cua is kept'));
+      } finally {
+        chmodSync(cuaPreviousFolder(folder), 0o755);
+      }
+      // Remove Cua clears it, and its mark.
+      await uninstallCua(folder, () => undefined);
+      expect(readdirSync(dirname(folder))).toEqual([]);
+      // A later update keeps the copy it replaces again.
+      putCua(folder, '0.31.0');
+      await installCua(new InstallJob(), { folder, ...standInRelease() });
+      expect(previousCua(folder)).toEqual({ version: '0.31.0' });
+    },
+  );
 
   it('keeps none over a copy the computer tools cannot start, and a first install deletes one kept before', async () => {
     const old = join(root, 'too-old', 'cua');

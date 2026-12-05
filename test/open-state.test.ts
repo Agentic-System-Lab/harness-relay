@@ -396,8 +396,9 @@ describe('what a deleted conversation and a stopped server leave', () => {
     }
   });
 
-  // POSIX paths, file modes or programs: tried on macOS and Linux.
-  it.skipIf(process.platform === 'win32')(
+  // POSIX paths, file modes or programs: tried on macOS and Linux, as another user than root, who removes
+  // what a file mode locks all the same.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     "clears at start what runs of a stopped server left: run temp folders and keyless runs' state, not a key's",
     () => {
       const runTmp = join(root, 'left-run-tmp');

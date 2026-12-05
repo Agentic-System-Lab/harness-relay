@@ -354,9 +354,25 @@ describe('a pull request opened, or a CI run that failed (GitHub, through gh)', 
     const runner = gh(() => ({ stdout: 'octocat\n' }));
     expect(await githubStatus(runner, {})).toEqual({ status: 'connected', login: 'octocat' });
     expect(runner.calls).toEqual([['api', '--hostname', 'github.com', 'user', '--jq', '.login']]);
-    expect(await githubStatus(gh(() => new CommandNotFoundError('gh')))).toEqual({ status: 'missing' });
-    expect(await githubStatus(gh(() => ({ code: 4 })))).toEqual({ status: 'signed-out' });
-    await expect(githubStatus(gh(() => ({ code: 1, stderr: 'network offline' })))).rejects.toMatchObject({ status: 502 });
+    // Without a token in the environment (the one running the tests may have GH_TOKEN set), as the first.
+    expect(
+      await githubStatus(
+        gh(() => new CommandNotFoundError('gh')),
+        {},
+      ),
+    ).toEqual({ status: 'missing' });
+    expect(
+      await githubStatus(
+        gh(() => ({ code: 4 })),
+        {},
+      ),
+    ).toEqual({ status: 'signed-out' });
+    await expect(
+      githubStatus(
+        gh(() => ({ code: 1, stderr: 'network offline' })),
+        {},
+      ),
+    ).rejects.toMatchObject({ status: 502 });
   });
 
   it('signs out exactly the confirmed GitHub CLI account, leaving any other saved account available', async () => {

@@ -160,28 +160,31 @@ describe('several working directories', () => {
     await orchestrator.cleanupWorktrees(conv);
   });
 
-  // chmod cannot keep a program from writing in a folder on Windows.
-  it.skipIf(process.platform === 'win32')('marks the worktrees for a reset when a patch fails after another was applied', async () => {
-    const docs = docsFolder();
-    const conv = conversation({ mode: 'parallel', extraCwds: [docs] });
-    await orchestrator.send(conv.id, 'go');
-    await finish(conv.id);
-    // The check passes (nothing in the way), but nothing can be written in docs: its patch fails.
-    chmodSync(docs, 0o555);
-    try {
-      await expect(orchestrator.applyAgentWork(conv.id, 'b')).rejects.toThrow();
-    } finally {
-      chmodSync(docs, 0o755);
-    }
-    // The first folder's patch was applied: the worktrees start again from the folders as they are.
-    expect(readFileSync(join(project, 'shared.txt'), 'utf8')).toBe('written by Bob\n');
-    expect(
-      Object.values(conv.worktrees)
-        .flat()
-        .every((w) => w.needsReset),
-    ).toBe(true);
-    await orchestrator.cleanupWorktrees(conv);
-  });
+  // chmod cannot keep a program from writing in a folder on Windows, nor root anywhere.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'marks the worktrees for a reset when a patch fails after another was applied',
+    async () => {
+      const docs = docsFolder();
+      const conv = conversation({ mode: 'parallel', extraCwds: [docs] });
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      // The check passes (nothing in the way), but nothing can be written in docs: its patch fails.
+      chmodSync(docs, 0o555);
+      try {
+        await expect(orchestrator.applyAgentWork(conv.id, 'b')).rejects.toThrow();
+      } finally {
+        chmodSync(docs, 0o755);
+      }
+      // The first folder's patch was applied: the worktrees start again from the folders as they are.
+      expect(readFileSync(join(project, 'shared.txt'), 'utf8')).toBe('written by Bob\n');
+      expect(
+        Object.values(conv.worktrees)
+          .flat()
+          .every((w) => w.needsReset),
+      ).toBe(true);
+      await orchestrator.cleanupWorktrees(conv);
+    },
+  );
 
   it('neither applies nor shows a worktree of a folder taken off the list, even once that folder is gone', async () => {
     const docs = docsFolder();
