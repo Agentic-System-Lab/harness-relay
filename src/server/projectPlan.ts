@@ -104,7 +104,7 @@ export function plannedThreads(input: unknown): PlannedThread[] {
     if (seen.has(key)) continue;
     seen.add(key);
     const purpose = cut(typeof o.purpose === 'string' ? o.purpose.replace(/\s+/g, ' ').trim() : '', TASK_LIMITS.purposeChars);
-    threads.push({ title, purpose, message, dependsOn: dependsTitles(o.dependsOn) });
+    threads.push({ title, purpose, message, dependsOn: dependsTitles(o.dependsOn, PROJECT_PLAN_LIMITS.title) });
     if (threads.length === PROJECT_PLAN_LIMITS.threads) break;
   }
   if (!threads.length) throw new Error('the plan has no chat with a title and a first message');
@@ -122,12 +122,15 @@ export function plannedThreads(input: unknown): PlannedThread[] {
   });
 }
 
-/** The titles a planned chat says it depends on, as it wrote them: strings, trimmed, at most a title's length each. */
-export function dependsTitles(input: unknown): string[] {
+/**
+ * The titles a planned chat says it depends on, as it wrote them: strings, trimmed, each cut as the titles it
+ * names are (`max`: a plan's chats are cut to `PROJECT_PLAN_LIMITS.title`, so a name copied whole still finds one).
+ */
+export function dependsTitles(input: unknown, max: number): string[] {
   if (!Array.isArray(input)) return [];
   return input
     .filter((title): title is string => typeof title === 'string')
-    .map((title) => title.replace(/\s+/g, ' ').trim())
-    .filter((title) => title && [...title].length <= PROJECT_PLAN_LIMITS.title)
+    .map((title) => cut(title.replace(/\s+/g, ' ').trim(), max))
+    .filter(Boolean)
     .slice(0, PROJECT_PLAN_LIMITS.threads + TASK_LIMITS.dependsOn);
 }

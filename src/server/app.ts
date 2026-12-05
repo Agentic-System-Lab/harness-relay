@@ -2448,7 +2448,6 @@ export function createApp({
     return c.json({ ok: true }, 202);
   });
 
-  // What a thread of a task group is for in the task, as the user says it ('' clears it).
   /**
    * The project tasks a task depends on, checked (`dependsProblem()`): ids of `groupId`'s tasks, as a project's;
    * `id`, the task's own, when it is one already (its dependencies replaced), else a new one.
@@ -2467,13 +2466,15 @@ export function createApp({
   // The project tasks a task depends on, in place of those it did (`dependsOn: []`: none).
   app.put('/api/conversations/:id/task-depends', async (c) => {
     const conv = getConv(c.req.param('id'));
+    // The body first: the project is the task's once it is read, not before (a move meanwhile).
+    const b = await body<{ dependsOn?: unknown }>(c);
     const group = store.taskGroupOf(conv.id);
     if (!group) throw new HttpError(409, t().notTaskThread);
-    const b = await body<{ dependsOn?: unknown }>(c);
     store.setTaskDepends(conv.id, group.id, taskDependsOn(b.dependsOn, group.id, conv.id));
     return c.json({ ok: true });
   });
 
+  // What a thread of a task group is for in the task, as the user says it ('' clears it).
   app.put('/api/conversations/:id/task-purpose', async (c) => {
     const conv = getConv(c.req.param('id'));
     if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);

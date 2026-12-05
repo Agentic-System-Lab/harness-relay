@@ -64,6 +64,18 @@ describe('the lead agent’s plan for a project’s chats', () => {
       { title: 'Build the page', purpose: '', message: 'B' },
       { title: 'Test', purpose: '', message: 'C', dependsOn: ['Build the page'] },
     ]);
+    // A title longer than a chat's is cut, and a name of it written whole still finds it.
+    const long = 'Write the rules of the game, every one of them, with an example for each and a list of the edge cases';
+    const cut = [...long].slice(0, PROJECT_PLAN_LIMITS.title).join('');
+    expect(
+      decideProjectPlan({
+        direction: 'x',
+        threads: [
+          { title: long, message: 'A' },
+          { title: 'Build', message: 'B', dependsOn: [long] },
+        ],
+      }).threads,
+    ).toMatchObject([{ title: cut }, { title: 'Build', dependsOn: [cut] }]);
     expect(buildProjectPlanPrompt('Game', 'Build it')).toContain('"dependsOn"');
     expect(PROJECT_PLAN_SCHEMA).toMatchObject({ properties: { threads: { items: { required: expect.arrayContaining(['dependsOn']) } } } });
   });

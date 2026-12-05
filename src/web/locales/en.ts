@@ -843,7 +843,7 @@ export const en: Messages = {
     ],
     outRisks: (name) => [
       `Its members no longer get the board and messages of "${name}", and can no longer send messages or change the board. What they already read stays in its conversation; it is not forgotten.`,
-      'Cards it handles are left to nobody, what it handles is cleared, and messages it has not read are no longer delivered to it.',
+      'Cards it handles are left to nobody, what it handles is cleared, and messages it has not read are no longer delivered to it. What it depends on, and what depends on it, are removed.',
       'The other chats can no longer send it messages; what they got from it before stays with them.',
     ],
     familyNote: (n) => `The ${n} chats branched with it move together.`,
@@ -901,6 +901,7 @@ export const en: Messages = {
       edit: 'Edit what it depends on',
       editLabel: (title) => `What "${title}" depends on`,
       loop: 'depends on this task',
+      full: (n) => `At most ${n}. Untick one to pick another.`,
       noOthers: 'The project has no other task yet.',
     },
     noThreads: 'No tasks yet. Choose New task, or use Move to… in a sidebar chat’s menu to add it.',
@@ -980,7 +981,7 @@ export const en: Messages = {
     newTask: 'New task',
     newTaskIn: (name) => `New task in the project “${name}”`,
     confirmTurnBack: (name) =>
-      `Make "${name}" a plain group? Members no longer see the project’s goal, board and messages. The board’s cards, project messages and goal attachments are deleted. This cannot be undone.`,
+      `Make "${name}" a plain group? Members no longer see the project’s goal, board and messages. The board’s cards, project messages, goal attachments and which tasks depend on which are deleted. This cannot be undone.`,
     gone: 'This project is gone: it may have been deleted or made a plain group.',
     backHome: 'Go to the home page',
     failed: (message) => `Could not do it: ${message}`,

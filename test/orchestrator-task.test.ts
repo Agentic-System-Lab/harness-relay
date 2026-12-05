@@ -484,12 +484,8 @@ describe('the lead agent plans a new project’s chats', () => {
     await vi.waitFor(() => expect(store.taskThreads(g)).toHaveLength(2));
     await vi.waitFor(() => expect(store.taskPlan(g)).toBeUndefined());
     for (const th of store.taskThreads(g)) await finish(th.id);
-    expect(
-      store
-        .taskThreads(g)
-        .map((th) => th.title)
-        .sort(),
-    ).toEqual(['Build the page', 'Write the rules']);
+    // In the plan's order, though made at once.
+    expect(store.taskThreads(g).map((th) => th.title)).toEqual(['Write the rules', 'Build the page']);
     for (const th of store.taskThreads(g)) {
       expect(store.get(th.id)!.messages.find((m) => m.author.kind === 'user')).toMatchObject({ suggested: true });
     }

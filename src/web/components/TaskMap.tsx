@@ -263,8 +263,9 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
         {chosen ? (
           <Details
             row={renderTask(byId.get(chosen)!)}
-            dependsOn={board.threads.find((th) => th.id === chosen)?.dependsOn ?? []}
-            neededBy={board.threads.filter((th) => th.dependsOn?.includes(chosen)).map((th) => th.id)}
+            // Only the tasks the page has (one the board names may be gone from the list a moment).
+            dependsOn={(board.threads.find((th) => th.id === chosen)?.dependsOn ?? []).filter((id) => byId.has(id))}
+            neededBy={board.threads.filter((th) => th.dependsOn?.includes(chosen) && byId.has(th.id)).map((th) => th.id)}
             relations={relationsOf(chosen, relations)}
             titleOf={(id) => byId.get(id)?.title ?? ''}
             onSelect={(id) => select(id, 'focus')}

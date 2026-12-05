@@ -213,7 +213,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
       thread={purposes.get(c.id)}
       status={convStatus(c, seen[c.id])}
       waiting={board.waiting[c.id] ?? 0}
-      tasks={threads}
+      tasks={board.threads}
       graph={graph}
       inMap={inMap}
       onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
@@ -696,7 +696,7 @@ function ThreadRow({
   thread: TaskThread | undefined;
   status: ReturnType<typeof convStatus>;
   waiting: number;
-  /** The project's tasks, in its order, and what each depends on. */
+  /** The project's tasks, in its order, and what each depends on: the board's, as its dependencies are. */
   tasks: readonly { id: string; title: string }[];
   graph: DependsGraph;
   inMap?: boolean;
@@ -841,9 +841,9 @@ function ThreadRow({
           graph={graph}
           current={dependsOn}
           onSave={onDepends}
-          onClose={() => {
+          onClose={(_, focused) => {
             setEditingDepends(false);
-            more.current?.focus();
+            if (focused) more.current?.focus();
           }}
         />
       ) : (

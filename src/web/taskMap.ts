@@ -56,10 +56,12 @@ export function taskRelations(
   for (const link of links) add(link.from, link.to, link.first, link.last, (r) => (r.messages += link.count));
   for (const card of cards) {
     if (!card.threadId) continue;
+    // Its author wrote it when it was added; another task that changed it since, when it last changed (the
+    // nearest time the board has: the user's later moves change it too, never to before that task's change).
     const author = card.author.kind === 'agent' ? card.author.threadId : undefined;
-    for (const writer of new Set([author, card.source?.threadId])) {
-      if (writer) add(writer, card.threadId, card.createdAt, card.createdAt, (r) => r.cards++);
-    }
+    if (author) add(author, card.threadId, card.createdAt, card.createdAt, (r) => r.cards++);
+    const changer = card.source?.threadId;
+    if (changer && changer !== author) add(changer, card.threadId, card.updatedAt, card.updatedAt, (r) => r.cards++);
   }
   for (const thread of threads) {
     const parent = thread.branchFrom;

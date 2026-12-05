@@ -406,6 +406,16 @@ describe('what a project’s tasks depend on', () => {
     expect(dependsOn()).toEqual({ c1: undefined, c3: undefined });
   });
 
+  it('forgets them with a deleted project: its tasks in a new one depend on nothing', () => {
+    store.setTaskDepends('c2', 'g', ['c1']);
+    store.setTaskDepends('c3', 'g', ['c1', 'c2']);
+    store.deleteGroup('g');
+    store.createGroup({ id: 'g', name: 'Launch again' });
+    store.setTaskGroup('g', true, 'Ship v3');
+    for (const id of ['c1', 'c2', 'c3']) store.moveToGroup(id, 'g');
+    expect(dependsOn()).toEqual({ c1: undefined, c2: undefined, c3: undefined });
+  });
+
   it('tells each member what the tasks depend on, again when it changes', () => {
     store.setTaskDepends('c3', 'g', ['c1', 'c2']);
     const c3 = store.get('c3')!;

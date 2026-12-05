@@ -4349,10 +4349,11 @@ export class Orchestrator {
       settings = validateSettings({ ...base, permission: 'read-only' }, where);
     }
     const now = Date.now();
-    return threads.map((thread) => ({
+    return threads.map((thread, index) => ({
       id: randomUUID(),
       title: thread.title,
-      createdAt: now,
+      // A millisecond apart, the plan's first the oldest: the board and the map list them in the plan's order.
+      createdAt: now - (threads.length - 1 - index),
       updatedAt: now,
       agents: [],
       settings: structuredClone(settings),

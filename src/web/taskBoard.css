@@ -1958,6 +1958,12 @@ a.task-badge span {
   margin: 0;
 }
 
+/* Why the others cannot be picked: on a line of its own under them. */
+.task-depends-full {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .task-depends-title {
   min-width: 0;
   overflow-wrap: anywhere;

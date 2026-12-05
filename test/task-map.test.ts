@@ -85,7 +85,7 @@ describe('the relations between a project’s tasks', () => {
     ]);
   });
 
-  it('counts a card a task’s members added or last changed for another task, once for each of them, as of when it was added', () => {
+  it('counts a card a task’s members added or last changed for another task, once for each of them: its author as of when it was added, another as of its last change', () => {
     const cards = [
       // Added by t1's members for t2, then changed by t3's: both reached t2.
       card('c1', { threadId: 't2', author: agent('t1'), source: { threadId: 't3', messageId: 'm' }, createdAt: 5, updatedAt: 9 }),
@@ -99,10 +99,11 @@ describe('the relations between a project’s tasks', () => {
     ];
     expect(taskRelations(threads, [link('t1', 't2', 1, 1)], cards)).toEqual([
       { from: 't1', to: 't2', messages: 1, cards: 2, branch: false, depends: false, first: 1, last: 6 },
-      { from: 't3', to: 't2', messages: 0, cards: 1, branch: false, depends: false, first: 5, last: 5 },
+      // t3 changed it after it was added: never as early as t1's adding it.
+      { from: 't3', to: 't2', messages: 0, cards: 1, branch: false, depends: false, first: 9, last: 9 },
     ]);
-    // The user's later change of a card (moved to Done, renamed: its updatedAt) moves no line, nor its time.
-    const moved = cards.map((c) => ({ ...c, updatedAt: 1000 }));
+    // The user's later change of a card (moved to Done, renamed: its updatedAt) moves no author's line.
+    const moved = cards.map((c) => (c.id === 'c1' ? c : { ...c, updatedAt: 1000 }));
     expect(taskRelations(threads, [link('t1', 't2', 1, 1)], moved)).toEqual(taskRelations(threads, [link('t1', 't2', 1, 1)], cards));
   });
 
@@ -169,6 +170,30 @@ describe('the map’s layout', () => {
     const message = rel('b', 'a', 1);
     const branch = rel('a', 'b', 5, { messages: 0, branch: true });
     expect(taskMapLayout(['a', 'b'], [message, branch]).edges).toEqual([{ from: 'a', to: 'b', forward: branch, back: message }]);
+  });
+
+  it('draws a dependency from the task depended on, even after a branch and a message the other way', () => {
+    const message = rel('b', 'a', 1);
+    const branch = rel('b', 'a', 2, { messages: 0, branch: true });
+    const depends = rel('a', 'b', 9, { messages: 0, depends: true });
+    expect(taskMapLayout(['a', 'b'], [message, depends]).edges).toEqual([{ from: 'a', to: 'b', forward: depends, back: message }]);
+    expect(taskMapLayout(['a', 'b'], [branch, depends]).edges).toEqual([{ from: 'a', to: 'b', forward: depends, back: branch }]);
+  });
+
+  it('places the dependencies first and never turns one: a message that would close a loop with them is turned instead', () => {
+    // a → b → c by messages, then a depends on c (c → a): the line b → c is the one turned.
+    const ab = rel('a', 'b', 1);
+    const bc = rel('b', 'c', 2);
+    const ca = rel('c', 'a', 3, { messages: 0, depends: true });
+    const { layers, edges } = taskMapLayout(['a', 'b', 'c'], [ab, bc, ca]);
+    expect(edges.map((e) => `${e.from}>${e.to}`).sort()).toEqual(['a>b', 'c>a', 'c>b']);
+    expect(edges.find((e) => e.from === 'c' && e.to === 'a')!.forward).toBe(ca);
+    const turned = edges.find((e) => e.from === 'c' && e.to === 'b')!;
+    expect(turned.forward).toBeUndefined();
+    expect(turned.back).toBe(bc);
+    // c → b passes a's layer through a gap.
+    expect(layers.map((ids) => ids.filter((id) => !isWaypoint(id)))).toEqual([['c'], ['a'], ['b']]);
+    expect(turned.via).toHaveLength(1);
   });
 
   it('draws the line that would close a loop the other way, so every line goes to a later layer', () => {
@@ -325,6 +350,26 @@ describe('the map’s lines', () => {
     expect(weight({ messages: 9, branch: true }).weight).toBe(3);
     expect(weight({ messages: 0, branch: true }).dashed).toBe(true);
     expect(weight({ messages: 0, branch: true }, { messages: 1 }).dashed).toBe(false);
+  });
+
+  it('is dotted when one task depends on the other and nothing went between them yet, and not once something did', () => {
+    const boxes = new Map([
+      ['a', box(0, 0)],
+      ['b', box(200, 0)],
+    ]);
+    const line = (forward: Partial<TaskRelation>, back?: Partial<TaskRelation>) =>
+      mapLines('columns', boxes, [
+        { from: 'a', to: 'b', forward: rel('a', 'b', 1, forward), ...(back ? { back: rel('b', 'a', 1, back) } : {}) },
+      ])[0]!;
+    const waiting = line({ messages: 0, depends: true });
+    expect([waiting.dotted, waiting.dashed, waiting.weight]).toEqual([true, false, 1]);
+    // Its arrow points to the task that waits.
+    expect(waiting.arrows).toHaveLength(1);
+    expect(line({ messages: 2, depends: true }).dotted).toBe(false);
+    expect(line({ messages: 0, depends: true }, { messages: 1 }).dotted).toBe(false);
+    expect(line({ messages: 0, depends: true }, { messages: 0, cards: 1 }).dotted).toBe(false);
+    const branched = line({ messages: 0, depends: true, branch: true });
+    expect([branched.dotted, branched.dashed]).toEqual([false, true]);
   });
 
   it('draws nothing for a line whose task is not on the page', () => {

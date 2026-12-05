@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { closesLoop, type DependsGraph } from '../../shared/taskDepends';
 import { TASK_LIMITS } from '../../shared/types';
 import { useI18n } from '../i18n';
@@ -30,6 +30,8 @@ export function DependsPicker({
   const { t } = useI18n();
   const k = t.taskGroup.depends;
   const helpId = useId();
+  const fullId = useId();
+  const atLimit = value.length >= TASK_LIMITS.dependsOn;
   const others = tasks.filter((task) => task.id !== self);
   // Its own dependencies are being replaced: only a path from another task back to it would close a loop.
   const rest = new Map(graph);
@@ -47,13 +49,14 @@ export function DependsPicker({
           {others.map((task) => {
             const on = value.includes(task.id);
             const loop = !on && self !== undefined && closesLoop(rest, self, task.id);
-            const full = !on && value.length >= TASK_LIMITS.dependsOn;
+            const full = !on && atLimit;
             return (
-              <label key={task.id} className={`task-depends-option${loop ? ' blocked' : ''}`}>
+              <label key={task.id} className={`task-depends-option${loop || full ? ' blocked' : ''}`}>
                 <input
                   type="checkbox"
                   checked={on}
                   disabled={loop || full}
+                  aria-describedby={full ? fullId : undefined}
                   onChange={(e) =>
                     onChange(
                       e.target.checked
@@ -67,6 +70,11 @@ export function DependsPicker({
               </label>
             );
           })}
+          {atLimit && others.length > value.length && (
+            <p id={fullId} className="muted small task-depends-full">
+              {k.full(TASK_LIMITS.dependsOn)}
+            </p>
+          )}
         </div>
       ) : (
         <p className="muted small">{k.noOthers}</p>
@@ -75,7 +83,10 @@ export function DependsPicker({
   );
 }
 
-/** A task's dependencies being changed: the picker, then Cancel and Save (Escape cancels). */
+/**
+ * A task's dependencies being changed: the picker, then Cancel and Save (Escape cancels). `onClose`'s `focused`:
+ * whether the focus was still in the form (or nowhere), so that closing it gives the focus back only then.
+ */
 export function DependsEditor({
   title,
   self,
@@ -91,29 +102,35 @@ export function DependsEditor({
   graph: DependsGraph;
   current: readonly string[];
   onSave: (dependsOn: string[]) => Promise<boolean>;
-  onClose: (saved: boolean) => void;
+  onClose: (saved: boolean, focused: boolean) => void;
 }) {
   const { t } = useI18n();
+  const form = useRef<HTMLFormElement>(null);
+  const close = (saved: boolean) => {
+    const at = document.activeElement;
+    onClose(saved, !at || at === document.body || !!form.current?.contains(at));
+  };
   const [draft, setDraft] = useState<string[]>([...current]);
   const [busy, setBusy] = useState(false);
   const same = draft.length === current.length && draft.every((id) => current.includes(id));
   return (
     <form
+      ref={form}
       className="task-depends-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (same) return onClose(false);
+        if (same) return close(false);
         setBusy(true);
         void onSave(draft).then((saved) => {
           setBusy(false);
-          if (saved) onClose(true);
+          if (saved) close(true);
         });
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !busy) {
           e.preventDefault();
           e.stopPropagation();
-          onClose(false);
+          close(false);
         }
       }}
     >
@@ -127,7 +144,7 @@ export function DependsEditor({
         disabled={busy}
       />
       <div className="task-form-actions">
-        <button type="button" className="ghost small-button" disabled={busy} onClick={() => onClose(false)}>
+        <button type="button" className="ghost small-button" disabled={busy} onClick={() => close(false)}>
           {t.common.cancel}
         </button>
         <button type="submit" className="primary small-button" disabled={busy}>

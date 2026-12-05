@@ -14,6 +14,7 @@ import {
   levelSettings,
   permissionLevel,
   type ChatMessage,
+  type Conversation,
   type Permission,
   type PermissionLevel,
 } from '../src/shared/types';
@@ -163,6 +164,56 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(store.taskCard(group, receipt.cardId)?.status).toBe(!targetsCurrent ? 'blocked' : currentVersion ? 'doing' : 'done');
           }
         }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks a new task whose dependency was renamed since the review as a stale target', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const chat = (id: string, title: string, createdAt: number): Conversation => ({
+        id,
+        title,
+        createdAt,
+        updatedAt: createdAt,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      });
+      for (const targetsCurrent of [true, false]) {
+        const group = 'depends-' + targetsCurrent;
+        store.createGroup({ id: group, name: group });
+        store.setTaskGroup(group, true, 'Review the release', 1);
+        const payment = chat(group + '-payment', 'Payment test', 1);
+        store.create(payment);
+        store.moveToGroup(payment.id, group);
+        const item = {
+          kind: 'add' as const,
+          id: 'add-' + group,
+          title: 'Receipt test',
+          purpose: 'Checks the receipts',
+          message: 'Check the receipts',
+          reason: 'Checkout changed',
+          dependsOn: ['Payment test'],
+        };
+        const targets = { [item.id]: adjustmentTarget(store.taskBoard(group)!, item) };
+        store.setAdjustments(group, { version: 'v1', at: 1, state: 'proposed', items: [item], targets });
+        if (!targetsCurrent) {
+          payment.title = 'Payment check';
+          store.saveMeta(payment);
+        }
+        const accept = () => store.reserveAdjustments(group, 'v1', [item.id], [chat(group + '-receipt', 'Receipt test', 2)]);
+        if (targetsCurrent) accept();
+        else expect(accept).toThrow();
+        const made = store.taskThreads(group).find((th) => th.title === 'Receipt test');
+        expect(Boolean(made)).toBe(projects.applies_adjustment!(true, true, targetsCurrent));
+        if (made) expect(made.dependsOn).toEqual([payment.id]);
       }
     } finally {
       db.close();

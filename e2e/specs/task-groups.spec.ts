@@ -693,8 +693,15 @@ test.describe('projects', () => {
     // Started at once: every chat of the plan, without a review; the next New project is for review first again.
     await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
     await expect(page.locator('.task-thread')).toHaveCount(3, { timeout: 30_000 });
-    // Each depending on the one before it, as the plan said.
-    await expect(page.locator('.task-depends-line')).toHaveText(['Depends on: Write the rules', 'Depends on: Build the page']);
+    // Each depending on the one before it, as the plan said (made at once, the chats' order may vary).
+    const planned = (title: string) =>
+      page
+        .locator('.task-thread')
+        .filter({ has: page.locator('.task-thread-title', { hasText: title }) })
+        .locator('.task-depends-line');
+    await expect(planned('Build the page')).toHaveText('Depends on: Write the rules');
+    await expect(planned('Test the game')).toHaveText('Depends on: Build the page');
+    await expect(planned('Write the rules')).toHaveCount(0);
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
     await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
