@@ -86,17 +86,17 @@ test.describe('projects', () => {
     const result = page.locator('.task-message-result');
     await expect(result).toHaveCount(1);
     await pending.getByRole('button', { name: 'Mark as handled' }).click();
-    await expect(pending).toContainText('No pending messages');
+    await expect(pending).toContainText('Nothing to handle');
     await expect(result).toContainText('Handled');
     await page.reload();
-    await expect(pending).toContainText('No pending messages');
+    await expect(pending).toContainText('Nothing to handle');
     const composer = page.locator('.task-composer');
     await expect(composer.getByRole('combobox').locator('option')).toHaveText(['All tasks', 'Planning']);
     await composer.getByRole('combobox').selectOption({ label: 'All tasks' });
     await composer.getByRole('textbox').fill('Confirm launch time');
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.locator('.task-message').filter({ hasText: 'Confirm launch time' })).toContainText('All tasks');
-    await expect(pending).toContainText('No pending messages');
+    await expect(pending).toContainText('Nothing to handle');
   });
 
   test('processes pending messages from an idle task’s menu and opens a question for a real answer', async ({ page, relay }) => {
@@ -146,6 +146,13 @@ test.describe('projects', () => {
     await expect(task).toContainText('1 message waits for it');
     const answer = task.getByRole('link', { name: 'Go to answer' });
     await expect(answer).toHaveAttribute('href', `#/c/${id}`);
+    // The question waits in For me to handle too, until it is answered in the chat.
+    const pending = page.getByRole('region', { name: 'For me to handle' });
+    await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
+    const decision = pending.locator('.project-pending-decision');
+    await expect(decision).toContainText('Release review');
+    await expect(decision).toContainText('Answer needed');
+    await expect(pending.getByRole('link', { name: 'Go to answer: Release review' })).toHaveAttribute('href', `#/c/${id}`);
     await more.click();
     await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
     await expect(process).toHaveCount(0);
@@ -156,6 +163,33 @@ test.describe('projects', () => {
     await send(page, 'Option B');
     await expect(await finishedReply(page, 'Claude')).toContainText('Thanks, Claude got your answer: “Option B”.');
     await expect.poll(async () => (await relay.api<TaskBoard>(base)).waiting).toEqual({});
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    await expect(pending).toContainText('Nothing to handle');
+  });
+
+  test('a task waiting for the user to allow a command is in For me to handle until it is decided', async ({ page, relay }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Release review');
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } });
+    await relay.api(`/api/groups/${project.id}/task`, { method: 'PUT', body: { task: true, goal: 'Prepare the release' } });
+    await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
+    await send(page, 'Print a line e2e:approve');
+    await expect(page.getByRole('region', { name: '@Claude wants to run a command' })).toBeVisible();
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const task = page.locator('.task-thread');
+    await expect(task).toContainText('Needs your decision');
+    const pending = page.getByRole('region', { name: 'For me to handle' });
+    await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
+    const decision = pending.locator('.project-pending-decision');
+    await expect(decision).toContainText('Release review');
+    await expect(decision).toContainText('Needs your decision');
+    await pending.getByRole('link', { name: 'Review decision: Release review' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${id}$`));
+    await page.getByRole('region', { name: '@Claude wants to run a command' }).getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(await finishedReply(page, 'Claude')).toContainText('The command ran: e2e-approval.');
+    // Back on the board, without a reload: it left the list as the chat's status changed.
+    await page.goBack();
+    await expect(pending).toContainText('Nothing to handle');
+    await expect(task).not.toContainText('Needs your decision');
   });
 
   test('searches retained project messages beyond the board preview and opens a match in context', async ({ page, relay }) => {

@@ -26,6 +26,7 @@ import { withoutTaskBlocks } from '../../shared/task';
 import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
 import { cardEntry } from '../memory';
+import { approvalExplanation } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
 import {
@@ -770,6 +771,12 @@ function ApprovalCard({
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const status = part.status === 'pending' && !live ? 'expired' : part.status;
+  // Read once per command, not at every render of a streaming reply (a long here-document takes a while),
+  // and only while it waits: an answered card shows no such line.
+  const explained = useMemo(
+    () => (status === 'pending' ? approvalExplanation({ kind: part.kind, detail: part.detail }, t.approval) : undefined),
+    [status, part.kind, part.detail, t],
+  );
   const heading = `@${agentName} ${t.approval.heading[part.kind]}${part.kind === 'other' && part.tool ? ` ${part.tool}` : ''}`;
 
   if (status !== 'pending') {
@@ -855,6 +862,9 @@ function ApprovalCard({
           {reviewing ? t.approval.reviewing : t.approval.waiting}
         </span>
       </header>
+      {/* What the command does, in plain words, before the command itself: Harness Relay's own reading of
+          it, never the agent's (its CLI's description, often a tool's title, stays under the command). */}
+      {explained && <p className="approval-explain">{explained}</p>}
       {part.detail && <pre className="approval-detail">{part.detail}</pre>}
       {part.reason && part.reason !== part.detail && <p className="approval-reason">{part.reason}</p>}
       {part.outsideSandbox && <p className="approval-reason approval-sandbox">{t.approval.outsideSandbox}</p>}

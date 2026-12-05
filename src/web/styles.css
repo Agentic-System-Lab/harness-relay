@@ -8237,6 +8237,14 @@ summary + .checks-editor-body {
   color: var(--muted);
 }
 
+/* The plain-words line above the command: what Harness Relay reads it to do, before the command itself. */
+.approval-explain {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 /* "Approve for me": the lead agent still reviews it (the user may answer meanwhile). Nothing waits for
    the user yet, so the card is not the warning-coloured one that does: a plain panel, the logo turning. */
 .approval-card.reviewing {

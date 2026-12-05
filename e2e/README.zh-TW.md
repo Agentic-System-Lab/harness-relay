@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 62 個 spec 檔、763 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 62 個 spec 檔、765 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -52,7 +52,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
 | [捲動對話](#捲動對話) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [使用手冊 → 對話](../docs/user-guide.zh-TW.md#4-對話) |
-| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 44 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
+| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 45 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 背景工作](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 28 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
@@ -75,7 +75,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 20 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts) | 16 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts) | 17 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 14 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -326,9 +326,10 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 使用者允許的指令會執行 | 各一 | 卡片顯示指令，側邊欄顯示**需要你決定**（Needs your decision）；按**允許**（Allow）後指令執行，卡片顯示已允許。CLI 只能以完全存取執行的地方跳過。 |
 | 使用者拒絕的指令不會執行，附註會一起交給它 | 各一 | 卡片顯示「Declined: Not now」。Claude Code、Grok、OpenCode、Goose 與 Pi 拒絕時會收到附註；Codex 的回答沒有附註的位置，Cursor、Muse Code、Cline 與 OpenHands 則丟掉附註（回答只說指令被拒絕）；Antigravity 與 Copilot 一被拒絕就結束它們的回合，回答只說明這一點，不再多說。CLI 只能以完全存取執行的地方跳過。 |
 | 「本對話都允許」讓下一次同樣的請求自動通過 | Claude Code | 第二次請求自動允許，沒有卡片。 |
+| 指令上方用白話說明，CLI 沒給說明（Cursor）也一樣 | Cursor | Cursor 不給說明：`npm publish e2e-approval`（`e2e:approve=publish`）上方那一行（Harness Relay 對指令的讀法）寫 *This command will publish a package for other people to download.*；按**拒絕**（Decline）就拒絕它。 |
 | 請求等待時停止團隊，指令不會執行 | Claude Code | 回答以「(stopped)」結束，請求被拒絕或沒有回答。 |
 | 完全存取時，指令直接執行，也能不詢問就寫到任何地方 | 各一 | 標題列警告**完全存取**（Full access）；指令執行，檔案寫到另一個資料夾，沒有卡片（在每個系統上都一樣：完全存取的 CLI 外面沒有沙箱）。 |
-| 很長的指令回答後只顯示第一行、後面還有幾行與回答，點開可看完整指令 | Claude Code | 等待時卡片顯示完整指令（`e2e:approve=long`）。附上很長的說明拒絕之後，那一行顯示 `python3 - <<'EOF'`、**+5 lines** 和含說明的「Declined: …」；指令本身在點那一行之前是隱藏的，點開後保留換行，在那一行按 Enter 會再收起來。 |
+| 很長的指令回答後只顯示第一行、後面還有幾行與回答，點開可看完整指令 | Claude Code | 等待時卡片顯示完整指令（`e2e:approve=long`），上方寫 *This command will run Python code.*，下方是 Claude Code 對它的說明（*Print a line (an e2e check)*）。附上很長的說明拒絕之後，那一行顯示 `python3 - <<'EOF'`、**+5 lines** 和含說明的「Declined: …」；指令本身在點那一行之前是隱藏的，點開後保留換行，在那一行按 Enter 會再收起來。 |
 | 自動拒絕的對話不詢問就拒絕 | Claude Code | 指令被拒絕，沒有卡片。 |
 | 在團隊設定選「替我核准」：首席 agent 放行一個指令，把它標記的那個留給使用者 | Claude Code | 在可編輯的對話中，於團隊設定選 **替我核准**：顯示它的說明，權限範圍以外的動作那個選項消失，標頭的標籤顯示 **替我核准**，對話存成可編輯加上 `approvals: "auto"`。假的首席 agent 核准第一個指令：它直接執行，沒有等待的卡片，那一行顯示 **首席成員已替你核准** 與理由。被要求標記第二個（`e2e:flag`）時，它把指令留給使用者：卡片附上首席 agent 的理由等待，不提供 **本對話都允許**，並說明只能允許這一次，側邊欄顯示 **需要你決定**，按 **允許** 後執行。 |
 | 「替我核准」：首席 agent 審查時不等任何人，使用者可以先回答；推送一律不送審 | Claude Code | 假的首席 agent 慢慢審查時（`e2e:slowapprove`），卡片顯示 **首席成員審查中…**，說明接下來會怎樣、也可以現在就決定，而且看起來不像等使用者的卡片（logo 轉動、按鈕是次要樣式、沒有留言欄），輸入框上方沒有提醒，也沒有 **需要你決定**；按 **不等審查，直接允許** 後指令執行，那一行顯示 **已允許**（使用者的回答）。`npm publish`（`e2e:approve=publish`）立即等使用者決定，卡片說明推送與發佈一律由使用者決定，輸入框上方的提醒（*1 thing needs your decision*）會帶回這張卡片並聚焦；按 **拒絕** 後被拒絕。 |
@@ -697,9 +698,10 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [檢視與套用專案調整建議](specs/project-adjustments.spec.ts) | — | 在任務區查看每項建議並選擇要採用的變更，涵蓋檢視失敗、資料已變動及分頁版本過期時的操作。 |
 | [新專案目標的輸入工具](specs/project-goal.spec.ts) | — | 用模擬麥克風輸入目標，加入檔案、資料夾與已連線的 App，確認目標長度、關閉草稿的提醒、重試及儲存結果。 |
 | 搜尋較早的專案訊息並查看前後文 | — | 目前看板的 100 則預覽之外仍能以中文字串或不分大小寫的英文搜尋，依傳送者與收件任務篩選，點選命中項目可查看相鄰訊息，返回後保留查詢。 |
+| 任務等使用者允許指令時列在待我處理，直到做出決定 | Claude Code | 專案任務的成員要求執行指令時，任務顯示 **需要你決定**，**待我處理** 數量為 1 並以任務名稱列出它；它的 **前往決定**（Review decision）連結打開對話，在那裡按 **允許** 後回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle）。 |
 | 成員指名傳給我 | Claude Code | 回覆連到專案首頁。檢查時間、尚無卡片的進度及訊息來源。標記已處理後，搜尋仍可找到，重新載入後可由看板傳給全部任務。 |
 | 搜尋與排序看板卡片 | — | 搜尋說明、切換排序，並確認跨欄的專案進度正確，重新整理看板資料時保留搜尋。成員移動及改名後，即使卡片不再符合條件，編輯中的草稿仍保留，儲存只送出改動的欄位。 |
-| 處理待讀訊息或回答任務提問 | Claude Code | 閒置任務有待讀的廣播時，可用鍵盤開啟 ⋯ 選 **立即處理待讀訊息**。處理後數量清空，重送同一請求只開始一回合。有提問時顯示 **前往回答**，過時的手動請求收到 409。在對話裡回答後，成員會讀到待處理的廣播。 |
+| 處理待讀訊息或回答任務提問 | Claude Code | 閒置任務有待讀的廣播時，可用鍵盤開啟 ⋯ 選 **立即處理待讀訊息**。處理後數量清空，重送同一請求只開始一回合。有提問時，任務列與 **待我處理**（連結帶任務名稱）都顯示 **前往回答**，過時的手動請求收到 409。在對話裡回答後，成員會讀到待處理的廣播，**待我處理**也清空。 |
 | 群組轉成專案：對話只有在確認提醒後才移進去，成員互傳訊息（指名傳給一個對話的會讓它開始），看板顯示這一切 | Claude Code | 群組的 ⋯ → **轉成專案**（Make it a project）打開對話框，說明會改變什麼並一定要填目標（焦點在目標欄，沒填時 **轉成專案** 停用）；群組接著移到**專案**（Projects）下，有看板標記，名稱就是連到看板的連結。用對話的 ⋯ → **移到…** 把它移進去會先出現提醒（它的成員會看到、分享什麼），焦點在 **取消**，按下後對話留在**對話**區；沒有確認提醒的移動伺服器也拒絕（409）。確認後、以及第二個對話用拖曳移進去後，兩個都在專案裡。帶區塊的回覆不留下區塊文字，並顯示卡片（**Project "Launch"**、**傳給全部任務**、新增到進行中的卡片），對話標題列顯示專案。看板上有目標、兩個對話、另一個的「1 則訊息等它讀」（傳給全部任務的訊息不會讓任何對話開始）、在欄裡的卡片與第一個對話傳的訊息；對話負責什麼與使用者新增的卡片（編輯時一起改為完成並指派給 API，儲存後生效）都顯示在上面。新增的卡片會顯示建立與更新時間，編輯後仍顯示原來的建立時間，更新時間則與伺服器儲存的紀錄一致。收件的對話下一回合被告知專案與那則訊息，之後就沒有訊息等它。接著第一個對話指名傳訊息給它（**傳給「API」**），它就自己開始一回合：它的對話裡有 Relay 送出的訊息，標籤是 **Relay, for project messages 1/3**，之後沒有訊息等它。用它的 ⋯ 移出到**對話**區時，提醒寫出會留下什麼，看板只剩一個對話；用專案的 ⋯ **改回一般群組**（看板上沒有這個按鈕；確認句寫出卡片和訊息會刪除、無法復原）後沒有看板（開著的看板寫出它已不在），也沒有看板標記，群組回到**群組**下。 |
 | 新專案可從首頁或側邊欄的 ▾ 建立，名稱與目標都要填，建立後打開它的看板；側邊欄顯示看板的進度，它的 ⋯ 能改回一般群組 | — | 首頁的 ▾ → **新專案**（New project）：焦點在**專案名稱**（Project name），名稱與**專案目標**（Goal of the project）都填了之前**建立專案**（Create project）停用；建立後伺服器上是帶著目標的專案，並打開它的看板（`#/task/<id>`），顯示目標。在**專案**下，它的名稱連到看板，寫著「還沒有對話」；透過 API 移進一個對話、加兩張卡片（一張完成）後重新載入，寫著 **1/2**。看板上有四張卡片的欄露出兩張半，到第三張的中間為止，其餘在欄裡捲動到最後一張；卡片較高的「待辦」（三張）也捲動，底部和它切齊（所有欄同一個限高，取各欄裡最矮的）；只有一張卡片的欄整張顯示。它的 ⋯ 列出**新任務**、**重新命名專案**、**改回一般群組**與**刪除專案**；**改回一般群組**經過和看板一樣的確認（無法復原）後，它帶著對話移到**群組**下，**專案**區說還沒有專案，伺服器上的群組也不再有任務。從它的 ⋯ 刪除時，對話框（焦點在取消）提供不勾選的**一併刪除裡面的 1 個對話**（Also delete the 1 chat in it），寫出對話會移回「對話」；按**刪除群組**（Delete group）後群組刪除，對話在**對話**區。側邊欄的 ▾ → **新專案** 打開同一個對話框。 |
 | 看板的「新任務」在專案裡開一個對話：任務頁的標題寫出專案，對話的第一回合就知道專案 | Claude Code | 空專案的看板說可以按**新任務**開始，而且沒有**改回一般群組**；它的**新任務**打開 `#/new/<id>`，標題是「New task in “Launch”」，沒有範例問題。送出後，對話的第一則回覆說它被告知了專案，伺服器上它在專案裡，側邊欄也把它列在專案下。 |
@@ -1020,7 +1022,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 思考、工具呼叫與待辦清單 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | subagent 的呼叫摺進啟動它的那次呼叫，以及 CLI 對自己這次執行的附註 | ✓ | — | — | — | — | — | — |
 | 設定頁的方案用量 | ✓（5 小時與每週額度） | ✓（5 小時與每週時段） | ✓（這週的點數） | 只有方案 | ✓（模型的 5 小時額度、點數） | ✓（以次數計的 premium 請求） | ✓（訂閱額度） |
-| 允許指令，以及附註後拒絕 | ✓（以及回答後摺起來的長指令） | ✓（沒有附註） | ✓ | ✓（丟掉附註） | ✓（被拒絕就結束回合） | ✓（編輯模式下的 `npm publish`；被拒絕就結束回合） | ✓（丟掉附註） |
+| 允許指令，以及附註後拒絕 | ✓（以及回答後摺起來的長指令；指令上方是白話說明，它的說明在下方） | ✓（沒有附註） | ✓ | ✓（丟掉附註；它不給說明，指令上方改用白話說明） | ✓（被拒絕就結束回合） | ✓（編輯模式下的 `npm publish`；被拒絕就結束回合） | ✓（丟掉附註） |
 | 首席 agent 審查期間，CLI 自己撤回的請求 | ✓ | — | — | — | — | — | — |
 | 背景子代理的請求在這一輪回覆之後才回答 | ✓ | — | — | — | — | — | — |
 | 完全存取：不詢問就執行並寫到任何地方 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

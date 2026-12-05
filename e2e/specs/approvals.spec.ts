@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Locator } from '@playwright/test';
 import type { Conversation } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { chooseChatAction, finishedReply, openTeamChat, replies, send } from '../support/app';
-import { CLIS, eachCli, endsTurnNote, member, needsBelowFull } from '../support/clis';
+import { CLIS, eachCli, endsTurnNote, member, needsBelowFull, withClis } from '../support/clis';
 
 /*
  * A chat that asks the user: an agent that wants to run a command gets an approval card, and the
@@ -11,6 +12,12 @@ import { CLIS, eachCli, endsTurnNote, member, needsBelowFull } from '../support/
  * `session/request_permission`, Pi's gate). Each CLI asks in a read-only chat, but Pi, which has no
  * command tool there: it asks in edit mode, about the one kind of command that asks there (`approve`).
  */
+/** `upper` ends above where `lower` starts. */
+async function expectAbove(upper: Locator, lower: Locator) {
+  const [a, b] = await Promise.all([upper.boundingBox(), lower.boundingBox()]);
+  expect(a!.y + a!.height).toBeLessThanOrEqual(b!.y);
+}
+
 test.describe('approvals', () => {
   eachCli(CLIS, (cli) => {
     test(`${cli.provider}: a command the user allows runs`, async ({ page, relay }) => {
@@ -64,6 +71,22 @@ test.describe('approvals', () => {
     await expect(again).toContainText('The command ran: e2e-approval.');
     await expect(again.locator('.approval-done')).toContainText('Allowed automatically (earlier answer in this chat)');
     await expect(page.locator('.approval-card')).toHaveCount(0);
+  });
+
+  test.describe(() => {
+    withClis('cursor');
+    test('a command is said in plain words above it, also for a CLI that describes none (Cursor)', async ({ page, relay }) => {
+      needsBelowFull('cursor');
+      const cursor = CLIS.find((c) => c.provider === 'cursor')!;
+      await openTeamChat(page, relay, [member(cursor)], { permission: 'read-only' });
+      await send(page, 'Publish the package e2e:approve=publish');
+      const card = page.getByRole('region', { name: '@Cursor wants to run a command' });
+      const explain = card.locator('.approval-explain');
+      await expect(explain).toHaveText('This command will publish a package for other people to download.');
+      await expectAbove(explain, card.locator('.approval-detail'));
+      await card.getByRole('button', { name: 'Decline' }).click();
+      await expect((await finishedReply(page, 'Cursor')).locator('.approval-done')).toContainText('Declined');
+    });
   });
 
   test('stopping the team while a request waits ends it without running the command', async ({ page, relay }) => {
@@ -228,8 +251,16 @@ test.describe('approvals', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await send(page, 'Print a line e2e:approve=long');
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
-    // Waiting, all of it shows.
-    await expect(card.locator('.approval-detail')).toContainText('sys.stdout.flush()');
+    // Waiting, all of it shows: above it what it does in plain words (Relay's reading), under it what
+    // Claude Code says of it (its Bash call's description).
+    const detail = card.locator('.approval-detail');
+    await expect(detail).toContainText('sys.stdout.flush()');
+    const explain = card.locator('.approval-explain');
+    await expect(explain).toHaveText('This command will run Python code.');
+    await expectAbove(explain, detail);
+    const reason = card.locator('.approval-reason').first();
+    await expect(reason).toHaveText('Print a line (an e2e check)');
+    await expectAbove(detail, reason);
     await card.getByPlaceholder(/Tell it what to do instead/).fill('Use echo instead, and keep it to one line in this project');
     await card.getByRole('button', { name: 'Decline' }).click();
     const reply = await finishedReply(page, 'Claude');

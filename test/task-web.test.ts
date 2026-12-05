@@ -11,6 +11,8 @@ import {
   boardProgress,
   chatProjectFolder,
   columnCardsHeight,
+  decisionThreads,
+  taskDecision,
   taskGroupName,
   taskMove,
   taskThreads,
@@ -89,6 +91,33 @@ describe('moves that warn', () => {
   it('lists a task’s threads, the oldest first', () => {
     expect(taskThreads(list, 'task').map((c) => c.id)).toEqual(['c1', 'c2']);
     expect(taskThreads(list, 'plain').map((c) => c.id)).toEqual(['c4']);
+  });
+
+  it('lists the threads waiting for the user’s decision in For me to handle, in the threads’ order', () => {
+    const threads = [
+      conv('c1', { running: true }),
+      conv('c2', { waiting: true, running: true }),
+      conv('c3', { lastStatus: 'done', updatedAt: 9 }),
+      conv('c4', { confirmTeam: true }),
+      conv('c5', { asking: true }),
+      // A question or a held-up goal while the team is still at work is not the user's to decide yet.
+      conv('c6', { asking: true, running: true }),
+      conv('c7', { blocked: true }),
+      conv('c8', { blocked: true, running: true }),
+    ];
+    expect(decisionThreads(threads).map(({ conv, status }) => [conv.id, status])).toEqual([
+      ['c2', 'waiting'],
+      ['c4', 'confirm'],
+      ['c5', 'answer'],
+      ['c7', 'blocked'],
+    ]);
+    expect(decisionThreads([])).toEqual([]);
+    expect([taskDecision('running'), taskDecision('unread'), taskDecision('error'), taskDecision(undefined)]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });
 

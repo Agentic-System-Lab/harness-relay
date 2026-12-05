@@ -195,7 +195,14 @@ function workspaceAccess(conv: Conversation, ws: BriefingWorkspace): string {
     conv.settings.permission === 'edit' && conv.settings.approvals === 'auto'
       ? ' Anything beyond that is reviewed by the lead agent before the user is asked: say plainly what it is for.'
       : '';
-  const access = `- File access: ${cwds.length > 1 && conv.settings.permission === 'edit' ? text.replace('the working directory', 'the working directories') : text}${reviewed}`;
+  // Below full access the user decides what the permission does not cover, from a card that shows the
+  // command and, where the member's CLI passes it on, the description the member gave the call (many
+  // users do not read commands).
+  const described =
+    conv.settings.permission === 'full'
+      ? ''
+      : " A tool call that needs the user's approval may show them the description you give it (a command's description or justification): write it in the user's language, in plain words someone who does not program understands, saying what the call does and why.";
+  const access = `- File access: ${cwds.length > 1 && conv.settings.permission === 'edit' ? text.replace('the working directory', 'the working directories') : text}${reviewed}${described}`;
   if (ws.kind === 'shared') {
     const where =
       cwds.length === 1

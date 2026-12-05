@@ -28,6 +28,7 @@ import type {
   VoiceModelId,
 } from '../../shared/types';
 
+import type { PlainAction } from '../commandExplain';
 import type { ReportKind } from '../report';
 import type { ThemeChoice } from '../theme';
 
@@ -906,6 +907,8 @@ export const zhTW = {
     waiting: (n: number) => `${n} 則訊息等它讀`,
     readNow: '立即處理待讀訊息',
     taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務' },
+    /** The link in For me to handle, for a screen reader: the action and the task it opens. */
+    decideIn: (action: string, task: string) => `${action}：${task}`,
     unshared: '有尚未分享的修改',
     wakeTag: (attempt: number, of: number) => `Relay 依專案訊息接續 ${attempt}/${of}`,
     wakeTagTitle: '專案裡有任務指名傳訊息給這個任務時，Relay 自動送出的訊息。連續幾次後就等你。',
@@ -958,7 +961,7 @@ export const zhTW = {
     fromUser: '你',
     toMe: '我',
     forMe: '待我處理',
-    noneForMe: '目前沒有待處理訊息',
+    noneForMe: '目前沒有待處理事項',
     markHandled: '標記已處理',
     handled: '已處理',
     showPending: (n: number) => `顯示其餘 ${n} 則`,
@@ -1925,6 +1928,45 @@ export const zhTW = {
     pageTitle: (n: number) => `(${n}) 等你回覆 · Harness Relay`,
     withNote: (note: string) => `：${note}`,
     moreLines: (n: number) => `還有 ${n} 行`,
+    /**
+     * The line above a command the agent said nothing of (its CLI gave no description, `explainCommand()`):
+     * what it does, in plain words. `more`: it does more than the actions said.
+     */
+    explainLine: (actions: string[], more: boolean) => `這條指令會${actions.join('、')}${more ? '等' : ''}。`,
+    explain: {
+      look: '查看檔案和資料夾',
+      read: '讀取檔案內容',
+      search: '在檔案裡搜尋文字',
+      create: '建立檔案或資料夾',
+      copy: '複製檔案',
+      move: '移動或重新命名檔案',
+      delete: '刪除檔案或資料夾',
+      write: '寫入或修改檔案',
+      permissions: '變更檔案的權限',
+      network: '連上網路下載或傳送資料',
+      remote: '連到另一台電腦',
+      install: '安裝套件',
+      uninstall: '移除套件',
+      publish: '把套件發布到套件庫，讓其他人下載',
+      package: '執行套件提供的工具（需要時先下載）',
+      build: '建置或測試程式',
+      docker: '操作 Docker 容器',
+      processes: '查看正在執行的程式',
+      stop: '結束正在執行的程式',
+      open: '打開檔案、網址或應用程式',
+      archive: '壓縮或解壓縮檔案',
+      media: '處理影音或圖片',
+      admin: '以系統管理員權限執行',
+      github: '透過 GitHub CLI 操作 GitHub',
+      'git-read': '查看 git 的版本紀錄或狀態',
+      'git-save': '把修改存成 git 版本',
+      'git-push': '把版本推送到遠端儲存庫（例如 GitHub）',
+      'git-fetch': '從遠端儲存庫取得程式碼',
+      'git-change': '變更 git 的分支、版本或設定，可能改動檔案',
+    } as Record<PlainAction, string>,
+    explainCode: (language: string) => `執行一段 ${language} 程式`,
+    explainScript: (name: string) => `執行專案的「${name}」指令`,
+    explainProgram: (name: string) => `執行 ${name}`,
   },
 
   computer: {
