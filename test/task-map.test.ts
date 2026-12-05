@@ -1,7 +1,8 @@
 /*
  * The project board's map of tasks (src/web/taskMap.ts): which relations it draws between tasks, where it puts
  * each task (layers, the order in each, waypoints for the lines that pass a layer, lanes in one column), the
- * lines' shapes and arrows from the tasks' boxes, and the view remembered in this browser.
+ * lines' shapes and arrows from the tasks' boxes, the view remembered in this browser, and which tasks say they hold
+ * changes not shared with the project.
  */
 import { describe, expect, it } from 'vitest';
 import type { ConversationSummary, TaskCard, TaskLink } from '../src/shared/types';
@@ -10,6 +11,7 @@ import {
   MAP_SIZES,
   TASK_VIEW_KEY,
   arrowPath,
+  hasUnshared,
   isWaypoint,
   laneSpacing,
   lastTaskView,
@@ -388,17 +390,17 @@ describe('the view the board’s tasks show in', () => {
     return { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), saved };
   };
 
-  it('is the list until the map is chosen, and then the map in this browser', () => {
+  it('is the map until the list is chosen, and then the list in this browser', () => {
     const store = storage();
-    expect(lastTaskView(store)).toBe('list');
-    rememberTaskView('map', store);
-    expect(store.saved.get(TASK_VIEW_KEY)).toBe('map');
     expect(lastTaskView(store)).toBe('map');
     rememberTaskView('list', store);
+    expect(store.saved.get(TASK_VIEW_KEY)).toBe('list');
     expect(lastTaskView(store)).toBe('list');
+    rememberTaskView('map', store);
+    expect(lastTaskView(store)).toBe('map');
   });
 
-  it('is the list when the browser keeps nothing, or something else', () => {
+  it('is the map when the browser keeps nothing, or something else', () => {
     const broken = {
       getItem: () => {
         throw new Error('denied');
@@ -407,11 +409,25 @@ describe('the view the board’s tasks show in', () => {
         throw new Error('denied');
       },
     };
-    expect(lastTaskView(broken)).toBe('list');
-    expect(() => rememberTaskView('map', broken)).not.toThrow();
-    expect(lastTaskView(undefined)).toBe('list');
+    expect(lastTaskView(broken)).toBe('map');
+    expect(() => rememberTaskView('list', broken)).not.toThrow();
+    expect(lastTaskView(undefined)).toBe('map');
     const odd = storage();
     odd.setItem(TASK_VIEW_KEY, 'grid');
-    expect(lastTaskView(odd)).toBe('list');
+    expect(lastTaskView(odd)).toBe('map');
+  });
+});
+
+describe('unshared changes', () => {
+  it("marks a task, on its box and its row, only while its team in the project's folder holds changes not shared", () => {
+    expect(hasUnshared({ folder: true, unshared: true })).toBe(true);
+    // Shared, or nothing to share.
+    expect(hasUnshared({ folder: true, unshared: false })).toBe(false);
+    // Not known yet (a chat from before it was kept): its row still offers Share, but says nothing it does not know.
+    expect(hasUnshared({ folder: true })).toBe(false);
+    // Not in the project's folder: nothing of its can be shared with the project.
+    expect(hasUnshared({ unshared: true })).toBe(false);
+    expect(hasUnshared({ folder: false, unshared: true })).toBe(false);
+    expect(hasUnshared(undefined)).toBe(false);
   });
 });

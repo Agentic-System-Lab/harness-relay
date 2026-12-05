@@ -15,7 +15,7 @@ import {
 } from '../../shared/types';
 import { api, projectFilesId } from '../api';
 import { useI18n, useT } from '../i18n';
-import { hashFor } from '../route';
+import { hashFor, type ProjectSection } from '../route';
 import {
   CARD_SORTS,
   COLUMN_CARDS,
@@ -28,7 +28,7 @@ import {
   taskThreads,
   type CardSort,
 } from '../taskGroups';
-import { lastTaskView, rememberTaskView, type TaskView } from '../taskMap';
+import { hasUnshared, lastTaskView, rememberTaskView, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
 import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
@@ -57,6 +57,8 @@ interface Props {
   id: string;
   conversations: ConversationSummary[];
   seen: Record<string, number>;
+  /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
+  section?: ProjectSection;
 }
 
 /**
@@ -110,7 +112,7 @@ function ProjectProgress({ cards }: { cards: TaskCard[] }) {
   );
 }
 
-export function TaskBoard({ id, conversations, seen }: Props) {
+export function TaskBoard({ id, conversations, seen, section }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -122,7 +124,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [editingGoalFor, setEditingGoalFor] = useState<string | null>(null);
-  /** The tasks as a list or as their map, as last chosen in this browser. */
+  /** The tasks as their map or as a list, as last chosen in this browser (the map until one is). */
   const [view, setView] = useState<TaskView>(lastTaskView);
   const showView = (next: TaskView) => {
     setView(next);
@@ -380,6 +382,53 @@ export function TaskBoard({ id, conversations, seen }: Props) {
             />
           )}
 
+          <section className="task-section" aria-labelledby={`${id}-threads`}>
+            <div className="task-section-head task-section-head-action">
+              <div>
+                <h2 id={`${id}-threads`} tabIndex={-1}>
+                  {k.threads}
+                </h2>
+                <p className="muted small">{threads.length && view === 'map' ? k.map.help : k.threadsHelp}</p>
+              </div>
+              <div className="project-task-actions">
+                <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
+                <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
+                  <PlusIcon size={14} /> {k.newTask}
+                </a>
+              </div>
+            </div>
+            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
+            {threads.length > 0 && (
+              <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
+                {(['map', 'list'] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={view === v}
+                    className={view === v ? 'on' : ''}
+                    onClick={() => showView(v)}
+                  >
+                    {v === 'map' ? k.viewMap : k.viewList}
+                  </button>
+                ))}
+              </div>
+            )}
+            {threads.length && view === 'map' ? (
+              <TaskMap
+                name={board.name}
+                threads={threads}
+                board={board}
+                seen={seen}
+                renderTask={(c: ConversationSummary) => row(c, true)}
+              />
+            ) : threads.length ? (
+              <ul className="task-threads">{threads.map((c) => row(c))}</ul>
+            ) : (
+              <p className="task-empty">{k.noThreads}</p>
+            )}
+          </section>
+
           <section className="task-section" aria-labelledby={`${id}-board`}>
             <div className="task-section-head task-card-section-head">
               <h2 id={`${id}-board`} tabIndex={-1}>
@@ -416,59 +465,12 @@ export function TaskBoard({ id, conversations, seen }: Props) {
             </CardBrowser>
           </section>
 
-          <section className="task-section" aria-labelledby={`${id}-threads`}>
-            <div className="task-section-head task-section-head-action">
-              <div>
-                <h2 id={`${id}-threads`} tabIndex={-1}>
-                  {k.threads}
-                </h2>
-                <p className="muted small">{threads.length && view === 'map' ? k.map.help : k.threadsHelp}</p>
-              </div>
-              <div className="project-task-actions">
-                <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
-                <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
-                  <PlusIcon size={14} /> {k.newTask}
-                </a>
-              </div>
-            </div>
-            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
-            {threads.length > 0 && (
-              <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
-                {(['list', 'map'] as const).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    role="radio"
-                    aria-checked={view === v}
-                    className={view === v ? 'on' : ''}
-                    onClick={() => showView(v)}
-                  >
-                    {v === 'map' ? k.viewMap : k.viewList}
-                  </button>
-                ))}
-              </div>
-            )}
-            {threads.length && view === 'map' ? (
-              <TaskMap
-                name={board.name}
-                threads={threads}
-                board={board}
-                seen={seen}
-                renderTask={(c: ConversationSummary) => row(c, true)}
-              />
-            ) : threads.length ? (
-              <ul className="task-threads">{threads.map((c) => row(c))}</ul>
-            ) : (
-              <p className="task-empty">{k.noThreads}</p>
-            )}
-          </section>
-
           <ProjectMessages key={board.groupId} id={board.groupId} recent={board.messages} pending={board.pendingForUser} titleOf={titleOf}>
             <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
           </ProjectMessages>
         </div>
       </div>
-      <ProjectSectionNav id={id} page={pageRef} />
+      <ProjectSectionNav id={id} page={pageRef} start={section} />
     </>
   );
 }
@@ -861,7 +863,7 @@ function ThreadRow({
               {shared}
             </span>
           ) : (
-            thread.unshared && <span className="muted small">{k.unshared}</span>
+            hasUnshared(thread) && <span className="muted small">{k.unshared}</span>
           )}
         </div>
       )}

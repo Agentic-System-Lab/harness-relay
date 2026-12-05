@@ -3,6 +3,7 @@ import { dependsGraph } from '../../shared/taskDepends';
 import type { ConversationSummary, TaskBoard } from '../../shared/types';
 import { useI18n } from '../i18n';
 import {
+  hasUnshared,
   MAP_SIZES,
   arrowPath,
   isWaypoint,
@@ -18,7 +19,7 @@ import {
   type TaskRelation,
 } from '../taskMap';
 import { convStatus, relativeTime } from '../util';
-import { MailIcon } from './icons';
+import { MailIcon, ShareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 
@@ -57,6 +58,8 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     [threads, relations],
   );
   const byId = new Map(threads.map((c) => [c.id, c]));
+  /** The tasks whose team holds changes not shared with the project yet, as their row in the list says. */
+  const unshared = useMemo(() => new Set(board.threads.filter(hasUnshared).map((th) => th.id)), [board.threads]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   // A task that left the project (or was deleted) is no longer selected.
@@ -166,6 +169,13 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
               <MailIcon size={12} />
               <span aria-hidden>{waiting}</span>
               <span className="visually-hidden">{t.taskGroup.waiting(waiting)}</span>
+            </span>
+          )}
+          {unshared.has(id) && (
+            <span className="task-map-unshared" title={t.taskGroup.unshared}>
+              <ShareIcon size={12} />
+              <span aria-hidden>{t.taskGroup.unsharedShort}</span>
+              <span className="visually-hidden">{t.taskGroup.unshared}</span>
             </span>
           )}
         </span>

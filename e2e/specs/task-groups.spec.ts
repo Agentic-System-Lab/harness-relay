@@ -15,6 +15,7 @@ import {
   rowMenu,
   send,
   settled,
+  showTaskList,
   sidebarRow,
   submitFirstQuestion,
 } from '../support/app';
@@ -111,6 +112,21 @@ test.describe('projects', () => {
     const reply = await finishedReply(page, 'Claude');
     await expect(reply.locator('.task-part')).toContainText('Sent to you');
     await reply.getByRole('link', { name: 'Board' }).click();
+    // The reply's Board opens the project at its Board section (below For me to handle and Tasks), focused.
+    await expect(page).toHaveURL(new RegExp(`#/task/${project.id}/board$`));
+    const boardHeading = page.getByRole('heading', { name: 'Board', exact: true });
+    await expect(boardHeading).toBeFocused();
+    await expect(boardHeading).toBeInViewport();
+    // Opened by its link alone (a new tab, a reload), the tasks come in after the page (on their map): it still opens there.
+    await page.reload();
+    await expect(page.locator('.task-map-node')).toHaveCount(1);
+    await expect(boardHeading).toBeFocused();
+    await expect(boardHeading).toBeInViewport();
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    // The project's own link, in the sidebar, opens the page's top, as its address now says.
+    await page.getByRole('link', { name: 'Open the project "My actions"' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/task/${project.id}$`));
+    await expect.poll(() => page.locator('.task-page').evaluate((el) => el.scrollTop)).toBe(0);
     const pending = page.getByRole('region', { name: 'For me to handle' });
     await expect(pending).toContainText('Please choose a release date');
     await expect(pending.getByRole('link', { name: 'Open source task' })).toHaveAttribute('href', `#/c/${thread}`);
@@ -136,6 +152,76 @@ test.describe('projects', () => {
     await expect(pending).toContainText('Nothing to handle');
   });
 
+  test("a link to a project's Board opens the page there below the menu button's band, and keeps it there while the tasks come in, until the user scrolls", async ({
+    page,
+    relay,
+  }) => {
+    // A tablet's width: the menu button floats, the page's band under it.
+    await page.setViewportSize({ width: 768, height: 800 });
+    const project = await projectWithChats(relay, 'Launch', ['Plan', 'Design', 'Build', 'Test', 'Ship']);
+    for (const n of [1, 2, 3, 4, 5, 6])
+      await relay.api(`/api/groups/${project.id}/task/messages`, { body: { text: `Status update ${n}: on track for Friday` } });
+    // The chats listed only when the test says (as on a slow start), and the browser's own scroll anchoring off (Safari
+    // before 18 has none), so that only the page keeps the board in place.
+    let listed = () => {};
+    let gate = Promise.resolve();
+    const hold = () => (gate = new Promise((resolve) => (listed = resolve)));
+    await page.route(/\/api\/conversations(\?[^/]*)?$/, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    const scroller = page.locator('.task-page');
+    const heading = page.getByRole('heading', { name: 'Board', exact: true });
+    /** The Board heading's distance below the page's top edge. */
+    const below = () => heading.evaluate((el) => el.getBoundingClientRect().top - el.closest('.task-page')!.getBoundingClientRect().top);
+    /** How far it is from `at` below the page's top edge (WebKit scrolls by whole pixels: within a pixel and a half). */
+    const off = (at: number) => async () => Math.abs((await below()) - at);
+    /** 8 below the band (56). */
+    const offBand = off(64);
+    const open = async () => {
+      hold();
+      await page.goto(`${relay.base}/#/task/${project.id}/board`);
+      await page.reload();
+      await expect(heading).toBeFocused();
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      // The tasks not there yet (they come in on their map, which the board opens on).
+      await expect(page.locator('.task-map-node')).toHaveCount(0);
+    };
+
+    await open();
+    // Below the band (56) by 8, not under the menu button; the page goes on below it.
+    await expect.poll(offBand).toBeLessThan(1.5);
+    const center = await heading.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + 24, box.top + box.height / 2));
+    });
+    expect(center).toBe(true);
+    expect(await scroller.evaluate((el) => el.scrollTop + el.clientHeight < el.scrollHeight - 1)).toBe(true);
+    listed();
+    await expect(page.locator('.task-map-node')).toHaveCount(5);
+    await expect.poll(offBand).toBeLessThan(1.5);
+    await expect(heading).toBeFocused();
+
+    // Once the user scrolls, the page stays where they took it.
+    await open();
+    await page.mouse.move(400, 400);
+    await page.mouse.wheel(0, -120);
+    await expect.poll(below).toBeGreaterThan(150);
+    const before = await below();
+    listed();
+    await expect(page.locator('.task-map-node')).toHaveCount(5);
+    expect(await below()).toBeGreaterThan(before + 200);
+
+    // Wider, with no band: 24 below the page's top edge, the page going on below it.
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await open();
+    listed();
+    await expect(page.locator('.task-map-node')).toHaveCount(5);
+    expect(await scroller.evaluate((el) => el.scrollTop + el.clientHeight < el.scrollHeight - 1)).toBe(true);
+    await expect.poll(off(24)).toBeLessThan(1.5);
+    await expect(heading).toBeFocused();
+  });
+
   test('processes pending messages from an idle task’s menu and opens a question for a real answer', async ({ page, relay }) => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Release review');
     const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } });
@@ -144,6 +230,7 @@ test.describe('projects', () => {
     await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
     await relay.api(`${base}/messages`, { body: { text: 'The release notes are ready for review.' } });
     await page.goto(`${relay.base}/#/task/${project.id}`);
+    await showTaskList(page);
     const task = page.locator('.task-thread');
     await expect(task).toContainText('1 message waits for it');
     const more = task.getByRole('button', { name: 'More for "Release review"' });
@@ -212,6 +299,7 @@ test.describe('projects', () => {
     await send(page, 'Print a line e2e:approve');
     await expect(page.getByRole('region', { name: '@Claude wants to run a command' })).toBeVisible();
     await page.goto(`${relay.base}/#/task/${project.id}`);
+    await showTaskList(page);
     const task = page.locator('.task-thread');
     await expect(task).toContainText('Needs your decision');
     const pending = page.getByRole('region', { name: 'For me to handle' });
@@ -343,7 +431,7 @@ test.describe('projects', () => {
       page.getByRole('group', { name: 'Projects', exact: true }).getByRole('region', { name: 'Launch', exact: true }),
     ).toBeVisible();
     await expect(launch.locator('.group-task')).toBeVisible();
-    await expect(launch.getByRole('link', { name: 'Open the project board of "Launch"' })).toBeVisible();
+    await expect(launch.getByRole('link', { name: 'Open the project "Launch"' })).toBeVisible();
 
     // Moving a chat in from its ⋯ → Move to… warns first; Cancel leaves it where it was.
     await moveWithMenu(page, row(page, other, 'Schema'), 'Launch');
@@ -392,6 +480,7 @@ test.describe('projects', () => {
     await card.getByRole('link', { name: 'Board' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Launch' })).toBeVisible();
     await expect(page.locator('.task-goal')).toContainText('Ship the v2 API');
+    await showTaskList(page);
     const threads = page.locator('.task-thread');
     await expect(threads).toHaveCount(2);
     const apiRow = threads.filter({ hasText: 'API' });
@@ -564,7 +653,7 @@ test.describe('projects', () => {
     // Under Projects, its name the link to its board, one line while it has no chats.
     const projects = page.getByRole('group', { name: 'Projects', exact: true });
     const launch = projects.getByRole('region', { name: 'Launch', exact: true });
-    const board = launch.getByRole('link', { name: 'Open the project board of "Launch"' });
+    const board = launch.getByRole('link', { name: 'Open the project "Launch"' });
     await expect(board).toContainText('No tasks yet');
     await expect(board).toHaveAttribute('href', `#/task/${id}`);
 
@@ -638,6 +727,9 @@ test.describe('projects', () => {
     const id = (await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } })).id;
     await relay.api(`/api/groups/${id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship v2' } });
     await page.goto(`${relay.base}/#/task/${id}`);
+    // Its sections in the page's order: its progress, what waits for the user, the tasks, then the board they share and
+    // the messages.
+    await expect(page.locator('.task-board h2')).toHaveText(['Project progress', 'For me to handle', 'Tasks', 'Board', 'Project messages']);
     await expect(page.getByRole('region', { name: 'Tasks', exact: true })).toContainText('No tasks yet. Choose New task');
     await expect(page.locator('.task-composer')).toHaveCount(0);
     await expect(page.getByText('Create a task to send project messages.')).toBeVisible();
@@ -674,6 +766,15 @@ test.describe('projects', () => {
     // For review: the direction and two chats, one left out, the other started, in the project.
     await newProject('Minesweeper', 'Build a minesweeper web game', /I look first/);
     await expect(plan).toContainText('The fake lead agent splits the work: the rules first, then the page.');
+    // Under what waits for the user, right above the tasks it proposes.
+    await expect(page.locator('.task-board h2')).toHaveText([
+      'Project progress',
+      'For me to handle',
+      'The lead member’s plan',
+      'Tasks',
+      'Board',
+      'Project messages',
+    ]);
     await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page']);
     await plan.getByText('First message').first().click();
     await expect(plan).toContainText('Write down the rules of the game');
@@ -683,6 +784,7 @@ test.describe('projects', () => {
     await expect(plan.locator('.task-depends-line')).toHaveCount(0);
     await plan.getByRole('button', { name: 'Start 1 task' }).click();
     await expect(plan).toHaveCount(0);
+    await showTaskList(page);
     await expect(page.locator('.task-thread')).toHaveCount(1);
     await expect(page.locator('.task-thread')).toContainText('Build the page');
     await expect(page.locator('.task-thread')).toContainText('Builds the game page from the rules');
@@ -802,10 +904,25 @@ test.describe('projects', () => {
     const chatUrl = page.url();
     const minesweeper = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
     await page.goto(`${relay.base}/#/task/${minesweeper}`);
+    // On the map the board opens on, the task's box says so, short: its whole note on hover and to a screen reader,
+    // which reads it once.
+    const box = page.locator('.task-map-node');
+    await expect(box).toHaveCount(1);
+    const unshared = box.locator('.task-map-unshared');
+    await expect(unshared.locator('span[aria-hidden]')).toHaveText('Unshared changes');
+    await expect(unshared).toHaveAttribute('title', 'Has changes not shared yet');
+    await expect(box).toHaveAccessibleName(/Has changes not shared yet/);
+    await expect(box).not.toHaveAccessibleName(/Unshared changes/);
+    await showTaskList(page);
     const row = page.locator('.task-thread');
     await expect(row).toHaveCount(1);
     await expect(row.locator('.task-share-row')).toContainText('Has changes not shared yet');
     await expect(row.getByRole('button', { name: 'Share with the project' })).toBeVisible();
+    // A page left open on the project's map sees the mark go once the chat shares, without a reload.
+    const board = await page.context().newPage();
+    await board.goto(`${relay.base}/#/task/${minesweeper}`);
+    await board.locator('.task-views').getByRole('radio', { name: 'Map', exact: true }).click();
+    await expect(board.locator('.task-map-node .task-map-unshared')).toHaveCount(1);
     await page.goto(chatUrl);
     notes = await finishedReply(page, 'Claude');
     await expect(notes.getByRole('button', { name: 'Apply to folder' })).toHaveCount(0);
@@ -816,12 +933,18 @@ test.describe('projects', () => {
     await notes.getByRole('button', { name: 'Share with the project' }).click();
     await expect(notes.locator('.changes-card [role="status"]')).toContainText('Shared with the project’s folder: 1 file');
     expect(existsSync(join(root, 'notes.md'))).toBe(true);
+    await expect(board.locator('.task-map-node')).toHaveCount(1);
+    await expect(board.locator('.task-map-node .task-map-unshared')).toHaveCount(0, { timeout: 10_000 });
+    await board.close();
 
     await page.goto(
       `${relay.base}/#/task/${(await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id}`,
     );
     await expect(page.locator('.task-message').filter({ hasText: 'Wrote the rules' })).toHaveCount(1);
-    // Shared: nothing left, so the row offers no share.
+    // Shared: nothing left, so the map (the view chosen last) says nothing, and the row offers no share.
+    await expect(box).toHaveCount(1);
+    await expect(box.locator('.task-map-unshared')).toHaveCount(0);
+    await showTaskList(page);
     await expect(page.locator('.task-thread')).toHaveCount(1);
     await expect(page.locator('.task-thread .task-share-row')).toHaveCount(0);
     await page.getByRole('button', { name: 'Files of “Minesweeper”' }).click();
@@ -862,7 +985,7 @@ test.describe('projects', () => {
     await expect(more).toBeVisible();
   });
 
-  test('the board can show its tasks as a map of which reached which, remembered in this browser, in one column where its columns do not fit', async ({
+  test('the board shows its tasks as a map of which reached which, or as a list, remembered in this browser, in one column where its columns do not fit', async ({
     page,
     relay,
   }) => {
@@ -878,6 +1001,13 @@ test.describe('projects', () => {
 
     await page.goto(`${relay.base}/#/task/${id}`);
     const views = page.getByRole('radiogroup', { name: 'Show tasks as' });
+    // The map first, and what the board opens on until the list is chosen, which this browser then keeps.
+    await expect(views.getByRole('radio')).toHaveText(['Map', 'List']);
+    await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
+    await expect(page.locator('.task-thread')).toHaveCount(0);
+    await views.getByRole('radio', { name: 'List' }).click();
+    await expect(page.locator('.task-thread')).toHaveCount(4);
+    await page.reload();
     await expect(views.getByRole('radio', { name: 'List' })).toBeChecked();
     await expect(page.locator('.task-thread')).toHaveCount(4);
     await views.getByRole('radio', { name: 'Map' }).click();
@@ -1000,9 +1130,9 @@ test.describe('projects', () => {
     expect(board.threads.find((th) => th.id === built)?.dependsOn).toEqual([chats.Research]);
     const title = board.threads.find((th) => th.id === built)!.title;
 
-    // On the map at once: a dotted line from Research, Plan apart; the legend says what dots are.
+    // On the map, which the board opens on, at once: a dotted line from Research, Plan apart; the legend says what dots are.
     await page.goto(`${relay.base}/#/task/${id}`);
-    await page.getByRole('radiogroup', { name: 'Show tasks as' }).getByRole('radio', { name: 'Map' }).click();
+    await expect(page.getByRole('radiogroup', { name: 'Show tasks as' }).getByRole('radio', { name: 'Map' })).toBeChecked();
     const map = page.getByRole('group', { name: 'Map of the tasks in "Launch"' });
     await expect(map.locator('.task-map-line.dotted')).toHaveCount(1);
     await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['Plan']);
@@ -1061,7 +1191,8 @@ test.describe('projects', () => {
       await sendInProject(relay, id, chats['市場研究']!, '競品定價已整理好 e2e:taskmsg=定位', 1);
       await page.goto(`${relay.base}/#/task/${id}`);
       const views = page.getByRole('radiogroup', { name: '任務的顯示方式' });
-      await views.getByRole('radio', { name: '關聯圖' }).tap();
+      await expect(views.getByRole('radio')).toHaveText(['關聯圖', '列表']);
+      await expect(views.getByRole('radio', { name: '關聯圖' })).toBeChecked();
       const map = page.getByRole('group', { name: '專案「產品化」的任務關聯圖' });
       await expect(map).toHaveClass(/\bstack\b/);
       await expect(map.locator('.task-map-line')).toHaveCount(1);
@@ -1071,8 +1202,8 @@ test.describe('projects', () => {
       await expect(details.getByRole('link', { name: '定位', exact: true })).toBeInViewport();
       await expect(details.locator('.task-map-relations li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
       for (const control of [
-        views.getByRole('radio', { name: '列表' }),
         views.getByRole('radio', { name: '關聯圖' }),
+        views.getByRole('radio', { name: '列表' }),
         mapNode(page, '市場研究'),
         mapNode(page, '定位'),
         details.getByRole('link', { name: '定位', exact: true }),
@@ -1112,9 +1243,13 @@ test.describe('projects', () => {
       await expect.poll(() => groupOf(relay, chat)).toBe(group.id);
 
       await page.goto(`${relay.base}/#/task/${group.id}`);
+      await showTaskList(page, '列表');
       await expect(page.locator('.task-thread')).toHaveCount(1);
       await expect(page.getByRole('heading', { name: '任務', exact: true })).toBeVisible();
       const nav = page.getByRole('navigation', { name: '專案頁區段' });
+      // The shortcuts in the order of the page's sections: the tasks before the board.
+      await expect(nav.getByRole('button')).toHaveText(['總覽', '待處理', '任務', '看板', '訊息']);
+      await expect(page.locator('.task-board h2')).toHaveText(['專案進度', '待我處理', '任務', '看板', '專案訊息']);
       for (const [label, heading] of [
         ['訊息', '專案訊息'],
         ['任務', '任務'],

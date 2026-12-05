@@ -1,5 +1,5 @@
 import type { DependsGraph } from '../shared/taskDepends';
-import type { ConversationSummary, TaskCard, TaskLink } from '../shared/types';
+import type { ConversationSummary, TaskCard, TaskLink, TaskThread } from '../shared/types';
 
 /*
  * The project board's map of tasks (`components/TaskMap.tsx`, design 10.8): how a project's tasks reach each
@@ -27,6 +27,15 @@ export interface TaskRelation {
   /** When the first and the latest of it happened. */
   first: number;
   last: number;
+}
+
+/**
+ * Whether a task's team holds changes not shared with the project yet: its row in the list says so beside Share with
+ * the project, and its box in the map with a short mark. Only a task in the project's folder has any, and only once it
+ * is known (`unshared` absent: a chat from before it was kept, which the row still offers to share).
+ */
+export function hasUnshared(thread: Pick<TaskThread, 'folder' | 'unshared'> | undefined): boolean {
+  return Boolean(thread?.folder && thread.unshared);
 }
 
 /**
@@ -435,12 +444,12 @@ const viewStorage = (): ViewStorage | undefined => {
   }
 };
 
-/** The view the board's tasks show in: the last one chosen in this browser, else the list. */
+/** The view the board's tasks show in: the last one chosen in this browser, else the map. */
 export function lastTaskView(store: ViewStorage | undefined = viewStorage()): TaskView {
   try {
-    return store?.getItem(TASK_VIEW_KEY) === 'map' ? 'map' : 'list';
+    return store?.getItem(TASK_VIEW_KEY) === 'list' ? 'list' : 'map';
   } catch {
-    return 'list';
+    return 'map';
   }
 }
 

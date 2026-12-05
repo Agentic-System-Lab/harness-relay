@@ -4,6 +4,7 @@ import {
   APPS_ITEMS,
   CATEGORY_SECTIONS,
   LIBRARY_ITEMS,
+  PROJECT_SECTIONS,
   SETTINGS_CATEGORIES,
   SETTINGS_SECTIONS,
   categoryOf,
@@ -31,6 +32,21 @@ describe('client routes', () => {
     expect(routeFromHash('#/c/abc/')).toEqual({ page: 'chat', id: 'abc' });
     expect(routeFromHash('#/c/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/schedule')).toEqual({ page: 'schedule' });
+    // A project's page, or the page at one of its sections (a reply's Board link); an unknown one, or its
+    // overview, opens the page at its top.
+    expect(routeFromHash('#/task/g1')).toEqual({ page: 'task', id: 'g1' });
+    expect(routeFromHash('#/task/g1/board')).toEqual({ page: 'task', id: 'g1', section: 'board' });
+    expect(routeFromHash('#/task/g1/threads')).toEqual({ page: 'task', id: 'g1', section: 'threads' });
+    expect(routeFromHash('#/task/g1/overview')).toEqual({ page: 'task', id: 'g1' });
+    expect(routeFromHash('#/task/g1/nope')).toEqual({ page: 'task', id: 'g1' });
+    expect(routeFromHash('#/task/g%201/board')).toEqual({ page: 'task', id: 'g 1', section: 'board' });
+    // A trailing slash or more after the section: the page's top; a slash inside the id stays in it.
+    expect(routeFromHash('#/task/g1/')).toEqual({ page: 'task', id: 'g1' });
+    expect(routeFromHash('#/task/g1/board/x')).toEqual({ page: 'task', id: 'g1' });
+    expect(routeFromHash('#/task/a%2Fb/board')).toEqual({ page: 'task', id: 'a/b', section: 'board' });
+    expect(hashFor({ page: 'task', id: 'a/b', section: 'board' })).toBe('#/task/a%2Fb/board');
+    expect(routeFromHash('#/task//board')).toEqual({ page: 'home' });
+    expect(routeFromHash('#/task/%E0%A4%A/board')).toEqual({ page: 'home' });
     expect(routeFromHash('#/settings')).toEqual({ page: 'settings' });
     expect(routeFromHash('#/settings/tools')).toEqual({ page: 'settings', section: 'tools' });
     expect(routeFromHash('#/settings/codex')).toEqual({ page: 'settings', section: 'codex' });
@@ -45,6 +61,8 @@ describe('client routes', () => {
       '#/schedule',
       '#/c/abc',
       '#/c/abc/msg-1',
+      '#/task/g1',
+      ...PROJECT_SECTIONS.filter((s) => s !== 'overview').map((s) => `#/task/g1/${s}`),
       '#/settings',
       ...SETTINGS_SECTIONS.map((s) => `#/settings/${s}`),
     ]) {

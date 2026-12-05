@@ -636,7 +636,7 @@ export function SidebarGroups({
               </span>
             </button>
             {project ? (
-              <a className="group-link" href={`#/task/${encodeURIComponent(group.id)}`} aria-label={t.taskGroup.openBoard(group.name)}>
+              <a className="group-link" href={`#/task/${encodeURIComponent(group.id)}`} aria-label={t.taskGroup.openProject(group.name)}>
                 <span className="group-task" aria-hidden>
                   <BoardIcon size={14} />
                 </span>

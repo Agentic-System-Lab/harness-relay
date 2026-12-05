@@ -540,7 +540,8 @@ function ScheduleCard({
 
 /**
  * What a reply did in its task group: the messages it sent other threads (or why one was not sent), the
- * cards it added or moved, and what it said this thread handles; a link to the task's board.
+ * cards it added or moved, and what it said this thread handles; a link to the project's board (its page, opened at
+ * the Board section).
  */
 function TaskPartCard({ part }: { part: TaskPart }) {
   const t = useT();
@@ -552,7 +553,7 @@ function TaskPartCard({ part }: { part: TaskPart }) {
         <BoardIcon size={15} />
         <span>{p.title(part.name)}</span>
         {part.groupId && (
-          <a className="task-part-board" href={hashFor({ page: 'task', id: part.groupId })}>
+          <a className="task-part-board" href={hashFor({ page: 'task', id: part.groupId, section: 'board' })}>
             {p.openBoard}
           </a>
         )}
