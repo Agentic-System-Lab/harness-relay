@@ -118,6 +118,13 @@ export default defineConfig({
     // Startup chunks are checked by startupChunkLimit; this only has to fit Mermaid's lazy chunks.
     chunkSizeWarningLimit: 2000,
     rolldownOptions: {
+      checks: {
+        // Rolldown's PLUGIN_TIMINGS report fires on a build over 3 s whose link stage is under a hundredth of
+        // the rest: here, a build slowed by its machine (24 s on a busy one, its link stage still short), not by
+        // plugins. The JavaScript callbacks take a fraction of a second of the usual 1–2.5 s build, and what
+        // the report names (pdf.js's CMaps and fonts, one `?url` asset each) cannot be timed anyway.
+        bundlerTimings: false,
+      },
       output: {
         codeSplitting: {
           // Libraries the page loads at startup, each in its own chunk: they change less often than
