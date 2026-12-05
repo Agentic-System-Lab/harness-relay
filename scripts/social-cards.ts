@@ -67,6 +67,30 @@ export function stampPages(lang: CardLang, url: string, folder = join(ROOT, 'sit
   return changed;
 }
 
+/** The share links' Worker, which shows the website's card for a share without one of its own (SITE_CARD_VERSIONS). */
+export const SHARE_LINKS = join(ROOT, 'share-link', 'link.ts');
+
+/** Writes the version in `url` for the card of `lang` into the share links' SITE_CARD_VERSIONS. Returns whether it changed. */
+export function stampShareLinks(lang: CardLang, url: string, file = SHARE_LINKS): boolean {
+  const version = /\?v=([0-9a-f]+)$/.exec(url)?.[1];
+  if (!version) return false;
+  const key = lang === 'en' ? 'en' : `'${lang}'`;
+  const code = readFileSync(file, 'utf8');
+  // `<key>: '<version>'` inside SITE_CARD_VERSIONS' one line: plain text, no version in a pattern.
+  const lines = code.split('\n');
+  const line = lines.findIndex((l) => l.startsWith('export const SITE_CARD_VERSIONS'));
+  if (line < 0) return false;
+  const at = lines[line]!.indexOf(`${key}: '`);
+  if (at < 0) return false;
+  const from = at + key.length + 3;
+  const to = lines[line]!.indexOf("'", from);
+  lines[line] = lines[line]!.slice(0, from) + version + lines[line]!.slice(to);
+  const next = lines.join('\n');
+  if (next === code) return false;
+  writeFileSync(file, next);
+  return true;
+}
+
 /** What a card says: who the page is for, its headline, its sentence, the question in its ask box, and its result and decision cards' words. */
 export interface CardText {
   reader: string;
@@ -187,6 +211,7 @@ export async function drawCards(
       // Into the site's own folder: the pages name the card by its new address.
       const url = cardUrl(lang, png);
       said[lang] = { ...text, url, pages: resolve(out) === MEDIA ? stampPages(lang, url) : [] };
+      if (resolve(out) === MEDIA && stampShareLinks(lang, url)) said[lang].pages.push(relative(ROOT, SHARE_LINKS));
       await context.close();
     }
   } finally {

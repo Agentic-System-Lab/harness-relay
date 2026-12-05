@@ -34,10 +34,32 @@ export const CARD_MARK = [
   [23, 23, 5, '#7c5cff'],
 ] as const;
 
-/** Where a line of text may break: after each word (Intl.Segmenter's, which knows Chinese words), else after each character. */
+/** Marks a line never starts with (closing brackets and quotes, stops, commas…), in English and Chinese. */
+const CLOSES = /^[\p{Pe}\p{Pf}.,:;!?%…‥、。，．：；！？]+$/u;
+/** Marks a line never ends with (opening brackets and quotes). */
+const OPENS = /^[\p{Ps}\p{Pi}]+$/u;
+
+/**
+ * Where a line of text may break: after each word (Intl.Segmenter's, which knows Chinese words), else after
+ * each character; a closing mark kept with what it closes, an opening one with what it opens.
+ */
 function pieces(text: string): string[] {
-  if (typeof Intl.Segmenter !== 'function') return Array.from(text);
-  return Array.from(new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text), (s) => s.segment);
+  const split =
+    typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text), (s) => s.segment)
+      : Array.from(text);
+  const out: string[] = [];
+  let opening = '';
+  for (const piece of split) {
+    if (CLOSES.test(piece) && out.length && !opening) out[out.length - 1] += piece;
+    else if (OPENS.test(piece)) opening += piece;
+    else {
+      out.push(opening + piece);
+      opening = '';
+    }
+  }
+  if (opening) out.push(opening);
+  return out;
 }
 
 /**

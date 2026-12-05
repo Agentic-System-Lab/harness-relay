@@ -22,7 +22,7 @@ import {
   anchorPlan,
   byteLength,
   fileLinkRoom,
-  keepImages,
+  fitSharePage,
   linkedFileRefs,
   type ShareAnchor,
   messageElements,
@@ -480,7 +480,7 @@ export async function sharePage(o: {
   // What link previews show of the page (the share links read it): what it is, and its card.
   const description = shareSummary(range, t.share.page);
   const colours = getComputedStyle(document.documentElement);
-  let card = drawShareCard({
+  const drawn = drawShareCard({
     title: o.title,
     label: t.share.page.card,
     shared: sharedOn,
@@ -488,41 +488,33 @@ export async function sharePage(o: {
     lang: o.lang,
     font: getComputedStyle(document.body).fontFamily || 'sans-serif',
   });
-  const doc = () => shareDocument({ lang: o.lang, title: o.title, css, body: page.outerHTML, icon, description, card });
-  let base = byteLength(doc());
-  // A page that fits only without its card goes without it: previews then show the website's.
-  if (base > limit && card) {
-    card = undefined;
-    base = byteLength(doc());
-  }
+  const doc = (withCard: boolean) =>
+    shareDocument({ lang: o.lang, title: o.title, css, body: page.outerHTML, icon, description, card: withCard ? drawn : undefined });
+  const base = byteLength(doc(false));
   if (base > limit) throw new ShareTooLargeError(base + room);
 
+  // The images first, as if there were no card; the card only in the room they leave (fitSharePage()).
   const loaded = await Promise.all(sources.map(load));
-  let encoded: (string | undefined)[] = [];
-  let step = 0;
-  for (; step < IMAGE_STEPS.length; step++) {
-    encoded = loaded.map((img) => (img ? encode(img, IMAGE_STEPS[step]!) : undefined));
-    const total = encoded.reduce((sum, e) => sum + (e?.length ?? 0), base);
-    if (total <= limit) break;
-  }
-  step = Math.min(step, IMAGE_STEPS.length - 1);
-  const keep =
-    keepImages(
-      base,
-      encoded.map((e) => e?.length),
-      limit,
-    ) ?? [];
+  const encodedAt: (string | undefined)[][] = [];
+  const fit = fitSharePage({
+    base,
+    card: drawn ? byteLength(doc(true)) - base : 0,
+    steps: IMAGE_STEPS.length,
+    sizesAt: (step) => (encodedAt[step] = loaded.map((img) => (img ? encode(img, IMAGE_STEPS[step]!) : undefined))).map((e) => e?.length),
+    limit,
+  })!;
+  const encoded = encodedAt[fit.step]!;
   let dropped = 0;
   images.forEach((img, i) => {
     const data = encoded[i];
-    if (keep[i] && data) {
+    if (fit.keep[i] && data) {
       img.setAttribute('src', data);
     } else {
       dropped++;
       img.replaceWith(placeholder(t.share.page.image(img.alt)));
     }
   });
-  const html = doc();
+  const html = doc(fit.card);
   if (byteLength(html) > limit) throw new ShareTooLargeError(byteLength(html) + room);
-  return { html, shrunk: step > 0 && images.length > dropped, dropped };
+  return { html, shrunk: fit.step > 0 && images.length > dropped, dropped };
 }

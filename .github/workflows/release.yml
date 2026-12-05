@@ -219,6 +219,18 @@ jobs:
           if (error) { console.error('::error::' + error); process.exit(1); }
           console.log('The app will download its updates from ' + source.value.repo + (source.value.token ? ', with the read token.' : ', without a token.'));"
 
+      # Share gives a share link (share.harnessrelay.app, SHARE_LINK_URL in src/shared/share.ts), answered
+      # by a Cloudflare Worker deployed by hand (share-link/; developer guide, Releasing, "The share
+      # links"): a release whose Worker is not there would give out a link that leads nowhere for every
+      # conversation shared. Its own address answers with the website.
+      - name: Check that the share links answer
+        run: |
+          answer=$(curl -sS -o /dev/null --max-time 30 -w '%{http_code} %{redirect_url}' https://share.harnessrelay.app/ || true)
+          if [ "$answer" != "302 https://harnessrelay.app/" ]; then
+            echo "::error::https://share.harnessrelay.app/ answered '$answer', not a redirect to https://harnessrelay.app/: deploy the share links' Worker first (npx wrangler deploy --config share-link/wrangler.toml)."
+            exit 1
+          fi
+
       - name: Install
         run: npm ci
 

@@ -11,16 +11,18 @@
 // preview fetcher known to run scripts (Apple's, which says it is facebookexternalhit) gets the page
 // without it. Only a page that says Harness Relay made it (`<meta name="generator">`) lends its words:
 // any other gist, one not there, or GitHub out of reach gets the page of a shared conversation in
-// general, and the viewer says what it can show.
+// general, and the viewer says what it can show (a gist not under that owner may have a renamed owner,
+// which the viewer finds through GitHub's API: so it is not said to be gone).
 //
 // GET /<owner>/<id>/card.png: the page's card (`<meta name="share-card">`, a PNG drawn in the browser
 // when it was shared, src/web/shareCard.ts), checked to be a PNG of 1200×630 and no larger than
 // CARD_MAX_BYTES. A page without one previews with the website's own card.
 //
 // It keeps nothing: no storage, and no logs (its wrangler.toml turns Workers Logs off), since the path
-// is a secret gist's address. Tested in test/share-link.test.ts; the entry point is worker.ts.
+// is a secret gist's address. Whatever a gist holds, its work is linear in what it reads (at most
+// HEAD_BYTES): any GitHub account can make a gist and ask for its link. Tested in test/share-link.test.ts; the entry point is worker.ts.
 
-import { isSharedPage, langOf, rawUrl, WORDS } from '../site/assets/share.js';
+import { isSharedPage, langOf, rawUrl } from '../site/assets/share.js';
 import { gistOfPath, shareViewerUrl, type SharedGist } from '../src/shared/share';
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
@@ -41,6 +43,16 @@ export const CARD_SIZE = { width: 1200, height: 630 };
 /** How long GitHub may take before the page goes without its words. */
 export const GITHUB_TIMEOUT_MS = 5000;
 
+/** The most of a title or description read before it is cut (each is cut far shorter, as a reader counts). */
+const TEXT_READ = 4000;
+
+/**
+ * The website's social cards' versions, a digest of each picture as the pages name it (`og-<lang>.png?v=…`):
+ * a card drawn again is a new address, which previews fetch anew. scripts/social-cards.ts writes them here
+ * as it writes them into the pages (test/share-link.test.ts checks they are the cards' own).
+ */
+export const SITE_CARD_VERSIONS: Record<Lang, string> = { en: 'c489e6c624', 'zh-TW': '958f0c0958' };
+
 /** The start of a card's data URL (SHARE_CARD_PREFIX in src/web/share.ts). */
 const CARD_PREFIX = 'data:image/png;base64,';
 
@@ -53,12 +65,21 @@ const TITLE_END = ' · Harness Relay';
  * here because a page for previews never needs to send them on.
  */
 export const PREVIEW_AGENT =
-  /(?:bot|crawler|spider)\b|facebookexternalhit|facebot|whatsapp|preview|embedly|iframely|line-poker|kakaotalk-scrap|cardyb|google-pagerenderer|mastodon|misskey|pleroma/i;
+  /(?:bot|crawler|spider)(?:[/;)-]|\s*\(|$)|facebookexternalhit|facebot|whatsapp|preview|embedly|iframely|line-poker|kakaotalk-scrap|cardyb|google-pagerenderer|mastodon|misskey|pleroma/i;
+// A bot names itself as a product (`Googlebot/2.1`, `Slackbot-LinkExpanding`, `TelegramBot (like TwitterBot)`):
+// "bot" then its version, a dash, a bracket or the end; never a word of a phone's name (`CUBOT X50`).
 
 /** The page's words, in its two languages. */
 export const LINK_WORDS: Record<
   Lang,
-  { title: string; about(owner?: string): string; opening(title?: string): string; open: string; cardAlt(title: string): string }
+  {
+    title: string;
+    about(owner?: string): string;
+    opening(title?: string): string;
+    open: string;
+    cardAlt(title: string): string;
+    siteAlt: string;
+  }
 > = {
   en: {
     title: 'Shared conversation',
@@ -66,6 +87,7 @@ export const LINK_WORDS: Record<
     opening: (title) => (title ? `Opening “${title}”…` : 'Opening the shared conversation…'),
     open: 'Open the shared conversation',
     cardAlt: (title) => `${title}, a conversation shared from Harness Relay`,
+    siteAlt: 'Harness Relay: a team of AI agents on your computer',
   },
   'zh-TW': {
     title: '分享的對話',
@@ -73,12 +95,13 @@ export const LINK_WORDS: Record<
     opening: (title) => (title ? `正在打開「${title}」…` : '正在打開分享的對話…'),
     open: '打開分享的對話',
     cardAlt: (title) => `「${title}」，從 Harness Relay 分享的對話`,
+    siteAlt: 'Harness Relay：在你電腦上的 AI agent 團隊',
   },
 };
 
-/** The website's card in a language (`site/assets/media/og-<lang>.png`), for a page without one of its own. */
+/** The website's card in a language (`site/assets/media/og-<lang>.png`, by its version), for a page without one of its own. */
 export function siteCard(lang: Lang): string {
-  return `${SITE}assets/media/og-${lang}.png`;
+  return `${SITE}assets/media/og-${lang}.png?v=${SITE_CARD_VERSIONS[lang]}`;
 }
 
 /** What a path asks for: a share's page or its card, the website (`/`), or nothing here. */
@@ -145,18 +168,37 @@ function attributes(tag: string): Map<string, string> {
   return found;
 }
 
-/** Reads `html`'s start: the first of each, before its head ends. */
+/**
+ * The start tags named `name` in `head`, as written, in order: each from its `<name` to the first `>` after
+ * it. A tag that never ends ends the search, so that a page of unclosed tags costs one pass, not one for each.
+ */
+function* tags(head: string, name: string): Generator<{ tag: string; end: number }> {
+  const start = new RegExp(`<${name}(?=[\\s/>])`, 'gi');
+  for (let m = start.exec(head); m; m = start.exec(head)) {
+    const end = head.indexOf('>', m.index) + 1;
+    if (end === 0) return;
+    yield { tag: head.slice(m.index, end), end };
+    start.lastIndex = end;
+  }
+}
+
+/** Reads `html`'s start: the first of each, before its head ends. Linear in its length, whatever it holds. */
 export function headOf(html: string): Head {
-  const end = html.search(/<\/head\s*>|<body[\s>]/i);
+  const end = html.search(/<\/head[\s>]|<body[\s>]/i);
   const head = end < 0 ? html : html.slice(0, end);
   const out: Head = {};
-  const root = /<html\b[^>]*>/i.exec(head);
-  const lang = root ? attributes(root[0]).get('lang') : undefined;
-  if (lang) out.lang = lang;
-  const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(head);
-  if (title) out.title = decodeEntities(title[1]!);
-  for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
-    const a = attributes(m[0]);
+  for (const { tag } of tags(head, 'html')) {
+    const lang = attributes(tag).get('lang');
+    if (lang) out.lang = lang;
+    break;
+  }
+  for (const { end: from } of tags(head, 'title')) {
+    const close = head.slice(from).search(/<\/title[\s>]/i);
+    if (close >= 0) out.title = decodeEntities(head.slice(from, from + Math.min(close, TEXT_READ)));
+    break;
+  }
+  for (const { tag } of tags(head, 'meta')) {
+    const a = attributes(tag);
     const content = a.get('content');
     if (content === undefined) continue;
     const name = a.get('name')?.toLowerCase();
@@ -169,7 +211,7 @@ export function headOf(html: string): Head {
 
 /** The conversation's title, from its page's: without the name Harness Relay adds, on one line, not too long. */
 export function titleOf(head: Head): string | undefined {
-  let title = oneLine(head.title ?? '');
+  let title = oneLine((head.title ?? '').slice(0, TEXT_READ));
   // An empty title is written " · Harness Relay", read on one line as "· Harness Relay".
   if (title.endsWith(TITLE_END)) title = title.slice(0, -TITLE_END.length).trim();
   else if (title === TITLE_END.trim()) title = '';
@@ -178,29 +220,43 @@ export function titleOf(head: Head): string | undefined {
 
 /** The page's description, on one line, not too long. */
 export function descriptionOf(head: Head): string | undefined {
-  const text = oneLine(head.description ?? '');
+  const text = oneLine((head.description ?? '').slice(0, TEXT_READ));
   return text ? clip(text, 300) : undefined;
 }
 
-/** The card's PNG: only base64 of a PNG of CARD_SIZE, no larger than CARD_MAX_BYTES. */
-export function cardOf(head: Head): Uint8Array<ArrayBuffer> | undefined {
-  const url = head.card;
-  if (!url?.startsWith(CARD_PREFIX)) return undefined;
-  const data = url.slice(CARD_PREFIX.length);
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || (data.length * 3) / 4 > CARD_MAX_BYTES + 3) return undefined;
-  let bytes: Uint8Array<ArrayBuffer>;
+/** The bytes of base64 `data` (undefined when it is not base64). */
+function decodeBase64(data: string): Uint8Array<ArrayBuffer> | undefined {
   try {
-    bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The card's base64, when the page has one: only base64 of a PNG of CARD_SIZE, no larger than CARD_MAX_BYTES.
+ * Its signature and size are read from its first bytes alone; a page's own preview needs no more of it.
+ */
+export function cardData(head: Head): string | undefined {
+  const url = head.card;
+  if (!url?.startsWith(CARD_PREFIX)) return undefined;
+  const data = url.slice(CARD_PREFIX.length);
+  if (data.length < 44 || (data.length * 3) / 4 > CARD_MAX_BYTES + 3 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return undefined;
+  // The signature, then the first chunk, IHDR: its width and height, big-endian (33 bytes, 44 characters).
+  const start = decodeBase64(data.slice(0, 44));
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (bytes.length < 33 || bytes.length > CARD_MAX_BYTES || signature.some((b, i) => bytes[i] !== b)) return undefined;
-  // The first chunk is IHDR: its width and height, big-endian.
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const ihdr = String.fromCharCode(...bytes.slice(12, 16));
+  if (!start || signature.some((b, i) => start[i] !== b)) return undefined;
+  const view = new DataView(start.buffer);
+  const ihdr = String.fromCharCode(...start.slice(12, 16));
   if (ihdr !== 'IHDR' || view.getUint32(16) !== CARD_SIZE.width || view.getUint32(20) !== CARD_SIZE.height) return undefined;
-  return bytes;
+  return data;
+}
+
+/** The card's PNG, whole, for its own address: as cardData() checks it. */
+export function cardOf(head: Head): Uint8Array<ArrayBuffer> | undefined {
+  const data = cardData(head);
+  const bytes = data === undefined ? undefined : decodeBase64(data);
+  return bytes && bytes.length >= 33 && bytes.length <= CARD_MAX_BYTES ? bytes : undefined;
 }
 
 /** What the gist's page could be read as: its head, not there, or GitHub failing (or out of reach). */
@@ -238,8 +294,10 @@ export async function readHead(gist: Required<SharedGist>, fetcher: Fetcher): Pr
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
+      // Only what came, and the end of what came before (a tag may begin there): one pass in all.
+      const from = Math.max(0, text.length - 8);
       text += decoder.decode(value.slice(0, Math.max(0, value.byteLength - Math.max(0, bytes - HEAD_BYTES))), { stream: true });
-      if (bytes >= HEAD_BYTES || /<\/head\s*>|<body[\s>]|<style[\s>]/i.test(text)) break;
+      if (bytes >= HEAD_BYTES || /<\/head[\s>]|<body[\s>]|<style[\s>]/i.test(text.slice(from))) break;
     }
   } catch {
     return { kind: 'failed' };
@@ -263,7 +321,6 @@ export interface Preview {
   /** The share's link, and the viewer's address it leads to. */
   url: string;
   viewer: string;
-  status: number;
   /** How long previews and browsers may keep it (seconds; 0: not at all). */
   maxAge: number;
 }
@@ -276,24 +333,25 @@ function askedLang(request: Request): Lang {
 /** The preview of a share: from its page's head when it is Harness Relay's, else in general. */
 export function previewOf(gist: SharedGist, read: Read | undefined, link: string, request: Request): Preview {
   const viewer = shareViewerUrl(gist.owner, gist.id);
-  const general = (lang: Lang, status = 200, maxAge = 300): Preview => ({
+  const general = (lang: Lang, maxAge = 300): Preview => ({
     lang,
-    description: status === 404 ? WORDS[lang].gone : LINK_WORDS[lang].about(gist.owner),
+    description: LINK_WORDS[lang].about(gist.owner),
     image: siteCard(lang),
     ownCard: false,
     url: link,
     viewer,
-    status,
     maxAge,
   });
   if (!read) return general(askedLang(request));
-  if (read.kind === 'notFound') return general(askedLang(request), 404, 60);
-  if (read.kind === 'failed') return general(askedLang(request), 200, 0);
+  // Not under that owner: gone, or its owner renamed (GitHub's raw files answer 404 for the old name), which
+  // the viewer finds through GitHub's API; it says which. Kept a minute only, as either can change.
+  if (read.kind === 'notFound') return general(askedLang(request), 60);
+  if (read.kind === 'failed') return general(askedLang(request), 0);
   const head = read.head;
   const lang = langOf(head.lang || askedLang(request));
   // Only a page Harness Relay made lends its words: the viewer shows no other.
   if (!isSharedPage(head.generator)) return general(lang);
-  const card = cardOf(head) !== undefined;
+  const card = cardData(head) !== undefined;
   return {
     lang,
     title: titleOf(head),
@@ -302,7 +360,6 @@ export function previewOf(gist: SharedGist, read: Read | undefined, link: string
     ownCard: card,
     url: link,
     viewer,
-    status: 200,
     maxAge: 300,
   };
 }
@@ -352,12 +409,13 @@ export function previewPage(p: Preview, goOn: boolean): string {
     meta('property', 'og:image:type', 'image/png'),
     meta('property', 'og:image:width', String(CARD_SIZE.width)),
     meta('property', 'og:image:height', String(CARD_SIZE.height)),
-    meta('property', 'og:image:alt', words.cardAlt(title)),
+    meta('property', 'og:image:alt', p.ownCard ? words.cardAlt(title) : words.siteAlt),
     meta('name', 'twitter:card', 'summary_large_image'),
     meta('name', 'twitter:title', title),
     meta('name', 'twitter:description', p.description),
     meta('name', 'twitter:image', p.image),
-    meta('name', 'theme-color', '#ffffff'),
+    '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#212121" media="(prefers-color-scheme: dark)">',
     `<link rel="icon" href="${SITE}favicon.svg" type="image/svg+xml">`,
     '<style>',
     ':root{color-scheme:light dark;--bg:#fff;--text:#18181b;--muted:#71717a;--border:#e4e4e7}',
@@ -430,7 +488,7 @@ export async function handle(request: Request, fetcher: Fetcher): Promise<Respon
   const goOn = !PREVIEW_AGENT.test(request.headers.get('User-Agent') ?? '');
   const html = previewPage(preview, goOn);
   return new Response(body(html), {
-    status: preview.status,
+    status: 200,
     headers: baseHeaders({
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': `default-src 'none'; script-src ${await scriptHash()}; style-src 'unsafe-inline'; img-src ${SITE}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,

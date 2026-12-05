@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   askOf,
+  cardData,
   cardOf,
   CARD_MAX_BYTES,
   decodeEntities,
@@ -15,10 +19,11 @@ import {
   readHead,
   siteCard,
   titleOf,
+  descriptionOf,
   type Fetcher,
 } from '../share-link/link';
 import * as entry from '../share-link/worker';
-import { WORDS } from '../site/assets/share.js';
+import { cardUrl as siteCardUrl, stampShareLinks } from '../scripts/social-cards';
 import { SHARE_LINK_URL, shareLinkUrl, shareViewerUrl } from '../src/shared/share';
 import { SHARE_CARD_PREFIX, shareDocument } from '../src/web/share';
 
@@ -124,6 +129,7 @@ describe('what a path asks for', () => {
   it("is a share's page by its gist's owner and id, or its id alone, or that page's card", () => {
     expect(askOf(`/${OWNER}/${ID}`)).toEqual({ kind: 'page', gist: { owner: OWNER, id: ID } });
     expect(askOf(`/${OWNER}/${ID}/`)).toEqual({ kind: 'page', gist: { owner: OWNER, id: ID } });
+    expect(askOf(`/${ID}/`)).toEqual({ kind: 'page', gist: { id: ID } });
     expect(askOf(`/${ID}`)).toEqual({ kind: 'page', gist: { id: ID } });
     expect(askOf(`/${OWNER}/${ID}/card.png`)).toEqual({ kind: 'card', gist: { owner: OWNER, id: ID } });
     expect(askOf('/')).toEqual({ kind: 'home' });
@@ -147,6 +153,26 @@ describe('what a path asks for', () => {
   });
 });
 
+describe("the website's card", () => {
+  it('is named by its version, the digest of the picture the pages name, which scripts/social-cards.ts writes here too', () => {
+    expect(siteCard('en')).toBe(siteCardUrl('en'));
+    expect(siteCard('zh-TW')).toBe(siteCardUrl('zh-TW'));
+    const dir = mkdtempSync(join(tmpdir(), 'share-link-'));
+    try {
+      const file = join(dir, 'link.ts');
+      const code =
+        "// SITE_CARD_VERSIONS\nexport const SITE_CARD_VERSIONS: Record<Lang, string> = { en: 'c489e6c624', 'zh-TW': '958f0c0958' };\n";
+      writeFileSync(file, code);
+      expect(stampShareLinks('zh-TW', 'https://harnessrelay.app/assets/media/og-zh-TW.png?v=0123456789', file)).toBe(true);
+      expect(stampShareLinks('en', 'https://harnessrelay.app/assets/media/og-en.png?v=abcdef0123', file)).toBe(true);
+      expect(readFileSync(file, 'utf8')).toBe(code.replace('c489e6c624', 'abcdef0123').replace('958f0c0958', '0123456789'));
+      expect(stampShareLinks('en', 'https://harnessrelay.app/assets/media/og-en.png?v=abcdef0123', file)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the start of a shared page', () => {
   it('says its language, that Harness Relay made it, its title, description and card, as the app writes them', () => {
     const head = headOf(page({ title: 'A "quoted" <title> & more', description: 'Codex answered: is 1 < 2 & "so"?' }));
@@ -158,6 +184,28 @@ describe('the start of a shared page', () => {
       card: cardUrl(),
     });
     expect(titleOf(head)).toBe('A "quoted" <title> & more');
+  });
+
+  it('is read in one pass, whatever a gist holds: tags that never end, titles that never close, a title of the whole page', () => {
+    const size = HEAD_BYTES;
+    for (const hostile of [
+      '<meta'.repeat(size / 5),
+      '<html'.repeat(size / 5),
+      '<title>'.repeat(size / 7),
+      '<meta a="'.repeat(size / 9),
+      `<meta ${'a="b" '.repeat(size / 6)}`,
+      `<title>${'字'.repeat(size / 3)}`,
+      `<title>${'&amp;'.repeat(size / 5)}</title>`,
+      `<meta name="description" content="${'x '.repeat(size / 2)}">`,
+    ]) {
+      const started = performance.now();
+      const head = headOf(hostile);
+      titleOf(head);
+      descriptionOf(head);
+      expect(performance.now() - started, hostile.slice(0, 12)).toBeLessThan(1500);
+    }
+    // What is read of a title or a description is bounded before it is measured as a reader counts.
+    expect(titleOf({ title: `${'字'.repeat(HEAD_BYTES)} · Harness Relay` })).toBe(`${'字'.repeat(199)}…`);
   });
 
   it('is read only before the page’s body: a <meta> in a reply is not the page’s', () => {
@@ -182,6 +230,16 @@ describe('the start of a shared page', () => {
 describe('the card', () => {
   it('is a PNG of 1200×630 the page holds as base64', () => {
     expect(Buffer.from(cardOf({ card: cardUrl() })!)).toEqual(CARD);
+    expect(cardData({ card: cardUrl() })).toBe(CARD.toString('base64'));
+  });
+
+  it('is told from its first bytes for a preview, and decoded whole only for its own address', () => {
+    // The same size and signature, then bytes that are base64 but do not decode (padding inside): the page
+    // names it, and its address refuses it.
+    const start = CARD.toString('base64').slice(0, 44);
+    const broken = { card: `${SHARE_CARD_PREFIX}${start}AAAA=AAA` };
+    expect(cardData({ card: `${SHARE_CARD_PREFIX}${start}` })).toBe(start);
+    expect(cardData(broken)).toBeUndefined();
   });
 
   it('is nothing else: another type, size or file, not base64, too large', () => {
@@ -285,6 +343,9 @@ describe('a share link’s page', () => {
       'Mozilla/5.0 (compatible; Googlebot/2.1)',
       'SkypeUriPreview Preview/0.5',
       'facebookexternalhit/1.1;line-poker/1.0',
+      'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)',
+      'Twitterbot/1.0',
+      'Mozilla/5.0 (compatible; YandexBot/3.0)',
     ])
       expect(PREVIEW_AGENT.test(ua), ua).toBe(true);
     for (const ua of [
@@ -292,6 +353,9 @@ describe('a share link’s page', () => {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Line/14.0.0',
       'Mozilla/5.0 (Linux; Android 14; CUBOT_X30) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+      // A phone whose name has "bot" as a word of it.
+      'Mozilla/5.0 (Linux; Android 13; CUBOT X50 Build/TP1A) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+      'Mozilla/5.0 (Linux; Android 12; CUBOT KINGKONG 7) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
     ])
       expect(PREVIEW_AGENT.test(ua), ua).toBe(false);
   });
@@ -314,7 +378,7 @@ describe('a share link’s page', () => {
     expect(meta(html, 'og:description')).toBe(LINK_WORDS.en.about(OWNER));
     expect(meta(html, 'og:locale')).toBe('en_US');
     expect(meta(html, 'og:image')).toBe(siteCard('en'));
-    expect(siteCard('en')).toBe('https://harnessrelay.app/assets/media/og-en.png');
+    expect(meta(html, 'og:image:alt')).toBe(LINK_WORDS.en.siteAlt);
   });
 
   it('lends nothing of a gist Harness Relay did not share: the page of a shared conversation in general', async () => {
@@ -329,13 +393,16 @@ describe('a share link’s page', () => {
     expect(meta(html, 'og:image')).toBe(siteCard('zh-TW'));
   });
 
-  it('says a share that is not there is gone, and a GitHub that fails nothing for long', async () => {
-    const gone = await handle(get(shareLinkUrl('someone', ID)), github(page()).fetcher);
-    expect(gone.status).toBe(404);
-    const html = await gone.text();
-    expect(meta(html, 'og:description')).toBe(WORDS.en.gone);
-    expect(html).toContain(`href="${shareViewerUrl('someone', ID)}"`);
-    expect(gone.headers.get('cache-control')).toBe('public, max-age=60');
+  it('says nothing of a gist not under that owner (gone, or its owner renamed: the viewer finds which), kept a minute, and of a GitHub that fails, not kept', async () => {
+    const missing = await handle(get(shareLinkUrl('someone', ID)), github(page()).fetcher);
+    expect(missing.status).toBe(200);
+    const html = await missing.text();
+    expect(meta(html, 'og:title')).toBe(LINK_WORDS.en.title);
+    expect(meta(html, 'og:description')).toBe(LINK_WORDS.en.about('someone'));
+    expect(meta(html, 'og:image')).toBe(siteCard('en'));
+    // The viewer reads GitHub's API for a renamed owner, and says when a share is gone.
+    expect(html).toContain(`<a id="open" href="${shareViewerUrl('someone', ID)}">`);
+    expect(missing.headers.get('cache-control')).toBe('public, max-age=60');
 
     const failing = await handle(get(LINK, { lang: 'zh-TW' }), github(() => new Response('down', { status: 502 })).fetcher);
     expect(failing.status).toBe(200);

@@ -50,6 +50,19 @@ describe("the title's lines", () => {
     expect(lines).toEqual(['字'.repeat(10), '字'.repeat(10), `${'字'.repeat(9)}…`]);
   });
 
+  it('never start with a closing mark, nor end with an opening one', () => {
+    expect(fitLines('Hello, world. Fine.', measure, 6, 4)).toEqual(['Hello,', 'world.', 'Fine.']);
+    expect(fitLines('see (the notes) now', measure, 8, 4)).toEqual(['see (the', 'notes)', 'now']);
+    for (const width of [3, 4, 5, 6, 7]) {
+      const lines = fitLines('巴菲特投資，與人生之道。「好」公司！', measure, width, 9);
+      expect(lines.join(''), String(width)).toBe('巴菲特投資，與人生之道。「好」公司！');
+      for (const line of lines) {
+        expect(line, `${width}: ${lines.join('|')}`).not.toMatch(/^[，。」！]/);
+        expect(line, `${width}: ${lines.join('|')}`).not.toMatch(/「$/);
+      }
+    }
+  });
+
   it('break a word wider than a line between its characters', () => {
     expect(fitLines('a supercalifragilistic word', measure, 8, 4)).toEqual(['a', 'supercal', 'ifragili', 'stic…']);
   });

@@ -39,6 +39,7 @@ import {
   stillStreaming,
   byteLength,
   escapeHtml,
+  fitSharePage,
   keepImages,
   linkKept,
   messagesUpTo,
@@ -312,6 +313,65 @@ describe('fitting images in the page', () => {
 
   it('cannot fit a page too large without images', () => {
     expect(keepImages(SHARE_MAX_BYTES + 1, [])).toBeNull();
+  });
+});
+
+describe('fitting a page with its card', () => {
+  const steps = (...at: (number | undefined)[][]) => {
+    const asked: number[] = [];
+    return { asked, sizesAt: (step: number) => (asked.push(step), at[step]!) };
+  };
+
+  it('keeps the card when the images leave room for it', () => {
+    const s = steps([30, 30]);
+    expect(fitSharePage({ base: 100, card: 20, steps: 3, sizesAt: s.sizesAt, limit: 200 })).toEqual({
+      step: 0,
+      keep: [true, true],
+      card: true,
+    });
+    expect(s.asked).toEqual([0]);
+  });
+
+  it('keeps the images before the card: a picture of the conversation is worth more than a preview’s', () => {
+    // The images fit as they are, the card on top would not: the card goes, nothing is made smaller.
+    expect(fitSharePage({ base: 100, card: 20, steps: 3, sizesAt: steps([45, 45]).sizesAt, limit: 200 })).toEqual({
+      step: 0,
+      keep: [true, true],
+      card: false,
+    });
+    // Made smaller only as far as the images need, and the card in what that leaves.
+    const s = steps([150, 150], [40, 40], [10, 10]);
+    expect(fitSharePage({ base: 100, card: 20, steps: 3, sizesAt: s.sizesAt, limit: 200 })).toEqual({
+      step: 1,
+      keep: [true, true],
+      card: true,
+    });
+    expect(s.asked).toEqual([0, 1]);
+  });
+
+  it('leaves out the largest images at the smallest step, then keeps the card if it fits beside the rest', () => {
+    const s = steps([150, 150], [120, 60], [110, 50]);
+    expect(fitSharePage({ base: 100, card: 20, steps: 3, sizesAt: s.sizesAt, limit: 200 })).toEqual({
+      step: 2,
+      keep: [false, true],
+      card: true,
+    });
+    expect(fitSharePage({ base: 100, card: 60, steps: 1, sizesAt: steps([110, 50]).sizesAt, limit: 200 })).toEqual({
+      step: 0,
+      keep: [false, true],
+      card: false,
+    });
+  });
+
+  it('has no card without one, keeps a page without images whole, and cannot fit one too large without them', () => {
+    expect(fitSharePage({ base: 100, card: 0, steps: 2, sizesAt: steps([10]).sizesAt, limit: 200 })?.card).toBe(false);
+    expect(fitSharePage({ base: 100, card: 20, steps: 2, sizesAt: steps([]).sizesAt, limit: 200 })).toEqual({
+      step: 0,
+      keep: [],
+      card: true,
+    });
+    expect(fitSharePage({ base: 201, card: 0, steps: 2, sizesAt: steps([]).sizesAt, limit: 200 })).toBeNull();
+    expect(fitSharePage({ base: SHARE_MAX_BYTES + 1, card: 0, steps: 1, sizesAt: () => [] })).toBeNull();
   });
 
   it('measures the page in UTF-8 bytes, as GitHub does', () => {
@@ -652,7 +712,23 @@ describe("a shared page's description", () => {
     expect(plainLine('a\n\n  b\tc')).toBe('a b c');
     // Chinese runs on where its lines break, as it reads written out; a Latin word keeps its space.
     expect(plainLine('請整理這場會議。\n請根據已知的資訊\n判斷格式')).toBe('請整理這場會議。請根據已知的資訊判斷格式');
-    expect(plainLine('用 React\n和 Vite 做「設定頁」 之後\n（不要改 API）')).toBe('用 React 和 Vite 做「設定頁」之後（不要改 API）');
+    expect(plainLine('用 React\n和 Vite 做「設定頁」 之後\n（不要改 API）')).toBe('用 React 和 Vite 做「設定頁」 之後（不要改 API）');
+    // Only where its lines break: a space written between Chinese words stays.
+    expect(plainLine('台北 高雄\n台中')).toBe('台北 高雄台中');
+    expect(plainLine('こんにちは\n世界')).toBe('こんにちは世界');
+    // Lists, links, images and emphasis as their words; code as written, its marks gone.
+    expect(plainLine('- one\n* two\n+ three\n1. four\n2) five')).toBe('one two three four five');
+    expect(plainLine('Read [the guide](https://example.com/a_b_c) and ![a chart](chart.png)')).toBe('Read the guide and a chart');
+    expect(plainLine('**bold**, *it* and _it_, __strong__')).toBe('bold, it and it, strong');
+    expect(plainLine('Fix `__init__.py` and `a*b*c`, then ``x ` y``')).toBe('Fix __init__.py and a*b*c, then x ` y');
+    // Marks inside words are the words' own, as Markdown reads them.
+    expect(plainLine('snake_case_name and my__dunder__name and 2*3*4')).toBe('snake_case_name and my__dunder__name and 2*3*4');
+    expect(plainLine('a * b * c, and a_ b _c')).toBe('a * b * c, and a_ b _c');
+    // Only its start is read, whatever its length: one pass over a few thousand characters.
+    const started = performance.now();
+    expect(plainLine(`${'**a '.repeat(100_000)}`).length).toBeLessThanOrEqual(4000);
+    expect(plainLine('`'.repeat(50_000)).length).toBe(0);
+    expect(performance.now() - started).toBeLessThan(1500);
     // An emoji with its modifiers is one character, never cut in half.
     expect(clip('👍🏽👍🏽👍🏽', 2)).toBe('👍🏽…');
     expect(clip('short', 10)).toBe('short');

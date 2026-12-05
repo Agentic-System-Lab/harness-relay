@@ -162,22 +162,49 @@ export function clip(text: string, max: number): string {
         .trimEnd()}…`;
 }
 
-/** Spaces Chinese and Japanese do without: by their punctuation and full-width forms (。，「」（）…), and between two Han characters. */
-const CJK_SPACE = /(?<=[\u3000-\u303f\uff01-\uff60])\s+|\s+(?=[\u3000-\u303f\uff01-\uff60])|(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu;
+/** Where Chinese and Japanese run on: their characters, punctuation and full-width forms. */
+const CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u;
+const CJK_MARK = /[\u3000-\u303f\uff01-\uff60]/u;
+
+/** Two lines joined: with a space, but where Chinese runs on (two of its characters, or by one of its marks). */
+function joinLines(a: string, b: string): string {
+  const last = a.slice(-1);
+  const first = b.charAt(0);
+  const runsOn = CJK_MARK.test(last) || CJK_MARK.test(first) || (CJK.test(last) && CJK.test(first));
+  return runsOn ? a + b : `${a} ${b}`;
+}
+
+/** How much of a message is read for its first words: far more than a description keeps, whatever its size. */
+const PLAIN_READ = 4000;
 
 /**
- * A message's Markdown as words on one line, for a description: no fences, code marks, emphasis, headings or
- * quotes. Lines join with a space, but where Chinese runs on (between two Han characters, by a full stop or a
- * bracket of its own), as they would read written out.
+ * A message's Markdown as words on one line, for a description: no fences, headings, quotes or list marks; links and
+ * images as their words; code spans as written, without their marks; emphasis without its marks (`__` and
+ * `_` only around words, as Markdown reads them). Lines join with a space, but where Chinese runs on.
  */
 export function plainLine(markdown: string): string {
-  return markdown
-    .replace(/^ {0,3}(?:`{3,}|~{3,}).*$/gm, ' ')
-    .replace(/^ {0,3}(?:#{1,6}\s+|>\s?)+/gm, '')
-    .replace(/`+|\*\*|__/g, '')
-    .replace(/\s+/g, ' ')
-    .replace(CJK_SPACE, '')
-    .trim();
+  const spans: string[] = [];
+  const text = markdown
+    .slice(0, PLAIN_READ)
+    .replace(/\0/g, '')
+    .replace(/^ {0,3}(?:`{3,}|~{3,}).*$/gm, '')
+    .replace(/^ {0,3}(?:#{1,6}[ \t]+|>[ \t]?)+/gm, '')
+    .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '')
+    // Code spans first, kept out of what follows as they are.
+    // A span closes at the next run of as many backticks, and may hold shorter runs.
+    .replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (_, _marks, code: string) => `\0${spans.push(code.trim()) - 1}\0`)
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])__(?=\S)([^\n]*?\S)__(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/`+/g, '')
+    .replace(/\0(\d+)\0/g, (_, n: string) => spans[Number(n)]!);
+  return text
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .reduce((all, line) => (all ? joinLines(all, line) : line), '');
 }
 
 /**
@@ -422,6 +449,34 @@ export function keepImages(base: number, sizes: (number | undefined)[], limit = 
     total -= s;
   }
   return keep;
+}
+
+/**
+ * How a shared page fits `limit`: its images first, as if it had no card (each step of IMAGE_STEPS smaller,
+ * `sizesAt(step)` their sizes then, undefined for one that could not be read; then the largest left out),
+ * and its card only when there is room left for it: a picture of the conversation is worth more on the page
+ * than in a preview, which shows the website's card without it. `base`: the page without its images or card.
+ * Null when not even that fits.
+ */
+export function fitSharePage(o: {
+  base: number;
+  card: number;
+  steps: number;
+  sizesAt(step: number): (number | undefined)[];
+  limit?: number;
+}): { step: number; keep: boolean[]; card: boolean } | null {
+  const limit = o.limit ?? SHARE_MAX_BYTES;
+  if (o.base > limit) return null;
+  let step = 0;
+  let sizes: (number | undefined)[] = [];
+  for (; step < o.steps; step++) {
+    sizes = o.sizesAt(step);
+    if (sizes.reduce<number>((sum, s) => sum + (s ?? 0), o.base) <= limit) break;
+  }
+  step = Math.min(step, o.steps - 1);
+  const keep = keepImages(o.base, sizes, limit)!;
+  const total = sizes.reduce<number>((sum, s, i) => sum + (keep[i] ? (s ?? 0) : 0), o.base);
+  return { step, keep, card: o.card > 0 && total + o.card <= limit };
 }
 
 /**

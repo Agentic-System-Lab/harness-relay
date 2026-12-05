@@ -48,10 +48,11 @@ export function shareLinkUrl(owner: string | undefined, id: string): string {
 
 /**
  * The gist `<owner>/<id>` or `<id>` names (a share link's path without its first `/`, or the viewer's
- * fragment without its `#`): undefined for anything else, a part that is not one or more of them.
+ * fragment without its `#`), a `/` after it as well, as the viewer reads it (`gistOf()` in
+ * site/assets/share.js): undefined for anything else, a part that is not one or more of them.
  */
 export function gistOfPath(path: string): SharedGist | undefined {
-  const parts = path.split('/');
+  const parts = path.replace(/\/$/, '').split('/');
   if (parts.length > 2) return undefined;
   let decoded: string[];
   try {
@@ -72,13 +73,21 @@ export function gistOfLink(url: string): SharedGist | undefined {
 }
 
 /**
- * A share's link as it is given out now: a link kept from before share links (the viewer's address,
- * `#<owner>/<id>` or `#<id>`) becomes the share link of the same gist; any other (a share link already,
+ * A share's link as it is given out now: a link kept from before share links, the viewer's address
+ * (`…/share/#<owner>/<id>` or `#<id>`) on the website or where it was before it had its own domain (a
+ * project page on github.io), becomes the share link of the same gist; any other (a share link already,
  * gistpreview.github.io's, none) stays as it is.
  */
 export function shareLinkOf(url: string): string {
-  if (!url.startsWith(`${SHARE_VIEWER_URL}#`)) return url;
-  const gist = gistOfLink(url);
+  let viewer: URL;
+  try {
+    viewer = new URL(url);
+  } catch {
+    return url;
+  }
+  const site = viewer.hostname === new URL(SHARE_VIEWER_URL).hostname || viewer.hostname.endsWith('.github.io');
+  if (viewer.protocol !== 'https:' || !site || !viewer.pathname.endsWith('/share/') || !viewer.hash) return url;
+  const gist = gistOfPath(viewer.hash.slice(1));
   return gist ? shareLinkUrl(gist.owner, gist.id) : url;
 }
 
