@@ -139,7 +139,7 @@ export function MeetingPanel({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [runner, setRunner] = useState<MeetingSummaryRunner>('team');
   const [template, setTemplate] = useState<MeetingSummaryTemplate>('auto');
-  const formatId = useId();
+  const choiceId = useId();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -928,43 +928,42 @@ export function MeetingPanel({
           )}
         >
           <p className="relay-dialog-intro">{m.summaryModalIntro}</p>
-          <div className="field">
-            <span>{m.summaryRunnerLabel}</span>
-            <label className={`meeting-choice ${runner === 'team' ? 'on' : ''}`}>
-              <input type="radio" name="meeting-runner" checked={runner === 'team'} onChange={() => setRunner('team')} />
-              <span>
-                <strong>{m.summaryRunnerTeam}</strong>
-                <div className="muted small">{m.summaryRunnerTeamHint}</div>
-              </span>
-            </label>
-            <label className={`meeting-choice ${runner === 'lead' ? 'on' : ''}`}>
-              <input type="radio" name="meeting-runner" checked={runner === 'lead'} onChange={() => setRunner('lead')} />
-              <span>
-                <strong>{m.summaryRunnerLead}</strong>
-                <div className="muted small">{m.summaryRunnerLeadHint}</div>
-              </span>
-            </label>
-          </div>
-          <div className="field">
-            <span id={`${formatId}-label`}>{m.summaryTemplateLabel}</span>
-            <select
-              value={template}
-              aria-labelledby={`${formatId}-label`}
-              aria-describedby={template === 'auto' ? `${formatId}-hint` : undefined}
-              onChange={(e) => setTemplate(e.target.value as MeetingSummaryTemplate)}
-            >
-              {MEETING_SUMMARY_TEMPLATES.map((value) => (
-                <option key={value} value={value}>
-                  {m.summaryTemplates[value]}
-                </option>
-              ))}
-            </select>
-            {template === 'auto' && (
-              <span id={`${formatId}-hint`} className="muted small">
-                {m.summaryAutoHint}
-              </span>
-            )}
-          </div>
+          <fieldset className="choice-cards" disabled={busy}>
+            <legend>{m.summaryRunnerLabel}</legend>
+            {(['team', 'lead'] as const).map((value) => (
+              <label key={value} className="choice-card">
+                <input
+                  type="radio"
+                  name={`${choiceId}-runner`}
+                  value={value}
+                  checked={runner === value}
+                  onChange={() => setRunner(value)}
+                />
+                <span className="choice-card-text">
+                  <strong>{value === 'team' ? m.summaryRunnerTeam : m.summaryRunnerLead}</strong>
+                  <small>{value === 'team' ? m.summaryRunnerTeamHint : m.summaryRunnerLeadHint}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset className="choice-cards" disabled={busy}>
+            <legend>{m.summaryTemplateLabel}</legend>
+            {MEETING_SUMMARY_TEMPLATES.map((value) => (
+              <label key={value} className="choice-card">
+                <input
+                  type="radio"
+                  name={`${choiceId}-template`}
+                  value={value}
+                  checked={template === value}
+                  onChange={() => setTemplate(value)}
+                />
+                <span className="choice-card-text">
+                  <strong>{m.summaryTemplates[value]}</strong>
+                  <small>{m.summaryTemplateHints[value]}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
         </DialogShell>
       )}
 

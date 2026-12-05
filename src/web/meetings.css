@@ -459,25 +459,6 @@
   font-weight: 600;
 }
 
-.meeting-choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  cursor: pointer;
-}
-
-.meeting-choice.on {
-  border-color: var(--primary);
-  background: var(--surface);
-}
-
-.meeting-choice input {
-  margin-top: 3px;
-}
-
 .meeting-prep-actions {
   display: flex;
   flex-direction: column;

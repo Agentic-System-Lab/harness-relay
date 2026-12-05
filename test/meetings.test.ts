@@ -8,13 +8,15 @@ import {
   formatMeetingTime,
   formatTranscriptWindow,
   isDefaultMeetingTitle,
+  isMeetingSummaryRequest,
   MEETING_SUMMARY_TEMPLATES,
   meetingSummaryTemplate,
+  meetingSummaryTitleFrom,
   parseImportedTranscript,
   parseMeetingTime,
   segmentLooksActionable,
 } from '../src/shared/meeting';
-import { MEETING_LIMITS, type ServerEvent } from '../src/shared/types';
+import { type ChatMessage, MEETING_LIMITS, type ServerEvent } from '../src/shared/types';
 import { captureFailure, detectCaptureEnvironment, MeetingCaptureError, systemAudioDeniedHint } from '../src/web/meetingCapture';
 import { installsDiarizationWithVoice, warmsSpeechEngines } from '../src/web/meetingSetup';
 import { downsampleMono, PauseCutter } from '../src/web/meetingCutter';
@@ -31,7 +33,6 @@ const { Orchestrator } = await import('../src/server/orchestrator');
 const { ProviderService } = await import('../src/server/providers');
 const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
-const { HttpError } = await import('../src/server/errors');
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -180,6 +181,57 @@ Bob: Agreed, can you confirm the deadline?`;
     expect(enLead).not.toContain('If another member already chose a format');
     // A format the user picked never carries the note about keeping to another member's format.
     expect(buildMeetingSummaryPrompt(meeting, { lang: 'en', template: 'decisions' })).not.toContain('If another member');
+  });
+
+  it("knows End & summarize's request by its first line, in either language, whatever the meeting is called", () => {
+    for (const title of ['會議筆記', '', 'Q4 "launch" sync', '週會」（時長 1:00）的會議紀錄。', 'Two\nlines\r\nof title']) {
+      for (const lang of ['zh-TW', 'en'] as const) {
+        for (const template of MEETING_SUMMARY_TEMPLATES) {
+          const prompt = buildMeetingSummaryPrompt(
+            { title, context: {}, notes: '', segments: [], elapsedMs: 3_725_000 },
+            { lang, template },
+          );
+          expect(isMeetingSummaryRequest(prompt)).toBe(true);
+          expect(isMeetingSummaryRequest(`\n  ${prompt}`)).toBe(true);
+        }
+      }
+    }
+    for (const text of [
+      '',
+      'What did Alice promise?',
+      'Please summarize this meeting',
+      '請整理這場會議',
+      '請整理這場「會議筆記」的會議紀錄。',
+      'Can you please summarize this meeting "Q4" (duration 1:00).',
+      'Please summarize this meeting "Q4" (duration 1:00). And also translate it.',
+      'Earlier I wrote:\n請整理這場「會議筆記」（時長 01:00）的會議紀錄。',
+    ]) {
+      expect(isMeetingSummaryRequest(text)).toBe(false);
+    }
+  });
+
+  it("names the chat after the latest reply that opens with the summary's heading, else after any title in one", () => {
+    let n = 0;
+    const reply = (text: string, status: ChatMessage['status'] = 'done', kind: 'agent' | 'user' = 'agent'): ChatMessage => ({
+      id: String(++n),
+      author: kind === 'agent' ? { kind, agentId: 'a' } : { kind },
+      createdAt: n,
+      parts: [{ type: 'text', text }],
+      status,
+    });
+    // A later member who comments under a heading of its own leaves the title to the summary before it.
+    expect(meetingSummaryTitleFrom([reply('# Q4 launch plan\n\n- Beta on Friday'), reply('## 補充\n\nLooks right.')])).toBe(
+      'Q4 launch plan',
+    );
+    // The latest of two summaries.
+    expect(meetingSummaryTitleFrom([reply('# Q4 launch plan'), reply('\n# Q4 launch, revised\n\nBody')])).toBe('Q4 launch, revised');
+    // No reply opens with a heading: any title in the latest one that has one (a model that wrote a bold title).
+    expect(meetingSummaryTitleFrom([reply('**Hiring sync**\n\nNotes'), reply('No title here.')])).toBe('Hiring sync');
+    // Generic headings, unfinished replies and the user's own words name nothing.
+    expect(
+      meetingSummaryTitleFrom([reply('# Meeting summary'), reply('# Q4 launch plan', 'streaming'), reply('# Mine', 'done', 'user')]),
+    ).toBe(undefined);
+    expect(meetingSummaryTitleFrom([])).toBe(undefined);
   });
 
   it('truncates long transcript windows while keeping the newest segments', () => {
@@ -459,20 +511,27 @@ describe('MeetingService & HTTP routes', () => {
       return `/api/conversations/${id}/meeting/summarize`;
     };
 
-    // The lead member alone: a team of one on the lead agent's CLI, model and effort, kept with the chat.
+    // The lead member alone: a member on the lead agent's CLI, model and effort, named after its CLI, which
+    // becomes the chat's team as its run starts (`Orchestrator.leadAlone()`, `soleMember`).
     const res = await app.request(chat('conv-lead'), jsonReq('POST', { runner: 'lead' }));
     expect(res.status).toBe(200);
-    const [member] = new Store(db).get('conv-lead')!.agents;
-    expect(member).toMatchObject({ name: 'Lead', provider: 'codex', model: 'gpt-5.5', effort: 'high' });
-    expect(sendSpy.mock.lastCall?.[5]).toEqual({ only: [member], meetingAutoTitle: '會議筆記' });
+    const member = sendSpy.mock.lastCall?.[5]?.soleMember;
+    expect(member).toMatchObject({
+      name: 'Codex',
+      provider: 'codex',
+      model: 'gpt-5.5',
+      effort: 'high',
+      role: expect.stringContaining('首席成員'),
+    });
+    expect(sendSpy.mock.lastCall?.[5]).toEqual({ soleMember: member });
     expect(sendSpy.mock.lastCall?.[1]).not.toContain('若已有成員先選定格式');
 
     // The whole team: the lead agent designs one for it, as before.
     expect((await app.request(chat('conv-team'), jsonReq('POST', { runner: 'team' }))).status).toBe(200);
-    expect(store.get('conv-team')!.agents).toEqual([]);
-    expect(sendSpy.mock.lastCall?.[5]).toEqual({ meetingAutoTitle: '會議筆記' });
+    expect(sendSpy.mock.lastCall?.[5]).toEqual({});
+    expect(sendSpy.mock.lastCall?.[1]).toContain('若已有成員先選定格式');
 
-    // A design waiting for confirmation, or a chat that is busy: no team of one; the summary goes as it would have.
+    // A design waiting for confirmation: no member alone; the summary goes as it would have (it waits in the queue).
     const waiting = chat('conv-waiting');
     const conv = store.get('conv-waiting')!;
     const lead = settings.lead;
@@ -486,13 +545,7 @@ describe('MeetingService & HTTP routes', () => {
     });
     store.saveMessage(conv.id, conv.messages[0]!, true);
     expect((await app.request(waiting, jsonReq('POST', { runner: 'lead' }))).status).toBe(200);
-    expect(store.get('conv-waiting')!.agents).toEqual([]);
-    expect(sendSpy.mock.lastCall?.[5]).toEqual({ meetingAutoTitle: '會議筆記' });
-    const busy = chat('conv-busy');
-    vi.spyOn(orchestrator, 'exclusive').mockRejectedValueOnce(new HttpError(409, 'busy'));
-    expect((await app.request(busy, jsonReq('POST', { runner: 'lead' }))).status).toBe(200);
-    expect(store.get('conv-busy')!.agents).toEqual([]);
-    expect(sendSpy.mock.lastCall?.[5]).toEqual({ meetingAutoTitle: '會議筆記' });
+    expect(sendSpy.mock.lastCall?.[5]).toEqual({});
   });
 
   it('validates HTTP routes, status guards, SRT/Me imports, query filters, and lead vs team summarize', async () => {
@@ -593,7 +646,8 @@ describe('MeetingService & HTTP routes', () => {
     expect(sumLead.status).toBe(200);
     expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, { only: [agents[0]] });
 
-    // Default title ('會議筆記') passes meetingAutoTitle so post-summary auto-renaming activates
+    // The chat's default title ('會議筆記') sends nothing more: the chat is named after the summary once it is in
+    // (`Orchestrator.nameMeetingChat()`, tested in orchestrator-team.test.ts)
     const convHttp = store.get('conv-http')!;
     convHttp.title = '會議筆記';
     store.saveMeta(convHttp);
@@ -602,9 +656,7 @@ describe('MeetingService & HTTP routes', () => {
       jsonReq('POST', { runner: 'team', template: 'onepage' }),
     );
     expect(sumTeam.status).toBe(200);
-    expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, {
-      meetingAutoTitle: '會議筆記',
-    });
+    expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, {});
 
     // The format is the one asked for; none, or one the server does not know, is Auto-detect (the members decide)
     for (const [template, note] of [

@@ -194,9 +194,9 @@ flowchart LR
 
 ## 自動組隊
 
-介面建立的每個對話都有 `settings.autoTeam`：團隊回答新問題之前，**首席 agent** 會先為這個問題設計團隊（協調器中的 `designTeam()`，以及 `src/server/planner.ts`）。使用者以**範本**設計團隊（在「新對話」頁面：可以複製內建範本，也可以新增、修改與刪除自己的範本；`POST /api/presets`），首席 agent 則針對每個問題挑選、調整或取代它們。新對話在第一個問題之前沒有成員。
+介面建立的每個對話都有 `settings.autoTeam`：團隊回答新問題之前，**首席 agent** 會先為這個問題設計團隊（協調器中的 `designTeam()`，以及 `src/server/planner.ts`）。使用者以**範本**設計團隊（在「新對話」頁面：可以複製內建範本，也可以新增、修改與刪除自己的範本；`POST /api/presets`），首席 agent 則針對每個問題挑選、調整或取代它們。新對話在第一個問題之前沒有成員，除非「結束並整理」的**首席成員快速整理**讓首席成員成為它唯一的成員（[會議筆記](#會議筆記)）。
 
-**哪些執行會設計團隊。** 執行開始時由 `Orchestrator.designs()` 決定：對話還沒有團隊時，首席 agent 會設計；使用者自己的問題（沒有執行時、或首席 agent 審閱時送出的訊息（會先停止審閱），或編輯過的訊息）也會，除非它是在回答 agent 的問題（`conversation.pause`），或 @ 了目前團隊的成員（那就由他們回答）；團隊上次發言之後若有設計被停止，按「繼續」時也會設計（`designOwed()`）。重試、排程訊息、為佇列中等待的訊息開始的執行，以及確認之後接著的執行，都沿用目前的團隊（`StartOptions.keepTeam`）。沒有 `autoTeam` 的對話（透過 API 帶著團隊建立的）永遠不會設計團隊。
+**哪些執行會設計團隊。** 執行開始時由 `Orchestrator.designs()` 決定：對話還沒有團隊時，首席 agent 會設計；使用者自己的問題（沒有執行時、或首席 agent 審閱時送出的訊息（會先停止審閱），或編輯過的訊息）也會，除非它是在回答 agent 的問題（`conversation.pause`），或 @ 了目前團隊的成員（那就由他們回答）；團隊上次發言之後若有設計被停止，按「繼續」時也會設計（`designOwed()`）。重試、排程訊息、為佇列中等待的訊息開始的執行，以及確認之後接著的執行，都沿用目前的團隊（`StartOptions.keepTeam`）；只由首席成員整理的會議摘要不設計團隊（`StartOptions.soleMember`）。沒有 `autoTeam` 的對話（透過 API 帶著團隊建立的）永遠不會設計團隊。
 
 **設計團隊的執行**只會設計團隊：
 
@@ -1189,6 +1189,7 @@ sequenceDiagram
 - **選配本機多人語者分離**：`DiarizationService`（`src/server/diarization.ts`）按需下載固定版本並經 SHA-256 驗證的 `sherpa-onnx-offline-speaker-diarization` 執行檔與 Pyannote Segmentation 3.0 (int8) + 3D-Speaker CAM++ (zh+en) 模型。錄音期間對 `'them'` 音軌（或 `'mic-only'` 模式下的 `'me'` 音軌）以短樣本 anchor（最多 `MAX_ANCHORS = 6`、每段上限 `ANCHOR_MAX_SEC = 3.0s`）做即時分群，同時將原始 PCM 附加寫入 `0o600` 暫存檔；會議結束（`/meeting/stop` 或 `/meeting/summarize`）時由 `MeetingService.refineSpeakers()` 執行一次離線全域分群（`diarizeFull()`），依時間重疊精排所有自動標記的 `speaker:<n>` 段落並立即刪除暫存檔（捨棄、刪除、移除與關機時亦會清理）。`prepare()`（會議筆記在開始或繼續之前打開時，`POST /api/voice/prepare` 帶 `diarization: true`）先用一秒靜音跑一次執行檔，讓第一段不必等引擎與模型從磁碟載入；`WARM_AGAIN_MS`（10 分鐘）內跑完過的不再重跑，安裝完成後的那一次一定跑；移除語者分離（或語音輸入）時，先停止正在跑的暖機並等它結束才刪除檔案，因為 Windows 在它執行時會鎖住這些檔案。安裝完成就會開啟它；會議筆記的安裝按鈕只有在寫明時（提供語者分離且尚未安裝）才一起安裝，也不會把使用者關掉的重新打開。
 - **狀態與不變式**：SQLite 儲存會議紀錄、速記、背景資訊與逐字稿段落／星號標記（`meetings`、`meeting_segments`）。整個伺服器同一時間只允許一場會議錄音（第二個 `start` 回 409）；心跳租約逾時會自動暫停失去連線的錄音（`MEETING_LIMITS.leaseMs`，`paused_reason = 'lease'`），靜音逾時（`MEETING_LIMITS.silenceStopMs`）與最長時數（`maxHours`）則會自動結束錄音；暫停中的會議不會因租約到期而改變狀態，並仍允許已在途的音訊片段完成寫入，而 `'prep'`、`'ended'` 與達到 `MEETING_LIMITS.maxSegments` 上限時一律拒絕寫入音訊。這些狀態轉移與對話隔離規則已在 `bend/features.bend` 建模並證明（`meeting_start_gate`、`meeting_lease_tick`、`can_agent_read_meeting`、`can_append_meeting_audio`），並於 `test/bend-verify.test.ts` 直接對照 `MeetingService` 交叉驗證。
 - **成員讀取**：進行中或近期的會議摘要會以不可信資料區塊（`dataBody()`）放進回合提示（同一次執行的所有發言者共用同一份增量，整輪結束後才推進 `last_prompt_seq`），成員也可透過限定於目前對話的 `meeting_transcript` 工具（`src/server/meetings.ts` 的 `meetingTranscriptTool`，由 `src/server/index.ts` 註冊到 gateway）查詢完整逐字稿或指定區段，絕不能跨對話讀取。
+- **結束並整理**：`POST /api/conversations/:id/meeting/summarize` 結束錄音，把整理的要求當成使用者的訊息送出（`buildMeetingSummaryPrompt()`），帶著格式（預設 `auto`，交給成員決定，並說明選了哪種）與由誰整理：全團隊，或只由首席成員（`only`）。對話還沒有團隊時，只由首席成員整理會用首席 agent 的 CLI、帳號、模型與推理強度建立一位成員（`Orchestrator.leadAlone()`），在執行開始時才成為對話的團隊（`StartOptions.soleMember`），不先設計團隊；執行沒有開始時對話又回到沒有成員。設計等待確認、對話忙碌或首席 agent 現在無法執行（`memberAvailable()`）時不建立，摘要照全團隊的方式送出。對話還是預設標題時，每次沒有被停止、也不是設計團隊的執行結束後，會依摘要命名（`nameMeetingChat()`）：使用者最後一則訊息就是整理的要求（靠第一行認得，`isMeetingSummaryRequest()`），或使用者回答成員的問題後、最後一則回覆接著處理的問題是它（`usageQuestionId`）時，取回答它的回覆中最後一則開頭就是標題的，沒有時取任何有標題的（`meetingSummaryTitleFrom()`）。這件事不另外記錄，所以在佇列中等過的摘要、為它設計的團隊、「繼續」、重試與重新啟動，都會讓對話改名。
 
 ## 分享對話
 

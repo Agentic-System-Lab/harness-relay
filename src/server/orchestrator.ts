@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { meetingSummaryTitleFrom } from '../shared/meeting';
+import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import type {
   Suggestion,
   CheckCommand,
@@ -504,8 +504,6 @@ interface Run {
   meetingPromptedBy?: Map<string, number>;
   /** Highest meeting segment seq delivered to at least one speaker in this run (committed at run end). */
   meetingPromptedSeq?: number;
-  /** Default meeting title before a summary run; if unchanged when the summary finishes, auto-rename from the summary heading. */
-  meetingAutoTitle?: string;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -525,8 +523,12 @@ interface StartOptions {
   beforePost?: () => void;
   /** Run just these agents, for one round (retrying replies). */
   only?: AgentConfig[];
-  /** Default meeting title before a summary run; auto-renames the conversation after the summary if unchanged by the user. */
-  meetingAutoTitle?: string;
+  /**
+   * The lead member alone, for a meeting summary in a chat with no team yet (`leadAlone()`): it becomes
+   * the chat's team of one as the run starts, and answers alone, with no team designed. Undone when the
+   * run does not start; left out when a team came meanwhile.
+   */
+  soleMember?: AgentConfig;
   /**
    * The user's message is a question of their own (sent, or edited): in an auto-team conversation the
    * lead agent designs the team for it first, unless it answers an agent's question (`new` only) or
@@ -3310,14 +3312,14 @@ export class Orchestrator {
       followUp,
       openingSource,
       only,
-      meetingAutoTitle,
+      soleMember,
       uiReply,
     }: {
       answers?: string;
       followUp?: string;
       openingSource?: ChatMessage['openingSource'];
       only?: AgentConfig[];
-      meetingAutoTitle?: string;
+      soleMember?: AgentConfig;
       uiReply?: ChatMessage['uiReply'];
     } = {},
   ): Promise<{ queued: boolean }> {
@@ -3337,6 +3339,7 @@ export class Orchestrator {
     if (
       eligible &&
       !only?.length &&
+      !soleMember &&
       followUp !== 'team' &&
       !addressedFollowUp(
         text,
@@ -3384,7 +3387,7 @@ export class Orchestrator {
           openingSource,
           request,
           ...(only?.length ? { only } : {}),
-          ...(meetingAutoTitle !== undefined ? { meetingAutoTitle } : {}),
+          ...(soleMember ? { soleMember } : {}),
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(uiReply ? { uiReply } : {}),
@@ -4732,15 +4735,7 @@ export class Orchestrator {
     const question =
       design?.usageQuestionId ??
       (design && conv.messages.slice(0, conv.messages.indexOf(design)).findLast((m) => m.author.kind === 'user' && !m.queued)?.id);
-    // A design for a meeting summary: the team's run renames the chat from the summary, as the design's could not.
-    const meetingAutoTitle = design?.plan?.meetingAutoTitle;
-    this.startInBackground(conv, {
-      queue: true,
-      keepTeam: true,
-      refuseApprovals,
-      usageQuestionId: question,
-      ...(meetingAutoTitle !== undefined ? { meetingAutoTitle } : {}),
-    });
+    this.startInBackground(conv, { queue: true, keepTeam: true, refuseApprovals, usageQuestionId: question });
     return true;
   }
 
@@ -5059,19 +5054,86 @@ export class Orchestrator {
     return designOwed(conv.messages);
   }
 
+  /**
+   * The lead member alone, for a meeting summary the user asked of it in a chat with no team yet (an
+   * auto team's first question): a member on the lead agent's CLI, account, model and effort, named after
+   * its CLI as the templates name a member, for `send()`'s `soleMember`. None when the chat has a team,
+   * a design waits for confirmation, the chat is busy (the summary waits in the queue), or the lead agent
+   * could not run now (its CLI or account unavailable, out of its limits), as a design finds it: the
+   * summary then goes as before, to the team the lead agent designs.
+   */
+  async leadAlone(conv: Conversation): Promise<AgentConfig | undefined> {
+    if (conv.agents.length || pendingPlan(conv.messages) || this.isBusy(conv.id)) return undefined;
+    const lead = this.settings.lead;
+    try {
+      const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
+      if (!memberAvailable(ctx, lead)) return undefined;
+    } catch {
+      return undefined;
+    }
+    return {
+      id: randomUUID(),
+      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      provider: lead.provider,
+      role: t().leadAloneRole,
+      ...(lead.model ? { model: lead.model } : {}),
+      ...(lead.effort ? { effort: lead.effort } : {}),
+      ...(lead.account ? { account: lead.account } : {}),
+    };
+  }
+
+  /** The chat's team becomes `member` alone (the lead member alone, `leadAlone()`), or none again. */
+  private setSoleMember(conv: Conversation, member: AgentConfig | undefined): void {
+    conv.agents = member ? [member] : [];
+    conv.updatedAt = Date.now();
+    this.store.saveMeta(conv);
+    this.emitConversation(conv);
+  }
+
+  /**
+   * Name a meeting chat after its summary, once a run answered the summary request (`isMeetingSummaryRequest()`):
+   * the user's latest message, or the question the latest reply went on with after the user answered a member
+   * (`usageQuestionId`). From the latest reply to it that has a title of its own (`meetingSummaryTitleFrom()`),
+   * only while the chat (and so far the meeting) keeps its default title, so never over a title the user gave.
+   */
+  private nameMeetingChat(conv: Conversation): void {
+    const meeting = this.meetings?.get(conv.id);
+    if (!meeting || !isDefaultMeetingTitle(conv.title)) return;
+    const at = conv.messages.findLastIndex((m) => m.author.kind === 'user');
+    if (at < 0) return;
+    let replies: ChatMessage[] | undefined;
+    if (isMeetingSummaryRequest(textOf(conv.messages[at]!))) replies = conv.messages.slice(at + 1);
+    else {
+      // An answer to a member that asked the user while summarizing: the replies that went on with the summary.
+      const asked = conv.messages.findLast((m) => m.author.kind === 'agent')?.usageQuestionId;
+      const request = asked ? conv.messages.findIndex((m) => m.id === asked) : -1;
+      if (request >= 0 && conv.messages[request]!.author.kind === 'user' && isMeetingSummaryRequest(textOf(conv.messages[request]!))) {
+        replies = conv.messages.slice(request + 1).filter((m) => m.usageQuestionId === asked);
+      }
+    }
+    const title = replies && meetingSummaryTitleFrom(replies);
+    if (!title) return;
+    conv.title = title;
+    if (isDefaultMeetingTitle(meeting.title)) this.meetings?.update(conv.id, { title });
+    this.emitConversation(conv);
+  }
+
   /** Start a run that posts `text` (if any) as the user's message; see `StartOptions`. */
   private async start(conv: Conversation, text: string, opts: StartOptions = {}): Promise<void> {
     const { beforePost, files = [] } = opts;
-    const only = opts.followUp ? [opts.followUp.agent] : opts.only;
+    // The lead member alone, in a chat that still has no team: its team of one from now on.
+    const sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
+    const only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
     const convId = conv.id;
     // A run that designs the team writes nothing (the lead agent is read-only and nobody else
     // speaks), so it locks nothing.
-    const planning = Boolean(opts.checkPlan) || this.designs(conv, text, opts);
+    const planning = Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts));
     // Reserved until the run is registered, so a settings change or an apply cannot slip in while the
     // workspace is prepared, and a delete waits for it; a message sent meanwhile waits in the queue.
     const release = this.reserve(convId);
     this.starting.add(convId);
     if (planning) this.designing.add(convId);
+    if (sole) this.setSoleMember(conv, sole);
     // Messages queued from now on were sent after this one: they wait for the first turn. When the
     // user answers an agent's question, scheduled messages stay queued too: the run picks up where
     // the team stopped, so they wait for a turn of an agent they are for, or for a run of their own.
@@ -5189,7 +5251,6 @@ export class Orchestrator {
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
         ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
-        ...(opts.meetingAutoTitle !== undefined ? { meetingAutoTitle: opts.meetingAutoTitle } : {}),
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
@@ -5198,6 +5259,8 @@ export class Orchestrator {
     } catch (err) {
       if (lockRoots && !this.runs.has(convId)) this.unlockDirs(lockRoots, convId);
       this.designing.delete(convId);
+      // The lead member alone answered nothing: the chat has no team again.
+      if (sole && !this.runs.has(convId) && conv.agents.length === 1 && conv.agents[0] === sole) this.setSoleMember(conv, undefined);
       throw err;
     } finally {
       this.starting.delete(convId);
@@ -5217,19 +5280,9 @@ export class Orchestrator {
           if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
             this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
           }
-          // Post-meeting auto-title: only when the user kept the default meeting title before & during the run.
-          // A design run has no summary: the team it designed renames the chat (`startConfirmed()`).
-          if (!run.abort.signal.aborted && !run.designs && run.meetingAutoTitle !== undefined && conv.title === run.meetingAutoTitle) {
-            const nextTitle = meetingSummaryTitleFrom(conv.messages.slice(run.from));
-            if (nextTitle) {
-              conv.title = nextTitle;
-              const currentMeeting = this.meetings?.get(conv.id);
-              if (currentMeeting && currentMeeting.title === run.meetingAutoTitle) {
-                this.meetings?.update(conv.id, { title: nextTitle });
-              }
-              this.emitConversation(conv);
-            }
-          }
+          // A meeting chat that kept its default title is named after its summary, whatever started the run that
+          // answered the summary request: the summarize button, the queue, a team designed for it, Continue, a retry.
+          if (!run.abort.signal.aborted && !run.designs) this.nameMeetingChat(conv);
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);
           this.store.saveMeta(conv);
@@ -6329,8 +6382,6 @@ export class Orchestrator {
         agents,
         ...(now ? { confirmedAt: Date.now(), autoConfirmed: true } : { awaitingConfirmation: true }),
         ...(checkOnConfirm ? { checkOnConfirm: true } : {}),
-        // A meeting summary's rename waits for the team that answers it.
-        ...(run.meetingAutoTitle !== undefined ? { meetingAutoTitle: run.meetingAutoTitle } : {}),
       };
       msg.status = 'done';
       // Used at once, or kept on the card until the user confirms it: until then the current team

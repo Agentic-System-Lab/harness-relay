@@ -1830,6 +1830,7 @@ const zhTW = {
   meetingNotRecording: '這場會議目前沒有在錄音。',
   meetingSegmentNotFound: '找不到這段逐字稿。',
   meetingImportEmpty: '請貼上至少一段逐字稿或文字內容。',
+  leadAloneRole: '你是首席成員。依會議的逐字稿與使用者的速記，整理使用者要的會議紀錄。',
   meetingLimitReached: '這場會議的逐字稿段數已達上限。',
   voiceTooLong: (seconds: number) => `錄音太長，一次最多 ${seconds} 秒。`,
   voiceModelBusy: '這個模型正在下載，不能刪除。',
@@ -3583,6 +3584,8 @@ const en: ServerMessages = {
   meetingNotRecording: 'This meeting is not recording right now.',
   meetingSegmentNotFound: 'That transcript segment was not found.',
   meetingImportEmpty: 'Paste at least one line of transcript or notes to import.',
+  leadAloneRole:
+    "You are the lead member. Write the meeting notes the user asks for, from the meeting's transcript and the user's scratch notes.",
   meetingLimitReached: 'This meeting has reached the maximum number of transcript segments.',
   voiceTooLong: (seconds) => `The recording is too long: at most ${seconds} seconds at a time.`,
   voiceModelBusy: 'This model is being downloaded and cannot be deleted.',
