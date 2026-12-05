@@ -785,7 +785,7 @@ export const zhTW = {
     branchJoins: (name: string) =>
       `這個對話是專案「${name}」的一條線，從它分支出去的對話也會加入這個專案：它的成員會看到專案的目標、看板和其他對話，也能傳訊息給它們。`,
     topicStaysOut: (name: string) => `新議題不會加入專案「${name}」，會放在「對話」；需要時再自己移進去。`,
-    openBoard: (name: string) => `打開「${name}」的專案看板`,
+    openProject: (name: string) => `打開專案「${name}」`,
     make: '轉成專案',
     create: '建立專案',
     nameLabel: '專案名稱',

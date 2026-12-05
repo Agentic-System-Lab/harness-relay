@@ -122,6 +122,10 @@ test.describe('projects', () => {
     await expect(boardHeading).toBeFocused();
     await expect(boardHeading).toBeInViewport();
     expect(await page.locator('.task-page').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    // The project's own link, in the sidebar, opens the page's top, as its address now says.
+    await page.getByRole('link', { name: 'Open the project "My actions"' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/task/${project.id}$`));
+    await expect.poll(() => page.locator('.task-page').evaluate((el) => el.scrollTop)).toBe(0);
     const pending = page.getByRole('region', { name: 'For me to handle' });
     await expect(pending).toContainText('Please choose a release date');
     await expect(pending.getByRole('link', { name: 'Open source task' })).toHaveAttribute('href', `#/c/${thread}`);
@@ -145,6 +149,64 @@ test.describe('projects', () => {
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.locator('.task-message').filter({ hasText: 'Confirm launch time' })).toContainText('All tasks');
     await expect(pending).toContainText('Nothing to handle');
+  });
+
+  test("a link to a project's Board opens the page there below the menu button's band, and keeps it there while the tasks come in, until the user scrolls", async ({
+    page,
+    relay,
+  }) => {
+    // A tablet's width: the menu button floats, the page's band under it.
+    await page.setViewportSize({ width: 768, height: 800 });
+    const project = await projectWithChats(relay, 'Launch', ['Plan', 'Design', 'Build', 'Test', 'Ship']);
+    for (const n of [1, 2, 3, 4, 5, 6])
+      await relay.api(`/api/groups/${project.id}/task/messages`, { body: { text: `Status update ${n}: on track for Friday` } });
+    // The chats listed only when the test says (as on a slow start), and the browser's own scroll anchoring off (Safari
+    // before 18 has none), so that only the page keeps the board in place.
+    let listed = () => {};
+    let gate = Promise.resolve();
+    const hold = () => (gate = new Promise((resolve) => (listed = resolve)));
+    await page.route(/\/api\/conversations(\?[^/]*)?$/, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    const scroller = page.locator('.task-page');
+    const heading = page.getByRole('heading', { name: 'Board', exact: true });
+    /** The Board heading's distance below the page's top edge. */
+    const below = () => heading.evaluate((el) => el.getBoundingClientRect().top - el.closest('.task-page')!.getBoundingClientRect().top);
+    /** How far it is from 8 below the band (56): within a pixel and a half (WebKit scrolls by whole pixels). */
+    const offBand = async () => Math.abs((await below()) - 64);
+    const open = async () => {
+      hold();
+      await page.goto(`${relay.base}/#/task/${project.id}/board`);
+      await page.reload();
+      await expect(heading).toBeFocused();
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      await expect(page.locator('.task-thread')).toHaveCount(0);
+    };
+
+    await open();
+    // Below the band (56) by 8, not under the menu button; the page goes on below it.
+    await expect.poll(offBand).toBeLessThan(1.5);
+    const center = await heading.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + 24, box.top + box.height / 2));
+    });
+    expect(center).toBe(true);
+    expect(await scroller.evaluate((el) => el.scrollTop + el.clientHeight < el.scrollHeight - 1)).toBe(true);
+    listed();
+    await expect(page.locator('.task-thread')).toHaveCount(5);
+    await expect.poll(offBand).toBeLessThan(1.5);
+    await expect(heading).toBeFocused();
+
+    // Once the user scrolls, the page stays where they took it.
+    await open();
+    await page.mouse.move(400, 400);
+    await page.mouse.wheel(0, -120);
+    await expect.poll(below).toBeGreaterThan(150);
+    const before = await below();
+    listed();
+    await expect(page.locator('.task-thread')).toHaveCount(5);
+    expect(await below()).toBeGreaterThan(before + 200);
   });
 
   test('processes pending messages from an idle task’s menu and opens a question for a real answer', async ({ page, relay }) => {
@@ -354,7 +416,7 @@ test.describe('projects', () => {
       page.getByRole('group', { name: 'Projects', exact: true }).getByRole('region', { name: 'Launch', exact: true }),
     ).toBeVisible();
     await expect(launch.locator('.group-task')).toBeVisible();
-    await expect(launch.getByRole('link', { name: 'Open the project board of "Launch"' })).toBeVisible();
+    await expect(launch.getByRole('link', { name: 'Open the project "Launch"' })).toBeVisible();
 
     // Moving a chat in from its ⋯ → Move to… warns first; Cancel leaves it where it was.
     await moveWithMenu(page, row(page, other, 'Schema'), 'Launch');
@@ -575,7 +637,7 @@ test.describe('projects', () => {
     // Under Projects, its name the link to its board, one line while it has no chats.
     const projects = page.getByRole('group', { name: 'Projects', exact: true });
     const launch = projects.getByRole('region', { name: 'Launch', exact: true });
-    const board = launch.getByRole('link', { name: 'Open the project board of "Launch"' });
+    const board = launch.getByRole('link', { name: 'Open the project "Launch"' });
     await expect(board).toContainText('No tasks yet');
     await expect(board).toHaveAttribute('href', `#/task/${id}`);
 

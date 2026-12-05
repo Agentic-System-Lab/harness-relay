@@ -1,6 +1,6 @@
 // The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/new/<group id> (a new chat in a
 // project, from its board), #/schedule (new schedule), #/c/<id>,
-// #/task/<group id> (a task group's board; #/task/<group id>/<section> opens it at a section), #/settings, #/settings/<section>, and #/settings/apps/<item> or
+// #/task/<group id> (a project's page; #/task/<group id>/<section> opens it at a section), #/settings, #/settings/<section>, and #/settings/apps/<item> or
 // #/settings/tools/<item> for one row of Apps and tools.
 
 import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';

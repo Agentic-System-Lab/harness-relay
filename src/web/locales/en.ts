@@ -748,7 +748,7 @@ export const en: Messages = {
     branchJoins: (name) =>
       `This chat is a thread of the project "${name}", and a branch of it joins the project too: its members see the project's goal, board and other chats, and can send them messages.`,
     topicStaysOut: (name) => `A new topic does not join the project "${name}": it goes to Chats, and you can move it in yourself.`,
-    openBoard: (name) => `Open the project board of "${name}"`,
+    openProject: (name) => `Open the project "${name}"`,
     make: 'Make it a project',
     create: 'Create project',
     nameLabel: 'Project name',

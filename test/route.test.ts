@@ -40,6 +40,11 @@ describe('client routes', () => {
     expect(routeFromHash('#/task/g1/overview')).toEqual({ page: 'task', id: 'g1' });
     expect(routeFromHash('#/task/g1/nope')).toEqual({ page: 'task', id: 'g1' });
     expect(routeFromHash('#/task/g%201/board')).toEqual({ page: 'task', id: 'g 1', section: 'board' });
+    // A trailing slash or more after the section: the page's top; a slash inside the id stays in it.
+    expect(routeFromHash('#/task/g1/')).toEqual({ page: 'task', id: 'g1' });
+    expect(routeFromHash('#/task/g1/board/x')).toEqual({ page: 'task', id: 'g1' });
+    expect(routeFromHash('#/task/a%2Fb/board')).toEqual({ page: 'task', id: 'a/b', section: 'board' });
+    expect(hashFor({ page: 'task', id: 'a/b', section: 'board' })).toBe('#/task/a%2Fb/board');
     expect(routeFromHash('#/task//board')).toEqual({ page: 'home' });
     expect(routeFromHash('#/task/%E0%A4%A/board')).toEqual({ page: 'home' });
     expect(routeFromHash('#/settings')).toEqual({ page: 'settings' });

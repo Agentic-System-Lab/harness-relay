@@ -1484,7 +1484,7 @@ export function ChatView({
               <a
                 className="badge task-badge"
                 href={hashFor({ page: 'task', id: task.group.id })}
-                title={t.taskGroup.openBoard(task.group.name)}
+                title={t.taskGroup.openProject(task.group.name)}
               >
                 <BoardIcon size={12} />
                 <span>{task.group.name}</span>

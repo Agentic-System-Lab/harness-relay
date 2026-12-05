@@ -15,6 +15,8 @@ export function ProjectSectionNav({ id, page, start }: { id: string; page: RefOb
   const destination = useRef<number | null>(null);
   /** Stops keeping the page at the section a link opened it at. */
   const unfollow = useRef<() => void>(() => {});
+  /** The section the page's address named last. */
+  const opened = useRef(start);
   const [current, setCurrent] = useState<Section>('overview');
 
   useEffect(() => {
@@ -48,6 +50,10 @@ export function ProjectSectionNav({ id, page, start }: { id: string; page: RefOb
   // visit takes the focus: a screen reader's place is not moved again.
   useEffect(() => {
     const scroller = page.current;
+    const before = opened.current;
+    opened.current = start;
+    // The project's own link (the sidebar's) while the address named a section: its top, as the address says now.
+    if (!start && before) jump('overview');
     if (!start || !scroller) return;
     jump(start);
     const resize = new ResizeObserver(() => {
@@ -56,19 +62,19 @@ export function ProjectSectionNav({ id, page, start }: { id: string; page: RefOb
     });
     for (const child of scroller.children) resize.observe(child);
     const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-    const timer = setTimeout(() => unfollow.current(), 10_000);
     const stop = () => {
       clearTimeout(timer);
       resize.disconnect();
       for (const e of events) scroller.removeEventListener(e, stop);
     };
     for (const e of events) scroller.addEventListener(e, stop, { passive: true });
+    const timer = setTimeout(stop, 10_000);
     unfollow.current = stop;
     return stop;
     // Once for each link that opened the page at a section (jump and align only read refs and the page).
   }, [id, start]);
 
-  /** Scrolls the page so that the section's heading is at its top (below the phone's band). */
+  /** Scrolls the page so that the section's heading is at its top (its scroll padding: below the band where ☰ floats). */
   function align(section: Section) {
     const heading = document.getElementById(`${id}-${section}`);
     const scroller = page.current;
