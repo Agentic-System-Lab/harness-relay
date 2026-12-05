@@ -1,6 +1,6 @@
 // Sharing a conversation: the page the web app made of it goes up to GitHub as a secret gist, created
 // with the user's own GitHub CLI (`gh`), and is read on Harness Relay's website (`site/share/`, which
-// reads the gist's raw file: SHARE_VIEWER_URL). The files its
+// reads the gist's raw file: SHARE_VIEWER_URL), where its link (SHARE_LINK_URL) leads. The files its
 // replies link to can go along, of any kind (text, PDF, slides, images…), in a second secret gist that
 // git pushes them into, the page's links pointing at them there.
 
@@ -9,7 +9,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileName } from '../shared/media';
-import { megabytesOver, replaceFileLinks, shareSize, shareViewerUrl } from '../shared/share';
+import { megabytesOver, replaceFileLinks, shareLinkUrl, shareSize } from '../shared/share';
 import {
   GH_MIN_VERSION,
   GH_MISSING,
@@ -58,15 +58,16 @@ export function gistDescription(title: string): string {
 
 /**
  * The links for the gist `gh gist create` printed. Only github.com gists: the viewer reads them from
- * gist.githubusercontent.com, so one on a GitHub Enterprise host could not be shown. The viewer's
- * address names the gist's owner, which gh prints in it (`https://gist.github.com/<owner>/<id>`); for
- * an address without one, the id alone, whose owner the viewer asks GitHub's API for.
+ * gist.githubusercontent.com, so one on a GitHub Enterprise host could not be shown. The share link
+ * (`shareLinkUrl()`, which leads to the viewer) names the gist's owner, which gh prints in its address
+ * (`https://gist.github.com/<owner>/<id>`); for an address without one, the id alone, whose owner the
+ * viewer asks GitHub's API for.
  */
 export function parseGistUrl(stdout: string): ShareLink | undefined {
   const m = GIST_URL.exec(stdout);
   if (!m) return undefined;
   const [gistUrl, owner, id] = [m[0], m[1], m[2]!];
-  return { id, url: shareViewerUrl(owner, id), gistUrl };
+  return { id, url: shareLinkUrl(owner, id), gistUrl };
 }
 
 /** A gist's id as `gh` takes it (hex only: nothing else can reach its command line). */

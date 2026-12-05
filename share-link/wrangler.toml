@@ -1,0 +1,17 @@
+# Harness Relay's share links (link.ts): a Cloudflare Worker at https://share.harnessrelay.app/, which
+# answers a link preview with a shared conversation's title, description and card, and sends a reader on
+# to the viewer (site/share/). Deployed by hand, once and after a change to link.ts or what it imports,
+# before an app that gives out its links is released: `npx wrangler deploy --config share-link/wrangler.toml`
+# (docs/developer-guide.md, "Releasing").
+name = "harness-relay-share"
+main = "worker.ts"
+compatibility_date = "2026-07-01"
+# Only at its own address: harnessrelay.app's zone is on the same Cloudflare account, so the first deploy
+# makes the DNS record and the certificate for it. The website itself stays on GitHub Pages.
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "share.harnessrelay.app", custom_domain = true }]
+
+# No Workers Logs: each request's path is a secret gist's address, which the maintainers keep no record of.
+[observability]
+enabled = false

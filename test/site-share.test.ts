@@ -20,7 +20,8 @@ import {
   WORDS,
 } from '../site/assets/share.js';
 import { parseGistUrl, SHARE_FILE as SERVER_SHARE_FILE } from '../src/server/share';
-import { SHARE_VIEWER_URL, shareViewerUrl } from '../src/shared/share';
+import { gistOfLink, gistOfPath, SHARE_LINK_URL, SHARE_VIEWER_URL, shareLinkOf, shareLinkUrl, shareViewerUrl } from '../src/shared/share';
+import { cardUrl as siteCardUrl } from '../scripts/social-cards';
 import { HARNESS_RELAY_URL, shareDocument, shareInfoBar } from '../src/web/share';
 import { SITE, VIEWER_FILE } from './site-pages';
 
@@ -42,20 +43,25 @@ describe("the viewer's address", () => {
     expect(exists(VIEWER_FILE)).toBe(true);
   });
 
-  it('names the gist after its #, which the viewer reads back as the server wrote it', () => {
+  it('names the gist after its #, which the viewer reads back as the server wrote it into the share link that leads there', () => {
     const url = shareViewerUrl('some-one', ID);
     expect(url).toBe(`${SHARE_VIEWER_URL}#some-one/${ID}`);
     expect(gistOf(new URL(url).hash)).toEqual({ owner: 'some-one', id: ID });
-    // From what gh prints, through the server's own parsing.
+    // From what gh prints, through the server's own parsing: the share link, whose path names the gist the
+    // viewer reads (share-link/link.ts sends a reader there).
     const link = parseGistUrl(`✓ Created secret gist index.html\nhttps://gist.github.com/Some-One42/${ID}\n`)!;
-    expect(gistOf(new URL(link.url).hash)).toEqual({ owner: 'Some-One42', id: ID });
+    expect(link.url).toBe(`${SHARE_LINK_URL}Some-One42/${ID}`);
+    const gist = gistOfLink(link.url)!;
+    expect(gistOf(new URL(shareViewerUrl(gist.owner, gist.id)).hash)).toEqual({ owner: 'Some-One42', id: ID });
   });
 
   it('names the gist by its id alone when gh printed no owner, which the viewer then asks GitHub for', () => {
     const url = shareViewerUrl(undefined, ID);
     expect(url).toBe(`${SHARE_VIEWER_URL}#${ID}`);
     expect(gistOf(new URL(url).hash)).toEqual({ id: ID });
-    expect(gistOf(new URL(parseGistUrl(`https://gist.github.com/${ID}`)!.url).hash)).toEqual({ id: ID });
+    const link = parseGistUrl(`https://gist.github.com/${ID}`)!;
+    expect(link.url).toBe(`${SHARE_LINK_URL}${ID}`);
+    expect(gistOf(new URL(shareViewerUrl(gistOfLink(link.url)!.owner, ID)).hash)).toEqual({ id: ID });
   });
 
   it('takes a gist with or without the #, and a / after it', () => {
@@ -84,6 +90,40 @@ describe("the viewer's address", () => {
     }
     expect(gistOf(undefined)).toBeUndefined();
     expect(gistOf(42)).toBeUndefined();
+  });
+
+  it('is read by the app and the share links as the viewer reads it (gistOfPath in src/shared/share.ts)', () => {
+    for (const path of [`me/${ID}`, `m%65/${ID}`, ID, `Some-One42/${ID}`]) expect(gistOfPath(path), path).toEqual(gistOf(`#${path}`));
+    for (const hash of ['', `me/${ID}/index.html`, `/${ID}`, `me/me/${ID}`, `me/${ID.toUpperCase()}`, 'me/a1b2c3', `me_you/${ID}`])
+      expect(gistOfPath(hash), hash).toBeUndefined();
+    for (const hash of [`-me/${ID}`, `${'a'.repeat(40)}/${ID}`, `me%2Fyou/${ID}`, `%E0%A4%A/${ID}`, `../${ID}`])
+      expect([gistOfPath(hash), gistOf(`#${hash}`)], hash).toEqual([undefined, undefined]);
+    // A `/` after it, as a person may write it.
+    for (const path of [`me/${ID}/`, `${ID}/`]) expect(gistOfPath(path), path).toEqual(gistOf(`#${path}`));
+    expect(gistOfPath(`me/${ID}//`)).toBeUndefined();
+  });
+
+  it('gives a link kept from before share links as its share link: the viewer’s, here or on github.io where it was before', () => {
+    // The address the site had before, put together so that this file does not name it (test/site-address.test.ts).
+    const before = `https://${['agentic-system-lab.github.io', 'harness-relay'].join('/')}/share/`;
+    for (const viewer of [SHARE_VIEWER_URL, before]) {
+      expect(shareLinkOf(`${viewer}#me/${ID}`), viewer).toBe(shareLinkUrl('me', ID));
+      expect(shareLinkOf(`${viewer}#${ID}`), viewer).toBe(shareLinkUrl(undefined, ID));
+      expect(shareLinkOf(`${viewer}#me/${ID}/`), viewer).toBe(shareLinkUrl('me', ID));
+    }
+    // Anything else stays as it is: a share link, another site's address, a viewer with no gist, not over https.
+    for (const url of [
+      shareLinkUrl('me', ID),
+      `https://gistpreview.github.io/?${ID}`,
+      `https://example.com/share/#me/${ID}`,
+      `${SHARE_VIEWER_URL}#me/${ID}/index.html`,
+      SHARE_VIEWER_URL,
+      `http://harnessrelay.app/share/#me/${ID}`,
+      `${SHARE_VIEWER_URL.replace('/share/', '/docs/')}#me/${ID}`,
+      'not a link',
+      '',
+    ])
+      expect(shareLinkOf(url), url).toBe(url);
   });
 });
 
@@ -320,6 +360,21 @@ describe('the viewer page', () => {
     expect(sandbox?.split(/\s+/).sort()).toEqual(['allow-downloads', 'allow-popups', 'allow-popups-to-escape-sandbox']);
     expect(frames[0]).toContain('id="share-frame"');
     expect(frames[0]).toContain('referrerpolicy="no-referrer"');
+  });
+
+  it('says what it is in a link preview, for links from before share links: a shared conversation, with the website’s card', () => {
+    const property = (name: string) => new RegExp(`<meta property="${name}" content="([^"]*)"`).exec(head)?.[1];
+    expect(/<title>([^<]*)<\/title>/.exec(head)?.[1]).toBe('Shared conversation · Harness Relay');
+    expect(meta('description')).toBe('A conversation shared from Harness Relay.');
+    expect(property('og:title')).toBe('Shared conversation');
+    expect(property('og:description')).toBe(meta('description'));
+    expect(property('og:site_name')).toBe('Harness Relay');
+    // The website's card by its version: a card drawn again is a new address (scripts/social-cards.ts writes it here too).
+    expect(property('og:image')).toBe(siteCardUrl('en'));
+    expect([property('og:image:width'), property('og:image:height')]).toEqual(['1200', '630']);
+    expect(meta('twitter:card')).toBe('summary_large_image');
+    // No og:url: it is every share's page, and a preview of one would give the viewer's own address.
+    expect(property('og:url')).toBeUndefined();
   });
 
   it('is in no search engine, sends no referrer, and is not one of the pages the sitemap lists', () => {

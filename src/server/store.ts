@@ -105,6 +105,7 @@ import { mailFolder, triggerKey, watchOf } from '../shared/schedule';
 import { readProposal } from '../shared/scheduleProposal';
 import { uiPlainText } from '../shared/ui';
 import { searchTerms, snippetAround, termsIn } from '../shared/search';
+import { shareLinkOf } from '../shared/share';
 import { nul, transaction, type Database } from './db';
 import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
@@ -171,7 +172,8 @@ function shareFromRow(r: ShareRow): SharedPage {
     conversationId: r.conversation_id,
     title: r.title,
     ...(r.up_to_message_id ? { upTo: { messageId: r.up_to_message_id, agentName: r.up_to_agent ?? '' } } : {}),
-    url: r.url,
+    // A link kept from before share links names the same gist on one, which link previews can read.
+    url: shareLinkOf(r.url),
     gistUrl: r.gist_url,
     createdAt: r.created_at,
     ...(r.live ? {} : { conversationGone: true }),

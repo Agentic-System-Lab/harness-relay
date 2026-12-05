@@ -57,7 +57,7 @@ import {
   type FoundShareFile,
   type GistUpload,
 } from '../src/server/share';
-import { shareFileHref, shareViewerUrl } from '../src/shared/share';
+import { shareFileHref, shareLinkUrl } from '../src/shared/share';
 import { SHARE_FILE_LINKS_MAX, SHARE_FILE_MAX_BYTES, SHARE_MAX_BYTES } from '../src/shared/types';
 
 const ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -90,19 +90,19 @@ describe('the gist a shared conversation goes into', () => {
     expect(gistDescription('   ')).toBe('Harness Relay');
   });
 
-  it("gives the viewer's link for a github.com gist, by its owner and id, as gh prints them", () => {
+  it('gives a share link for a github.com gist, by its owner and id in its path, as gh prints them (link previews read it)', () => {
     expect(parseGistUrl(`- Creating gist index.html\n✓ Created secret gist index.html\nhttps://gist.github.com/some-one/${ID}\n`)).toEqual({
       id: ID,
-      url: `https://harnessrelay.app/share/#some-one/${ID}`,
+      url: `https://share.harnessrelay.app/some-one/${ID}`,
       gistUrl: `https://gist.github.com/some-one/${ID}`,
     });
-    expect(parseGistUrl(`https://gist.github.com/me/${ID}`)?.url).toBe(shareViewerUrl('me', ID));
+    expect(parseGistUrl(`https://gist.github.com/me/${ID}`)?.url).toBe(shareLinkUrl('me', ID));
   });
 
-  it("gives the viewer's link by the id alone for an address without its owner (the viewer asks GitHub for it)", () => {
+  it('gives a share link by the id alone for an address without its owner (the viewer asks GitHub for it)', () => {
     expect(parseGistUrl(`- Creating gist index.html\n✓ Created secret gist index.html\nhttps://gist.github.com/${ID}`)).toEqual({
       id: ID,
-      url: `https://harnessrelay.app/share/#${ID}`,
+      url: `https://share.harnessrelay.app/${ID}`,
       gistUrl: `https://gist.github.com/${ID}`,
     });
   });
@@ -127,7 +127,7 @@ describe('shareToGist', () => {
     // Time enough for a page of up to 10 MB on a slow line.
     expect(seen?.timeoutMs).toBe(PAGE_TIMEOUT_MS);
     expect(PAGE_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000);
-    expect(link).toEqual({ id: ID, url: shareViewerUrl('me', ID), gistUrl: `https://gist.github.com/me/${ID}` });
+    expect(link).toEqual({ id: ID, url: shareLinkUrl('me', ID), gistUrl: `https://gist.github.com/me/${ID}` });
   });
 
   it("leaves out a GitHub codespace's own token, which GitHub refuses a gist, for the sign-in gh keeps", async () => {
@@ -372,7 +372,7 @@ describe('the files a shared page takes along', () => {
     { name: 'report.pdf', data: Buffer.from('%PDF-1.7\n\x00\x01\xff binary\r\n') },
     { name: 'Q3 & 報告.csv', data: Buffer.from('a,b\n1,2\n') },
   ];
-  const pageLink = { id: ID, url: shareViewerUrl('me', ID), gistUrl: `https://gist.github.com/me/${ID}` };
+  const pageLink = { id: ID, url: shareLinkUrl('me', ID), gistUrl: `https://gist.github.com/me/${ID}` };
 
   /** The git command `args` runs (past the `-c` settings and `--git-dir`). */
   function gitCommand(args: string[]): string {
@@ -710,7 +710,7 @@ describe('the files a shared page takes along', () => {
     expect(CREATED_JQ).not.toContain('content');
     expect(parseCreatedGist(created(['a.md']))).toEqual({
       id: FILES_ID,
-      link: { id: FILES_ID, url: shareViewerUrl(undefined, FILES_ID), gistUrl: `https://gist.github.com/${FILES_ID}` },
+      link: { id: FILES_ID, url: shareLinkUrl(undefined, FILES_ID), gistUrl: `https://gist.github.com/${FILES_ID}` },
       htmlUrl: `https://gist.github.com/${FILES_ID}`,
       raw: new Map([['a.md', raw('a.md')]]),
     });

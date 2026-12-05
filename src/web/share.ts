@@ -9,7 +9,9 @@ import {
   SHARE_FILE_LINKS_MAX,
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
+  PROVIDER_LABEL,
   type ChatMessage,
+  type Provider,
   type ReviewKind,
   type ShareFileInfo,
   type ShareFileRef,
@@ -17,6 +19,7 @@ import {
 } from '../shared/types';
 import { looksSecret, shareFileHref } from '../shared/share';
 export { looksSecret } from '../shared/share';
+import { messageText } from './copy';
 import type { Messages } from './i18n';
 import { quoteElementId, replyElementId } from './review';
 
@@ -123,6 +126,99 @@ export function shareInfoBar(o: { title: string; shared: string; copy: string })
     `<span class="share-info-copy">${escapeHtml(o.copy)}</span>` +
     '</div>'
   );
+}
+
+/** The most of the opening message a shared page's description quotes, in characters as a reader counts them. */
+export const SHARE_OPENING_CHARS = 120;
+
+/**
+ * The coding agents that answered in `messages`, each once, in the order they first did: not a reply that
+ * failed, nor a member that passed.
+ */
+export function shareAgents(messages: readonly ChatMessage[]): Provider[] {
+  const seen = new Set<Provider>();
+  for (const m of messages) {
+    if (m.author.kind !== 'agent' || !m.provider || m.passed || m.status === 'error') continue;
+    seen.add(m.provider);
+  }
+  return [...seen];
+}
+
+/** The characters of `text` as a reader counts them (graphemes: an emoji with its modifiers is one), or its code points where the browser cannot tell. */
+export function graphemes(text: string): string[] {
+  return typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+    : Array.from(text);
+}
+
+/** `text` cut to `max` characters as a reader counts them (never half of one), ending in … when cut. */
+export function clip(text: string, max: number): string {
+  const chars = graphemes(text);
+  return chars.length <= max
+    ? text
+    : `${chars
+        .slice(0, max - 1)
+        .join('')
+        .trimEnd()}…`;
+}
+
+/** Where Chinese and Japanese run on: their characters, punctuation and full-width forms. */
+const CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u;
+const CJK_MARK = /[\u3000-\u303f\uff01-\uff60]/u;
+
+/** Two lines joined: with a space, but where Chinese runs on (two of its characters, or by one of its marks). */
+function joinLines(a: string, b: string): string {
+  const last = a.slice(-1);
+  const first = b.charAt(0);
+  const runsOn = CJK_MARK.test(last) || CJK_MARK.test(first) || (CJK.test(last) && CJK.test(first));
+  return runsOn ? a + b : `${a} ${b}`;
+}
+
+/** How much of a message is read for its first words: far more than a description keeps, whatever its size. */
+const PLAIN_READ = 4000;
+
+/**
+ * A message's Markdown as words on one line, for a description: no fences, headings, quotes or list marks; links and
+ * images as their words; code spans as written, without their marks; emphasis without its marks (`__` and
+ * `_` only around words, as Markdown reads them). Lines join with a space, but where Chinese runs on.
+ */
+export function plainLine(markdown: string): string {
+  const spans: string[] = [];
+  const text = markdown
+    .slice(0, PLAIN_READ)
+    .replace(/\0/g, '')
+    .replace(/^ {0,3}(?:`{3,}|~{3,}).*$/gm, '')
+    .replace(/^ {0,3}(?:#{1,6}[ \t]+|>[ \t]?)+/gm, '')
+    .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '')
+    // Code spans first, kept out of what follows as they are.
+    // A span closes at the next run of as many backticks, and may hold shorter runs.
+    .replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (_, _marks, code: string) => `\0${spans.push(code.trim()) - 1}\0`)
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])__(?=\S)([^\n]*?\S)__(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/`+/g, '')
+    .replace(/\0(\d+)\0/g, (_, n: string) => spans[Number(n)]!);
+  return text
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .reduce((all, line) => (all ? joinLines(all, line) : line), '');
+}
+
+/**
+ * What a shared page says it is, for link previews (its description, which the share links read): the
+ * coding agents that answered, and how the conversation began (the start of its first message of the
+ * user's), in the page's language. Empty when it has neither.
+ */
+export function shareSummary(messages: readonly ChatMessage[], words: Messages['share']['page']): string {
+  const agents = shareAgents(messages).map((p) => PROVIDER_LABEL[p]);
+  const first = messages.find((m) => m.author.kind === 'user');
+  const opening = first ? clip(plainLine(messageText(first)), SHARE_OPENING_CHARS) : '';
+  if (!agents.length) return opening;
+  const members = words.members(agents);
+  return opening ? words.answered(members, opening) : words.conversation(members);
 }
 
 /** MessageItem's roots. Plans, reviews and checks are system messages rendered as plan cards. */
@@ -356,6 +452,34 @@ export function keepImages(base: number, sizes: (number | undefined)[], limit = 
 }
 
 /**
+ * How a shared page fits `limit`: its images first, as if it had no card (each step of IMAGE_STEPS smaller,
+ * `sizesAt(step)` their sizes then, undefined for one that could not be read; then the largest left out),
+ * and its card only when there is room left for it: a picture of the conversation is worth more on the page
+ * than in a preview, which shows the website's card without it. `base`: the page without its images or card.
+ * Null when not even that fits.
+ */
+export function fitSharePage(o: {
+  base: number;
+  card: number;
+  steps: number;
+  sizesAt(step: number): (number | undefined)[];
+  limit?: number;
+}): { step: number; keep: boolean[]; card: boolean } | null {
+  const limit = o.limit ?? SHARE_MAX_BYTES;
+  if (o.base > limit) return null;
+  let step = 0;
+  let sizes: (number | undefined)[] = [];
+  for (; step < o.steps; step++) {
+    sizes = o.sizesAt(step);
+    if (sizes.reduce<number>((sum, s) => sum + (s ?? 0), o.base) <= limit) break;
+  }
+  step = Math.min(step, o.steps - 1);
+  const keep = keepImages(o.base, sizes, limit)!;
+  const total = sizes.reduce<number>((sum, s, i) => sum + (keep[i] ? (s ?? 0) : 0), o.base);
+  return { step, keep, card: o.card > 0 && total + o.card <= limit };
+}
+
+/**
  * Nothing on a shared page loads from anywhere: no scripts, and only styles and images it holds. (In
  * Harness Relay's viewer too, site/share/, whose frame runs no script anyway; and on
  * gistpreview.github.io, which writes the page into its own, for shares made before the viewer.)
@@ -383,11 +507,33 @@ export function shareFooter(o: { logo: string; icon: string; tagline: string; no
   );
 }
 
-/** The whole page: the app's styles in it (and SHARE_CSS), the chat as `body` (HTML), and the title of the conversation. */
-export function shareDocument(o: { lang: string; title: string; css: string; body: string; icon?: string }): string {
+/** The start of a card's data URL: a PNG, in base64 (share-link/worker.ts serves nothing else as one). */
+export const SHARE_CARD_PREFIX = 'data:image/png;base64,';
+
+/**
+ * The whole page: the app's styles in it (and SHARE_CSS), the chat as `body` (HTML), and the title of the
+ * conversation. What link previews show of it goes before the styles, where the share links read it
+ * (share-link/worker.ts, which reads only the start of the page): its `description` (`shareSummary()`),
+ * and its `card`, a PNG as a data URL (`drawShareCard()`), in `<meta name="share-card">`.
+ */
+export function shareDocument(o: {
+  lang: string;
+  title: string;
+  css: string;
+  body: string;
+  icon?: string;
+  description?: string;
+  card?: string;
+}): string {
   // A stylesheet cannot end the <style> element early.
   const css = o.css.replace(/<\/style/gi, '<\\/style');
   const icon = o.icon?.startsWith('data:') ? `<link rel="icon" href="${escapeHtml(o.icon)}">` : '';
+  const description = o.description?.trim() ? `<meta name="description" content="${escapeHtml(o.description.trim())}">` : '';
+  // Base64 alone after the prefix: nothing in it can end the attribute.
+  const card =
+    o.card?.startsWith(SHARE_CARD_PREFIX) && /^[A-Za-z0-9+/]+={0,2}$/.test(o.card.slice(SHARE_CARD_PREFIX.length))
+      ? `<meta name="share-card" content="${o.card}">`
+      : '';
   return [
     '<!doctype html>',
     `<html lang="${escapeHtml(o.lang)}">`,
@@ -402,6 +548,8 @@ export function shareDocument(o: { lang: string; title: string; css: string; bod
     '<meta name="robots" content="noindex, nofollow">',
     '<meta name="generator" content="Harness Relay">',
     `<title>${escapeHtml(o.title)} · Harness Relay</title>`,
+    description,
+    card,
     icon,
     `<style>${css}\n${SHARE_CSS}</style>`,
     '</head>',

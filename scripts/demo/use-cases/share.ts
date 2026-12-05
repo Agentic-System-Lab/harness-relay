@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { SHARE_VIEWER_URL } from '../../../src/shared/share';
+import { SHARE_LINK_URL, SHARE_VIEWER_URL, gistOfLink, shareViewerUrl } from '../../../src/shared/share';
 import type { Conversation, SharedPage } from '../../../src/shared/types';
 import type { DemoLang } from '../common';
 import { api, signInCode, sleep, startServer, VIEW, type Log } from '../recorder';
@@ -18,7 +18,7 @@ import { UI, type UseCase } from './cases';
 
 /** What a use case's share was, as `share.json` keeps it. */
 export interface ShareRecord {
-  /** The page, on Harness Relay's viewer (`shareViewerUrl()`). */
+  /** The page: its share link as the dialog gave it (`shareLinkUrl()`), or, kept from before, on Harness Relay's viewer. */
   url: string;
   /** The page's gist, and the gist of the files that went along (if any), to delete them. */
   gist: string;
@@ -33,14 +33,16 @@ export interface ShareRecord {
 }
 
 /**
- * The share kept beside a recording, if any, its page on the viewer where it is now: one shared before the site
- * moved to its own domain names the viewer at the old address, whose `#owner/id` names the same page here.
+ * The share kept beside a recording, if any, its page on the viewer where it is now (the website links it there
+ * itself): a share link (`/owner/id`) names its page on the viewer, and one shared before the site moved to its own
+ * domain names the viewer at the old address, whose `#owner/id` names the same page here.
  */
 export function readShare(dir: string): ShareRecord | undefined {
   const file = join(dir, 'share.json');
   if (!existsSync(file)) return undefined;
   const record = JSON.parse(readFileSync(file, 'utf8')) as ShareRecord;
-  return { ...record, url: `${SHARE_VIEWER_URL}${new URL(record.url).hash}` };
+  const gist = record.url.startsWith(SHARE_LINK_URL) ? gistOfLink(record.url) : undefined;
+  return { ...record, url: gist ? shareViewerUrl(gist.owner, gist.id) : `${SHARE_VIEWER_URL}${new URL(record.url).hash}` };
 }
 
 /** The gist's id at the end of its address. */
@@ -131,7 +133,7 @@ export async function shareUseCase(
         .catch(() => log('no files the replies link to'));
       await sleep(800);
       await dialog.locator('button.primary.share-action').click();
-      const link = dialog.locator(`.share-result a[href^="${SHARE_VIEWER_URL}"]`);
+      const link = dialog.locator(`.share-result a[href^="${SHARE_LINK_URL}"]`);
       await link.waitFor({ timeout: 5 * 60_000 });
       const url = (await link.getAttribute('href'))!;
       const shared = (await api<SharedPage[]>(server.base, '/api/shares')).find((s) => s.url === url);

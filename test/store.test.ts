@@ -1791,7 +1791,7 @@ describe('Store shares', () => {
     id,
     conversationId: 'c1',
     title: 'Plan',
-    url: `https://harnessrelay.app/share/#me/${id}`,
+    url: `https://share.harnessrelay.app/me/${id}`,
     gistUrl: `https://gist.github.com/me/${id}`,
     createdAt,
   });
@@ -1842,6 +1842,25 @@ describe('Store shares', () => {
     store.replaceShare('ffff', { ...share('bbbb', 3), files: 2, filesGist: 'ffff' });
     expect(store.listShares()).toEqual([{ ...share('bbbb', 3), files: 2, filesGist: 'ffff' }, share('aaaa', 2)]);
     expect(store.getShare('ffff')).toBeUndefined();
+  });
+
+  it("gives a share kept with the viewer's address, from before share links, the share link of the same gist, which link previews read", () => {
+    const store = new Store(db);
+    store.create({ ...sampleConversation(), id: 'c1' });
+    const [a, b, c] = ['a1b2c3d4e5f60718293a4b5c6d7e8f90', 'b'.repeat(32), 'c'.repeat(32)];
+    store.addShare({ ...share(a, 1), url: `https://harnessrelay.app/share/#me/${a}` });
+    store.addShare({ ...share(b, 2), url: `https://harnessrelay.app/share/#${b}` });
+    // Read on gistpreview.github.io, from before the viewer: as it was.
+    store.addShare({ ...share(c, 3), url: `https://gistpreview.github.io/?${c}` });
+    const again = new Store(reopen());
+    expect(again.getShare(a)!.url).toBe(`https://share.harnessrelay.app/me/${a}`);
+    expect(again.getShare(b)!.url).toBe(`https://share.harnessrelay.app/${b}`);
+    expect(again.getShare(c)!.url).toBe(`https://gistpreview.github.io/?${c}`);
+    expect(again.listShares().map((x) => x.url)).toEqual([
+      `https://gistpreview.github.io/?${c}`,
+      `https://share.harnessrelay.app/${b}`,
+      `https://share.harnessrelay.app/me/${a}`,
+    ]);
   });
 
   it('says when its conversation was deleted, and forgets a share', () => {
