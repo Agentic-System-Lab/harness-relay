@@ -1598,24 +1598,81 @@ a.task-badge span {
   min-width: 0;
 }
 
-/* Its tasks over its lines; the lines in one picture under them, measured from where the tasks are. */
-.task-map {
+/*
+ * The map as a desktop shows it, on every screen: its columns side by side, in a box as wide as the page and at
+ * most --task-map-height high, past which it scrolls inside that box (sideways too; never the page). A side past
+ * which there is more fades out into the page, outside its scroll bars.
+ */
+.task-map-frame {
+  --task-map-height: min(560px, 60vh);
   position: relative;
   min-width: 0;
 }
 
-.task-map.columns {
+@supports (height: 1svh) {
+  .task-map-frame {
+    --task-map-height: min(560px, 60svh);
+  }
+}
+
+.task-map-view {
+  max-height: var(--task-map-height);
+  overflow: auto;
+  overscroll-behavior-x: contain;
+}
+
+.task-map-more {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.task-map-more.left,
+.task-map-more.right {
+  top: 0;
+  bottom: var(--task-map-bar-x, 0px);
+  width: var(--task-map-fade);
+}
+
+.task-map-more.top,
+.task-map-more.bottom {
+  left: 0;
+  right: var(--task-map-bar-y, 0px);
+  height: var(--task-map-fade);
+}
+
+.task-map-more.left {
+  left: 0;
+  background: linear-gradient(to right, var(--bg), transparent);
+}
+
+.task-map-more.right {
+  right: var(--task-map-bar-y, 0px);
+  background: linear-gradient(to left, var(--bg), transparent);
+}
+
+.task-map-more.top {
+  top: 0;
+  background: linear-gradient(to bottom, var(--bg), transparent);
+}
+
+.task-map-more.bottom {
+  bottom: var(--task-map-bar-x, 0px);
+  background: linear-gradient(to top, var(--bg), transparent);
+}
+
+/* Its tasks over its lines; the lines in one picture under them, measured from where the tasks are. As wide as its
+   columns at their narrowest, or as the box, whichever is wider; room around it for a task's focus ring. */
+.task-map {
+  position: relative;
   display: grid;
   column-gap: 64px;
   justify-content: center;
   align-items: center;
-  padding: 4px 0;
-}
-
-.task-map.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: 100%;
+  padding: 4px;
 }
 
 .task-map-layer {
@@ -1625,10 +1682,6 @@ a.task-badge span {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-}
-
-.task-map.stack .task-map-layer {
-  gap: 8px;
 }
 
 .task-map-lines {

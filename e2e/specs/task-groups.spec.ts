@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import {
+  browserSwipe,
   chatId,
   chooseChatAction,
   chooseToCreate,
   finishedReply,
+  middle,
   moveWithMenu,
   newGroup,
   openMenu,
@@ -99,6 +101,13 @@ async function sendInProject(relay: RelayServer, project: string, chat: string, 
 /** A task on the board's map, by its title. */
 const mapNode = (page: Page, title: string) =>
   page.locator('.task-map-node').filter({ has: page.locator('.task-map-node-name', { hasText: new RegExp(`^${title}$`) }) });
+
+/** Whether a task on the map shows whole in the map's own box, which scrolls. */
+const shownWhole = (page: Page, title: string) =>
+  mapNode(page, title).evaluate((node) => {
+    const [shown, task] = [node.closest('.task-map-view')!.getBoundingClientRect(), node.getBoundingClientRect()];
+    return task.left >= shown.left && task.right <= shown.right && task.top >= shown.top && task.bottom <= shown.bottom;
+  });
 
 test.describe('projects', () => {
   test('a member can send me an action and I can handle it from the project overview', async ({ page, relay }) => {
@@ -985,9 +994,10 @@ test.describe('projects', () => {
     await expect(more).toBeVisible();
   });
 
-  test('the board shows its tasks as a map of which reached which, or as a list, remembered in this browser, in one column where its columns do not fit', async ({
+  test('the board shows its tasks as a map of which reached which, or as a list, remembered in this browser, its columns scrolling sideways inside its own box where they do not fit', async ({
     page,
     relay,
+    browserName,
   }) => {
     test.setTimeout(90_000);
     const { id, chats } = await projectWithChats(relay, 'Launch', ['Research', 'Plan', 'Build', 'Notes']);
@@ -1018,8 +1028,13 @@ test.describe('projects', () => {
     // In columns: each task right of those that reached it; the line from Research past Plan to Build goes
     // through a waypoint in Plan's column; an arrow into each task that received.
     const map = page.getByRole('group', { name: 'Map of the tasks in "Launch"' });
-    await expect(map).toHaveClass(/\bcolumns\b/);
+    const view = page.locator('.task-map-view');
+    // Its columns fit: nothing to scroll to, no side fading.
+    expect(await view.evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight])).toEqual([0, 0]);
+    await expect(page.locator('.task-map-more')).toHaveCount(0);
     const box = async (title: string) => (await mapNode(page, title).boundingBox())!;
+    // With room to spare, each column at its widest, 240.
+    expect(Math.round((await box('Research')).width)).toBe(240);
     expect((await box('Research')).x + (await box('Research')).width).toBeLessThan((await box('Plan')).x);
     expect((await box('Plan')).x + (await box('Plan')).width).toBeLessThan((await box('Build')).x);
     await expect(map.locator('.task-map-line')).toHaveCount(3);
@@ -1098,18 +1113,169 @@ test.describe('projects', () => {
     await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
     await expect(map).toBeVisible();
 
-    // Too narrow for its columns: one column, upstream first, the lines beside it, and the page does not scroll sideways.
+    // Too narrow for its columns at their narrowest: the same columns, each 160 wide or more, scrolling sideways inside
+    // the map's own box, its right side fading out; the page does not scroll sideways.
     await page.setViewportSize({ width: 360, height: 800 });
-    await expect(map).toHaveClass(/\bstack\b/);
-    await expect(map.locator('.task-map-waypoint')).toHaveCount(0);
+    await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+    await expect(map.locator('.task-map-waypoint')).toHaveCount(1);
     await expect(map.locator('.task-map-line')).toHaveCount(3);
-    expect((await box('Research')).y).toBeLessThan((await box('Plan')).y);
-    expect((await box('Plan')).y).toBeLessThan((await box('Build')).y);
+    expect((await box('Research')).width).toBeGreaterThanOrEqual(160);
+    expect((await box('Research')).x + (await box('Research')).width).toBeLessThan((await box('Plan')).x);
+    expect((await box('Plan')).x + (await box('Plan')).width).toBeLessThan((await box('Build')).x);
+    expect((await box('Research')).y).toBe((await box('Build')).y);
+    await expect(page.locator('.task-map-more.right')).toHaveCount(1);
+    await expect(page.locator('.task-map-more.left')).toHaveCount(0);
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    // Reached by the keyboard, a task partly past the box's side comes into its sight, unselected.
+    expect(await shownWhole(page, 'Plan')).toBe(false);
+    await mapNode(page, 'Research').focus();
+    // macOS WebKit uses Option+Tab to include buttons in keyboard navigation.
+    const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+    await page.keyboard.press(tab);
+    await expect(mapNode(page, 'Plan')).toBeFocused();
+    await expect.poll(() => shownWhole(page, 'Plan')).toBe(true);
+    await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'false');
+    // On to Build, at the map's end; then to Notes, with no line, listed below the box: the box stays where it is.
+    await page.keyboard.press(tab);
+    await expect(mapNode(page, 'Build')).toBeFocused();
+    await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBeLessThanOrEqual(1);
+    const end = await view.evaluate((el) => el.scrollLeft);
+    await page.keyboard.press(tab);
+    await expect(mapNode(page, 'Notes')).toBeFocused();
+    expect(
+      await view.evaluate(async (el) => {
+        for (let i = 0; i < 5; i++) await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+        return el.scrollLeft;
+      }),
+    ).toBe(end);
+    // Out of the box's sight, a task selected from another's details scrolls into it: the map's box alone.
+    await view.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
+    await mapNode(page, 'Research').click();
+    await page
+      .getByRole('region', { name: 'Research', exact: true })
+      .locator('.task-map-relations')
+      .filter({ has: page.getByRole('heading', { name: 'Sent to' }) })
+      .getByRole('button', { name: 'Build' })
+      .click();
+    await expect(mapNode(page, 'Build')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => shownWhole(page, 'Build')).toBe(true);
+    await expect(page.locator('.task-map-more.left')).toHaveCount(1);
+    await expect(page.locator('.task-map-more.right')).toHaveCount(0);
+    // Clicked with the mouse where it shows, a task partly past the box's side scrolls into it whole as well, the page
+    // staying where it is (under the pointer, it keeps its own lines).
+    await view.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
+    await view.scrollIntoViewIfNeeded();
+    expect(await shownWhole(page, 'Plan')).toBe(false);
+    const pageAt = await page.locator('.task-page').evaluate((el) => el.scrollTop);
+    const [part, shown] = [await box('Plan'), (await view.boundingBox())!];
+    await page.mouse.click((part.x + shown.x + shown.width) / 2, part.y + part.height / 2);
+    await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => shownWhole(page, 'Plan')).toBe(true);
+    await expect(map.locator('.task-map-line.on')).toHaveCount(2);
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollTop)).toBe(pageAt);
     expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     await views.getByRole('radio', { name: 'List' }).click();
     await expect(page.locator('.task-thread')).toHaveCount(4);
     await expect(map).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('relay:taskView'))).toBe('list');
+  });
+
+  test('a map taller than its box scrolls up and down inside it, 560 high at most, the page staying put, its sides fading where there is more', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    const parts = Array.from({ length: 9 }, (_, i) => `Part ${i + 1}`);
+    const { id, chats } = await projectWithChats(relay, 'Launch', ['Plan', ...parts]);
+    for (const part of parts)
+      await relay.api(`/api/conversations/${chats[part]}/task-depends`, { method: 'PUT', body: { dependsOn: [chats.Plan] } });
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await page.goto(`${relay.base}/#/task/${id}`);
+    const map = page.getByRole('group', { name: 'Map of the tasks in "Launch"' });
+    const view = page.locator('.task-map-view');
+    await expect(map.locator('.task-map-line.dotted')).toHaveCount(9);
+    // Nine tasks in a column: taller than the box, which is 560 high and scrolls down inside; nothing sideways.
+    expect(await view.evaluate((el) => el.clientHeight)).toBe(560);
+    expect(await view.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
+    expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(page.locator('.task-map-more.bottom')).toHaveCount(1);
+    await expect(page.locator('.task-map-more.top')).toHaveCount(0);
+    // The wheel over the map scrolls the map, not the page.
+    const scroller = page.locator('.task-page');
+    await view.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+    const pageAt = await scroller.evaluate((el) => el.scrollTop);
+    await mapNode(page, 'Plan').hover();
+    await page.mouse.wheel(0, 150);
+    await expect.poll(() => view.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(page.locator('.task-map-more.top')).toHaveCount(1);
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(pageAt);
+    await view.evaluate((el) => el.scrollTo({ top: 0 }));
+    await expect(page.locator('.task-map-more.top')).toHaveCount(0);
+    // Clicked with the mouse, a task is selected where it is: the page does not move to its details below, which
+    // would leave the pointer on another task and show that one's lines instead.
+    await mapNode(page, 'Part 1').click();
+    await expect(mapNode(page, 'Part 1')).toHaveAttribute('aria-pressed', 'true');
+    await expect(map.locator('.task-map-line.on')).toHaveCount(1);
+    await expect(mapNode(page, 'Part 1')).not.toHaveClass(/\bdim\b/);
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(pageAt);
+    // A task cut by the box's bottom, clicked just above that edge: the box scrolls it into sight, by more than the gap
+    // to the next task, which comes under the pointer; the clicked task keeps its lines until the mouse itself moves.
+    const cutAtBottom = () =>
+      view.evaluate((el) => {
+        const nodes = [...el.querySelectorAll<HTMLElement>('.task-map-node')];
+        nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+        const [task, below] = nodes.slice(-2) as [HTMLElement, HTMLElement];
+        const [r, o] = [task.getBoundingClientRect(), el.getBoundingClientRect()];
+        el.scrollTo({ top: el.scrollTop + r.top + r.height / 2 - o.bottom, behavior: 'instant' });
+        return [task, below].map((node) => node.querySelector('.task-map-node-name')!.textContent!) as [string, string];
+      });
+    const [cut, next] = await cutAtBottom();
+    const [part, shown] = [(await mapNode(page, cut).boundingBox())!, (await view.boundingBox())!];
+    const [x, y] = [part.x + part.width / 2, shown.y + shown.height - 3];
+    const held = async () => {
+      await page.mouse.click(x, y);
+      await expect(mapNode(page, cut)).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(() => shownWhole(page, cut)).toBe(true);
+      await expect.poll(() => mapNode(page, next).evaluate((el) => el.matches(':hover'))).toBe(true);
+      await expect(mapNode(page, next)).toHaveClass(/\bdim\b/);
+      await expect(mapNode(page, cut)).not.toHaveClass(/\bdim\b/);
+    };
+    await held();
+    // Clicked again without moving, the mouse selects the task now under it, whose lines show.
+    await page.mouse.click(x, y);
+    await expect(mapNode(page, next)).toHaveAttribute('aria-pressed', 'true');
+    await expect(mapNode(page, next)).not.toHaveClass(/\bdim\b/);
+    await expect(mapNode(page, cut)).toHaveClass(/\bdim\b/);
+    // Scrolled into sight in turn, it left a gap under the pointer: clicked there, nothing is selected or pointed at.
+    await expect.poll(() => shownWhole(page, next)).toBe(true);
+    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.task-map-node') ?? null, [x, y])).toBeNull();
+    await page.mouse.click(x, y);
+    await expect(map.locator('.task-map-node[aria-pressed="true"]')).toHaveCount(0);
+    await expect(map.locator('.task-map-node.dim')).toHaveCount(0);
+    // Once more at the edge; then moved, the mouse points at the task under it again.
+    await cutAtBottom();
+    await held();
+    await page.mouse.move(x, y - 1);
+    await expect(mapNode(page, cut)).toHaveClass(/\bdim\b/);
+    await expect(mapNode(page, next)).not.toHaveClass(/\bdim\b/);
+    await page.mouse.move(1, 1);
+    await view.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+    // Selected from Plan's details, the last part, below the box's sight, scrolls into it.
+    expect(await shownWhole(page, 'Part 9')).toBe(false);
+    await mapNode(page, 'Plan').click();
+    await page
+      .getByRole('region', { name: 'Plan', exact: true })
+      .locator('.task-map-relations')
+      .filter({ has: page.getByRole('heading', { name: 'Needed by' }) })
+      .getByRole('button', { name: 'Part 9' })
+      .click();
+    await expect(mapNode(page, 'Part 9')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => shownWhole(page, 'Part 9')).toBe(true);
+    await expect(page.locator('.task-map-more.bottom')).toHaveCount(0);
+    await expect(page.locator('.task-map-more.top')).toHaveCount(1);
+    // On a shorter screen (a phone on its side, a small window), the box is 60% of its height.
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await expect.poll(() => view.evaluate((el) => el.clientHeight)).toBe(360);
   });
 
   test('a new task can depend on tasks of the project: the map draws it at once, dotted, and its row changes it, never into a loop', async ({
@@ -1182,9 +1348,10 @@ test.describe('projects', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
 
-    test('the map of tasks is one column, the lines beside it, its tasks and buttons 44 to tap, nothing scrolling sideways', async ({
+    test('the map of tasks keeps its columns as on a desktop, scrolling sideways inside its own box by touch, its tasks and buttons 44 to tap, the page never sideways', async ({
       page,
       relay,
+      browserName,
     }) => {
       test.setTimeout(60_000);
       const { id, chats } = await projectWithChats(relay, '產品化', ['市場研究', '定位']);
@@ -1194,10 +1361,24 @@ test.describe('projects', () => {
       await expect(views.getByRole('radio')).toHaveText(['關聯圖', '列表']);
       await expect(views.getByRole('radio', { name: '關聯圖' })).toBeChecked();
       const map = page.getByRole('group', { name: '專案「產品化」的任務關聯圖' });
-      await expect(map).toHaveClass(/\bstack\b/);
+      const view = page.locator('.task-map-view');
       await expect(map.locator('.task-map-line')).toHaveCount(1);
+      // As on a desktop: 定位 right of 市場研究, each at least 160 wide, past the box's right side, which fades out.
+      const [from, to] = [(await mapNode(page, '市場研究').boundingBox())!, (await mapNode(page, '定位').boundingBox())!];
+      expect(from.width).toBeGreaterThanOrEqual(160);
+      expect(from.x + from.width).toBeLessThan(to.x);
+      expect(from.y).toBe(to.y);
+      expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+      await expect(page.locator('.task-map-more.right')).toHaveCount(1);
+      await expect(page.locator('.task-map-more.left')).toHaveCount(0);
+      // Tapped, though partly past the box's right side: the box alone scrolls to show it whole, that side no longer
+      // fading; its details, below the map, come into view.
+      expect(await shownWhole(page, '定位')).toBe(false);
       await mapNode(page, '定位').tap();
-      // Its details, below the whole map in one column, come into view.
+      await expect(mapNode(page, '定位')).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(() => shownWhole(page, '定位')).toBe(true);
+      await expect(page.locator('.task-map-more.right')).toHaveCount(0);
+      await expect(page.locator('.task-map-more.left')).toHaveCount(1);
       const details = page.getByRole('region', { name: '定位', exact: true });
       await expect(details.getByRole('link', { name: '定位', exact: true })).toBeInViewport();
       await expect(details.locator('.task-map-relations li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
@@ -1213,15 +1394,54 @@ test.describe('projects', () => {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
       expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-      // Its line runs beside the tasks inside the map, ending at their edge (its shape, without its stroke).
-      const line = await map.locator('.task-map-path').evaluate((path: SVGPathElement) => {
-        const box = path.getBBox();
-        const svg = path.ownerSVGElement!.getBoundingClientRect();
-        return { left: svg.left + box.x, right: svg.left + box.x + box.width };
+      // Its line runs from 市場研究's right edge to its arrow at 定位's left (its shape, without its stroke).
+      const ends = await map.evaluate((el) => {
+        const box = el.querySelector<SVGPathElement>('.task-map-path')!.getBBox();
+        const svg = el.querySelector('svg.task-map-lines')!.getBoundingClientRect();
+        const [a, b] = [...el.querySelectorAll('.task-map-node')].map((node) => node.getBoundingClientRect());
+        return { left: svg.left + box.x, right: svg.left + box.x + box.width, from: a!.right, to: b!.left };
       });
-      const [mapBox, node] = [(await map.boundingBox())!, (await mapNode(page, '定位').boundingBox())!];
-      expect(line.left).toBeGreaterThan(mapBox.x);
-      expect(Math.abs(line.right - node.x), JSON.stringify({ line, node })).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(ends.left - ends.from), JSON.stringify(ends)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(ends.right + 7 - ends.to), JSON.stringify(ends)).toBeLessThanOrEqual(0.5);
+      // From its details, 市場研究, now partly past the box's left side: the box scrolls back to show it whole.
+      expect(await shownWhole(page, '市場研究')).toBe(false);
+      await details.getByRole('button', { name: '市場研究' }).tap();
+      await expect(mapNode(page, '市場研究')).toHaveAttribute('aria-pressed', 'true');
+      await expect(
+        page.getByRole('region', { name: '市場研究', exact: true }).getByRole('link', { name: '市場研究', exact: true }),
+      ).toBeFocused();
+      await expect.poll(() => shownWhole(page, '市場研究')).toBe(true);
+      await expect(page.locator('.task-map-more.left')).toHaveCount(0);
+      // On the narrowest phone, the same columns in the same box; on a tablet, where they fit, nothing to scroll.
+      const board = page.locator('.task-page');
+      for (const [width, height, scrolls] of [
+        [320, 640, true],
+        [1024, 768, false],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth > 0)).toBe(scrolls);
+        const [a, b] = [(await mapNode(page, '市場研究').boundingBox())!, (await mapNode(page, '定位').boundingBox())!];
+        expect(a.width, `${width}`).toBeGreaterThanOrEqual(160);
+        expect(a.x + a.width, `${width}`).toBeLessThan(b.x);
+        expect(a.y, `${width}`).toBe(b.y);
+        expect(await board.evaluate((el) => el.scrollWidth - el.clientWidth), `${width}`).toBeLessThanOrEqual(0);
+        if (!scrolls) await expect(page.locator('.task-map-more')).toHaveCount(0);
+      }
+      await page.setViewportSize(viewport);
+      // A finger's swipe scrolls the map, not the page, and back the other way scrolls it back without opening the sidebar.
+      if (browserName === 'chromium') {
+        await browserSwipe(page, ...(await middle(view, 0.5, 0.2)), -150);
+        await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+        await expect(page.locator('.task-map-more.left')).toHaveCount(1);
+        await browserSwipe(page, ...(await middle(view, 0.5, 0.2)), 150);
+        await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBe(0);
+        // The drawer opens a frame or two after a swipe it takes.
+        const drawer = await page.locator('.app').evaluate(async (el) => {
+          for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+          return el.classList.contains('sidebar-open');
+        });
+        expect(drawer).toBe(false);
+      }
     });
 
     test("the board keeps its columns in one row that scrolls sideways, nothing scrolls under the menu button, its controls are 44 to tap, and a move from a chat's ⋯ menu warns first", async ({

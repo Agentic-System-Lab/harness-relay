@@ -1,8 +1,8 @@
 /*
  * The project board's map of tasks (src/web/taskMap.ts): which relations it draws between tasks, where it puts
- * each task (layers, the order in each, waypoints for the lines that pass a layer, lanes in one column), the
- * lines' shapes and arrows from the tasks' boxes, the view remembered in this browser, and which tasks say they hold
- * changes not shared with the project.
+ * each task (layers, the order in each, waypoints for the lines that pass a layer), the lines' shapes and arrows from
+ * the tasks' boxes, the map's own box scrolling (the sides past which there is more, a selected task shown whole), the
+ * view remembered in this browser, and which tasks say they hold changes not shared with the project.
  */
 import { describe, expect, it } from 'vitest';
 import type { ConversationSummary, TaskCard, TaskLink } from '../src/shared/types';
@@ -13,14 +13,12 @@ import {
   arrowPath,
   hasUnshared,
   isWaypoint,
-  laneSpacing,
   lastTaskView,
-  mapColumnsFit,
   mapLines,
+  moreToSee,
   relationsOf,
   rememberTaskView,
-  stackGutter,
-  stackLanes,
+  scrollToShow,
   taskMapLayout,
   taskRelations,
   type Box,
@@ -244,45 +242,55 @@ describe('the map’s layout', () => {
   });
 });
 
-describe('the map’s width', () => {
-  it('shows its layers in columns only where each fits at its narrowest, else in one column', () => {
-    const { column, gap } = MAP_SIZES;
-    expect(mapColumnsFit(3 * column + 2 * gap, 3)).toBe(true);
-    expect(mapColumnsFit(3 * column + 2 * gap - 1, 3)).toBe(false);
-    expect(mapColumnsFit(320, 2)).toBe(false);
+describe('the map’s box', () => {
+  const scrolled = (scrollLeft: number, scrollTop: number) => ({
+    scrollLeft,
+    scrollTop,
+    scrollWidth: 800,
+    scrollHeight: 900,
+    clientWidth: 300,
+    clientHeight: 400,
   });
 
-  it('gives each line in one column a lane: nested lines apart, the shorter nearer, lines that meet at a task apart', () => {
-    const rows = ['a', 'b', 'c', 'd', 'e'];
-    const edges: MapEdge[] = [
-      { from: 'a', to: 'e' },
-      { from: 'a', to: 'b' },
-      { from: 'b', to: 'c' },
-      { from: 'd', to: 'e' },
-    ];
-    // a–b and d–e share the nearest lane (they never run beside the same task); b–c meets a–b at b, so it moves out.
-    expect(stackLanes(rows, edges)).toEqual({ lanes: [2, 0, 1, 0], count: 3 });
-    expect(stackLanes(rows, [])).toEqual({ lanes: [], count: 0 });
+  it('has more past a side only where it scrolls that way, but for a pixel’s rounding', () => {
+    expect(moreToSee(scrolled(0, 0))).toEqual({ left: false, right: true, top: false, bottom: true });
+    expect(moreToSee(scrolled(250, 300))).toEqual({ left: true, right: true, top: true, bottom: true });
+    expect(moreToSee(scrolled(499.5, 500))).toEqual({ left: true, right: false, top: true, bottom: false });
+    expect(moreToSee(scrolled(1, 0.5))).toEqual({ left: false, right: true, top: false, bottom: true });
+    // A map that fits: nothing anywhere.
+    const fits = { scrollLeft: 0, scrollTop: 0, scrollWidth: 300, scrollHeight: 200, clientWidth: 300, clientHeight: 200 };
+    expect(moreToSee(fits)).toEqual({ left: false, right: false, top: false, bottom: false });
   });
 
-  it('narrows the room between lanes when there are many', () => {
-    expect(laneSpacing(1)).toBe(MAP_SIZES.lane);
-    expect(laneSpacing(4)).toBe(MAP_SIZES.lane);
-    expect(laneSpacing(13)).toBe(MAP_SIZES.maxLanes / 12);
-    expect(stackGutter(1)).toBe(ARROW + 6 + 4);
-    expect(stackGutter(13)).toBe(ARROW + 6 + MAP_SIZES.maxLanes + 4);
+  it('scrolls to show a selected task whole, as little as it takes, nowhere when it shows already', () => {
+    const task = (left: number, top: number, width = 160, height = 60): Box => ({ left, top, right: left + width, bottom: top + height });
+    // Shown already: where it is.
+    expect(scrollToShow(scrolled(100, 100), task(150, 200))).toEqual({ left: 100, top: 100 });
+    // Past the right and below: its right and bottom edges come in, clear of the sides' fades.
+    const room = MAP_SIZES.fade + 8;
+    expect(scrollToShow(scrolled(0, 0), task(500, 600))).toEqual({ left: 500 + 160 + room - 300, top: 600 + 60 + room - 400 });
+    // Before the left and above: its left and top edges come in.
+    expect(scrollToShow(scrolled(400, 500), task(200, 100))).toEqual({ left: 200 - room, top: 100 - room });
+    // Shown, but under a side's fade: out from under it.
+    expect(scrollToShow(scrolled(100, 100), task(100 + 300 - 160 - 10, 200))).toEqual({ left: 100 + room - 10, top: 100 });
+    // Larger than the box shows: from its top left.
+    expect(scrollToShow(scrolled(0, 0), task(100, 300, 400, 500))).toEqual({ left: 100 - room, top: 300 - room });
+    // Never past what the box holds.
+    expect(scrollToShow(scrolled(300, 300), task(4, 4))).toEqual({ left: 0, top: 0 });
+    expect(scrollToShow(scrolled(0, 0), task(700, 880, 100, 20))).toEqual({ left: 500, top: 500 });
+    expect(scrollToShow(scrolled(0, 0), task(10, 10), 0)).toEqual({ left: 0, top: 0 });
   });
 });
 
 describe('the map’s lines', () => {
   const box = (left: number, top: number, width = 100, height = 60): Box => ({ left, top, right: left + width, bottom: top + height });
 
-  it('in columns, curves from the right of the upstream task to the left of the downstream one, its arrows into each that received', () => {
+  it('curves from the right of the upstream task to the left of the downstream one, its arrows into each that received', () => {
     const boxes = new Map([
       ['a', box(0, 0)],
       ['b', box(200, 0)],
     ]);
-    const [one] = mapLines('columns', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1) }]);
+    const [one] = mapLines(boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1) }]);
     expect(one).toEqual({
       from: 'a',
       to: 'b',
@@ -292,7 +300,7 @@ describe('the map’s lines', () => {
       dashed: false,
       dotted: false,
     });
-    const [both] = mapLines('columns', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), back: rel('b', 'a', 2) }]);
+    const [both] = mapLines(boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), back: rel('b', 'a', 2) }]);
     expect(both!.d.startsWith(`M${100 + ARROW} 30 `)).toBe(true);
     expect(both!.arrows).toEqual([
       { x: 200, y: 30, dir: 1 },
@@ -306,7 +314,7 @@ describe('the map’s lines', () => {
       ['low', box(200, 200)],
       ['high', box(200, -200)],
     ]);
-    const lines = mapLines('columns', boxes, [
+    const lines = mapLines(boxes, [
       { from: 'a', to: 'low', forward: rel('a', 'low', 1) },
       { from: 'a', to: 'high', forward: rel('a', 'high', 2) },
     ]);
@@ -320,22 +328,8 @@ describe('the map’s lines', () => {
       ['w', box(200, 100, 100, 8)],
       ['b', box(400, 0)],
     ]);
-    const [line] = mapLines('columns', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), via: ['w'] }]);
+    const [line] = mapLines(boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), via: ['w'] }]);
     expect(line!.d).toBe(`M100 30 C150 30 150 104 200 104 H300 C346.5 104 346.5 30 ${400 - ARROW} 30`);
-  });
-
-  it('in one column, goes out of each task’s left side to its lane, its arrows pointing in at both', () => {
-    const boxes = new Map([
-      ['a', box(40, 0)],
-      ['b', box(40, 100)],
-    ]);
-    const [line] = mapLines('stack', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), back: rel('b', 'a', 2) }], [1], 2);
-    const lane = 40 - ARROW - 6 - MAP_SIZES.lane;
-    expect(line!.d).toBe(`M${40 - ARROW} 30 H${lane + 6} Q${lane} 30 ${lane} 36 V124 Q${lane} 130 ${lane + 6} 130 H${40 - ARROW}`);
-    expect(line!.arrows).toEqual([
-      { x: 40, y: 130, dir: 1 },
-      { x: 40, y: 30, dir: 1 },
-    ]);
   });
 
   it('is thicker the more went between two tasks, and dashed when nothing but a branch did', () => {
@@ -344,9 +338,7 @@ describe('the map’s lines', () => {
       ['b', box(200, 0)],
     ]);
     const weight = (forward: Partial<TaskRelation>, back?: Partial<TaskRelation>) =>
-      mapLines('columns', boxes, [
-        { from: 'a', to: 'b', forward: rel('a', 'b', 1, forward), ...(back ? { back: rel('b', 'a', 1, back) } : {}) },
-      ])[0]!;
+      mapLines(boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1, forward), ...(back ? { back: rel('b', 'a', 1, back) } : {}) }])[0]!;
     expect(weight({ messages: 2 }).weight).toBe(1);
     expect(weight({ messages: 1, cards: 1 }, { messages: 1 }).weight).toBe(2);
     expect(weight({ messages: 9, branch: true }).weight).toBe(3);
@@ -360,9 +352,7 @@ describe('the map’s lines', () => {
       ['b', box(200, 0)],
     ]);
     const line = (forward: Partial<TaskRelation>, back?: Partial<TaskRelation>) =>
-      mapLines('columns', boxes, [
-        { from: 'a', to: 'b', forward: rel('a', 'b', 1, forward), ...(back ? { back: rel('b', 'a', 1, back) } : {}) },
-      ])[0]!;
+      mapLines(boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1, forward), ...(back ? { back: rel('b', 'a', 1, back) } : {}) }])[0]!;
     const waiting = line({ messages: 0, depends: true });
     expect([waiting.dotted, waiting.dashed, waiting.weight]).toEqual([true, false, 1]);
     // Its arrow points to the task that waits.
@@ -375,7 +365,7 @@ describe('the map’s lines', () => {
   });
 
   it('draws nothing for a line whose task is not on the page', () => {
-    expect(mapLines('columns', new Map([['a', box(0, 0)]]), [{ from: 'a', to: 'b' }])).toEqual([]);
+    expect(mapLines(new Map([['a', box(0, 0)]]), [{ from: 'a', to: 'b' }])).toEqual([]);
   });
 
   it('draws an arrowhead with its tip on the task’s edge', () => {
