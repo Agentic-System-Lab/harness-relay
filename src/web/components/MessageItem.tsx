@@ -857,11 +857,11 @@ function ApprovalCard({
           {reviewing ? t.approval.reviewing : t.approval.waiting}
         </span>
       </header>
-      {/* What it is about, in plain words, before the command itself: the agent's own words (why), and
-          Relay's reading of the command (what it does), quieter when it follows the agent's. */}
-      {explained.agent && <p className="approval-explain">{explained.agent}</p>}
-      {explained.relay && <p className={`approval-explain${explained.agent ? ' approval-explain-relay' : ''}`}>{explained.relay}</p>}
+      {/* What the command does, in plain words, before the command itself: Harness Relay's own reading of
+          it, never the agent's (its CLI's description, often a tool's title, stays under the command). */}
+      {explained && <p className="approval-explain">{explained}</p>}
       {part.detail && <pre className="approval-detail">{part.detail}</pre>}
+      {part.reason && part.reason !== part.detail && <p className="approval-reason">{part.reason}</p>}
       {part.outsideSandbox && <p className="approval-reason approval-sandbox">{t.approval.outsideSandbox}</p>}
       {part.readOnlySandbox && <p className="approval-reason approval-sandbox">{t.approval.readOnlySandbox}</p>}
       {/* "Approve for me": what the lead agent says of it, or Harness Relay's reason it was never reviewed.

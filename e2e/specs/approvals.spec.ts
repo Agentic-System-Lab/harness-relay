@@ -61,10 +61,6 @@ test.describe('approvals', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await send(page, 'Print a line e2e:approve');
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
-    // What the command is for, in the agent's own words, above the command.
-    const explain = card.locator('.approval-explain');
-    await expect(explain).toHaveText('Print a line (an e2e check)');
-    await expectAbove(explain, card.locator('.approval-detail'));
     await card.getByRole('button', { name: /^Always allow "echo/ }).click();
     await expect(await finishedReply(page, 'Claude')).toContainText('The command ran: e2e-approval.');
     await expect(page.locator('.approval-done').last()).toContainText('Allowed for the rest of this chat');
@@ -255,8 +251,16 @@ test.describe('approvals', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await send(page, 'Print a line e2e:approve=long');
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
-    // Waiting, all of it shows.
-    await expect(card.locator('.approval-detail')).toContainText('sys.stdout.flush()');
+    // Waiting, all of it shows: above it what it does in plain words (Relay's reading), under it what
+    // Claude Code says of it (its Bash call's description).
+    const detail = card.locator('.approval-detail');
+    await expect(detail).toContainText('sys.stdout.flush()');
+    const explain = card.locator('.approval-explain');
+    await expect(explain).toHaveText('This command will run Python code.');
+    await expectAbove(explain, detail);
+    const reason = card.locator('.approval-reason').first();
+    await expect(reason).toHaveText('Print a line (an e2e check)');
+    await expectAbove(detail, reason);
     await card.getByPlaceholder(/Tell it what to do instead/).fill('Use echo instead, and keep it to one line in this project');
     await card.getByRole('button', { name: 'Decline' }).click();
     const reply = await finishedReply(page, 'Claude');

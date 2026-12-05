@@ -167,6 +167,31 @@ test.describe('projects', () => {
     await expect(pending).toContainText('Nothing to handle');
   });
 
+  test('a task waiting for the user to allow a command is in For me to handle until it is decided', async ({ page, relay }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Release review');
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } });
+    await relay.api(`/api/groups/${project.id}/task`, { method: 'PUT', body: { task: true, goal: 'Prepare the release' } });
+    await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
+    await send(page, 'Print a line e2e:approve');
+    await expect(page.getByRole('region', { name: '@Claude wants to run a command' })).toBeVisible();
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const task = page.locator('.task-thread');
+    await expect(task).toContainText('Needs your decision');
+    const pending = page.getByRole('region', { name: 'For me to handle' });
+    await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
+    const decision = pending.locator('.project-pending-decision');
+    await expect(decision).toContainText('Release review');
+    await expect(decision).toContainText('Needs your decision');
+    await pending.getByRole('link', { name: 'Review decision: Release review' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${id}$`));
+    await page.getByRole('region', { name: '@Claude wants to run a command' }).getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(await finishedReply(page, 'Claude')).toContainText('The command ran: e2e-approval.');
+    // Back on the board, without a reload: it left the list as the chat's status changed.
+    await page.goBack();
+    await expect(pending).toContainText('Nothing to handle');
+    await expect(task).not.toContainText('Needs your decision');
+  });
+
   test('searches retained project messages beyond the board preview and opens a match in context', async ({ page, relay }) => {
     const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Archive' } });
     const base = `/api/groups/${project.id}/task`;
