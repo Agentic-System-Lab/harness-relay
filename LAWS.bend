@@ -181,6 +181,39 @@ law scheduled_new_chat_never_joins_project:
 law agent_never_overwrites_user_owned_field:
   {Proj.write_owned_field(Proj.OwnerUser{}, Proj.ActorAgent{}) == Proj.KeptUser{} : Proj.WriteOutcome}
 
+law agent_reply_never_sets_depends:
+  {Proj.may_set_depends(Proj.DependsByAgentReply{}) == False{} : Bool}
+
+law depends_never_closes_loop:
+  for p: Bool
+  for w: Bool
+  {Proj.depends_accepted(p, True{}, w) == False{} : Bool}
+
+law depends_only_within_project:
+  for l: Bool
+  for w: Bool
+  {Proj.depends_accepted(False{}, l, w) == False{} : Bool}
+
+law depends_bounded:
+  for p: Bool
+  for l: Bool
+  {Proj.depends_accepted(p, l, False{}) == False{} : Bool}
+
+law leaving_task_drops_its_depends:
+  for other: Bool
+  for kept: Bool
+  {Proj.depends_survives(True{}, other, kept) == False{} : Bool}
+
+law leaving_prerequisite_drops_depends:
+  for other: Bool
+  for kept: Bool
+  {Proj.depends_survives(other, True{}, kept) == False{} : Bool}
+
+law plain_group_drops_depends:
+  for a: Bool
+  for b: Bool
+  {Proj.depends_survives(a, b, False{}) == False{} : Bool}
+
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
 

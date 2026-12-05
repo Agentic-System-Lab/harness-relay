@@ -46,6 +46,8 @@ test('reviews project changes from the lead and applies only the changes the use
   await expect(review).toContainText(original);
   await review.getByText(en.taskGroup.plan.firstMessage).click();
   await expect(review).toContainText('Check Thursday’s decisions');
+  // The new task would wait for the summary.
+  await expect(review).toContainText(en.taskGroup.depends.line(['Write the summary']));
   const before = await relay.api<TaskBoard>(base);
   expect(before.threads).toHaveLength(1);
   expect(before.threads[0]?.purpose).toBe(original);
@@ -77,7 +79,12 @@ test('reviews project changes from the lead and applies only the changes the use
   await choices.check();
   await review.getByRole('button', { name: k.apply(1) }).click();
   await expect(review.getByRole('status')).toHaveText(k.applied(1));
-  await expect(page.locator('.task-thread').filter({ hasText: 'Verify decision owners' })).toBeVisible();
+  const added = page.locator('.task-thread').filter({ hasText: 'Verify decision owners' });
+  await expect(added).toBeVisible();
+  // Depending on the summary from the start: on its row, and on the board for its members.
+  await expect(added.locator('.task-depends-line')).toHaveText(en.taskGroup.depends.line(['Write the summary']));
+  const after = await relay.api<TaskBoard>(base);
+  expect(after.threads.find((th) => th.title === 'Verify decision owners')?.dependsOn).toEqual([thread]);
 });
 
 test('a failed project review can be retried and an empty review can be dismissed', async ({ page, relay }) => {

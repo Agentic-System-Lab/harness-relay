@@ -43,6 +43,43 @@ describe('the lead agent’s plan for a project’s chats', () => {
     expect(plan.threads.slice(2).map((t) => t.title)).toEqual(['Part 0', 'Part 1', 'Part 2', 'Part 3']);
   });
 
+  it('keeps what each chat depends on among the plan’s own chats, by their titles there, none twice and never in a loop', () => {
+    const plan = decideProjectPlan({
+      direction: 'x',
+      threads: [
+        { title: 'Write the rules', message: 'A', dependsOn: ['Build the page'] },
+        { title: 'Build the page', message: 'B', dependsOn: ['write  THE rules', 'Write the rules', 'Elsewhere', 7, 'Build the page'] },
+        { title: 'Test', message: 'C', dependsOn: 'Build the page' },
+      ],
+    });
+    // Write the rules came first: its dependency is kept, so the page depending on it back would close a loop.
+    expect(plan.threads.map((t) => t.dependsOn)).toEqual([['Build the page'], undefined, undefined]);
+    // What the user starts: only among the chats started.
+    expect(
+      plannedThreads([
+        { title: 'Build the page', message: 'B', dependsOn: ['Write the rules'] },
+        { title: 'Test', message: 'C', dependsOn: ['build the page'] },
+      ]),
+    ).toEqual([
+      { title: 'Build the page', purpose: '', message: 'B' },
+      { title: 'Test', purpose: '', message: 'C', dependsOn: ['Build the page'] },
+    ]);
+    // A title longer than a chat's is cut, and a name of it written whole still finds it.
+    const long = 'Write the rules of the game, every one of them, with an example for each and a list of the edge cases';
+    const cut = [...long].slice(0, PROJECT_PLAN_LIMITS.title).join('');
+    expect(
+      decideProjectPlan({
+        direction: 'x',
+        threads: [
+          { title: long, message: 'A' },
+          { title: 'Build', message: 'B', dependsOn: [long] },
+        ],
+      }).threads,
+    ).toMatchObject([{ title: cut }, { title: 'Build', dependsOn: [cut] }]);
+    expect(buildProjectPlanPrompt('Game', 'Build it')).toContain('"dependsOn"');
+    expect(PROJECT_PLAN_SCHEMA).toMatchObject({ properties: { threads: { items: { required: expect.arrayContaining(['dependsOn']) } } } });
+  });
+
   it('is no plan without a chat, and checks what the user starts the same way', () => {
     expect(() => decideProjectPlan({ direction: 'x', threads: [] })).toThrow();
     expect(() => plannedThreads('nope')).toThrow();

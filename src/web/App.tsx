@@ -23,7 +23,7 @@ import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
 import { meetingManager } from './meetingManager';
 import { Home } from './components/Home';
 import { TaskBoard } from './components/TaskBoard';
-import { taskGroupName } from './taskGroups';
+import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
@@ -816,6 +816,7 @@ function RelayApp() {
           {route.page === 'new' && (
             <NewChat
               project={route.group ? groups.find((g) => g.id === route.group && g.task) : undefined}
+              tasks={route.group ? taskThreads(conversations, route.group) : undefined}
               appStatus={appStatus}
               draft={chatDraft}
               onDraft={setChatDraft}

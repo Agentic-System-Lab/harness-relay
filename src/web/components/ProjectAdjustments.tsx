@@ -176,6 +176,8 @@ function AdjustmentChoices({
   }
   const ids = plan.retryIds ?? selected;
   const items = plan.state === 'proposed' ? (plan.items ?? []) : [];
+  // A new task the user leaves out is no longer depended on (as on the plan's card).
+  const leftOut = new Set(items.filter((item) => item.kind === 'add' && !ids.includes(item.id)).map((item) => item.title));
   return (
     <>
       {items.length > 0 && (
@@ -184,6 +186,7 @@ function AdjustmentChoices({
             <li key={item.id}>
               <AdjustmentChoice
                 item={item}
+                dependsOn={item.kind === 'add' ? (item.dependsOn ?? []).filter((title) => !leftOut.has(title)) : []}
                 checked={ids.includes(item.id)}
                 disabled={busy || !!plan.retryIds}
                 toggle={(checked) => toggle(item.id, checked)}
@@ -210,11 +213,14 @@ function AdjustmentChoices({
 
 function AdjustmentChoice({
   item,
+  dependsOn,
   checked,
   disabled,
   toggle,
 }: {
   item: ProjectAdjustment;
+  /** What a new task depends on, among the tasks it would have. */
+  dependsOn: string[];
   checked: boolean;
   disabled: boolean;
   toggle: (checked: boolean) => void;
@@ -241,6 +247,7 @@ function AdjustmentChoice({
             <span className="muted">{k.purpose}</span> {item.purpose}
           </p>
         )}
+        {dependsOn.length > 0 && <p className="task-depends-line muted small">{t.taskGroup.depends.line(dependsOn)}</p>}
         <p id={reason}>
           <span className="muted">{k.reason}</span> {item.reason}
         </p>

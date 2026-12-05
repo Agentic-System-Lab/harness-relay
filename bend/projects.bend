@@ -356,3 +356,29 @@ def can_wake_thread(
 # sibling boundaries instead grant the uniquely numbered node that holds that run's files.
 def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:
   Bool.and(has_reader_slot, same_slot)
+
+# What a project's tasks depend on (`task_dependencies`, `TaskThread.dependsOn`, src/shared/taskDepends.ts).
+type DependsWriter is Data:
+  DependsByUser{}
+  DependsByPlan{}
+  DependsByAgentReply{}
+
+# Who sets them: the user (New task's picker, a row's editor: `PUT /api/conversations/:id/task-depends`)
+# and the lead member's plan or review once the user starts or applies it (`Store.insertPlannedChats()`).
+# A member's reply NEVER does: `applyTaskOps()` has no dependency op.
+def may_set_depends(writer: DependsWriter) -> Bool:
+  match writer:
+    case DependsByAgentReply{}:
+      False{}
+    case _:
+      True{}
+
+# Mirrors `dependsProblem()`: only tasks of the same project, at most `TASK_LIMITS.dependsOn`,
+# and never a loop (the task itself, or a task depending on it, directly or not).
+def depends_accepted(in_project: Bool, closes_loop: Bool, within_limit: Bool) -> Bool:
+  Bool.and(in_project, Bool.and(Bool.not(closes_loop), within_limit))
+
+# Mirrors `Store.relocate()` and `Store.setTaskGroup(false)`: a dependency survives only while
+# both of its tasks stay in the project, and the project stays one.
+def depends_survives(dependent_left: Bool, prerequisite_left: Bool, project_kept: Bool) -> Bool:
+  Bool.and(Bool.not(dependent_left), Bool.and(Bool.not(prerequisite_left), project_kept))

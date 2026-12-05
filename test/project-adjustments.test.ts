@@ -15,7 +15,7 @@ import {
 import { TEAM_WORKTREE } from '../src/shared/types';
 import { describe, expect, it, vi } from 'vitest';
 import { userMessages } from '../src/server/approvalReview';
-import { ADJUSTMENT_COOLDOWN, decideAdjustments } from '../src/server/projectAdjustments';
+import { ADJUSTMENT_COOLDOWN, adjustmentContext, decideAdjustments } from '../src/server/projectAdjustments';
 
 function setup() {
   settings.setDefaultCwd(project);
@@ -355,5 +355,117 @@ describe('adjusting an ongoing project', () => {
       expect(() => decideAdjustments({ items: bad }, board)).toThrow();
     store.updateTaskCard('g', card.id, { status: 'doing' });
     expect(() => decideAdjustments({ items: [items[1]] }, store.taskBoard('g')!)).toThrow();
+  });
+
+  it('keeps what a new task depends on among the project’s tasks and the other new ones, by their titles there, never in a loop', () => {
+    const { chat } = setup();
+    const add = (title: string, dependsOn: unknown) => ({
+      kind: 'add',
+      title,
+      purpose: 'p',
+      message: `Do ${title}`,
+      reason: 'r',
+      dependsOn,
+    });
+    const decided = decideAdjustments(
+      {
+        items: [
+          add('Repair importer', [chat.title.toUpperCase(), 'Nowhere', 'Write tests']),
+          add('Write tests', ['repair   importer', 42]),
+          add('Ship', 'Repair importer'),
+        ],
+      },
+      store.taskBoard('g')!,
+    );
+    expect(decided.map((item) => (item.kind === 'add' ? item.dependsOn : null))).toEqual([
+      [chat.title, 'Write tests'],
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('starts an accepted new task depending on the tasks it names', async () => {
+    const { chat, items } = setup();
+    const plan = await review([{ ...items[2], dependsOn: [chat.title] }]);
+    expect(plan.items![0]).toMatchObject({ kind: 'add', dependsOn: [chat.title] });
+    const [id] = await orchestrator.adjustments.apply('g', plan.version, [plan.items![0]!.id]);
+    expect(store.taskThreads('g').find((th) => th.id === id)?.dependsOn).toEqual([chat.id]);
+    // The next review sees what each task waits for, by title.
+    const board = store.taskBoard('g')!;
+    expect(adjustmentContext(board).threads.find((th) => th.id === id)?.dependsOn).toEqual([chat.title]);
+    expect(adjustmentContext(board).threads.find((th) => th.id === chat.id)).not.toHaveProperty('dependsOn');
+  });
+
+  it('starts a new task depending on another new one only when both are taken', async () => {
+    const { chat, items } = setup();
+    const add = (title: string, dependsOn: string[]) => ({ ...items[2], title, message: `Do ${title}`, dependsOn });
+    let plan = await review([add('Repair importer', [chat.title]), add('Write tests', ['Repair importer'])]);
+    let ids = await orchestrator.adjustments.apply(
+      'g',
+      plan.version,
+      plan.items!.map((item) => item.id),
+    );
+    const byTitle = () => new Map(store.taskThreads('g').map((th) => [th.title, th]));
+    expect(byTitle().get('Write tests')!.dependsOn).toEqual([ids[0]]);
+    expect(byTitle().get('Repair importer')!.dependsOn).toEqual([chat.id]);
+    // The one it depends on left out: it depends on nothing.
+    plan = await review([add('Plan the release', [chat.title]), add('Announce it', ['Plan the release'])]);
+    ids = await orchestrator.adjustments.apply('g', plan.version, [plan.items![1]!.id]);
+    expect(byTitle().get('Announce it')).toMatchObject({ id: ids[0] });
+    expect(byTitle().get('Announce it')!.dependsOn).toBeUndefined();
+  });
+
+  it('refuses a new task whose dependency was renamed, moved out or deleted since the review, or whose title another task took', async () => {
+    const { chat, items } = setup();
+    const other = conversation({ mode: 'relay', permission: 'read-only' });
+    store.moveToGroup(other.id, 'g');
+    other.title = 'Draft the notes';
+    store.saveMeta(other);
+    const changes: [string, () => void][] = [
+      [
+        'renamed',
+        () => {
+          chat.title = 'Check compatibility again';
+          store.saveMeta(chat);
+        },
+      ],
+      ['moved out', () => store.moveToGroup(chat.id, null)],
+      ['deleted', () => store.delete(chat.id)],
+    ];
+    for (const [what, change] of changes) {
+      const plan = await review([
+        { ...items[2], dependsOn: [chat.title] },
+        { ...items[2], title: 'Write the notes', message: 'Write them', dependsOn: [other.title] },
+      ]);
+      change();
+      const [first, second] = plan.items!.map((item) => item.id);
+      await expect(orchestrator.adjustments.apply('g', plan.version, [first!]), what).rejects.toMatchObject({
+        status: 409,
+        code: 'adjustment-target-changed',
+      });
+      expect(
+        store.taskThreads('g').some((th) => th.title === 'Repair importer'),
+        what,
+      ).toBe(false);
+      // The other one, whose dependency is as it was, still starts; then the next change.
+      const [id] = await orchestrator.adjustments.apply('g', plan.version, [second!]);
+      expect(store.taskThreads('g').find((th) => th.id === id)?.dependsOn, what).toEqual([other.id]);
+      store.delete(id!);
+      if (what === 'renamed') {
+        chat.title = 'test';
+        store.saveMeta(chat);
+      }
+      if (what === 'moved out') store.moveToGroup(chat.id, 'g');
+    }
+    // A new task's dependency on another new one, whose title a task took since: refused too.
+    const plan = await review([
+      { ...items[2], title: 'Ship it', message: 'Ship', dependsOn: [] },
+      { ...items[2], title: 'Announce it', message: 'Announce', dependsOn: ['Ship it'] },
+    ]);
+    const taken = conversation({ mode: 'relay', permission: 'read-only' });
+    store.moveToGroup(taken.id, 'g');
+    taken.title = 'Ship it';
+    store.saveMeta(taken);
+    await expect(orchestrator.adjustments.apply('g', plan.version, [plan.items![1]!.id])).rejects.toMatchObject({ status: 409 });
   });
 });

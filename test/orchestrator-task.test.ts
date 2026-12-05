@@ -22,7 +22,7 @@ const PLAN = {
   direction: 'Rules first, then the page.',
   threads: [
     { title: 'Write the rules', purpose: 'Writes the rules down', message: 'Write down the rules' },
-    { title: 'Build the page', purpose: 'Builds the game page', message: 'Build the page from the rules' },
+    { title: 'Build the page', purpose: 'Builds the game page', message: 'Build the page from the rules', dependsOn: ['Write the rules'] },
   ],
 };
 
@@ -410,6 +410,8 @@ describe('the lead agent plans a new project’s chats', () => {
     const [id] = await orchestrator.startPlannedThreads(g, [PLAN.threads[1]!], false);
     await finish(id!);
     expect(store.taskThreads(g).map((th) => [th.title, th.purpose])).toEqual([['Build the page', 'Builds the game page']]);
+    // The chat it depended on was left out: it depends on nothing.
+    expect(store.taskThreads(g)[0]!.dependsOn).toBeUndefined();
     const chat = store.get(id!)!;
     expect(chat.settings).toMatchObject({ autoTeam: true, autoConfirm: true, cwd: project });
     const first = chat.messages.find((m) => m.author.kind === 'user')!;
@@ -482,15 +484,15 @@ describe('the lead agent plans a new project’s chats', () => {
     await vi.waitFor(() => expect(store.taskThreads(g)).toHaveLength(2));
     await vi.waitFor(() => expect(store.taskPlan(g)).toBeUndefined());
     for (const th of store.taskThreads(g)) await finish(th.id);
-    expect(
-      store
-        .taskThreads(g)
-        .map((th) => th.title)
-        .sort(),
-    ).toEqual(['Build the page', 'Write the rules']);
+    // In the plan's order, though made at once.
+    expect(store.taskThreads(g).map((th) => th.title)).toEqual(['Write the rules', 'Build the page']);
     for (const th of store.taskThreads(g)) {
       expect(store.get(th.id)!.messages.find((m) => m.author.kind === 'user')).toMatchObject({ suggested: true });
     }
+    // What the plan said each chat depends on, on the board from the start.
+    const byTitle = new Map(store.taskThreads(g).map((th) => [th.title, th]));
+    expect(byTitle.get('Build the page')!.dependsOn).toEqual([byTitle.get('Write the rules')!.id]);
+    expect(byTitle.get('Write the rules')!.dependsOn).toBeUndefined();
     // Every chat is in the project before the first one starts: each one's team is designed knowing the other.
     const designs = calls.filter((c) => c.name === 'lead');
     expect(designs).toHaveLength(2);
