@@ -53,13 +53,33 @@ describe('math in a paragraph', () => {
     expect(read('$ x $ and $x $')).toBe('$ x $ and $x $');
   });
 
+  it('leaves money written after its number alone: a dollar sign right after a digit opens nothing', () => {
+    for (const text of ['價格是100$，優惠後80$。', 'from 100$ to 200$', '5$ or 6$', '１００$x$ in full-width digits', '100$-200$'])
+      expect(read(text), text).toBe(text);
+    // A letter or a CJK character before it is no number.
+    expect(read('其中$r$是利率，x$y$')).toBe('其中[i:r]是利率，x[i:y]');
+  });
+
   it('reads \\(…\\) as inline math and \\[…\\] as displayed math, across lines of the paragraph', () => {
-    expect(read('\\(a+b\\) inline and \\[c\\] displayed')).toBe('[i:a+b] inline and [d:c] displayed');
-    expect(read('see \\[ a = b\n  \\cdot c \\] here')).toBe('see [d:a = b\n  \\cdot c] here');
+    expect(read('\\(a+b\\) inline and\n\\[c\\]\ndisplayed')).toBe('[i:a+b] inline and\n[d:c]\ndisplayed');
+    expect(read('see\n  \\[ a = b\n  \\cdot c \\].\nhere')).toBe('see\n[d:a = b\n  \\cdot c].\nhere');
     // Empty ones are no formula: their brackets are escaped characters, as before.
     expect(read('\\(\\) and \\( \\) and $$ $$')).toBe('() and ( ) and $$ $$');
     // An escaped backslash is no opening.
     expect(read('\\\\(not math\\\\)')).toBe('\\(not math\\)');
+  });
+
+  it('reads \\[…\\] as math only from the start of a line to its end: elsewhere they are escaped brackets', () => {
+    for (const [text, shown] of [
+      ['array\\[0\\] is the first', 'array[0] is the first'],
+      ['Press \\[Enter\\] then go', 'Press [Enter] then go'],
+      ['\\[x\\] at the start, not the end', '[x] at the start, not the end'],
+      ['at the end, not the start \\[x\\]', 'at the end, not the start [x]'],
+    ])
+      expect(read(text), text).toBe(shown);
+    // Punctuation may follow it on its line, in any script; and a `\\]` inside it does not end it.
+    expect(read('\\[a\\]。')).toBe('[d:a]。');
+    expect(read('\\[ f\\[0\\] + 1 \\],')).toBe('[d:f\\[0\\] + 1],');
   });
 
   it('keeps a backslash and the character after it together inside math', () => {
@@ -91,8 +111,20 @@ describe('a displayed block', () => {
     expect(read('$$\na &= b \\\\\nc &= d\n$$')).toBe('{block:a &= b \\\\\nc &= d}');
     expect(read('\\[\nx = 1\n  + 2\n\\]')).toBe('{block:x = 1\n  + 2}');
     expect(read('text\n$$\nx\n$$\nafter')).toBe('text | {block:x} | after');
-    // A longer fence needs as long a closing one.
-    expect(read('$$$\na\n$$\nb\n$$$')).toBe('{block:a\n$$\nb}');
+    // A fence is `$$`: `$$$` is none, and a closing `$$$` closes nothing.
+    expect(read('$$$\na\n$$$')).toBe('$$$\na\n$$$');
+    expect(read('$$\na\n$$$\n$$')).toBe('{block:a\n$$$}');
+  });
+
+  it('leaves what follows a blank line as it would be without it, closed or not', () => {
+    // Never closed before its blank line: the lists and quotes after it are lists and quotes.
+    expect(read('Formula:\n\n\\[\nx = \\frac{a}{b} \\]\n\nSteps:\n\n1. one\n2. two\n\n> note')).toBe(
+      'Formula: | [d:x = \\frac{a}{b}] | Steps: | <list><listItem>one</listItem><listItem>two</listItem></list> | <blockquote>note</blockquote>',
+    );
+    expect(read('$$\nx = 1\n$$.\n\n- a\n- b')).toBe('[d:x = 1]. | <list><listItem>a</listItem><listItem>b</listItem></list>');
+    expect(read('$$\na\n\nb\n$$\n\n> c')).toBe('$$\na | b\n$$ | <blockquote>c</blockquote>');
+    // In a list item too, and the next item is one.
+    expect(read('- a\n  $$\n  x\n\n- b')).toBe('<list><listItem>a\n$$\nx</listItem><listItem>b</listItem></list>');
   });
 
   it('works in quotes and lists', () => {
@@ -106,6 +138,8 @@ describe('a displayed block', () => {
 
   it('is no block until it is closed, so a reply streaming in never turns the rest of it into math', () => {
     expect(read('$$\nunclosed\n\nnext paragraph')).toBe('$$\nunclosed | next paragraph');
+    // Nor does it split the paragraph it would have interrupted.
+    expect(read('text\n$$\nunclosed\nmore')).toBe('text\n$$\nunclosed\nmore');
     expect(read('\\[\nx = 1')).toBe('[\nx = 1');
     // Nor past the end of its quote.
     expect(read('> $$\n> x\n\n$$')).toBe('<blockquote>$$\nx</blockquote> | $$');
@@ -115,7 +149,9 @@ describe('a displayed block', () => {
 describe('math that never closes', () => {
   it('is read once, however many openings there are', () => {
     // About 50 ms each here; looked for again at every opening, each would take seconds (and grow with the square).
-    for (const text of ['\\( '.repeat(8_000), '\\[ '.repeat(8_000), '\\[\n'.repeat(4_000)]) {
+    // Lines of dollar signs, longest first, would each have looked for its own closing.
+    const fences = Array.from({ length: 1_000 }, (_, i) => '$'.repeat(1_000 - i)).join('\n');
+    for (const text of ['\\( '.repeat(8_000), '\\[ '.repeat(8_000), '\\[\n'.repeat(4_000), '$$\nx\n'.repeat(4_000), fences]) {
       const started = performance.now();
       read(text);
       expect(performance.now() - started, JSON.stringify(text.slice(0, 4))).toBeLessThan(slow(1500));

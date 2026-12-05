@@ -42,7 +42,7 @@ export class PartLoadError extends Error {
  * Loads a part of the page (its `import()`). When it cannot be, the page reloads for it (`reload`),
  * the part waiting meanwhile, so that no note flashes before the new page; when it does not reload
  * (`reloadForMissingPart`), the part fails with a `PartLoadError`. Only the parts loaded through here:
- * a Mermaid diagram that cannot be loaded shows its source, as before, and reloads nothing.
+ * a Mermaid diagram or a formula (KaTeX) that cannot be loaded shows its source and reloads nothing.
  */
 export function loadPart<T>(load: () => Promise<T>, reload: () => boolean = reloadPage): Promise<T> {
   return load().catch((err: unknown) => {

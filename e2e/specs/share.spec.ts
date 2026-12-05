@@ -263,6 +263,11 @@ test.describe('sharing as a secret gist', () => {
     await expect(reply.locator('.markdown > .math-display .katex-display')).toHaveCount(2);
     await expect(reply.locator('.math-source')).toHaveCount(0);
     await expect(reply.getByText('periods, and it costs $5 and $10.')).toBeVisible();
+    await expect(reply.getByText('Prices written 100$ or 80$ stay, and so does array[0].', { exact: true })).toBeVisible();
+    // Each part of an inline formula draws only in its own place on the line.
+    expect(
+      await reply.locator('.math-inline .katex-base').evaluateAll((els) => els.map((el) => getComputedStyle(el).clipPath)),
+    ).not.toContain('none');
     expect(await page.evaluate(() => document.fonts.ready.then(() => document.fonts.check('16px KaTeX_Math')))).toBe(true);
     const mean = reply.locator('.math-inline').nth(2);
     await expect(mean).not.toHaveClass(/math-wide/);
@@ -294,6 +299,7 @@ test.describe('sharing as a secret gist', () => {
     expect(body.match(/<math [^>]*display="block"/g)).toHaveLength(2);
     expect(body).toContain('<annotation encoding="application/x-tex">A = P\\left(1+\\frac{r}{n}\\right)^{nt}</annotation>');
     expect(body).toContain('it costs $5 and $10.');
+    expect(body).toContain('<p>Prices written 100$ or 80$ stay, and so does array[0].</p>');
     // KaTeX's HTML, styles and fonts stay behind: the browser draws MathML itself, and the page may load no font.
     expect(html).not.toMatch(/class="katex|\.katex\b|KaTeX_|\.woff2/);
     // The mean, long enough not to fit a phone, may wrap to a line of its own and scroll there, as the page
@@ -304,6 +310,10 @@ test.describe('sharing as a secret gist', () => {
     await shared.page.setViewportSize({ width: 320, height: 640 });
     const long = shared.frame.locator('.math-long');
     await expect(long.locator('math')).toBeVisible();
+    // An inline formula draws only in its own place there too.
+    const clips = await shared.frame.locator('.math-inline math').evaluateAll((els) => els.map((el) => getComputedStyle(el).clipPath));
+    expect(clips).toHaveLength(3);
+    expect(clips).not.toContain('none');
     await expect
       .poll(() =>
         long.evaluate((el) => [

@@ -4416,6 +4416,14 @@ a.branch-source:hover {
   margin: 0;
 }
 
+/* An inline formula draws only in its own place on the line: a formula can move its parts anywhere
+   (`\kern{-30em}`, `\rlap`, a lowered box with no depth), and one drawn over the reply's other words,
+   or another reply, could pass for them. Each part KaTeX lays out holds all it draws, so the clip
+   takes nothing from a formula but what it moved away (a displayed one is clipped by its own box). */
+.markdown .math-inline .katex-base {
+  clip-path: inset(-0.25em);
+}
+
 /* An inline formula with a part wider than the reply, which no line break can help: on a line of its
    own, scrolling in its own box (MathTex measures it) */
 .markdown .math-wide {

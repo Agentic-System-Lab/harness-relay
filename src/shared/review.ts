@@ -7,11 +7,16 @@ import type { ChatMessage, LeadReview, ReviewHighlight, ReviewKind } from './typ
  * reply's text as the chat shows it: the server takes that text from the reply's Markdown
  * (`markdownText`), the chat from the rendered reply, a space between its blocks (paragraphs, list
  * items, table cells). Both ignore case, runs of whitespace and Markdown's marks, and a list marker at
- * the start of the quote (a list's numbers are not text in the chat).
+ * the start of the quote (a list's numbers are not text in the chat). A formula is its TeX, as the reply
+ * wrote it, without what sets it off (`$`, `\(`, `\[`…, which are marks too): the chat reads a typeset
+ * one by its source (`texText`).
  */
 
-/** Characters left out when looking for a quote (by UTF-16 code): Markdown's marks, which a rendered reply does not show. */
-const MARKS = new Set([...'*_`#>|[]~'].map((c) => c.charCodeAt(0)));
+/** Characters left out when looking for a quote (by UTF-16 code): Markdown's marks, which a rendered reply does not show, and math's `$`. */
+const MARKS = new Set([...'*_`#>|[]~$'].map((c) => c.charCodeAt(0)));
+
+/** What follows a backslash in the marks of math left out with it: `\(`, `\)`, `\[` and `\]`. */
+const MATH_MARKS = new Set([...'()[]'].map((c) => c.charCodeAt(0)));
 
 /** Whether a UTF-16 unit is whitespace, as `\s` says. */
 function isSpace(code: number): boolean {
@@ -53,6 +58,10 @@ function searchable(
       const size = pair ? 2 : 1;
       const at = i;
       i += size;
+      if (code === 92 && MATH_MARKS.has(str.charCodeAt(i))) {
+        i++;
+        continue;
+      }
       if (!pair && isSpace(code)) {
         if (!space) {
           push(32, p, at, 1);
@@ -197,13 +206,22 @@ function footnotes(lines: readonly string[], kinds: Uint8Array): (text: string) 
 }
 
 /**
- * Escapes (of any ASCII punctuation) and entities (every named one HTML has, as the chat's Markdown
- * reads them) read, outside inline code (whose text the chat shows as written); `ticks` matches inline
- * code first, which is kept as it is. It opens only where a run of backticks starts (after a backtick
- * that is escaped, too), so a long run is tried once, not from each of its backticks.
+ * Escapes (of any ASCII punctuation but brackets and parentheses, which with a backslash may set math
+ * off: those are marks, left out when looking) and entities (every named one HTML has, as the chat's
+ * Markdown reads them) read, outside inline code (whose text the chat shows as written); `ticks`
+ * matches inline code first, which is kept as it is. It opens only where a run of backticks starts
+ * (after a backtick that is escaped, too), so a long run is tried once, not from each of its backticks.
  */
 const INLINE =
-  /(?<!(?<!\\)`)(`+)[^`\n]{1,2000}?\1(?!`)|\\([!-/:-@[-`{-~])|&([A-Za-z][A-Za-z\d]{1,31});|&#(\d{1,7});|&#[xX]([\da-fA-F]{1,6});/g;
+  /(?<!(?<!\\)`)(`+)[^`\n]{1,2000}?\1(?!`)|\\([!-'*-/:-@\\^_`{-~])|&([A-Za-z][A-Za-z\d]{1,31});|&#(\d{1,7});|&#[xX]([\da-fA-F]{1,6});/g;
+
+/**
+ * A formula's TeX as the reply's Markdown reads near enough (`markdownText`, which does not know where
+ * math is): its escapes read, but those of brackets and parentheses. The chat looks for quotes in it.
+ */
+export function texText(tex: string): string {
+  return tex.replace(/\\([!-'*-/:-@\\^_`{-~])/g, '$1');
+}
 
 /** A run of a reply's text lines as the chat shows them; `notes` reads its footnotes. */
 function inlineText(text: string, notes: (text: string) => string): string {

@@ -4,12 +4,19 @@ import { useT } from '../i18n';
 type Render = (tex: string, display: boolean) => string | undefined;
 
 // KaTeX is large, so it is loaded the first time a reply has math: its typesetting, its stylesheet and
-// fonts, and copying a formula as its source (KaTeX's copy-tex: `$…$` in the copied text).
+// fonts, and copying a formula as its source (KaTeX's copy-tex: `$…$` in the copied text). Loaded once
+// for the page; when it cannot be (a page left open across an update), formulas show their source, as
+// a Mermaid diagram does, and the page does not reload for them (`loadPart` in chunks.ts).
 let render: Render | undefined;
+let unloadable = false;
 let loading: Promise<Render> | undefined;
 export const loadMath = (): Promise<Render> =>
   (loading ??= Promise.all([import('../katexRender'), import('katex/dist/katex.min.css'), import('katex/contrib/copy-tex')]).then(
     ([m]) => (render = m.renderTex),
+    (err: unknown) => {
+      unloadable = true;
+      throw err;
+    },
   ));
 
 // One observer for every inline formula on the page, each told when it or the block it is in changes size.
@@ -74,15 +81,13 @@ function useTooWide(ref: RefObject<HTMLSpanElement | null>, html: string | undef
  */
 export function MathTex({ tex, display }: { tex: string; display: boolean }) {
   const t = useT();
-  const [, setLoaded] = useState(render !== undefined);
-  const [unloadable, setUnloadable] = useState(false);
+  // Drawn again once KaTeX has loaded, or could not be.
+  const [, setSettled] = useState(false);
   useEffect(() => {
-    if (render) return;
+    if (render || unloadable) return;
     let live = true;
-    loadMath().then(
-      () => live && setLoaded(true),
-      () => live && setUnloadable(true),
-    );
+    const settled = () => live && setSettled(true);
+    loadMath().then(settled, settled);
     return () => {
       live = false;
     };

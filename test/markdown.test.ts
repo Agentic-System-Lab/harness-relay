@@ -100,11 +100,19 @@ describe('chips and the server agree on Markdown structure', () => {
       '```ts\nconst a = "@Builder";',
       '看https://x.example/pr/1請@Builder處理，<https://x.example/請@Claude>',
       'math $x@Claude$ and \\(y @Builder\\) are no mention, @Bob is',
-      '$$\n@Claude\n$$\n\n\\[ @Builder \\] costs $5 and @Bob $10',
+      '$$\n@Claude\n$$\n\n\\[ @Builder \\]\n\ncosts $5 and @Bob $10',
+      '價格是100$，請@Bob確認，優惠後80$。',
+      'Press \\[Enter\\] and ask @Bob',
     ];
     for (const text of texts) expect(chips(text), text).toEqual(parseMentions(text, agents).map((a) => a.name));
     // A Java annotation in a code block inside a list does not hand the floor to @Builder.
     expect(parseMentions(texts[4]!, agents).map((a) => a.name)).toEqual(['Bob']);
+    // Math is no prose, money is: the floor goes to @Bob alone, and to @Bob between two prices.
+    for (const text of texts.slice(-4))
+      expect(
+        parseMentions(text, agents).map((a) => a.name),
+        text,
+      ).toEqual(['Bob']);
   });
 });
 

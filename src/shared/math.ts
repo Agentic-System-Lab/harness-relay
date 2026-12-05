@@ -6,14 +6,16 @@ import type { Code, Construct, Effects, Extension, State, TokenizeContext, Token
  * LaTeX math in Markdown, as agents write it, for the chat (typeset there) and the @mention rule (math
  * is not prose). Read by the Markdown parser itself, so code, links and HTML keep their own rules.
  *
- * - `$…$`: inline, so that money stays money: the opening `$` is followed by a non-space, and the
- *   next `$` closes it, as in TeX, when it follows a non-space and no digit follows it (pandoc's rule);
- *   otherwise neither is math ("costs $5 and $10", "$5-$10").
- * - `$$…$$` and `\[…\]` in a paragraph: displayed, on a line of their own.
+ * - `$…$`: inline, so that money stays money: the opening `$` is followed by a non-space and follows
+ *   no digit ("100$"), and the next `$` closes it, as in TeX, when it follows a non-space and no digit
+ *   follows it (pandoc's rule); otherwise neither is math ("costs $5 and $10", "$5-$10", "100$-200$").
+ * - `$$…$$` in a paragraph: displayed, on a line of its own. `\[…\]` too, when it starts a line and
+ *   ends one (but for punctuation): elsewhere `\[` is an escaped bracket ("array\[0\]").
  * - `\(…\)`: inline.
  * - A `$$` or `\[` line, the formula's lines, then a `$$` or `\]` line: a displayed block, its lines
- *   taken as they are (as a fenced code block's). Only once it is closed: until then (a reply still
- *   streaming in) it is a paragraph, never the rest of the reply.
+ *   taken as they are (as a fenced code block's). Only once it is closed, before a blank line: until
+ *   then (a reply still streaming in) it is a paragraph, never the rest of the reply, and what follows
+ *   the blank line is read as it would be without it.
  *
  * Inside math a backslash and the character after it go together, so `\$` is a dollar sign and `\\)`
  * ends nothing. Math never spans a blank line (nor may a formula in LaTeX). A ```` ```math ```` code block is
@@ -47,6 +49,17 @@ const isSpaceOrTab = (code: Code): boolean => code === SPACE || code === -2 || c
 /** A space, tab, line ending or the end, or any other Unicode white space (`　`, a no-break space…). */
 const isWhitespace = (code: Code): boolean => code === null || code < 0 || /\s/.test(String.fromCharCode(code));
 const isDigit = (code: Code): boolean => code !== null && code >= 48 && code <= 57;
+/** A decimal digit of any script (`1`, `１`, `١`…). */
+const isAnyDigit = (code: Code): boolean => code !== null && code >= 0 && /\p{Nd}/u.test(String.fromCharCode(code));
+/** Punctuation, as Unicode says (`.`, `,`, `。`, `；`…). */
+const isPunctuation = (code: Code): boolean => code !== null && code >= 0 && /\p{P}/u.test(String.fromCharCode(code));
+
+/** Whether a text construct starts a line of its paragraph: its first, or after a line ending and the next line's indent. */
+function atLineStart(self: TokenizeContext): boolean {
+  if (self.previous === null || isLineEnding(self.previous)) return true;
+  const last = self.events[self.events.length - 1];
+  return last?.[0] === 'exit' && last[1].type === 'linePrefix';
+}
 
 /** Spaces and tabs (at most `max - 1` of them), as one token of `type`, then `ok`. */
 function spaces(effects: Effects, ok: State, type: TokenType, max?: number): State {
@@ -67,15 +80,15 @@ function spaces(effects: Effects, ok: State, type: TokenType, max?: number): Sta
   }
 }
 
-/** Math in a paragraph, or a block (`block-$$`, `block-$$$`… by the length of its fence). */
-type MathKind = 'dollar' | 'double-dollar' | 'paren' | 'bracket' | 'block-bracket' | `block-${string}`;
+/** Math in a paragraph, or a block. */
+type MathKind = 'dollar' | 'double-dollar' | 'paren' | 'bracket' | 'block-dollar' | 'block-bracket';
 
 /**
  * Where math of each kind was looked for in vain, by parse: from an opening that found no closing
  * before its text (or its container) ended. An opening of the same kind after it, before that end,
  * finds none either (what closes depends only on the characters around the closing, or on the closing
- * line alone), so it is not looked for again: a paragraph of a thousand `\(`, or a thousand `\[` lines,
- * is read once, not a thousand times.
+ * line alone, and a block ends at a blank line), so it is not looked for again: a paragraph of a
+ * thousand `\(`, or a thousand `\[` lines, is read once, not a thousand times.
  */
 const unclosed = new WeakMap<object, Map<MathKind, { from: number; to: number }>>();
 
@@ -94,8 +107,10 @@ function markUnclosed(self: TokenizeContext, kind: MathKind, from: number): void
 const dollarMath: Construct = {
   name: 'relayMathDollar',
   tokenize: tokenizeDollarMath,
-  // Not right after another `$` (that one opened or closed something, or was refused), unless escaped.
+  // Not right after a digit ("100$", money), nor after another `$` (that one opened or closed
+  // something, or was refused), unless escaped.
   previous(code) {
+    if (isAnyDigit(code)) return false;
     return code !== DOLLAR || this.events[this.events.length - 1]?.[1].type === 'characterEscape';
   },
 };
@@ -207,12 +222,14 @@ function tokenizeBracketMath(this: TokenizeContext, effects: Effects, ok: State,
   let from = 0;
   let closer = RIGHT_PAREN;
   let filled = false;
+  let lineStart = false;
   let outer: Token;
   let backslash: Token;
   return start;
 
   function start(code: Code): State | undefined {
     from = self.now().offset;
+    lineStart = atLineStart(self);
     outer = effects.enter('relayMathInline');
     effects.enter('relayMathMarker');
     effects.consume(code);
@@ -221,6 +238,8 @@ function tokenizeBracketMath(this: TokenizeContext, effects: Effects, ok: State,
 
   function opening(code: Code): State | undefined {
     if (code === LEFT_BRACKET) {
+      // Displayed math starts a line: elsewhere `\[` is an escaped bracket ("array\[0\]").
+      if (!lineStart) return nok(code);
       outer.type = 'relayMathDisplay';
       closer = RIGHT_BRACKET;
     } else if (code !== LEFT_PAREN) {
@@ -266,12 +285,22 @@ function tokenizeBracketMath(this: TokenizeContext, effects: Effects, ok: State,
     if (code === closer) {
       // `\(\)` and `\[ \]` are no formula.
       if (!filled) return nok(code);
-      effects.consume(code);
-      effects.exit('relayMathMarker');
-      effects.exit(outer.type);
-      return ok;
+      // Displayed math ends its line, but for punctuation (`\].`): elsewhere `\]` is part of it.
+      if (closer === RIGHT_BRACKET) return effects.check(lineEndAfter, close, notTheEnd)(code);
+      return close(code);
     }
-    // A command (`\frac`), or a backslash and the character after it (`\\`, so `\\)` ends nothing).
+    return notTheEnd(code);
+  }
+
+  function close(code: Code): State | undefined {
+    effects.consume(code);
+    effects.exit('relayMathMarker');
+    effects.exit(outer.type);
+    return ok;
+  }
+
+  // A command (`\frac`), or a backslash and the character after it (`\\`, so `\\)` ends nothing).
+  function notTheEnd(code: Code): State | undefined {
     backslash.type = 'relayMathData';
     filled = true;
     if (code === null || isLineEnding(code)) return data(code);
@@ -280,14 +309,39 @@ function tokenizeBracketMath(this: TokenizeContext, effects: Effects, ok: State,
   }
 }
 
-/** A displayed block: a `$$` (or longer) or `\[` line, the formula's lines, and a closing line. */
+/** A character (`]`), then nothing but white space and punctuation to the end of its line. */
+const lineEndAfter: Construct = {
+  partial: true,
+  tokenize(effects, ok, nok) {
+    return (code) => {
+      effects.enter('relayMathData');
+      effects.consume(code);
+      return rest;
+    };
+    function rest(code: Code): State | undefined {
+      if (code === null || isLineEnding(code)) {
+        effects.exit('relayMathData');
+        return ok(code);
+      }
+      if (!isSpaceOrTab(code) && !isPunctuation(code)) return nok(code);
+      effects.consume(code);
+      return rest;
+    }
+  },
+};
+
+/** A displayed block: a `$$` or `\[` line, the formula's lines, and a closing line, before any blank line. */
 const mathBlock: Construct = { name: 'mathFlow', tokenize: tokenizeMathBlock, concrete: true };
 
 const nonLazyContinuation: Construct = { tokenize: tokenizeNonLazyContinuation, partial: true };
 
 // The tokens are those of micromark-extension-math's math (flow), which mdast-util-math turns into a
 // `math` node. Unlike that one, the opening line holds nothing but its fence (no "meta": `$$ x` is
-// math in a paragraph), `\[ … \]` fences too, and a block that is never closed is no block.
+// math in a paragraph), which is `$$` (a longer one is no opening) or `\[`, and a block that is not
+// closed before a blank line is no block. It is concrete: the lines it reads open no list or quote.
+// So, looking for its closing line, it stops at a blank line (no formula has one): the lines it read
+// in vain, read again as a paragraph's, are those before it alone. When it would interrupt a paragraph
+// it looks too, so that one never closed leaves the paragraph whole.
 function tokenizeMathBlock(this: TokenizeContext, effects: Effects, ok: State, nok: State): State {
   const self = this;
   const tail = self.events[self.events.length - 1];
@@ -295,7 +349,8 @@ function tokenizeMathBlock(this: TokenizeContext, effects: Effects, ok: State, n
   let bracket = false;
   let open = 0;
   let from = 0;
-  const kind = (): MathKind => (bracket ? 'block-bracket' : `block-${'$'.repeat(open)}`);
+  let blank = true; // the line read so far holds only white space
+  const kind = (): MathKind => (bracket ? 'block-bracket' : 'block-dollar');
   return start;
 
   function start(code: Code): State | undefined {
@@ -321,7 +376,7 @@ function tokenizeMathBlock(this: TokenizeContext, effects: Effects, ok: State, n
       open++;
       return sequenceOpen;
     }
-    return open < 2 ? nok(code) : afterSequenceOpen(code);
+    return open !== 2 ? nok(code) : afterSequenceOpen(code);
   }
 
   function afterSequenceOpen(code: Code): State | undefined {
@@ -332,12 +387,11 @@ function tokenizeMathBlock(this: TokenizeContext, effects: Effects, ok: State, n
   function fenceEnd(code: Code): State | undefined {
     if (code !== null && !isLineEnding(code)) return nok(code);
     effects.exit('mathFlowFence');
-    if (self.interrupt) return ok(code);
     if (knownUnclosed(self, kind(), from)) return nok(code);
     return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, unclosedBlock)(code);
   }
 
-  // Never closed: no block (a lazy line or the end of its container ends it too).
+  // Never closed: no block (a blank line, a lazy line or the end of its container ends it).
   function unclosedBlock(code: Code): State | undefined {
     markUnclosed(self, kind(), from);
     return nok(code);
@@ -352,8 +406,8 @@ function tokenizeMathBlock(this: TokenizeContext, effects: Effects, ok: State, n
   }
 
   function beforeContentChunk(code: Code): State | undefined {
-    if (code === null) return unclosedBlock(code);
-    if (isLineEnding(code)) return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, unclosedBlock)(code);
+    if (code === null || isLineEnding(code)) return unclosedBlock(code);
+    blank = true;
     effects.enter('mathFlowValue');
     return contentChunk(code);
   }
@@ -361,8 +415,10 @@ function tokenizeMathBlock(this: TokenizeContext, effects: Effects, ok: State, n
   function contentChunk(code: Code): State | undefined {
     if (code === null || isLineEnding(code)) {
       effects.exit('mathFlowValue');
-      return beforeContentChunk(code);
+      if (code === null || blank) return unclosedBlock(code);
+      return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, unclosedBlock)(code);
     }
+    if (!isSpaceOrTab(code)) blank = false;
     effects.consume(code);
     return contentChunk;
   }
@@ -398,7 +454,7 @@ function tokenizeMathBlock(this: TokenizeContext, effects: Effects, ok: State, n
         effects.consume(code);
         return sequenceClose;
       }
-      return size < open ? nok(code) : afterSequenceClose(code);
+      return size !== open ? nok(code) : afterSequenceClose(code);
     }
 
     function afterSequenceClose(code: Code): State | undefined {

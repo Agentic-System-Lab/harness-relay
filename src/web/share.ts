@@ -374,6 +374,29 @@ export function isKatexCss(cssText: string): boolean {
   return /\.katex\b|KaTeX_|katexEqnNo/.test(cssText);
 }
 
+/** A CSS rule as `cssWithoutKatex` reads it: a `CSSRule`, whose rules inside when it groups some (`@media`, `@supports`). */
+export interface CssRuleLike {
+  cssText: string;
+  cssRules?: ArrayLike<CssRuleLike>;
+}
+
+/**
+ * The text of `rules` without KaTeX's (`isKatexCss`), each rule that groups others (`@media`,
+ * `@supports`, `@layer`) kept with the rules of its own that are not KaTeX's, never left out whole for
+ * one that is; and left out when it keeps none.
+ */
+export function cssWithoutKatex(rules: readonly CssRuleLike[]): string[] {
+  const out: string[] = [];
+  for (const rule of rules) {
+    if (!isKatexCss(rule.cssText)) out.push(rule.cssText);
+    else if (rule.cssRules && rule.cssText.includes('{')) {
+      const inner = cssWithoutKatex(Array.from(rule.cssRules));
+      if (inner.length) out.push(`${rule.cssText.slice(0, rule.cssText.indexOf('{')).trim()} {\n${inner.join('\n')}\n}`);
+    }
+  }
+  return out;
+}
+
 /**
  * How wide, in the chat's pixels, a part of an inline formula with no place to break may be before a
  * shared page marks the formula long (`math-long`): wider, it might not fit a phone's reply (296 pixels at
@@ -387,7 +410,9 @@ export const SHARE_LONG_MATH = 240;
  * Styles every shared page brings itself, as they are, whatever browser made it (the app's own come
  * from that browser's copy of them, which leaves out what it cannot read): formulas (MathML) in the
  * math font the reader's system has (macOS's, Windows', the usual ones on Linux), which needs no download,
- * as Chromium does not pick one by itself and draws without stretching brackets; a long inline formula
+ * as Chromium does not pick one by itself and draws without stretching brackets; an inline formula
+ * drawing only in its own place on the line (as in the chat: one that moves its parts far away, as
+ * `\kern{-30em}` or a lowered box with no depth do, could pass for other words); a long inline formula
  * (SHARE_LONG_MATH), inline where it fits, else on a line of its own and no wider than the reply,
  * scrolling sideways in it (in the middle of the line: a box that scrolls has no baseline of its text);
  * a folded role's "Show more" (shareFold). A role's text is folded only while its toggle is shut, and only where :has() works;
@@ -396,6 +421,9 @@ export const SHARE_LONG_MATH = 240;
 export const SHARE_CSS = `
 .markdown math {
   font-family: 'STIX Two Math', 'Cambria Math', 'Latin Modern Math', 'Noto Sans Math', math;
+}
+.markdown .math-inline math {
+  clip-path: inset(-0.25em);
 }
 .markdown .math-long {
   display: inline-block;
