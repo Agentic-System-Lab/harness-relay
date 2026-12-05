@@ -788,7 +788,10 @@ export const en: Messages = {
         label: 'The lead member plans the tasks and starts them',
         hint: 'They start as soon as they’re planned; you can step into any of them at any time.',
       },
-      manual: { label: 'I’ll start the tasks myself', hint: 'Start them with the board’s New task, or move existing chats in.' },
+      manual: {
+        label: 'I’ll start the tasks myself',
+        hint: 'Start them with New task beside Tasks on the project page, or move existing chats in.',
+      },
     },
     plan: {
       title: 'The lead member’s plan',

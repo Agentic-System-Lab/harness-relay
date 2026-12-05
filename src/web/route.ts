@@ -1,6 +1,6 @@
 // The client's routes, kept in the URL hash: #/ (home), #/new (new chat), #/new/<group id> (a new chat in a
 // project, from its board), #/schedule (new schedule), #/c/<id>,
-// #/task/<group id> (a task group's board), #/settings, #/settings/<section>, and #/settings/apps/<item> or
+// #/task/<group id> (a task group's board; #/task/<group id>/<section> opens it at a section), #/settings, #/settings/<section>, and #/settings/apps/<item> or
 // #/settings/tools/<item> for one row of Apps and tools.
 
 import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';
@@ -11,8 +11,16 @@ export type Route =
   | { page: 'new'; group?: string }
   | { page: 'schedule' }
   | { page: 'chat'; id: string; messageId?: string }
-  | { page: 'task'; id: string }
+  | { page: 'task'; id: string; section?: ProjectSection }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
+
+/**
+ * A project page's sections, in the page's order (its phone shortcuts follow it). A link may open the page at
+ * one of them (#/task/<id>/board); the overview is the page's top, so no section names it.
+ */
+export const PROJECT_SECTIONS = ['overview', 'pending', 'threads', 'board', 'messages'] as const;
+export type ProjectSection = Exclude<(typeof PROJECT_SECTIONS)[number], 'overview'>;
+const isProjectSection = (s: string): s is ProjectSection => s !== 'overview' && (PROJECT_SECTIONS as readonly string[]).includes(s);
 
 /** Where to continue after visiting Settings from a creation form. */
 export interface SettingsReturn {
@@ -126,8 +134,14 @@ export function routeFromHash(hash: string): Route {
     }
   }
   if (h.startsWith('task/') && h.length > 'task/'.length) {
+    const rest = h.slice('task/'.length);
+    const slash = rest.indexOf('/');
+    const section = slash < 0 ? '' : rest.slice(slash + 1);
     try {
-      return { page: 'task', id: decodeURIComponent(h.slice('task/'.length)) };
+      const id = decodeURIComponent(slash < 0 ? rest : rest.slice(0, slash));
+      if (!id) return { page: 'home' };
+      // An unknown section (or none) opens the page at its top.
+      return isProjectSection(section) ? { page: 'task', id, section } : { page: 'task', id };
     } catch {
       return { page: 'home' };
     }
@@ -157,7 +171,7 @@ export function routeFromHash(hash: string): Route {
 
 export function hashFor(r: Route): string {
   if (r.page === 'chat') return r.messageId ? `#/c/${r.id}/${encodeURIComponent(r.messageId)}` : `#/c/${r.id}`;
-  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}`;
+  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}${r.section ? `/${r.section}` : ''}`;
   if (r.page === 'settings') {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';

@@ -866,7 +866,9 @@ function RelayApp() {
               onChanged={refreshConversations}
             />
           )}
-          {route.page === 'task' && <TaskBoard key={route.id} id={route.id} conversations={conversations} seen={seen ?? {}} />}
+          {route.page === 'task' && (
+            <TaskBoard key={route.id} id={route.id} section={route.section} conversations={conversations} seen={seen ?? {}} />
+          )}
           {route.page === 'settings' && (
             <Deferred inPage>
               <SettingsPage

@@ -817,7 +817,7 @@ export const zhTW = {
       legend: '怎麼開始',
       review: { label: '首席成員規劃任務，我先看過', hint: '它提出方向和各項任務，你看過、勾選後再開始。' },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
-      manual: { label: '我自己建立任務', hint: '用看板上的「新任務」開始，或從側邊欄移入既有對話。' },
+      manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
     } as Record<'review' | 'auto' | 'manual', { label: string; hint: string }> & { legend: string },
     plan: {
       title: '首席成員的規劃',

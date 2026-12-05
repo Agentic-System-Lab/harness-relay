@@ -15,7 +15,7 @@ import {
 } from '../../shared/types';
 import { api, projectFilesId } from '../api';
 import { useI18n, useT } from '../i18n';
-import { hashFor } from '../route';
+import { hashFor, type ProjectSection } from '../route';
 import {
   CARD_SORTS,
   COLUMN_CARDS,
@@ -57,6 +57,8 @@ interface Props {
   id: string;
   conversations: ConversationSummary[];
   seen: Record<string, number>;
+  /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
+  section?: ProjectSection;
 }
 
 /**
@@ -110,7 +112,7 @@ function ProjectProgress({ cards }: { cards: TaskCard[] }) {
   );
 }
 
-export function TaskBoard({ id, conversations, seen }: Props) {
+export function TaskBoard({ id, conversations, seen, section }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -468,7 +470,7 @@ export function TaskBoard({ id, conversations, seen }: Props) {
           </ProjectMessages>
         </div>
       </div>
-      <ProjectSectionNav id={id} page={pageRef} />
+      <ProjectSectionNav id={id} page={pageRef} start={section} />
     </>
   );
 }

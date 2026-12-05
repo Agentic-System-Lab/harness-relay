@@ -111,6 +111,17 @@ test.describe('projects', () => {
     const reply = await finishedReply(page, 'Claude');
     await expect(reply.locator('.task-part')).toContainText('Sent to you');
     await reply.getByRole('link', { name: 'Board' }).click();
+    // The reply's Board opens the project at its Board section (below For me to handle and Tasks), focused.
+    await expect(page).toHaveURL(new RegExp(`#/task/${project.id}/board$`));
+    const boardHeading = page.getByRole('heading', { name: 'Board', exact: true });
+    await expect(boardHeading).toBeFocused();
+    await expect(boardHeading).toBeInViewport();
+    // Opened by its link alone (a new tab, a reload), the tasks come in after the page: it still opens there.
+    await page.reload();
+    await expect(page.locator('.task-thread')).toHaveCount(1);
+    await expect(boardHeading).toBeFocused();
+    await expect(boardHeading).toBeInViewport();
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     const pending = page.getByRole('region', { name: 'For me to handle' });
     await expect(pending).toContainText('Please choose a release date');
     await expect(pending.getByRole('link', { name: 'Open source task' })).toHaveAttribute('href', `#/c/${thread}`);
@@ -677,6 +688,15 @@ test.describe('projects', () => {
     // For review: the direction and two chats, one left out, the other started, in the project.
     await newProject('Minesweeper', 'Build a minesweeper web game', /I look first/);
     await expect(plan).toContainText('The fake lead agent splits the work: the rules first, then the page.');
+    // Under what waits for the user, right above the tasks it proposes.
+    await expect(page.locator('.task-board h2')).toHaveText([
+      'Project progress',
+      'For me to handle',
+      'The lead member’s plan',
+      'Tasks',
+      'Board',
+      'Project messages',
+    ]);
     await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page']);
     await plan.getByText('First message').first().click();
     await expect(plan).toContainText('Write down the rules of the game');
