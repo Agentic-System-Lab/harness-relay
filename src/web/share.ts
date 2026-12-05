@@ -366,12 +366,45 @@ export function shareRoleFolds<E extends FoldElement>(roles: { box: E; long?: bo
 }
 
 /**
+ * Whether a rule of the app's stylesheets is KaTeX's (its fonts, its typesetting, its equation
+ * counters): a shared page shows each formula as MathML, which the browser draws by itself, since it
+ * may load no font (SHARE_CSP); KaTeX's HTML is not there for these rules to style.
+ */
+export function isKatexCss(cssText: string): boolean {
+  return /\.katex\b|KaTeX_|katexEqnNo/.test(cssText);
+}
+
+/**
+ * How wide, in the chat's pixels, a part of an inline formula with no place to break may be before a
+ * shared page marks the formula long (`math-long`): wider, it might not fit a phone's reply (296 pixels at
+ * 320), so the page, which runs no script to measure it where it is read, lets it wrap to a line of its own
+ * and scroll in its own box there (SHARE_CSS). Less than that room, as the browser's MathML runs a little
+ * wider than KaTeX's HTML.
+ */
+export const SHARE_LONG_MATH = 240;
+
+/**
  * Styles every shared page brings itself, as they are, whatever browser made it (the app's own come
- * from that browser's copy of them, which leaves out what it cannot read): a folded role's "Show more"
- * (shareFold). A role's text is folded only while its toggle is shut, and only where :has() works;
+ * from that browser's copy of them, which leaves out what it cannot read): formulas (MathML) in the
+ * math font the reader's system has (macOS's, Windows', the usual ones on Linux), which needs no download,
+ * as Chromium does not pick one by itself and draws without stretching brackets; a long inline formula
+ * (SHARE_LONG_MATH), inline where it fits, else on a line of its own and no wider than the reply,
+ * scrolling sideways in it (in the middle of the line: a box that scrolls has no baseline of its text);
+ * a folded role's "Show more" (shareFold). A role's text is folded only while its toggle is shut, and only where :has() works;
  * elsewhere the toggle is hidden and the role shown whole.
  */
 export const SHARE_CSS = `
+.markdown math {
+  font-family: 'STIX Two Math', 'Cambria Math', 'Latin Modern Math', 'Noto Sans Math', math;
+}
+.markdown .math-long {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+}
 .share-fold { display: none; }
 @supports selector(:has(*)) {
   .share-fold { display: block; }

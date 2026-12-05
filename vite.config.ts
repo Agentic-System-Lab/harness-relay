@@ -33,6 +33,27 @@ function startupChunkLimit(limitKb: number): Plugin {
 }
 
 /**
+ * KaTeX's stylesheet with its fonts as WOFF2 only: every browser the app runs in reads WOFF2, so the
+ * WOFF and TrueType copies KaTeX also names would only be built into the app (and the desktop app's
+ * installer) to be never loaded.
+ */
+function katexWoff2Only(): Plugin {
+  return {
+    name: 'relay:katex-woff2-only',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/[\\/]katex[\\/]dist[\\/]katex\.min\.css$/.test(id.split('?')[0]!)) return;
+      const faces = code.match(/@font-face\{/g)?.length ?? 0;
+      const other = /,url\(fonts\/KaTeX_[\w-]+\.woff\) format\("woff"\),url\(fonts\/KaTeX_[\w-]+\.ttf\) format\("truetype"\)/g;
+      const out = code.replace(other, '');
+      if (!faces || (out.match(/\.(woff|ttf)\)/g)?.length ?? 0) > 0)
+        throw new Error(`katexWoff2Only: KaTeX's stylesheet no longer names its fonts as expected (${faces} @font-face)`);
+      return { code: out, map: null };
+    },
+  };
+}
+
+/**
  * Fetch the words of the language the page will show together with the page's own files: the page
  * loads them before it is drawn (`loadMessages` in src/web/i18n.tsx), one round trip after its files
  * otherwise. The language saved in this browser (`STORAGE_KEY` there, saved from the first visit on);
@@ -81,7 +102,7 @@ function languagePreload(): Plugin {
 
 export default defineConfig({
   root: 'src/web',
-  plugins: [react(), oauthGuides(), startupChunkLimit(STARTUP_CHUNK_LIMIT_KB), languagePreload()],
+  plugins: [react(), oauthGuides(), katexWoff2Only(), startupChunkLimit(STARTUP_CHUNK_LIMIT_KB), languagePreload()],
   server: {
     // The port scripts/dev.ts found free (5173, else the next free one), and only that one: the server's
     // sign-in link and the relay sandbox name it, so Vite never moves to another by itself.

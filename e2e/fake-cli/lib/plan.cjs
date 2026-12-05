@@ -45,6 +45,7 @@ const DIRECTIVES = {
   links:
     "end the reply with the Markdown links and embeds (`![…](…)`) in the user's message as a list, one item each, in their order (the quote of the message runs them together on one line); `=table` as a table's rows instead",
   mermaid: 'answer with a Mermaid diagram (a ```mermaid code block)',
+  math: 'answer with LaTeX math: inline (`$r$`, `\\(n\\)`), money that is not math (`$5 and $10`), a `$$…$$` line, a `\\[ … \\]` block and an inline formula with no place to break, wider than a phone',
   widecode: 'answer with a code block of one line far wider than a phone, which scrolls sideways',
   memory: "say the tool library's memory notes its briefing holds",
   env: 'say whether each variable named (`=NAME,OTHER`) is set in its environment, never its value',
@@ -577,6 +578,13 @@ function plan(prompt, turn) {
     if (found.length) text += `\n\n${rows.join('\n')}`;
   }
   if (d.mermaid) text += '\n\n```mermaid\ngraph TD\n  Question --> Answer\n```';
+  if (d.math) {
+    text +=
+      '\n\nThe rate is $r$ over \\(n\\) periods, and it costs $5 and $10.\n\n' +
+      '$$A = P\\left(1+\\frac{r}{n}\\right)^{nt}$$\n\n\\[\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n\\]\n\n' +
+      // An inline formula with no place to break, wider than a phone.
+      'The mean is $\\left(\\frac{a_1+a_2+a_3+a_4+a_5+a_6+a_7+a_8+a_9+a_{10}+a_{11}+a_{12}+a_{13}+a_{14}}{n}\\right)$ here.';
+  }
   if (d.widecode) text += `\n\n\`\`\`js\nconst wide = '${'wide '.repeat(80).trim()}';\n\`\`\``;
   if (typeof d.handoff === 'string' && d.handoff.toLowerCase() !== me.toLowerCase()) text += ` @${d.handoff}, over to you.`;
   if (d.ask) text += '\n\nWhich option do you prefer, A or B? [ASK_USER]';

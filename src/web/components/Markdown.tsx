@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import { endBareUrls } from '../../shared/links';
+import { remarkMath } from '../../shared/math';
 import { fileName, isPlayable, localFilePath, localMediaPath } from '../../shared/media';
 import { findMentions } from '../../shared/mentions';
 import { checkDownload, checkLater, fileClicks, type DownloadState } from '../download';
@@ -12,6 +13,7 @@ import { useT } from '../i18n';
 import { attachmentImage } from '../notebook';
 import { DownloadIcon } from './icons';
 import { LocalMedia, MediaPlayer } from './LocalMedia';
+import { MathTex } from './MathTex';
 import { MermaidBlock } from './Mermaid';
 
 export { findMentions };
@@ -165,7 +167,7 @@ export function remarkRelay({
 }
 
 const rehypePlugins: Options['rehypePlugins'] = [
-  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'relay-ui', 'relay-html'] }],
+  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'math', 'relay-ui', 'relay-html'] }],
 ];
 
 /** The few fields of an HTML syntax tree (hast) node used here. */
@@ -184,6 +186,22 @@ export function mermaidSource(pre: HtmlNode | undefined): string | undefined {
   const code = pre?.children?.find((c) => c.type === 'element');
   const classes = code?.tagName === 'code' ? code.properties?.className : undefined;
   return code && Array.isArray(classes) && classes.includes('language-mermaid') ? textOf(code) : undefined;
+}
+
+/**
+ * The formula of a <code> of math (`src/shared/math.ts`), and whether it is displayed: one in a <pre>
+ * (a block, or a ```math code block, as on GitHub) always is.
+ */
+export function mathSource(code: HtmlNode | undefined, inPre = false): { tex: string; display: boolean } | undefined {
+  const classes = code?.tagName === 'code' ? code.properties?.className : undefined;
+  if (!code || !Array.isArray(classes) || !classes.includes('language-math')) return undefined;
+  return { tex: textOf(code).trim(), display: inPre || classes.includes('math-display') };
+}
+
+/** A paragraph that is one displayed formula and nothing else (`$$…$$` on a line of its own), given its <p>. */
+export function displayMathOnly(p: HtmlNode | undefined): boolean {
+  const parts = (p?.children ?? []).filter((c) => !(c.type === 'text' && !c.value?.trim()));
+  return parts.length === 1 && mathSource(parts[0])?.display === true;
 }
 
 /** An unparsed ```relay-ui or ```relay-html code block left in Markdown text, given its <pre>. */
@@ -398,9 +416,20 @@ function makeComponents(
         </a>
       );
     },
+    // A formula on a line of its own is a block, as one written on lines of its own is.
+    p: ({ node, children, ...props }) => (displayMathOnly(node as HtmlNode | undefined) ? <>{children}</> : <p {...props}>{children}</p>),
+    code: ({ node, children, ...props }) => {
+      const math = mathSource(node as HtmlNode | undefined);
+      return math ? <MathTex tex={math.tex} display={math.display} /> : <code {...props}>{children}</code>;
+    },
     pre: ({ node, children, ...props }) => {
       const mermaid = mermaidSource(node as HtmlNode | undefined);
       if (mermaid !== undefined) return <MermaidBlock code={mermaid} />;
+      const math = mathSource(
+        (node as HtmlNode | undefined)?.children?.find((c) => c.type === 'element'),
+        true,
+      );
+      if (math) return <MathTex tex={math.tex} display />;
       const uiFallback = generativeUiFallbackSource(node as HtmlNode | undefined);
       if (uiFallback) return <GenerativeUiFallback kind={uiFallback.kind} code={uiFallback.code} />;
       return <pre {...props}>{children}</pre>;
@@ -459,6 +488,7 @@ export const Markdown = memo(function Markdown({
         <ReactMarkdown
           remarkPlugins={[
             remarkGfm,
+            remarkMath,
             [remarkRelay, { mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }],
           ]}
           rehypePlugins={rehypePlugins}

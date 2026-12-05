@@ -6,14 +6,20 @@ import { parseMentions } from '../src/server/prompt';
 import {
   FileLink,
   Markdown,
+  displayMathOnly,
   findMentions,
   generativeUiFallbackSource,
+  mathSource,
   mermaidSource,
   tableCellClass,
   textWidthEm,
 } from '../src/web/components/Markdown';
+import { loadMath } from '../src/web/components/MathTex';
 import { CHECK_DELAY_MS, checkDownload, checkLater, fileClicks } from '../src/web/download';
-import { I18nProvider, currentLang, loadMessages } from '../src/web/i18n';
+import { I18nProvider, currentLang, currentMessages, loadMessages } from '../src/web/i18n';
+
+// KaTeX's copy-tex listens to the page's copy events, and there is no page here.
+vi.mock('katex/contrib/copy-tex', () => ({}));
 
 // As the page does before it draws anything: its language's messages, which load on their own.
 beforeAll(() => loadMessages(currentLang()));
@@ -93,6 +99,8 @@ describe('chips and the server agree on Markdown structure', () => {
       '@Builder請實作，@Claude 檢查',
       '```ts\nconst a = "@Builder";',
       '看https://x.example/pr/1請@Builder處理，<https://x.example/請@Claude>',
+      'math $x@Claude$ and \\(y @Builder\\) are no mention, @Bob is',
+      '$$\n@Claude\n$$\n\n\\[ @Builder \\] costs $5 and @Bob $10',
     ];
     for (const text of texts) expect(chips(text), text).toEqual(parseMentions(text, agents).map((a) => a.name));
     // A Java annotation in a code block inside a list does not hand the floor to @Builder.
@@ -153,6 +161,65 @@ describe('mermaid blocks', () => {
     expect(out).toContain(
       '<div class="mermaid-block"><pre><code class="language-mermaid">flowchart TD\n  A[&quot;a &lt;b&gt;b&lt;/b&gt;&quot;] --&gt; B\n</code></pre></div>',
     );
+    expect(out).toContain('<pre><code class="hljs language-ts">');
+  });
+});
+
+describe('LaTeX math', () => {
+  const code = (className: string[], text: string) => ({
+    type: 'element',
+    tagName: 'code',
+    properties: { className },
+    children: [{ type: 'text', value: text }],
+  });
+
+  it('is picked out by its class, displayed when marked so or in a <pre>', () => {
+    expect(mathSource(code(['language-math', 'math-inline'], 'x^2'))).toEqual({ tex: 'x^2', display: false });
+    expect(mathSource(code(['language-math', 'math-display'], 'x^2'))).toEqual({ tex: 'x^2', display: true });
+    expect(mathSource(code(['language-math'], 'x^2\n'), true)).toEqual({ tex: 'x^2', display: true });
+    expect(mathSource(code(['language-ts'], 'x'))).toBeUndefined();
+    expect(mathSource(undefined)).toBeUndefined();
+    type Node = NonNullable<Parameters<typeof displayMathOnly>[0]>;
+    const p = (...children: Node[]) => ({ type: 'element', tagName: 'p', children });
+    expect(displayMathOnly(p({ type: 'text', value: '\n' }, code(['language-math', 'math-display'], 'x')))).toBe(true);
+    expect(displayMathOnly(p({ type: 'text', value: 'a ' }, code(['language-math', 'math-display'], 'x')))).toBe(false);
+    expect(displayMathOnly(p(code(['language-math', 'math-inline'], 'x')))).toBe(false);
+  });
+
+  it('shows its source as code until KaTeX has loaded, then typesets it, money left alone', async () => {
+    const text = 'where $r$ is the rate, at $5 and $10\n\n$$x^2$$\n\n```math\ny^2\n```\n\n`$not math$`';
+    const before = html(text);
+    expect(before).toContain('where <code class="math-source">r</code> is the rate, at $5 and $10');
+    // A formula on a line of its own is a block, without a paragraph around it.
+    expect(before).toContain('<span class="math math-display math-source"><code>x^2</code></span>');
+    expect(before).not.toContain('<p><span class="math');
+    expect(before).toContain('<span class="math math-display math-source"><code>y^2</code></span>');
+    expect(before).toContain('<code>$not math$</code>');
+    expect(before).not.toContain(currentMessages().message.mathFailed);
+
+    await loadMath();
+    const after = html(text);
+    expect(after).toContain('where <span class="math math-inline"><span class="katex">');
+    expect(after).toContain('<span class="math math-display"><span class="katex-display">');
+    expect(after.match(/class="katex-display"/g)).toHaveLength(2);
+    expect(after).toContain('at $5 and $10');
+    expect(after).toContain('<code>$not math$</code>');
+    expect(after).not.toContain('math-source');
+  });
+
+  it('shows the source of a formula it cannot typeset, and says so', async () => {
+    await loadMath();
+    const failed = currentMessages().message.mathFailed;
+    expect(html('$\\frac{a}{$ here')).toContain(`<code class="math-source" title="${failed}">\\frac{a}{</code> here`);
+    expect(html('$$\n\\notacommand\n$$')).toContain(
+      `<span class="math math-display math-source"><code>\\notacommand</code><span class="math-note">${failed}</span></span>`,
+    );
+  });
+
+  it('leaves other code alone', async () => {
+    await loadMath();
+    const out = html('`inline` and\n\n```ts\nconst a = 1\n```');
+    expect(out).toContain('<code>inline</code>');
     expect(out).toContain('<pre><code class="hljs language-ts">');
   });
 });

@@ -2,11 +2,13 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { endBareUrls, type LinkNode } from './links';
+import { mathFromMarkdown, mathSyntax } from './math';
 
 /*
  * One @mention rule for the server (who is addressed) and the UI (which mentions are highlighted).
- * Both read the message as Markdown with the same parser (GFM) and look only at prose: text outside
- * code (inline, fenced, indented) and outside links (including autolinked URLs and e-mail addresses).
+ * Both read the message as Markdown with the same parser (GFM, and LaTeX math: `./math`) and look only
+ * at prose: text outside code (inline, fenced, indented), math, and links (including autolinked URLs
+ * and e-mail addresses).
  * A bare URL ends where `endBareUrls` ends it, so Chinese text right after one is prose.
  */
 
@@ -42,7 +44,7 @@ export interface MentionNode {
   children?: MentionNode[];
 }
 
-/** Node types whose text is not prose for mentions (code nodes have no text children, so they need no entry). */
+/** Node types whose text is not prose for mentions (code and math nodes have no text children, so they need no entry). */
 export const NOT_PROSE = new Set(['link', 'linkReference', 'image', 'imageReference']);
 
 /** Each prose text node of a Markdown tree, in document order. */
@@ -55,9 +57,12 @@ export function proseTexts(node: MentionNode, out: MentionNode[] = []): MentionN
   return out;
 }
 
-/** Markdown `text` as a syntax tree, read as the UI reads it (GFM, bare URLs ended by `endBareUrls`). */
+/** Markdown `text` as a syntax tree, read as the UI reads it (GFM, math, bare URLs ended by `endBareUrls`). */
 function parse(text: string): MentionNode {
-  const tree = fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }) as LinkNode;
+  const tree = fromMarkdown(text, {
+    extensions: [gfm(), mathSyntax()],
+    mdastExtensions: [gfmFromMarkdown(), ...mathFromMarkdown()],
+  }) as LinkNode;
   endBareUrls(tree);
   return tree;
 }

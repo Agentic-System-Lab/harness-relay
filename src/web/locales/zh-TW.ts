@@ -1405,6 +1405,7 @@ export const zhTW = {
     diagramActual: '以實際大小顯示',
     diagramFit: '縮放至符合寬度',
     diagramFailed: '這張 Mermaid 圖無法繪製，因此顯示原始碼。',
+    mathFailed: '這個數學式無法排版，因此顯示原始碼。',
     retry: '重試',
     followUp: (name: string) => `追問 @${name}`,
     retryTitle: '讓這位成員重新回答',

@@ -1384,6 +1384,7 @@ export const en: Messages = {
     diagramActual: 'Show at actual size',
     diagramFit: 'Fit to width',
     diagramFailed: 'This Mermaid diagram could not be drawn, so its source is shown.',
+    mathFailed: 'This formula could not be typeset, so its source is shown.',
     retry: 'Retry',
     followUp: (name) => `Ask @${name} a follow-up question`,
     retryTitle: 'Let this member answer again',

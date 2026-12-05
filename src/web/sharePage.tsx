@@ -23,6 +23,8 @@ import {
   byteLength,
   fileLinkRoom,
   fitSharePage,
+  isKatexCss,
+  SHARE_LONG_MATH,
   linkedFileRefs,
   type ShareAnchor,
   messageElements,
@@ -56,12 +58,12 @@ export class ShareTooLargeError extends Error {
   }
 }
 
-/** Every rule of the app's stylesheets. */
+/** Every rule of the app's stylesheets, but KaTeX's (`isKatexCss`: formulas are MathML there). */
 function appCss(): string {
   const rules: string[] = [];
   for (const sheet of Array.from(document.styleSheets)) {
     try {
-      for (const rule of Array.from(sheet.cssRules)) rules.push(rule.cssText);
+      for (const rule of Array.from(sheet.cssRules)) if (!isKatexCss(rule.cssText)) rules.push(rule.cssText);
     } catch {
       /* a stylesheet from another origin cannot be read; the app has none */
     }
@@ -93,6 +95,36 @@ function placeholder(text: string): HTMLElement {
   span.className = 'media-missing';
   span.textContent = text;
   return span;
+}
+
+/**
+ * Marks the inline formulas of `copies` (the messages a page holds, copied from `items`, the chat's) that
+ * have a part wider than SHARE_LONG_MATH, measured in the chat, as long (`math-long`), and leaves out
+ * whether one is too wide for the chat now (`math-wide`, MathTex's): the shared page lets a long one wrap
+ * and scroll by itself, at whatever width it is read.
+ */
+function markLongMath(items: Element[], copies: Element[]): void {
+  items.forEach((item, i) => {
+    const copied = copies[i]?.querySelectorAll('.math-inline');
+    item.querySelectorAll('.math-inline').forEach((math, j) => {
+      const copy = copied?.[j];
+      if (!copy) return;
+      copy.classList.remove('math-wide');
+      const parts = Array.from(math.querySelectorAll('.katex-html > .katex-base'));
+      if (parts.some((part) => part.getBoundingClientRect().width > SHARE_LONG_MATH)) copy.classList.add('math-long');
+    });
+  });
+}
+
+/**
+ * Each formula KaTeX typeset, as the MathML KaTeX made beside its HTML: the browser draws MathML by
+ * itself, while KaTeX's HTML needs KaTeX's fonts, which a shared page may not load (SHARE_CSP).
+ */
+function mathAsMathml(root: HTMLElement): void {
+  root.querySelectorAll('.math .katex').forEach((katex) => {
+    const math = katex.querySelector('.katex-mathml > math');
+    if (math) (katex.closest('.katex-display') ?? katex).replaceWith(math);
+  });
 }
 
 /** A link of the chat as anchorPlan() takes it. */
@@ -222,6 +254,7 @@ function unfoldablePlans(root: HTMLElement, t: Messages): void {
  */
 function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[] = [], long = new Map<Element, boolean>()): number {
   unfoldablePlans(root, t);
+  mathAsMathml(root);
   // The cards that waited for a decision stay, neutral and with nothing to press (shareDecision): each
   // waits in a slot of its own while the rest goes, then comes back once the buttons have gone.
   const decisions = Array.from(root.querySelectorAll(SHARE_DECISIONS.join(','))).map((card) => {
@@ -440,6 +473,7 @@ export async function sharePage(o: {
   const list = document.createElement('div');
   list.className = 'messages-inner';
   const copies = items.slice(0, end).map((el) => el.cloneNode(true) as Element);
+  markLongMath(items, copies);
   list.append(...copies);
   scroller.append(list);
   page.append(head.cloneNode(true), scroller);
