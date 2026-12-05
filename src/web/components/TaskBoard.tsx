@@ -43,6 +43,8 @@ import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 import { MenuButton, type MenuItem } from './MenuButton';
 import { TaskMap } from './TaskMap';
+import { DependsEditor } from './TaskDepends';
+import { dependsGraph, type DependsGraph } from '../../shared/taskDepends';
 
 /** The Files panel, loaded when first opened (as the chat's). */
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
@@ -202,6 +204,30 @@ export function TaskBoard({ id, conversations, seen }: Props) {
 
   const threads = taskThreads(conversations, id);
   const purposes = new Map(board.threads.map((th) => [th.id, th]));
+  const graph = dependsGraph(board.threads);
+  // A task's row: in the list, and in the map's details for the task selected there (`inMap`).
+  const row = (c: ConversationSummary, inMap = false) => (
+    <ThreadRow
+      key={c.id}
+      conv={c}
+      thread={purposes.get(c.id)}
+      status={convStatus(c, seen[c.id])}
+      waiting={board.waiting[c.id] ?? 0}
+      tasks={threads}
+      graph={graph}
+      inMap={inMap}
+      onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
+      onDepends={(dependsOn) => act(() => api.setTaskDepends(c.id, dependsOn))}
+      onReadNow={() => act(() => api.readTaskMessages(id, c.id))}
+      onShare={async (force) => {
+        let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
+        await act(async () => {
+          r = await api.shareWithProject(c.id, force);
+        });
+        return r;
+      }}
+    />
+  );
   const titleOf = (threadId: string | undefined) =>
     threadId ? (conversations.find((c) => c.id === threadId)?.title ?? purposes.get(threadId)?.title) : undefined;
 
@@ -423,28 +449,15 @@ export function TaskBoard({ id, conversations, seen }: Props) {
               </div>
             )}
             {threads.length && view === 'map' ? (
-              <TaskMap name={board.name} threads={threads} board={board} seen={seen} />
+              <TaskMap
+                name={board.name}
+                threads={threads}
+                board={board}
+                seen={seen}
+                renderTask={(c: ConversationSummary) => row(c, true)}
+              />
             ) : threads.length ? (
-              <ul className="task-threads">
-                {threads.map((c) => (
-                  <ThreadRow
-                    key={c.id}
-                    conv={c}
-                    thread={purposes.get(c.id)}
-                    status={convStatus(c, seen[c.id])}
-                    waiting={board.waiting[c.id] ?? 0}
-                    onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
-                    onReadNow={() => act(() => api.readTaskMessages(id, c.id))}
-                    onShare={async (force) => {
-                      let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
-                      await act(async () => {
-                        r = await api.shareWithProject(c.id, force);
-                      });
-                      return r;
-                    }}
-                  />
-                ))}
-              </ul>
+              <ul className="task-threads">{threads.map((c) => row(c))}</ul>
             ) : (
               <p className="task-empty">{k.noThreads}</p>
             )}
@@ -563,6 +576,11 @@ function PlanCard({
               <span className="task-plan-title">{th.title}</span>
             </label>
             {th.purpose && <p className="muted small">{th.purpose}</p>}
+            {/* What it depends on among the chats that start: one left out is no longer depended on. */}
+            {(() => {
+              const on = (th.dependsOn ?? []).filter((title) => kept.some((other) => other.title === title));
+              return on.length > 0 && <p className="task-depends-line muted small">{t.taskGroup.depends.line(on)}</p>;
+            })()}
             <details className="task-plan-message">
               <summary className="small">{k.firstMessage}</summary>
               <p>{th.message}</p>
@@ -656,13 +674,21 @@ function GoalEditor({
   );
 }
 
-/** One thread of the task: its state, title and members, what it handles (editable), and the messages waiting for it. */
+/**
+ * One thread of the task: its state, title and members, what it handles (editable), the tasks it depends on
+ * (editable), and the messages waiting for it. The map's details show the selected task's row too (`inMap`:
+ * without the line of what it depends on, which they list).
+ */
 function ThreadRow({
   conv,
   thread,
   status,
   waiting,
+  tasks,
+  graph,
+  inMap,
   onPurpose,
+  onDepends,
   onReadNow,
   onShare,
 }: {
@@ -670,7 +696,12 @@ function ThreadRow({
   thread: TaskThread | undefined;
   status: ReturnType<typeof convStatus>;
   waiting: number;
+  /** The project's tasks, in its order, and what each depends on. */
+  tasks: readonly { id: string; title: string }[];
+  graph: DependsGraph;
+  inMap?: boolean;
   onPurpose: (purpose: string) => Promise<boolean>;
+  onDepends: (dependsOn: string[]) => Promise<boolean>;
   onReadNow: () => Promise<boolean>;
   /** Its folder shared with the project's (`force`: past what looked like a secret); what became of it. */
   onShare: (force: boolean) => Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined>;
@@ -678,6 +709,9 @@ function ThreadRow({
   const { t } = useI18n();
   const k = t.taskGroup;
   const [editing, setEditing] = useState(false);
+  const [editingDepends, setEditingDepends] = useState(false);
+  const dependsOn = thread?.dependsOn ?? [];
+  const titleOf = (id: string) => tasks.find((task) => task.id === id)?.title ?? '';
   /** What the last share said, under the row. */
   const [shared, setShared] = useState<string | undefined>(undefined);
   const share = async () => {
@@ -733,7 +767,18 @@ function ThreadRow({
     disabled: busy,
     onSelect: () => {
       if (!editing) setDraft(purpose);
+      setEditingDepends(false);
       setEditing(!editing);
+    },
+  });
+  actions.push({
+    key: 'depends',
+    label: editingDepends ? t.common.cancel : k.depends.edit,
+    icon: editingDepends ? undefined : <PencilIcon size={14} />,
+    disabled: busy,
+    onSelect: () => {
+      setEditing(false);
+      setEditingDepends(!editingDepends);
     },
   });
   return (
@@ -787,6 +832,23 @@ function ThreadRow({
           <span className={purpose ? '' : 'muted'}>{purpose || k.noPurpose}</span>
           {purpose && thread?.purposeBy === 'agent' && <span className="task-tag">{k.purposeByAgent}</span>}
         </div>
+      )}
+      {editingDepends ? (
+        <DependsEditor
+          title={conv.title}
+          self={conv.id}
+          tasks={tasks}
+          graph={graph}
+          current={dependsOn}
+          onSave={onDepends}
+          onClose={() => {
+            setEditingDepends(false);
+            more.current?.focus();
+          }}
+        />
+      ) : (
+        !inMap &&
+        dependsOn.length > 0 && <p className="task-depends-line muted small">{k.depends.line(dependsOn.map(titleOf).filter(Boolean))}</p>
       )}
       {/* Only while it has something to share (or it is not known yet), and while what the last share said shows. */}
       {thread?.folder && (thread.unshared !== false || shared) && (

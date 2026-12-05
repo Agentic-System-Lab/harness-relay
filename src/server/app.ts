@@ -97,6 +97,7 @@ import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
+import { dependsGraph, dependsProblem } from '../shared/taskDepends';
 import { hasRules } from '../shared/checks';
 import { gatewayNode, sandboxAvailable, servingPort } from './relaySandbox';
 import { checksEnvironment } from './checkCommands';
@@ -2188,14 +2189,18 @@ export function createApp({
     request?: TaskRequest,
     resume = false,
     groupId?: string,
+    dependsOn?: readonly string[],
   ): Promise<void> {
     if (!resume) {
       store.create(conv, request);
       // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
-      // the project. No warning: a new chat holds nothing to share yet. In a project with a folder, it works in
-      // the project's folder, its team in its own worktree of it.
+      // the project and the tasks it depends on. No warning: a new chat holds nothing to share yet. In a project
+      // with a folder, it works in the project's folder, its team in its own worktree of it.
       if (groupId) {
         store.moveToGroup(conv.id, groupId);
+        // Those still in the project now that it is (one may have left while this one was made).
+        const still = dependsOn?.filter((on) => store.groupOf(on) === groupId);
+        if (still?.length) store.setTaskDepends(conv.id, groupId, still);
         const root = store.getGroup(groupId)?.task?.root;
         if (root) {
           try {
@@ -2230,11 +2235,14 @@ export function createApp({
         firstMessage?: unknown;
         attachments?: AttachmentUpload[];
         groupId?: unknown;
+        dependsOn?: unknown;
       }
     >(c);
     if (b.firstMessage !== undefined && typeof b.firstMessage !== 'string') throw new HttpError(400, t().invalidField('firstMessage'));
     const groupId = b.groupId === undefined || b.groupId === null || b.groupId === '' ? undefined : String(b.groupId);
     if (groupId !== undefined && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
+    // A task of a project: the project's tasks it depends on (none in another group, nor in none).
+    const dependsOn = b.dependsOn === undefined ? undefined : taskDependsOn(b.dependsOn, groupId);
     const firstMessage = b.firstMessage?.trim();
     if (b.attachments !== undefined && (!Array.isArray(b.attachments) || (b.attachments.length && !firstMessage))) {
       throw new HttpError(400, t().invalidField('attachments'));
@@ -2266,7 +2274,7 @@ export function createApp({
         agentState: {},
         worktrees: {},
       };
-      await newConversation(conv, first, request, false, groupId);
+      await newConversation(conv, first, request, false, groupId, dependsOn);
       return conv;
     });
     return c.json(forClient(created));
@@ -2441,6 +2449,31 @@ export function createApp({
   });
 
   // What a thread of a task group is for in the task, as the user says it ('' clears it).
+  /**
+   * The project tasks a task depends on, checked (`dependsProblem()`): ids of `groupId`'s tasks, as a project's;
+   * `id`, the task's own, when it is one already (its dependencies replaced), else a new one.
+   */
+  function taskDependsOn(input: unknown, groupId: string | undefined, id = ''): string[] {
+    if (!Array.isArray(input) || !input.every((on) => typeof on === 'string')) throw new HttpError(400, t().invalidField('dependsOn'));
+    const dependsOn = [...new Set(input as string[])];
+    if (!dependsOn.length) return [];
+    if (!groupId || !store.getGroup(groupId)?.task) throw new HttpError(400, t().taskDepends.notInProject);
+    const threads = store.taskThreads(groupId);
+    const problem = dependsProblem(new Set(threads.map((thread) => thread.id)), dependsGraph(threads), id, dependsOn);
+    if (problem) throw new HttpError(400, t().taskDepends[problem]);
+    return dependsOn;
+  }
+
+  // The project tasks a task depends on, in place of those it did (`dependsOn: []`: none).
+  app.put('/api/conversations/:id/task-depends', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const group = store.taskGroupOf(conv.id);
+    if (!group) throw new HttpError(409, t().notTaskThread);
+    const b = await body<{ dependsOn?: unknown }>(c);
+    store.setTaskDepends(conv.id, group.id, taskDependsOn(b.dependsOn, group.id, conv.id));
+    return c.json({ ok: true });
+  });
+
   app.put('/api/conversations/:id/task-purpose', async (c) => {
     const conv = getConv(c.req.param('id'));
     if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);

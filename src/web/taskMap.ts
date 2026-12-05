@@ -1,10 +1,12 @@
+import type { DependsGraph } from '../shared/taskDepends';
 import type { ConversationSummary, TaskCard, TaskLink } from '../shared/types';
 
 /*
  * The project board's map of tasks (`components/TaskMap.tsx`, design 10.8): how a project's tasks reach each
  * other, drawn as a graph. What it draws is the board's own: the messages a task sent another by name
  * (`TaskBoard.links`, over every message the project keeps), the cards a task's members wrote that another task
- * handles, and the chats branched from another chat of the project. Pure: the relations, where each task goes
+ * handles, the chats branched from another chat of the project, and the tasks each one depends on
+ * (`TaskThread.dependsOn`, the user's or the lead member's plan's), drawn as soon as they are said. Pure: the relations, where each task goes
  * (in columns, the tasks that reached others left of those they reached; or in one column on a narrow screen,
  * the lines beside it in lanes), and the lines' shapes from where the page put the tasks.
  */
@@ -20,6 +22,8 @@ export interface TaskRelation {
   cards: number;
   /** `to` was branched from `from`. */
   branch: boolean;
+  /** `to` depends on `from` (`TaskThread.dependsOn`). */
+  depends: boolean;
   /** When the first and the latest of it happened. */
   first: number;
   last: number;
@@ -28,13 +32,15 @@ export interface TaskRelation {
 /**
  * Every relation between the project's tasks (`threads`, the chats in it now), one for each way between two of
  * them, the earliest first: the messages sent by name (`links`), the cards one task's members wrote for another
- * (added or last changed: `TaskCard.author`, `TaskCard.source`), and a chat branched from another (not one that
- * started an independent topic).
+ * (added or last changed: `TaskCard.author`, `TaskCard.source`, as of when the card was added: a later change of
+ * the user's moves no line), a chat branched from another (not one that started an independent topic), and what
+ * each task depends on (`depends`, as of when the task was made).
  */
 export function taskRelations(
   threads: readonly Pick<ConversationSummary, 'id' | 'createdAt' | 'branchFrom'>[],
   links: readonly TaskLink[],
   cards: readonly TaskCard[],
+  depends: DependsGraph = new Map(),
 ): TaskRelation[] {
   const order = new Map(threads.map((thread, index) => [thread.id, index]));
   const relations = new Map<string, TaskRelation>();
@@ -42,7 +48,7 @@ export function taskRelations(
     if (from === to || !order.has(from) || !order.has(to)) return;
     const key = `${from}\n${to}`;
     let relation = relations.get(key);
-    if (!relation) relations.set(key, (relation = { from, to, messages: 0, cards: 0, branch: false, first, last }));
+    if (!relation) relations.set(key, (relation = { from, to, messages: 0, cards: 0, branch: false, depends: false, first, last }));
     relation.first = Math.min(relation.first, first);
     relation.last = Math.max(relation.last, last);
     change(relation);
@@ -52,23 +58,28 @@ export function taskRelations(
     if (!card.threadId) continue;
     const author = card.author.kind === 'agent' ? card.author.threadId : undefined;
     for (const writer of new Set([author, card.source?.threadId])) {
-      if (writer) add(writer, card.threadId, writer === author ? card.createdAt : card.updatedAt, card.updatedAt, (r) => r.cards++);
+      if (writer) add(writer, card.threadId, card.createdAt, card.createdAt, (r) => r.cards++);
     }
   }
   for (const thread of threads) {
     const parent = thread.branchFrom;
     if (parent && !parent.independent) add(parent.id, thread.id, thread.createdAt, thread.createdAt, (r) => (r.branch = true));
+    for (const on of depends.get(thread.id) ?? []) add(on, thread.id, thread.createdAt, thread.createdAt, (r) => (r.depends = true));
   }
   const rank = (id: string) => order.get(id)!;
   return [...relations.values()].sort((a, b) => a.first - b.first || rank(a.from) - rank(b.from) || rank(a.to) - rank(b.to));
 }
 
-/** The relations of one task: what it sent or wrote for others, and what reached it, the latest first. */
+/**
+ * The relations of one task: what it sent or wrote for others, and what reached it, the latest first; a
+ * dependency alone is none of them (the task's own `dependsOn` says it).
+ */
 export function relationsOf(id: string, relations: readonly TaskRelation[]): { sends: TaskRelation[]; receives: TaskRelation[] } {
   const latest = (a: TaskRelation, b: TaskRelation) => b.last - a.last;
+  const went = relations.filter((r) => r.messages || r.cards || r.branch);
   return {
-    sends: relations.filter((r) => r.from === id).sort(latest),
-    receives: relations.filter((r) => r.to === id).sort(latest),
+    sends: went.filter((r) => r.from === id).sort(latest),
+    receives: went.filter((r) => r.to === id).sort(latest),
   };
 }
 
@@ -102,17 +113,24 @@ export interface MapLayout {
 
 /**
  * Where the map puts each task (`order`: the project's tasks, oldest first). Each pair of tasks that reached each
- * other is one line, drawn from the task that reached the other first (from the chat branched from, for a
- * branch) unless that would close a loop; each task goes in the layer after the last of the tasks drawn into it,
- * and a task only reaching others as near before them as it can be; within a layer, near the tasks it is drawn
- * to, so that fewer lines cross. The same relations always give the same map.
+ * other is one line, drawn from the task the other depends on, else from the chat branched from, else from the
+ * task that reached the other first, unless that would close a loop (dependencies, which never form one, are
+ * drawn first, so never turned); each task goes in the layer after the last of the tasks drawn into it, then a
+ * task drawn into others moves up to the layer just before the nearest of them; within a layer, near the tasks
+ * it is drawn to, so that fewer lines cross. The same relations always give the same map.
  */
 export function taskMapLayout(order: readonly string[], relations: readonly TaskRelation[]): MapLayout {
   const rank = new Map(order.map((id, index) => [id, index]));
   const pairs = new Map<string, MapEdge & { first: number }>();
   const upstream = (r: TaskRelation, other: TaskRelation | undefined) =>
     !other ||
-    (r.branch !== other.branch ? r.branch : r.first !== other.first ? r.first < other.first : rank.get(r.from)! < rank.get(other.from)!);
+    (r.depends !== other.depends
+      ? r.depends
+      : r.branch !== other.branch
+        ? r.branch
+        : r.first !== other.first
+          ? r.first < other.first
+          : rank.get(r.from)! < rank.get(other.from)!);
   for (const r of relations) {
     if (!rank.has(r.from) || !rank.has(r.to) || r.from === r.to) continue;
     const key = rank.get(r.from)! < rank.get(r.to)! ? `${r.from}\n${r.to}` : `${r.to}\n${r.from}`;
@@ -125,7 +143,11 @@ export function taskMapLayout(order: readonly string[], relations: readonly Task
     );
   }
   const sorted = [...pairs.values()].sort(
-    (a, b) => a.first - b.first || rank.get(a.from)! - rank.get(b.from)! || rank.get(a.to)! - rank.get(b.to)!,
+    (a, b) =>
+      Number(Boolean(b.forward?.depends)) - Number(Boolean(a.forward?.depends)) ||
+      a.first - b.first ||
+      rank.get(a.from)! - rank.get(b.from)! ||
+      rank.get(a.to)! - rank.get(b.to)!,
   );
 
   // Drawn one at a time, the earliest first: a line that would close a loop is drawn the other way.
@@ -170,7 +192,7 @@ export function taskMapLayout(order: readonly string[], relations: readonly Task
   }
   const layer = new Map<string, number>();
   for (const id of topo) layer.set(id, Math.max(0, ...[...(prev.get(id) ?? [])].map((p) => layer.get(p)! + 1)));
-  // A task drawn into nothing that comes after it stays where it is; one only reaching others moves up to them.
+  // Then, from the last: a task drawn into others moves up to the layer just before the nearest of them.
   for (const id of [...topo].reverse()) {
     const after = [...(next.get(id) ?? [])].map((n) => layer.get(n)!);
     if (after.length) layer.set(id, Math.max(layer.get(id)!, Math.min(...after) - 1));
@@ -284,11 +306,14 @@ export interface MapLine {
   weight: 1 | 2 | 3;
   /** Nothing went between them but a branch: drawn dashed. */
   dashed: boolean;
+  /** Nothing went between them yet: one depends on the other, drawn dotted. */
+  dotted: boolean;
 }
 
 const amount = (r: TaskRelation | undefined) => (r ? r.messages + r.cards + (r.branch ? 1 : 0) : 0);
 const branchOnly = (edge: MapEdge) =>
   [edge.forward, edge.back].every((r) => !r || r.messages + r.cards === 0) && Boolean(edge.forward?.branch || edge.back?.branch);
+const dependsOnly = (edge: MapEdge) => amount(edge.forward) + amount(edge.back) === 0;
 const round = (n: number) => Math.round(n * 10) / 10;
 
 /**
@@ -343,6 +368,7 @@ export function mapLines(
     const total = amount(edge.forward) + amount(edge.back);
     const weight = total >= 10 ? 3 : total >= 3 ? 2 : 1;
     const dashed = branchOnly(edge);
+    const dotted = dependsOnly(edge);
     const arrows: MapLine['arrows'] = [];
     if (mode === 'columns') {
       const y0 = round(slot.get(`${edge.from}\nright\n${index}`)!);
@@ -363,7 +389,7 @@ export function mapLines(
       curve(b.left - (edge.forward ? ARROW : 0), y3);
       if (edge.forward) arrows.push({ x: b.left, y: y3, dir: 1 });
       if (edge.back) arrows.push({ x: a.right, y: y0, dir: -1 });
-      return { from: edge.from, to: edge.to, d, arrows, weight, dashed };
+      return { from: edge.from, to: edge.to, d, arrows, weight, dashed, dotted };
     }
     const y0 = round(slot.get(`${edge.from}\nleft\n${index}`)!);
     const y3 = round(slot.get(`${edge.to}\nleft\n${index}`)!);
@@ -381,6 +407,7 @@ export function mapLines(
       arrows,
       weight,
       dashed,
+      dotted,
     };
   });
 }

@@ -32,8 +32,9 @@ import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles } from '../src/server/projectFolders';
-import { messageTarget } from '../src/shared/task';
-import { wakesInARow } from '../src/server/taskGroups';
+import { messageTarget, splitTask } from '../src/shared/task';
+import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
+import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
 import { MeetingService } from '../src/server/meetings';
@@ -435,6 +436,101 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(retained()).toBe(model.keep_message!({ $: 'HistoryEntry' }, true));
       fillHistory();
       expect(retained()).toBe(model.keep_message!({ $: 'HistoryEntry' }, false));
+    } finally {
+      db.close();
+    }
+  });
+
+  it('checks who sets what tasks depend on, what is accepted, and what a move or a plain group drops', async () => {
+    const model = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      // Each case its own project and tasks: Research, Plan depending on it, and Notes.
+      let round = 0;
+      let [g, c1, c2, c3] = ['', '', '', ''];
+      const fresh = () => {
+        round++;
+        [g, c1, c2, c3] = [`g${round}`, `r${round}`, `p${round}`, `n${round}`];
+        store.createGroup({ id: g, name: `Launch ${round}` });
+        store.setTaskGroup(g, true, 'Ship');
+        for (const [id, title] of [
+          [c1, 'Research'],
+          [c2, 'Plan'],
+          [c3, 'Notes'],
+        ] as const) {
+          store.create({
+            id,
+            title,
+            createdAt: round * 10 + title.length,
+            updatedAt: 1,
+            agents: [{ id: 'a', name: 'Ann', provider: 'claude', role: '' }],
+            settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+          });
+          store.moveToGroup(id, g);
+        }
+        store.setTaskDepends(c2, g, [c1]);
+      };
+      const kept = () =>
+        store
+          .taskThreads(g)
+          .find((th) => th.id === c2)
+          ?.dependsOn?.includes(c1) ?? false;
+
+      // A member's reply: whatever it writes, the dependencies stay as the user set them.
+      fresh();
+      const reply = splitTask(
+        [
+          '<task-depends on="Research">Plan</task-depends>',
+          '<task-message to="Plan">Depend on nothing</task-message>',
+          '<task-card thread="Plan" status="doing">Plan the work</task-card>',
+          '<task-purpose>Plans, depending on nothing</task-purpose>',
+        ].join('\n'),
+      );
+      applyTaskOps(store, store.get(c2)!, { id: 'a', name: 'Ann', provider: 'claude', role: '' }, reply.ops);
+      expect(store.taskThreads(g).find((th) => th.id === c2)?.dependsOn).toEqual([c1]);
+      expect(store.taskThreads(g).filter((th) => th.dependsOn).length).toBe(1);
+      expect(model.may_set_depends!({ $: 'DependsByAgentReply' })).toBe(false);
+      expect(model.may_set_depends!({ $: 'DependsByUser' })).toBe(true);
+      expect(model.may_set_depends!({ $: 'DependsByPlan' })).toBe(true);
+
+      // Accepted only within the project, below the limit, and closing no loop.
+      const threads = store.taskThreads(g);
+      const tasks = new Set(threads.map((th) => th.id));
+      const graph = dependsGraph(threads);
+      for (const id of [c1, c2, c3]) {
+        for (const on of [c1, c2, c3, 'elsewhere']) {
+          const inProject = tasks.has(on);
+          const loop = on === id || closesLoop(new Map([...graph].filter(([task]) => task !== id)), id, on);
+          expect(dependsProblem(tasks, graph, id, [on]) === undefined, `${id} on ${on}`).toBe(
+            model.depends_accepted!(inProject, loop, true),
+          );
+        }
+      }
+      const many = Array.from({ length: TASK_LIMITS.dependsOn + 1 }, (_, i) => `t${i}`);
+      expect(dependsProblem(new Set(many), new Map(), 'x', many) === undefined).toBe(model.depends_accepted!(true, false, false));
+
+      // A move out of either task, or the project made a plain group: the dependency is gone, and stays gone.
+      for (const [dependentLeft, prerequisiteLeft, projectKept] of [
+        [false, false, true],
+        [true, false, true],
+        [false, true, true],
+        [true, true, true],
+        [false, false, false],
+      ] as const) {
+        fresh();
+        if (dependentLeft) store.moveToGroup(c2, null);
+        if (prerequisiteLeft) store.moveToGroup(c1, null);
+        if (!projectKept) store.setTaskGroup(g, false);
+        for (const id of [c1, c2]) if (store.groupOf(id) !== g) store.moveToGroup(id, g);
+        if (!projectKept) store.setTaskGroup(g, true);
+        expect(kept(), JSON.stringify({ dependentLeft, prerequisiteLeft, projectKept })).toBe(
+          model.depends_survives!(dependentLeft, prerequisiteLeft, projectKept),
+        );
+      }
     } finally {
       db.close();
     }

@@ -271,7 +271,8 @@ function organizeReply(prompt) {
 
 /**
  * The lead agent's plan for a new project's chats: two chats, each answered by Claude Code (`e2e:team=claude`
- * in their first messages), and a third with `e2e:plan3` in the goal; with `e2e:planfail` there, no plan.
+ * in their first messages), the second depending on the first, and a third with `e2e:plan3` in the goal,
+ * depending on the second; with `e2e:planfail` there, no plan.
  */
 function projectReply(prompt) {
   const goal = tag(prompt, 'goal');
@@ -282,10 +283,16 @@ function projectReply(prompt) {
       title: 'Build the page',
       purpose: 'Builds the game page from the rules',
       message: 'Build the game page from the rules e2e:team=claude',
+      dependsOn: ['Write the rules'],
     },
   ];
   if (/e2e:plan3\b/.test(goal))
-    threads.push({ title: 'Test the game', purpose: 'Tests the game', message: 'Test the game e2e:team=claude' });
+    threads.push({
+      title: 'Test the game',
+      purpose: 'Tests the game',
+      message: 'Test the game e2e:team=claude',
+      dependsOn: ['Build the page'],
+    });
   return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', threads });
 }
 
@@ -298,10 +305,13 @@ function adjustmentReply(prompt) {
   const zh = /[\u4e00-\u9fff]/.test(project.goal);
   const items = [];
   const title = zh ? '核對決議負責人' : 'Verify decision owners';
+  const summary = zh ? '撰寫摘要' : 'Write the summary';
   if (!project.threads.some((t) => t.title === title)) {
     items.push({
       kind: 'add',
       title,
+      // It waits for the summary, when the project has one.
+      dependsOn: project.threads.some((t) => t.title === summary) ? [summary] : [],
       purpose: zh ? '與各組確認週四決議的負責人。' : 'Confirm who owns each decision from Thursday.',
       message: zh
         ? '逐項核對週四的決議，並列出尚待確認的負責人。'
@@ -311,7 +321,7 @@ function adjustmentReply(prompt) {
         : 'Two decisions still need owners. Verification can run while the summary is drafted.',
     });
   }
-  const thread = project.threads.find((t) => t.title === (zh ? '撰寫摘要' : 'Write the summary'));
+  const thread = project.threads.find((t) => t.title === summary);
   const purpose = zh ? '撰寫一頁摘要，列出各項決議的負責人與期限。' : 'Draft one page with an owner and due date for each decision.';
   if (thread && thread.purpose !== purpose) {
     items.push({

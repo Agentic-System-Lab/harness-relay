@@ -356,4 +356,39 @@ describe('adjusting an ongoing project', () => {
     store.updateTaskCard('g', card.id, { status: 'doing' });
     expect(() => decideAdjustments({ items: [items[1]] }, store.taskBoard('g')!)).toThrow();
   });
+
+  it('keeps what a new task depends on among the project’s tasks and the other new ones, by their titles there, never in a loop', () => {
+    const { chat } = setup();
+    const add = (title: string, dependsOn: unknown) => ({
+      kind: 'add',
+      title,
+      purpose: 'p',
+      message: `Do ${title}`,
+      reason: 'r',
+      dependsOn,
+    });
+    const decided = decideAdjustments(
+      {
+        items: [
+          add('Repair importer', [chat.title.toUpperCase(), 'Nowhere', 'Write tests']),
+          add('Write tests', ['repair   importer', 42]),
+          add('Ship', 'Repair importer'),
+        ],
+      },
+      store.taskBoard('g')!,
+    );
+    expect(decided.map((item) => (item.kind === 'add' ? item.dependsOn : null))).toEqual([
+      [chat.title, 'Write tests'],
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('starts an accepted new task depending on the tasks it names', async () => {
+    const { chat, items } = setup();
+    const plan = await review([{ ...items[2], dependsOn: [chat.title] }]);
+    expect(plan.items![0]).toMatchObject({ kind: 'add', dependsOn: [chat.title] });
+    const [id] = await orchestrator.adjustments.apply('g', plan.version, [plan.items![0]!.id]);
+    expect(store.taskThreads('g').find((th) => th.id === id)?.dependsOn).toEqual([chat.id]);
+  });
 });

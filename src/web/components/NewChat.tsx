@@ -27,6 +27,7 @@ import { CreationPage } from './CreationPage';
 import { CreationChecks, CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
 import { Loading } from './Loading';
+import { DependsPicker } from './TaskDepends';
 
 /** Kept by the signed-in application while the user visits settings or another chat. */
 export interface NewChatDraft {
@@ -36,6 +37,8 @@ export interface NewChatDraft {
   team?: Team;
   /** The project's folder the team was set for (New chat in a project), or none: it is used only there. */
   teamFor?: string;
+  /** New task in a project: the project's tasks it depends on (used only in that project). */
+  dependsOn?: { project: string; ids: string[] };
 }
 export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
@@ -52,9 +55,24 @@ interface Props {
   onCreated: (c: Conversation) => void;
   /** Started from a project's board: the chat joins it before its first turn. */
   project?: ConversationGroup;
+  /** That project's tasks, in its order: the new one may depend on them. */
+  tasks?: readonly { id: string; title: string }[];
 }
 
-export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, setBusy, error, setError, onCreated, project }: Props) {
+export function NewChat({
+  appStatus,
+  providers,
+  catalog,
+  draft,
+  onDraft,
+  busy,
+  setBusy,
+  error,
+  setError,
+  onCreated,
+  project,
+  tasks = [],
+}: Props) {
   const { t, lang } = useI18n();
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
@@ -109,6 +127,9 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
   const leadText = leadLabel(lead);
 
   const firstMessage = taskWithApps(draft.question, draft.apps ?? [], t);
+  // Those of the project's tasks still in it: a task may have left while the page was open.
+  const dependsOn =
+    project && draft.dependsOn?.project === project.id ? draft.dependsOn.ids.filter((id) => tasks.some((task) => task.id === id)) : [];
   const canStart = Boolean(firstMessage) && !busy && !appChoices.checkingSelection && problems.length === 0;
   const start = async () => {
     if (!canStart) return;
@@ -127,6 +148,7 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
             settings: team.settings,
             createCwd,
             ...(project ? { groupId: project.id } : {}),
+            ...(dependsOn.length ? { dependsOn } : {}),
           });
         },
         (missing) => confirm(t.newChat.confirmCreateCwd(missing)),
@@ -189,6 +211,16 @@ export function NewChat({ appStatus, providers, catalog, draft, onDraft, busy, s
             </button>
           ))}
         </div>
+      )}
+      {/* A new task of a project: what it depends on, at once on the project's map and told to both sides. */}
+      {project && tasks.length > 0 && (
+        <DependsPicker
+          tasks={tasks}
+          value={dependsOn}
+          onChange={(ids) => update({ dependsOn: { project: project.id, ids } })}
+          legend={t.taskGroup.depends.legend}
+          disabled={busy}
+        />
       )}
       {/* The defaults answer a first question as it is: the rest waits here, folded. */}
       <details className="chat-options more-settings">

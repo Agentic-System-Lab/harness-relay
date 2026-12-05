@@ -1,5 +1,6 @@
 import { PROJECT_PLAN_LIMITS, TASK_LIMITS, type PlannedThread } from '../shared/types';
 import type { OutputSchema } from './agents/types';
+import { keptDepends } from '../shared/taskDepends';
 import { dataAttr, dataBody } from './gateway';
 import { strictObject } from './planner';
 
@@ -26,7 +27,12 @@ export const PROJECT_PLAN_SCHEMA: OutputSchema = strictObject({
   direction: { type: 'string' },
   threads: {
     type: 'array',
-    items: strictObject({ title: { type: 'string' }, purpose: { type: 'string' }, message: { type: 'string' } }),
+    items: strictObject({
+      title: { type: 'string' },
+      purpose: { type: 'string' },
+      message: { type: 'string' },
+      dependsOn: { type: 'array', items: { type: 'string' } },
+    }),
   },
 });
 
@@ -58,18 +64,19 @@ How to plan:
 - Say the direction you would take, in two to four sentences: how you split the work, and in what order its parts depend on each other.
 - Plan as few chats as the work needs, one to ${PROJECT_PLAN_LIMITS.threads}: one for each part a team of its own does better apart (other skills, other files, or a step that waits for another one's result). A small job is one chat.
 - For each chat: a short title (at most 60 characters) that says what it does; what it handles, in one sentence, which the other chats read; and its first message, what its team should do, as the user would ask it: self-contained, naming the other chats (by their titles) it needs something from or gives something to. A chat others wait for is told to send each of them a message by name once its part is done and shared; a chat that waits is told what it waits for, and to start once that message comes.
+- For each chat, the titles of the other chats of this plan it depends on (needs a result from before it can do its part), in "dependsOn": none for a chat that can start at once. The user sees them on the project's map, and each chat's agents are told them. Never make chats depend on each other in a loop.
 - Write in the language the goal is written in.
 
 Reply with only this JSON object, in a \`\`\`json code block:
-{"direction": "<the direction>", "threads": [{"title": "<title>", "purpose": "<what it handles>", "message": "<its first message>"}]}`;
+{"direction": "<the direction>", "threads": [{"title": "<title>", "purpose": "<what it handles>", "message": "<its first message>", "dependsOn": ["<the title of a chat of this plan it depends on>"]}]}`;
 }
 
 const cut = (s: string, max: number) => ([...s].length > max ? [...s].slice(0, max).join('') : s);
 
 /**
- * A plan as the user sees it: each chat with a title, what it handles and a first message, cut to their
- * limits, a title another one has (ignoring case and spaces) left out, at most `PROJECT_PLAN_LIMITS.threads`.
- * Throws when no chat is left.
+ * A plan as the user sees it: each chat with a title, what it handles, a first message and the other chats of
+ * the plan it depends on, cut to their limits, a title another one has (ignoring case and spaces) left out, at
+ * most `PROJECT_PLAN_LIMITS.threads`. Throws when no chat is left.
  */
 export function decideProjectPlan(raw: Record<string, unknown>): { direction: string; threads: PlannedThread[] } {
   const direction = cut(typeof raw.direction === 'string' ? raw.direction.trim() : '', PROJECT_PLAN_LIMITS.direction);
@@ -97,9 +104,30 @@ export function plannedThreads(input: unknown): PlannedThread[] {
     if (seen.has(key)) continue;
     seen.add(key);
     const purpose = cut(typeof o.purpose === 'string' ? o.purpose.replace(/\s+/g, ' ').trim() : '', TASK_LIMITS.purposeChars);
-    threads.push({ title, purpose, message });
+    threads.push({ title, purpose, message, dependsOn: dependsTitles(o.dependsOn) });
     if (threads.length === PROJECT_PLAN_LIMITS.threads) break;
   }
   if (!threads.length) throw new Error('the plan has no chat with a title and a first message');
-  return threads;
+  // Only the plan's own chats (a chat left out, as the user's Start leaves some, is no longer one), none twice
+  // and in no loop: the chats' titles as the plan has them.
+  const keys = new Map(threads.map((thread) => [projectTitleKey(thread.title), thread.title]));
+  const kept = keptDepends(
+    threads.map((thread) => ({ key: projectTitleKey(thread.title), dependsOn: thread.dependsOn ?? [] })),
+    (title) => (keys.has(projectTitleKey(title)) ? projectTitleKey(title) : undefined),
+  );
+  return threads.map((thread, index) => {
+    const { dependsOn: _, ...rest } = thread;
+    const titles = kept[index]!.map((title) => keys.get(projectTitleKey(title))!);
+    return titles.length ? { ...rest, dependsOn: titles } : rest;
+  });
+}
+
+/** The titles a planned chat says it depends on, as it wrote them: strings, trimmed, at most a title's length each. */
+export function dependsTitles(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((title): title is string => typeof title === 'string')
+    .map((title) => title.replace(/\s+/g, ' ').trim())
+    .filter((title) => title && [...title].length <= PROJECT_PLAN_LIMITS.title)
+    .slice(0, PROJECT_PLAN_LIMITS.threads + TASK_LIMITS.dependsOn);
 }

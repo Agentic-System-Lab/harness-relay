@@ -677,7 +677,10 @@ test.describe('projects', () => {
     await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page']);
     await plan.getByText('First message').first().click();
     await expect(plan).toContainText('Write down the rules of the game');
+    // What each chat depends on, among those that start: none once the chat it depended on is left out.
+    await expect(plan.locator('.task-depends-line')).toHaveText(['Depends on: Write the rules']);
     await plan.getByRole('checkbox', { name: 'Start “Write the rules”' }).uncheck();
+    await expect(plan.locator('.task-depends-line')).toHaveCount(0);
     await plan.getByRole('button', { name: 'Start 1 task' }).click();
     await expect(plan).toHaveCount(0);
     await expect(page.locator('.task-thread')).toHaveCount(1);
@@ -690,6 +693,8 @@ test.describe('projects', () => {
     // Started at once: every chat of the plan, without a review; the next New project is for review first again.
     await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
     await expect(page.locator('.task-thread')).toHaveCount(3, { timeout: 30_000 });
+    // Each depending on the one before it, as the plan said.
+    await expect(page.locator('.task-depends-line')).toHaveText(['Depends on: Write the rules', 'Depends on: Build the page']);
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
     await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
@@ -871,7 +876,7 @@ test.describe('projects', () => {
     await views.getByRole('radio', { name: 'Map' }).click();
     await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
     await expect(page.locator('.task-thread')).toHaveCount(0);
-    await expect(page.getByText('Select a task to see which tasks it works with.')).toBeVisible();
+    await expect(page.getByText('Select a task for its details.')).toBeVisible();
 
     // In columns: each task right of those that reached it; the line from Research past Plan to Build goes
     // through a waypoint in Plan's column; an arrow into each task that received.
@@ -883,7 +888,27 @@ test.describe('projects', () => {
     await expect(map.locator('.task-map-line')).toHaveCount(3);
     await expect(map.locator('.task-map-arrow')).toHaveCount(3);
     await expect(map.locator('.task-map-waypoint')).toHaveCount(1);
+    // That line passes through the waypoint: level with it, where it crosses Plan's column.
+    const through = await map.evaluate((el) => {
+      const way = el.querySelector('.task-map-waypoint')!.getBoundingClientRect();
+      const svg = el.querySelector('svg.task-map-lines')!.getBoundingClientRect();
+      const x = (way.left + way.right) / 2 - svg.left;
+      // Each line's point nearest the waypoint's middle, across.
+      return [...el.querySelectorAll<SVGPathElement>('.task-map-path')].map((path) => {
+        let best = { dx: Infinity, y: 0 };
+        for (let at = 0; at <= path.getTotalLength(); at += 0.5) {
+          const pt = path.getPointAtLength(at);
+          if (Math.abs(pt.x - x) < best.dx) best = { dx: Math.abs(pt.x - x), y: pt.y + svg.top };
+        }
+        return { ...best, top: way.top, bottom: way.bottom };
+      });
+    });
+    expect(
+      through.some((p) => p.dx < 1 && p.y >= p.top - 1 && p.y <= p.bottom + 1),
+      JSON.stringify(through),
+    ).toBe(true);
     await expect(page.locator('.task-map-legend')).toContainText('Arrows point to the task that received');
+    await expect(page.locator('.task-map-legend')).not.toContainText('Dotted');
     // A task that reached none, and was reached by none, apart.
     const loose = page.locator('.task-map-unlinked');
     await expect(loose.getByRole('heading', { name: 'Not connected yet' })).toBeVisible();
@@ -895,26 +920,38 @@ test.describe('projects', () => {
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     await expect(map.locator('.task-map-line.off')).toHaveCount(1);
     await expect(mapNode(page, 'Notes')).toHaveClass(/\bdim\b/);
-    const details = page.locator('.task-map-details');
-    await expect(details.getByRole('heading', { name: 'Plan' })).toBeVisible();
-    await expect(details.getByRole('link', { name: 'Open task' })).toHaveAttribute('href', `#/c/${chats.Plan}`);
+    // Its row, as the list has it: the task opens from its title, and its ⋯ has the list's actions.
+    const details = page.getByRole('region', { name: 'Plan', exact: true });
+    await expect(details.getByRole('link', { name: 'Plan', exact: true })).toHaveAttribute('href', `#/c/${chats.Plan}`);
+    await details.getByRole('button', { name: 'More for "Plan"' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Edit what it depends on' })).toBeVisible();
+    await page.keyboard.press('Escape');
     const sent = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Sent to' }) });
     const received = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Received from' }) });
     await expect(sent.locator('li')).toHaveText([/^Build\s*1 message, 1 card · /]);
     await expect(received.locator('li')).toHaveText([/^Research\s*1 message · /]);
-    // On to another task from there, and selected again, none.
-    await sent.getByRole('button', { name: 'Build' }).click();
+    // On to another task from there, by keyboard: the focus goes to its title there.
+    await sent.getByRole('button', { name: 'Build' }).focus();
+    await page.keyboard.press('Enter');
     await expect(mapNode(page, 'Build')).toHaveAttribute('aria-pressed', 'true');
-    await expect(details.getByRole('heading', { name: 'Build' })).toBeVisible();
+    const build = page.getByRole('region', { name: 'Build', exact: true });
+    await expect(build.getByRole('link', { name: 'Build', exact: true })).toBeFocused();
     await expect(
-      details
+      build
         .locator('.task-map-relations')
         .filter({ has: page.getByRole('heading', { name: 'Received from' }) })
         .locator('li'),
     ).toHaveCount(2);
+    // Selected again, none; so does a click between the tasks.
     await mapNode(page, 'Build').click();
-    await expect(details).toHaveText('Select a task to see whom it sent to and who sent to it.');
+    await expect(page.locator('.task-map-details')).toHaveText('Select a task to see its details here, and what you can do with it.');
+    await mapNode(page, 'Plan').click();
+    const [plan, research] = [(await box('Plan'))!, (await box('Research'))!];
+    await page.mouse.click((research.x + research.width + plan.x) / 2, plan.y + plan.height + 4);
+    await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'false');
     // The mouse on a task shows its lines too, until it leaves.
+    await mapNode(page, 'Plan').hover();
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     await page.mouse.move(1, 1);
     await expect(map.locator('.task-map-line.on, .task-map-line.off')).toHaveCount(0);
@@ -938,6 +975,72 @@ test.describe('projects', () => {
     expect(await page.evaluate(() => localStorage.getItem('relay:taskView'))).toBe('list');
   });
 
+  test('a new task can depend on tasks of the project: the map draws it at once, dotted, and its row changes it, never into a loop', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    const { id, chats } = await projectWithChats(relay, 'Launch', ['Research', 'Plan']);
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await page.getByRole('link', { name: 'New task in the project “Launch”' }).click();
+    const picker = page.getByRole('group', { name: 'Depends on (optional)' });
+    await expect(picker.getByRole('checkbox')).toHaveCount(2);
+    await picker.getByRole('checkbox', { name: 'Research' }).check();
+    await submitFirstQuestion(page, 'Build the API e2e:team=claude');
+    const built = chatId(page);
+    // Depending on Research from the moment it was made, before its first turn has answered.
+    const board = await relay.api<TaskBoard>(`/api/groups/${id}/task`);
+    expect(board.threads.find((th) => th.id === built)?.dependsOn).toEqual([chats.Research]);
+    const title = board.threads.find((th) => th.id === built)!.title;
+
+    // On the map at once: a dotted line from Research, Plan apart; the legend says what dots are.
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await page.getByRole('radiogroup', { name: 'Show tasks as' }).getByRole('radio', { name: 'Map' }).click();
+    const map = page.getByRole('group', { name: 'Map of the tasks in "Launch"' });
+    await expect(map.locator('.task-map-line.dotted')).toHaveCount(1);
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['Plan']);
+    await expect(page.locator('.task-map-legend')).toContainText('Dotted: depends on');
+    const box = async (t: string) => (await mapNode(page, t).boundingBox())!;
+    expect((await box('Research')).x + (await box('Research')).width).toBeLessThan((await box(title)).x);
+
+    // Its details list what it depends on; its ⋯ there adds Plan.
+    await mapNode(page, title).click();
+    const details = page.getByRole('region', { name: title, exact: true });
+    const dependsOn = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Depends on' }) });
+    await expect(dependsOn.locator('li')).toHaveText(['Research']);
+    await details.getByRole('button', { name: `More for "${title}"` }).click();
+    await page.getByRole('menuitem', { name: 'Edit what it depends on' }).click();
+    const editor = details.getByRole('group', { name: `What "${title}" depends on` });
+    await expect(editor.getByRole('checkbox', { name: 'Research' })).toBeChecked();
+    await editor.getByRole('checkbox', { name: 'Plan' }).check();
+    await details.getByRole('button', { name: 'Save' }).click();
+    await expect(map.locator('.task-map-line.dotted')).toHaveCount(2);
+    await expect(page.locator('.task-map-unlinked')).toHaveCount(0);
+    await expect(dependsOn.locator('li')).toHaveText(['Research', 'Plan']);
+
+    // Research: needed by it, which it cannot depend on in turn.
+    await mapNode(page, 'Research').click();
+    const research = page.getByRole('region', { name: 'Research', exact: true });
+    await expect(research.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Needed by' }) })).toContainText(
+      title,
+    );
+    await research.getByRole('button', { name: 'More for "Research"' }).click();
+    await page.getByRole('menuitem', { name: 'Edit what it depends on' }).click();
+    const loop = research.locator('.task-depends-option').filter({ hasText: title });
+    await expect(loop.getByRole('checkbox')).toBeDisabled();
+    await expect(loop).toContainText('depends on this task');
+    await research.getByRole('button', { name: 'Cancel' }).click();
+    await expect(
+      relay.api(`/api/conversations/${chats.Research}/task-depends`, { method: 'PUT', body: { dependsOn: [built] } }),
+    ).rejects.toThrow(/: 400 /);
+
+    // The list says it on its row.
+    await page.getByRole('radiogroup', { name: 'Show tasks as' }).getByRole('radio', { name: 'List' }).click();
+    await expect(page.locator('.task-thread').filter({ hasText: title }).locator('.task-depends-line')).toHaveText(
+      'Depends on: Research, Plan',
+    );
+  });
+
   test.describe('on a phone, by touch', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
@@ -956,15 +1059,17 @@ test.describe('projects', () => {
       await expect(map).toHaveClass(/\bstack\b/);
       await expect(map.locator('.task-map-line')).toHaveCount(1);
       await mapNode(page, '定位').tap();
-      const details = page.locator('.task-map-details');
-      await expect(details.getByRole('heading', { name: '定位' })).toBeVisible();
-      await expect(details.locator('li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
+      // Its details, below the whole map in one column, come into view.
+      const details = page.getByRole('region', { name: '定位', exact: true });
+      await expect(details.getByRole('link', { name: '定位', exact: true })).toBeInViewport();
+      await expect(details.locator('.task-map-relations li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
       for (const control of [
         views.getByRole('radio', { name: '列表' }),
         views.getByRole('radio', { name: '關聯圖' }),
         mapNode(page, '市場研究'),
         mapNode(page, '定位'),
-        details.getByRole('link', { name: '開啟任務' }),
+        details.getByRole('link', { name: '定位', exact: true }),
+        details.getByRole('button', { name: '「定位」的更多動作' }),
         details.getByRole('button', { name: '市場研究' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);

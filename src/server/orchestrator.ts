@@ -4278,7 +4278,12 @@ export class Orchestrator {
       previous?.length === threads.length &&
       threads.every((thread, i) => {
         const old = previous[i]!;
-        return thread.title === old.title && thread.purpose === old.purpose && thread.message === old.message;
+        return (
+          thread.title === old.title &&
+          thread.purpose === old.purpose &&
+          thread.message === old.message &&
+          (thread.dependsOn ?? []).join('\n') === (old.dependsOn ?? []).join('\n')
+        );
       });
     if (prior?.launch?.complete) {
       if (same) return prior.launch.ids;

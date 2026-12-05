@@ -241,6 +241,9 @@ function AdjustmentChoice({
             <span className="muted">{k.purpose}</span> {item.purpose}
           </p>
         )}
+        {item.kind === 'add' && item.dependsOn?.length ? (
+          <p className="task-depends-line muted small">{t.taskGroup.depends.line(item.dependsOn)}</p>
+        ) : null}
         <p id={reason}>
           <span className="muted">{k.reason}</span> {item.reason}
         </p>

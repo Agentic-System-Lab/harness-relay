@@ -3953,6 +3953,11 @@ export interface TaskThread {
    * from before it was kept). The board offers Share with the project only while it is not `false`.
    */
   unshared?: boolean;
+  /**
+   * The project's tasks this one depends on (their ids, the project's order), set by the user or by the lead
+   * member's plan for the project's chats; cleared with the task, or either one, leaving the project.
+   */
+  dependsOn?: string[];
 }
 
 /** A task board card's column, in the board's order. */
@@ -4054,6 +4059,11 @@ export interface PlannedThread {
   title: string;
   purpose: string;
   message: string;
+  /**
+   * The titles of the chats it depends on: other chats of the same plan (or, for a task the lead member adds to
+   * a project under way, the project's tasks too), none that would make chats depend on each other in a loop.
+   */
+  dependsOn?: string[];
 }
 
 /**
@@ -4180,6 +4190,8 @@ export const TASK_LIMITS = {
    * (`ChatMessage.taskWake`), with no message of the user's between them; then it waits for the user.
    */
   wakes: 3,
+  /** The most tasks one task depends on (`TaskThread.dependsOn`). */
+  dependsOn: 10,
 } as const;
 
 /** A conversation that matches a search (`GET /api/search`). */

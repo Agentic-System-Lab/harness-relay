@@ -838,6 +838,15 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS meeting_segments_by_meeting ON meeting_segments(meeting_id, seq);`,
+  // 64: which of a project's tasks depend on which (`TaskThread.dependsOn`), set by the user or by the lead
+  // member's plan; deleted with either task leaving the project, and with the project.
+  `CREATE TABLE IF NOT EXISTS task_dependencies (
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    depends_on      TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    PRIMARY KEY (conversation_id, depends_on)
+  );
+  CREATE INDEX IF NOT EXISTS task_dependencies_group ON task_dependencies(group_id);`,
 ];
 
 /**

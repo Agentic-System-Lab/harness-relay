@@ -1,7 +1,7 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { dependsGraph } from '../../shared/taskDepends';
 import type { ConversationSummary, TaskBoard } from '../../shared/types';
 import { useI18n } from '../i18n';
-import { hashFor } from '../route';
 import {
   MAP_SIZES,
   arrowPath,
@@ -18,6 +18,7 @@ import {
   type TaskRelation,
 } from '../taskMap';
 import { convStatus, relativeTime } from '../util';
+import { MailIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 
@@ -28,22 +29,33 @@ interface Props {
   threads: ConversationSummary[];
   board: Pick<TaskBoard, 'links' | 'cards' | 'threads' | 'waiting'>;
   seen: Record<string, number>;
+  /** The selected task's row, as the list shows it (its actions, what it handles, what waits for it). */
+  renderTask: (conv: ConversationSummary) => ReactNode;
 }
 
 /**
- * The project board's tasks as a map of how they reach each other (design 10.8, `src/web/taskMap.ts`): the tasks
- * that sent or wrote for others to the left of those they reached, a line between each two that did, its arrows
- * into the task that received, thicker the more went between them. Where its columns do not fit, one column with
- * the lines beside it. Selecting a task (or pointing at it with a mouse) shows its own lines, and below the map
- * what went each way, each other task selectable from there too; the tasks that reached none are listed apart.
+ * The project board's tasks as a map of how they work together (design 10.8, `src/web/taskMap.ts`): the tasks
+ * that sent, wrote for or are depended on by others to the left of those they reached, a line between each two,
+ * its arrows into the task that received (or waits), thicker the more went between them, dotted while one only
+ * depends on the other. Where its columns do not fit, one column with the lines beside it. Selecting a task (or
+ * pointing at it with a mouse) shows its own lines, and below the map its row as the list has it (its actions
+ * there too), what it depends on and what depends on it, and what went each way, each other task selectable
+ * from there; the tasks with no line are listed apart.
  */
-export function TaskMap({ name, threads, board, seen }: Props) {
+export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const { t } = useI18n();
   const k = t.taskGroup.map;
   const detailsId = useId();
-  const relations = taskRelations(threads, board.links, board.cards);
-  const order = threads.map((c) => c.id);
-  const layout = taskMapLayout(order, relations);
+  const graph = useMemo(() => dependsGraph(board.threads), [board.threads]);
+  const relations = useMemo(() => taskRelations(threads, board.links, board.cards, graph), [threads, board.links, board.cards, graph]);
+  const layout = useMemo(
+    () =>
+      taskMapLayout(
+        threads.map((c) => c.id),
+        relations,
+      ),
+    [threads, relations],
+  );
   const byId = new Map(threads.map((c) => [c.id, c]));
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
@@ -54,6 +66,7 @@ export function TaskMap({ name, threads, board, seen }: Props) {
 
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
+  const details = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     const el = wrap.current;
@@ -65,8 +78,8 @@ export function TaskMap({ name, threads, board, seen }: Props) {
     return () => sizes.disconnect();
   }, []);
   const mode = width > 0 && mapColumnsFit(width, layout.layers.length) ? 'columns' : 'stack';
-  const rows = layout.layers.flat().filter((id) => !isWaypoint(id));
-  const lanes = stackLanes(rows, layout.edges);
+  const rows = useMemo(() => layout.layers.flat().filter((id) => !isWaypoint(id)), [layout]);
+  const lanes = useMemo(() => stackLanes(rows, layout.edges), [rows, layout]);
 
   // The lines, from where the page put the tasks: measured again after each render and whenever the map's size changes.
   const [drawn, setDrawn] = useState<{ lines: MapLine[] }>({ lines: [] });
@@ -99,10 +112,30 @@ export function TaskMap({ name, threads, board, seen }: Props) {
     return () => sizes.disconnect();
   }, [linked, rows.join(' ')]);
 
+  // Where the details go once a task is selected: to its row's title, when chosen from the details themselves
+  // (the list there changes under the focus); into view in one column, where they are below the whole map.
+  const after = useRef<'focus' | 'show' | null>(null);
+  const select = (id: string | null, then: 'focus' | 'show' | null = null) => {
+    after.current = id ? then : null;
+    setSelected(id);
+  };
+  useEffect(() => {
+    const el = details.current;
+    const then = after.current;
+    after.current = null;
+    if (!el || !then) return;
+    if (then === 'focus') el.querySelector<HTMLElement>('.task-thread-title')?.focus();
+    else {
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    }
+  }, [chosen]);
+
   const node = (id: string) => {
     const conv = byId.get(id)!;
     const status = convStatus(conv, seen[id]);
     const on = chosen === id;
+    const waiting = board.waiting[id] ?? 0;
     return (
       <button
         key={id}
@@ -111,7 +144,7 @@ export function TaskMap({ name, threads, board, seen }: Props) {
         className={`task-map-node${on ? ' selected' : ''}${near && !near.has(id) ? ' dim' : ''}`}
         aria-pressed={on}
         aria-controls={detailsId}
-        onClick={() => setSelected(on ? null : id)}
+        onClick={() => select(on ? null : id, mode === 'stack' ? 'show' : null)}
         onPointerEnter={(e) => e.pointerType === 'mouse' && setHovered(id)}
         onPointerLeave={(e) => e.pointerType === 'mouse' && setHovered(null)}
       >
@@ -128,6 +161,13 @@ export function TaskMap({ name, threads, board, seen }: Props) {
         <span className="task-map-node-foot">
           <MemberDots agents={conv.agents} className="conv-dots" />
           {status && <span className={`conv-status ${status}`}>{t.sidebar.status[status]}</span>}
+          {waiting > 0 && (
+            <span className="task-map-waiting" title={t.taskGroup.waiting(waiting)}>
+              <MailIcon size={12} />
+              <span aria-hidden>{waiting}</span>
+              <span className="visually-hidden">{t.taskGroup.waiting(waiting)}</span>
+            </span>
+          )}
         </span>
       </button>
     );
@@ -135,7 +175,7 @@ export function TaskMap({ name, threads, board, seen }: Props) {
 
   const lineClass = (line: MapLine) => {
     const on = focus && (line.from === focus || line.to === focus);
-    return `task-map-line w${line.weight}${line.dashed ? ' dashed' : ''}${focus ? (on ? ' on' : ' off') : ''}`;
+    return `task-map-line w${line.weight}${line.dashed ? ' dashed' : ''}${line.dotted ? ' dotted' : ''}${focus ? (on ? ' on' : ' off') : ''}`;
   };
   // The selected task's lines over the others.
   const lines = [...drawn.lines].sort((a, b) => Number(lineClass(a).endsWith(' on')) - Number(lineClass(b).endsWith(' on')));
@@ -154,7 +194,8 @@ export function TaskMap({ name, threads, board, seen }: Props) {
               : { paddingLeft: stackGutter(lanes.count) }
           }
           onClick={(e) => {
-            if (e.target === e.currentTarget) setSelected(null);
+            // Anywhere but on a task: the gaps between tasks and around them.
+            if (!(e.target as Element).closest('.task-map-node')) select(null);
           }}
         >
           {/* As large as the map, by its style: never measured from the map, which it would keep as wide as it was. */}
@@ -202,6 +243,14 @@ export function TaskMap({ name, threads, board, seen }: Props) {
               {k.legendBranch}
             </li>
           )}
+          {drawn.lines.some((line) => line.dotted) && (
+            <li>
+              <svg width="28" height="10" aria-hidden="true">
+                <path className="task-map-sample dotted" d="M2 5 H27" />
+              </svg>
+              {k.legendDepends}
+            </li>
+          )}
         </ul>
       )}
       {layout.unlinked.length > 0 && (
@@ -210,46 +259,68 @@ export function TaskMap({ name, threads, board, seen }: Props) {
           <div className="task-map-loose">{layout.unlinked.map(node)}</div>
         </div>
       )}
-      <Details
-        id={detailsId}
-        conv={chosen ? byId.get(chosen) : undefined}
-        purpose={chosen ? (board.threads.find((th) => th.id === chosen)?.purpose ?? byId.get(chosen)?.taskPurpose) : undefined}
-        waiting={chosen ? (board.waiting[chosen] ?? 0) : 0}
-        relations={chosen ? relationsOf(chosen, relations) : undefined}
-        titleOf={(id) => byId.get(id)?.title ?? ''}
-        onSelect={setSelected}
-      />
+      <section ref={details} id={detailsId} className="task-map-details" aria-label={chosen ? byId.get(chosen)?.title : undefined}>
+        {chosen ? (
+          <Details
+            row={renderTask(byId.get(chosen)!)}
+            dependsOn={board.threads.find((th) => th.id === chosen)?.dependsOn ?? []}
+            neededBy={board.threads.filter((th) => th.dependsOn?.includes(chosen)).map((th) => th.id)}
+            relations={relationsOf(chosen, relations)}
+            titleOf={(id) => byId.get(id)?.title ?? ''}
+            onSelect={(id) => select(id, 'focus')}
+          />
+        ) : (
+          <p className="muted small">{k.pick}</p>
+        )}
+      </section>
     </div>
   );
 }
 
-/** What went between the selected task and the others, each one selectable; or how to select one. */
+/**
+ * The selected task: its row as the list has it, the tasks it depends on and those that depend on it, and what
+ * went between it and the others; each other task selectable from there.
+ */
 function Details({
-  id,
-  conv,
-  purpose,
-  waiting,
+  row,
+  dependsOn,
+  neededBy,
   relations,
   titleOf,
   onSelect,
 }: {
-  id: string;
-  conv: ConversationSummary | undefined;
-  purpose: string | undefined;
-  waiting: number;
-  relations: { sends: TaskRelation[]; receives: TaskRelation[] } | undefined;
+  row: ReactNode;
+  dependsOn: readonly string[];
+  neededBy: readonly string[];
+  relations: { sends: TaskRelation[]; receives: TaskRelation[] };
   titleOf: (id: string) => string;
   onSelect: (id: string) => void;
 }) {
   const { t } = useI18n();
   const k = t.taskGroup.map;
+  const goto = (id: string) => (
+    <button type="button" className="task-map-goto" onClick={() => onSelect(id)}>
+      {titleOf(id)}
+    </button>
+  );
   const what = (r: TaskRelation, out: boolean) =>
     [
       ...(r.messages ? [k.messages(r.messages)] : []),
       ...(r.cards ? [k.cards(r.cards)] : []),
       ...(r.branch ? [out ? k.branchedTo : k.branchedFrom] : []),
     ].join(k.and);
-  const list = (heading: string, items: TaskRelation[], out: boolean) =>
+  const tasks = (heading: string, ids: readonly string[]) =>
+    ids.length > 0 && (
+      <div className="task-map-relations">
+        <h4>{heading}</h4>
+        <ul>
+          {ids.map((id) => (
+            <li key={id}>{goto(id)}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  const went = (heading: string, items: TaskRelation[], out: boolean) =>
     items.length > 0 && (
       <div className="task-map-relations">
         <h4>{heading}</h4>
@@ -258,9 +329,7 @@ function Details({
             const other = out ? r.to : r.from;
             return (
               <li key={other}>
-                <button type="button" className="task-map-goto" onClick={() => onSelect(other)}>
-                  {titleOf(other)}
-                </button>
+                {goto(other)}
                 <span className="muted small">
                   {what(r, out)} · <time dateTime={new Date(r.last).toISOString()}>{relativeTime(r.last, t)}</time>
                 </span>
@@ -270,25 +339,15 @@ function Details({
         </ul>
       </div>
     );
+  const nothing = !dependsOn.length && !neededBy.length && !relations.sends.length && !relations.receives.length;
   return (
-    <section id={id} className="task-map-details" aria-live="polite">
-      {conv && relations ? (
-        <>
-          <div className="task-map-details-head">
-            <h3>{conv.title}</h3>
-            <a className="ghost small-button task-map-open" href={hashFor({ page: 'chat', id: conv.id })}>
-              {k.open}
-            </a>
-          </div>
-          {purpose && <p className="task-map-purpose">{purpose}</p>}
-          {waiting > 0 && <p className="task-waiting-count small">{t.taskGroup.waiting(waiting)}</p>}
-          {list(k.sends, relations.sends, true)}
-          {list(k.receives, relations.receives, false)}
-          {!relations.sends.length && !relations.receives.length && <p className="muted small">{k.none}</p>}
-        </>
-      ) : (
-        <p className="muted small">{k.pick}</p>
-      )}
-    </section>
+    <>
+      <ul className="task-threads">{row}</ul>
+      {tasks(k.dependsOn, dependsOn)}
+      {tasks(k.neededBy, neededBy)}
+      {went(k.sends, relations.sends, true)}
+      {went(k.receives, relations.receives, false)}
+      {nothing && <p className="muted small">{k.none}</p>}
+    </>
   );
 }

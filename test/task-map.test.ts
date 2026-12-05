@@ -49,6 +49,7 @@ const rel = (from: string, to: string, first: number, over: Partial<TaskRelation
   messages: 1,
   cards: 0,
   branch: false,
+  depends: false,
   first,
   last: first,
   ...over,
@@ -78,13 +79,13 @@ describe('the relations between a project’s tasks', () => {
   it('counts the messages sent by name, one relation for each way between two tasks, the earliest first', () => {
     const relations = taskRelations(threads, [link('t2', 't3', 2, 50, 70), link('t1', 't2', 3, 10, 40), link('t2', 't1', 1, 20)], []);
     expect(relations).toEqual([
-      { from: 't1', to: 't2', messages: 3, cards: 0, branch: false, first: 10, last: 40 },
-      { from: 't2', to: 't1', messages: 1, cards: 0, branch: false, first: 20, last: 20 },
-      { from: 't2', to: 't3', messages: 2, cards: 0, branch: false, first: 50, last: 70 },
+      { from: 't1', to: 't2', messages: 3, cards: 0, branch: false, depends: false, first: 10, last: 40 },
+      { from: 't2', to: 't1', messages: 1, cards: 0, branch: false, depends: false, first: 20, last: 20 },
+      { from: 't2', to: 't3', messages: 2, cards: 0, branch: false, depends: false, first: 50, last: 70 },
     ]);
   });
 
-  it('counts a card a task’s members added or last changed for another task, once for each of them', () => {
+  it('counts a card a task’s members added or last changed for another task, once for each of them, as of when it was added', () => {
     const cards = [
       // Added by t1's members for t2, then changed by t3's: both reached t2.
       card('c1', { threadId: 't2', author: agent('t1'), source: { threadId: 't3', messageId: 'm' }, createdAt: 5, updatedAt: 9 }),
@@ -97,8 +98,24 @@ describe('the relations between a project’s tasks', () => {
       card('c6', { threadId: 't2', author: agent('gone') }),
     ];
     expect(taskRelations(threads, [link('t1', 't2', 1, 1)], cards)).toEqual([
-      { from: 't1', to: 't2', messages: 1, cards: 2, branch: false, first: 1, last: 9 },
-      { from: 't3', to: 't2', messages: 0, cards: 1, branch: false, first: 9, last: 9 },
+      { from: 't1', to: 't2', messages: 1, cards: 2, branch: false, depends: false, first: 1, last: 6 },
+      { from: 't3', to: 't2', messages: 0, cards: 1, branch: false, depends: false, first: 5, last: 5 },
+    ]);
+    // The user's later change of a card (moved to Done, renamed: its updatedAt) moves no line, nor its time.
+    const moved = cards.map((c) => ({ ...c, updatedAt: 1000 }));
+    expect(taskRelations(threads, [link('t1', 't2', 1, 1)], moved)).toEqual(taskRelations(threads, [link('t1', 't2', 1, 1)], cards));
+  });
+
+  it('draws what each task depends on, from the task it depends on, as of when it was made, and only between tasks of the project', () => {
+    const made = [thread('t1'), thread('t2', { createdAt: 20 }), thread('t3', { createdAt: 30 })];
+    const depends = new Map([
+      ['t2', ['t1']],
+      ['t3', ['t1', 't2', 'gone', 't3']],
+    ]);
+    expect(taskRelations(made, [link('t1', 't2', 2, 25)], [], depends)).toEqual([
+      { from: 't1', to: 't2', messages: 2, cards: 0, branch: false, depends: true, first: 20, last: 25 },
+      { from: 't1', to: 't3', messages: 0, cards: 0, branch: false, depends: true, first: 30, last: 30 },
+      { from: 't2', to: 't3', messages: 0, cards: 0, branch: false, depends: true, first: 30, last: 30 },
     ]);
   });
 
@@ -109,16 +126,25 @@ describe('the relations between a project’s tasks', () => {
       thread('t3', { createdAt: 40, branchFrom: { id: 't1', title: 'T1', independent: true } }),
       thread('t4', { createdAt: 50, branchFrom: { id: 'elsewhere', title: 'Out' } }),
     ];
-    expect(taskRelations(branched, [], [])).toEqual([{ from: 't1', to: 't2', messages: 0, cards: 0, branch: true, first: 30, last: 30 }]);
+    expect(taskRelations(branched, [], [])).toEqual([
+      { from: 't1', to: 't2', messages: 0, cards: 0, branch: true, depends: false, first: 30, last: 30 },
+    ]);
   });
 
   it('leaves out a task no longer in the project, and a task’s messages to itself', () => {
     expect(taskRelations(threads, [link('t1', 'gone', 4, 1), link('gone', 't1', 1, 1), link('t1', 't1', 2, 1)], [])).toEqual([]);
   });
 
-  it('lists one task’s relations each way, the latest first', () => {
-    const relations = [rel('a', 'b', 1, { last: 5 }), rel('a', 'c', 2, { last: 9 }), rel('c', 'a', 3), rel('b', 'c', 4)];
-    expect(relationsOf('a', relations)).toEqual({ sends: [relations[1], relations[0]], receives: [relations[2]] });
+  it('lists one task’s relations each way, the latest first, but not a dependency alone', () => {
+    const relations = [
+      rel('a', 'b', 1, { last: 5 }),
+      rel('a', 'c', 2, { last: 9 }),
+      rel('c', 'a', 3),
+      rel('b', 'c', 4),
+      rel('d', 'a', 5, { messages: 0, depends: true }),
+      rel('a', 'e', 6, { messages: 0, depends: true, cards: 1 }),
+    ];
+    expect(relationsOf('a', relations)).toEqual({ sends: [relations[1], relations[5], relations[0]], receives: [relations[2]] });
     expect(relationsOf('z', relations)).toEqual({ sends: [], receives: [] });
   });
 });
@@ -237,6 +263,7 @@ describe('the map’s lines', () => {
       arrows: [{ x: 200, y: 30, dir: 1 }],
       weight: 1,
       dashed: false,
+      dotted: false,
     });
     const [both] = mapLines('columns', boxes, [{ from: 'a', to: 'b', forward: rel('a', 'b', 1), back: rel('b', 'a', 2) }]);
     expect(both!.d.startsWith(`M${100 + ARROW} 30 `)).toBe(true);

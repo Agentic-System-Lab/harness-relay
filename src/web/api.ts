@@ -460,6 +460,8 @@ export const api = {
     createCwd?: boolean;
     /** Started in this group or project: in it before its first turn. */
     groupId?: string;
+    /** In a project: the project's tasks it depends on. */
+    dependsOn?: string[];
   }) => postTask<Conversation>('/api/conversations', b),
   updateConversation: (id: string, b: Partial<Pick<Conversation, 'title' | 'agents' | 'settings'>> & { createCwd?: boolean }) =>
     request<Conversation>('PATCH', `/api/conversations/${id}`, b),
@@ -482,6 +484,8 @@ export const api = {
   /** What a thread of a task group is for in the task ('' clears it). */
   setTaskPurpose: (id: string, purpose: string) =>
     request<{ ok: true }>('PUT', `/api/conversations/${encodeURIComponent(id)}/task-purpose`, { purpose }),
+  setTaskDepends: (id: string, dependsOn: string[]) =>
+    request<{ ok: true }>('PUT', `/api/conversations/${encodeURIComponent(id)}/task-depends`, { dependsOn }),
   /** Pin it to the top of the sidebar, or unpin it. */
   pinConversation: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/conversations/${id}/pin`, { pinned }),
   /** Set the conversation's schedule (it replaces the one there was). */

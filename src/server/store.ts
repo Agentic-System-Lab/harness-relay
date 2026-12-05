@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { HttpError } from './errors';
 import { projectTitleKey } from './projectPlan';
+import { keptDepends } from '../shared/taskDepends';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
@@ -2365,6 +2366,7 @@ export class Store {
     const clearSource = this.db.prepare(
       'UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE group_id = ? AND source_thread_id = ?',
     );
+    const dropDepends = this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ? AND (conversation_id = ? OR depends_on = ?)');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
@@ -2378,6 +2380,8 @@ export class Store {
       if (was.group_id !== null) {
         unassign.run(was.group_id, id);
         clearSource.run(was.group_id, id);
+        // Neither depends on the other any longer: one of them left the project.
+        dropDepends.run(was.group_id, id, id);
         left.run(id);
       }
       update.run(groupId, id);
@@ -2521,6 +2525,7 @@ export class Store {
         this.db.prepare('DELETE FROM project_adjustments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
         this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
         return true;
@@ -2573,6 +2578,23 @@ export class Store {
       this.relocate([chat.id], groupId);
       const purpose = threads[index]!.purpose;
       if (purpose) this.setTaskPurpose(chat.id, purpose, 'agent');
+    }
+    // What each new chat depends on, by title: the other new ones first, then the project's tasks. The new chats
+    // depend on others, and nothing yet on them, so only a loop among them could form: `keptDepends()` breaks it.
+    const byTitle = new Map(this.taskThreads(groupId).map((thread) => [projectTitleKey(thread.title), thread.id]));
+    for (const chat of chats) byTitle.set(projectTitleKey(chat.title), chat.id);
+    const kept = keptDepends(
+      chats.map((chat, index) => ({ key: chat.id, dependsOn: threads[index]!.dependsOn ?? [] })),
+      (title) => byTitle.get(projectTitleKey(title)),
+    );
+    for (const [index, chat] of chats.entries()) {
+      const titles = kept[index]!;
+      if (titles.length)
+        this.replaceTaskDepends(
+          chat.id,
+          groupId,
+          titles.map((title) => byTitle.get(projectTitleKey(title))!),
+        );
     }
   }
 
@@ -2748,18 +2770,52 @@ export class Store {
     const root = (
       this.db.prepare('SELECT task_root FROM conversation_groups WHERE id = ?').get(groupId) as { task_root: string | null } | undefined
     )?.task_root;
-    return rows
-      .filter((r) => !this.deleted.has(r.id))
-      .map((r) => ({
-        id: r.id,
-        title: this.cache.get(r.id)?.title ?? r.title,
-        ...(r.task_purpose
-          ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
-          : {}),
-        ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
-          ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
-          : {}),
-      }));
+    const kept = rows.filter((r) => !this.deleted.has(r.id));
+    const depends = this.taskDepends(
+      groupId,
+      kept.map((r) => r.id),
+    );
+    return kept.map((r) => ({
+      id: r.id,
+      title: this.cache.get(r.id)?.title ?? r.title,
+      ...(r.task_purpose
+        ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
+        : {}),
+      ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
+        ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
+        : {}),
+      ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
+    }));
+  }
+
+  /** What each of a project's tasks depends on: tasks of `ids` (the project's, in its order), in that order. */
+  private taskDepends(groupId: string, ids: readonly string[]): Map<string, string[]> {
+    const order = new Map(ids.map((id, index) => [id, index]));
+    const rows = this.db.prepare('SELECT conversation_id, depends_on FROM task_dependencies WHERE group_id = ?').all(groupId) as {
+      conversation_id: string;
+      depends_on: string;
+    }[];
+    const depends = new Map<string, string[]>();
+    for (const r of rows) {
+      if (!order.has(r.conversation_id) || !order.has(r.depends_on)) continue;
+      depends.set(r.conversation_id, [...(depends.get(r.conversation_id) ?? []), r.depends_on]);
+    }
+    for (const list of depends.values()) list.sort((a, b) => order.get(a)! - order.get(b)!);
+    return depends;
+  }
+
+  /**
+   * Sets the project tasks a task of `groupId` depends on, in place of those it did: checked by the caller
+   * against `dependsProblem()` (src/shared/taskDepends.ts).
+   */
+  setTaskDepends(convId: string, groupId: string, dependsOn: readonly string[]): void {
+    transaction(this.db, () => this.replaceTaskDepends(convId, groupId, dependsOn));
+  }
+
+  private replaceTaskDepends(convId: string, groupId: string, dependsOn: readonly string[]): void {
+    this.db.prepare('DELETE FROM task_dependencies WHERE conversation_id = ?').run(convId);
+    const add = this.db.prepare('INSERT OR IGNORE INTO task_dependencies (group_id, conversation_id, depends_on) VALUES (?, ?, ?)');
+    for (const on of dependsOn) add.run(groupId, convId, on);
   }
 
   /** Whether a project's chat holds changes in its team's worktree it has not shared (`TaskThread.unshared`); undefined: not known. */
