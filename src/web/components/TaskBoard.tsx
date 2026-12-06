@@ -30,7 +30,7 @@ import {
   taskThreads,
   type CardSort,
 } from '../taskGroups';
-import { hasUnshared, lastTaskView, rememberTaskView, type TaskView } from '../taskMap';
+import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
 import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
@@ -142,12 +142,8 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
     clearTimeout(highlightTimer.current);
     highlightTimer.current = setTimeout(() => setHighlightedCardId(null), 2000);
   }, []);
-  /** The tasks as their map or as a list, as last chosen in this browser (the map until one is). */
-  const [view, setView] = useState<TaskView>(lastTaskView);
-  const showView = (next: TaskView) => {
-    setView(next);
-    rememberTaskView(next);
-  };
+  /** The tasks as their map or as a list, always opening on the map. */
+  const [view, setView] = useState<TaskView>('map');
   const projectMenu = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
 
@@ -428,7 +424,7 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
                     role="radio"
                     aria-checked={view === v}
                     className={view === v ? 'on' : ''}
-                    onClick={() => showView(v)}
+                    onClick={() => setView(v)}
                   >
                     {v === 'map' ? k.viewMap : k.viewList}
                   </button>

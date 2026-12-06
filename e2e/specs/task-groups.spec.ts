@@ -276,6 +276,7 @@ test.describe('projects', () => {
     await expect((await finishedReply(page, 'Claude')).locator('.ask-card')).toContainText('Waiting for your answer');
     await relay.api(`${base}/messages`, { body: { text: 'The rollout checklist is ready.' } });
     await page.goto(`${relay.base}/#/task/${project.id}`);
+    await showTaskList(page);
     await expect(task).toContainText('1 message waits for it');
     const answer = task.getByRole('link', { name: 'Go to answer' });
     await expect(answer).toHaveAttribute('href', `#/c/${id}`);
@@ -323,6 +324,7 @@ test.describe('projects', () => {
     // Back on the board, without a reload: it left the list as the chat's status changed.
     await page.goBack();
     await expect(pending).toContainText('Nothing to handle');
+    await showTaskList(page);
     await expect(task).not.toContainText('Needs your decision');
   });
 
@@ -593,6 +595,7 @@ test.describe('projects', () => {
     expect(relay.fakeLog().some((turn) => turn.prompt?.includes('Writes and documents the endpoints'))).toBe(true);
     await expect(heard).toContainText('Task messages for me: “The users table has an email column”');
     await page.goto(`${relay.base}/#/task/${launchId}`);
+    await showTaskList(page);
     await expect(page.locator('.task-thread').filter({ hasText: 'API' })).not.toContainText('waits for it');
 
     // A message to API by name starts API's turn by itself, once Schema's reply is done: Relay's message,
@@ -610,6 +613,7 @@ test.describe('projects', () => {
 
     // Moving a chat out warns of what it leaves behind.
     await page.goto(`${relay.base}/#/task/${launchId}`);
+    await showTaskList(page);
     await expect(page.locator('.task-thread')).toHaveCount(2);
     await moveWithMenu(page, row(page, launch, 'Schema'), 'Chats');
     const out = page.getByRole('dialog', { name: 'Move "Schema" out of the project "Launch"?' });
@@ -803,7 +807,9 @@ test.describe('projects', () => {
 
     // Started at once: every chat of the plan, without a review; the next New project is for review first again.
     await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
-    await expect(page.locator('.task-thread')).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator('.task-map-node')).toHaveCount(3, { timeout: 30_000 });
+    await showTaskList(page);
+    await expect(page.locator('.task-thread')).toHaveCount(3);
     // Each depending on the one before it, as the plan said (made at once, the chats' order may vary).
     const planned = (title: string) =>
       page
@@ -930,7 +936,7 @@ test.describe('projects', () => {
     // A page left open on the project's map sees the mark go once the chat shares, without a reload.
     const board = await page.context().newPage();
     await board.goto(`${relay.base}/#/task/${minesweeper}`);
-    await board.locator('.task-views').getByRole('radio', { name: 'Map', exact: true }).click();
+    await expect(board.locator('.task-views').getByRole('radio', { name: 'Map', exact: true })).toBeChecked();
     await expect(board.locator('.task-map-node .task-map-unshared')).toHaveCount(1);
     await page.goto(chatUrl);
     notes = await finishedReply(page, 'Claude');
@@ -950,7 +956,7 @@ test.describe('projects', () => {
       `${relay.base}/#/task/${(await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id}`,
     );
     await expect(page.locator('.task-message').filter({ hasText: 'Wrote the rules' })).toHaveCount(1);
-    // Shared: nothing left, so the map (the view chosen last) says nothing, and the row offers no share.
+    // Shared: nothing left, so the map (always the default view) says nothing, and the row offers no share.
     await expect(box).toHaveCount(1);
     await expect(box.locator('.task-map-unshared')).toHaveCount(0);
     await showTaskList(page);
@@ -994,7 +1000,7 @@ test.describe('projects', () => {
     await expect(more).toBeVisible();
   });
 
-  test('the board shows its tasks as a map of which reached which, or as a list, remembered in this browser, its columns scrolling sideways inside its own box where they do not fit', async ({
+  test('the board shows its tasks as a map of which reached which (always the default) or as a list, its columns scrolling sideways inside its own box where they do not fit', async ({
     page,
     relay,
     browserName,
@@ -1011,16 +1017,13 @@ test.describe('projects', () => {
 
     await page.goto(`${relay.base}/#/task/${id}`);
     const views = page.getByRole('radiogroup', { name: 'Show tasks as' });
-    // The map first, and what the board opens on until the list is chosen, which this browser then keeps.
+    // The map first, and always what the board opens on — even after switching to the list.
     await expect(views.getByRole('radio')).toHaveText(['Map', 'List']);
     await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
     await expect(page.locator('.task-thread')).toHaveCount(0);
     await views.getByRole('radio', { name: 'List' }).click();
     await expect(page.locator('.task-thread')).toHaveCount(4);
     await page.reload();
-    await expect(views.getByRole('radio', { name: 'List' })).toBeChecked();
-    await expect(page.locator('.task-thread')).toHaveCount(4);
-    await views.getByRole('radio', { name: 'Map' }).click();
     await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
     await expect(page.locator('.task-thread')).toHaveCount(0);
     await expect(page.getByText('Select a task for its details.')).toBeVisible();
@@ -1108,7 +1111,7 @@ test.describe('projects', () => {
     await page.mouse.move(1, 1);
     await expect(map.locator('.task-map-line.on, .task-map-line.off')).toHaveCount(0);
 
-    // The map again after a reload: this browser remembers the choice.
+    // Still the map after a reload.
     await page.reload();
     await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
     await expect(map).toBeVisible();
@@ -1178,7 +1181,9 @@ test.describe('projects', () => {
     await views.getByRole('radio', { name: 'List' }).click();
     await expect(page.locator('.task-thread')).toHaveCount(4);
     await expect(map).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('relay:taskView'))).toBe('list');
+    await page.reload();
+    await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
+    await expect(page.locator('.task-thread')).toHaveCount(0);
   });
 
   test('a map taller than its box scrolls up and down inside it, 560 high at most, the page staying put, its sides fading where there is more', async ({

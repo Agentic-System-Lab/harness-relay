@@ -404,34 +404,3 @@ export function scrollToShow(box: ScrollBox, task: Box, margin: number = MAP_SIZ
 
 /** How the board shows its tasks: as a list, or as their map. */
 export type TaskView = 'list' | 'map';
-
-/** The view the board's tasks were last shown in, in this browser (every project's board the same). */
-export const TASK_VIEW_KEY = 'relay:taskView';
-
-type ViewStorage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
-
-const viewStorage = (): ViewStorage | undefined => {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined; // storage unavailable
-  }
-};
-
-/** The view the board's tasks show in: the last one chosen in this browser, else the map. */
-export function lastTaskView(store: ViewStorage | undefined = viewStorage()): TaskView {
-  try {
-    return store?.getItem(TASK_VIEW_KEY) === 'list' ? 'list' : 'map';
-  } catch {
-    return 'map';
-  }
-}
-
-/** Remember the view chosen, for every project's board in this browser. */
-export function rememberTaskView(view: TaskView, store: ViewStorage | undefined = viewStorage()): void {
-  try {
-    store?.setItem(TASK_VIEW_KEY, view);
-  } catch {
-    /* storage unavailable */
-  }
-}

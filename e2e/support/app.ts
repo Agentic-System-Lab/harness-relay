@@ -178,9 +178,8 @@ export async function moveWithMenu(page: Page, row: Locator, to: string): Promis
 }
 
 /**
- * Shows a project board's tasks as a list, each one's row with its actions (`.task-thread`): the board opens
- * on their map until the list is chosen, which this browser then keeps. `name` is the list's label in the
- * page's language.
+ * Shows a project board's tasks as a list, each one's row with its actions (`.task-thread`): the board always opens
+ * on their map. `name` is the list's label in the page's language.
  */
 export async function showTaskList(page: Page, name: 'List' | '列表' = 'List'): Promise<void> {
   const list = page.locator('.task-views').getByRole('radio', { name, exact: true });

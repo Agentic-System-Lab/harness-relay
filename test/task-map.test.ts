@@ -1,23 +1,20 @@
 /*
  * The project board's map of tasks (src/web/taskMap.ts): which relations it draws between tasks, where it puts
  * each task (layers, the order in each, waypoints for the lines that pass a layer), the lines' shapes and arrows from
- * the tasks' boxes, the map's own box scrolling (the sides past which there is more, a selected task shown whole), the
- * view remembered in this browser, and which tasks say they hold changes not shared with the project.
+ * the tasks' boxes, the map's own box scrolling (the sides past which there is more, a selected task shown whole), and
+ * which tasks say they hold changes not shared with the project.
  */
 import { describe, expect, it } from 'vitest';
 import type { ConversationSummary, TaskCard, TaskLink } from '../src/shared/types';
 import {
   ARROW,
   MAP_SIZES,
-  TASK_VIEW_KEY,
   arrowPath,
   hasUnshared,
   isWaypoint,
-  lastTaskView,
   mapLines,
   moreToSee,
   relationsOf,
-  rememberTaskView,
   scrollToShow,
   taskMapLayout,
   taskRelations,
@@ -371,40 +368,6 @@ describe('the map’s lines', () => {
   it('draws an arrowhead with its tip on the task’s edge', () => {
     expect(arrowPath({ x: 50, y: 10, dir: 1 })).toBe(`M50 10 L${50 - ARROW} 6 L${50 - ARROW} 14 Z`);
     expect(arrowPath({ x: 50, y: 10, dir: -1 })).toBe(`M50 10 L${50 + ARROW} 6 L${50 + ARROW} 14 Z`);
-  });
-});
-
-describe('the view the board’s tasks show in', () => {
-  const storage = () => {
-    const saved = new Map<string, string>();
-    return { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), saved };
-  };
-
-  it('is the map until the list is chosen, and then the list in this browser', () => {
-    const store = storage();
-    expect(lastTaskView(store)).toBe('map');
-    rememberTaskView('list', store);
-    expect(store.saved.get(TASK_VIEW_KEY)).toBe('list');
-    expect(lastTaskView(store)).toBe('list');
-    rememberTaskView('map', store);
-    expect(lastTaskView(store)).toBe('map');
-  });
-
-  it('is the map when the browser keeps nothing, or something else', () => {
-    const broken = {
-      getItem: () => {
-        throw new Error('denied');
-      },
-      setItem: () => {
-        throw new Error('denied');
-      },
-    };
-    expect(lastTaskView(broken)).toBe('map');
-    expect(() => rememberTaskView('list', broken)).not.toThrow();
-    expect(lastTaskView(undefined)).toBe('map');
-    const odd = storage();
-    odd.setItem(TASK_VIEW_KEY, 'grid');
-    expect(lastTaskView(odd)).toBe('map');
   });
 });
 
