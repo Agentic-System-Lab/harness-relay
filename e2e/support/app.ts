@@ -585,3 +585,25 @@ export async function linesOverBoxRoom(page: Page): Promise<{ gap: number; inLin
     inLine: { above: Math.min(...words) - last.top, below: last.bottom - (Math.max(...words) + ink.pixel) },
   };
 }
+
+/**
+ * A finger's swipe from (x, y) by dx as the browser's own touches (Chromium's DevTools protocol, which
+ * hit-tests them and scrolls with them, as with a real finger), in `steps` moves `ms` apart on the
+ * events' clock, so that their speed does not depend on how fast this computer sends them.
+ */
+export async function browserSwipe(page: Page, x: number, y: number, dx: number, { steps = 6, ms = 8 } = {}): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const start = Date.now() / 1000;
+  const at = (i: number) => ({ timestamp: start + (i * ms) / 1000 });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }], ...at(0) });
+  for (let i = 1; i <= steps; i++)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / steps, y }], ...at(i) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], ...at(steps + 1) });
+  await cdp.detach();
+}
+
+/** A point in a locator's box (its middle by default), for the browser's own touches. */
+export async function middle(on: Locator, fx = 0.5, fy = 0.5): Promise<[number, number]> {
+  const box = (await on.boundingBox())!;
+  return [box.x + box.width * fx, box.y + box.height * fy];
+}

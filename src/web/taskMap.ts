@@ -7,8 +7,8 @@ import type { ConversationSummary, TaskCard, TaskLink, TaskThread } from '../sha
  * (`TaskBoard.links`, over every message the project keeps), the cards a task's members wrote that another task
  * handles, the chats branched from another chat of the project, and the tasks each one depends on
  * (`TaskThread.dependsOn`, the user's or the lead member's plan's), drawn as soon as they are said. Pure: the relations, where each task goes
- * (in columns, the tasks that reached others left of those they reached; or in one column on a narrow screen,
- * the lines beside it in lanes), and the lines' shapes from where the page put the tasks.
+ * (in columns, the tasks that reached others left of those they reached, on every screen: where they do not fit,
+ * the map scrolls inside its own box), the lines' shapes from where the page put the tasks, and that box's scrolling.
  */
 
 /** What went one way between two tasks of a project. */
@@ -101,7 +101,7 @@ export interface MapEdge {
   /** What went from `from` to `to` (an arrow into `to`), and what went back (an arrow into `from`). */
   forward?: TaskRelation;
   back?: TaskRelation;
-  /** The waypoints it goes through, in the layers between its two tasks, upstream first (in columns only). */
+  /** The waypoints it goes through, in the layers between its two tasks, upstream first. */
   via?: string[];
 }
 
@@ -113,8 +113,8 @@ export const isWaypoint = (id: string) => id.startsWith(WAYPOINT);
 
 export interface MapLayout {
   /**
-   * The tasks that reached another or were reached, in layers, upstream first: each layer a column on a wide screen.
-   * Among them, the waypoints of the lines that pass a layer (`isWaypoint()`), for the columns only.
+   * The tasks that reached another or were reached, in layers, upstream first: each layer a column.
+   * Among them, the waypoints of the lines that pass a layer (`isWaypoint()`).
    */
   layers: string[][];
   /** The tasks no other task reached and that reached none, in the project's order. */
@@ -255,49 +255,14 @@ export function taskMapLayout(order: readonly string[], relations: readonly Task
   return { layers, unlinked: order.filter((id) => !next.has(id) && !prev.has(id)), edges };
 }
 
-/** The map's sizes: each column's narrowest and widest, the room between columns, and the lanes beside one column. */
-export const MAP_SIZES = { column: 160, maxColumn: 240, gap: 64, lane: 10, maxLanes: 60 } as const;
-
-/** An arrowhead's length, and the room between the nearest lane and the tasks' column. */
-export const ARROW = 7;
-const LANE_INSET = ARROW + 6;
-
-/** Whether the map's layers fit side by side, in columns, in `width`; else the map is one column. */
-export function mapColumnsFit(width: number, layers: number): boolean {
-  return layers * MAP_SIZES.column + (layers - 1) * MAP_SIZES.gap <= width;
-}
-
 /**
- * Each line's lane beside the one column (`rows`: the tasks top to bottom), 0 nearest the tasks, in the order of
- * `edges`; and how many lanes there are. Two lines never share a lane beside the same task (nor meet at one), and
- * the shorter of two lines runs nearer the tasks.
+ * The map's sizes: each column's narrowest and widest (narrower than its narrowest, the map scrolls sideways), and
+ * how far into its box a side past which there is more fades out (`--task-map-fade`).
  */
-export function stackLanes(rows: readonly string[], edges: readonly MapEdge[]): { lanes: number[]; count: number } {
-  const at = new Map(rows.map((id, index) => [id, index]));
-  const spans = edges.map((e, index) => {
-    const [a, b] = [at.get(e.from) ?? 0, at.get(e.to) ?? 0];
-    return { index, lo: Math.min(a, b), hi: Math.max(a, b) };
-  });
-  const taken: { lo: number; hi: number }[][] = [];
-  const lanes: number[] = new Array<number>(edges.length).fill(0);
-  for (const span of [...spans].sort((a, b) => a.hi - a.lo - (b.hi - b.lo) || a.lo - b.lo || a.index - b.index)) {
-    let lane = taken.findIndex((spans) => spans.every((s) => span.hi < s.lo || s.hi < span.lo));
-    if (lane < 0) lane = taken.push([]) - 1;
-    taken[lane]!.push(span);
-    lanes[span.index] = lane;
-  }
-  return { lanes, count: taken.length };
-}
+export const MAP_SIZES = { column: 160, maxColumn: 240, fade: 24 } as const;
 
-/** The room between two lanes, narrower when there are many (`MAP_SIZES.maxLanes` for all but the nearest). */
-export function laneSpacing(count: number): number {
-  return count > 1 ? Math.min(MAP_SIZES.lane, MAP_SIZES.maxLanes / (count - 1)) : MAP_SIZES.lane;
-}
-
-/** The room the lanes take left of the one column. */
-export function stackGutter(count: number): number {
-  return LANE_INSET + Math.max(0, count - 1) * laneSpacing(count) + 4;
-}
+/** An arrowhead's length. */
+export const ARROW = 7;
 
 /** A task's box on the map, in the map's own coordinates. */
 export interface Box {
@@ -328,17 +293,11 @@ const dependsOnly = (edge: MapEdge) => amount(edge.forward) + amount(edge.back) 
 const round = (n: number) => Math.round(n * 10) / 10;
 
 /**
- * The lines between the tasks' boxes. In columns, a curve from the right of the upstream task to the left of the
- * downstream one; in one column, out of each task's left side to its lane and back in. Where several lines meet a
- * side of a task, they share it out evenly, in the order that keeps them from crossing there.
+ * The lines between the tasks' boxes: a curve from the right of the upstream task to the left of the downstream
+ * one, through the waypoints between them. Where several lines meet a side of a task, they share it out evenly, in
+ * the order that keeps them from crossing there.
  */
-export function mapLines(
-  mode: 'columns' | 'stack',
-  boxes: ReadonlyMap<string, Box>,
-  edges: readonly MapEdge[],
-  lanes: readonly number[] = [],
-  laneCount = 0,
-): MapLine[] {
+export function mapLines(boxes: ReadonlyMap<string, Box>, edges: readonly MapEdge[]): MapLine[] {
   const shown = edges.flatMap((edge, index) => {
     const a = boxes.get(edge.from);
     const b = boxes.get(edge.to);
@@ -352,20 +311,12 @@ export function mapLines(
     if (!ends.has(at)) ends.set(at, []);
     ends.get(at)!.push({ index, key });
   };
-  // In columns, a line through waypoints leaves toward its first and arrives from its last.
-  const via = (edge: MapEdge) => (mode === 'columns' ? (edge.via ?? []).map((id) => boxes.get(id)).filter((box) => box !== undefined) : []);
+  // A line through waypoints leaves toward its first and arrives from its last.
+  const via = (edge: MapEdge) => (edge.via ?? []).map((id) => boxes.get(id)).filter((box) => box !== undefined);
   for (const { edge, index, a, b } of shown) {
-    if (mode === 'columns') {
-      const points = via(edge);
-      meet(edge.from, 'right', index, mid(points[0] ?? b));
-      meet(edge.to, 'left', index, mid(points.at(-1) ?? a));
-    } else {
-      // Lines going up first, the nearest lane highest; then those going down, the farthest lane highest.
-      const lane = lanes[index] ?? 0;
-      const up = mid(b) < mid(a);
-      meet(edge.from, 'left', index, up ? lane - 1e6 : 1e6 - lane);
-      meet(edge.to, 'left', index, up ? 1e6 - lane : lane - 1e6);
-    }
+    const points = via(edge);
+    meet(edge.from, 'right', index, mid(points[0] ?? b));
+    meet(edge.to, 'left', index, mid(points.at(-1) ?? a));
   }
   const slot = new Map<string, number>();
   for (const [at, list] of ends) {
@@ -373,59 +324,82 @@ export function mapLines(
     list.sort((x, y) => x.key - y.key || x.index - y.index);
     list.forEach(({ index }, k) => slot.set(`${at}\n${index}`, box.top + ((box.bottom - box.top) * (k + 1)) / (list.length + 1)));
   }
-  const left = Math.min(...shown.flatMap(({ a, b }) => [a.left, b.left]));
-  const spacing = laneSpacing(laneCount);
   return shown.map(({ edge, index, a, b }) => {
     const total = amount(edge.forward) + amount(edge.back);
     const weight = total >= 10 ? 3 : total >= 3 ? 2 : 1;
-    const dashed = branchOnly(edge);
-    const dotted = dependsOnly(edge);
     const arrows: MapLine['arrows'] = [];
-    if (mode === 'columns') {
-      const y0 = round(slot.get(`${edge.from}\nright\n${index}`)!);
-      const y3 = round(slot.get(`${edge.to}\nleft\n${index}`)!);
-      // A curve to each waypoint's left, straight across it, and on: level where it meets each one.
-      let [x, y] = [a.right + (edge.back ? ARROW : 0), y0];
-      let d = `M${x} ${y}`;
-      const curve = (x1: number, y1: number) => {
-        const c = round(Math.max(16, (x1 - x) / 2));
-        d += ` C${round(x + c)} ${y} ${round(x1 - c)} ${y1} ${x1} ${y1}`;
-      };
-      for (const point of via(edge)) {
-        const py = round(mid(point));
-        curve(point.left, py);
-        d += ` H${point.right}`;
-        [x, y] = [point.right, py];
-      }
-      curve(b.left - (edge.forward ? ARROW : 0), y3);
-      if (edge.forward) arrows.push({ x: b.left, y: y3, dir: 1 });
-      if (edge.back) arrows.push({ x: a.right, y: y0, dir: -1 });
-      return { from: edge.from, to: edge.to, d, arrows, weight, dashed, dotted };
-    }
-    const y0 = round(slot.get(`${edge.from}\nleft\n${index}`)!);
+    const y0 = round(slot.get(`${edge.from}\nright\n${index}`)!);
     const y3 = round(slot.get(`${edge.to}\nleft\n${index}`)!);
-    const x0 = a.left - (edge.back ? ARROW : 0);
-    const x3 = b.left - (edge.forward ? ARROW : 0);
-    const lx = round(left - LANE_INSET - (lanes[index] ?? 0) * spacing);
-    const r = round(Math.min(6, Math.abs(y3 - y0) / 2));
-    const s = y3 < y0 ? -1 : 1;
-    if (edge.forward) arrows.push({ x: b.left, y: y3, dir: 1 });
-    if (edge.back) arrows.push({ x: a.left, y: y0, dir: 1 });
-    return {
-      from: edge.from,
-      to: edge.to,
-      d: `M${x0} ${y0} H${lx + r} Q${lx} ${y0} ${lx} ${y0 + s * r} V${y3 - s * r} Q${lx} ${y3} ${lx + r} ${y3} H${x3}`,
-      arrows,
-      weight,
-      dashed,
-      dotted,
+    // A curve to each waypoint's left, straight across it, and on: level where it meets each one.
+    let [x, y] = [a.right + (edge.back ? ARROW : 0), y0];
+    let d = `M${x} ${y}`;
+    const curve = (x1: number, y1: number) => {
+      const c = round(Math.max(16, (x1 - x) / 2));
+      d += ` C${round(x + c)} ${y} ${round(x1 - c)} ${y1} ${x1} ${y1}`;
     };
+    for (const point of via(edge)) {
+      const py = round(mid(point));
+      curve(point.left, py);
+      d += ` H${point.right}`;
+      [x, y] = [point.right, py];
+    }
+    curve(b.left - (edge.forward ? ARROW : 0), y3);
+    if (edge.forward) arrows.push({ x: b.left, y: y3, dir: 1 });
+    if (edge.back) arrows.push({ x: a.right, y: y0, dir: -1 });
+    return { from: edge.from, to: edge.to, d, arrows, weight, dashed: branchOnly(edge), dotted: dependsOnly(edge) };
   });
 }
 
 /** An arrowhead's triangle, its tip at (`x`, `y`), pointing right (`dir` 1) or left (-1). */
 export function arrowPath({ x, y, dir }: MapLine['arrows'][number]): string {
   return `M${x} ${y} L${x - dir * ARROW} ${y - 4} L${x - dir * ARROW} ${y + 4} Z`;
+}
+
+/** How far a box that scrolls is scrolled, how large what it holds is, and how much of it shows. */
+export interface ScrollBox {
+  scrollLeft: number;
+  scrollTop: number;
+  scrollWidth: number;
+  scrollHeight: number;
+  clientWidth: number;
+  clientHeight: number;
+}
+
+/** The sides of the map's box past which more of the map is: each one fades out there. */
+export interface MoreToSee {
+  left: boolean;
+  right: boolean;
+  top: boolean;
+  bottom: boolean;
+}
+
+/** Where more of the map is past its box's sides, but for a pixel's rounding (a phone's screen scrolls by device pixels). */
+export function moreToSee(box: ScrollBox): MoreToSee {
+  return {
+    left: box.scrollLeft > 1,
+    right: box.scrollWidth - box.clientWidth - box.scrollLeft > 1,
+    top: box.scrollTop > 1,
+    bottom: box.scrollHeight - box.clientHeight - box.scrollTop > 1,
+  };
+}
+
+/**
+ * Where the map's box scrolls to, so that a task (`task`, in the coordinates of what the box holds) shows whole with
+ * `margin` around it, by default clear of the sides' fades: as little as that takes, the task's top left first where
+ * it is larger than the box shows, and where it shows already, nowhere.
+ */
+export function scrollToShow(box: ScrollBox, task: Box, margin: number = MAP_SIZES.fade + 8): { left: number; top: number } {
+  const along = (at: number, size: number, start: number, end: number) => {
+    if (end - start + 2 * margin > size) return start - margin;
+    if (start - margin < at) return start - margin;
+    if (end + margin > at + size) return end + margin - size;
+    return at;
+  };
+  const clamp = (n: number, most: number) => Math.round(Math.min(Math.max(0, n), Math.max(0, most)));
+  return {
+    left: clamp(along(box.scrollLeft, box.clientWidth, task.left, task.right), box.scrollWidth - box.clientWidth),
+    top: clamp(along(box.scrollTop, box.clientHeight, task.top, task.bottom), box.scrollHeight - box.clientHeight),
+  };
 }
 
 /** How the board shows its tasks: as a list, or as their map. */

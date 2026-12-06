@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { dependsGraph } from '../../shared/taskDepends';
 import type { ConversationSummary, TaskBoard } from '../../shared/types';
 import { useI18n } from '../i18n';
@@ -7,21 +7,24 @@ import {
   MAP_SIZES,
   arrowPath,
   isWaypoint,
-  mapColumnsFit,
   mapLines,
+  moreToSee,
   relationsOf,
-  stackGutter,
-  stackLanes,
+  scrollToShow,
   taskMapLayout,
   taskRelations,
   type Box,
   type MapLine,
+  type MoreToSee,
   type TaskRelation,
 } from '../taskMap';
 import { convStatus, relativeTime } from '../util';
 import { MailIcon, ShareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
+
+/** A map that fits its box: no side fades, and no scroll bar. */
+const NOTHING_MORE = { left: false, right: false, top: false, bottom: false, barX: 0, barY: 0 };
 
 interface Props {
   /** The project's name, for the map's label. */
@@ -38,10 +41,11 @@ interface Props {
  * The project board's tasks as a map of how they work together (design 10.8, `src/web/taskMap.ts`): the tasks
  * that sent, wrote for or are depended on by others to the left of those they reached, a line between each two,
  * its arrows into the task that received (or waits), thicker the more went between them, dotted while one only
- * depends on the other. Where its columns do not fit, one column with the lines beside it. Selecting a task (or
- * pointing at it with a mouse) shows its own lines, and below the map its row as the list has it (its actions
- * there too), what it depends on and what depends on it, and what went each way, each other task selectable
- * from there; the tasks with no line are listed apart.
+ * depends on the other. In columns on every screen: what does not fit its box (as wide as the page, at most
+ * `--task-map-height` high) scrolls inside it, the page never sideways, and a side past which there is more fades
+ * out. Selecting a task (or pointing at it with a mouse) shows its own lines, and below the map its row as the list
+ * has it (its actions there too), what it depends on and what depends on it, and what went each way, each other
+ * task selectable from there; the tasks with no line are listed apart.
  */
 export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const { t } = useI18n();
@@ -67,27 +71,26 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const focus = hovered && byId.has(hovered) ? hovered : chosen;
   const near = focus ? new Set([focus, ...relations.flatMap((r) => (r.from === focus ? [r.to] : r.to === focus ? [r.from] : []))]) : null;
 
-  const wrap = useRef<HTMLDivElement>(null);
+  const view = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLElement>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const el = wrap.current;
-    if (!el) return;
-    const measure = () => setWidth(el.clientWidth);
-    measure();
-    const sizes = new ResizeObserver(measure);
-    sizes.observe(el);
-    return () => sizes.disconnect();
-  }, []);
-  const mode = width > 0 && mapColumnsFit(width, layout.layers.length) ? 'columns' : 'stack';
   const rows = useMemo(() => layout.layers.flat().filter((id) => !isWaypoint(id)), [layout]);
-  const lanes = useMemo(() => stackLanes(rows, layout.edges), [rows, layout]);
+
+  // The sides of the map's box past which there is more, and the room its scroll bars take (where they take any),
+  // which the fades leave alone: again whenever it scrolls or changes size.
+  const [edges, setEdges] = useState<MoreToSee & { barX: number; barY: number }>(NOTHING_MORE);
+  const scrolled = () => {
+    const el = view.current;
+    if (!el) return;
+    const next = { ...moreToSee(el), barX: el.offsetHeight - el.clientHeight, barY: el.offsetWidth - el.clientWidth };
+    setEdges((was) => (Object.entries(next).every(([key, value]) => was[key as keyof typeof was] === value) ? was : next));
+  };
 
   // The lines, from where the page put the tasks: measured again after each render and whenever the map's size changes.
   const [drawn, setDrawn] = useState<{ lines: MapLine[] }>({ lines: [] });
   const measure = useRef(() => {});
   measure.current = () => {
+    scrolled();
     const el = canvas.current;
     if (!el) return;
     const origin = el.getBoundingClientRect();
@@ -101,7 +104,7 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
         bottom: r.bottom - origin.top,
       });
     }
-    const next = { lines: mapLines(mode, boxes, layout.edges, lanes.lanes, lanes.count) };
+    const next = { lines: mapLines(boxes, layout.edges) };
     setDrawn((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   };
   useLayoutEffect(() => measure.current());
@@ -111,28 +114,50 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     if (!el) return;
     const sizes = new ResizeObserver(() => measure.current());
     sizes.observe(el);
+    if (view.current) sizes.observe(view.current);
     for (const node of el.querySelectorAll('[data-task]')) sizes.observe(node);
     return () => sizes.disconnect();
   }, [linked, rows.join(' ')]);
 
-  // Where the details go once a task is selected: to its row's title, when chosen from the details themselves
-  // (the list there changes under the focus); into view in one column, where they are below the whole map.
-  const after = useRef<'focus' | 'show' | null>(null);
-  const select = (id: string | null, then: 'focus' | 'show' | null = null) => {
+  // The map's own box scrolled to show a task whole, clear of its sides' fades: only that box, never the page.
+  const motion = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  const reveal = (task: HTMLElement) => {
+    const box = view.current;
+    // A task in the box: not one of those with no line, listed below it.
+    if (!box?.contains(task)) return;
+    const [r, o] = [task.getBoundingClientRect(), box.getBoundingClientRect()];
+    const [x, y] = [box.scrollLeft - o.left - box.clientLeft, box.scrollTop - o.top - box.clientTop];
+    const to = scrollToShow(box, { left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y });
+    // Not for less than a pixel, which a screen of fractional pixels can leave.
+    if (Math.abs(to.left - box.scrollLeft) > 1 || Math.abs(to.top - box.scrollTop) > 1) box.scrollTo({ ...to, behavior: motion() });
+  };
+
+  // Once a task is selected, the map's box shows it whole; then the details below the map go to its row's title,
+  // when chosen from the details themselves (the list there changes under the focus), or bring that row into view,
+  // when it was tapped on the map ('show'). A mouse's or a key's click leaves the page where it is ('stay'): the
+  // task stays under the pointer, which would otherwise point at another as the page moved and show that one's lines.
+  const after = useRef<'focus' | 'show' | 'stay' | null>(null);
+  const select = (id: string | null, then: 'focus' | 'show' | 'stay' | null = null) => {
     after.current = id ? then : null;
     setSelected(id);
   };
   useEffect(() => {
-    const el = details.current;
     const then = after.current;
     after.current = null;
-    if (!el || !then) return;
+    if (!then || !chosen) return;
+    const task = [...(view.current?.querySelectorAll<HTMLElement>('[data-task]') ?? [])].find((node) => node.dataset.task === chosen);
+    if (task) reveal(task);
+    const el = details.current;
+    if (!el) return;
     if (then === 'focus') el.querySelector<HTMLElement>('.task-thread-title')?.focus();
-    else {
-      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
-    }
+    else if (then === 'show') (el.querySelector('.task-thread') ?? el).scrollIntoView({ block: 'nearest', behavior: motion() });
   }, [chosen]);
+  // Whether the press that ends in a click was a finger's (or a pen's), not a mouse's; a key's click has none.
+  const tapped = useRef(false);
+  // Where a mouse's click on a task was: until the mouse itself moves from there, the pointer still points at that
+  // task, though the box may scroll another under it (a task near its top or bottom moves past the gap to the next).
+  const still = useRef<{ x: number; y: number } | null>(null);
+  const hover = (id: string | null) => !still.current && setHovered(id);
 
   const node = (id: string) => {
     const conv = byId.get(id)!;
@@ -147,9 +172,27 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
         className={`task-map-node${on ? ' selected' : ''}${near && !near.has(id) ? ' dim' : ''}`}
         aria-pressed={on}
         aria-controls={detailsId}
-        onClick={() => select(on ? null : id, mode === 'stack' ? 'show' : null)}
-        onPointerEnter={(e) => e.pointerType === 'mouse' && setHovered(id)}
-        onPointerLeave={(e) => e.pointerType === 'mouse' && setHovered(null)}
+        onPointerDown={(e) => (tapped.current = e.pointerType !== 'mouse')}
+        onClick={(e) => {
+          const tap = e.detail > 0 && tapped.current;
+          tapped.current = false;
+          // A mouse's click: the task under the pointer is the clicked one, until the mouse moves.
+          if (e.detail > 0 && !tap) {
+            still.current = { x: e.clientX, y: e.clientY };
+            setHovered(id);
+          }
+          select(on ? null : id, tap ? 'show' : 'stay');
+        }}
+        // Reached by the keyboard: into the box's sight, where a browser leaves a task partly past its side; a frame
+        // later, once the browser's own scrolling for the focus (WebKit's stops a smooth scroll begun before it) is
+        // done. Not on a press's focus, which would move the task from under the pointer before its click
+        // (selecting it shows it).
+        onFocus={(e) => {
+          const task = e.currentTarget;
+          if (task.matches(':focus-visible')) requestAnimationFrame(() => reveal(task));
+        }}
+        onPointerEnter={(e) => e.pointerType === 'mouse' && hover(id)}
+        onPointerLeave={(e) => e.pointerType === 'mouse' && hover(null)}
       >
         <span className="task-map-node-title">
           {status && (
@@ -191,41 +234,68 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const lines = [...drawn.lines].sort((a, b) => Number(lineClass(a).endsWith(' on')) - Number(lineClass(b).endsWith(' on')));
 
   return (
-    <div ref={wrap} className="task-map-wrap">
+    <div
+      className="task-map-wrap"
+      onPointerMove={(e) => {
+        const at = still.current;
+        if (!at || e.pointerType !== 'mouse' || (e.clientX === at.x && e.clientY === at.y)) return;
+        still.current = null;
+        setHovered((e.target as Element).closest<HTMLElement>('.task-map-node')?.dataset.task ?? null);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        still.current = null;
+        setHovered(null);
+      }}
+    >
       {linked ? (
         <div
-          ref={canvas}
-          role="group"
-          aria-label={k.label(name)}
-          className={`task-map ${mode}`}
+          className="task-map-frame"
           style={
-            mode === 'columns'
-              ? { gridTemplateColumns: `repeat(${layout.layers.length}, minmax(0, ${MAP_SIZES.maxColumn}px))` }
-              : { paddingLeft: stackGutter(lanes.count) }
+            {
+              '--task-map-fade': `${MAP_SIZES.fade}px`,
+              '--task-map-bar-x': `${edges.barX}px`,
+              '--task-map-bar-y': `${edges.barY}px`,
+            } as CSSProperties
           }
-          onClick={(e) => {
-            // Anywhere but on a task: the gaps between tasks and around them.
-            if (!(e.target as Element).closest('.task-map-node')) select(null);
-          }}
         >
-          {/* As large as the map, by its style: never measured from the map, which it would keep as wide as it was. */}
-          <svg className="task-map-lines" aria-hidden="true">
-            {lines.map((line) => (
-              <g key={`${line.from}>${line.to}`} className={lineClass(line)}>
-                <path className="task-map-path" d={line.d} />
-                {line.arrows.map((arrow, n) => (
-                  <path key={n} className="task-map-arrow" d={arrowPath(arrow)} />
+          <div ref={view} className="task-map-view" onScroll={scrolled}>
+            <div
+              ref={canvas}
+              role="group"
+              aria-label={k.label(name)}
+              className="task-map"
+              style={{ gridTemplateColumns: `repeat(${layout.layers.length}, minmax(${MAP_SIZES.column}px, ${MAP_SIZES.maxColumn}px))` }}
+              onClick={(e) => {
+                // Anywhere but on a task: the gaps between tasks and around them, where the pointer points at no task
+                // either (one held since a click may have scrolled away from under it).
+                if ((e.target as Element).closest('.task-map-node')) return;
+                still.current = null;
+                setHovered(null);
+                select(null);
+              }}
+            >
+              {/* As large as the map, by its style: never measured from the map, which it would keep as wide as it was. */}
+              <svg className="task-map-lines" aria-hidden="true">
+                {lines.map((line) => (
+                  <g key={`${line.from}>${line.to}`} className={lineClass(line)}>
+                    <path className="task-map-path" d={line.d} />
+                    {line.arrows.map((arrow, n) => (
+                      <path key={n} className="task-map-arrow" d={arrowPath(arrow)} />
+                    ))}
+                  </g>
                 ))}
-              </g>
-            ))}
-          </svg>
-          {layout.layers.map((layer, index) => (
-            <div key={index} className="task-map-layer">
-              {layer.map((id) =>
-                isWaypoint(id) ? mode === 'columns' && <span key={id} data-task={id} className="task-map-waypoint" /> : node(id),
-              )}
+              </svg>
+              {layout.layers.map((layer, index) => (
+                <div key={index} className="task-map-layer">
+                  {layer.map((id) => (isWaypoint(id) ? <span key={id} data-task={id} className="task-map-waypoint" /> : node(id)))}
+                </div>
+              ))}
             </div>
-          ))}
+          </div>
+          {(['left', 'right', 'top', 'bottom'] as const).map(
+            (side) => edges[side] && <span key={side} className={`task-map-more ${side}`} aria-hidden="true" />,
+          )}
         </div>
       ) : (
         <p className="task-empty">{k.noLinks}</p>
