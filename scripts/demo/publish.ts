@@ -1,8 +1,8 @@
 /**
- * Puts a cut recording where the project shows it: the video and the README animation in
- * docs/media/, the stills from the `poster` mark, and the design guidelines' frame times. Then writes
- * `review.md` next to the recording: the chapters as written and what the agents did, to check the
- * chapter sentences (scripts/demo/chapters.ts) against.
+ * Puts a cut recording where the project shows it: the video in docs/media/, the stills from the
+ * `poster` mark, and the design guidelines' frame times. Then writes `review.md` next to the
+ * recording: the chapters as written and what the agents did, to check the chapter sentences
+ * (scripts/demo/chapters.ts) against.
  */
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,8 +65,7 @@ export function publish(dir: string, lang: DemoLang, log: (...a: unknown[]) => v
   const { chapters, missing } = buildChapters(lang, RAILS[lang], timeline);
 
   copyFileSync(join(dir, 'video.mp4'), join(ROOT, `docs/media/demo-${lang}.mp4`));
-  copyFileSync(join(dir, 'animation.webp'), join(ROOT, `docs/media/demo-${lang}.webp`));
-  log(`Published docs/media/demo-${lang}.mp4 (${duration}) and its README animation`);
+  log(`Published docs/media/demo-${lang}.mp4 (${duration})`);
 
   cutStills(lang, at, dir, log);
   const guidelines = join(ROOT, GUIDELINES);

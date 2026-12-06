@@ -1455,7 +1455,7 @@ https://harnessrelay.app/zh-TW/ 的網站首頁是 [`site/`](../site/) 裡的純
 
 ### 錄製示範影片
 
-README 與「第一個對話」文件連結的示範影片（`docs/media/demo-*.mp4` 與 `.webp`）是實際執行的錄影，由 `npm run demo`（[`scripts/demo/`](../scripts/demo/)）錄製。影片經過的介面改變時，請重新錄製。需要：三個 CLI 都已安裝並登入、FFmpeg 與 libwebp（macOS：`brew install ffmpeg webp`），以及 `playwright-core` 驅動的 Chromium（執行一次 `npx playwright-core install chromium-headless-shell`，或用 `DEMO_CHROME` 指定 Chrome 或 Chromium 的執行檔）。
+「第一個對話」文件連結的示範影片（`docs/media/demo-*.mp4`）是實際執行的錄影，由 `npm run demo`（[`scripts/demo/`](../scripts/demo/)）錄製。影片經過的介面改變時，請重新錄製。需要：三個 CLI 都已安裝並登入、FFmpeg 與 libwebp（macOS：`brew install ffmpeg webp`），以及 `playwright-core` 驅動的 Chromium（執行一次 `npx playwright-core install chromium-headless-shell`，或用 `DEMO_CHROME` 指定 Chrome 或 Chromium 的執行檔）。
 
 ```bash
 npm run demo                          # 錄製兩種語言，剪輯並發佈
@@ -1465,10 +1465,20 @@ npm run demo -- cut publish           # 重新剪輯並發佈上次的錄影
 ```
 
 1. **record**：建置 UI，在獨立的埠號（8791，第二種語言用 8792）啟動 Harness Relay，資料放在 `data/demo/<lang>/` 裡的空資料夾，不會動到你自己的對話與設定；對話的工作目錄是這個 repository 最新 commit 的副本（唯讀），每次錄影都在 `/tmp/hr-demo/<lang>/harness-relay` 重新 clone，所以 agent 執行的指令與核准卡片不會出現這台電腦的路徑。接著 headless 瀏覽器像人一樣操作（畫出游標）：新增群組、在新對話的「更多設定」打開「三方辯論」範本（它打開在摘要，成員在前一步）、開新對話（首席成員審閱維持新對話預設的關閉，因為章節與截圖都不呈現審閱）並提出點名三個 CLI 的問題、確認首席 agent 的團隊、等待回答（超出唯讀的請求會顯示後拒絕，agent 問的問題會略過）、按訊息框上方的「改問全隊」問一個有自己團隊的新問題、在「檔案」裡打開 `orchestrator.ts` 中接力模式交棒的地方，最後搜尋。兩種語言同時錄，用真正的 CLI 約需半小時。每個步驟都會在 `marks.json` 留下標記。
-2. **cut**：把 agent 工作的片段加速，讓影片長約兩分鐘（`--length`），寫出 `video.mp4`（1600×1000、24 fps）、`animation.webp`（880×550、8 fps）與 `timeline.json`。如果錄影時白等了一段，在 `marks.json` 加一對 `skip-start` / `skip-end` 再剪一次。
-3. **publish**：把影片與動畫複製到 `docs/media/`，從第一個團隊卡片出現的畫面（`poster` 標記）重新擷取海報與截圖，重新計時 `site/DESIGN-GUIDELINES.md` 裡的畫面時間，並寫出 `data/demo/<lang>/review.md`：寫入的章節、團隊、核准請求、搜尋詞與每則回覆。
+2. **cut**：把 agent 工作的片段加速，讓影片長約兩分鐘（`--length`），寫出 `video.mp4`（1600×1000、24 fps）與 `timeline.json`。如果錄影時白等了一段，在 `marks.json` 加一對 `skip-start` / `skip-end` 再剪一次。
+3. **publish**：把影片複製到 `docs/media/`，從第一個團隊卡片出現的畫面（`poster` 標記）重新擷取海報與截圖，重新計時 `site/DESIGN-GUIDELINES.md` 裡的畫面時間，並寫出 `data/demo/<lang>/review.md`：寫入的章節、團隊、核准請求、搜尋詞與每則回覆。
 
-之後讀 `review.md` 並看過影片。章節的句子在 `scripts/demo/chapters.ts`；團隊、名字、輪數、群組與搜尋詞會依錄影填入，但如果 agent 做了句子沒描述到的事，請在那裡修改，再執行 `npm run demo -- publish`。也請檢查 README 的影片說明與「第一個對話」文件中的影片連結，再把影音檔、`site/` 與腳本一起 commit。
+之後讀 `review.md` 並看過影片。章節的句子在 `scripts/demo/chapters.ts`；團隊、名字、輪數、群組與搜尋詞會依錄影填入，但如果 agent 做了句子沒描述到的事，請在那裡修改，再執行 `npm run demo -- publish`。也請檢查「第一個對話」文件中的影片連結，再把影音檔、`site/` 與腳本一起 commit。
+
+### README 的介紹影片
+
+README 最上方的影片（`docs/media/intro-en.mp4` 與 `intro-zh-TW.mp4`，83 秒）不是這裡的腳本錄的：它是用 [HyperFrames](https://github.com/heygen-com/hyperframes) 以真正的 app 製作的影片，agent 的回覆由端對端測試的假 CLI 照腳本給出，原始專案放在這個 repository 之外。README 顯示的是它的預覽（`intro-<lang>.webp`，同一支影片的 880×495、8 fps 版本），連到影片本身。要換掉它時，把新影片轉成網頁用的格式、重新產生預覽，並在同一個 commit 裡一起修改兩份 README 對影片的說明：
+
+```bash
+ffmpeg -i film-en.mp4 -c:v libx264 -preset slow -crf 26 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k docs/media/intro-en.mp4
+mkdir frames && ffmpeg -i docs/media/intro-en.mp4 -vf 'fps=8,scale=880:495:flags=lanczos' frames/%05d.png
+img2webp -loop 0 -lossy -q 62 -m 4 -d 125 frames/*.png -o docs/media/intro-en.webp && rm -r frames
+```
 
 ### 錄製使用情境
 

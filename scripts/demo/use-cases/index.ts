@@ -271,7 +271,7 @@ async function main(): Promise<void> {
       for (const lang of o.langs) {
         const dir = join(o.out, uc.slug, lang);
         const log = logger(uc.slug, lang);
-        if (o.steps.includes('cut')) cutRecording(dir, uc.length, log, { size: [1280, 800], crf: 27, animation: false });
+        if (o.steps.includes('cut')) cutRecording(dir, uc.length, log, { size: [1280, 800], crf: 27 });
         if (o.steps.includes('publish')) publishUseCase(dir, uc, lang, log);
       }
     }

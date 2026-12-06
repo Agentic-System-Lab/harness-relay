@@ -4,11 +4,11 @@
  * everything else plays in real time. Stretches between `skip-start` and `skip-end` marks (added to
  * `marks.json` by hand, when the recorder waited for nothing) are cut out.
  *
- * Writes into the recording's folder: `video.mp4` (1600×1000, 24 fps, H.264), `animation.webp`
- * (880×550, 8 fps, for the READMEs) and `timeline.json` (each mark's time in the video).
+ * Writes into the recording's folder: `video.mp4` (1600×1000, 24 fps, H.264) and `timeline.json`
+ * (each mark's time in the video).
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FrameEntry, Mark, Timeline } from './common';
 
@@ -114,17 +114,15 @@ export function ffconcat(framesDir: string, frames: CutPlan['frames']): string {
 
 const mb = (file: string) => `${(statSync(file).size / 1e6).toFixed(1)} MB`;
 
-/** How a recording is cut: the video's size and quality, and whether the README animation is made too. */
+/** How a recording is cut: the video's size and quality. */
 export interface CutOptions {
   /** The video's width and height (1600×1000, the frames' own size, by default). */
   size?: [number, number];
   /** H.264's constant rate factor: higher is smaller (24 by default). */
   crf?: number;
-  /** Also make the README animation (by default). */
-  animation?: boolean;
 }
 
-/** Cuts `<dir>` (a recording) into its video, animation and timeline. */
+/** Cuts `<dir>` (a recording) into its video and timeline. */
 export function cutRecording(dir: string, target: number, log: (...a: unknown[]) => void, o: CutOptions = {}): Timeline {
   const frames = readFileSync(join(dir, 'frames.jsonl'), 'utf8')
     .split('\n')
@@ -152,22 +150,6 @@ export function cutRecording(dir: string, target: number, log: (...a: unknown[])
     ...['-t', plan.timeline.length.toFixed(3), '-movflags', '+faststart', '-an', mp4],
   ]);
 
-  if (o.animation === false) {
-    log(`video.mp4 ${mb(mp4)}`);
-    return plan.timeline;
-  }
-
-  // The README animation: 880×550 at 8 fps, lossy WebP.
-  const pngs = join(dir, 'animation-frames');
-  rmSync(pngs, { recursive: true, force: true });
-  mkdirSync(pngs);
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', mp4, '-vf', 'fps=8,scale=880:550:flags=lanczos', join(pngs, '%05d.png')]);
-  const webp = join(dir, 'animation.webp');
-  const files = readdirSync(pngs)
-    .sort()
-    .map((f) => join(pngs, f));
-  execFileSync('img2webp', ['-loop', '0', '-lossy', '-q', '62', '-m', '4', '-d', '125', ...files, '-o', webp], { stdio: 'ignore' });
-  rmSync(pngs, { recursive: true, force: true });
-  log(`video.mp4 ${mb(mp4)}, animation.webp ${mb(webp)}`);
+  log(`video.mp4 ${mb(mp4)}`);
   return plan.timeline;
 }

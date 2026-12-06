@@ -1,5 +1,5 @@
 /**
- * Records the demo linked from the READMEs and first-chat guides again (`npm run demo`). See "Recording the demo" in
+ * Records the demo linked from the first-chat guides again (`npm run demo`). See "Recording the demo" in
  * docs/developer-guide.md.
  *
  *   npm run demo                         record both languages, cut them, publish them
@@ -9,8 +9,8 @@
  * Steps (all three when none is named):
  *   record   build the UI, start Harness Relay on its own port and data folder, run the demo in a
  *            headless browser with the real CLIs (both languages at once, about half an hour)
- *   cut      frames → video.mp4 (1600×1000, 24 fps, the agents' work sped up), animation.webp
- *            (880×550, 8 fps) and timeline.json (each mark's time in the video)
+ *   cut      frames → video.mp4 (1600×1000, 24 fps, the agents' work sped up) and timeline.json
+ *            (each mark's time in the video)
  *   publish  copy the videos into docs/media/, re-cut the posters and screenshots from the poster
  *            mark, update the frame times in the design guidelines and write review.md with the timed
  *            chapters and what the agents did (the social cards are scripts/social-cards.ts')
@@ -81,7 +81,6 @@ function parse(argv: string[]): Options {
 function requireTools(steps: Step[]): void {
   const need = new Set<string>();
   if (steps.includes('cut') || steps.includes('publish')) need.add('ffmpeg');
-  if (steps.includes('cut')) need.add('img2webp');
   if (steps.includes('publish')) need.add('cwebp');
   const missing = [...need].filter((t) => spawnSync('which', [t]).status !== 0);
   if (missing.length) throw new Error(`Missing ${missing.join(', ')}: install FFmpeg and libwebp (macOS: brew install ffmpeg webp).`);

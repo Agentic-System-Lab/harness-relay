@@ -1458,7 +1458,7 @@ The landing page at https://harnessrelay.app/ is plain HTML, CSS and JavaScript 
 
 ### Recording the demo
 
-The demo in the READMEs and the first-chat guides (`docs/media/demo-*.mp4` and `.webp`) is a real run, recorded by `npm run demo` ([`scripts/demo/`](../scripts/demo/)). Record it again when the UI it passes through changes. It needs the three CLIs installed and signed in, FFmpeg and libwebp (`brew install ffmpeg webp` on macOS), and the Chromium that `playwright-core` drives (`npx playwright-core install chromium-headless-shell` once, or `DEMO_CHROME` set to a Chrome or Chromium binary).
+The demo the first-chat guides link to (`docs/media/demo-*.mp4`) is a real run, recorded by `npm run demo` ([`scripts/demo/`](../scripts/demo/)). Record it again when the UI it passes through changes. It needs the three CLIs installed and signed in, FFmpeg and libwebp (`brew install ffmpeg webp` on macOS), and the Chromium that `playwright-core` drives (`npx playwright-core install chromium-headless-shell` once, or `DEMO_CHROME` set to a Chrome or Chromium binary).
 
 ```bash
 npm run demo                          # record both languages, cut them and publish them
@@ -1468,10 +1468,20 @@ npm run demo -- cut publish           # cut and publish the last recordings agai
 ```
 
 1. **record** builds the UI and starts Harness Relay on its own port (8791, and 8792 for the second language) with an empty data folder in `data/demo/<lang>/`, so your own conversations and settings are left alone; the chat's working directory is a clone of this repository's last commit, read-only, made afresh in `/tmp/hr-demo/<lang>/harness-relay` for each recording, so that the agents' commands and approval cards show no path of this computer's. A headless browser then does what a person would, with a drawn cursor: a new group, the Three-way debate template (under New chat's More settings; it opens at its summary, and its members are a step back), a new chat (lead review left off, as a new chat starts, since the chapters and stills show no review) and a question that names all three CLIs, the lead agent's team (confirmed), the answers (a request beyond read-only is shown and declined, a question the agents ask is skipped), a follow-up question for the whole team (**Ask the whole team** above the box), with a team of its own, Files at relay mode's hand-off in `orchestrator.ts`, and a search. Both languages record at once, about half an hour with the real CLIs. Each step leaves a mark in `marks.json`.
-2. **cut** speeds the agents' work up so the video lasts about two minutes (`--length`), and writes `video.mp4` (1600×1000, 24 fps), `animation.webp` (880×550, 8 fps) and `timeline.json`. If the recorder waited for nothing, add a `skip-start` / `skip-end` pair to `marks.json` and cut again.
-3. **publish** copies the video and the animation into `docs/media/`, re-cuts the posters and the screenshots from the frame where the first team's card shows (the `poster` mark), re-times the frame times in `site/DESIGN-GUIDELINES.md`, and writes `data/demo/<lang>/review.md`: the chapters as written, the teams, any approval, the search term and the replies.
+2. **cut** speeds the agents' work up so the video lasts about two minutes (`--length`), and writes `video.mp4` (1600×1000, 24 fps) and `timeline.json`. If the recorder waited for nothing, add a `skip-start` / `skip-end` pair to `marks.json` and cut again.
+3. **publish** copies the video into `docs/media/`, re-cuts the posters and the screenshots from the frame where the first team's card shows (the `poster` mark), re-times the frame times in `site/DESIGN-GUIDELINES.md`, and writes `data/demo/<lang>/review.md`: the chapters as written, the teams, any approval, the search term and the replies.
 
-Then read `review.md` and watch the videos. The chapter sentences are in `scripts/demo/chapters.ts`; the teams, names, rounds, the group and the search term are filled in from the recording, but when the agents did something the sentences don't describe, change them there and run `npm run demo -- publish`. Check the READMEs' captions and the first-chat guides’ video links too, then commit the media, `site/` and the scripts together.
+Then read `review.md` and watch the videos. The chapter sentences are in `scripts/demo/chapters.ts`; the teams, names, rounds, the group and the search term are filled in from the recording, but when the agents did something the sentences don't describe, change them there and run `npm run demo -- publish`. Check the first-chat guides’ video links too, then commit the media, `site/` and the scripts together.
+
+### The READMEs' intro video
+
+The video at the top of the READMEs (`docs/media/intro-en.mp4` and `intro-zh-TW.mp4`, 83 seconds) is not recorded by a script here: it is a film made with [HyperFrames](https://github.com/heygen-com/hyperframes) from the real app, with the agents' replies scripted through the end-to-end tests' fake CLIs, and kept outside this repository. The READMEs show its preview (`intro-<lang>.webp`, the same video at 880×495 and 8 fps), linked to the video. To replace it, encode the new film for the web, make its preview again, and change both READMEs' descriptions of it in the same commit:
+
+```bash
+ffmpeg -i film-en.mp4 -c:v libx264 -preset slow -crf 26 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k docs/media/intro-en.mp4
+mkdir frames && ffmpeg -i docs/media/intro-en.mp4 -vf 'fps=8,scale=880:495:flags=lanczos' frames/%05d.png
+img2webp -loop 0 -lossy -q 62 -m 4 -d 125 frames/*.png -o docs/media/intro-en.webp && rm -r frames
+```
 
 ### Recording the use cases
 

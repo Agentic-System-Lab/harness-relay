@@ -10,7 +10,7 @@
 
 ---
 
-[![Harness Relay demo: you create a group and ask a question, the lead agent sorts the chat into the group and designs a team for the question, you confirm it, Cursor, Codex and Grok read the code and answer, a follow-up question gets a team of its own, you open the code they discussed in the file browser, and a search finds the chat again](docs/media/demo-en.webp)](docs/media/demo-en.mp4)
+[![Harness Relay in 83 seconds: a task assistant whose members are the AI CLIs you use. The lead agent designs a team of Claude Code, Codex and Grok for a question and they answer, you branch from a reply, the lead sorts the chats into a group, you turn the group into a project whose tasks message each other, you message a task to change course, and the free desktop app for macOS, Windows and Linux opens on your phone too](docs/media/intro-en.webp)](docs/media/intro-en.mp4)
 
 A local task assistant: the real **Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code** CLIs, and five open-source coding agents (**OpenCode, Goose, Cline, OpenHands and Pi**) on the model backends you choose, make up your team. Give each a role, choose how they take turns, and they work on your code, or any question, and answer each other.
 
