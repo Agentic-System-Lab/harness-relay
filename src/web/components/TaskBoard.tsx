@@ -23,7 +23,9 @@ import {
   boardCardsHeight,
   boardColumns,
   boardProgress,
+  cardsByThread,
   decisionThreads,
+  previewCardCount,
   taskDecision,
   taskThreads,
   type CardSort,
@@ -124,6 +126,22 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [editingGoalFor, setEditingGoalFor] = useState<string | null>(null);
+  /** Card jumped to from a task row (list or map details): briefly highlighted and scrolled into view on the board. */
+  const [jumpTarget, setJumpTarget] = useState<{ cardId: string; seq: number } | null>(null);
+  const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    clearTimeout(highlightTimer.current);
+    setHighlightedCardId(null);
+    setJumpTarget(null);
+    return () => clearTimeout(highlightTimer.current);
+  }, [id]);
+  const jumpToCard = useCallback((cardId: string) => {
+    setJumpTarget((was) => ({ cardId, seq: (was?.seq ?? 0) + 1 }));
+    setHighlightedCardId(cardId);
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightedCardId(null), 2000);
+  }, []);
   /** The tasks as their map or as a list, as last chosen in this browser (the map until one is). */
   const [view, setView] = useState<TaskView>(lastTaskView);
   const showView = (next: TaskView) => {
@@ -207,6 +225,7 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
   const threads = taskThreads(conversations, id);
   const purposes = new Map(board.threads.map((th) => [th.id, th]));
   const graph = dependsGraph(board.threads);
+  const assignedCards = cardsByThread(board.cards);
   // A task's row: in the list, and in the map's details for the task selected there (`inMap`).
   const row = (c: ConversationSummary, inMap = false) => (
     <ThreadRow
@@ -215,9 +234,11 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
       thread={purposes.get(c.id)}
       status={convStatus(c, seen[c.id])}
       waiting={board.waiting[c.id] ?? 0}
+      cards={assignedCards.get(c.id) ?? []}
       tasks={board.threads}
       graph={graph}
       inMap={inMap}
+      onSelectCard={jumpToCard}
       onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
       onDepends={(dependsOn) => act(() => api.setTaskDepends(c.id, dependsOn))}
       onReadNow={() => act(() => api.readTaskMessages(id, c.id))}
@@ -447,11 +468,19 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
             <div id={`${id}-add-card`} className={addingCard ? undefined : 'task-card-form-folded'}>
               <NewCard threads={threads} onAdd={(card) => act(() => api.addTaskCard(id, card))} />
             </div>
-            <CardBrowser key={board.groupId} cards={board.cards} threads={threads} titleOf={titleOf}>
+            <CardBrowser
+              key={board.groupId}
+              cards={board.cards}
+              threads={threads}
+              titleOf={titleOf}
+              jumpTarget={jumpTarget}
+              onJumped={() => setJumpTarget(null)}
+            >
               {(card, onEdit) => (
                 <CardItem
                   key={card.id}
                   card={card}
+                  highlighted={highlightedCardId === card.id}
                   onEdit={onEdit}
                   formatTime={cardTime.format}
                   threads={threads}
@@ -676,19 +705,24 @@ function GoalEditor({
   );
 }
 
+/** Maximum number of assigned cards shown in a task row before collapsing the rest. */
+const THREAD_ROW_MAX_CARDS = 5;
+
 /**
  * One thread of the task: its state, title and members, what it handles (editable), the tasks it depends on
- * (editable), and the messages waiting for it. The map's details show the selected task's row too (`inMap`:
- * without the line of what it depends on, which they list).
+ * (editable), the cards assigned to it with each card's status, and the messages waiting for it. The map's
+ * details show the selected task's row too (`inMap`: without the line of what it depends on, which they list).
  */
 function ThreadRow({
   conv,
   thread,
   status,
   waiting,
+  cards,
   tasks,
   graph,
   inMap,
+  onSelectCard,
   onPurpose,
   onDepends,
   onReadNow,
@@ -698,10 +732,13 @@ function ThreadRow({
   thread: TaskThread | undefined;
   status: ReturnType<typeof convStatus>;
   waiting: number;
+  /** Cards assigned to this task, prioritized so blocked and in-progress cards surface first. */
+  cards: readonly TaskCard[];
   /** The project's tasks, in its order, and what each depends on: the board's, as its dependencies are. */
   tasks: readonly { id: string; title: string }[];
   graph: DependsGraph;
   inMap?: boolean;
+  onSelectCard: (cardId: string) => void;
   onPurpose: (purpose: string) => Promise<boolean>;
   onDepends: (dependsOn: string[]) => Promise<boolean>;
   onReadNow: () => Promise<boolean>;
@@ -712,6 +749,7 @@ function ThreadRow({
   const k = t.taskGroup;
   const [editing, setEditing] = useState(false);
   const [editingDepends, setEditingDepends] = useState(false);
+  const [cardsExpanded, setCardsExpanded] = useState(false);
   const dependsOn = thread?.dependsOn ?? [];
   const titleOf = (id: string) => tasks.find((task) => task.id === id)?.title ?? '';
   /** What the last share said, under the row. */
@@ -852,6 +890,58 @@ function ThreadRow({
         !inMap &&
         dependsOn.length > 0 && <p className="task-depends-line muted small">{k.depends.line(dependsOn.map(titleOf).filter(Boolean))}</p>
       )}
+      {cards.length > 0 &&
+        (() => {
+          const { counts, total } = boardProgress(cards);
+          const previewCount = previewCardCount(total, THREAD_ROW_MAX_CARDS);
+          const shownCards = cardsExpanded ? cards : cards.slice(0, previewCount);
+          const hiddenCount = total - previewCount;
+          return (
+            <div className="task-thread-cards">
+              <div className="task-thread-cards-head">
+                <span className="task-thread-cards-label">
+                  {k.assignedCards} <span className="task-thread-cards-count">{total}</span>
+                </span>
+                <ul className="task-thread-cards-counts">
+                  {TASK_CARD_STATUSES.filter((s) => counts[s] > 0).map((s) => (
+                    <li key={s}>
+                      <span aria-hidden="true" className={`task-column-dot task-status-${s}`} />
+                      {k.columns[s]} <b>{counts[s]}</b>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <ul className="task-thread-card-list">
+                {shownCards.map((card) => (
+                  <li key={card.id}>
+                    <button
+                      type="button"
+                      className={`task-thread-card-item task-status-${card.status}`}
+                      aria-label={k.jumpToCard(card.title, k.columns[card.status])}
+                      onClick={() => onSelectCard(card.id)}
+                    >
+                      <span className={`task-card-status-pill task-status-${card.status}`}>
+                        <span className={`task-column-dot task-status-${card.status}`} aria-hidden="true" />
+                        {k.columns[card.status]}
+                      </span>
+                      <span className="task-thread-card-title">{card.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  className="link-button small task-thread-cards-toggle"
+                  aria-expanded={cardsExpanded}
+                  onClick={() => setCardsExpanded(!cardsExpanded)}
+                >
+                  {cardsExpanded ? k.showFewerCards : k.showMoreCards(hiddenCount)}
+                </button>
+              )}
+            </div>
+          );
+        })()}
       {/* Only while it has something to share (or it is not known yet), and while what the last share said shows. */}
       {thread?.folder && (thread.unshared !== false || shared) && (
         <div className="task-share-row">
@@ -882,11 +972,15 @@ function CardBrowser({
   cards,
   threads,
   titleOf,
+  jumpTarget,
+  onJumped,
   children,
 }: {
   cards: TaskCard[];
   threads: ConversationSummary[];
   titleOf: (threadId: string | undefined) => string | undefined;
+  jumpTarget: { cardId: string; seq: number } | null;
+  onJumped: () => void;
   children: (card: TaskCard, onEdit: (editing: boolean) => void) => ReactNode;
 }) {
   const { t, lang } = useI18n();
@@ -894,6 +988,25 @@ function CardBrowser({
   const labels = k.cardSearch;
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<CardSort>('board');
+  // When jumping to a card from a task row, clear any active search filter first so the card mounts,
+  // then scroll it into view and move focus once it is in the DOM.
+  useEffect(() => {
+    if (!jumpTarget) return;
+    if (query) {
+      setQuery('');
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById(`task-card-${jumpTarget.cardId}`);
+      if (el) {
+        const behavior: ScrollBehavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior });
+        el.focus({ preventScroll: true });
+      }
+      onJumped();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [jumpTarget, query, onJumped]);
   const search = useRef<HTMLInputElement>(null);
   // Keep each open editor mounted in its original column when a poll changes a card or its search match.
   const [editing, setEditing] = useState<ReadonlyMap<string, TaskCardStatus>>(new Map());
@@ -1062,6 +1175,7 @@ function NewCard({
 /** Card fields stay read-only until the user opens the editor and saves their changes together. */
 function CardItem({
   card,
+  highlighted,
   onEdit,
   formatTime,
   threads,
@@ -1070,6 +1184,7 @@ function CardItem({
   onDelete,
 }: {
   card: TaskCard;
+  highlighted?: boolean;
   onEdit: (editing: boolean) => void;
   formatTime: (ms: number) => string;
   threads: ConversationSummary[];
@@ -1099,7 +1214,11 @@ function CardItem({
     const status = draft.status ?? card.status;
     const thread = draft.threadId ?? card.threadId ?? '';
     return (
-      <article className={`task-card task-status-${card.status}`}>
+      <article
+        id={`task-card-${card.id}`}
+        tabIndex={-1}
+        className={`task-card task-status-${card.status}${highlighted ? ' task-card-highlight' : ''}`}
+      >
         <form
           className="task-card-form"
           onSubmit={(e) => {
@@ -1198,7 +1317,11 @@ function CardItem({
   const href = target ? hashFor({ page: 'chat', id: target.threadId, messageId: target.messageId }) : undefined;
 
   return (
-    <article className={`task-card task-status-${card.status}${href ? ' task-card-linked' : ''}`}>
+    <article
+      id={`task-card-${card.id}`}
+      tabIndex={-1}
+      className={`task-card task-status-${card.status}${href ? ' task-card-linked' : ''}${highlighted ? ' task-card-highlight' : ''}`}
+    >
       {/* Edit and Delete at the top right, in the middle of the title's first line (design 10.8). */}
       <div className="task-card-head">
         <p className="task-card-title">

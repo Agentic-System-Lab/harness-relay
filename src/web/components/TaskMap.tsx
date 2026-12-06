@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { dependsGraph } from '../../shared/taskDepends';
-import type { ConversationSummary, TaskBoard } from '../../shared/types';
+import { TASK_CARD_STATUSES, type ConversationSummary, type TaskBoard, type TaskCardStatus } from '../../shared/types';
 import { useI18n } from '../i18n';
+import { boardProgress, cardsByThread, previewCardCount } from '../taskGroups';
 import {
   hasUnshared,
   MAP_SIZES,
@@ -22,6 +23,12 @@ import { convStatus, relativeTime } from '../util';
 import { MailIcon, ShareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
+
+/** Segment order in a task node's micro progress bar: completed first, then active, blocked, and remaining. */
+const BAR_STATUSES: readonly TaskCardStatus[] = ['done', 'doing', 'blocked', 'todo'];
+
+/** Maximum number of assigned cards shown inline inside a map node before collapsing the rest. */
+const MAP_NODE_MAX_CARDS = 3;
 
 /** A map that fits its box: no side fades, and no scroll bar. */
 const NOTHING_MORE = { left: false, right: false, top: false, bottom: false, barX: 0, barY: 0 };
@@ -64,6 +71,8 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const byId = new Map(threads.map((c) => [c.id, c]));
   /** The tasks whose team holds changes not shared with the project yet, as their row in the list says. */
   const unshared = useMemo(() => new Set(board.threads.filter(hasUnshared).map((th) => th.id)), [board.threads]);
+  /** Cards assigned to each task, prioritized so blocked and in-progress cards surface first. */
+  const assignedCards = useMemo(() => cardsByThread(board.cards), [board.cards]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   // A task that left the project (or was deleted) is no longer selected.
@@ -164,6 +173,16 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     const status = convStatus(conv, seen[id]);
     const on = chosen === id;
     const waiting = board.waiting[id] ?? 0;
+    const cards = assignedCards.get(id) ?? [];
+    const progress = cards.length ? boardProgress(cards) : undefined;
+    const summaryLabel = progress
+      ? t.taskGroup.assignedCardsSummary(
+          progress.total,
+          TASK_CARD_STATUSES.filter((s) => progress.counts[s] > 0).map((s) => `${t.taskGroup.columns[s]} ${progress.counts[s]}`),
+        )
+      : undefined;
+    const visibleCards = cards.slice(0, previewCardCount(cards.length, MAP_NODE_MAX_CARDS));
+    const extraCards = cards.length - visibleCards.length;
     return (
       <button
         key={id}
@@ -222,6 +241,37 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
             </span>
           )}
         </span>
+        {progress && (
+          <span className="task-map-node-cards" title={summaryLabel}>
+            <span className="visually-hidden">{summaryLabel}</span>
+            <span className="task-map-node-cards-head" aria-hidden="true">
+              <span className="task-card-bar">
+                {BAR_STATUSES.map(
+                  (s) =>
+                    progress.counts[s] > 0 && (
+                      <span key={s} className={`task-card-bar-seg task-status-${s}`} style={{ flexGrow: progress.counts[s] }} />
+                    ),
+                )}
+              </span>
+              <span className="task-map-node-cards-ratio">
+                {progress.counts.done}/{progress.total}
+              </span>
+            </span>
+            <span className="task-map-node-card-list" aria-hidden="true">
+              {visibleCards.map((card) => (
+                <span
+                  key={card.id}
+                  className={`task-map-node-card task-status-${card.status}`}
+                  title={`${t.taskGroup.columns[card.status]} · ${card.title}`}
+                >
+                  <span className={`task-column-dot task-status-${card.status}`} />
+                  <span className="task-map-node-card-title">{card.title}</span>
+                </span>
+              ))}
+              {extraCards > 0 && <span className="task-map-node-cards-more">{t.taskGroup.moreCards(extraCards)}</span>}
+            </span>
+          </span>
+        )}
       </button>
     );
   };

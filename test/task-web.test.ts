@@ -9,9 +9,11 @@ import {
   boardCardsHeight,
   boardColumns,
   boardProgress,
+  cardsByThread,
   chatProjectFolder,
   columnCardsHeight,
   decisionThreads,
+  previewCardCount,
   taskDecision,
   taskGroupName,
   taskMove,
@@ -140,6 +142,29 @@ describe('the board', () => {
       ['done', ['a', 'c']],
     ]);
     expect(boardProgress([card('a', 'done'), card('b', 'todo')])).toEqual({ counts: { todo: 1, doing: 0, blocked: 0, done: 1 }, total: 2 });
+  });
+
+  it('groups assigned cards by task, surfaces blocked and in-progress first, and never collapses a single extra card into +1', () => {
+    const cards: TaskCard[] = [
+      { ...card('d1', 'done'), threadId: 't1' },
+      { ...card('u1', 'todo') },
+      { ...card('t1', 'todo'), threadId: 't1' },
+      { ...card('i1', 'doing'), threadId: 't1' },
+      { ...card('b1', 'blocked'), threadId: 't1' },
+      { ...card('i2', 'doing'), threadId: 't1' },
+      { ...card('t2', 'todo'), threadId: 't2' },
+    ];
+    const grouped = cardsByThread(cards);
+    expect([...grouped.keys()]).toEqual(['t1', 't2']);
+    expect(grouped.get('t1')?.map((c) => c.id)).toEqual(['b1', 'i1', 'i2', 't1', 'd1']);
+    expect(grouped.get('t2')?.map((c) => c.id)).toEqual(['t2']);
+    expect([...cardsByThread([]).keys()]).toEqual([]);
+    expect(previewCardCount(0, 3)).toBe(0);
+    expect(previewCardCount(2, 1)).toBe(1);
+    expect(previewCardCount(3, 3)).toBe(3);
+    expect(previewCardCount(4, 3)).toBe(2);
+    expect(previewCardCount(5, 5)).toBe(5);
+    expect(previewCardCount(6, 5)).toBe(4);
   });
 
   it('finds literal text in titles, notes, assigned chats and agents, across columns', () => {
