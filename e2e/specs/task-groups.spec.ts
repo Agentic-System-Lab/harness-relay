@@ -1122,7 +1122,8 @@ test.describe('projects', () => {
     expect((await box('Research')).width).toBeGreaterThanOrEqual(160);
     expect((await box('Research')).x + (await box('Research')).width).toBeLessThan((await box('Plan')).x);
     expect((await box('Plan')).x + (await box('Plan')).width).toBeLessThan((await box('Build')).x);
-    expect((await box('Research')).y).toBe((await box('Build')).y);
+    const [researchNarrow, buildNarrow] = [await box('Research'), await box('Build')];
+    expect(Math.abs(researchNarrow.y + researchNarrow.height / 2 - (buildNarrow.y + buildNarrow.height / 2))).toBeLessThanOrEqual(1);
     await expect(page.locator('.task-map-more.right')).toHaveCount(1);
     await expect(page.locator('.task-map-more.left')).toHaveCount(0);
     expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
@@ -1631,5 +1632,79 @@ test.describe('projects', () => {
       await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
       await expect(band).toHaveClass(/\btop\b/);
     });
+  });
+
+  test('shows assigned cards and their statuses on map nodes and task rows, and jumps to a card on the board even when filtered', async ({
+    page,
+    relay,
+  }) => {
+    const { id, chats } = await projectWithChats(relay, 'CardVisibility', ['Backend', 'Frontend', 'Docs']);
+    await relay.api(`/api/conversations/${chats.Frontend}/task-depends`, { method: 'PUT', body: { dependsOn: [chats.Backend] } });
+
+    // Seed 6 cards for Backend across all 4 statuses, 2 for Frontend, 0 for Docs.
+    const seeded: { title: string; status: 'todo' | 'doing' | 'blocked' | 'done'; threadId: string }[] = [
+      { title: 'Archive old logs', status: 'done', threadId: chats.Backend! },
+      { title: 'Add healthcheck', status: 'done', threadId: chats.Backend! },
+      { title: 'Write migration', status: 'todo', threadId: chats.Backend! },
+      { title: 'Build auth endpoint', status: 'doing', threadId: chats.Backend! },
+      { title: 'Unblock OAuth scope', status: 'blocked', threadId: chats.Backend! },
+      { title: 'Document error codes', status: 'todo', threadId: chats.Backend! },
+      { title: 'Wire login form', status: 'doing', threadId: chats.Frontend! },
+      { title: 'Polish empty state', status: 'todo', threadId: chats.Frontend! },
+    ];
+    const created: { id: string; title: string }[] = [];
+    for (const card of seeded) {
+      const res = await relay.api<{ id: string }>(`/api/groups/${id}/task/cards`, { body: card });
+      created.push({ id: res.id, title: card.title });
+    }
+
+    await page.goto(`${relay.base}/#/task/${id}`);
+
+    // Map node: Backend shows 2/6, prioritizes blocked + doing first, and collapses the remaining 4 as "+4 more".
+    const backendNode = mapNode(page, 'Backend');
+    await expect(backendNode.locator('.task-map-node-cards-ratio')).toHaveText('2/6');
+    await expect(backendNode.locator('.task-map-node-card-title')).toHaveText(['Unblock OAuth scope', 'Build auth endpoint']);
+    await expect(backendNode.locator('.task-map-node-cards-more')).toHaveText('+4 more');
+    // Frontend has 2 cards (<= 3): shows both without an overflow label.
+    const frontendNode = mapNode(page, 'Frontend');
+    await expect(frontendNode.locator('.task-map-node-cards-ratio')).toHaveText('0/2');
+    await expect(frontendNode.locator('.task-map-node-card-title')).toHaveText(['Wire login form', 'Polish empty state']);
+    await expect(frontendNode.locator('.task-map-node-cards-more')).toHaveCount(0);
+    // Docs has 0 cards: no card summary block.
+    await expect(mapNode(page, 'Docs').locator('.task-map-node-cards')).toHaveCount(0);
+
+    // Select Backend on the map: details show all 4 prioritized cards + expand toggle for the remaining 2.
+    await backendNode.click();
+    const details = page.getByRole('region', { name: 'Backend', exact: true });
+    await expect(details.locator('.task-thread-cards-count')).toHaveText('6');
+    await expect(details.locator('.task-thread-card-title')).toHaveText([
+      'Unblock OAuth scope',
+      'Build auth endpoint',
+      'Write migration',
+      'Document error codes',
+    ]);
+    await details.getByRole('button', { name: 'Show 2 more cards' }).click();
+    await expect(details.locator('.task-thread-card-item')).toHaveCount(6);
+
+    // Filter the board so "Unblock OAuth scope" is hidden, then click it from the task row:
+    // the filter clears, and the target card is highlighted and focused on the board.
+    const search = page.getByRole('searchbox', { name: 'Search cards' });
+    await search.fill('Polish empty state');
+    const oauthCardId = created.find((c) => c.title === 'Unblock OAuth scope')!.id;
+    await expect(page.locator(`#task-card-${oauthCardId}`)).toHaveCount(0);
+    await details.getByRole('button', { name: 'Jump to card "Unblock OAuth scope" (Blocked) on the board' }).click();
+    await expect(search).toHaveValue('');
+    const targetCard = page.locator(`#task-card-${oauthCardId}`);
+    await expect(targetCard).toBeVisible();
+    await expect(targetCard).toHaveClass(/\btask-card-highlight\b/);
+    await expect(targetCard).toBeFocused();
+
+    // Switch to List view: both Backend and Frontend rows show their assigned cards and status pills.
+    await showTaskList(page);
+    const backendRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Backend', exact: true }) });
+    await expect(backendRow.locator('.task-thread-cards-count')).toHaveText('6');
+    await expect(backendRow.locator('.task-card-status-pill').first()).toHaveText('Blocked');
+    const docsRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Docs', exact: true }) });
+    await expect(docsRow.locator('.task-thread-cards')).toHaveCount(0);
   });
 });

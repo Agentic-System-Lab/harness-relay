@@ -174,6 +174,35 @@ export function boardProgress(cards: readonly TaskCard[]) {
   return { counts, total: cards.length };
 }
 
+/** Attention order for cards assigned to one task: blocked and in-progress surface ahead of todo and done. */
+const CARD_ATTENTION_ORDER: Record<TaskCardStatus, number> = { blocked: 0, doing: 1, todo: 2, done: 3 };
+
+/**
+ * Cards assigned to each task (`card.threadId`), ordered so blocked and in-progress cards surface first
+ * while preserving the board's original order within the same status. Unassigned cards are omitted.
+ */
+export function cardsByThread(cards: readonly TaskCard[]): Map<string, TaskCard[]> {
+  const grouped = new Map<string, TaskCard[]>();
+  for (const card of cards) {
+    if (!card.threadId) continue;
+    let list = grouped.get(card.threadId);
+    if (!list) grouped.set(card.threadId, (list = []));
+    list.push(card);
+  }
+  for (const list of grouped.values()) {
+    list.sort((a, b) => CARD_ATTENTION_ORDER[a.status] - CARD_ATTENTION_ORDER[b.status]);
+  }
+  return grouped;
+}
+
+/**
+ * How many cards to preview before collapsing the rest: never collapses a single remaining item into "+1"
+ * (when `total <= max`, shows all; otherwise shows `max - 1` so the overflow count is at least 2).
+ */
+export function previewCardCount(total: number, max: number): number {
+  return total <= max ? total : Math.max(1, max - 1);
+}
+
 /** The name of the task group a conversation is a thread of (the sidebar's list says its group); undefined when none. */
 export function taskGroupName(
   conversations: readonly ConversationSummary[],
