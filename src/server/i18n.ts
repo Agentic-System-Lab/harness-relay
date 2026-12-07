@@ -1580,6 +1580,10 @@ const zhTW = {
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
+  secretsUnread: (n: number, some: string[]) =>
+    `資料夾太大，沒能逐一檢查其中有沒有機密檔：這一輪讀不到這 ${n.toLocaleString('zh-TW')} 個沒檢查完的資料夾（${some.join('、')}${n > some.length ? '…' : ''}）。`,
+  guardUnread: (n: number, some: string[]) =>
+    `工作資料夾太大，沒能逐一找出團隊檢查的受保護路徑：這一輪不能寫入這 ${n.toLocaleString('zh-TW')} 個沒檢查完的資料夾（${some.join('、')}${n > some.length ? '…' : ''}）。`,
   projectRootSet: '這個專案已經有資料夾了',
   projectShared: (n: number) => `分享到專案：${n} 個檔案`,
   projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
@@ -3334,6 +3338,10 @@ const en: ServerMessages = {
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>
     `The chat’s folder is too big to copy into the project (at most ${files.toLocaleString('en')} files)`,
+  secretsUnread: (n: number, some: string[]) =>
+    `A folder was too large to look through for secret files: this turn cannot read the ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} not looked through (${some.join(', ')}${n > some.length ? '…' : ''}).`,
+  guardUnread: (n: number, some: string[]) =>
+    `A working directory was too large to look through for the team checks' protected paths: this turn cannot write in the ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} not looked through (${some.join(', ')}${n > some.length ? '…' : ''}).`,
   projectRootSet: 'This project has a folder already',
   projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
   projectSecretName: (path: string) => `${path}: its name says it holds secrets`,

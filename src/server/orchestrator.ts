@@ -264,7 +264,7 @@ import {
   projectConflictNote,
   projectHead,
   projectRebaseHead,
-  secretFilesIn,
+  secretScan,
   secretsInChange,
 } from './projectFolders';
 import { redactKeyFormats, redactValues } from './redact';
@@ -303,16 +303,30 @@ import { currentLang, isBranchTitle, isDefaultTitle, runForAgent, t, withLang } 
 import { sameFolder, validateAgents, validateSettings } from './validate';
 import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
-import { realPath, writeGuard, type WriteGuard } from './writeGuard';
+import { realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
 
-/** A member's turn's `guard` (the team's protected paths, for its CLI to refuse writing), none when there is none. */
-function guardOf(list: ConversationSettings['checks'], dirs: string[]): { guard?: WriteGuard } {
+/** Folders as the user knows them: relative to the first of `bases` that holds each, else as they are. */
+export function shownIn(paths: readonly string[], bases: readonly string[]): string[] {
+  return paths.map((p) => {
+    for (const base of bases) {
+      const rel = relative(base, p);
+      if (rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return rel.split(sep).join('/');
+    }
+    return p;
+  });
+}
+
+/**
+ * A member's turn's `guard` (the team's protected paths, for its CLI to refuse writing), none when there is none:
+ * with what they match now, every folder read or protected whole (`scanGuard()`).
+ */
+async function guardOf(list: ConversationSettings['checks'], dirs: string[]): Promise<{ guard?: WriteGuard }> {
   // Never a reason for a turn to fail: without it, the checks after the team has answered still find them.
   try {
     const guard = writeGuard(list, dirs);
-    return guard ? { guard } : {};
+    return guard ? { guard: await scanGuard(guard) } : {};
   } catch (err) {
     console.warn(`[checks] could not give the team's protected paths to the turn: ${(err as Error).message}`);
     return {};
@@ -2196,7 +2210,11 @@ export class Orchestrator {
     };
     return {
       start: async (req) => {
-        if (this.closing) throw new JobRefused('Harness Relay is stopping: no background job can start now.');
+        const stopping = () => new JobRefused('Harness Relay is stopping: no background job can start now.');
+        if (this.closing) throw stopping();
+        // What it may not reach, the project's secret files found first (without holding the event loop).
+        const where = await this.jobPlace(conv, place.cwd, place.addDirs);
+        if (this.closing) throw stopping();
         const job = this.jobs.start(
           {
             convId: conv.id,
@@ -2207,7 +2225,7 @@ export class Orchestrator {
             ...(run.automation ? { automation: run.automation } : {}),
           },
           req,
-          this.jobPlace(conv, place.cwd, place.addDirs),
+          where,
         );
         beforeCard();
         msg.parts.push(job.part);
@@ -2232,7 +2250,7 @@ export class Orchestrator {
    * chat, also what its member's own turn may not read (`projectDenials()`): the other chats' worktrees and the
    * project's secret files.
    */
-  private jobPlace(conv: Conversation, cwd: string, addDirs: string[]): JobPlace {
+  private async jobPlace(conv: Conversation, cwd: string, addDirs: string[]): Promise<JobPlace> {
     const unsandboxed = conv.settings.permission === 'full';
     const worktreesDir = join(DATA_DIR, 'worktrees');
     if (!unsandboxed) mkdirSync(worktreesDir, { recursive: true, mode: 0o700 });
@@ -2240,7 +2258,7 @@ export class Orchestrator {
       cwd,
       extraCwds: addDirs,
       unsandboxed,
-      protectedPaths: unsandboxed ? [] : [...protectedReads({ platform: this.jobs.platform }), ...this.projectDenials(conv)],
+      protectedPaths: unsandboxed ? [] : [...protectedReads({ platform: this.jobs.platform }), ...(await this.projectDenials(conv)).paths],
       privateRoots: unsandboxed
         ? []
         : [...privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()), worktreesDir],
@@ -2880,7 +2898,7 @@ export class Orchestrator {
    * they did as a `task` part. A reply that failed or was stopped sends nothing, and its blocks never
    * show as text. Outside a task group, the blocks stay in the text: its agents were never told of them.
    */
-  private takeTask(conv: Conversation, msg: ChatMessage, agent: AgentConfig, apply: boolean): string[] {
+  private async takeTask(conv: Conversation, msg: ChatMessage, agent: AgentConfig, apply: boolean): Promise<string[]> {
     if (!this.store.taskGroupOf(conv.id)) return [];
     const ops: TaskOp[] = [];
     for (let i = msg.parts.length - 1; i >= 0; i--) {
@@ -2896,7 +2914,7 @@ export class Orchestrator {
     const taken = ops.slice(0, TASK_LIMITS.blocksPerReply);
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once.
     const shares = taken.flatMap((op) => (op.kind === 'share' ? [op.text] : []));
-    const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), this.threadSecrets(conv, agent), msg.id);
+    const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), await this.threadSecrets(conv, agent), msg.id);
     if (done?.actions.length) {
       this.addTaskActions(msg, done.groupId, done.name, done.actions);
       if (
@@ -2936,7 +2954,7 @@ export class Orchestrator {
    * in its working directories' `.env` files, what its CLI's run is given, and its folder's saved secrets
    * (`projectSecrets.ts`). Each part that cannot be read adds nothing.
    */
-  private threadSecrets(conv: Conversation, agent?: AgentConfig): string[] {
+  private threadSecrets(conv: Conversation, agent?: AgentConfig): Promise<string[]> {
     let env: NodeJS.ProcessEnv = {};
     try {
       // The user's share: what any of its members' runs is given.
@@ -3982,9 +4000,10 @@ export class Orchestrator {
   /**
    * What a member's run may not read, beyond what every run may not (`agentProtectedReads()`): the other
    * conversations' worktrees (the other chats of a project work in theirs), and in its own project's folder the
-   * files whose names say they hold secrets (`secretFilesIn()`).
+   * files whose names say they hold secrets, at any depth (`secretScan()`). `unread`: the folders the walks did not
+   * read, which are kept from it whole, for the user to be told.
    */
-  private projectDenials(conv: Conversation): string[] {
+  private async projectDenials(conv: Conversation): Promise<{ paths: string[]; unread: string[] }> {
     const own = Object.values(conv.worktrees ?? {})
       .flat()
       .map((w) => w.path);
@@ -4007,16 +4026,16 @@ export class Orchestrator {
     } catch {
       // No worktrees yet.
     }
-    if (!root) return theirs;
+    if (!root) return { paths: theirs, unread: [] };
     const legacy = Object.values(conv.worktrees ?? {})
       .flat()
       .filter((w) => w.root === root && !isolatedProjectCheckout(root, w.path));
-    return [
-      ...theirs,
-      ...projectGitPaths(root),
-      ...secretFilesIn(root),
-      ...legacy.flatMap((w) => [join(w.path, '.git'), ...secretFilesIn(w.path, true)]),
-    ];
+    // Its working directory is the project's folder alone (`giveProjectFolder()`): the walks of it and of old checkouts.
+    const [inRoot, ...old] = await Promise.all([secretScan(root), ...legacy.map((w) => secretScan(w.path, true))]);
+    return {
+      paths: [...theirs, ...projectGitPaths(root), ...inRoot!.paths, ...legacy.flatMap((w, i) => [join(w.path, '.git'), ...old[i]!.paths])],
+      unread: [inRoot!, ...old].flatMap((scan) => scan.unread),
+    };
   }
 
   /** Includes queued shares. SQLite membership and the project board must outlive every Git update and its result. */
@@ -4056,18 +4075,23 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     const group = this.store.taskGroupOf(convId);
     const root = conv ? projectFolderOf(this.store, conv) : undefined;
-    const known = conv ? this.threadSecrets(conv, by) : [];
-    const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text.slice(0, TASK_LIMITS.messageChars);
-    const result = (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => ({
-      kind: 'share' as const,
-      text: blanked,
-      ...r,
-    });
-    if (!conv || !group || !root) return result({ status: 'skipped', reason: 'no-folder' });
+    const said = async () => {
+      const known = conv ? await this.threadSecrets(conv, by) : [];
+      const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text.slice(0, TASK_LIMITS.messageChars);
+      const result = (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => ({
+        kind: 'share' as const,
+        text: blanked,
+        ...r,
+      });
+      return { known, blanked, result };
+    };
+    if (!conv || !group || !root) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
     if (this.deletingProjects.has(group.id)) throw new HttpError(409, t().projectBeingDeleted);
+    // Counted before anything is awaited: from the call on, the project is not removed nor the chat moved under it.
     const share = { groupId: group.id, convId };
     this.sharing.add(share);
     try {
+      const { known, blanked, result } = await said();
       return await this.inProject(root, async () => {
         const current = this.store.taskGroupOf(convId);
         if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
@@ -8599,7 +8623,17 @@ export class Orchestrator {
       const limits = agentLimitsFor(agent.provider, agent.limits);
       // The other chats' folders in projects, and the project's secret files, kept from it (below full access).
       // (None on Windows, as the runs' other protected paths: no sandbox there reads them.)
-      const denied = conv.settings.permission === 'full' || process.platform === 'win32' ? [] : this.projectDenials(conv);
+      const denial = conv.settings.permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv);
+      const denied = denial?.paths ?? [];
+      // A folder too large to look through for secrets is kept from the run whole: the user is told which.
+      if (denial?.unread.length && repair === undefined)
+        notice(t().secretsUnread(denial.unread.length, shownIn(denial.unread.slice(0, 3), [projectFolderOf(this.store, conv) ?? cwd])));
+      // The team's protected paths as names, for a CLI whose rules take no pattern: a folder too large to look through
+      // is protected whole, and the user told which.
+      const guarded = await guardOf(conv.settings.checks, [cwd, ...addDirs]);
+      const unguarded = guarded.guard?.unread ?? [];
+      if (unguarded.length && repair === undefined)
+        notice(t().guardUnread(unguarded.length, shownIn(unguarded.slice(0, 3), [cwd, ...addDirs])));
       // Over loopback HTTP for the CLIs that keep its token in memory (`GATEWAY_OVER_HTTP`), else the stdio
       // program; below full access, a CLI whose sandbox holds its MCP servers gets no stdio stand-in
       // (`GATEWAY_SANDBOXED_MCP`), and one with no HTTP way at all none (`GATEWAY_FULL_ACCESS_ONLY`).
@@ -8705,7 +8739,7 @@ export class Orchestrator {
           sessionId: state.sessionId,
           cwd,
           ...(addDirs.length ? { addDirs } : {}),
-          ...guardOf(conv.settings.checks, [cwd, ...addDirs]),
+          ...guarded,
           ...(hooks ? { hooks } : {}),
           permission: conv.settings.permission,
           stateKey: stateKeys.member(conv.id, agent.id),
@@ -8779,7 +8813,7 @@ export class Orchestrator {
       takeSchedule(msg);
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder.
-      await this.shareFromReply(conv, msg, agent, this.takeTask(conv, msg, agent, true));
+      await this.shareFromReply(conv, msg, agent, await this.takeTask(conv, msg, agent, true));
       // Its share done, the chats it sent messages to by name take them up.
       this.wakeRecipients(conv, msg);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does.
@@ -8825,7 +8859,7 @@ export class Orchestrator {
         // Its notes and a schedule it proposed are kept, as from any reply, finished or not.
         this.takeMemory(conv, msg, agent);
         takeSchedule(msg);
-        const repairShares = this.takeTask(conv, msg, agent, !failed);
+        const repairShares = await this.takeTask(conv, msg, agent, !failed);
         if (!failed) {
           await this.shareFromReply(conv, msg, agent, repairShares);
           this.wakeRecipients(conv, msg);
@@ -8910,7 +8944,7 @@ export class Orchestrator {
       takeSchedule(msg);
       // Its task blocks do nothing: taken out, never shown as text.
       try {
-        this.takeTask(conv, msg, agent, false);
+        await this.takeTask(conv, msg, agent, false);
       } catch (taskErr) {
         console.warn('[orchestrator] could not take task blocks:', (taskErr as Error).message);
       }

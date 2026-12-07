@@ -294,7 +294,7 @@ describe('VULN-6: case-insensitive ENV_FILE, .git exclusion, and dangling symlin
     writeFileSync(join(dir, '.ENV'), 'API_TOKEN=SuperSecretValue123!\n');
     writeFileSync(join(dir, '.GIT', 'credentials'), 'ignore-git-internal');
     writeFileSync(join(dir, 'normal.txt'), 'ok\n');
-    const secrets = knownSecrets({ folders: [dir], env: {}, saved: [] });
+    const secrets = await knownSecrets({ folders: [dir], env: {}, saved: [] });
     expect(secrets).toContain('SuperSecretValue123!');
 
     // .GIT directory is skipped by secretFilesIn (only .ENV is reported)
@@ -624,7 +624,9 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     const c1Slot = join(worktreesRoot, c1.id);
     const c2Slot = join(worktreesRoot, c2.id);
     expect(existsSync(c2Slot)).toBe(true);
-    const denials = (orchestrator as unknown as { projectDenials(c: Conversation): string[] }).projectDenials(c1);
+    const denials = (
+      await (orchestrator as unknown as { projectDenials(c: Conversation): Promise<{ paths: string[] }> }).projectDenials(c1)
+    ).paths;
     expect(denials).toContain(c2Slot);
     expect(denials).not.toContain(c1Slot);
 
@@ -632,13 +634,13 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     // so relaySandboxPaths includes own worktree in allowRead while keeping worktreesRoot in denyRead!
     const ownWt = join(c1Slot, '@team-hash', 'repo');
     mkdirSync(ownWt, { recursive: true });
-    const jobPlace = (
+    const jobPlace = await (
       orchestrator as unknown as {
         jobPlace(
           c: Conversation,
           cwd: string,
           addDirs: string[],
-        ): { cwd: string; extraCwds: string[]; privateRoots: string[]; protectedPaths: string[] };
+        ): Promise<{ cwd: string; extraCwds: string[]; privateRoots: string[]; protectedPaths: string[] }>;
       }
     ).jobPlace(c1, ownWt, []);
     expect(jobPlace.privateRoots).toContain(worktreesRoot);
@@ -720,9 +722,9 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     expect(store.taskPlan(g.id)).toMatchObject({ state: 'proposed', retryStart: true, version });
     expect(chats()).toEqual(new Set([...chatsBefore, id]));
     expect(slots()).toEqual(new Set([...slotsBefore, id]));
-    expect((orchestrator as unknown as { projectDenials(c: Conversation): string[] }).projectDenials(c1)).toContain(
-      join(worktreesRoot, id),
-    );
+    expect(
+      (await (orchestrator as unknown as { projectDenials(c: Conversation): Promise<{ paths: string[] }> }).projectDenials(c1)).paths,
+    ).toContain(join(worktreesRoot, id));
 
     sendOpening.mockImplementation(async (chatId, text, _uploads, _interrupt, receipt) => {
       expect(chatId).toBe(id);

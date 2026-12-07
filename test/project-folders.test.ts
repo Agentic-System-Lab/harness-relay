@@ -10,8 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { withLang } from '../src/server/i18n';
-import { copyChatFiles, projectHead, projectRoot, secretFile, secretFilesIn } from '../src/server/projectFolders';
+import { copyChatFiles, projectHead, projectRoot, secretFile, secretFilesIn, secretScan } from '../src/server/projectFolders';
+import { coveredBy, setTreeScanLimits } from '../src/server/treeScan';
 import { createWorktree, setRepoStore, settleWorkspace } from '../src/server/workspace';
+import { slow } from './timeouts';
 
 let dir: string;
 let root: string;
@@ -152,6 +154,53 @@ describe('a project’s folder', () => {
     mkdirSync(join(root, 'node_modules'), { recursive: true });
     writeFileSync(join(root, 'node_modules', 'credentials.json'), '');
     expect(secretFilesIn(root).sort()).toEqual([join(root, '.env'), join(root, 'src', 'server.pem')].sort());
+  });
+
+  it(
+    'finds them at any depth and past any number of entries, none a rule would read as a pattern, and in one walk for callers at once',
+    async () => {
+      // Deeper than the four folders, and past the 5,000 entries, it once stopped at.
+      const deep = join(root, ...Array.from({ length: 10 }, (_, i) => `d${i}`));
+      mkdirSync(deep, { recursive: true });
+      writeFileSync(join(deep, '.env'), 'X=1\n');
+      mkdirSync(join(root, 'a-logs'));
+      for (let i = 0; i < 6000; i++) writeFileSync(join(root, 'a-logs', `${i}.log`), '');
+      mkdirSync(join(root, 'z-server'));
+      writeFileSync(join(root, 'z-server', '.env'), 'X=2\n');
+      // A folder a rule would read as a pattern (a Next.js route): its nearest folder that is not.
+      mkdirSync(join(root, 'src', 'pages', '[projectId]'), { recursive: true });
+      writeFileSync(join(root, 'src', 'pages', '[projectId]', 'api-keys.tsx'), '');
+      const [scan, again] = await Promise.all([secretScan(root), secretScan(root)]);
+      expect(again).toBe(scan);
+      expect(scan.unread).toEqual([]);
+      expect(scan.paths.sort()).toEqual([join(deep, '.env'), join(root, 'z-server', '.env'), join(root, 'src', 'pages')].sort());
+      expect(scan.envFiles.sort()).toEqual([join(deep, '.env'), join(root, 'z-server', '.env')].sort());
+      expect(secretFilesIn(root).sort()).toEqual(scan.paths.sort());
+      // Past the walk's limits (here once the root is read), what it did not read is protected whole: none left out.
+      setTreeScanLimits({ entries: 3 });
+      try {
+        const cut = await secretScan(root);
+        expect(cut.unread.length).toBeGreaterThan(0);
+        for (const path of [
+          join(deep, '.env'),
+          join(root, 'z-server', '.env'),
+          join(root, 'src', 'pages', '[projectId]', 'api-keys.tsx'),
+        ]) {
+          expect(coveredBy(cut.paths, path)).toBe(true);
+        }
+      } finally {
+        setTreeScanLimits();
+      }
+    },
+    slow(60_000),
+  );
+
+  it('protects an old chat’s checkout’s package folders whole, which its snapshots could hold', async () => {
+    mkdirSync(join(root, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(root, 'node_modules', 'x', 'index.js'), '');
+    writeFileSync(join(root, '.env'), 'X=1\n');
+    expect((await secretScan(root, true)).paths.sort()).toEqual([join(root, '.env'), join(root, 'node_modules')].sort());
+    expect((await secretScan(root)).paths).toEqual([join(root, '.env')]);
   });
 });
 

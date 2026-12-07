@@ -307,6 +307,28 @@ law other_slot_never_reads_goal_copy:
   for reader: Bool
   {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
 
+law scan_never_leaves_a_match_out:
+  for within: Bool
+  for ok: Bool
+  for covered: Bool
+  {Proj.scan_protects(Proj.folder_reach(within, ok, False{}), True{}, covered) == True{} : Bool}
+
+law scan_past_limits_protects_whole:
+  for ok: Bool
+  for gone: Bool
+  for matches: Bool
+  for covered: Bool
+  {Proj.scan_protects(Proj.folder_reach(False{}, ok, gone), matches, covered) == True{} : Bool}
+
+law scan_unreadable_folder_protected_whole:
+  for matches: Bool
+  for covered: Bool
+  {Proj.scan_protects(Proj.folder_reach(True{}, False{}, False{}), matches, covered) == True{} : Bool}
+
+law scan_read_folder_keeps_plain_files_readable:
+  for gone: Bool
+  {Proj.scan_protects(Proj.folder_reach(True{}, True{}, gone), False{}, False{}) == False{} : Bool}
+
 law rollback_preserves_the_original_file:
   for original: Proj.ImportFile
   for staged: Proj.ImportFile

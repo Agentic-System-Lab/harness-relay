@@ -382,3 +382,37 @@ def depends_accepted(in_project: Bool, closes_loop: Bool, within_limit: Bool) ->
 # both of its tasks stay in the project, and the project stays one.
 def depends_survives(dependent_left: Bool, prerequisite_left: Bool, project_kept: Bool) -> Bool:
   Bool.and(Bool.not(dependent_left), Bool.and(Bool.not(prerequisite_left), project_kept))
+
+# Walks whose result protects something (src/server/treeScan.ts: a project's secret files, `secretScan()`;
+# the team's protected paths as names, `scanGuard()`; the `.env` files `knownSecrets()` reads).
+# What a walk knows of a folder, as `Walk.mayRead()` and `Walk.failed()` decide it.
+type ScanReach is Data:
+  ReadFolder{}
+  UnreadFolder{}
+  GoneFolder{}
+
+# Past its limits (entries, time) every folder left is unread; a folder it could not read is unread,
+# but one that went while it walked (ENOENT, ENOTDIR), which holds nothing to protect.
+def folder_reach(within_limits: Bool, read_ok: Bool, gone: Bool) -> ScanReach:
+  match within_limits read_ok gone:
+    case False{} _ _:
+      UnreadFolder{}
+    case True{} True{} _:
+      ReadFolder{}
+    case True{} False{} True{}:
+      GoneFolder{}
+    case True{} False{} False{}:
+      UnreadFolder{}
+
+# Whether an entry is protected: in a folder read, when its name matches (`named`) or when `coverPaths()`
+# took a folder holding it whole (`covered`: a path a rule would read as a pattern, or more than
+# `PROTECTED_PATHS_MAX`); in a folder not read, always, the folder being protected whole.
+def scan_protects(reach: ScanReach, matches: Bool, covered: Bool) -> Bool:
+  match reach:
+    case ReadFolder{}:
+      Bool.or(matches, covered)
+    case UnreadFolder{}:
+      True{}
+    case GoneFolder{}:
+      False{}
+

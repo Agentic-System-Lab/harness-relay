@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { guardGlobs, guardedNow, isGuarded, sandboxGuardGlobs, sandboxRegexLength, writeGuard } from '../src/server/writeGuard';
+import { coveredBy, setTreeScanLimits } from '../src/server/treeScan';
+import { guardGlobs, guardedNow, isGuarded, sandboxGuardGlobs, sandboxRegexLength, scanGuard, writeGuard } from '../src/server/writeGuard';
+import { slow } from './timeouts';
 
 let dir: string;
 beforeEach(() => {
@@ -61,7 +63,7 @@ describe('write guard', () => {
     );
   });
 
-  it('lists what matches now, leaving out .git and node_modules, within its limits', () => {
+  it('lists what matches now, leaving out .git and node_modules', () => {
     mkdirSync(join(dir, 'sub', 'secrets'), { recursive: true });
     mkdirSync(join(dir, 'node_modules', 'x'), { recursive: true });
     mkdirSync(join(dir, '.git'), { recursive: true });
@@ -72,9 +74,51 @@ describe('write guard', () => {
     writeFileSync(join(dir, '.git', 'c.pem'), 'x');
     const g = writeGuard({ protectedPaths: ['.env', '*.pem', 'secrets/'] }, [dir], 'darwin')!;
     expect(guardedNow(g).sort()).toEqual([join(dir, '.env'), join(dir, 'sub', 'a.pem'), join(dir, 'sub', 'secrets')].sort());
-    // Worked out once for a guard; a new one looks again, within its limit.
+    // Worked out once for a guard; a new one looks again.
     expect(guardedNow(g)).toBe(guardedNow(g));
-    expect(guardedNow(writeGuard({ protectedPaths: ['.env', '*.pem', 'secrets/'] }, [dir], 'darwin')!, 1)).toHaveLength(1);
+  });
+
+  it(
+    "lists every match, at any depth and past what it once stopped at, the turn's own walk holding no event loop",
+    async () => {
+      // 250 matches (it once stopped at 200), one 12 folders down, and one past 20,000 entries (where it once stopped looking).
+      for (let i = 0; i < 250; i++) writeFileSync(join(dir, `k${i}.pem`), 'x');
+      const deep = join(dir, ...Array.from({ length: 12 }, (_, i) => `d${i}`));
+      mkdirSync(deep, { recursive: true });
+      writeFileSync(join(deep, '.env'), 'x');
+      mkdirSync(join(dir, 'logs'));
+      for (let i = 0; i < 20_500; i++) writeFileSync(join(dir, 'logs', `${i}.log`), '');
+      mkdirSync(join(dir, 'zz'));
+      writeFileSync(join(dir, 'zz', 'last.pem'), 'x');
+      const g = writeGuard({ protectedPaths: ['.env', '*.pem'] }, [dir], 'darwin')!;
+      const scanned = await scanGuard(g);
+      expect(scanned.named).toHaveLength(252);
+      expect(scanned.named).toEqual(expect.arrayContaining([join(deep, '.env'), join(dir, 'zz', 'last.pem'), join(dir, 'k249.pem')]));
+      expect(scanned.unread).toEqual([]);
+      // What the turn worked out is what every CLI's rules are given; the walk of its own finds the same.
+      expect(guardedNow(scanned).sort()).toEqual([...scanned.named!].sort());
+      expect(guardedNow(g).sort()).toEqual([...scanned.named!].sort());
+    },
+    slow(60_000),
+  );
+
+  it('protects a folder it did not read whole, but keeps a match a rule would read as a pattern as it is, never its folder', async () => {
+    mkdirSync(join(dir, 'a', 'b'), { recursive: true });
+    mkdirSync(join(dir, 'app', '[id]'), { recursive: true });
+    writeFileSync(join(dir, 'app', '[id]', '.env'), 'x');
+    writeFileSync(join(dir, 'a', 'b', '.env'), 'x');
+    const g = writeGuard({ protectedPaths: ['.env'] }, [dir], 'darwin')!;
+    // The team works there: `app` stays writable, the name left to each CLI's rules (the pattern's glob covers it).
+    expect([...(await scanGuard(g)).named!].sort()).toEqual([join(dir, 'a', 'b', '.env'), join(dir, 'app', '[id]', '.env')].sort());
+    // Past the walk's limit: what it did not read is protected whole, and said.
+    setTreeScanLimits({ entries: 1 });
+    try {
+      const cut = await scanGuard(g);
+      expect(cut.unread!.length).toBeGreaterThan(0);
+      for (const path of [join(dir, 'app', '[id]', '.env'), join(dir, 'a', 'b', '.env')]) expect(coveredBy(cut.named!, path)).toBe(true);
+    } finally {
+      setTreeScanLimits();
+    }
   });
 
   it("gives sandbox-runtime's globs: the folder's own wildcards as sets of one, `**` in a name as `*`, no negated set, none too long", () => {

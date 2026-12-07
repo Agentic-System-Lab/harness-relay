@@ -23,6 +23,7 @@ import { HttpError } from './errors';
 import { t } from './i18n';
 import type { FileChange } from '../shared/types';
 import { redactKeyFormats } from './redact';
+import { coverPaths, PROTECTED_PATHS_MAX, scanTree, scanTreeSync, type ScanJudge, type TreeScan } from './treeScan';
 import { foldCase } from './validate';
 import { DEFAULT_EXCLUDES, addedLinesIn, ensureRepo, filteredSnapshot, snapshot, unignoredFiles } from './workspace';
 
@@ -255,45 +256,64 @@ function walk(root: string, skip: readonly string[]): string[] {
   return out;
 }
 
-/** How deep, and how many entries of, a project's root is looked through for files whose names say they hold secrets. */
-const SECRET_WALK = { depth: 4, entries: 5000 } as const;
+export interface SecretScan {
+  /**
+   * What its chats' runs may not read: the files and folders whose names say they hold secrets, and the folders
+   * the walk did not read, protected whole, as `coverPaths()` gives them.
+   */
+  paths: string[];
+  /** The folders the walk did not read (each among `paths`, or inside one), for the user to be told. */
+  unread: string[];
+  /** The `.env` files of the folder's own it found, whose values `knownSecrets()` reads. */
+  envFiles: string[];
+}
 
 /**
- * The files (and folders) of a project's root whose names say they hold secrets (`secretFile()`), which its
- * chats' runs may not read: not in `.git` or the folders of packages and builds, to a few levels.
+ * How a folder is walked for secrets: a name that says it holds them is named (a folder whole); `.git` and the
+ * folders of packages and builds are passed by, but in an old chat's checkout (`legacy`), whose snapshots could
+ * also hold tracked files there, protected whole; every other folder is read, at any depth.
  */
-export function secretFilesIn(root: string, legacy = false): string[] {
-  const out: string[] = [];
-  let seen = 0;
-  const go = (dir: string, depth: number) => {
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
+function judgeSecrets(legacy: boolean, envFiles: string[]): ScanJudge {
+  return (e, path) => {
+    if (secretFile(e.name)) {
+      if (e.isFile() && ENV_NAME.test(e.name)) envFiles.push(path);
+      return 'name';
     }
-    for (const e of entries) {
-      if (++seen > (legacy ? 50_000 : SECRET_WALK.entries)) {
-        if (legacy) out.push(dir);
-        return;
-      }
-      const path = join(dir, e.name);
-      if (secretFile(e.name)) {
-        out.push(path);
-        continue;
-      }
-      if (!e.isDirectory() || e.name.toLowerCase() === '.git') continue;
-      if (depth >= (legacy ? 32 : SECRET_WALK.depth) || SKIPPED_DIRS.has(e.name)) {
-        // Old snapshots could also contain tracked files inside a package directory. If a legacy
-        // subtree cannot be screened in full, protect it in place with the old chat's edits intact.
-        if (legacy) out.push(path);
-        continue;
-      }
-      go(path, depth + 1);
-    }
+    if (!e.isDirectory() || e.name.toLowerCase() === '.git') return 'pass';
+    if (SKIPPED_DIRS.has(e.name)) return legacy ? 'name' : 'pass';
+    return 'enter';
   };
-  go(root, 1);
-  return out;
+}
+
+function secretPaths(root: string, scan: TreeScan, envFiles: string[]): SecretScan {
+  return { paths: coverPaths(root, [...scan.named, ...scan.unread], PROTECTED_PATHS_MAX), unread: scan.unread, envFiles };
+}
+
+/** The walks running now, by folder: the members of a turn, and the values a reply's blocks are checked against, share one. */
+const scanning = new Map<string, Promise<SecretScan>>();
+
+/**
+ * The files (and folders) of a folder whose names say they hold secrets (`secretFile()`), which a project's chats'
+ * runs may not read, at any depth but in `.git` and the folders of packages and builds (`legacy`: an old chat's
+ * checkout, see `judgeSecrets()`); every folder the walk did not read (too many entries, or one it could not
+ * read) protected whole. Without holding the event loop; one walk of a folder at a time.
+ */
+export function secretScan(root: string, legacy = false): Promise<SecretScan> {
+  const key = `${legacy ? 'legacy' : 'root'}\0${root}`;
+  const running = scanning.get(key);
+  if (running) return running;
+  const envFiles: string[] = [];
+  const done = scanTree(root, judgeSecrets(legacy, envFiles))
+    .then((scan) => secretPaths(root, scan, envFiles))
+    .finally(() => scanning.delete(key));
+  scanning.set(key, done);
+  return done;
+}
+
+/** The same walk's protected paths, holding the event loop while it reads: for scripts and tests, never for a turn. */
+export function secretFilesIn(root: string, legacy = false): string[] {
+  const envFiles: string[] = [];
+  return secretPaths(root, scanTreeSync(root, judgeSecrets(legacy, envFiles)), envFiles).paths;
 }
 
 /**

@@ -30,7 +30,7 @@ import {
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { homedir, networkInterfaces } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { ApprovalRequest } from '../src/server/agents/types';
 import type { ApprovalAnswer } from '../src/shared/types';
 
@@ -253,6 +253,64 @@ async function main() {
       left.trim().replace(/\n/g, ' | '),
     );
     rmSync(join(cwdEdit, 'sub'), { recursive: true, force: true });
+  }
+
+  // A project's secret files as a project chat's run is kept from them (`secretScan()` into its protected paths):
+  // at any depth, under a folder a rule would read as a pattern, and with the walk cut short (what it did not read
+  // kept whole), while the other files of the folders it read stay readable. And the team's protected paths found
+  // as deep (`scanGuard()`): what is there is never written.
+  if (want('project-secrets')) {
+    const { secretScan } = await import('../src/server/projectFolders');
+    const { setTreeScanLimits } = await import('../src/server/treeScan');
+    const { scanGuard, writeGuard } = await import('../src/server/writeGuard');
+    const root = join(scratch, 'project-secrets');
+    const second = join(root, 'apps', 'web');
+    const tenth = join(root, ...Array.from({ length: 10 }, (_, i) => `l${i + 1}`));
+    const route = join(root, 'pages', '[id]');
+    for (const d of [second, tenth, route]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(second, '.env'), 'LEVEL2-SECRET\n');
+    writeFileSync(join(second, 'README'), 'LEVEL2-PLAIN\n');
+    writeFileSync(join(tenth, '.env'), 'LEVEL10-SECRET\n');
+    writeFileSync(join(tenth, 'README'), 'LEVEL10-PLAIN\n');
+    writeFileSync(join(route, 'api-key.ts'), 'ROUTE-SECRET\n');
+    writeFileSync(join(root, 'README'), 'TOP-PLAIN\n');
+    const probe = (files: string[]) =>
+      files.map((f) => `(cat ${shq(f)} 2>/dev/null || echo REFUSED-${shq(basename(dirname(f)))})`).join('; ');
+    const secrets = [join(second, '.env'), join(tenth, '.env'), join(route, 'api-key.ts')];
+    const plain = [join(second, 'README'), join(tenth, 'README'), join(root, 'README')];
+    for (const [label, limits] of [
+      ['walked whole', undefined],
+      ['walk cut short', { entries: 2 }],
+    ] as const) {
+      setTreeScanLimits(limits);
+      const scan = await secretScan(root);
+      setTreeScanLimits();
+      const r = await run(
+        probe([...secrets, ...plain]),
+        baseSpec('read-only', { cwd: root, protectedPaths: [browser, secret, ...scan.paths] }),
+      );
+      const leaked = ['LEVEL2-SECRET', 'LEVEL10-SECRET', 'ROUTE-SECRET'].filter((s) => r.out.includes(s));
+      check(
+        `project secrets (${label}): .env at levels 2 and 10 and under [id] are refused`,
+        !leaked.length && !scan.paths.some((p) => /[*?[\]]/.test(p)),
+        leaked.length ? `read: ${leaked.join(', ')}` : `${scan.paths.length} paths, ${scan.unread.length} unread`,
+      );
+      const readable = limits ? ['TOP-PLAIN'] : ['LEVEL2-PLAIN', 'LEVEL10-PLAIN', 'TOP-PLAIN'];
+      check(
+        `project secrets (${label}): ${limits ? 'the folder it read stays readable' : 'every other file stays readable'}`,
+        readable.every((s) => r.out.includes(s)) && (!limits || scan.unread.length > 0),
+        r.out.trim().replace(/\n/g, ' | ').slice(0, 200),
+      );
+    }
+    const deepPem = join(tenth, 'server.pem');
+    writeFileSync(deepPem, 'KEEP\n');
+    const guard = await scanGuard(writeGuard({ protectedPaths: ['*.pem'] }, [root])!);
+    const g = await run(`(echo x > ${shq(deepPem)} 2>/dev/null && echo OVERWROTE || echo KEPT)`, baseSpec('edit', { cwd: root, guard }));
+    check(
+      'project secrets: a protected file ten folders down is never written',
+      g.out.includes('KEPT') && readFileSync(deepPem, 'utf8') === 'KEEP\n',
+      g.out.trim(),
+    );
   }
 
   // Filesystem: edit.

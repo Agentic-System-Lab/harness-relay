@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
@@ -22,7 +22,7 @@ import { neverReviewed, nothingToReview, userMessages } from '../src/server/appr
 import { byUser, exploresSuggestion, Orchestrator } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
-import { blocking, needsFix } from '../src/shared/checks';
+import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import { alertFor } from '../src/shared/notify';
@@ -32,7 +32,9 @@ import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
-import { importChatFiles } from '../src/server/projectFolders';
+import { importChatFiles, secretFile, secretScan } from '../src/server/projectFolders';
+import { coveredBy, setTreeScanLimits } from '../src/server/treeScan';
+import { scanGuard, writeGuard } from '../src/server/writeGuard';
 import { messageTarget, splitTask } from '../src/shared/task';
 import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
@@ -420,6 +422,111 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       rmSync(dataDir, { recursive: true, force: true });
     }
   });
+
+  it('cross-checks every walk that protects something on random trees and limits: each match protected, or its folder whole', async () => {
+    const model = await load('projects');
+    // mulberry32: a generator whose every bit varies (an LCG past 2^53 loses its low bits in a double).
+    let seed = 20261207;
+    const rand = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let r = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+      return Math.floor((((r ^ (r >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const dirNames = ['src', 'app', 'lib', '.hidden', 'node_modules', '.git', 'deep', 'x'];
+    const fileNames = ['.env', '.env.local', '.env.example', 'server.pem', 'api-key.ts', 'notes.md', 'index.ts', 'id_rsa'];
+    const guardRules = ['.env', '*.pem', 'api-key.ts'];
+    const guardPatterns = guardRules.map((r) => compilePattern(r)!);
+    const lockable = process.platform !== 'win32' && process.getuid?.() !== 0;
+    // What the comparisons covered, so that the trees can never be too plain to tell a cut walk from a whole one.
+    const seen = { readMatch: 0, unreadMatch: 0, readPlain: 0, deepMatch: 0 };
+    const top = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-scan-')));
+    try {
+      for (let tree = 0; tree < 24; tree++) {
+        const root = join(top, `t${tree}`);
+        const entries: { path: string; dir: boolean }[] = [];
+        const grow = (dir: string, depth: number) => {
+          mkdirSync(dir, { recursive: true });
+          for (let i = rand(5); i > 0; i--) {
+            const name = fileNames[rand(fileNames.length)]!;
+            writeFileSync(join(dir, name), 'X=1\n');
+            entries.push({ path: join(dir, name), dir: false });
+          }
+          if (depth < 9)
+            for (let i = depth < 3 ? 1 + rand(3) : rand(3); i > 0; i--) {
+              const sub = join(dir, dirNames[rand(dirNames.length)]!);
+              entries.push({ path: sub, dir: true });
+              grow(sub, depth + 1);
+            }
+        };
+        grow(root, 0);
+        const unique = [...new Map(entries.map((e) => [e.path, e])).values()];
+        // A folder it cannot read, now and then: unread, never passed over.
+        const locked = lockable && rand(3) === 0 ? unique.find((e) => e.dir && !/node_modules|\.git/.test(e.path)) : undefined;
+        if (locked) chmodSync(locked.path, 0o000);
+        try {
+          for (const entriesLimit of [Infinity, 1, 2, 5, 12, 40]) {
+            setTreeScanLimits(Number.isFinite(entriesLimit) ? { entries: entriesLimit } : {});
+            const secrets = await secretScan(root);
+            const guard = await scanGuard(writeGuard({ protectedPaths: guardRules }, [root], 'darwin')!);
+            setTreeScanLimits();
+            const cases = [
+              {
+                paths: secrets.paths,
+                unread: secrets.unread,
+                matches: (rel: string, name: string) => secretFile(name),
+                skip: /(^|\/)(\.git|node_modules)(\/|$)/i,
+              },
+              {
+                paths: guard.named!,
+                unread: guard.unread!,
+                matches: (rel: string) => isProtected(rel, guardPatterns),
+                skip: /(^|\/)(\.git|node_modules)(\/|$)/,
+              },
+            ];
+            for (const c of cases) {
+              // A walk past no limit reads every folder it can (`folder_reach`): the one locked alone is unread.
+              if (!Number.isFinite(entriesLimit)) {
+                expect(c.unread).toEqual(locked && !c.skip.test(relative(root, locked.path).split(sep).join('/')) ? [locked.path] : []);
+              }
+              for (const e of unique) {
+                const rel = relative(root, e.path).split(sep).join('/');
+                // Folders no walk looks in (git's own, installed packages) are other protections' to keep.
+                if (c.skip.test(rel.split('/').slice(0, -1).join('/')) || (e.dir && c.skip.test(rel))) continue;
+                if (locked && e.path.startsWith(locked.path + sep) && !coveredBy(c.unread, locked.path)) continue;
+                const matches = c.matches(rel, basename(e.path));
+                // Under a folder a match named (not one it did not read), everything is protected with it.
+                if (c.paths.some((p) => e.path.startsWith(p + sep) && !coveredBy(c.unread, p))) continue;
+                // A file is as the folder holding it was walked; a folder as itself was (one not read is listed whole).
+                const reach = coveredBy(c.unread, e.dir ? e.path : dirname(e.path)) ? 'UnreadFolder' : 'ReadFolder';
+                if (reach === 'ReadFolder') seen[matches ? 'readMatch' : 'readPlain']++;
+                else if (matches) seen.unreadMatch++;
+                if (matches && rel.split('/').length > 5) seen.deepMatch++;
+                expect(coveredBy(c.paths, e.path), `${rel} (${reach}, limit ${entriesLimit})`).toBe(
+                  model.scan_protects!({ $: reach }, matches, false),
+                );
+              }
+            }
+          }
+        } finally {
+          if (locked) chmodSync(locked.path, 0o700);
+        }
+      }
+      expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
+      // The model's own reach of a folder, as the walk decides it.
+      expect((model.folder_reach!(true, true, false) as { $: string }).$).toBe('ReadFolder');
+      expect((model.folder_reach!(true, false, true) as { $: string }).$).toBe('GoneFolder');
+      for (const [within, ok] of [
+        [false, true],
+        [false, false],
+        [true, false],
+      ] as const)
+        expect((model.folder_reach!(within, ok, false) as { $: string }).$).toBe('UnreadFolder');
+    } finally {
+      setTreeScanLimits();
+      rmSync(top, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it('cross-checks committing and rolling back imports into an existing worktree', async () => {
     const model = await load('projects');

@@ -14,6 +14,7 @@ import { AgentRunError } from '../src/server/agents';
 import { withLang } from '../src/server/i18n';
 import { decodeAttachments } from '../src/server/attachments';
 import { projectRoot } from '../src/server/projectFolders';
+import { coveredBy, setTreeScanLimits } from '../src/server/treeScan';
 import { createWorktree, repoStore, snapshot } from '../src/server/workspace';
 import { TASK_LIMITS, TEAM_WORKTREE } from '../src/shared/types';
 
@@ -634,6 +635,60 @@ describe('a project’s folder in team runs', () => {
     // Its working directory stays the project's folder: nor changed, nor joined by another.
     await expect(withLang('en', () => orchestrator.applyAgentWork(rules.id, TEAM_WORKTREE))).rejects.toMatchObject({ status: 409 });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps every secret file of the project from a run, at any depth, and what it could not look through whole, saying so',
+    async () => {
+      const g = taskGroup();
+      const root = join(project, 'deep-game');
+      const deep = join(root, 'services', 'api', 'config', 'prod', 'eu');
+      mkdirSync(deep, { recursive: true });
+      mkdirSync(join(root, 'app', '[id]'), { recursive: true });
+      writeFileSync(join(root, 'README.md'), 'game\n');
+      // An ordinary folder, which the team's worktree has too (the secret files' folders it has not).
+      mkdirSync(join(root, 'src'));
+      writeFileSync(join(root, 'src', 'game.ts'), 'export {};\n');
+      writeFileSync(join(deep, '.env'), 'API_TOKEN=deep\n');
+      writeFileSync(join(root, 'app', '[id]', 'api-key.ts'), 'export {};\n');
+      store.setTaskRoot(g, await projectRoot(root));
+      // A team check too: its protected paths found by a walk of the team's worktree, cut short with the other.
+      const chat = conversation({ mode: 'relay', permission: 'edit', checks: { protectedPaths: ['*.pem'] } });
+      store.moveToGroup(chat.id, g);
+      await orchestrator.giveProjectFolder(chat.id, root);
+      const noticesOf = () =>
+        agentMessages(store.get(chat.id)!)
+          .flatMap((m) => m.parts)
+          .flatMap((p) => (p.type === 'notice' ? [p.text] : []));
+
+      await orchestrator.send(chat.id, '@Alice write the rules');
+      await finish(chat.id);
+      const first = calls.filter((c) => c.name === 'Alice').at(-1)!;
+      // Six folders down, and one a rule would read as a pattern through its nearest folder that is not.
+      expect(first.protectedPaths).toEqual(expect.arrayContaining([join(deep, '.env'), join(root, 'app')]));
+      expect(first.protectedPaths!.some((p) => p.includes('['))).toBe(false);
+      expect(noticesOf()).toEqual([]);
+
+      // A walk cut short: what it did not read is kept from the run whole, the deep secret with it, and the user is told.
+      setTreeScanLimits({ entries: 2 });
+      try {
+        await withLang('en', () => orchestrator.send(chat.id, '@Alice go on'));
+        await finish(chat.id);
+      } finally {
+        setTreeScanLimits();
+      }
+      const second = calls.filter((c) => c.name === 'Alice').at(-1)!;
+      expect(coveredBy(second.protectedPaths!, join(deep, '.env'))).toBe(true);
+      expect(coveredBy(second.protectedPaths!, join(root, 'app', '[id]', 'api-key.ts'))).toBe(true);
+      // The folders named as the user knows them, from the project's folder.
+      expect(noticesOf().join('\n')).toMatch(
+        /too large to look through for secret files: this turn cannot read the \d+ folders? not looked through \((app|services|src)/,
+      );
+      expect(noticesOf().join('\n')).toMatch(
+        /too large to look through for the team checks' protected paths: this turn cannot write in the \d+ folders? not looked through \(src\)/,
+      );
+      expect(noticesOf().join('\n')).not.toContain(root);
+    },
+  );
 
   it('brings a chat’s old folder into its team’s worktree when it moves in, leaving the old folder and the project’s as they were', async () => {
     const g = taskGroup();

@@ -1,7 +1,8 @@
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { CheckList } from '../shared/types';
 import { compilePattern, hasTextSet, isProtected, protectedPatterns, type CompiledPattern } from '../shared/checks';
+import { coverPaths, PROTECTED_PATHS_MAX, scanTree, scanTreeSync, type ScanJudge, type TreeScan } from './treeScan';
 
 /**
  * The team checks' protected paths, for a CLI to refuse writing them before it happens (each adapter in
@@ -16,6 +17,14 @@ export interface WriteGuard {
   dirs: string[];
   /** The protected paths, tidied (`tidyPattern`): gitignore-like, relative to each working directory. */
   patterns: string[];
+  /**
+   * What they match in the working directories when the turn starts, and the folders the walk did not read
+   * (protected whole), as `coverPaths()` gives them: worked out for the turn without holding the event loop
+   * (`scanGuard()`), else by `guardedNow()` itself.
+   */
+  named?: readonly string[];
+  /** The folders that walk did not read, for the user to be told. */
+  unread?: readonly string[];
 }
 
 /**
@@ -103,50 +112,65 @@ export function guardGlobs(g: WriteGuard): string[] {
 
 /**
  * Folders never looked in for what a guard matches today: git's own, and installed dependencies and
- * build caches, which can hold more entries than the walk's budget.
+ * build caches (what the team writes there is still found once it has answered).
  */
 const SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.tox', 'target', '.next', '.gradle']);
 
-/** What `guardedNow()` found for a guard: a turn asks for it more than once (Claude Code's settings and arguments). */
+/** How a working directory is walked for what the guard matches: a match named (a folder whole, if it is there), every other folder read but `SKIP`'s. */
+function judgeGuard(root: string, patterns: CompiledPattern[]): ScanJudge {
+  // Every path the walk gives starts with `root` and a separator: cut, not `relative()`, for each of its entries.
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  const slash = sep !== '/';
+  return (e, path) => {
+    if (!path.startsWith(prefix)) return 'pass';
+    const rel = slash ? path.slice(prefix.length).split(sep).join('/') : path.slice(prefix.length);
+    if (isProtected(rel, patterns)) return exists(path) ? 'name' : 'pass';
+    return e.isDirectory() && !SKIP.has(e.name) ? 'enter' : 'pass';
+  };
+}
+
+function guardPaths(g: WriteGuard, scans: { root: string; scan: TreeScan }[]): WriteGuard {
+  return {
+    ...g,
+    // A match whose path a rule would read as a pattern stays as it is: each CLI's rules leave it to the pattern's own
+    // glob, as before; never its folder whole, which the team works in. A folder not read is protected whole.
+    named: scans.flatMap(({ root, scan }) => coverPaths(root, [...scan.named, ...scan.unread], PROTECTED_PATHS_MAX, scan.named)),
+    unread: scans.flatMap(({ scan }) => scan.unread),
+  };
+}
+
+/**
+ * The guard with what it matches in its working directories now (`named`), as absolute real paths (a matching
+ * folder, not what is under it), for a CLI whose rules take only literal paths: a path made after this (a new
+ * `x.pem`) is not among them, nor a link that leads nowhere (a sandbox would put a stand-in at its target).
+ * Every folder read but `SKIP`'s, at any depth, or protected whole when the walk could not read it (`unread`);
+ * without holding the event loop. Once for a turn.
+ */
+export async function scanGuard(g: WriteGuard): Promise<WriteGuard> {
+  const patterns = compiled(g);
+  const scans = await Promise.all(realDirs(g).map(async (root) => ({ root, scan: await scanTree(root, judgeGuard(root, patterns)) })));
+  return guardPaths(g, scans);
+}
+
+/** What `guardedNow()` worked out itself for a guard `scanGuard()` had not: a turn asks for it more than once. */
 const found = new WeakMap<WriteGuard, string[]>();
 
 /**
- * What the guard matches in its working directories now, as absolute real paths (a matching folder, not
- * what is under it), for a CLI whose rules take only literal paths: a path made after this (a new
- * `x.pem`) is not among them, nor a link that leads nowhere (a sandbox would put a stand-in at its
- * target). Folder by folder, the shallow ones first, never in `SKIP`; at most `limit` paths, after
- * looking at most `budget` entries in each working directory. Worked out once for a guard.
+ * What the guard matches now (`scanGuard()`'s `named`): as the turn worked it out, or, for a guard it did not
+ * (scripts, tests), worked out here once, holding the event loop while it reads.
  */
-export function guardedNow(g: WriteGuard, limit = 200, budget = 20_000): string[] {
-  // Kept only for the usual limits: another call's limits look again.
-  const usual = limit === 200 && budget === 20_000;
-  const known = usual ? found.get(g) : undefined;
+export function guardedNow(g: WriteGuard): string[] {
+  if (g.named) return [...g.named];
+  const known = found.get(g);
   if (known) return known;
   const patterns = compiled(g);
-  const out: string[] = [];
-  for (const root of realDirs(g)) {
-    let seen = 0;
-    const queue = [root];
-    while (queue.length && out.length < limit && seen < budget) {
-      const dir = queue.shift()!;
-      let entries;
-      try {
-        entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const e of entries) {
-        if (out.length >= limit || ++seen > budget) break;
-        const path = join(dir, e.name);
-        const rel = relativeInside(root, path);
-        if (rel === undefined) continue;
-        if (isProtected(rel, patterns)) {
-          if (exists(path)) out.push(path);
-        } else if (e.isDirectory() && !e.isSymbolicLink() && !SKIP.has(e.name)) queue.push(path);
-      }
-    }
-  }
-  if (usual) found.set(g, out);
+  const out = [
+    ...(guardPaths(
+      g,
+      realDirs(g).map((root) => ({ root, scan: scanTreeSync(root, judgeGuard(root, patterns)) })),
+    ).named ?? []),
+  ];
+  found.set(g, out);
   return out;
 }
 
