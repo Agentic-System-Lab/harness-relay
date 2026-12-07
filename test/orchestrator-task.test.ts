@@ -924,15 +924,27 @@ describe('sharing a chat’s team worktree with its project', () => {
     }
     expect(existsSync(join(resolved, 'Alice.txt'))).toBe(false);
 
-    // Chat A shares its work to the shared folder; Chat B's turn then starts from the updated folder.
+    // Chat B already has its own worktree with its own file (made without conflicting on the fake's shared.txt)
+    // before Chat A shares, so Chat B's next turn exercises bringProjectIn() (applyOnto) on an existing worktree.
+    const seedB = join(project, 'seed-b');
+    mkdirSync(seedB, { recursive: true });
+    writeFileSync(join(seedB, 'bob-only.txt'), 'bob\n');
+    await orchestrator.giveProjectFolder(chatB.id, resolved, seedB);
+    const wtB = teamWorktree(chatB.id, resolved)!;
+    expect(existsSync(join(wtB.path, 'bob-only.txt'))).toBe(true);
+    expect(existsSync(join(wtB.path, 'Alice.txt'))).toBe(false);
+
+    // Chat A shares its work to the shared folder; Chat B's next turn brings the shared file into its existing worktree.
     expect(await orchestrator.shareWork(chatA.id, 'Added Alice.txt')).toMatchObject({ status: 'shared' });
     expect(existsSync(join(resolved, 'Alice.txt'))).toBe(true);
 
+    calls.length = 0;
     await orchestrator.send(chatB.id, '@Bob check shared folder');
     await finish(chatB.id);
-    const wtB = teamWorktree(chatB.id, resolved)!;
     expect(existsSync(join(wtB.path, 'Alice.txt'))).toBe(true);
+    expect(existsSync(join(wtB.path, 'bob-only.txt'))).toBe(true);
     expect(existsSync(join(wtB.path, 'Bob.txt'))).toBe(true);
     expect(existsSync(join(resolved, 'Bob.txt'))).toBe(false);
+    expect(calls.find((c) => c.name === 'Bob')!.prompt).toContain('Alice.txt');
   });
 });

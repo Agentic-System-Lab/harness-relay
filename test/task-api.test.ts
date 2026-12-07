@@ -340,6 +340,39 @@ describe('task groups API', () => {
     );
     const reopened = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Reopen' }));
     expect(reopened.task?.root).toBe(realpathSync(folder));
+
+    // Moving a chat between two projects sharing the same folder keeps its cwd and existing worktree intact.
+    const real = realpathSync(folder);
+    const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+    const settings = { mode: 'relay', rounds: 1, maxHops: 5, permission: 'edit', cwd: real };
+    const chatA = await json<Conversation>(
+      await send('POST', '/api/conversations', { title: 'Task A', agents, settings, groupId: group.id }),
+    );
+    const chatB = await json<Conversation>(
+      await send('POST', '/api/conversations', { title: 'Task B', agents, settings, groupId: other.id }),
+    );
+    // Give chatA a team worktree by moving a chat with local files into group first, or simulate via giveProjectFolder.
+    const seed = join(root, 'seed-a');
+    mkdirSync(seed);
+    writeFileSync(join(seed, 'draft.txt'), 'draft\n');
+    await orchestrator.giveProjectFolder(chatA.id, real, seed);
+    const wtBefore = store.get(chatA.id)!.worktrees['@team']!.find((w) => w.root === real)!;
+    await json(await send('PUT', `/api/conversations/${chatA.id}/group`, { groupId: other.id, confirmTask: true }));
+    const movedChatA = store.get(chatA.id)!;
+    expect(movedChatA.settings.cwd).toBe(real);
+    expect(movedChatA.worktrees['@team']!.find((w) => w.root === real)?.path).toBe(wtBefore.path);
+    expect(readFileSync(join(wtBefore.path, 'draft.txt'), 'utf8')).toBe('draft\n');
+
+    // Deleting one project (with or without ?chats=delete) leaves the sibling project sharing the folder intact.
+    const chatC = await json<Conversation>(
+      await send('POST', '/api/conversations', { title: 'Task C', agents, settings, groupId: group.id }),
+    );
+    await json(await send('DELETE', `/api/groups/${group.id}?chats=delete`));
+    expect(store.get(chatC.id)).toBeUndefined();
+    expect(store.getGroup(other.id)?.task?.root).toBe(real);
+    expect(store.get(chatB.id)?.settings.cwd).toBe(real);
+    expect(existsSync(wtBefore.path)).toBe(true);
+    expect(existsSync(join(real, '.git'))).toBe(true);
   });
 
   it('puts a chat started in the project, and one moved in, in the project’s folder, its old files in its team’s worktree; one moved out keeps it', async () => {
