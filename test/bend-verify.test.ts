@@ -459,7 +459,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       } catch {
         accepted = false;
       }
-      expect(model.may_init_project_root!(true, accepted, false, false, false)).toBe(accepted);
+      expect(model.may_init_project_root!(true, accepted, false, false)).toBe(accepted);
     }
   });
 

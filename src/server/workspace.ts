@@ -1089,7 +1089,7 @@ export async function repoRoot(dir: string): Promise<string | null> {
   // that folder's files in, and applying a result would write there. Refused.
   if (!ownsWorkTree(gitDir, top))
     throw new GitError(t().gitFailed('config', `core.worktree "${top ?? ''}" is not the repository's own folder`));
-  return realpathSync(top!);
+  return realpathSync.native(top!);
 }
 
 /**
@@ -1115,7 +1115,7 @@ export async function ensureRepo(dir: string): Promise<{ root: string; created: 
   if (existing && tooBroadRepo(existing)) throw new HttpError(400, t().repoTooBroad(existing));
   if (existing) return { root: existing, created: false };
 
-  const real = realpathSync(dir);
+  const real = realpathSync.native(dir);
   if (tooBroadForInit(real)) throw new HttpError(400, t().noAutoRepo(real));
   // A `.git` that is there but is no repository (a link an agent made, to a folder elsewhere say): git
   // init would make that folder a repository, wherever it is. Left as it is.

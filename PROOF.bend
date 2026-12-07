@@ -379,29 +379,18 @@ def Laws.rollback_preserves_the_original_file(original, staged):
 def Laws.committed_import_keeps_the_staged_file(original, staged):
   {==}
 
-def Laws.invalid_goal_never_inits_project_root(fv, rc, rt, ir):
+def Laws.invalid_goal_never_inits_project_root(fv, rc, ir):
   {==}
 
-def Laws.invalid_goal_files_never_init_project_root(gv, rc, rt, ir):
+def Laws.invalid_goal_files_never_init_project_root(gv, rc, ir):
   and_false_r(gv)
 
-def Laws.conflicting_root_never_inits_project_root(gv, fv, rt, ir):
+def Laws.conflicting_root_never_inits_project_root(gv, fv, ir):
   match gv:
     case False{}:
       {==}
     case True{}:
       and_false_r(fv)
-
-def Laws.taken_root_never_inits_project_root(gv, fv, rc, ir):
-  match gv fv rc:
-    case False{} _ _:
-      {==}
-    case True{} False{} _:
-      {==}
-    case True{} True{} True{}:
-      {==}
-    case True{} True{} False{}:
-      {==}
 
 # --- 3. Turn Orchestration, Steering, Passes & Pause ------------------------
 

@@ -300,7 +300,7 @@ import {
   worktreeHead,
 } from './workspace';
 import { currentLang, isBranchTitle, isDefaultTitle, runForAgent, t, withLang } from './i18n';
-import { sameFolder, validateAgents, validateSettings } from './validate';
+import { foldCase, sameFolder, validateAgents, validateSettings } from './validate';
 import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { realPath, writeGuard, type WriteGuard } from './writeGuard';
@@ -3868,7 +3868,7 @@ export class Orchestrator {
     }
     const moving = family.filter((id) => {
       const s = this.store.get(id)?.settings;
-      return Boolean(s && (s.cwd !== root || s.extraCwds?.length));
+      return Boolean(s && (!sameFolder(s.cwd, root) || s.extraCwds?.length));
     });
     if (moving.some((id) => this.isBusy(id) || this.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
     // Reserve every moving chat for the full async preparation + commit window so no run, settings change,
@@ -3944,7 +3944,7 @@ export class Orchestrator {
   /** Prepare only this destination, leaving a stale checkout and all unrelated roots intact until commit. */
   private async prepareProjectImport(conv: Conversation, root: string, from?: string): Promise<ProjectFolderImport> {
     const p: ProjectFolderImport = { conv, copied: false };
-    if (!from || !existsSync(from) || realOf(from) === realOf(root)) return p;
+    if (!from || !existsSync(from) || sameFolder(from, root)) return p;
     let wt = this.projectWorktree(conv, root);
     try {
       if (!wt) {
@@ -3992,10 +3992,14 @@ export class Orchestrator {
     const worktrees = join(DATA_DIR, 'worktrees');
     const group = this.store.taskGroupOf(conv.id);
     const root = group?.task?.root;
-    // Reserve sibling project threads' worktree directories now so sandboxes deny them even before their first write turn.
+    // Reserve sibling project threads' worktree directories (including other projects sharing the same folder)
+    // now so sandboxes deny them even before their first write turn.
     if (group && root) {
-      for (const th of this.store.taskThreads(group.id)) {
-        if (th.id !== conv.id) this.ensureWorktreeSlot(th.id);
+      for (const g of this.store.listGroups()) {
+        if (!g.task?.root || !sameFolder(g.task.root, root)) continue;
+        for (const th of this.store.taskThreads(g.id)) {
+          if (th.id !== conv.id) this.ensureWorktreeSlot(th.id);
+        }
       }
     }
     let theirs: string[] = [];
@@ -4031,11 +4035,12 @@ export class Orchestrator {
   private projectLocks = new Map<string, Promise<unknown>>();
 
   private inProject<T>(root: string, run: () => Promise<T>): Promise<T> {
-    const before = this.projectLocks.get(root) ?? Promise.resolve();
+    const key = foldCase(realOf(root));
+    const before = this.projectLocks.get(key) ?? Promise.resolve();
     const next = before.catch(() => undefined).then(run);
-    this.projectLocks.set(root, next);
+    this.projectLocks.set(key, next);
     const release = () => {
-      if (this.projectLocks.get(root) === next) this.projectLocks.delete(root);
+      if (this.projectLocks.get(key) === next) this.projectLocks.delete(key);
     };
     void next.then(release, release);
     return next;
@@ -5560,10 +5565,14 @@ export class Orchestrator {
    * repositories): its title and the folder it holds, or undefined when there is none. Nothing is changed.
    */
   private lockHolder(roots: string[], conv: Conversation): { title: string; root: string } | undefined {
-    const within = (a: string, b: string) => a.startsWith(b.endsWith(sep) ? b : b + sep);
+    const within = (a: string, b: string) => {
+      const fa = foldCase(a);
+      const fb = foldCase(b);
+      return fa === fb || fa.startsWith(fb.endsWith(sep) ? fb : fb + sep);
+    };
     for (const root of roots) {
       for (const [held, holder] of this.dirLocks) {
-        if (holder !== conv.id && (held === root || within(held, root) || within(root, held))) {
+        if (holder !== conv.id && (within(held, root) || within(root, held))) {
           return { title: this.store.get(holder)?.title ?? holder, root: held };
         }
       }
@@ -5631,7 +5640,11 @@ export class Orchestrator {
       if (run?.lockRoots || this.reserved.has(convId)) return true;
       if (writes && (run ? !run.ws.isolated : this.starting.has(convId))) return true;
     }
-    const within = (a: string, b: string) => a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
+    const within = (a: string, b: string) => {
+      const fa = foldCase(a);
+      const fb = foldCase(b);
+      return fa === fb || fa.startsWith(fb.endsWith(sep) ? fb : fb + sep);
+    };
     for (const held of this.dirLocks.keys()) if (within(folder, held) || within(held, folder)) return true;
     // A project's folder while a share is applied there, or its changes are brought into a chat's.
     for (const root of this.projectLocks.keys()) if (within(folder, root) || within(root, folder)) return true;

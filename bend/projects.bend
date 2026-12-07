@@ -297,11 +297,10 @@ def finish_import(original: ImportFile, staged: ImportFile, commit: Bool) -> Imp
 
 # `PUT /api/groups/:id/task` side-effect gate: mkdirSync / git init NEVER execute
 # if the goal, including its optional attachments, is invalid, or the root is unavailable.
-def may_init_project_root(goal_valid: Bool, files_valid: Bool, root_conflict: Bool, root_taken: Bool, inside_other_repo: Bool) -> Bool:
+def may_init_project_root(goal_valid: Bool, files_valid: Bool, root_conflict: Bool, inside_other_repo: Bool) -> Bool:
   Bool.and(goal_valid,
     Bool.and(files_valid,
-      Bool.and(Bool.not(root_conflict),
-        Bool.and(Bool.not(root_taken), Bool.not(inside_other_repo)))))
+      Bool.and(Bool.not(root_conflict), Bool.not(inside_other_repo))))
 
 type MessageTarget is Data:
   ToThread{}
