@@ -2381,9 +2381,11 @@ export const en: Messages = {
       menuLabel: 'Skills',
       loading: 'Loading the skills you can use…',
       failed: (detail) => `Could not load the skills: ${detail}`,
-      unknown: (names) => `${names} did not say which skills it loads by itself this time: the others are listed.`,
+      unknown: (names, count) =>
+        `${names} did not say which skills ${count > 1 ? 'they load by themselves' : 'it loads by itself'} this time: the others are listed.`,
       sources: { builtin: 'Built-in', library: 'Library', cli: "CLI's own" },
       route: (skill, name) => `/${skill} goes straight to ${name}, with no team designed`,
+      waits: (skill) => `/${skill} can be sent once the team is idle (done replying, no answer awaited, the queue sent)`,
       cancel: 'Cancel the skill',
       tag: (skill, name) => `/${skill} · ${name}`,
     },

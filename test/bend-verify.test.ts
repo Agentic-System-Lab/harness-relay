@@ -19,7 +19,7 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { byUser, exploresSuggestion, Orchestrator, relayHandsOff, runDirect, skillMayStart } from '../src/server/orchestrator';
+import { askersGoOn, byUser, exploresSuggestion, Orchestrator, relayHandsOff, runDirect, skillMayStart } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
 import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
@@ -679,6 +679,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(relayHandsOff(spoke, followUp, direct)).toBe(orchMod.relay_hands_off!(spoke, followUp, direct));
           expect(runDirect(spoke, followUp, direct)).toBe(orchMod.run_direct!(spoke, followUp, direct));
         }
+    for (const skipped of bools)
+      for (const direct of bools) expect(askersGoOn(skipped, direct)).toBe(orchMod.askers_go_on!(skipped, direct));
 
     // The orchestrator itself: a run that is one member's (a picked skill's `only`) designs no team, and has one round.
     const db = openDatabase(':memory:');
@@ -701,13 +703,30 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           agentState: {},
           worktrees: {},
         }) as Conversation;
-      for (const hasTeam of bools)
-        for (const keepTeam of bools)
-          for (const question of ['new', undefined] as const) {
-            expect(inner.designs(chat(hasTeam, 1, 'roundtable'), 'q', { only: [alice], keepTeam, question })).toBe(
-              orchMod.run_designs!(true, true, hasTeam, keepTeam, false, false, false),
-            );
-          }
+      const followUp = { id: 'r', agent: alice, text: 'earlier' };
+      for (const autoTeam of bools)
+        for (const hasTeam of bools)
+          for (const keepTeam of bools)
+            for (const scheduled of bools)
+              for (const answersPause of bools)
+                for (const hasMentions of bools) {
+                  const conv = chat(hasTeam, 1, 'roundtable');
+                  if (!autoTeam) delete conv.settings.autoTeam;
+                  if (answersPause) conv.pause = { mode: 'roundtable', askers: ['a'], rest: [], participants: ['a'], round: 1, rounds: 1 };
+                  const text = hasMentions ? '@Alice q' : 'q';
+                  // A fresh question of the user's, or (scheduled) one that is not: a schedule's, a retry, Continue.
+                  const opts = { keepTeam, ...(scheduled ? {} : { question: 'new' as const }) };
+                  const label = JSON.stringify({ autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions });
+                  // Not one member's: as `should_design_team`.
+                  expect(inner.designs(conv, text, opts), label).toBe(
+                    orchMod.run_designs!(false, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
+                  );
+                  // One member's (a picked skill's `only`, a directed follow-up): never.
+                  for (const one of [{ only: [alice] }, { followUp }])
+                    expect(inner.designs(conv, text, { ...opts, ...one }), label).toBe(
+                      orchMod.run_designs!(true, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
+                    );
+                }
       for (const rounds of [1, 3])
         for (const mode of ['roundtable', 'parallel', 'relay'] as const) {
           expect(inner.schedule(chat(true, rounds, mode), [], [alice]).rounds).toBe(Number(orchMod.run_rounds!(true, rounds)));

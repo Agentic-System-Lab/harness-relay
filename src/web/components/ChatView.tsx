@@ -1788,6 +1788,7 @@ export function ChatView({
           reviewing={reviewing}
           steering={Boolean(conv.settings.steer)}
           skipQuestion={questions.length > 0}
+          queued={Boolean(conv.queue?.length)}
           autoTeam={autoTeam}
           decisions={decisions.length}
           decisionInView={decisionInView}

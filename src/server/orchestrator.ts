@@ -126,6 +126,7 @@ import { needsPlanOpening } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
 import { cliSkillOptions, isDoctor, skillGroup } from './skillMenu';
+import { skillOf, skillRequestOf, skillTyped } from '../shared/skills';
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
@@ -679,6 +680,13 @@ export const relayHandsOff = (spoke: boolean, followUp: boolean, direct: boolean
 export const runDirect = (pickedSkill: boolean, resumed: boolean, pausedDirect: boolean): boolean =>
   pickedSkill || (resumed && pausedDirect);
 
+/**
+ * Whether the members that asked the user go on when the run resumes (`takePause`): always once answered;
+ * skipped (Continue), the others go on without them, but a direct run has no others, so its member goes on
+ * alone. Mirrors `askers_go_on` in `bend/orchestrator.bend`.
+ */
+export const askersGoOn = (skipped: boolean, direct: boolean): boolean => !skipped || direct;
+
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
 function sendFailure(err: unknown): ScheduledSend {
   if (err instanceof HttpError && (err.status === 409 || err.status === 503)) return { result: 'busy', reason: err.message };
@@ -797,8 +805,9 @@ export interface PlannerSource {
    */
   defaultModel?(p: Provider): Promise<string | undefined>;
   /**
-   * What a CLI loads by itself in `cwd` as the account's runs leave it (`NativeSetupService.recent()`): the
-   * last answer, the CLI asked only when there is none yet. For the `/` menu and the doctor's report.
+   * What a CLI loads by itself in `cwd` as the account's runs leave it (`NativeSetupService.known()`): the
+   * last answer however old, the CLI asked only when there is none yet (or what the runs leave out changed
+   * since), never again in the background. For the `/` menu and the doctor's report.
    */
   native?(p: Provider, cwd: string, account?: string, addDirs?: readonly string[]): Promise<NativeProbe>;
 }
@@ -993,7 +1002,7 @@ export function branchPause(conv: Conversation, index: number): RunPause | undef
   }
   // A skill the user picked for it: the answer is its own alone, as in the run (`Run.direct`).
   const skillQuestion = reply.usageQuestionId ? conv.messages.find((m) => m.id === reply.usageQuestionId) : undefined;
-  if (skillQuestion?.parts.some((p) => p.type === 'text' && p.skill?.agentId === askerId)) {
+  if (skillOf(skillQuestion)?.agentId === askerId) {
     return { mode, direct: true, askers: [askerId], rest: [], participants: [askerId], round: 1, rounds: 1 };
   }
   if (mode === 'relay') {
@@ -4977,10 +4986,18 @@ export class Orchestrator {
     // The edited message keeps its attached files.
     const files = target.parts.filter((p): p is AttachmentPart => p.type === 'attachment');
     if (!text && !files.length) throw new HttpError(400, t().emptyMessage);
+    // A message sent with a skill keeps it while its `/name` stays in the edited text (`skillTyped()`): to its
+    // member alone again, checked again as a new pick is (`resolveSkill()`); taken out, it is an ordinary message.
+    const was = skillOf(target);
+    const kept = was && skillTyped(text, was.name) ? await this.resolveSkill(conv, skillRequestOf(was)) : undefined;
+    if (was && skillTyped(text, was.name) && !kept) throw new HttpError(409, t().skillUnavailable);
+    // Checking it may have asked a CLI: still idle (the team may have started meanwhile)?
+    if (kept) this.getIdle(convId);
     const sourceId = followUpId(target);
     const original = sourceId && conv.messages.find((m) => m.id === sourceId);
     const source =
       original &&
+      !kept &&
       !addressedFollowUp(
         text,
         conv.agents.map((a) => a.name),
@@ -4989,6 +5006,7 @@ export class Orchestrator {
         : undefined;
     await this.start(conv, text, {
       ...(source ? { followUp: source } : {}),
+      ...(kept ? { only: [kept.agent], skill: kept.skill } : {}),
       beforePost: () => this.truncateFrom(conv, messageId, files),
       question: 'edited',
       files,
@@ -5011,8 +5029,15 @@ export class Orchestrator {
     };
     const first = agentOf(target);
     if (!first) throw new HttpError(400, t().retryAgentGone(target.agentName ?? 'agent'));
+    // A reply to a message sent with this member's skill: it answers again alone, with the skill, checked
+    // again as a new pick is (`resolveSkill()`), as the run the skill started did (`Run.direct`).
+    const asked = skillOf(conv.messages.find((m) => m.id === target.usageQuestionId));
+    const skilled = asked?.agentId === first.id ? await this.resolveSkill(conv, skillRequestOf(asked)) : undefined;
+    if (asked?.agentId === first.id && !skilled) throw new HttpError(409, t().skillUnavailable);
+    // Checking it may have asked a CLI: still idle (the team may have started meanwhile)?
+    if (skilled) this.getIdle(convId);
     const again = [first];
-    if (conv.settings.mode !== 'relay') {
+    if (conv.settings.mode !== 'relay' && !skilled) {
       for (const m of conv.messages.slice(index + 1)) {
         if (m.author.kind === 'user') break; // a later message started another run
         const a = agentOf(m);
@@ -5027,7 +5052,8 @@ export class Orchestrator {
     await this.start(conv, '', {
       beforePost: () => this.truncateFrom(conv, messageId),
       only: again,
-      ...(source?.agent.id === first.id ? { followUp: source } : {}),
+      ...(skilled ? { skill: skilled.skill } : {}),
+      ...(source?.agent.id === first.id && !skilled ? { followUp: source } : {}),
       usageQuestionId: target.usageQuestionId,
       ...(tracking ? { tracking } : {}),
     });
@@ -5314,8 +5340,9 @@ export class Orchestrator {
 
   /**
    * What a CLI loads by itself in `cwd` as the account's runs leave it, from the planner's source
-   * (`NativeSetupService.recent()`): undefined when there is no source, the CLI could not be asked, or it
-   * did not answer within `SKILL_NATIVE_WAIT_MS` (it goes on, and its answer is kept for the next time).
+   * (`NativeSetupService.known()`: the last answer, the CLI asked only when there is none): undefined when
+   * there is no source, the CLI could not be asked, or it did not answer within `SKILL_NATIVE_WAIT_MS` (it
+   * goes on, and its answer is kept for the next time).
    */
   private async nativeFor(
     p: Provider,
@@ -5361,30 +5388,28 @@ export class Orchestrator {
 
   /**
    * The message box's `/` menu: each member's skills, or in a chat with no team yet (auto team) each CLI the
-   * lead agent could choose, the lead agent's first, with what its new members would get. Asks no CLI that
-   * answered before (`recent()`); one never asked is asked once, as the lead agent's design asks it.
+   * lead agent could choose, the lead agent's first, with what the member a skill picked there would get
+   * (`skillMember()`, which `resolveSkill()` checks against: the same account, the same skills). Asks no CLI
+   * that answered before, not even in the background (`known()`); one never asked is asked once.
    */
   async skillMenu(convId: string): Promise<SkillMenu> {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     if (conv.agents.length) return { groups: await Promise.all(conv.agents.map((a) => this.memberSkills(conv, a))) };
     if (!conv.settings.autoTeam) return { groups: [] };
-    const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds);
+    // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
+    const ctx = await this.planner.context();
     const lead = this.settings.lead.provider;
     const order = [...ctx.available].sort((a, b) => Number(b === lead) - Number(a === lead));
-    return {
-      groups: order.map((p) => {
-        const native = ctx.native?.[p];
-        return skillGroup({
-          provider: p,
-          name: PROVIDER_LABEL[p],
-          doctor: t().doctorDescription,
-          library: this.librarySkills(conv, { provider: p, account: ctx.accounts?.[p]?.[0] || undefined }),
-          cli: native?.skills.map((k) => ({ name: k.name, description: k.description, source: 'cli' as const })) ?? [],
-          ...(native?.unknown ? { unknown: native.unknown } : {}),
-        });
+    const groups = await Promise.all(
+      order.map(async (p) => {
+        const member = this.newMemberOn(ctx, p);
+        const group = await this.memberSkills(conv, member);
+        const { agentId: _none, ...rest } = group;
+        return { ...rest, name: PROVIDER_LABEL[p] };
       }),
-    };
+    );
+    return { groups };
   }
 
   /**
@@ -5400,7 +5425,7 @@ export class Orchestrator {
     let sole = false;
     if (req.agentId) agent = conv.agents.find((a) => a.id === req.agentId);
     else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
-      agent = await this.skillMember(conv, req.provider);
+      agent = await this.skillMember(req.provider);
       sole = true;
     }
     if (!agent) return undefined;
@@ -5418,16 +5443,20 @@ export class Orchestrator {
   /**
    * A member on `p` for a skill picked in a chat with no team yet: the lead agent's model, effort and account
    * when it is the lead agent's CLI, else the account new members of it get and its own defaults. None when the
-   * lead agent could not choose that CLI now.
+   * lead agent could not choose that CLI now. Asks no CLI what it loads (the planner's context without a folder).
    */
-  private async skillMember(conv: Conversation, p: Provider): Promise<AgentConfig | undefined> {
+  private async skillMember(p: Provider): Promise<AgentConfig | undefined> {
     let ctx: PlannerContext;
     try {
-      ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds);
+      ctx = await this.planner.context();
     } catch {
       return undefined;
     }
-    if (!ctx.available.includes(p)) return undefined;
+    return ctx.available.includes(p) ? this.newMemberOn(ctx, p) : undefined;
+  }
+
+  /** The member a chat with no team gets on `p` for a skill (`skillMember()`), as the `/` menu lists it too. */
+  private newMemberOn(ctx: Pick<PlannerContext, 'accounts'>, p: Provider): AgentConfig {
     const lead = this.settings.lead;
     const own = p === lead.provider;
     const account = own ? lead.account : ctx.accounts?.[p]?.[0] || undefined;
@@ -5452,35 +5481,41 @@ export class Orchestrator {
 
   /**
    * The doctor's report (`DoctorCli`): each CLI the chat can use, as its members' accounts run it, and every
-   * other CLI the lead agent could choose as its new members' account would; what each loads by itself as
-   * Harness Relay runs it (the last answer, asked once when there is none), and what the tool library gives it.
+   * other CLI the lead agent could choose as the member a skill would get there (`newMemberOn()`); what each
+   * loads by itself as Harness Relay runs it (the last answer, asked once when there is none: `known()`), and
+   * what the tool library gives its members, each with the tools the team editor gave it (all they get).
    */
   private async doctorClis(conv: Conversation): Promise<DoctorCli[]> {
     const { cwd, extraCwds = [] } = conv.settings;
     let ctx: PlannerContext | undefined;
     try {
-      ctx = await this.planner.context(cwd, extraCwds);
+      ctx = await this.planner.context();
     } catch {
       ctx = undefined;
     }
-    const pairs = new Map<string, { provider: Provider; account: string; members: string[] }>();
+    const pairs = new Map<string, { provider: Provider; account: string; members: AgentConfig[] }>();
     for (const a of conv.agents) {
       const account = this.settings.resolveAccount(a.provider, a.account);
       const key = `${a.provider}\0${account}`;
       const pair = pairs.get(key) ?? { provider: a.provider, account, members: [] };
-      pair.members.push(a.name);
+      pair.members.push(a);
       pairs.set(key, pair);
     }
     for (const p of ctx?.available ?? []) {
       if ([...pairs.values()].some((x) => x.provider === p)) continue;
-      const account = this.settings.resolveAccount(p, ctx?.accounts?.[p]?.[0] || undefined);
+      const account = this.settings.resolveAccount(p, this.newMemberOn(ctx!, p).account);
       pairs.set(`${p}\0${account}`, { provider: p, account, members: [] });
     }
     return Promise.all(
       [...pairs.values()].map(async ({ provider, account, members }) => {
         const native = await this.nativeFor(provider, cwd, account || undefined, extraCwds);
         const run = this.settings.runNative(provider, account || undefined, conv.settings.permission);
-        const library = this.settings.tools.forAgent({ provider });
+        // What the library gives them: each member's own tools, all of it; a CLI with no member here, its defaults.
+        const given = (members.length ? members : [{ provider, account: account || undefined }]).map((m) => ({
+          tools: this.settings.tools.forAgent(m),
+          skills: this.librarySkills(conv, m).map((k) => k.name),
+        }));
+        const union = <T>(lists: T[][]): T[] => [...new Set(lists.flat())];
         const fileBytes: Record<string, number> = {};
         for (const f of native.probe?.memory.slice(0, 60) ?? []) {
           try {
@@ -5502,17 +5537,17 @@ export class Orchestrator {
           provider,
           account,
           accountLabel: this.settings.accountLabel(provider, account) || (account ? account : 'default'),
-          members,
+          members: members.map((m) => m.name),
           ...(native.probe ? { setup: native.probe } : {}),
           ...(problem ? { problem } : {}),
           nativeOff: run.nativeOff,
           nativeItems: run.nativeItems,
           nativeOn: run.nativeOn,
           library: {
-            mcpServers: library.mcpServers.map((m) => m.name),
-            skills: this.librarySkills(conv, { provider, account: account || undefined }).map((k) => k.name),
-            memoryChars: library.memory?.length ?? 0,
-            relayGroups: library.relayGroups,
+            mcpServers: union(given.map((g) => g.tools.mcpServers.map((m) => m.name))),
+            skills: union(given.map((g) => g.skills)),
+            memoryChars: Math.max(...given.map((g) => g.tools.memory?.length ?? 0)),
+            relayGroups: union(given.map((g) => [...g.tools.relayGroups])),
           },
           fileBytes,
         };
@@ -8564,7 +8599,9 @@ export class Orchestrator {
       const agent = byId(r.agentId);
       return agent ? [{ agent, handedBy: r.handedBy }] : [];
     });
-    const first = [...(skip ? [] : askers.map((agent) => ({ agent }))), ...rest];
+    // Skipped, the others go on without the askers; a skill's run (`direct`) has no others: its member goes on,
+    // alone, without the answer, rather than the whole team starting afresh (`askersGoOn()`).
+    const first = [...(askersGoOn(skip, Boolean(pause.direct)) ? askers.map((agent) => ({ agent })) : []), ...rest];
     if (!first.length && (pause.mode === 'relay' || pause.round >= pause.rounds)) return {};
     const participants = pause.participants.flatMap((id) => byId(id) ?? []);
     return {
@@ -9103,8 +9140,12 @@ export class Orchestrator {
         taskReadSeq = tasked?.readSeq;
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
-        // A skill the user picked for this member, in a message it has not seen: how to use it (the doctor's report too).
-        const pickedSkill = delta.findLast((m) => m.author.kind === 'user')?.parts.find((p) => p.type === 'text')?.skill;
+        // A skill the user picked for this member, in a message it has not seen: how to use it (the doctor's report
+        // too). Only in the run the skill started (`run.direct`): a later run's fresh session that reads that
+        // message again among the history is not told to use it again.
+        const pickedSkill = run.direct
+          ? delta.findLast((m) => m.author.kind === 'user')?.parts.find((p) => p.type === 'text')?.skill
+          : undefined;
         const skillNote = pickedSkill?.agentId === agent.id ? await this.skillNote(conv, agent, pickedSkill) : undefined;
         prompt = buildTurnPrompt(
           conv,

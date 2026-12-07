@@ -2,7 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { doctorReport, doctorSection, skillSection, tokensOf, type DoctorCli } from '../src/server/doctor';
 import { cliSkillOptions, isDoctor, skillGroup } from '../src/server/skillMenu';
 import { DOCTOR_SKILL, SKILL_MENU_LIMITS, type SkillMenuGroup } from '../src/shared/types';
-import { emptyMenu, insertSkill, skillRequest, skillRows, skillTyped, slashToken, targetGroups, truncate } from '../src/web/skills';
+import { skillOf, skillRequestOf } from '../src/shared/skills';
+import {
+  emptyMenu,
+  insertSkill,
+  skillMatch,
+  skillRequest,
+  skillRows,
+  skillsAllowed,
+  skillTyped,
+  slashToken,
+  targetGroups,
+  truncate,
+  withoutSkill,
+} from '../src/web/skills';
 
 const group = (over: Partial<SkillMenuGroup> & Pick<SkillMenuGroup, 'name'>): SkillMenuGroup => ({
   provider: 'claude',
@@ -11,14 +24,49 @@ const group = (over: Partial<SkillMenuGroup> & Pick<SkillMenuGroup, 'name'>): Sk
 });
 
 describe('the / menu (web)', () => {
-  it('finds a / at the start of the message or after a space, never inside a path', () => {
+  it('finds a / only where it starts the message, or follows the @mentions it starts with', () => {
     expect(slashToken('/')).toEqual({ start: 0, query: '' });
     expect(slashToken('/harn')).toEqual({ start: 0, query: 'harn' });
-    expect(slashToken('please /pd')).toEqual({ start: 7, query: 'pd' });
-    expect(slashToken('看一下\n/pd')).toEqual({ start: 4, query: 'pd' });
+    expect(slashToken('  /harn')).toEqual({ start: 2, query: 'harn' });
+    expect(slashToken('@Bob /pd')).toEqual({ start: 5, query: 'pd' });
+    expect(slashToken('@Bob @Alice\n/')).toEqual({ start: 12, query: '' });
+    // Anywhere else a / is text: Enter sends the message (`ls /` is not a pick of the first skill).
+    expect(slashToken('ls /')).toBeUndefined();
+    expect(slashToken('please /pd')).toBeUndefined();
+    expect(slashToken('看一下\n/pd')).toBeUndefined();
+    expect(slashToken('@Bob look at /d')).toBeUndefined();
+    expect(slashToken('@Bob/d')).toBeUndefined();
     expect(slashToken('src/web')).toBeUndefined();
     expect(slashToken('/pdf form.pdf')).toBeUndefined();
+    expect(slashToken('/usr/bin')).toBeUndefined();
     expect(slashToken('https://example.com/a')).toBeUndefined();
+  });
+
+  it('matches what is typed against the start of a skill name or of one of its parts', () => {
+    expect(skillMatch(DOCTOR_SKILL, '')).toBe(0);
+    expect(skillMatch(DOCTOR_SKILL, 'HAR')).toBe(0);
+    expect(skillMatch(DOCTOR_SKILL, 'doc')).toBe('harness-relay-'.length);
+    expect(skillMatch(DOCTOR_SKILL, 'relay-doc')).toBe('harness-'.length);
+    expect(skillMatch('pdf_tools:merge.v2', 'merge')).toBe('pdf_tools:'.length);
+    expect(skillMatch('pdf_tools:merge.v2', 'v2')).toBe('pdf_tools:merge.'.length);
+    // Not from the middle of a part: a message ending in `/d`, `/re` or `/or` lists no doctor for it.
+    expect(skillMatch(DOCTOR_SKILL, 'tor')).toBe(-1);
+    expect(skillMatch(DOCTOR_SKILL, 'or')).toBe(-1);
+    expect(skillMatch('pdf', 'df')).toBe(-1);
+  });
+
+  it('lets a skill be picked and sent only while the team is idle and nothing waits', () => {
+    const idle = {
+      running: false,
+      commandRunning: false,
+      locked: false,
+      held: false,
+      reviewing: false,
+      waitingAnswer: false,
+      queued: false,
+    };
+    expect(skillsAllowed(idle)).toBe(true);
+    for (const key of Object.keys(idle) as (keyof typeof idle)[]) expect(skillsAllowed({ ...idle, [key]: true })).toBe(false);
   });
 
   it('cuts a description to the menu length with …, never halving a character', () => {
@@ -50,6 +98,8 @@ describe('the / menu (web)', () => {
       'pdf@Alice',
     ]);
     expect(skillRows(groups, 'PDF').map((r) => r.skill.name)).toEqual(['notes-pdf', 'pdf']);
+    expect(skillRows(groups, 'not').map((r) => r.skill.name)).toEqual(['notes-pdf']);
+    expect(skillRows(groups, 'df')).toEqual([]);
     expect(skillRows(groups, 'zzz')).toEqual([]);
   });
 
@@ -65,11 +115,34 @@ describe('the / menu (web)', () => {
 
   it('puts the picked name in place of what was typed, and knows while it stays', () => {
     expect(insertSkill('/har', 4, DOCTOR_SKILL)).toEqual({ text: `/${DOCTOR_SKILL} `, caret: DOCTOR_SKILL.length + 2 });
-    expect(insertSkill('check /p now', 8, 'pdf')).toEqual({ text: 'check /pdf now', caret: 11 });
+    expect(insertSkill('@Bob /p now', 7, 'pdf')).toEqual({ text: '@Bob /pdf now', caret: 10 });
     expect(skillTyped('/pdf form', 'pdf')).toBe(true);
     expect(skillTyped('see /pdf', 'pdf')).toBe(true);
     expect(skillTyped('/pdfs', 'pdf')).toBe(false);
     expect(skillTyped('a/pdf', 'pdf')).toBe(false);
+  });
+
+  it('takes out only the picked /name, never a path that starts with the same letters', () => {
+    expect(withoutSkill(`/${DOCTOR_SKILL} `, DOCTOR_SKILL)).toBe('');
+    expect(withoutSkill(`@Bob /${DOCTOR_SKILL} trim my setup`, DOCTOR_SKILL)).toBe('@Bob trim my setup');
+    expect(withoutSkill('/pdf convert /pdfs/a.pdf', 'pdf')).toBe('convert /pdfs/a.pdf');
+    expect(withoutSkill('convert /pdfs/a.pdf /pdf', 'pdf')).toBe('convert /pdfs/a.pdf');
+    expect(withoutSkill('nothing here', 'pdf')).toBe('nothing here');
+  });
+
+  it('reads the skill a sent message carries, and asks for it again for the same member', () => {
+    const skill = { name: 'pdf', source: 'library' as const, agentId: 'a', agentName: 'Alice' };
+    const message = {
+      id: 'm',
+      author: { kind: 'user' as const },
+      createdAt: 0,
+      status: 'done' as const,
+      parts: [{ type: 'text' as const, text: '/pdf', skill }],
+    };
+    expect(skillOf(message)).toEqual(skill);
+    expect(skillOf({ ...message, parts: [{ type: 'text', text: 'plain' }] })).toBeUndefined();
+    expect(skillOf(undefined)).toBeUndefined();
+    expect(skillRequestOf(skill)).toEqual({ name: 'pdf', source: 'library', agentId: 'a' });
   });
 
   it("sends the member's id, or in a chat with no team the CLI", () => {

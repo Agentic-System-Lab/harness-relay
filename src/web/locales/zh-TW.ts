@@ -2409,10 +2409,12 @@ export const zhTW = {
       loading: '正在讀取可用的技能⋯',
       failed: (detail: string) => `讀不到技能清單：${detail}`,
       /** A CLI that did not say which skills it loads by itself: only the others are listed. */
-      unknown: (names: string) => `${names} 這次沒說自帶哪些技能，先列出其他技能。`,
+      unknown: (names: string, _count: number) => `${names} 這次沒說自帶哪些技能，先列出其他技能。`,
       sources: { builtin: '內建', library: '技能庫', cli: 'CLI 自帶' } as Record<'builtin' | 'library' | 'cli', string>,
       /** Above the box once a skill is picked: who answers it, with no team designed. */
       route: (skill: string, name: string) => `/${skill} 直接交給 ${name}，不經首席成員組隊`,
+      /** The team got busy meanwhile (an automation, another browser, a question): the picked skill waits, unsent. */
+      waits: (skill: string) => `/${skill} 要等團隊閒下來才能送出（回覆完、沒有在等你回答、佇列已送出）`,
       cancel: '取消技能',
       /** Under a sent message that picked a skill. */
       tag: (skill: string, name: string) => `/${skill} · ${name}`,

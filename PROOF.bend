@@ -591,6 +591,15 @@ def Laws.resumed_direct_run_stays_direct(ps):
     case False{}:
       {==}
 
+def Laws.answered_askers_go_on(d):
+  {==}
+
+def Laws.skipped_direct_member_goes_on_alone():
+  {==}
+
+def Laws.skipped_team_askers_wait():
+  {==}
+
 # --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 def Laws.sandbox_denial_never_team_failure():

@@ -198,3 +198,9 @@ def relay_hands_off(spoke: Bool, follow_up: Bool, direct: Bool) -> Bool:
 # the user (`RunPause.direct`), so its answer stays that member's alone.
 def run_direct(picked_skill: Bool, resumed: Bool, paused_direct: Bool) -> Bool:
   Bool.or(picked_skill, Bool.and(resumed, paused_direct))
+
+# Whether the members that asked the user go on when the run resumes (`askersGoOn()`, `takePause`): always
+# once answered; skipped (Continue, nothing posted) the others go on without them, but a direct run (a picked
+# skill's, `RunPause.direct`) has no others, so its member goes on alone rather than the whole team afresh.
+def askers_go_on(skipped: Bool, direct: Bool) -> Bool:
+  Bool.or(Bool.not(skipped), direct)

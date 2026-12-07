@@ -43,6 +43,11 @@ test.describe('skills picked with /', () => {
     // Escape closes it; typing on opens it again.
     await composer(page).press('Escape');
     await expect(menu).toHaveCount(0);
+    // A / anywhere but the message's start (or after its @mentions) is text: no menu, so Enter would send it.
+    await composer(page).fill('ls /');
+    await expect(menu).toHaveCount(0);
+    await composer(page).fill('@Bob look at /d');
+    await expect(menu).toHaveCount(0);
 
     // A message for Bob lists Bob's skills alone.
     await composer(page).fill('@Bob /har');

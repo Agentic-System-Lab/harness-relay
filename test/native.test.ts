@@ -688,6 +688,50 @@ printf '{"cwd": "%s", "skills": [{"name": "run-%s", "description": ""}]}' "$PWD"
     },
   );
 
+  posixIt(
+    'gives the / menu and the doctor the last answer however old, never asking again in the background, but when what is left out changed',
+    async () => {
+      const bin = join(root, 'known-grok');
+      writeFileSync(bin, COUNTING_GROK, { mode: 0o755 });
+      const settings = new SettingsStore(openDatabase(':memory:'));
+      settings.update('grok', { bin });
+      settings.setAgentHome(join(root, 'known-homes'));
+      const service = new NativeSetupService(settings);
+      const skill = async (p: Promise<{ skills: { name: string }[] }>) => (await p).skills.map((x) => x.name);
+      const runs = () => readFileSync(join(settings.accountHome('grok')!, 'runs'), 'utf8').trim();
+      const real = Date.now.bind(Date);
+      let shift = 0;
+      const now = vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
+      try {
+        // None yet: it waits for the CLI, once.
+        expect(await skill(service.known('grok', root))).toEqual(['run-1']);
+        // An hour later: the same answer, and no question in the background (recent() would ask).
+        shift = 3_600_000;
+        expect(await skill(service.known('grok', root))).toEqual(['run-1']);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(runs()).toBe('1');
+        // What the runs leave out changed: the old answer no longer fits, so it is asked again (twice: as is,
+        // and as Harness Relay's runs start it).
+        settings.updateAccount('grok', '', { nativeOff: ['skills'] });
+        const changed = await service.known('grok', root);
+        expect(changed.nativeOff).toEqual(['skills']);
+        const asked = Number(runs());
+        expect(asked).toBeGreaterThan(1);
+        // Kept again, however old.
+        shift = 7_200_000;
+        await service.known('grok', root);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(Number(runs())).toBe(asked);
+        // Another question elsewhere (Settings' Ask, a design) refreshes what it gives.
+        await service.get('grok', root, true);
+        expect(Number(runs())).toBeGreaterThan(asked);
+        expect((await service.known('grok', root)).skills).not.toEqual(changed.skills);
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
   it('puts problems into words in the language of each request, not when the answer is cached', () => {
     const probe = {
       provider: 'codex' as const,

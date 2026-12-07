@@ -535,6 +535,16 @@ law resumed_direct_run_stays_direct:
   for ps: Bool
   {Orch.run_direct(ps, True{}, True{}) == True{} : Bool}
 
+law answered_askers_go_on:
+  for d: Bool
+  {Orch.askers_go_on(False{}, d) == True{} : Bool}
+
+law skipped_direct_member_goes_on_alone:
+  {Orch.askers_go_on(True{}, True{}) == True{} : Bool}
+
+law skipped_team_askers_wait:
+  {Orch.askers_go_on(True{}, False{}) == False{} : Bool}
+
 # --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 law sandbox_denial_never_team_failure:

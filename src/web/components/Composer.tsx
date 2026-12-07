@@ -9,7 +9,17 @@ import { enterSends, isTouchScreen, restoredText } from '../chat';
 import { useT } from '../i18n';
 import { PROVIDER_COLOR, initials } from '../util';
 import { insertTranscript } from '../voice';
-import { insertSkill, skillRequest, skillRows, skillTyped, slashToken, targetGroups, type SkillRow } from '../skills';
+import {
+  insertSkill,
+  skillRequest,
+  skillRows,
+  skillsAllowed,
+  skillTyped,
+  slashToken,
+  targetGroups,
+  withoutSkill,
+  type SkillRow,
+} from '../skills';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { VoiceButton } from './VoiceInput';
 
@@ -56,6 +66,8 @@ interface Props {
   attachFile?: { file: File; token: number };
   /** An agent asked the user something: Continue lets the team go on without the answer. */
   skipQuestion?: boolean;
+  /** Messages wait in the queue: no skill is picked or sent until they are (`skillsAllowed()`). */
+  queued?: boolean;
   /** The lead agent designs a team for each new question: asking the whole team means a new team. */
   autoTeam?: boolean;
   /** Cards waiting for the user's decision (sending, an approval, the browser handed over): the reminder above the box. */
@@ -91,6 +103,7 @@ export function Composer({
   restore,
   attachFile,
   skipQuestion = false,
+  queued = false,
   autoTeam = false,
   decisions = 0,
   decisionInView = false,
@@ -170,8 +183,9 @@ export function Composer({
   const query = token?.[2]?.toLowerCase() ?? '';
   const options = token && !dismissed ? agents.filter((a) => a.name.toLowerCase().startsWith(query)) : [];
 
-  // The `/` menu: only in an idle chat (a skill goes now, to one member), never with a question waiting.
-  const skillsOpen = Boolean(loadSkills) && !running && !commandRunning && !locked && !held && !reviewing && !skipQuestion;
+  // The `/` menu: only in an idle chat (a skill goes now, to one member), never with a question or the queue waiting.
+  const skillsOpen =
+    Boolean(loadSkills) && skillsAllowed({ running, commandRunning, locked, held, reviewing, waitingAnswer: skipQuestion, queued });
   const slash = skillsOpen && !dismissed && !options.length ? slashToken(text.slice(0, caret)) : undefined;
   const agentsKey = agents.map((a) => `${a.id}:${a.name}`).join('\0');
   const [skills, setSkills] = useState<{ key: string; at: number; menu?: SkillMenu; error?: string }>();
@@ -195,10 +209,12 @@ export function Composer({
       });
   }, [wantsSkills, agentsKey, loadSkills, skills]);
   useEffect(() => () => loading.current?.abort(), []);
-  // A picked skill lasts while its `/name` stays in the box, and while a skill can be sent.
+  // A picked skill lasts while its `/name` stays in the box. When the team starts meanwhile (an automation, a
+  // background job, another browser), it waits: never sent as an ordinary message, queued or steered.
   useEffect(() => {
-    if (chosen && (!skillTyped(text, chosen.skill.name) || !skillsOpen)) setChosen(undefined);
-  }, [text, chosen, skillsOpen]);
+    if (chosen && !skillTyped(text, chosen.skill.name)) setChosen(undefined);
+  }, [text, chosen]);
+  const skillWaits = Boolean(chosen) && !skillsOpen;
   const menuSkills = skills?.key === agentsKey ? skills.menu : undefined;
   // Only the skills of the member the message is for: one it @mentions, or the one a follow-up goes to.
   const mentioned =
@@ -241,7 +257,7 @@ export function Composer({
     });
   };
   const dropSkill = () => {
-    if (chosen) setText((cur) => cur.replace(`/${chosen.skill.name} `, '').replace(`/${chosen.skill.name}`, ''));
+    if (chosen) setText((cur) => withoutSkill(cur, chosen.skill.name));
     setChosen(undefined);
     requestAnimationFrame(() => ref.current?.focus());
   };
@@ -282,7 +298,8 @@ export function Composer({
 
   // While the team replies (or its design waits), a message waits for the next turn: sending is always fine.
   // A dropped folder still being read is sent once it is: Send waits for it.
-  const canSend = (text.trim().length > 0 || files.length > 0) && !preparing && !files.some((f) => f.reading) && !held;
+  // A picked skill waiting for the team (`skillWaits`) is not sent until it can be, or the user cancels it.
+  const canSend = (text.trim().length > 0 || files.length > 0) && !preparing && !files.some((f) => f.reading) && !held && !skillWaits;
 
   /** Run one send (or Continue) at a time. */
   const once = async (fn: () => Promise<void>) => {
@@ -401,7 +418,9 @@ export function Composer({
         <div className="composer-context">
           {chosen && reminder !== 'full' ? (
             <div className="follow-up-route">
-              <span role="status">{t.composer.skills.route(chosen.skill.name, chosen.group.name)}</span>
+              <span role="status">
+                {skillWaits ? t.composer.skills.waits(chosen.skill.name) : t.composer.skills.route(chosen.skill.name, chosen.group.name)}
+              </span>
               <span aria-hidden>·</span>
               <button type="button" className="route-choice" disabled={preparing} onClick={dropSkill}>
                 {t.composer.skills.cancel}
@@ -498,7 +517,7 @@ export function Composer({
           )}
           {skillMenuOpen && unknownSkills.length > 0 && (
             <li className="skill-menu-note muted small" aria-disabled>
-              {t.composer.skills.unknown(unknownSkills.join(t.common.listSeparator))}
+              {t.composer.skills.unknown(unknownSkills.join(t.common.listSeparator), unknownSkills.length)}
             </li>
           )}
         </ul>
