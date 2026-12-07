@@ -2538,6 +2538,8 @@ export const en: Messages = {
       confidenceHint: 'Below this threshold (or on abstain), the decision automatically escalates to the lead agent.',
       gatesTitle: 'Where to use it',
       gates: {
+        firstQuestion:
+          'Blank auto-team first question (fast-path simple questions with the lead member alone, using compact recent/similar history)',
         keepTeam: 'Auto team follow-ups (skip team redesign when clearly continuing with the current team)',
         approval: 'Approve for me triage (fast-approve clearly safe actions; escalate anything risky or ambiguous)',
         grouping: 'Sidebar auto-grouping (chat titles still use the lead agent)',

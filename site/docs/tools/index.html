@@ -934,8 +934,9 @@
               <li><b>Laya Typed Decisions</b> (<code>convaiinnovations/laya-typed-decisions</code>, ModernBERT-large 421M) — tuned for agent workflow decisions.</li>
               <li><b>THX-01</b> (<code>doofz/THX-01</code>, 322M) — lightweight edge/local SystemOne model.</li>
             </ul>
-            <p>You can toggle each of the five decision gates individually:</p>
+            <p>You can toggle each of the six decision gates individually:</p>
             <ul>
+              <li><b>Blank auto-team first question</b>: uses compact BM25-similar and recent chat history (up to 5 examples) to fast-path simple, self-contained first questions directly to the lead member alone, skipping team design probes and the planning turn.</li>
               <li><b>Auto team follow-ups</b>: keeps the existing team directly when a follow-up clearly continues the current task, skipping account/tool probes and the lead CLI turn.</li>
               <li><b>Approve for me triage</b>: fast-approves clearly safe, in-scope requests and escalates anything destructive, risky or ambiguous (publish/push/grant guardrails remain enforced).</li>
               <li><b>Sidebar auto-grouping</b>: sorts new conversations into your sidebar groups (chat titles still use the lead agent).</li>

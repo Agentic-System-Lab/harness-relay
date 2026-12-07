@@ -5,11 +5,13 @@ import { openDatabase } from '../src/server/db';
 import {
   askDecision,
   decideApproval,
+  decideFirstQuestionSolo,
   decideGroup,
   decideKeepTeam,
   decideLeadReviewNeeded,
   decideRoundContinue,
   normalizeAnswer,
+  selectFirstQuestionExamples,
   testDecisionEndpoint,
   type DecisionDeps,
 } from '../src/server/decisionModel';
@@ -450,5 +452,41 @@ describe('decisionModel', () => {
     expect(badPreset.status).toBe(400);
 
     db.close();
+  });
+
+  it('selects BM25-similar + recent history examples and fast-paths simple first questions', async () => {
+    const candidates = [
+      { question: 'Refactor the authentication middleware and add OAuth PKCE', teamSummary: '2-agent relay (Coder, Reviewer)' },
+      { question: 'Translate this paragraph to English', teamSummary: 'solo (Claude)' },
+      { question: 'Debug SQLite lock contention in store.ts', teamSummary: '2-agent relay (Claude, Codex)' },
+      { question: 'Translate the release notes into Japanese', teamSummary: 'solo (Claude)' },
+      { question: 'Audit sandbox escape vectors on Linux', teamSummary: '3-agent parallel (Claude, Codex, Grok)' },
+      { question: 'Explain how TypeScript satisfies works', teamSummary: 'solo (Claude)' },
+    ];
+    const picked = selectFirstQuestionExamples('Translate this email into English', candidates, 5);
+    expect(picked).toHaveLength(5);
+    // Both translation examples should be ranked at the front by BM25
+    expect(picked[0]!.question).toContain('Translate');
+    expect(picked[1]!.question).toContain('Translate');
+
+    let seenState = '';
+    const deps = mockDeps((_url, init) => {
+      const body = JSON.parse(init.body ?? '{}') as { state: string };
+      seenState = body.state;
+      return {
+        status: 200,
+        body: { answers: { first_team: { choice: 'lead_alone', probability: 0.92, abstain: false } } },
+      };
+    });
+    const cfg: DecisionModelSettings = { backend: 'systemone', url: 'http://127.0.0.1:8000', minConfidence: 0.85 };
+    const decision = await decideFirstQuestionSolo(
+      cfg,
+      { question: 'Translate this email into English', examples: picked },
+      undefined,
+      deps,
+    );
+    expect(decision).toBe('lead_alone');
+    expect(seenState).toContain('Past chats and chosen teams:');
+    expect(seenState).toContain('solo (Claude)');
   });
 });

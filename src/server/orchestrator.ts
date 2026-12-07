@@ -207,7 +207,15 @@ import {
 import { endpointModel } from './backends';
 import { checkModel } from './modelCheck';
 import { REVIEWER_BRIEFING, REVIEW_SCHEMA, buildReviewPrompt, hasNewReplies, parseReviewReply, reviewMaterial } from './reviewer';
-import { decideApproval, decideKeepTeam, decideLeadReviewNeeded, decideRoundContinue } from './decisionModel';
+import {
+  decideApproval,
+  decideFirstQuestionSolo,
+  decideKeepTeam,
+  decideLeadReviewNeeded,
+  decideRoundContinue,
+  selectFirstQuestionExamples,
+  type FirstQuestionExample,
+} from './decisionModel';
 import {
   APPROVAL_REVIEWER_BRIEFING,
   APPROVAL_REVIEW_LIMITS,
@@ -5191,6 +5199,26 @@ export class Orchestrator {
     };
   }
 
+  /** Compact recent chats (first user question + adopted team) for the blank-chat decision gate. */
+  private recentTeamExamples(excludeConvId: string, limit = 30): FirstQuestionExample[] {
+    const out: FirstQuestionExample[] = [];
+    for (const summary of this.store.list(() => false)) {
+      if (out.length >= limit) break;
+      if (summary.id === excludeConvId) continue;
+      const c = this.store.get(summary.id);
+      if (!c || !c.agents.length) continue;
+      const firstUser = c.messages.find((m) => m.author.kind === 'user' && !m.suggested && textOf(m).trim());
+      const hasAgentReply = c.messages.some((m) => m.author.kind === 'agent' && m.status === 'done');
+      if (!firstUser || !hasAgentReply) continue;
+      const teamSummary =
+        c.agents.length === 1
+          ? `solo (${c.agents[0]!.name})`
+          : `${c.agents.length}-agent ${c.settings.mode} (${c.agents.map((a) => a.name).join(', ')})`;
+      out.push({ question: textOf(firstUser), teamSummary });
+    }
+    return out;
+  }
+
   /** The chat's team becomes `member` alone (the lead member alone, `leadAlone()`), or none again. */
   private setSoleMember(conv: Conversation, member: AgentConfig | undefined): void {
     conv.agents = member ? [member] : [];
@@ -5255,8 +5283,9 @@ export class Orchestrator {
     let resume: Schedule | undefined;
     let tracking: TrackedRun | undefined;
     try {
-      if (planning && !opts.checkPlan && !opts.designSchedule && conv.agents.length > 0 && text.trim()) {
-        const keepDecision = await decideKeepTeam(this.settings.decisionModel(), {
+      const decCfg = this.settings.decisionModel();
+      if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && conv.agents.length > 0 && text.trim()) {
+        const keepDecision = await decideKeepTeam(decCfg, {
           question: text,
           agents: conv.agents,
           mode: conv.settings.mode,
@@ -5267,6 +5296,24 @@ export class Orchestrator {
         }
         if (this.closing) throw new HttpError(503, t().shuttingDown);
         if (keepDecision === 'keep') planning = false;
+      } else if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !sole && conv.agents.length === 0 && text.trim()) {
+        const examples = selectFirstQuestionExamples(text, this.recentTeamExamples(convId));
+        const firstDecision = await decideFirstQuestionSolo(decCfg, { question: text, examples });
+        if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
+          throw new HttpError(404, t().conversationNotFound);
+        }
+        if (this.closing) throw new HttpError(503, t().shuttingDown);
+        if (firstDecision === 'lead_alone') {
+          const fastSole = await this.leadAlone(conv);
+          if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
+            throw new HttpError(404, t().conversationNotFound);
+          }
+          if (this.closing) throw new HttpError(503, t().shuttingDown);
+          if (fastSole) {
+            this.setSoleMember(conv, fastSole);
+            planning = false;
+          }
+        }
       }
       if (planning) this.designing.add(convId);
       const ws = await this.prepareWorkspace(conv);

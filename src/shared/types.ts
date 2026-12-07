@@ -5003,7 +5003,7 @@ export type LabMode = (typeof LAB_MODES)[number];
 export const DECISION_BACKENDS = ['off', 'systemone'] as const;
 export type DecisionBackend = (typeof DECISION_BACKENDS)[number];
 
-export const DECISION_GATES = ['keepTeam', 'approval', 'grouping', 'leadReview', 'passGate'] as const;
+export const DECISION_GATES = ['firstQuestion', 'keepTeam', 'approval', 'grouping', 'leadReview', 'passGate'] as const;
 export type DecisionGate = (typeof DECISION_GATES)[number];
 
 export const DEFAULT_DECISION_CONFIDENCE = 0.85;

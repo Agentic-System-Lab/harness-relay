@@ -1,3 +1,4 @@
+import { rankNotes } from '../shared/memory';
 import {
   DEFAULT_DECISION_CONFIDENCE,
   PROVIDER_LABEL,
@@ -297,6 +298,84 @@ export async function decideKeepTeam(
   const ans = res?.answers.team_action;
   if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
   return ans.value === 'keep' ? 'keep' : 'redesign';
+}
+
+// --- Gate 1b: Blank Auto-Team First Question Fast-Path ---------------------------------------
+
+export interface FirstQuestionExample {
+  question: string;
+  teamSummary: string;
+}
+
+export interface FirstQuestionInput {
+  question: string;
+  examples?: readonly FirstQuestionExample[];
+}
+
+/**
+ * Picks up to `limit` (default 5) compact historical examples: up to 3 most similar via BM25
+ * (`rankNotes`), then filled with the most recent remaining examples to stay well inside
+ * System 1 encoder context limits (512–1024 tokens).
+ */
+export function selectFirstQuestionExamples(
+  question: string,
+  candidates: readonly FirstQuestionExample[],
+  limit = 5,
+): FirstQuestionExample[] {
+  if (!candidates.length || limit <= 0) return [];
+  const indexed = candidates.map((c, i) => ({ text: c.question, idx: i, item: c }));
+  const ranked = rankNotes(indexed, question).slice(0, Math.min(3, limit));
+  const picked = new Set(ranked.map((r) => r.note.idx));
+  const out: FirstQuestionExample[] = ranked.map((r) => r.note.item);
+  for (const c of indexed) {
+    if (out.length >= limit) break;
+    if (picked.has(c.idx)) continue;
+    picked.add(c.idx);
+    out.push(c.item);
+  }
+  return out;
+}
+
+/**
+ * On the very first question of a blank Auto Team chat (`conv.agents.length === 0`), decides
+ * whether it is a simple, self-contained question that can run immediately with `leadAlone()`,
+ * skipping team design probes and the lead planning CLI turn. Strictly fail-closed.
+ */
+export async function decideFirstQuestionSolo(
+  cfg: DecisionModelSettings | undefined,
+  input: FirstQuestionInput,
+  signal?: AbortSignal,
+  deps: DecisionDeps = defaultDeps,
+): Promise<'lead_alone' | 'design_new' | undefined> {
+  if (!decisionGateEnabled(cfg, 'firstQuestion') || !input.question.trim()) return undefined;
+  const exLines = (input.examples ?? [])
+    .slice(0, 5)
+    .map((e) => `- "${shorten(e.question.replace(/\s+/g, ' '), 64)}" -> ${shorten(e.teamSummary, 48)}`);
+  const state = [
+    `New user question:\n${shorten(input.question, 600)}`,
+    ...(exLines.length ? [`Past chats and chosen teams:\n${exLines.join('\n')}`] : []),
+  ].join('\n\n');
+  const res = await askDecision(
+    cfg,
+    state,
+    {
+      first_team: {
+        type: 'choice',
+        instructions: 'Can a single generalist member answer this directly, or should the lead agent design a team?',
+        criteria: {
+          lead_alone:
+            'Simple, self-contained question (concept explanation, translation, rephrasing, quick lookup) needing no codebase edits or multi-agent collaboration.',
+          design_new:
+            'Coding task, debugging, codebase investigation, architecture/review, multi-step work, or anything that may benefit from team design.',
+        },
+      },
+    },
+    signal,
+    deps,
+  );
+  const ans = res?.answers.first_team;
+  if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
+  return ans.value === 'lead_alone' ? 'lead_alone' : 'design_new';
 }
 
 // --- Gate 2: Approve-for-me Fast Triage ------------------------------------------------------
