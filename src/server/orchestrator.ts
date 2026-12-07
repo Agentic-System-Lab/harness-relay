@@ -27,6 +27,7 @@ import type {
   FileChange,
   LeadReview,
   MessageChanges,
+  DecisionUsage,
   PlanUsage,
   ReportedUsage,
   MessagePart,
@@ -3220,6 +3221,7 @@ export class Orchestrator {
     agent: AgentConfig,
     req: ApprovalRequest,
     dirs: string[],
+    msg: ChatMessage,
   ): { first: ApprovalReview; verdict: Promise<ApprovalReview>; stop: () => void } | undefined {
     if (nothingToReview(req)) return undefined;
     const settled = (first: ApprovalReview) => ({ first, verdict: Promise.resolve(first), stop: () => {} });
@@ -3230,7 +3232,7 @@ export class Orchestrator {
     if (known !== undefined) return settled({ status: 'approved', ...(known ? { reason: known } : {}) });
     const stop = new AbortController();
     const signal = AbortSignal.any([run.abort.signal, stop.signal]);
-    const verdict = this.reviewApproval(conv, agent, req, dirs, signal).then((v): ApprovalReview => {
+    const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg).then((v): ApprovalReview => {
       if ('failed' in v) return { status: 'failed', reason: v.failed };
       if (v.approve && key !== undefined) (run.reviewed ??= new Map()).set(key, v.reason);
       return { status: v.approve ? 'approved' : 'flagged', ...(v.reason ? { reason: v.reason } : {}) };
@@ -3268,6 +3270,15 @@ export class Orchestrator {
     });
   }
 
+  private recordDecision(conv: Conversation, target: string | ChatMessage | undefined, trace: DecisionUsage): void {
+    if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
+    const msg = typeof target === 'string' ? conv.messages.find((m) => m.id === target) : target;
+    if (!msg || !conv.messages.includes(msg)) return;
+    (msg.decisions ??= []).push(trace);
+    this.store.saveMessage(conv.id, msg, true);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+  }
+
   /**
    * The lead agent's review of one request: read-only, told to use no tools, in a session of its own,
    * within `APPROVAL_REVIEW_LIMITS.timeoutMs` once it starts (a few at once: `reviewSlot()`). A review that
@@ -3279,6 +3290,7 @@ export class Orchestrator {
     req: ApprovalRequest,
     dirs: string[],
     signal: AbortSignal,
+    msg: ChatMessage,
   ): Promise<ApprovalVerdict | { failed: string }> {
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
@@ -3293,6 +3305,8 @@ export class Orchestrator {
         cwds: dirs,
       },
       both,
+      undefined,
+      (trace) => this.recordDecision(conv, msg, trace),
     );
     if (fastVerdict) return fastVerdict;
     if (both.aborted)
@@ -5303,13 +5317,22 @@ export class Orchestrator {
     let tracking: TrackedRun | undefined;
     try {
       const decCfg = this.settings.decisionModel();
+      let preDecision: DecisionUsage | undefined;
       if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && conv.agents.length > 0 && text.trim()) {
-        const keepDecision = await decideKeepTeam(decCfg, {
-          question: text,
-          agents: conv.agents,
-          mode: conv.settings.mode,
-          recentHistory: historyForLead(conv.messages.slice(-6)),
-        });
+        const keepDecision = await decideKeepTeam(
+          decCfg,
+          {
+            question: text,
+            agents: conv.agents,
+            mode: conv.settings.mode,
+            recentHistory: historyForLead(conv.messages.slice(-6)),
+          },
+          undefined,
+          undefined,
+          (trace) => {
+            preDecision = trace;
+          },
+        );
         if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
           throw new HttpError(404, t().conversationNotFound);
         }
@@ -5317,7 +5340,9 @@ export class Orchestrator {
         if (keepDecision === 'keep') planning = false;
       } else if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !sole && conv.agents.length === 0 && text.trim()) {
         const examples = selectFirstQuestionExamples(text, this.recentTeamExamples(convId));
-        const firstDecision = await decideFirstQuestionSolo(decCfg, { question: text, examples });
+        const firstDecision = await decideFirstQuestionSolo(decCfg, { question: text, examples }, undefined, undefined, (trace) => {
+          preDecision = trace;
+        });
         if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
           throw new HttpError(404, t().conversationNotFound);
         }
@@ -5441,6 +5466,7 @@ export class Orchestrator {
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
+      if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
       // A tracking schedule's message that waited in the queue goes out now: its time is in flight.
       if (tracking && !opts.tracking) this.markInFlight(this.store.get(tracking.sourceId) ?? conv, tracking, convId);
     } catch (err) {
@@ -7975,6 +8001,7 @@ export class Orchestrator {
     await this.finishChecks(conv, run);
     if (!this.reviewsNow(conv, run)) return;
     const reviewMat = reviewMaterial(conv.messages);
+    const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
     const reviewSkip = await decideLeadReviewNeeded(
       this.settings.decisionModel(),
       {
@@ -7989,6 +8016,8 @@ export class Orchestrator {
         hasFailedChecks: conv.messages.slice(reviewStart(conv.messages)).some((m) => Boolean(m.checks && m.checks.status !== 'passed')),
       },
       run.abort.signal,
+      undefined,
+      (trace) => this.recordDecision(conv, reviewTarget, trace),
     );
     if (reviewSkip === 'skip') return;
     run.reviewing = true;
@@ -8067,6 +8096,7 @@ export class Orchestrator {
         const question =
           posted.map(textOf).filter(Boolean).join('\n\n') ||
           textOf(conv.messages.findLast((m) => m.author.kind === 'user') ?? ({ parts: [] } as unknown as ChatMessage));
+        const roundTarget = prevRoundMsgs.at(-1);
         const roundDecision = await decideRoundContinue(
           this.settings.decisionModel(),
           {
@@ -8083,6 +8113,8 @@ export class Orchestrator {
             }),
           },
           run.abort.signal,
+          undefined,
+          (trace) => this.recordDecision(conv, roundTarget, trace),
         );
         if (roundDecision === 'stop') break;
       }
@@ -8571,7 +8603,7 @@ export class Orchestrator {
               this.store.saveMessage(conv.id, msg, true);
               return busy ? { allow: false, note: busy } : { allow: true };
             }
-            const review = conv.settings.approvals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs]) : undefined;
+            const review = conv.settings.approvals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg) : undefined;
             if (review) part.review = review.first;
             const reviewing = part.review?.status === 'reviewing';
             if (run.refuseApprovals && !reviewing && part.review?.status !== 'approved') {

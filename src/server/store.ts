@@ -26,6 +26,9 @@ import type {
   CheckList,
   ConversationSettings,
   ChecksResult,
+  DecisionOutcome,
+  DecisionUsage,
+  DecisionUsageGate,
   MessagePart,
   Mode,
   Permission,
@@ -88,6 +91,8 @@ import {
   PERMISSION_ORDER,
   SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
+  DECISION_OUTCOMES,
+  DECISION_USAGE_GATES,
   PROVIDERS,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
@@ -254,6 +259,7 @@ interface MessageRow {
   event: string | null;
   event_source: string | null;
   ui_reply: string | null;
+  decisions: string | null;
 }
 
 interface ScheduleRow {
@@ -815,6 +821,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
     ...(r.ui_reply ? { uiReply: parseJson<UiReplyRef | undefined>(r.ui_reply, undefined) } : {}),
+    ...decisionsOf(r.decisions),
   };
 }
 
@@ -1107,6 +1114,39 @@ function checksOf(json: string | null): Pick<ChatMessage, 'checks'> {
   return checks && typeof checks === 'object' && Array.isArray(checks.outcomes) ? { checks } : {};
 }
 
+const VALID_DECISION_GATES = new Set<string>(DECISION_USAGE_GATES);
+const VALID_DECISION_OUTCOMES = new Set<string>(DECISION_OUTCOMES);
+
+/** System 1 decision model traces stored on a message (`ChatMessage.decisions`). */
+function decisionsOf(json: string | null): Pick<ChatMessage, 'decisions'> {
+  const raw = parseJson<unknown>(json, null);
+  if (!Array.isArray(raw)) return {};
+  const list: DecisionUsage[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const d = item as Record<string, unknown>;
+    if (d.kind !== 'decision') continue;
+    if (typeof d.gate !== 'string' || !VALID_DECISION_GATES.has(d.gate)) continue;
+    if (typeof d.threshold !== 'number' || !Number.isFinite(d.threshold)) continue;
+    if (typeof d.passed !== 'boolean') continue;
+    const entry: DecisionUsage = {
+      kind: 'decision',
+      gate: d.gate as DecisionUsageGate,
+      threshold: d.threshold,
+      passed: d.passed,
+      ...(typeof d.probability === 'number' && Number.isFinite(d.probability) ? { probability: d.probability } : {}),
+      ...(d.abstain === true ? { abstain: true } : {}),
+      ...(typeof d.outcome === 'string' && VALID_DECISION_OUTCOMES.has(d.outcome) ? { outcome: d.outcome as DecisionOutcome } : {}),
+      ...(typeof d.round === 'number' && Number.isInteger(d.round) && d.round > 0 ? { round: d.round } : {}),
+      ...(typeof d.inputTokens === 'number' && Number.isFinite(d.inputTokens) ? { inputTokens: d.inputTokens } : {}),
+      ...(typeof d.outputTokens === 'number' && Number.isFinite(d.outputTokens) ? { outputTokens: d.outputTokens } : {}),
+      ...(typeof d.costUsd === 'number' && Number.isFinite(d.costUsd) ? { costUsd: d.costUsd } : {}),
+    };
+    list.push(entry);
+  }
+  return list.length ? { decisions: list } : {};
+}
+
 /** A conversation's or a template's check list (`ConversationSettings.checks`). */
 function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> {
   const list = parseJson<CheckList | null>(json, null);
@@ -1116,8 +1156,8 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1128,7 +1168,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply`;
+   ui_reply = excluded.ui_reply, decisions = excluded.decisions`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -2063,6 +2103,7 @@ export class Store {
         nul(m.usageQuestionId),
         m.suggested ? (m.openingSource === 'project' ? 2 : 1) : null,
         m.uiReply ? JSON.stringify(m.uiReply) : null,
+        m.decisions?.length ? JSON.stringify(m.decisions) : null,
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));

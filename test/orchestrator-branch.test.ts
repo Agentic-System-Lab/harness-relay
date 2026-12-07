@@ -54,12 +54,17 @@ describe('branching a conversation', () => {
     await orchestrator.send(conv.id, 'show me the page');
     await finish(conv.id);
     const reply = agentMessages(conv).at(-1)!;
+    const question = conv.messages.find((m) => m.author.kind === 'user')!;
+    question.decisions = [{ kind: 'decision', gate: 'firstQuestion', probability: 0.72, threshold: 0.85, passed: false }];
+    store.saveMessage(conv.id, question, true);
     const branch = await orchestrator.branch(conv.id, reply.id);
     const copy = join(attachmentsDir(branch.id), 'browser-2026-01-05T09-00-00-000Z.png');
     expect(readFileSync(copy, 'utf8')).toBe('PNG');
     if (process.platform !== 'win32') expect(statSync(copy).mode & 0o777).toBe(0o600);
     const copied = agentMessages(branch).at(-1)!;
-    expect(copied.usageQuestionId).toBe(branch.messages.find((m) => m.author.kind === 'user')!.id);
+    const copiedQuestion = branch.messages.find((m) => m.author.kind === 'user')!;
+    expect(copiedQuestion.decisions).toEqual(question.decisions);
+    expect(copied.usageQuestionId).toBe(copiedQuestion.id);
     expect(copied.usageQuestionId).not.toBe(reply.usageQuestionId);
     expect(textOf(copied)).toBe(`Here it is: ![Screenshot](<${copy}>)`);
     // It shows in the branch, also once the conversation it came from is gone; the original is untouched.

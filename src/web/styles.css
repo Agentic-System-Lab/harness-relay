@@ -3455,6 +3455,12 @@ details.sub .model-picker {
 .question-usage tbody th {
   font-weight: normal;
 }
+.question-usage-decision-pass {
+  color: var(--ok);
+}
+.question-usage-decision-miss {
+  color: var(--warn);
+}
 .question-usage tfoot {
   color: var(--text);
 }

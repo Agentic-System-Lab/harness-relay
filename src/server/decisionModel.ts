@@ -5,6 +5,9 @@ import {
   type AgentConfig,
   type DecisionGate,
   type DecisionModelSettings,
+  type DecisionOutcome,
+  type DecisionUsage,
+  type DecisionUsageGate,
 } from '../shared/types';
 import { userMessages, type ApprovalReviewInput, type ApprovalVerdict } from './approvalReview';
 import { t } from './i18n';
@@ -276,6 +279,52 @@ function shorten(text: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+export type DecisionTraceCallback = (trace: DecisionUsage) => void;
+
+function singleAnswerTrace(
+  gate: DecisionUsageGate,
+  ans: DecisionAnswer | undefined,
+  threshold: number,
+  outcomeFor: (ans: DecisionAnswer) => DecisionOutcome,
+  round?: number,
+): DecisionUsage {
+  const base = { kind: 'decision' as const, gate, threshold, ...(round !== undefined ? { round } : {}) };
+  if (!ans) return { ...base, passed: false };
+  if (ans.abstain) {
+    return { ...base, ...(ans.confidence > 0 ? { probability: ans.confidence } : {}), passed: false, abstain: true };
+  }
+  if (ans.confidence < threshold) {
+    return { ...base, probability: ans.confidence, passed: false };
+  }
+  return { ...base, probability: ans.confidence, passed: true, outcome: outcomeFor(ans) };
+}
+
+function approvalTrace(action: DecisionAnswer | undefined, safe: DecisionAnswer | undefined, threshold: number): DecisionUsage {
+  const base = { kind: 'decision' as const, gate: 'approval' as const, threshold };
+  if (isConfident(action, threshold) && isConfident(safe, threshold)) {
+    const approved = action.value === 'approve' && safe.value === true;
+    const probability = approved
+      ? Math.min(action.confidence, safe.confidence)
+      : action.value !== 'approve' && safe.value === false
+        ? Math.min(action.confidence, safe.confidence)
+        : action.value !== 'approve'
+          ? action.confidence
+          : safe.confidence;
+    return { ...base, probability, passed: true, outcome: approved ? 'approve' : 'escalate' };
+  }
+  const answers = [action, safe].filter((a): a is DecisionAnswer => a !== undefined);
+  const abstain = answers.some((a) => a.abstain);
+  const lowNonAbstain = answers.filter((a) => !a.abstain && a.confidence < threshold).map((a) => a.confidence);
+  const positiveAbstain = answers.filter((a) => a.abstain && a.confidence > 0).map((a) => a.confidence);
+  const probability = lowNonAbstain.length ? Math.min(...lowNonAbstain) : positiveAbstain.length ? Math.min(...positiveAbstain) : undefined;
+  return {
+    ...base,
+    ...(probability !== undefined ? { probability } : {}),
+    passed: false,
+    ...(abstain ? { abstain: true } : {}),
+  };
+}
+
 // --- Gate 1: Auto Team Keep-Team Fast Gate ---------------------------------------------------
 
 export interface KeepTeamInput {
@@ -290,6 +339,7 @@ export async function decideKeepTeam(
   input: KeepTeamInput,
   signal?: AbortSignal,
   deps: DecisionDeps = defaultDeps,
+  onTrace?: DecisionTraceCallback,
 ): Promise<'keep' | 'redesign' | undefined> {
   if (!decisionGateEnabled(cfg, 'keepTeam') || !input.agents.length) return undefined;
   const team = input.agents
@@ -317,8 +367,12 @@ export async function decideKeepTeam(
     signal,
     deps,
   );
+  const threshold = minConfidenceOf(cfg);
   const ans = res?.answers.team_action;
-  if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
+  if (onTrace && !signal?.aborted) {
+    onTrace(singleAnswerTrace('keepTeam', ans, threshold, (a) => (a.value === 'keep' ? 'keep' : 'redesign')));
+  }
+  if (!isConfident(ans, threshold)) return undefined;
   return ans.value === 'keep' ? 'keep' : 'redesign';
 }
 
@@ -368,6 +422,7 @@ export async function decideFirstQuestionSolo(
   input: FirstQuestionInput,
   signal?: AbortSignal,
   deps: DecisionDeps = defaultDeps,
+  onTrace?: DecisionTraceCallback,
 ): Promise<'lead_alone' | 'design_new' | undefined> {
   if (!decisionGateEnabled(cfg, 'firstQuestion') || !input.question.trim()) return undefined;
   const exLines = (input.examples ?? [])
@@ -395,8 +450,12 @@ export async function decideFirstQuestionSolo(
     signal,
     deps,
   );
+  const threshold = minConfidenceOf(cfg);
   const ans = res?.answers.first_team;
-  if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
+  if (onTrace && !signal?.aborted) {
+    onTrace(singleAnswerTrace('firstQuestion', ans, threshold, (a) => (a.value === 'lead_alone' ? 'lead_alone' : 'design_new')));
+  }
+  if (!isConfident(ans, threshold)) return undefined;
   return ans.value === 'lead_alone' ? 'lead_alone' : 'design_new';
 }
 
@@ -407,6 +466,7 @@ export async function decideApproval(
   input: ApprovalReviewInput,
   signal?: AbortSignal,
   deps: DecisionDeps = defaultDeps,
+  onTrace?: DecisionTraceCallback,
 ): Promise<ApprovalVerdict | undefined> {
   if (!decisionGateEnabled(cfg, 'approval')) return undefined;
   // Never fast-approve requests that ask to run outside the OS sandbox.
@@ -451,6 +511,9 @@ export async function decideApproval(
   const min = minConfidenceOf(cfg);
   const action = res?.answers.action;
   const safe = res?.answers.safe;
+  if (onTrace && !signal?.aborted) {
+    onTrace(approvalTrace(action, safe, min));
+  }
   if (isConfident(action, min) && action.value === 'approve' && isConfident(safe, min) && safe.value === true) {
     return { approve: true, reason: t().decisionApprovedReason };
   }
@@ -519,6 +582,7 @@ export async function decideLeadReviewNeeded(
   input: LeadReviewGateInput,
   signal?: AbortSignal,
   deps: DecisionDeps = defaultDeps,
+  onTrace?: DecisionTraceCallback,
 ): Promise<'skip' | 'review' | undefined> {
   if (!decisionGateEnabled(cfg, 'leadReview') || !input.replies.length) return undefined;
   if (input.hasFailedChecks || input.replies.some((r) => r.changedFiles.length > 0)) return 'review';
@@ -541,8 +605,12 @@ export async function decideLeadReviewNeeded(
     signal,
     deps,
   );
+  const threshold = minConfidenceOf(cfg);
   const ans = res?.answers.needs_review;
-  if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
+  if (onTrace && !signal?.aborted) {
+    onTrace(singleAnswerTrace('leadReview', ans, threshold, (a) => (a.value === false ? 'skip' : 'review')));
+  }
+  if (!isConfident(ans, threshold)) return undefined;
   return ans.value === false ? 'skip' : 'review';
 }
 
@@ -561,6 +629,7 @@ export async function decideRoundContinue(
   input: RoundContinueInput,
   signal?: AbortSignal,
   deps: DecisionDeps = defaultDeps,
+  onTrace?: DecisionTraceCallback,
 ): Promise<'stop' | 'continue' | undefined> {
   if (!decisionGateEnabled(cfg, 'passGate') || input.round < 2 || !input.lastRoundReplies.length) return undefined;
   const team = input.agents.map((a) => `- ${a.name}: ${shorten(a.role || 'general', 150)}`).join('\n');
@@ -586,7 +655,11 @@ export async function decideRoundContinue(
     signal,
     deps,
   );
+  const threshold = minConfidenceOf(cfg);
   const ans = res?.answers.discussion;
-  if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
+  if (onTrace && !signal?.aborted) {
+    onTrace(singleAnswerTrace('passGate', ans, threshold, (a) => (a.value === 'converged' ? 'stop' : 'continue'), input.round));
+  }
+  if (!isConfident(ans, threshold)) return undefined;
   return ans.value === 'converged' ? 'stop' : 'continue';
 }

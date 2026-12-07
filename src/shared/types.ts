@@ -3261,6 +3261,41 @@ export type MessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
 export type ReportedUsage = Pick<MessageMeta, 'costUsd' | 'inputTokens' | 'outputTokens'>;
 export type PlanUsage = ReportedUsage & ({ kind: 'planning' | 'combined' } | { kind: 'modelCheck'; provider: Provider; model?: string });
 
+export const DECISION_USAGE_GATES = ['firstQuestion', 'keepTeam', 'approval', 'leadReview', 'passGate'] as const;
+export type DecisionUsageGate = (typeof DECISION_USAGE_GATES)[number];
+
+export const DECISION_OUTCOMES = [
+  'lead_alone',
+  'design_new',
+  'keep',
+  'redesign',
+  'approve',
+  'escalate',
+  'skip',
+  'review',
+  'stop',
+  'continue',
+] as const;
+export type DecisionOutcome = (typeof DECISION_OUTCOMES)[number];
+
+/** One System 1 decision model evaluation recorded for a question's execution stages. */
+export interface DecisionUsage extends ReportedUsage {
+  kind: 'decision';
+  gate: DecisionUsageGate;
+  /** Calibrated probability (0–1) reported by the decision model; omitted when no usable answer was returned. */
+  probability?: number;
+  /** Minimum confidence threshold (0.50–0.99) configured when the gate ran. */
+  threshold: number;
+  /** Whether the decision met the threshold (and did not abstain). */
+  passed: boolean;
+  /** Whether the model explicitly abstained. */
+  abstain?: boolean;
+  /** The chosen verdict when `passed` is true. */
+  outcome?: DecisionOutcome;
+  /** Round number when `gate === 'passGate'` (e.g. 2 before starting round 2). */
+  round?: number;
+}
+
 export interface MessageMeta {
   round?: number;
   durationMs?: number;
@@ -3344,6 +3379,8 @@ export interface ChatMessage {
   queued?: boolean;
   /** The initiating message for this stage of a team's answer. */
   usageQuestionId?: string;
+  /** System 1 decision model evaluations attached to this message's execution stage. */
+  decisions?: DecisionUsage[];
   /**
    * A user message that went into running turns (steering, `ConversationSettings.steer`): the ids of the
    * members whose turn took it, who count it as seen. It is `queued` too (it joined a discussion under way).

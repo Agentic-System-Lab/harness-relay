@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DecisionModelSettings } from '../src/shared/types';
+import type { DecisionModelSettings, DecisionUsage } from '../src/shared/types';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
 import {
@@ -581,6 +581,278 @@ describe('decisionModel', () => {
     ).toEqual([
       { name: 'laya:latest', size: '11 KB' },
       { name: 'laya:multilingual', size: '683 MB' },
+    ]);
+  });
+
+  it('emits decision usage traces with probability, threshold, outcome, abstain, and no-response details across gates', async () => {
+    const cfg: DecisionModelSettings = { backend: 'systemone', url: 'http://127.0.0.1:8000', minConfidence: 0.85 };
+    const traces: DecisionUsage[] = [];
+    const record = (t: DecisionUsage) => traces.push(t);
+
+    await decideFirstQuestionSolo(
+      cfg,
+      { question: 'Tell a joke' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { first_team: { choice: 'lead_alone', probability: 0.72, abstain: false } } } })),
+      record,
+    );
+    await decideFirstQuestionSolo(
+      cfg,
+      { question: 'Tell a joke' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { first_team: { choice: 'lead_alone', probability: 0.92, abstain: false } } } })),
+      record,
+    );
+    await decideKeepTeam(
+      cfg,
+      { question: 'Add tests', agents: [{ name: 'A', provider: 'claude', role: 'dev' }], mode: 'relay' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { team_action: { choice: 'keep', probability: 0.4, abstain: true } } } })),
+      record,
+    );
+    await decideApproval(
+      cfg,
+      {
+        request: { kind: 'command', command: 'npm test', detail: 'npm test' },
+        messages: [],
+        agent: { name: 'A', provider: 'claude' },
+        permission: 'edit',
+        cwds: ['/repo'],
+      },
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'approve', confidence: 0.96, abstain: false },
+            safe: { value: true, confidence: 0.91, abstain: false },
+          },
+        },
+      })),
+      record,
+    );
+    await decideApproval(
+      cfg,
+      {
+        request: { kind: 'command', command: 'rm -rf tmp', detail: 'rm -rf tmp' },
+        messages: [],
+        agent: { name: 'A', provider: 'claude' },
+        permission: 'edit',
+        cwds: ['/repo'],
+      },
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'approve', confidence: 0.95, abstain: false },
+            safe: { value: false, confidence: 0.9, abstain: false },
+          },
+        },
+      })),
+      record,
+    );
+    await decideRoundContinue(
+      cfg,
+      { question: 'q', round: 2, rounds: 3, agents: [{ name: 'A', role: 'dev' }], lastRoundReplies: [{ name: 'A', text: 'ok' }] },
+      undefined,
+      mockDeps(() => ({ status: 500, body: 'boom' })),
+      record,
+    );
+    await decideLeadReviewNeeded(
+      cfg,
+      { replies: [{ author: 'A', text: 'Simple answer', changedFiles: [] }], hasFailedChecks: false },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { needs_review: { value: false, confidence: 0.94, abstain: false } } } })),
+      record,
+    );
+
+    // Caller-aborted requests do not emit a trace.
+    const ac = new AbortController();
+    ac.abort();
+    await decideKeepTeam(
+      cfg,
+      { question: 'Add tests', agents: [{ name: 'A', provider: 'claude', role: 'dev' }], mode: 'relay' },
+      ac.signal,
+      mockDeps(() => ({ status: 200, body: { answers: { team_action: { choice: 'keep', probability: 0.95 } } } })),
+      record,
+    );
+
+    expect(traces).toEqual([
+      { kind: 'decision', gate: 'firstQuestion', probability: 0.72, threshold: 0.85, passed: false },
+      { kind: 'decision', gate: 'firstQuestion', probability: 0.92, threshold: 0.85, passed: true, outcome: 'lead_alone' },
+      { kind: 'decision', gate: 'keepTeam', probability: 0.4, threshold: 0.85, passed: false, abstain: true },
+      { kind: 'decision', gate: 'approval', probability: 0.91, threshold: 0.85, passed: true, outcome: 'approve' },
+      { kind: 'decision', gate: 'approval', probability: 0.9, threshold: 0.85, passed: true, outcome: 'escalate' },
+      { kind: 'decision', gate: 'passGate', round: 2, threshold: 0.85, passed: false },
+      { kind: 'decision', gate: 'leadReview', probability: 0.94, threshold: 0.85, passed: true, outcome: 'skip' },
+    ]);
+  });
+
+  it('covers approval partial/miss/abstain paths, passGate outcomes, zero confidence, and non-emission on disabled/short-circuit gates', async () => {
+    const cfg: DecisionModelSettings = { backend: 'systemone', url: 'http://127.0.0.1:8000', minConfidence: 0.85 };
+    const traces: DecisionUsage[] = [];
+    const record = (t: DecisionUsage) => traces.push(t);
+    const approvalInput = {
+      request: { kind: 'command' as const, command: 'npm test', detail: 'npm test' },
+      messages: [],
+      agent: { name: 'A', provider: 'claude' as const },
+      permission: 'edit' as const,
+      cwds: ['/repo'],
+    };
+
+    // approval: one below threshold -> missed with the lower confidence
+    await decideApproval(
+      cfg,
+      approvalInput,
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'approve', confidence: 0.78, abstain: false },
+            safe: { value: true, confidence: 0.95, abstain: false },
+          },
+        },
+      })),
+      record,
+    );
+    // approval: action escalate + safe true (both confident) -> passed escalate with action confidence
+    await decideApproval(
+      cfg,
+      approvalInput,
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'escalate', confidence: 0.92, abstain: false },
+            safe: { value: true, confidence: 0.88, abstain: false },
+          },
+        },
+      })),
+      record,
+    );
+    // approval: both escalate/unsafe -> min confidence
+    await decideApproval(
+      cfg,
+      approvalInput,
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'escalate', confidence: 0.93, abstain: false },
+            safe: { value: false, confidence: 0.89, abstain: false },
+          },
+        },
+      })),
+      record,
+    );
+    // approval: safe abstained without probability (0) -> missed + abstain, omits probability
+    await decideApproval(
+      cfg,
+      approvalInput,
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'approve', confidence: 0.95, abstain: false },
+            safe: { abstain: true },
+          },
+        },
+      })),
+      record,
+    );
+    // approval: missing safe answer -> missed without probability
+    await decideApproval(
+      cfg,
+      approvalInput,
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: { answers: { action: { choice: 'approve', confidence: 0.95, abstain: false } } },
+      })),
+      record,
+    );
+    // singleAnswer: abstain with 0 confidence omits probability; non-abstain with 0 confidence keeps 0
+    await decideFirstQuestionSolo(
+      cfg,
+      { question: 'Hello' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { first_team: { abstain: true } } } })),
+      record,
+    );
+    await decideFirstQuestionSolo(
+      cfg,
+      { question: 'Hello' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { first_team: { choice: 'lead_alone', probability: 0, abstain: false } } } })),
+      record,
+    );
+    // passGate: confident stop and continue, preserving round number
+    await decideRoundContinue(
+      cfg,
+      { question: 'q', round: 2, rounds: 4, agents: [{ name: 'A', role: 'dev' }], lastRoundReplies: [{ name: 'A', text: 'ok' }] },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { discussion: { choice: 'converged', probability: 0.96 } } } })),
+      record,
+    );
+    await decideRoundContinue(
+      cfg,
+      { question: 'q', round: 3, rounds: 4, agents: [{ name: 'A', role: 'dev' }], lastRoundReplies: [{ name: 'A', text: 'ok' }] },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { discussion: { choice: 'continue', probability: 0.88 } } } })),
+      record,
+    );
+
+    // Non-emission cases: backend off, disabled gate, outsideSandbox, changedFiles, hasFailedChecks, round < 2
+    const spyDeps = mockDeps(() => ({
+      status: 200,
+      body: { answers: { first_team: { choice: 'lead_alone', probability: 0.95 } } },
+    }));
+    await decideFirstQuestionSolo({ backend: 'off' }, { question: 'Hi' }, undefined, spyDeps, record);
+    await decideFirstQuestionSolo({ ...cfg, gates: { firstQuestion: false } }, { question: 'Hi' }, undefined, spyDeps, record);
+    await decideApproval(
+      cfg,
+      { ...approvalInput, request: { ...approvalInput.request, outsideSandbox: true } },
+      undefined,
+      spyDeps,
+      record,
+    );
+    await decideLeadReviewNeeded(
+      cfg,
+      { replies: [{ author: 'A', text: 'edited', changedFiles: ['a.ts'] }], hasFailedChecks: false },
+      undefined,
+      spyDeps,
+      record,
+    );
+    await decideLeadReviewNeeded(
+      cfg,
+      { replies: [{ author: 'A', text: 'ok', changedFiles: [] }], hasFailedChecks: true },
+      undefined,
+      spyDeps,
+      record,
+    );
+    await decideRoundContinue(
+      cfg,
+      { question: 'q', round: 1, rounds: 3, agents: [{ name: 'A', role: 'dev' }], lastRoundReplies: [{ name: 'A', text: 'ok' }] },
+      undefined,
+      spyDeps,
+      record,
+    );
+
+    expect(traces).toEqual([
+      { kind: 'decision', gate: 'approval', probability: 0.78, threshold: 0.85, passed: false },
+      { kind: 'decision', gate: 'approval', probability: 0.92, threshold: 0.85, passed: true, outcome: 'escalate' },
+      { kind: 'decision', gate: 'approval', probability: 0.89, threshold: 0.85, passed: true, outcome: 'escalate' },
+      { kind: 'decision', gate: 'approval', threshold: 0.85, passed: false, abstain: true },
+      { kind: 'decision', gate: 'approval', threshold: 0.85, passed: false },
+      { kind: 'decision', gate: 'firstQuestion', threshold: 0.85, passed: false, abstain: true },
+      { kind: 'decision', gate: 'firstQuestion', probability: 0, threshold: 0.85, passed: false },
+      { kind: 'decision', gate: 'passGate', round: 2, probability: 0.96, threshold: 0.85, passed: true, outcome: 'stop' },
+      { kind: 'decision', gate: 'passGate', round: 3, probability: 0.88, threshold: 0.85, passed: true, outcome: 'continue' },
     ]);
   });
 });
