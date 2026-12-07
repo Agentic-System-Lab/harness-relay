@@ -98,5 +98,33 @@ describe('question usage', () => {
     expect(formatDecisionPercent(0.846, 0.85)).toBe('84.6%');
     expect(formatDecisionPercent(0.8499, 0.85)).toBe('84.9%');
     expect(formatDecisionPercent(0.9234)).toBe('92.3%');
+    expect(formatDecisionPercent(0)).toBe('0%');
+    expect(formatDecisionPercent(1)).toBe('100%');
+    expect(formatDecisionPercent(-0.2)).toBe('0%');
+    expect(formatDecisionPercent(1.5)).toBe('100%');
+    expect(formatDecisionPercent(Number.NaN)).toBe('0%');
+    // Abstained answer with probability >= threshold stays uncapped (never coerced down to 84.9%).
+    expect(formatDecisionPercent(0.9, 0.85)).toBe('90%');
+  });
+
+  it('handles empty plan usage, queued user decisions, and streaming agent decisions accurately', () => {
+    const dec: DecisionUsage = { kind: 'decision', gate: 'keepTeam', probability: 0.93, threshold: 0.85, passed: true, outcome: 'keep' };
+    const emptyPlan: ChatMessage = { ...plan, id: 'p-empty', usageQuestionId: 'q1', plan: { ...plan.plan!, usage: [] } };
+    const emptyPlanWithDec: ChatMessage = {
+      ...plan,
+      id: 'p-dec',
+      usageQuestionId: 'q2',
+      plan: { ...plan.plan!, usage: [] },
+      decisions: [dec],
+    };
+    const queuedUserWithDec: ChatMessage = { ...user('q-queued'), queued: true, decisions: [dec] };
+    const streamingAgentWithDec: ChatMessage = { ...reply('a-stream', 'q1'), status: 'streaming', decisions: [dec] };
+
+    const groups = questionUsage([user('q1'), emptyPlan, streamingAgentWithDec, user('q2'), emptyPlanWithDec, queuedUserWithDec]);
+    expect(groups.has('q1')).toBe(false);
+    expect(groups.get('q2')).toEqual([emptyPlanWithDec]);
+    expect(usageRows(groups.get('q2')!)).toEqual([dec]);
+    expect(groups.get('q-queued')).toEqual([queuedUserWithDec]);
+    expect(usageRows(groups.get('q-queued')!)).toEqual([dec]);
   });
 });

@@ -140,6 +140,22 @@ describe('Store (SQLite)', () => {
     const reloaded = new Store(reopen()).get(conv.id)!;
     expect(reloaded.messages[0]?.decisions).toEqual(withDecisions.decisions);
     expect(reloaded.messages[1]?.decisions).toBeUndefined();
+
+    // Corrupt / malformed rows in `messages.decisions` are safely ignored or filtered without throwing.
+    db.prepare('UPDATE messages SET decisions = ? WHERE id = ?').run('not-json', withDecisions.id);
+    expect(new Store(reopen()).get(conv.id)!.messages[0]?.decisions).toBeUndefined();
+    db.prepare('UPDATE messages SET decisions = ? WHERE id = ?').run(
+      JSON.stringify([
+        { kind: 'wrong', gate: 'firstQuestion', threshold: 0.85, passed: true },
+        { kind: 'decision', gate: 'unknownGate', threshold: 0.85, passed: true },
+        { kind: 'decision', gate: 'firstQuestion', threshold: 'bad', passed: true },
+        { kind: 'decision', gate: 'passGate', threshold: 0.85, passed: true, outcome: 'bogus', round: -1, probability: 0.91 },
+      ]),
+      withDecisions.id,
+    );
+    expect(new Store(reopen()).get(conv.id)!.messages[0]?.decisions).toEqual([
+      { kind: 'decision', gate: 'passGate', threshold: 0.85, passed: true, probability: 0.91 },
+    ]);
   });
 
   it('recovers recorded lead-authored openings during migration and preserves later messages with the same wording as human', () => {

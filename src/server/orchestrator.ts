@@ -3273,7 +3273,7 @@ export class Orchestrator {
   private recordDecision(conv: Conversation, target: string | ChatMessage | undefined, trace: DecisionUsage): void {
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
     const msg = typeof target === 'string' ? conv.messages.find((m) => m.id === target) : target;
-    if (!msg) return;
+    if (!msg || !conv.messages.includes(msg)) return;
     (msg.decisions ??= []).push(trace);
     this.store.saveMessage(conv.id, msg, true);
     this.hub.emit(conv.id, { type: 'message', message: msg });

@@ -35,10 +35,11 @@ export function usageRows(messages: readonly ChatMessage[]): UsageRow[] {
 
 /** Format a 0–1 probability or threshold as a percentage string (e.g. `85%`, `84.6%`). */
 export function formatDecisionPercent(value: number, capBelow?: number): string {
+  if (!Number.isFinite(value)) return '0%';
   const clamped = Math.max(0, Math.min(1, value));
   let tenths = Math.round(clamped * 1000);
   // Avoid rounding a failed probability up to look equal to the threshold (e.g. 0.8496 vs 0.85 -> 84.9%).
-  if (capBelow !== undefined && clamped < capBelow) {
+  if (capBelow !== undefined && Number.isFinite(capBelow) && clamped < capBelow) {
     const capTenths = Math.round(Math.max(0, Math.min(1, capBelow)) * 1000);
     if (tenths >= capTenths) tenths = Math.max(0, capTenths - 1);
   }
