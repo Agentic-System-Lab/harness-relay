@@ -256,8 +256,9 @@ async function main() {
   }
 
   // A project's secret files as a project chat's run is kept from them (`secretScan()` into its protected paths):
-  // at any depth, under a folder a rule would read as a pattern, and with the walk cut short (what it did not read
-  // kept whole), while the other files of the folders it read stay readable. And the team's protected paths found
+  // at any depth, under a folder a rule would read as a pattern (that folder whole, or the file alone given by its
+  // name), and with the walk cut short (what it did not read kept whole), while the other files of the folders it
+  // read stay readable. And the team's protected paths found
   // as deep (`scanGuard()`): what is there is never written.
   if (want('project-secrets')) {
     const { secretScan, secretScanPaths } = await import('../src/server/projectFolders');
@@ -304,6 +305,25 @@ async function main() {
         r.out.trim().replace(/\n/g, ' | ').slice(0, 200),
       );
     }
+    // A run in Harness Relay's own sandbox (an open agent's, a job's) is given the file under `[id]` by its name
+    // (`projectDenials()`'s `literal`): sandbox-runtime takes it as a name, so that file alone is refused, read or
+    // written, and the file beside it stays readable.
+    writeFileSync(join(route, 'page.tsx'), 'ROUTE-PLAIN\n');
+    const exactPaths = secretScanPaths(await secretScan(root));
+    const exact = (await coverAll([{ root, paths: exactPaths, literal: exactPaths }], protectedPathsMax().secrets)).paths;
+    const e = await run(
+      `${probe([join(route, 'api-key.ts'), join(route, 'page.tsx')])}; (echo x > ${shq(join(route, 'api-key.ts'))} 2>/dev/null && echo ROUTE-OVERWROTE || echo ROUTE-KEPT)`,
+      baseSpec('edit', { cwd: root, protectedPaths: [browser, secret, ...exact] }),
+    );
+    check(
+      'project secrets: given by its name, the file under [id] alone is refused, read or written',
+      exact.includes(join(route, 'api-key.ts')) &&
+        !e.out.includes('ROUTE-SECRET') &&
+        e.out.includes('ROUTE-PLAIN') &&
+        e.out.includes('ROUTE-KEPT') &&
+        readFileSync(join(route, 'api-key.ts'), 'utf8') === 'ROUTE-SECRET\n',
+      e.out.trim().replace(/\n/g, ' | ').slice(0, 200),
+    );
     const deepPem = join(tenth, 'server.pem');
     writeFileSync(deepPem, 'KEEP\n');
     const guard = await scanGuard(writeGuard({ protectedPaths: ['*.pem'] }, [root])!);

@@ -160,6 +160,34 @@ describe('a walk of a folder', () => {
     }
   });
 
+  it('names a folder whose read is stuck unread at once, and reads the others, rather than waiting for it again', async () => {
+    mkdirSync(join(dir, 'hangs'));
+    for (const name of ['a', 'b']) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(dir, name, '.env'), 'x');
+    }
+    const hang = hanging((d) => basename(d) === 'hangs');
+    try {
+      setTreeScanLimits({ ms: 150 });
+      const first = await scanTree(dir, judge, hang.read);
+      expect(first.unread).toEqual([join(dir, 'hangs')]);
+      // Past a walk's whole time the read is stuck: every later walk names that folder unread at once and reads
+      // the rest, never waiting out its own time for it, nor reading it again.
+      await new Promise((go) => setTimeout(go, 200));
+      setTreeScanLimits({ ms: 5_000 });
+      for (let i = 0; i < 3; i++) {
+        const started = Date.now();
+        const scan = await scanTree(dir, judge, hang.read);
+        expect(Date.now() - started).toBeLessThan(1_000);
+        expect(scan.unread).toEqual([join(dir, 'hangs')]);
+        expect(sorted(scan.named)).toEqual(sorted([join(dir, 'a', '.env'), join(dir, 'b', '.env')]));
+      }
+      expect(hang.reads.get(join(dir, 'hangs'))).toBe(1);
+    } finally {
+      hang.release();
+    }
+  });
+
   it('reads a folder found great a thousand entries at a time from then on, and names one past what it reads unread', async () => {
     mkdirSync(join(dir, 'great'));
     for (let i = 0; i < 60; i++) writeFileSync(join(dir, 'great', `f${i}`), '');

@@ -824,7 +824,9 @@ describe('the open agent process', () => {
           permission: 'edit',
           model: 'homelab/muse',
           attachmentsDir: join(root, 'attachments'),
-          protectedPaths: ['/secret/db'],
+          // A project's secret file under a folder named like a pattern: given to the relay sandbox as it is,
+          // which takes every path as a name.
+          protectedPaths: ['/secret/db', '/work/app/[projectId]/api-keys.tsx'],
           stateKey: 'conv.c1.a1',
         },
       );
@@ -844,7 +846,7 @@ describe('the open agent process', () => {
           writable: [join(home, 'private', 'conv.c1.a1', 'state'), tmp],
           readOnly: [join(home, 'config.json')],
           privateRoots: expect.any(Array),
-          protectedPaths: ['/secret/db'],
+          protectedPaths: ['/secret/db', '/work/app/[projectId]/api-keys.tsx'],
           allowedHosts: ['10.0.0.5:8000'],
           attachmentsDir: join(root, 'attachments'),
           dirs: { tmp, hostTmp: expect.any(String) },

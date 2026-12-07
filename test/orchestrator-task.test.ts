@@ -804,6 +804,59 @@ describe('a project’s folder in team runs', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'keeps a secret file under a folder named like a pattern from an open agent by itself, and that folder whole from the others',
+    async () => {
+      const saved = runners.opencode;
+      runners.opencode = { ...runners.claude, provider: 'opencode' };
+      try {
+        const g = taskGroup();
+        const root = join(project, 'route-game');
+        const route = join(root, 'app', '[id]');
+        mkdirSync(route, { recursive: true });
+        writeFileSync(join(route, 'api-key.ts'), 'export {};\n');
+        writeFileSync(join(route, 'page.tsx'), 'export {};\n');
+        writeFileSync(join(root, 'README.md'), 'game\n');
+        store.setTaskRoot(g, await projectRoot(root));
+        const chat = conversation({ mode: 'relay', permission: 'edit' });
+        chat.agents = [
+          { id: 'a', name: 'Alice', provider: 'claude', role: '' },
+          { id: 'o', name: 'Olive', provider: 'opencode', role: '', model: 'e2e/model' },
+        ];
+        store.saveMeta(chat);
+        store.moveToGroup(chat.id, g);
+        await orchestrator.giveProjectFolder(chat.id, root);
+        const noticesOf = (name: string) =>
+          agentMessages(store.get(chat.id)!)
+            .filter((m) => m.agentName === name)
+            .flatMap((m) => m.parts)
+            .flatMap((p) => (p.type === 'notice' && p.text.startsWith('This turn cannot read') ? [p.text] : []));
+        const last = (name: string) => calls.filter((c) => c.name === name).at(-1)!;
+        // Harness Relay's own sandbox takes every path as a name: the secret file itself, its neighbour readable.
+        await withLang('en', () => orchestrator.send(chat.id, '@Olive look'));
+        await finish(chat.id);
+        expect(last('Olive').protectedPaths).toContain(join(route, 'api-key.ts'));
+        expect(coveredBy(last('Olive').protectedPaths!, join(route, 'page.tsx'))).toBe(false);
+        expect(noticesOf('Olive')).toEqual([]);
+        // Claude Code's rules would read `[id]` as a pattern: the folder above it whole, and told.
+        await withLang('en', () => orchestrator.send(chat.id, '@Alice look'));
+        await finish(chat.id);
+        expect(last('Alice').protectedPaths).toContain(join(root, 'app'));
+        expect(last('Alice').protectedPaths!.some((p) => p.includes('['))).toBe(false);
+        expect(noticesOf('Alice')).toEqual([expect.stringMatching(/^This turn cannot read 1 folder of the project at all \(app\)/)]);
+        // Told apart: neither member's turn makes the other's notice news again.
+        for (const name of ['Olive', 'Alice']) {
+          await withLang('en', () => orchestrator.send(chat.id, `@${name} again`));
+          await finish(chat.id);
+        }
+        expect(noticesOf('Alice')).toHaveLength(1);
+        expect(noticesOf('Olive')).toEqual([]);
+      } finally {
+        runners.opencode = saved;
+      }
+    },
+  );
+
   it('brings a chat’s old folder into its team’s worktree when it moves in, leaving the old folder and the project’s as they were', async () => {
     const g = taskGroup();
     const root = join(project, 'moving-game');

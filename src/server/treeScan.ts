@@ -126,6 +126,11 @@ class Walk {
     if (to >= entries.length) this.reading.delete(dir);
   }
 
+  /** A folder whose read is stuck: named unread at once, never waited for. */
+  passStuck(): void {
+    this.unread.push(this.stack.pop()!);
+  }
+
   failed(dir: string, err: unknown): void {
     if (this.over) return;
     this.reading.delete(dir);
@@ -170,7 +175,8 @@ const readDir: ReadDir = async (dir) => {
 
 /**
  * A folder's read under way, which every walk reaching that folder meanwhile shares (`walks`: how many wait for
- * it); past `stuck`, a walk's whole time after it began, no walk can wait for it (a mount that hangs).
+ * it); past `stuck`, a walk's whole time after it began, no walk waits for it any more (a mount that hangs): one
+ * reaching that folder then names it unread at once.
  */
 interface Reading {
   entries: Promise<Dirent[]>;
@@ -204,7 +210,8 @@ export function readsUnderWay(): { reading: number; abandoned: number; stuck: nu
  * Walks `root` without holding the event loop: within the server's `width` reads at once, each folder's entries
  * judged a few thousand at a time. Never follows a link. `root` gone: nothing named, nothing unread. Ends by its
  * time limit, a read that has not come back by then named unread, and at once, everything left named unread, when
- * every read the server may have is stuck (under way past a walk's whole time).
+ * every read the server may have is stuck (under way past a walk's whole time). A folder whose read is stuck is
+ * named unread at once: only the walks that reached it before then wait for it.
  */
 export async function scanTree(root: string, judge: ScanJudge, read: ReadDir = readDir): Promise<TreeScan> {
   const walk = new Walk(root, judge);
@@ -241,6 +248,10 @@ export async function scanTree(root: string, judge: ScanJudge, read: ReadDir = r
       while (walk.stack.length && walk.mayRead()) {
         const dir = walk.stack[walk.stack.length - 1]!;
         let r = readings.get(dir);
+        if (r && Date.now() > r.stuck) {
+          walk.passStuck();
+          continue;
+        }
         if (!r) {
           if (readings.size >= limits.width) {
             // Every read the server may have is stuck: none is sure to end in time, so it ends now.

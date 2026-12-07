@@ -2266,7 +2266,10 @@ export class Orchestrator {
       cwd,
       extraCwds: addDirs,
       unsandboxed,
-      protectedPaths: unsandboxed ? [] : [...protectedReads({ platform: this.jobs.platform }), ...(await this.projectDenials(conv)).paths],
+      // A job runs in Harness Relay's own sandbox, which takes every path as a name.
+      protectedPaths: unsandboxed
+        ? []
+        : [...protectedReads({ platform: this.jobs.platform }), ...(await this.projectDenials(conv, true)).paths],
       privateRoots: unsandboxed
         ? []
         : [...privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()), worktreesDir],
@@ -4031,9 +4034,11 @@ export class Orchestrator {
    * conversations' worktrees (the other chats of a project work in theirs), and in its own project's folder the
    * files whose names say they hold secrets, at any depth (`secretScan()`), at most as many as a run's sandbox is
    * told (`PROTECTED_PATHS.secrets`, `coverAll()`). `whole`: the folders kept from it whole in place of what they
-   * hold (not read, or holding paths no sandbox can be told one by one), for the user to be told.
+   * hold (not read, or holding paths no sandbox can be told one by one), for the user to be told. `literal`: for a
+   * run in Harness Relay's own sandbox, which takes every path as a name (`relaySandboxConfig()`), so that a secret
+   * file under a folder whose name a rule would read as a pattern (`[projectId]`) is kept from it alone.
    */
-  private async projectDenials(conv: Conversation): Promise<{ paths: string[]; whole: Unseen }> {
+  private async projectDenials(conv: Conversation, literal: boolean): Promise<{ paths: string[]; whole: Unseen }> {
     const own = Object.values(conv.worktrees ?? {})
       .flat()
       .map((w) => w.path);
@@ -4068,7 +4073,10 @@ export class Orchestrator {
     // is told so many paths at most. (At worst the project's folder whole, which the team, in its own worktree, never
     // reads, and the user is told.)
     const cover = await coverAll(
-      scans.map((scan, i) => ({ root: resolve(roots[i]!), paths: secretScanPaths(scan) })),
+      scans.map((scan, i) => {
+        const paths = secretScanPaths(scan);
+        return { root: resolve(roots[i]!), paths, ...(literal ? { literal: paths } : {}) };
+      }),
       Math.max(1, protectedPathsMax().secrets - fixed.length),
     );
     return { paths: [...fixed, ...cover.paths], whole: unseen(scans, cover) };
@@ -8658,8 +8666,11 @@ export class Orchestrator {
       // The member's own limit, the one its CLI has.
       const limits = agentLimitsFor(agent.provider, agent.limits);
       // The other chats' folders in projects, and the project's secret files, kept from it (below full access).
-      // (None on Windows, as the runs' other protected paths: no sandbox there reads them.)
-      const denial = conv.settings.permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv);
+      // (None on Windows, as the runs' other protected paths: no sandbox there reads them.) An open agent runs in
+      // Harness Relay's own sandbox, which takes every path as a name: a secret file under `[projectId]` itself.
+      const literal = isOpenProvider(agent.provider);
+      const denial =
+        conv.settings.permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv, literal);
       const denied = denial?.paths ?? [];
       // A folder kept from the run whole in place of what it holds (not looked through, or holding secret files no
       // sandbox can be told one by one): the user is told which and why, once while it stays so.
@@ -8669,10 +8680,11 @@ export class Orchestrator {
       const guarded = await guardOf(conv.settings.checks, [cwd, ...addDirs]);
       const unguarded = guarded.guard?.whole;
       if (repair === undefined) {
+        // Told apart for the members whose sandbox takes every path as a name, whose folders kept whole differ.
         this.tellOnce(
           conv,
           msg,
-          'secrets',
+          literal ? 'secrets-literal' : 'secrets',
           secretsWhole.length
             ? t().secretsWhole(
                 secretsWhole.length,
