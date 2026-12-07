@@ -1,4 +1,6 @@
-import { defineConfig, devices, type Project } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, devices, type PlaywrightWorkerOptions, type Project } from '@playwright/test';
 
 /*
  * End-to-end tests (`npm run test:e2e`): the real server and the built UI in a real browser, with
@@ -24,6 +26,25 @@ const wanted = (process.env.E2E_BROWSERS ?? 'chromium')
   .filter(Boolean);
 const unknown = wanted.filter((b) => !BROWSERS[b]);
 if (unknown.length) throw new Error(`E2E_BROWSERS: unknown ${unknown.join(', ')} (choose from ${Object.keys(BROWSERS).join(', ')})`);
+
+/*
+ * On Linux, the browsers draw the UI in the font they take for sans-serif, as on CI's runners, whatever
+ * this computer's own fontconfig makes of the other systems' font names in the UI's font list (a container
+ * that aliases -apple-system and Segoe UI to Inter, say): `e2e/support/fonts.conf`, the system's
+ * configuration without those aliases. The tests that measure where words sit in their line read that
+ * font's shapes. A FONTCONFIG_FILE of your own is kept.
+ */
+const FONTS =
+  process.platform === 'linux' && !process.env.FONTCONFIG_FILE && existsSync('/etc/fonts/fonts.conf')
+    ? fileURLToPath(new URL('./e2e/support/fonts.conf', import.meta.url))
+    : undefined;
+/** A browser's launch options with that configuration in its environment (the rest as it is). */
+const withFonts = (use: Project['use']): Project['use'] => {
+  if (!FONTS) return use;
+  const launch = (use as Partial<PlaywrightWorkerOptions> | undefined)?.launchOptions;
+  const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
+  return { ...use, launchOptions: { ...launch, env: { ...env, FONTCONFIG_FILE: FONTS } } };
+};
 
 const ci = Boolean(process.env.CI);
 /** Where CI's JSON results go (outside `outputDir`, which each run empties; uploaded with it). */
@@ -56,5 +77,5 @@ export default defineConfig({
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
   },
-  projects: wanted.map((name) => ({ name, use: BROWSERS[name] })),
+  projects: wanted.map((name) => ({ name, use: withFonts(BROWSERS[name]) })),
 });
