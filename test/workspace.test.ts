@@ -239,7 +239,9 @@ describe('file lists longer than a diff the chat shows', () => {
       const paths = await treePaths(repo, first);
       expect(paths.size).toBe(COUNT);
       expect(paths.has(names[COUNT - 1]!)).toBe(true);
-      // Every file changed: the folder named once, its changed paths past 1 MB.
+      // Every file changed, the folder named once: its changed paths past 1 MB. No caller names a folder (a fixed
+      // command's code names each file on the command line, which holds less than its output), but the list is read
+      // whole all the same.
       const second = bigCommit('two\n');
       const changed = await changedPaths(repo, first, second, ['logs']);
       expect(changed).toHaveLength(COUNT);
