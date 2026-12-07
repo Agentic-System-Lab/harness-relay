@@ -277,6 +277,7 @@
                 <li><a href="#lead-review">首席成員的審閱</a></li>
                 <li><a href="#app-preview">試用回覆裡的頁面</a></li>
                 <li><a href="#follow-up">追問一位成員</a></li>
+                <li><a href="#pick-skill">用 / 把技能交給一位成員</a></li>
               </ol>
             </details>
           </li>
@@ -551,6 +552,13 @@
             </a>
             <figcaption>QA 和 Dev 都回答了，這個關於登入逾時的問題會由回報錯誤的 QA 回答。</figcaption>
           </figure>
+          <h3 id="pick-skill">用 / 把技能交給一位成員</h3>
+          <p>
+            在輸入框開頭或空格後打 <code>/</code>，會列出成員能用的技能。<b>harness-relay-doctor</b> 永遠排第一，標為<b>內建</b>；接著是工具庫的技能（<b>技能庫</b>），以及各成員的程式自己載入的技能（<b>CLI 自帶</b>）。每一列寫出交給哪位成員，並附上簡短說明，太長時以「…」截斷。訊息用 <code>@</code> 點名了成員時，只列那位成員的技能。選好技能、寫完訊息再送出：輸入框上方會寫明這則<b>直接交給</b>該成員、<b>不經首席成員組隊</b>，只有他會回答。按<b>取消技能</b>就能拿掉。
+          </p>
+          <p>
+            選 <b>harness-relay-doctor</b> 可以讓每個回合更輕。成員會讀每個程式自己載入的東西（MCP 伺服器、指示檔、技能、外掛、hooks）與工具庫給它的東西，再一次一個區塊帶你檢查，省最多的先，附上連到設定對應位置的步驟卡片。它自己什麼都不改：要關掉哪些由你決定。每回合的 token 少了，回覆就更快、更聚焦。<a href="../tools/#own-setup">各成員自己載入的內容</a>
+          </p>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">
@@ -599,6 +607,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#3-開始對話新對話與範本">開始對話</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#4-對話">對話</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#追問一位成員">追問一位成員</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#用--挑技能">用 / 挑技能</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#問題用量明細">問題用量明細</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#首席成員審閱">首席成員審閱</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#語音輸入">語音輸入</a></li>

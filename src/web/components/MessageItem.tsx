@@ -1657,6 +1657,7 @@ function UserMessage({
 }) {
   const t = useT();
   const followUpName = msg.parts.find((p) => p.type === 'text')?.followUp?.name;
+  const skill = msg.parts.find((p) => p.type === 'text')?.skill;
   const text = messageText(msg);
   const [draft, setDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -1691,6 +1692,7 @@ function UserMessage({
             </button>
           )}
           {followUpName && <span className="queued-tag">{t.composer.memberRoute(followUpName)}</span>}
+          {skill && <span className="queued-tag skill-tag">{t.composer.skills.tag(skill.name, `@${skill.agentName}`)}</span>}
           {/* Last, so the tag sits at the right edge under the bubble: copy and edit only turn transparent off hover and still take their space. */}
           {msg.scheduled ? (
             <span className="queued-tag scheduled-tag" title={t.schedule.tagTitle}>

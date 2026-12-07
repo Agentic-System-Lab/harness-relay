@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 779 tests in 63 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 781 tests in 64 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -50,6 +50,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [How members take turns](#how-members-take-turns) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes), [How agents share context](../docs/architecture.md#how-agents-share-context) |
 | [Sending a message into a running turn](#sending-a-message-into-a-running-turn) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [Steps for the user](#steps-for-the-user) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
+| [Skills picked with /](#skills-picked-with-) | [`skills.spec.ts`](specs/skills.spec.ts) | 2 | [User guide → Pick a skill with /](../docs/user-guide.md#pick-a-skill-with-), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [What an agent does on its way to a reply](#what-an-agent-does-on-its-way-to-a-reply) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [Architecture → Agent activity](../docs/architecture.md#agent-activity) |
 | [Scrolling the chat](#scrolling-the-chat) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [User guide → Chat](../docs/user-guide.md#4-chat) |
 | [Approvals](#approvals) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 45 | [User guide → Approvals](../docs/user-guide.md#approvals), [Architecture → Approvals](../docs/architecture.md#approvals), [Permission mapping](../docs/architecture.md#permission-mapping) |
@@ -297,6 +298,15 @@ The three examples stay on one line on the landing pages and the first-chat guid
 | A free-text answer instead leaves the card as it was, no longer waited for | Claude Code, Grok | With step 2 ticked, an answer typed in the message box goes on as any answer; the card then says the team is no longer waiting, keeps step 2 ticked and has no box left. |
 | With another member waiting too, the card answers its own member alone, and the other question keeps waiting | Claude Code, Grok | In parallel mode, Claude gives steps and Grok asks (`e2e:ask@grok`); the card says **Also waiting for you: @Grok. An answer here goes to @Claude alone; they keep waiting.** **Send (0 of 3 done)**: Claude answers again, with the answer; Grok does not, its question still waits (its card, the banner **Waiting for your answer: @Grok**, the composer **Answer @Grok…**); the user's answer in the message box then goes to Grok, who answers with it. |
 | On a phone, the card fits the screen, and its steps are ticked and answered by touch | Claude Code, Grok | On a Pixel 7's screen the card and the page are no wider than it, each box is at least 40 px to tap, the three are tapped ticked, and **Done** (all done) posts "I did all 3 steps @Claude gave me." |
+
+## Skills picked with /
+
+[`skills.spec.ts`](specs/skills.spec.ts): the message box's `/` menu, which lists the skills of the members a message can be for, Harness Relay's built-in harness-relay-doctor first; a skill picked goes to its member alone, with no team. The fake Claude Code says it loads no skill of its own, so the menu lists the doctor for each member.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| The doctor is listed first with its description cut, a message for Bob lists Bob's alone, and the skill goes to Bob alone | Claude Code | In a roundtable of Alice and Bob, `/` opens **Skills**: the first row is `/harness-relay-doctor`, **Built-in**, **@Alice**, then Bob's; its description ends with "…" within 90 characters, and the row's title is the whole of it; nothing in the menu is wider than the menu; **Escape** closes it. `@Bob /har` lists one row, Bob's; **Enter** puts `@Bob /harness-relay-doctor ` in the box, and the line above it says **/harness-relay-doctor goes straight to Bob, with no team designed**. Sent, the message has the tag **/harness-relay-doctor · @Bob**, Bob answers and Alice does not. A skill picked again and **Cancel the skill** empties the box. |
+| On a phone, in Traditional Chinese, the menu fits the screen and a row is 44 px to tap | Claude Code | On a Pixel 7's screen the menu (**技能**) and the page are no wider than it; the first row's kind is **內建**, its description (shorter than the menu's length) whole on a line of its own below the name; the row is at least 44 px high, and a tap puts `/harness-relay-doctor ` in the box, the line above it saying it goes **直接交給 Claude**. |
 
 ## What an agent does on its way to a reply
 
@@ -1039,6 +1049,7 @@ The scenarios tried with each CLI (most of them as a test per CLI, the rest with
 | Scenario | Claude Code | Codex | Grok | Cursor | Antigravity | Copilot | Muse Code |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Follow up on a finding or select its reply; ask the whole team | ✓ | ✓ | — | — | — | — | — |
+| A skill picked with `/`, to one member alone | ✓ | — | — | — | — | — | — |
 | Thinking, a tool call and a to-do list | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | A project's blocks sent from a reply, and the message given at the other chat's next turn | ✓ | — | — | — | — | — | — |
 | A project's chat in the project's folder on Approve for me, its team's worktree shared with it | ✓ | — | — | — | — | — | — |
@@ -1151,7 +1162,7 @@ The follow-up routing scenario runs on every supported system and browser, and s
 - The folder dialog tests run on Linux only: Linux finds its dialog on the PATH, where the fake one stands in; macOS and Windows open their own by their full paths.
 - "A folder the chat was not given stays out of reach" is skipped for Grok on Windows, which has no sandbox there ([OS sandboxes by platform](../docs/sandboxing.md)).
 - Copilot runs below full access on macOS, Linux and Windows alike, as its own sandbox does: its fake keeps to the policy its run's settings give, so its tests need no sandbox on the computer that runs them.
-- The phone test of [Steps for the user](#steps-for-the-user) is skipped in Firefox, which has no phone emulation, and so is the phone test of [Suggestions to explore](#suggestions-to-explore), and the touch tablet test of [Settings' search](#settings-search).
+- The phone test of [Steps for the user](#steps-for-the-user) is skipped in Firefox, which has no phone emulation, and so are the phone tests of [Skills picked with /](#skills-picked-with-) and [Suggestions to explore](#suggestions-to-explore), and the touch tablet test of [Settings' search](#settings-search).
 - [Secrets and fixed commands](#secrets-and-fixed-commands): the three fixed commands' tests are skipped where Harness Relay's own sandbox does not run (Windows; a Linux without bubblewrap fails them on CI, `E2E_REQUIRE_RELAY_SANDBOX=1`), and the left-out cards' test is skipped on Windows, where no fixed command runs and Harness Relay asks for none.
 - In [The lead agent's help outside a team](#the-lead-agents-help-outside-a-team), the test with an open agent as the lead agent runs only where Harness Relay's own sandbox works (macOS, Linux with bubblewrap, socat and ripgrep).
 - [On a phone](#on-a-phone) is skipped in Firefox, and its test with the browser's own touches runs in Chromium only (they are sent through its DevTools protocol).

@@ -14,8 +14,8 @@ import { CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from '
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
-import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest } from '../shared/types';
-import { HANDOFF_LIMITS } from '../shared/types';
+import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
+import { HANDOFF_LIMITS, SKILL_MENU_LIMITS } from '../shared/types';
 import { dropPin } from './fixedCommands';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
@@ -2944,16 +2944,24 @@ export function createApp({
       attachments?: AttachmentUpload[];
       interrupt?: boolean;
       followUp?: string;
+      skill?: unknown;
       requestId?: unknown;
     }>(c);
     const id = c.req.param('id');
     const { queued } = await submitTask('send/' + id, requestId, b, async (request, receipt) => {
       if (receipt) return { queued: Boolean(receipt.queued) };
       if (b.followUp !== undefined && (typeof b.followUp !== 'string' || !b.followUp)) throw new HttpError(400, t().followUpUnavailable);
-      return orchestrator.send(id, String(b.text ?? ''), b.attachments, b.interrupt === true, request, { followUp: b.followUp });
+      const skill = b.skill === undefined ? undefined : skillRequestOf(b.skill);
+      return orchestrator.send(id, String(b.text ?? ''), b.attachments, b.interrupt === true, request, {
+        followUp: b.followUp,
+        ...(skill ? { skill } : {}),
+      });
     });
     return c.json({ ok: true, queued }, 202);
   });
+
+  // The message box's `/` menu: the skills of the agents a message can be for (`Orchestrator.skillMenu()`).
+  app.get('/api/conversations/:id/skills', async (c) => c.json(await orchestrator.skillMenu(getConv(c.req.param('id')).id)));
 
   // Take back a message still waiting in the queue; it is returned so the user can edit it.
   app.delete('/api/conversations/:id/queue/:messageId', (c) => c.json(orchestrator.withdraw(c.req.param('id'), c.req.param('messageId'))));
@@ -4079,4 +4087,22 @@ function ownChecks(list: CheckList | undefined): { checks?: CheckList } {
   if (!list) return {};
   const { fromDefault: _copied, ...own } = list;
   return { checks: own };
+}
+
+/** The skill a message is sent with (`SkillRequest`), as the message box sends it; refused when it is not one. */
+function skillRequestOf(v: unknown): SkillRequest {
+  const bad = () => new HttpError(400, t().skillUnavailable);
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad();
+  const s = v as Record<string, unknown>;
+  if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > SKILL_MENU_LIMITS.name) throw bad();
+  if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') throw bad();
+  if (s.agentId !== undefined && (typeof s.agentId !== 'string' || !s.agentId)) throw bad();
+  if (s.provider !== undefined && !(PROVIDERS as readonly unknown[]).includes(s.provider)) throw bad();
+  if ((s.agentId === undefined) === (s.provider === undefined)) throw bad();
+  return {
+    name: s.name,
+    source: s.source,
+    ...(typeof s.agentId === 'string' ? { agentId: s.agentId } : {}),
+    ...(s.provider !== undefined ? { provider: s.provider as Provider } : {}),
+  };
 }

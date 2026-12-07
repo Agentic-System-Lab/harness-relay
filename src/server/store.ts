@@ -53,6 +53,7 @@ import type {
   MemoryNote,
   MemoryPartNote,
   SecretAsk,
+  SkillInvocation,
   FixedCommandRun,
   StepItem,
   StepsAnswer,
@@ -518,10 +519,11 @@ function toPart(r: PartRow): MessagePart {
         ...(r.tool_output ? { output: r.tool_output } : {}),
       };
     case 'text': {
-      const route = parseJson<{ replyId?: unknown; name?: unknown } | null>(r.data, null);
+      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown } | null>(r.data, null);
       const followUp =
         typeof route?.replyId === 'string' && typeof route.name === 'string' ? { replyId: route.replyId, name: route.name } : undefined;
-      return { type: 'text', text: r.text ?? '', ...(followUp ? { followUp } : {}) };
+      const skill = skillOf(route?.skill);
+      return { type: 'text', text: r.text ?? '', ...(followUp ? { followUp } : {}), ...(skill ? { skill } : {}) };
     }
     case 'thinking':
       return { type: 'thinking', text: r.text ?? '' };
@@ -661,11 +663,29 @@ function toPart(r: PartRow): MessagePart {
   }
 }
 
+/** A user message's skill (`SkillInvocation`) as stored with its text part; undefined when it is not one. */
+function skillOf(v: unknown): SkillInvocation | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const s = v as Record<string, unknown>;
+  if (typeof s.name !== 'string' || typeof s.agentId !== 'string' || typeof s.agentName !== 'string') return undefined;
+  if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') return undefined;
+  return { name: s.name, source: s.source, agentId: s.agentId, agentName: s.agentName };
+}
+
 /** Columns of one part: text, tool_id, tool_name, tool_detail, tool_status, tool_error, tool_output, data. */
 function partColumns(p: MessagePart): (string | null)[] {
   switch (p.type) {
     case 'text':
-      return [p.text, null, null, null, null, null, null, p.followUp ? JSON.stringify(p.followUp) : null];
+      return [
+        p.text,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        p.followUp || p.skill ? JSON.stringify({ ...p.followUp, ...(p.skill ? { skill: p.skill } : {}) }) : null,
+      ];
     case 'thinking':
       return [p.text, null, null, null, null, null, null, null];
     case 'notice':

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 63 個 spec 檔、779 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 64 個 spec 檔、781 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -50,6 +50,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
+| [用 / 挑技能](#用--挑技能) | [`skills.spec.ts`](specs/skills.spec.ts) | 2 | [使用者說明 → 用 / 挑技能](../docs/user-guide.zh-TW.md#用--挑技能)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
 | [捲動對話](#捲動對話) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [使用手冊 → 對話](../docs/user-guide.zh-TW.md#4-對話) |
 | [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 45 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
@@ -299,6 +300,15 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 改在輸入框用文字回覆時，卡片保持原樣，不再被等待 | Claude Code、Grok | 勾了第 2 步後，在輸入框打的回答照一般的回答繼續；之後卡片說團隊已不再等這些步驟，第 2 步仍是勾選的，也不再有方框。 |
 | 另一位成員也在等時，卡片只回答它自己的成員，另一個問題繼續等 | Claude Code、Grok | 平行模式中，Claude 給步驟、Grok 提問（`e2e:ask@grok`）；卡片寫著 **Also waiting for you: @Grok. An answer here goes to @Claude alone; they keep waiting.**（也在等你的：@Grok。在這裡回覆只會交給 @Claude，其他的仍會等你。）**送出（完成 0 / 3）**：Claude 帶著回答再回覆一次；Grok 沒有，它的問題仍在等（它的卡片、橫幅 **@Grok 在等你回答**（Waiting for your answer: @Grok）、輸入框 **回答 @Grok 的問題…**（Answer @Grok…））；之後使用者在輸入框的回答交給 Grok，它帶著回答回覆。 |
 | 在手機上卡片不超出螢幕，用觸控勾選並回覆 | Claude Code、Grok | 在 Pixel 7 的螢幕上，卡片與頁面都不比螢幕寬，每個方框至少 40 px 可以點，三個都點成勾選，**完成**（全部完成）送出「I did all 3 steps @Claude gave me.」。 |
+
+## 用 / 挑技能
+
+[`skills.spec.ts`](specs/skills.spec.ts)：輸入框的 `/` 選單，列出訊息可能交給的成員的技能，Harness Relay 內建的 harness-relay-doctor 排第一；挑了技能就只交給該成員，不組隊。假的 Claude Code 表示自己沒有載入技能，所以選單為每位成員列出 doctor。
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| doctor 排第一、說明被截斷；給 Bob 的訊息只列 Bob 的技能，技能只交給 Bob | Claude Code | 在 Alice 與 Bob 的圓桌中，`/` 開啟 **Skills**：第一列是 `/harness-relay-doctor`、**Built-in**、**@Alice**，接著是 Bob 的；說明以「…」結尾、不超過 90 個字，該列的 title 是完整說明；選單裡沒有東西比選單寬；**Escape** 會關閉它。`@Bob /har` 只列一列，是 Bob 的；**Enter** 把 `@Bob /harness-relay-doctor ` 放進輸入框，上方那一行寫著 **/harness-relay-doctor goes straight to Bob, with no team designed**。送出後訊息帶有標籤 **/harness-relay-doctor · @Bob**，Bob 回答、Alice 不回答。再挑一次技能並按 **Cancel the skill**，輸入框就清空。 |
+| 在手機上、繁體中文，選單在螢幕內，每列有 44 px 可以點 | Claude Code | 在 Pixel 7 的螢幕上，選單（**技能**）與頁面都不比螢幕寬；第一列的類別是 **內建**，說明（比選單的長度短）完整顯示在名稱下方自己那一行；該列至少 44 px 高，點一下就把 `/harness-relay-doctor ` 放進輸入框，上方那一行寫著 **直接交給 Claude**。 |
 
 ## agent 回答前做了什麼
 
@@ -1041,6 +1051,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | Claude Code | Codex | Grok | Cursor | Antigravity | Copilot | Muse Code |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 追問線索或選取回覆，改問全隊 | ✓ | ✓ | — | — | — | — | — |
+| 用 `/` 挑技能，只交給一位成員 | ✓ | — | — | — | — | — | — |
 | 回覆送出專案的區塊，另一個對話下一回合收到訊息 | ✓ | — | — | — | — | — | — |
 | 專案裡的對話以「替我核准」在專案資料夾工作，把團隊的 worktree 分享到專案資料夾 | ✓ | — | — | — | — | — | — |
 | 思考、工具呼叫與待辦清單 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -1154,7 +1165,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - 選擇資料夾視窗的測試只在 Linux 上執行：Linux 從 PATH 找它的視窗，假的視窗可以替代；macOS 與 Windows 以完整路徑開啟自己的視窗。
 - 「對話沒有的資料夾碰不到」在 Windows 上跳過 Grok，因為它在那裡沒有沙箱（[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md)）。
 - Copilot 在 macOS、Linux 與 Windows 上都以完全存取以外的權限執行，就像它自己的沙箱一樣：它的假 CLI 遵守這次執行的設定給的政策，所以它的測試不需要執行測試的電腦上有沙箱。
-- [要使用者做的步驟](#要使用者做的步驟)的手機測試在 Firefox 中跳過，因為 Firefox 沒有手機模擬；[主動提議探索](#主動提議探索)的手機測試與[搜尋設定](#搜尋設定)的觸控平板測試也是。
+- [要使用者做的步驟](#要使用者做的步驟)的手機測試在 Firefox 中跳過，因為 Firefox 沒有手機模擬；[用 / 挑技能](#用--挑技能)與[主動提議探索](#主動提議探索)的手機測試與[搜尋設定](#搜尋設定)的觸控平板測試也是。
 - [密鑰與固定指令](#密鑰與固定指令)：三個固定指令的測試在 Harness Relay 自己的沙箱不能執行的地方會略過（Windows；CI 上沒有 bubblewrap 的 Linux 會失敗，`E2E_REQUIRE_RELAY_SANDBOX=1`），漏掉卡片的測試在 Windows 上略過：那裡不執行固定指令，Harness Relay 也就不會要卡片。
 - [在手機上](#在手機上)在 Firefox 中跳過；其中用瀏覽器自己的觸控的測試只在 Chromium 執行（觸控透過它的 DevTools 協定送出）。
 - Chromium 啟動時開著平滑捲動（`--enable-smooth-scrolling`，`playwright.config.ts`），和動畫開著的電腦一樣：GitHub 的 Windows runner 把動畫關了，Chromium 在那裡會讓每次平滑捲動都瞬間完成，[在手機上](#在手機上)就看不到團隊狀態列滑回失敗的成員。

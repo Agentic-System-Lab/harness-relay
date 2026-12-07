@@ -124,3 +124,77 @@ def should_design_team(
           Bool.and(Bool.not(keep_team),
             Bool.and(Bool.not(is_scheduled),
               Bool.and(Bool.not(answers_pause), Bool.not(has_mentions))))
+
+# A skill the user picked with `/` (`skillMayStart()` in orchestrator.ts, `Orchestrator.send()`): for one
+# member, now. Refused (409) while the team works (or is set up, its design waits, the lead agent reviews),
+# waits for the user's answer or has messages in the queue, so it is never queued nor steered; refused as
+# an answer to a card or a "stop and ask this instead", with another recipient (a follow-up, `only`,
+# `soleMember`, a lead-written opening, an interactive reply's answer), without text or files, and for a
+# member that does not have the skill now.
+def skill_starts_now(
+  busy: Bool,
+  paused: Bool,
+  queue_empty: Bool,
+  answers_or_interrupts: Bool,
+  other_recipient: Bool,
+  has_content: Bool,
+  member_has_skill: Bool
+) -> Bool:
+  match busy:
+    case True{}:
+      False{}
+    case False{}:
+      match paused:
+        case True{}:
+          False{}
+        case False{}:
+          match queue_empty:
+            case False{}:
+              False{}
+            case True{}:
+              match answers_or_interrupts:
+                case True{}:
+                  False{}
+                case False{}:
+                  match other_recipient:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      Bool.and(has_content, member_has_skill)
+
+# Whether a run designs the team first (`Orchestrator.designs()` and `start()`): never for a run that is one
+# member's (a picked skill's `only`, a directed follow-up, a chat's team of one); otherwise as
+# `should_design_team`.
+def run_designs(
+  one_member: Bool,
+  auto_team: Bool,
+  has_team: Bool,
+  keep_team: Bool,
+  is_scheduled: Bool,
+  answers_pause: Bool,
+  has_mentions: Bool
+) -> Bool:
+  match one_member:
+    case True{}:
+      False{}
+    case False{}:
+      should_design_team(auto_team, has_team, keep_team, is_scheduled, answers_pause, has_mentions)
+
+# How many rounds a run has (`Orchestrator.schedule()`): one for a run that is one member's, else the
+# conversation's rounds.
+def run_rounds(one_member: Bool, rounds: Nat) -> Nat:
+  match one_member:
+    case True{}:
+      1n
+    case False{}:
+      rounds
+
+# Whether a relay reply's @mentions hand the floor on (`relayHandsOff()`): only from a reply that spoke, and
+# never in a directed run (a follow-up's, or a picked skill's).
+def relay_hands_off(spoke: Bool, follow_up: Bool, direct: Bool) -> Bool:
+  Bool.and(spoke, Bool.and(Bool.not(follow_up), Bool.not(direct)))
+
+# Whether a run is direct (`Run.direct`): a picked skill's, or the run that resumes one after the member asked
+# the user (`RunPause.direct`), so its answer stays that member's alone.
+def run_direct(picked_skill: Bool, resumed: Bool, paused_direct: Bool) -> Bool:
+  Bool.or(picked_skill, Bool.and(resumed, paused_direct))

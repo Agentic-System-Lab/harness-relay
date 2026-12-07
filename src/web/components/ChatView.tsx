@@ -20,6 +20,7 @@ import {
   type ProviderStatus,
   type ScheduleProposal,
   type ServerEvent,
+  type SkillRequest,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
 import {
@@ -1191,6 +1192,9 @@ export function ChatView({
     if (state.running) setFollowUpChoice(undefined);
   }, [state.running]);
 
+  // The message box's `/` menu, asked for this chat.
+  const loadSkills = useCallback((signal: AbortSignal) => api.skills(id, signal), [id]);
+
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
@@ -1277,16 +1281,17 @@ export function ChatView({
   const selectedAuthor = followUpChoice && conv.messages.find((m) => m.id === followUpChoice.id)?.author;
   const selectedMember = selectedAuthor?.kind === 'agent' ? conv.agents.find((a) => a.id === selectedAuthor.agentId) : undefined;
 
-  const send = async (text: string, attachments: AttachmentUpload[], interrupt = false, followUp?: string) => {
+  const send = async (text: string, attachments: AttachmentUpload[], interrupt = false, followUp?: string, skill?: SkillRequest) => {
     setError('');
     try {
       stick.current = true;
       try {
-        await api.send(conv.id, text, attachments, interrupt, followUp);
+        await api.send(conv.id, text, attachments, interrupt, followUp, skill);
       } catch (e) {
         // The member who answered last, by default (not a reply the user picked), and the team started
         // something meanwhile (an automation, an automatic fix): sent as an ordinary message, it queues.
-        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice)) throw e;
+        // Never a skill: it is for its member now, or not at all (the box keeps it).
+        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice && !skill)) throw e;
         await api.send(conv.id, text, attachments, interrupt);
       }
       setFollowUpChoice(undefined);
@@ -1814,6 +1819,7 @@ export function ChatView({
                               : t.chat.placeholder
           }
           onSend={send}
+          loadSkills={loadSkills}
           onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
           onContinue={() => send('', [])}
           restore={restore}

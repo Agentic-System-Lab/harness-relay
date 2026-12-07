@@ -19,7 +19,7 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { byUser, exploresSuggestion, Orchestrator } from '../src/server/orchestrator';
+import { byUser, exploresSuggestion, Orchestrator, relayHandsOff, runDirect, skillMayStart } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
 import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
@@ -656,6 +656,66 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         has_other_action_part: false,
       }),
     ).toBe(true);
+  });
+
+  it('checks a skill picked with / against the orchestrator: when it starts, one member, one round, no design, no handoff', async () => {
+    const orchMod = await load('orchestrator');
+    const bools = [false, true] as const;
+    // When a message may go with a picked skill (`skillMayStart()`): every combination.
+    for (const busy of bools)
+      for (const paused of bools)
+        for (const queued of bools)
+          for (const answersOrInterrupts of bools)
+            for (const otherRecipient of bools)
+              for (const content of bools)
+                for (const memberHas of bools)
+                  expect(
+                    skillMayStart({ busy, paused, queued, answersOrInterrupts, otherRecipient, content, memberHas }),
+                    JSON.stringify({ busy, paused, queued, answersOrInterrupts, otherRecipient, content, memberHas }),
+                  ).toBe(orchMod.skill_starts_now!(busy, paused, !queued, answersOrInterrupts, otherRecipient, content, memberHas));
+    for (const spoke of bools)
+      for (const followUp of bools)
+        for (const direct of bools) {
+          expect(relayHandsOff(spoke, followUp, direct)).toBe(orchMod.relay_hands_off!(spoke, followUp, direct));
+          expect(runDirect(spoke, followUp, direct)).toBe(orchMod.run_direct!(spoke, followUp, direct));
+        }
+
+    // The orchestrator itself: a run that is one member's (a picked skill's `only`) designs no team, and has one round.
+    const db = openDatabase(':memory:');
+    try {
+      const orchestrator = new Orchestrator(new Store(db), new Hub(), new SettingsStore(db));
+      const inner = orchestrator as unknown as {
+        designs(conv: Conversation, text: string, opts: object): boolean;
+        schedule(conv: Conversation, posted: ChatMessage[], only?: Conversation['agents']): { rounds: number };
+      };
+      const alice = { id: 'a', name: 'Alice', provider: 'claude' as const, role: '' };
+      const chat = (hasTeam: boolean, rounds: number, mode: Conversation['settings']['mode']): Conversation =>
+        ({
+          id: 'c',
+          title: '',
+          createdAt: 0,
+          updatedAt: 0,
+          agents: hasTeam ? [alice] : [],
+          settings: { mode, rounds, maxHops: 5, permission: 'read-only', cwd: tmpdir(), autoTeam: true },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        }) as Conversation;
+      for (const hasTeam of bools)
+        for (const keepTeam of bools)
+          for (const question of ['new', undefined] as const) {
+            expect(inner.designs(chat(hasTeam, 1, 'roundtable'), 'q', { only: [alice], keepTeam, question })).toBe(
+              orchMod.run_designs!(true, true, hasTeam, keepTeam, false, false, false),
+            );
+          }
+      for (const rounds of [1, 3])
+        for (const mode of ['roundtable', 'parallel', 'relay'] as const) {
+          expect(inner.schedule(chat(true, rounds, mode), [], [alice]).rounds).toBe(Number(orchMod.run_rounds!(true, rounds)));
+          expect(inner.schedule(chat(true, rounds, mode), []).rounds).toBe(Number(orchMod.run_rounds!(false, rounds)));
+        }
+    } finally {
+      db.close();
+    }
   });
 
   it('checks check outcomes and automatic fix limits', async () => {

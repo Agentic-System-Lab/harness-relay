@@ -451,6 +451,90 @@ law auto_team_never_designs_for_pause_answer:
   for ment: Bool
   {Orch.should_design_team(auto_t, True{}, keep, sch, True{}, ment) == False{} : Bool}
 
+law busy_refuses_skill:
+  for p: Bool
+  for q: Bool
+  for ai: Bool
+  for o: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.skill_starts_now(True{}, p, q, ai, o, c, m) == False{} : Bool}
+
+law paused_refuses_skill:
+  for b: Bool
+  for q: Bool
+  for ai: Bool
+  for o: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.skill_starts_now(b, True{}, q, ai, o, c, m) == False{} : Bool}
+
+law queued_messages_refuse_skill:
+  for b: Bool
+  for p: Bool
+  for ai: Bool
+  for o: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.skill_starts_now(b, p, False{}, ai, o, c, m) == False{} : Bool}
+
+law answer_or_interrupt_refuses_skill:
+  for b: Bool
+  for p: Bool
+  for q: Bool
+  for o: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.skill_starts_now(b, p, q, True{}, o, c, m) == False{} : Bool}
+
+law other_recipient_refuses_skill:
+  for b: Bool
+  for p: Bool
+  for q: Bool
+  for ai: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.skill_starts_now(b, p, q, ai, True{}, c, m) == False{} : Bool}
+
+law skill_the_member_lacks_is_refused:
+  for b: Bool
+  for p: Bool
+  for q: Bool
+  for ai: Bool
+  for o: Bool
+  for c: Bool
+  {Orch.skill_starts_now(b, p, q, ai, o, c, False{}) == False{} : Bool}
+
+law idle_member_with_skill_starts_now:
+  {Orch.skill_starts_now(False{}, False{}, True{}, False{}, False{}, True{}, True{}) == True{} : Bool}
+
+law one_member_run_never_designs:
+  for auto_t: Bool
+  for has_t: Bool
+  for keep: Bool
+  for sch: Bool
+  for ans: Bool
+  for ment: Bool
+  {Orch.run_designs(True{}, auto_t, has_t, keep, sch, ans, ment) == False{} : Bool}
+
+law one_member_run_has_one_round:
+  for n: Nat
+  {Orch.run_rounds(True{}, n) == 1n : Nat}
+
+law direct_run_never_hands_off:
+  for s: Bool
+  for f: Bool
+  {Orch.relay_hands_off(s, f, True{}) == False{} : Bool}
+
+law picked_skill_run_is_direct:
+  for r: Bool
+  for pd: Bool
+  {Orch.run_direct(True{}, r, pd) == True{} : Bool}
+
+law resumed_direct_run_stays_direct:
+  for ps: Bool
+  {Orch.run_direct(ps, True{}, True{}) == True{} : Bool}
+
 # --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 law sandbox_denial_never_team_failure:

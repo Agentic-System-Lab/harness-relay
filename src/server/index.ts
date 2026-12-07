@@ -170,6 +170,8 @@ const orchestrator = new Orchestrator(
     async defaultModel(p) {
       return (await providers.models(p)).defaultModel;
     },
+    // What a CLI loads by itself, for the message box's `/` menu and the doctor's report: the last answer.
+    native: (p, dir, account, dirs) => native.recent(p, dir, account || undefined, dirs),
   },
   agentsView,
 );

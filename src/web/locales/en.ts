@@ -2377,6 +2377,16 @@ export const en: Messages = {
   },
 
   composer: {
+    skills: {
+      menuLabel: 'Skills',
+      loading: 'Loading the skills you can use…',
+      failed: (detail) => `Could not load the skills: ${detail}`,
+      unknown: (names) => `${names} did not say which skills it loads by itself this time: the others are listed.`,
+      sources: { builtin: 'Built-in', library: 'Library', cli: "CLI's own" },
+      route: (skill, name) => `/${skill} goes straight to ${name}, with no team designed`,
+      cancel: 'Cancel the skill',
+      tag: (skill, name) => `/${skill} · ${name}`,
+    },
     memberRoute: (name: string) => `Answered by @${name}`,
     askTeam: 'Ask the whole team',
     memberNext: (name) => `@${name} answers next`,
@@ -4667,7 +4677,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Replies can include interactive cards, calculators and visual canvases. Whoever answered alone goes next (or Ask the whole team). Share a reply, or expand Question usage for cost.',
+        body: "Replies can hold interactive cards and canvases. Whoever answered alone goes next; / picks one member's skill, like harness-relay-doctor. Share a reply, or expand Question usage for cost.",
       },
       {
         title: 'Projects',

@@ -56,7 +56,8 @@ import type {
   StepsPart,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
-import { FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
+import { DOCTOR_SKILL, FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
+import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest } from '../shared/types';
 import type { GatewayGroup, JobPart, JobWake } from '../shared/types';
 import { JobManager, JobRefused, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
@@ -122,6 +123,10 @@ import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import { AdjustmentReviews } from './adjustmentReviews';
 import { needsPlanOpening } from './projectPlan';
+import { doctorSection, skillSection, type DoctorCli } from './doctor';
+import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
+import { cliSkillOptions, isDoctor, skillGroup } from './skillMenu';
+import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
@@ -192,6 +197,7 @@ import {
   buildBriefing,
   buildSteerPrompt,
   buildTurnPrompt,
+  canReadFiles,
   handoffRepairPrompt,
   handoffsNow,
   scheduleNow,
@@ -459,6 +465,8 @@ function folderLabels(roots: string[]): Map<string, string> {
 
 interface Run {
   followUp?: string; // Excerpt of the source reply; empty when resuming a directed exchange.
+  /** A skill the user picked (`/name`): its member alone, one turn, no relay handoff; kept through a pause. */
+  direct?: true;
   usageQuestionId?: string;
   abort: AbortController;
   active: Set<string>;
@@ -545,6 +553,8 @@ interface TurnSteer {
 interface StartOptions {
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
+  /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
+  skill?: SkillInvocation;
   /** The original question when confirming a plan or retrying one of its replies. */
   usageQuestionId?: string;
   request?: TaskRequest;
@@ -635,6 +645,39 @@ type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
  */
 export const byUser = (m: ChatMessage): boolean =>
   !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !m.suggested && !(m.taskWake && !('byUser' in m.taskWake));
+
+/**
+ * Whether a message may go with a skill the user picked (`/name`, `Orchestrator.send()`), which is for one
+ * member, now: never while the team works (or is set up, or its design waits, or the lead agent reviews),
+ * waits for the user's answer or has messages in the queue, so it is never queued nor steered; never as an
+ * answer to a card or a "stop and ask this instead"; never with another recipient (a follow-up, `only`,
+ * `soleMember`, a lead-written opening, an interactive reply's answer); never without text or files; and only
+ * for a member that has the skill now. Pure: `skill_starts_now` in `bend/orchestrator.bend`.
+ */
+export function skillMayStart(s: {
+  busy: boolean;
+  paused: boolean;
+  queued: boolean;
+  answersOrInterrupts: boolean;
+  otherRecipient: boolean;
+  content: boolean;
+  memberHas: boolean;
+}): boolean {
+  return !s.busy && !s.paused && !s.queued && !s.answersOrInterrupts && !s.otherRecipient && s.content && s.memberHas;
+}
+
+/**
+ * Whether a relay reply's @mentions hand the floor on: only from a reply that spoke, and never in a directed
+ * run (a follow-up's, or a picked skill's, also once it resumes after a question). Pure: `relay_hands_off`.
+ */
+export const relayHandsOff = (spoke: boolean, followUp: boolean, direct: boolean): boolean => spoke && !followUp && !direct;
+
+/**
+ * Whether a run is direct (`Run.direct`): a picked skill's, or the run that resumes one after its member asked
+ * the user (`RunPause.direct`), so that the answer stays that member's alone. Pure: `run_direct`.
+ */
+export const runDirect = (pickedSkill: boolean, resumed: boolean, pausedDirect: boolean): boolean =>
+  pickedSkill || (resumed && pausedDirect);
 
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
 function sendFailure(err: unknown): ScheduledSend {
@@ -737,6 +780,9 @@ function questionStart(messages: ChatMessage[]): number {
   return messages.findLastIndex((m) => m.author.kind === 'agent' || m.plan?.status === 'ready') + 1;
 }
 
+/** How long the `/` menu and the doctor's report wait for a CLI to say what it loads by itself (it goes on, and is kept). */
+const SKILL_NATIVE_WAIT_MS = 15_000;
+
 /** Where the lead agent's choices come from (signed-in CLIs, their models, the templates). */
 export interface PlannerSource {
   /**
@@ -750,6 +796,11 @@ export interface PlannerSource {
    * CLIs choose their own default, as their picker says.
    */
   defaultModel?(p: Provider): Promise<string | undefined>;
+  /**
+   * What a CLI loads by itself in `cwd` as the account's runs leave it (`NativeSetupService.recent()`): the
+   * last answer, the CLI asked only when there is none yet. For the `/` menu and the doctor's report.
+   */
+  native?(p: Provider, cwd: string, account?: string, addDirs?: readonly string[]): Promise<NativeProbe>;
 }
 
 function textOf(m: ChatMessage): string {
@@ -939,6 +990,11 @@ export function branchPause(conv: Conversation, index: number): RunPause | undef
   const askerId = reply.author.agentId;
   if (reply.usageQuestionId && followUpId(conv.messages.find((m) => m.id === reply.usageQuestionId))) {
     return { mode, followUp: true, askers: [askerId], rest: [], participants: [askerId], round: 1, rounds: 1 };
+  }
+  // A skill the user picked for it: the answer is its own alone, as in the run (`Run.direct`).
+  const skillQuestion = reply.usageQuestionId ? conv.messages.find((m) => m.id === reply.usageQuestionId) : undefined;
+  if (skillQuestion?.parts.some((p) => p.type === 'text' && p.skill?.agentId === askerId)) {
+    return { mode, direct: true, askers: [askerId], rest: [], participants: [askerId], round: 1, rounds: 1 };
   }
   if (mode === 'relay') {
     // The teammates its reply handed to speak once it has answered, as in the run.
@@ -3384,6 +3440,7 @@ export class Orchestrator {
       only,
       soleMember,
       uiReply,
+      skill: skillRequest,
     }: {
       answers?: string;
       followUp?: string;
@@ -3391,6 +3448,8 @@ export class Orchestrator {
       only?: AgentConfig[];
       soleMember?: AgentConfig;
       uiReply?: ChatMessage['uiReply'];
+      /** A skill the user picked (`/name`): the message goes to that member alone, now, with no team designed. */
+      skill?: SkillRequest;
     } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
@@ -3405,9 +3464,28 @@ export class Orchestrator {
     const eligible = content && !answers && !interrupt && !this.queues(found) && !found.pause && !found.queue?.length;
     // A stale explicit recipient must never turn into a broadcast or be steered into another turn.
     if (pinned && !eligible) throw new HttpError(409, t().followUpUnavailable);
+    // A skill is for one member, now (`skillMayStart()`): never queued, steered, taken as an answer, nor sent
+    // with another recipient. Checked again once its member is found, which may ask a CLI: the team may have
+    // started meanwhile, or a chat with no team got one.
+    const skillGate = (memberHas: boolean) =>
+      skillMayStart({
+        busy: this.queues(found),
+        paused: Boolean(found.pause),
+        queued: Boolean(found.queue?.length),
+        answersOrInterrupts: Boolean(answers) || Boolean(interrupt),
+        otherRecipient:
+          followUp !== undefined || Boolean(only?.length) || Boolean(soleMember) || Boolean(openingSource) || Boolean(uiReply),
+        content,
+        memberHas,
+      });
+    if (skillRequest && !skillGate(true)) throw new HttpError(409, t().skillUnavailable);
+    const picked = skillRequest ? await this.resolveSkill(found, skillRequest) : undefined;
+    if (skillRequest && !skillGate(Boolean(picked) && !(picked!.sole && found.agents.length)))
+      throw new HttpError(409, t().skillUnavailable);
     let source: FollowUpSource | undefined;
     if (
       eligible &&
+      !picked &&
       !only?.length &&
       !soleMember &&
       followUp !== 'team' &&
@@ -3458,6 +3536,8 @@ export class Orchestrator {
           request,
           ...(only?.length ? { only } : {}),
           ...(soleMember ? { soleMember } : {}),
+          ...(picked ? (picked.sole ? { soleMember: picked.agent } : { only: [picked.agent] }) : {}),
+          ...(picked ? { skill: picked.skill } : {}),
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(uiReply ? { uiReply } : {}),
@@ -5232,6 +5312,214 @@ export class Orchestrator {
     };
   }
 
+  /**
+   * What a CLI loads by itself in `cwd` as the account's runs leave it, from the planner's source
+   * (`NativeSetupService.recent()`): undefined when there is no source, the CLI could not be asked, or it
+   * did not answer within `SKILL_NATIVE_WAIT_MS` (it goes on, and its answer is kept for the next time).
+   */
+  private async nativeFor(
+    p: Provider,
+    cwd: string,
+    account: string | undefined,
+    addDirs: readonly string[],
+  ): Promise<{ probe?: NativeProbe; unknown?: 'late' | 'failed' }> {
+    if (!this.planner.native) return {};
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>((done) => (timer = setTimeout(() => done('late'), SKILL_NATIVE_WAIT_MS)));
+    try {
+      const got = await Promise.race([this.planner.native(p, cwd, account || undefined, addDirs), late]);
+      if (got === 'late') return { unknown: 'late' };
+      const said = probeCompleteness(got);
+      return said === 'late' || said === 'failed' ? { probe: got, unknown: said } : { probe: got };
+    } catch {
+      return { unknown: 'failed' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The tool library's skills a member gets, when it can read them (they are read from their SKILL.md). */
+  private librarySkills(conv: Conversation, agent: Pick<AgentConfig, 'provider' | 'tools' | 'account'>): SkillInfo[] {
+    const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, conv.settings.permission);
+    return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent).skills : [];
+  }
+
+  /** One member's skills for the `/` menu (`skillGroup()`). */
+  private async memberSkills(conv: Conversation, agent: AgentConfig): Promise<SkillMenuGroup> {
+    const { cwd, extraCwds = [] } = conv.settings;
+    const native = await this.nativeFor(agent.provider, cwd, this.settings.resolveAccount(agent.provider, agent.account), extraCwds);
+    return skillGroup({
+      agentId: agent.id,
+      provider: agent.provider,
+      name: agent.name,
+      doctor: t().doctorDescription,
+      library: this.librarySkills(conv, agent),
+      cli: cliSkillOptions(native.probe),
+      ...(native.unknown ? { unknown: native.unknown } : {}),
+    });
+  }
+
+  /**
+   * The message box's `/` menu: each member's skills, or in a chat with no team yet (auto team) each CLI the
+   * lead agent could choose, the lead agent's first, with what its new members would get. Asks no CLI that
+   * answered before (`recent()`); one never asked is asked once, as the lead agent's design asks it.
+   */
+  async skillMenu(convId: string): Promise<SkillMenu> {
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    if (conv.agents.length) return { groups: await Promise.all(conv.agents.map((a) => this.memberSkills(conv, a))) };
+    if (!conv.settings.autoTeam) return { groups: [] };
+    const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds);
+    const lead = this.settings.lead.provider;
+    const order = [...ctx.available].sort((a, b) => Number(b === lead) - Number(a === lead));
+    return {
+      groups: order.map((p) => {
+        const native = ctx.native?.[p];
+        return skillGroup({
+          provider: p,
+          name: PROVIDER_LABEL[p],
+          doctor: t().doctorDescription,
+          library: this.librarySkills(conv, { provider: p, account: ctx.accounts?.[p]?.[0] || undefined }),
+          cli: native?.skills.map((k) => ({ name: k.name, description: k.description, source: 'cli' as const })) ?? [],
+          ...(native?.unknown ? { unknown: native.unknown } : {}),
+        });
+      }),
+    };
+  }
+
+  /**
+   * The member a skill the user picked goes to, and the skill as the message keeps it: one of the chat's
+   * members, or in a chat with no team yet a member made for the CLI (`skillMember()`), which becomes the
+   * chat's team of one. Refused when the skill is not in that member's menu now.
+   */
+  private async resolveSkill(
+    conv: Conversation,
+    req: SkillRequest,
+  ): Promise<{ agent: AgentConfig; sole: boolean; skill: SkillInvocation } | undefined> {
+    let agent: AgentConfig | undefined;
+    let sole = false;
+    if (req.agentId) agent = conv.agents.find((a) => a.id === req.agentId);
+    else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
+      agent = await this.skillMember(conv, req.provider);
+      sole = true;
+    }
+    if (!agent) return undefined;
+    const offered =
+      req.source === 'builtin'
+        ? isDoctor(req.name)
+        : req.source === 'library'
+          ? this.librarySkills(conv, agent).some((k) => k.name === req.name)
+          : (await this.memberSkills(conv, agent)).skills.some((k) => k.source === 'cli' && k.name === req.name);
+    if (!offered) return undefined;
+    const name = req.source === 'builtin' ? DOCTOR_SKILL : req.name;
+    return { agent, sole, skill: { name, source: req.source, agentId: agent.id, agentName: agent.name } };
+  }
+
+  /**
+   * A member on `p` for a skill picked in a chat with no team yet: the lead agent's model, effort and account
+   * when it is the lead agent's CLI, else the account new members of it get and its own defaults. None when the
+   * lead agent could not choose that CLI now.
+   */
+  private async skillMember(conv: Conversation, p: Provider): Promise<AgentConfig | undefined> {
+    let ctx: PlannerContext;
+    try {
+      ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds);
+    } catch {
+      return undefined;
+    }
+    if (!ctx.available.includes(p)) return undefined;
+    const lead = this.settings.lead;
+    const own = p === lead.provider;
+    const account = own ? lead.account : ctx.accounts?.[p]?.[0] || undefined;
+    return {
+      id: randomUUID(),
+      name: PROVIDER_LABEL[p].split(' ')[0]!,
+      provider: p,
+      role: t().skillAloneRole,
+      ...(own && lead.model ? { model: lead.model } : {}),
+      ...(own && lead.effort ? { effort: lead.effort } : {}),
+      ...(account ? { account } : {}),
+    };
+  }
+
+  /** What a member's turn is told of the skill the user picked for it (`doctorSection()`, `skillSection()`). */
+  private async skillNote(conv: Conversation, agent: AgentConfig, skill: SkillInvocation): Promise<string> {
+    if (skill.source === 'builtin') return doctorSection(await this.doctorClis(conv));
+    if (skill.source === 'library')
+      return skillSection(skill.name, 'library', this.librarySkills(conv, agent).find((k) => k.name === skill.name)?.file);
+    return skillSection(skill.name, 'cli');
+  }
+
+  /**
+   * The doctor's report (`DoctorCli`): each CLI the chat can use, as its members' accounts run it, and every
+   * other CLI the lead agent could choose as its new members' account would; what each loads by itself as
+   * Harness Relay runs it (the last answer, asked once when there is none), and what the tool library gives it.
+   */
+  private async doctorClis(conv: Conversation): Promise<DoctorCli[]> {
+    const { cwd, extraCwds = [] } = conv.settings;
+    let ctx: PlannerContext | undefined;
+    try {
+      ctx = await this.planner.context(cwd, extraCwds);
+    } catch {
+      ctx = undefined;
+    }
+    const pairs = new Map<string, { provider: Provider; account: string; members: string[] }>();
+    for (const a of conv.agents) {
+      const account = this.settings.resolveAccount(a.provider, a.account);
+      const key = `${a.provider}\0${account}`;
+      const pair = pairs.get(key) ?? { provider: a.provider, account, members: [] };
+      pair.members.push(a.name);
+      pairs.set(key, pair);
+    }
+    for (const p of ctx?.available ?? []) {
+      if ([...pairs.values()].some((x) => x.provider === p)) continue;
+      const account = this.settings.resolveAccount(p, ctx?.accounts?.[p]?.[0] || undefined);
+      pairs.set(`${p}\0${account}`, { provider: p, account, members: [] });
+    }
+    return Promise.all(
+      [...pairs.values()].map(async ({ provider, account, members }) => {
+        const native = await this.nativeFor(provider, cwd, account || undefined, extraCwds);
+        const run = this.settings.runNative(provider, account || undefined, conv.settings.permission);
+        const library = this.settings.tools.forAgent({ provider });
+        const fileBytes: Record<string, number> = {};
+        for (const f of native.probe?.memory.slice(0, 60) ?? []) {
+          try {
+            const st = statSync(f.path);
+            if (st.isFile()) fileBytes[f.path] = st.size;
+          } catch {
+            /* not there now */
+          }
+        }
+        const problem =
+          native.unknown === 'late'
+            ? 'it did not answer in time'
+            : native.probe?.problems.length
+              ? native.probe.problems.map((x) => nativeProblemText(provider, x)).join('; ')
+              : native.unknown === 'failed'
+                ? 'it could not be asked'
+                : undefined;
+        return {
+          provider,
+          account,
+          accountLabel: this.settings.accountLabel(provider, account) || (account ? account : 'default'),
+          members,
+          ...(native.probe ? { setup: native.probe } : {}),
+          ...(problem ? { problem } : {}),
+          nativeOff: run.nativeOff,
+          nativeItems: run.nativeItems,
+          nativeOn: run.nativeOn,
+          library: {
+            mcpServers: library.mcpServers.map((m) => m.name),
+            skills: this.librarySkills(conv, { provider, account: account || undefined }).map((k) => k.name),
+            memoryChars: library.memory?.length ?? 0,
+            relayGroups: library.relayGroups,
+          },
+          fileBytes,
+        };
+      }),
+    );
+  }
+
   /** Compact recent chats (first user question + adopted team) for the blank-chat decision gate. */
   private recentTeamExamples(excludeConvId: string, limit = 30): FirstQuestionExample[] {
     const out: FirstQuestionExample[] = [];
@@ -5425,18 +5713,21 @@ export class Orchestrator {
           ...(opts.uiReply ? { uiReply: opts.uiReply } : {}),
         },
         opts.followUp,
+        opts.skill,
       );
       if (own) posted.push(own);
       else if (opts.request) this.store.recordTask(opts.request, convId, false);
       if (teamNote) this.systemNote(conv, teamNote);
       const pausedTracked = conv.pause?.tracked;
       const pausedFollowUp = conv.pause?.followUp;
+      const pausedDirect = conv.pause?.direct;
       const resumed = this.takePause(conv, posted, only, planning, opts.answers);
       resume = resumed?.schedule;
       const pausedChecks = resumed ? this.pendingPauseChecks(conv) : undefined;
       tracking = opts.tracking ?? this.carriedTracking(conv, posted, opts, pausedTracked, planning);
       run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? (resume && pausedFollowUp ? '' : undefined),
+        ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) ? { direct: true as const } : {}),
         usageQuestionId: opts.usageQuestionId ?? (resumed || opts.autoFix ? previousQuestion : posted[0]?.id) ?? previousQuestion,
         abort: new AbortController(),
         active: new Set(),
@@ -5570,6 +5861,7 @@ export class Orchestrator {
     request?: TaskRequest,
     marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply'> = {},
     source?: FollowUpSource,
+    skill?: SkillInvocation,
   ): ChatMessage | undefined {
     let msg: ChatMessage | undefined;
     if (text || files.length) {
@@ -5578,8 +5870,15 @@ export class Orchestrator {
         author: { kind: 'user' },
         createdAt: Date.now(),
         parts: [
-          ...(text || source
-            ? [{ type: 'text' as const, text, ...(source ? { followUp: { replyId: source.id, name: source.agent.name } } : {}) }]
+          ...(text || source || skill
+            ? [
+                {
+                  type: 'text' as const,
+                  text,
+                  ...(source ? { followUp: { replyId: source.id, name: source.agent.name } } : {}),
+                  ...(skill ? { skill } : {}),
+                },
+              ]
             : []),
           ...files,
         ],
@@ -8072,7 +8371,7 @@ export class Orchestrator {
         this.deliverBefore(conv, run, [agent]);
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
         await run.checks?.checkpoint(agent.name);
-        if (spoke(msg) && run.followUp === undefined) {
+        if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct))) {
           for (const next of parseMentions(textOf(msg), conv.agents, agent.id)) {
             if (!queue.some((q) => q.agent.id === next.id)) queue.push({ agent: next, handedBy: agent.name });
           }
@@ -8207,6 +8506,7 @@ export class Orchestrator {
   private pauseFor(conv: Conversation, pause: RunPause, run: Run): void {
     // A tracking schedule's run asked: the answer's run goes on with the goal (`carriedTracking`).
     if (run.followUp !== undefined) pause.followUp = true;
+    if (run.direct) pause.direct = true;
     conv.pause = run.tracking ? { ...pause, tracked: runOf(run.tracking) } : pause;
     this.store.saveMeta(conv);
     this.emitConversation(conv);
@@ -8283,6 +8583,7 @@ export class Orchestrator {
   /** One agent turn: build its prompt, run the CLI, stream into a new chat message. */
   private async turn(conv: Conversation, agent: AgentConfig, run: Run, info: TurnInfo): Promise<ChatMessage> {
     info.followUp = run.followUp;
+    if (run.direct) info.direct = true;
     const state: AgentSessionState = (conv.agentState[agent.id] ??= { seen: [] });
     const lastProvider = state.provider;
     // The account it runs as: one that was removed is the default account. A session is kept in its
@@ -8802,6 +9103,9 @@ export class Orchestrator {
         taskReadSeq = tasked?.readSeq;
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
+        // A skill the user picked for this member, in a message it has not seen: how to use it (the doctor's report too).
+        const pickedSkill = delta.findLast((m) => m.author.kind === 'user')?.parts.find((p) => p.type === 'text')?.skill;
+        const skillNote = pickedSkill?.agentId === agent.id ? await this.skillNote(conv, agent, pickedSkill) : undefined;
         prompt = buildTurnPrompt(
           conv,
           agent,
@@ -8815,6 +9119,7 @@ export class Orchestrator {
             ...(tasked?.task !== undefined ? { task: tasked.task } : {}),
             ...(tasked?.taskMessages ? { taskMessages: tasked.taskMessages } : {}),
             ...(jobsRunning.length ? { jobs: jobsRunning.map((j) => jobLine(j.part, Date.now())).join('\n') } : {}),
+            ...(skillNote ? { skill: skillNote } : {}),
           },
           recalled,
         );

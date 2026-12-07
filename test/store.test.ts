@@ -118,9 +118,24 @@ describe('Store (SQLite)', () => {
       createdAt: 2300,
       parts: [{ type: 'text', text: 'Why?', followUp: { replyId: agentMsg.id, name: 'Quality' } }],
     };
-    conv.messages.push(userMsg, agentMsg, followUp);
-    for (const m of [userMsg, agentMsg, followUp]) store.saveMessage(conv.id, m, true);
-    expect(new Store(reopen()).get(conv.id)!.messages.map((m) => m.parts)).toEqual([userMsg.parts, agentMsg.parts, followUp.parts]);
+    // A skill picked with `/` (alone, and with a follow-up) is kept with the text it was sent with.
+    const skill = { name: 'harness-relay-doctor', source: 'builtin' as const, agentId: 'a1', agentName: 'Quality' };
+    const picked: ChatMessage = { ...userMsg, id: 'q3', createdAt: 2400, parts: [{ type: 'text', text: '/harness-relay-doctor', skill }] };
+    const both: ChatMessage = {
+      ...userMsg,
+      id: 'q4',
+      createdAt: 2500,
+      parts: [{ type: 'text', text: 'Why?', followUp: { replyId: agentMsg.id, name: 'Quality' }, skill }],
+    };
+    conv.messages.push(userMsg, agentMsg, followUp, picked, both);
+    for (const m of [userMsg, agentMsg, followUp, picked, both]) store.saveMessage(conv.id, m, true);
+    expect(new Store(reopen()).get(conv.id)!.messages.map((m) => m.parts)).toEqual([
+      userMsg.parts,
+      agentMsg.parts,
+      followUp.parts,
+      picked.parts,
+      both.parts,
+    ]);
   });
 
   it('persists decision model stage traces on messages across a database restart', () => {

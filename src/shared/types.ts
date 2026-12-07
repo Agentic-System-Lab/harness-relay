@@ -554,6 +554,72 @@ export interface SkillView {
   problem?: string;
 }
 
+// --- Skills the user picks in the message box (`/`) -------------------------------------------
+
+/**
+ * Where a skill in the message box's `/` menu comes from: `builtin`, Harness Relay's own (the doctor,
+ * for every CLI); `library`, the tool library's (`SkillView`), as the agent gets it; `cli`, one its CLI
+ * loads by itself (`NativeSkill`), as Harness Relay's runs leave it.
+ */
+export type SkillSource = 'builtin' | 'library' | 'cli';
+
+/** Harness Relay's own skill: it walks the user through leaving out what the agents need not load. */
+export const DOCTOR_SKILL = 'harness-relay-doctor';
+
+/**
+ * The menu's limits: a skill's name at most `name` characters (as the tool library reads one), its
+ * description sent at most `description` (the menu cuts it shorter, `menuDescription`), at most `perAgent`
+ * skills of an agent.
+ */
+export const SKILL_MENU_LIMITS = { name: 100, description: 300, menuDescription: 90, perAgent: 200 };
+
+/** One skill of the menu. */
+export interface SkillOption {
+  name: string;
+  description: string;
+  source: SkillSource;
+}
+
+/**
+ * The skills of one agent the message is for: a member of the team (`agentId`), or, in a chat with no team
+ * yet, a CLI the lead agent could choose (no `agentId`: picking one of its skills makes it the chat's member).
+ * `unknown`: its CLI could not say what it loads by itself (it did not answer in time, or could not be asked),
+ * so only the other skills are listed.
+ */
+export interface SkillMenuGroup {
+  agentId?: string;
+  provider: Provider;
+  /** The member's name, or the CLI's. */
+  name: string;
+  skills: SkillOption[];
+  unknown?: 'late' | 'failed';
+}
+
+/** The `/` menu of a conversation: its agents' skills, the built-in one first in each. */
+export interface SkillMenu {
+  groups: SkillMenuGroup[];
+}
+
+/**
+ * The skill the user picked for a message (`/name`): it goes to that agent alone, with no team designed,
+ * and the agent's turn is told to use it. Kept on the message's text part.
+ */
+export interface SkillInvocation {
+  name: string;
+  source: SkillSource;
+  agentId: string;
+  /** The member's name when it was sent. */
+  agentName: string;
+}
+
+/** What the message box sends with a skill: for a member, or a CLI in a chat with no team yet. */
+export interface SkillRequest {
+  name: string;
+  source: SkillSource;
+  agentId?: string;
+  provider?: Provider;
+}
+
 /** A skill found under a folder the user picked, before it is added. */
 export interface SkillCandidate {
   path: string;
@@ -2741,6 +2807,8 @@ export type MessagePart =
       text: string;
       /** The source reply and the recipient's name at the time this user follow-up was sent. */
       followUp?: { replyId: string; name: string };
+      /** The skill the user picked for this message (`/name`), and the agent it went to. */
+      skill?: SkillInvocation;
     }
   /** The agent's reasoning, as far as its CLI shares it. Never forwarded to other agents. */
   | { type: 'thinking'; text: string }
@@ -3747,6 +3815,8 @@ export type ScheduleUpdate = Pick<
 export interface RunPause {
   /** The user directed this exchange to a single member. */
   followUp?: boolean;
+  /** The user picked a skill for one member (`/name`): its answer's run is that member's alone, with no handoff. */
+  direct?: boolean;
   mode: Mode;
   /** The agents that asked, by id. */
   askers: string[];
