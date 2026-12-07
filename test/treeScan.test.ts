@@ -3,6 +3,7 @@
  * depth, never through a link, without holding the event loop; past its limits, or where it cannot read, the folders
  * it did not read named so they are protected whole, never left out; and the paths a sandbox takes for its result.
  */
+import { Buffer } from 'node:buffer';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, sep } from 'node:path';
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import {
+  costOf,
   coverAll,
   coverPaths,
   coveredBy,
@@ -281,6 +283,55 @@ describe('the paths a walk is protected as', () => {
     expect(coverPaths(patterned, [join(patterned, 'a', '.env'), join(patterned, '[x]', '.env')], 100).paths).toEqual(
       expect.arrayContaining([join(patterned, 'a', '.env'), join(patterned, '[x]', '.env')]),
     );
+  });
+
+  it('takes whole for a sandbox that takes every path as a name the deepest folders it must, patterns or not, within paths and bytes', () => {
+    const top = join(sep === '/' ? '/p' : 'C:\\p', 'client [acme]');
+    const inTop = (...parts: string[]) => join(top, ...parts);
+    const many = ['a', 'b'].flatMap((d) => [1, 2, 3].map((i) => inTop('app', '[id]', d, `${i}.env`)));
+    const deepest = sorted([inTop('app', '[id]', 'a'), inTop('app', '[id]', 'b')]);
+    // A sandbox that takes names: the folders holding them, though their paths hold `[`.
+    expect(sorted(coverPaths(top, many, 2, [], true).paths)).toEqual(deepest);
+    expect(sorted(coverPaths(top, many, { paths: 100, nodes: Infinity, bytes: costOf(top, deepest).bytes }, [], true).paths)).toEqual(
+      deepest,
+    );
+    expect(costOf(top, many).bytes).toBeGreaterThan(costOf(top, deepest).bytes);
+    expect(coverPaths(top, many, 100, [], true).paths).toEqual(many);
+    // Rules that read patterns: no folder may be told but `top`, a pattern too: all of it whole all the same, so
+    // that it fits (and the run refuses it, `patternPath()`), never more than the budget.
+    expect(coverPaths(top, many, 2).paths).toEqual([top]);
+    expect(coverPaths(top, many, { paths: 100, nodes: Infinity, bytes: 100 }).paths).toEqual([top]);
+  });
+
+  it('counts what a sandbox is told: each path with the folders above it up to the folder walked, each once', () => {
+    const one = at('a', 'b', '.env');
+    expect(costOf(root, [one])).toEqual({
+      paths: 1,
+      nodes: 3,
+      bytes: Buffer.byteLength(one) + Buffer.byteLength(at('a', 'b')) + Buffer.byteLength(at('a')),
+    });
+    // The folders two paths share count once; a path outside the folder walked, or the folder itself, alone.
+    expect(costOf(root, [one, at('a', 'b', 'key.pem'), at('a', 'c.env')]).nodes).toBe(5);
+    const out = join(sep === '/' ? '/q' : 'C:\\q', 'x', 'y');
+    expect(costOf(root, [root, out])).toEqual({ paths: 2, nodes: 2, bytes: Buffer.byteLength(root) + Buffer.byteLength(out) });
+  });
+
+  it('past the nodes, takes whole the deepest folders holding a path, one each, before any holding more', () => {
+    // A secret four folders down in each of six packages: 30 nodes. Taking each one's `secrets` folder spares a
+    // node each; taking `packages` would leave the agent none of them.
+    const deep = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((pkg) => at('packages', pkg, 'config', 'secrets', '.env'));
+    expect(costOf(root, deep).nodes).toBe(25);
+    const fit = coverPaths(root, deep, { paths: 100, nodes: 19, bytes: Infinity });
+    expect(sorted(fit.paths)).toEqual(sorted(deep.map((p) => join(p, '..'))));
+    expect(costOf(root, fit.paths).nodes).toBe(19);
+    // Only as many as it takes, the deepest first, then the next level up.
+    const some = coverPaths(root, deep, { paths: 100, nodes: 22, bytes: Infinity });
+    expect(some.paths.filter((p) => p.endsWith('.env'))).toHaveLength(3);
+    expect(costOf(root, some.paths).nodes).toBe(22);
+    const less = coverPaths(root, deep, { paths: 100, nodes: 13, bytes: Infinity });
+    expect(sorted(less.paths)).toEqual(sorted(['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((pkg) => at('packages', pkg, 'config'))));
+    // Past the paths alone, a folder holding one path spares none: the deepest holding more is taken.
+    expect(coverPaths(root, deep, 3).paths).toEqual([at('packages')]);
   });
 
   it('keeps a path it is told is a name as it is, a folder it was not told so as its nearest plain folder', () => {

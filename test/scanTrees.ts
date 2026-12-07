@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { expect } from 'vitest';
 import { secretFile, secretScan, secretScanPaths } from '../src/server/projectFolders';
-import { coverAll, insideAny, protectedPathsMax, setTreeScanLimits, unseen, type TreeScan } from '../src/server/treeScan';
+import { costOf, coverAll, insideAny, protectedPathsMax, setTreeScanLimits, unseen, within, type TreeScan } from '../src/server/treeScan';
 import { scanGuard, writeGuard } from '../src/server/writeGuard';
 import { compilePattern, isProtected } from '../src/shared/checks';
 
@@ -61,7 +61,9 @@ export async function checkRandomScans(protects: Protects, o: { seed: number; tr
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'relay-scan-trees-')));
   try {
     for (let tree = 0; tree < o.trees; tree++) {
-      const root = join(top, `t${tree}`);
+      // Now and then a project's folder whose own path a rule would read as a pattern.
+      const patternedRoot = rand(4) === 0;
+      const root = join(top, patternedRoot ? `t[${tree}]` : `t${tree}`);
       const entries: { path: string; dir: boolean }[] = [];
       const grow = (dir: string, depth: number) => {
         mkdirSync(dir, { recursive: true });
@@ -85,21 +87,32 @@ export async function checkRandomScans(protects: Protects, o: { seed: number; tr
       try {
         for (const entriesLimit of [Infinity, 1, 2, 5, 12, 40]) {
           const budget = [undefined, 3, 10][rand(3)];
+          const nodes = [undefined, 6, 25][rand(3)];
+          const bytes = [undefined, 300, 1_200][rand(3)];
+          // Covered for a sandbox that takes every path as a name (Harness Relay's own) or for one whose rules read
+          // patterns, as `projectDenials()` does by the member's CLI.
+          const names = rand(2) === 0;
+          const both =
+            budget || nodes || bytes ? { paths: budget ?? 1_500, nodes: nodes ?? Infinity, bytes: bytes ?? Infinity } : undefined;
           setTreeScanLimits({
             ...(Number.isFinite(entriesLimit) ? { entries: entriesLimit } : {}),
-            ...(budget ? { paths: { secrets: budget, guard: budget } } : {}),
+            ...(both ? { paths: { secrets: both, guard: both } } : {}),
           });
           const max = protectedPathsMax();
           const scan = await secretScan(root);
-          const cover = await coverAll([{ root, paths: secretScanPaths(scan) }], max.secrets);
+          const cover = await coverAll([{ root, paths: secretScanPaths(scan), names }], max.secrets);
           const whole = unseen([scan], cover);
           // The guard's own walks, as they went: what it read is told by them, never by what it protects.
           let guardScans: TreeScan[] = [];
           const guard = await scanGuard(writeGuard({ protectedPaths: GUARD_RULES }, [root], 'darwin')!, (scans) => (guardScans = scans));
           expect(guardScans.length).toBe(1);
           setTreeScanLimits();
-          expect(cover.paths.length).toBeLessThanOrEqual(max.secrets);
-          expect(guard.named!.length).toBeLessThanOrEqual(max.guard);
+          // Within what a run's sandbox is told, paths, nodes and bytes, whatever the folder's own path.
+          expect(costOf(root, cover.paths)).toSatisfy((c: typeof max.secrets) => within(c, max.secrets));
+          expect(costOf(root, guard.named!)).toSatisfy((c: typeof max.guard) => within(c, max.guard));
+          // No path a rule would read as a pattern for a CLI whose rules read them (but in a folder whose own path
+          // is one, which such a run refuses: `patternPath()`).
+          if (!names && !patternedRoot) expect(cover.paths.filter((p) => /[*?[\]]/.test(p))).toEqual([]);
           // What the user is told of is what is kept whole, and why.
           if (whole.paths.length) expect(whole.large || whole.unreadable || whole.folded).toBe(true);
           if (guard.whole!.paths.length) expect(guard.whole!.large || guard.whole!.unreadable).toBe(true);

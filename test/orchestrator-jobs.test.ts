@@ -672,6 +672,11 @@ describe('background jobs in a conversation', () => {
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'README.md'), 'game\n');
     writeFileSync(join(folder, '.env'), 'API_TOKEN=x\n');
+    // A secret file under a folder named like a pattern: a job runs in Harness Relay's own sandbox, which takes
+    // every path as a name, so that file alone is kept from it.
+    mkdirSync(join(folder, 'app', '[id]'), { recursive: true });
+    writeFileSync(join(folder, 'app', '[id]', 'api-key.ts'), 'export {};\n');
+    writeFileSync(join(folder, 'app', '[id]', 'page.tsx'), 'export {};\n');
     store.setTaskRoot('g', await projectRoot(folder));
     const other = solo();
     const conv = solo();
@@ -693,7 +698,10 @@ describe('background jobs in a conversation', () => {
     // (the folder holding them, beside its own chat's) and the project's secret files.
     const theirs = join(own.slice(0, own.indexOf(sep + conv.id + sep)), other.id);
     expect(worktreeOf(other.id).startsWith(theirs + sep)).toBe(true);
-    expect(specs[0]!.protectedPaths).toEqual(expect.arrayContaining([theirs, join(folder, '.env')]));
+    expect(specs[0]!.protectedPaths).toEqual(
+      expect.arrayContaining([theirs, join(folder, '.env'), join(folder, 'app', '[id]', 'api-key.ts')]),
+    );
+    expect(specs[0]!.protectedPaths).not.toContain(join(folder, 'app'));
     expect(specs[0]!.protectedPaths.some((p) => own.startsWith(p))).toBe(false);
   });
 

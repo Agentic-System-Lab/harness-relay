@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { readdirSync, type Dirent } from 'node:fs';
 import { opendir, readdir } from 'node:fs/promises';
 import { dirname, sep } from 'node:path';
@@ -23,20 +24,99 @@ import { dirname, sep } from 'node:path';
  */
 export const TREE_SCAN_LIMITS = { entries: 1_000_000, folder: 1_000_000, batched: 10_000, ms: 30_000, width: 3 } as const;
 
-export const PROTECTED_PATHS = { secrets: 1_500, guard: 200 } as const;
-
-type Limits = { entries: number; folder: number; batched: number; ms: number; width: number; paths: { secrets: number; guard: number } };
-
-let limits: Limits = { ...TREE_SCAN_LIMITS, paths: { ...PROTECTED_PATHS } };
-
-/** For tests: other limits, or (none) the usual ones again. */
-export function setTreeScanLimits(next?: Partial<Omit<Limits, 'paths'>> & { paths?: Partial<Limits['paths']> }): void {
-  limits = { ...TREE_SCAN_LIMITS, ...next, paths: { ...PROTECTED_PATHS, ...next?.paths } };
+/**
+ * What a run's sandbox is told at most: so many paths; so many nodes, the paths with every folder above them up to
+ * the folder walked, each once (a sandbox keeps those from being moved, a path at a time: what it costs); and the
+ * nodes' bytes (UTF-8).
+ */
+export interface Budget {
+  paths: number;
+  nodes: number;
+  bytes: number;
 }
 
-/** How many paths a run's sandbox is told at most (`PROTECTED_PATHS`, or a test's). */
-export function protectedPathsMax(): Limits['paths'] {
+/**
+ * What a run's sandbox is told at most, by platform: of the project's secret files (with the other chats' worktrees
+ * and the project's git folders) and of the team checks' protected paths as names. Past these a sandbox is slow to
+ * start or does not start at all (`scripts/sandbox-check.ts`, "the worst a run is told"):
+ * - Linux: bubblewrap takes 9,000 arguments at most, and sandbox-runtime gives it three for each node (a mount for
+ *   each path, and one for each folder above it in a folder the run may write, against its being moved): 3,000
+ *   files three folders down, each in folders of their own, took 36,229 and did not start; and each mount takes
+ *   about 1.6 ms (1,500 paths: 2.4 s more; the worst within these, 1,800 nodes, starts in 3.4 s). Bytes go through a
+ *   file past the command line's limit.
+ * - macOS: sandbox-exec's compiled profile holds 64 KB at most, and every folder above a path, up to `/`, is a rule
+ *   of its own (four nodes each, of about 370 bytes: 200 paths started 0.3 s slower, 300 3.5 s, 400 5.7 s, and 500
+ *   did not start, "data object length exceeds maximum"; 1,000 not even sandbox-exec, E2BIG). A folder of some forty
+ *   checkouts of one monorepo, 1,711 nodes: 7.8 s slower; covered within 600, 0.6 s, within 900, 1.5 s.
+ * Windows has no sandbox that reads them: Linux's, for the server in WSL2.
+ */
+export const PROTECTED_PATHS = {
+  linux: {
+    secrets: { paths: 1_500, nodes: 1_500, bytes: 1024 * 1024 },
+    guard: { paths: 300, nodes: 300, bytes: 256 * 1024 },
+  },
+  darwin: {
+    secrets: { paths: 600, nodes: 600, bytes: 72 * 1024 },
+    guard: { paths: 200, nodes: 200, bytes: 24 * 1024 },
+  },
+} as const satisfies Record<string, { secrets: Budget; guard: Budget }>;
+
+type Paths = { secrets: Budget; guard: Budget };
+type Limits = { entries: number; folder: number; batched: number; ms: number; width: number; paths: Paths };
+
+/** This platform's budgets (`PROTECTED_PATHS`). */
+function platformPaths(): Paths {
+  const p = PROTECTED_PATHS[process.platform === 'darwin' ? 'darwin' : 'linux'];
+  return { secrets: { ...p.secrets }, guard: { ...p.guard } };
+}
+
+let limits: Limits = { ...TREE_SCAN_LIMITS, paths: platformPaths() };
+
+/** A budget as given: a number is so many paths, however deep or long. */
+export function asBudget(max: number | Budget): Budget {
+  return typeof max === 'number' ? { paths: max, nodes: Infinity, bytes: Infinity } : max;
+}
+
+/** For tests: other limits (a budget as a number: so many paths, of any length), or (none) the usual ones again. */
+export function setTreeScanLimits(next?: Partial<Omit<Limits, 'paths'>> & { paths?: Partial<Record<keyof Paths, number | Budget>> }): void {
+  const paths = platformPaths();
+  for (const k of ['secrets', 'guard'] as const) if (next?.paths?.[k] !== undefined) paths[k] = asBudget(next.paths[k]);
+  limits = { ...TREE_SCAN_LIMITS, ...next, paths };
+}
+
+/** How much a run's sandbox is told at most (`PROTECTED_PATHS` for this platform, or a test's). */
+export function protectedPathsMax(): Paths {
   return limits.paths;
+}
+
+/**
+ * The nodes of `paths` walked from `root` (a path inside it with each folder above it up to `root`, not `root`
+ * itself, unless given; a path outside it alone), each once, with its bytes: what a sandbox told them costs.
+ */
+function* nodeSteps(root: string, paths: Iterable<string>, tick: () => boolean): Generator<void, Map<string, number>> {
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  const nodes = new Map<string, number>();
+  for (const p of paths) {
+    if (p === root || !p.startsWith(prefix)) {
+      if (!nodes.has(p)) nodes.set(p, Buffer.byteLength(p));
+    } else for (let at = p; at !== root && !nodes.has(at); at = dirname(at)) nodes.set(at, Buffer.byteLength(at));
+    if (tick()) yield;
+  }
+  return nodes;
+}
+
+/** What `paths` walked from `root` cost a sandbox told them (`Budget`). */
+export function costOf(root: string, paths: readonly string[]): Budget {
+  const steps = nodeSteps(root, paths, () => false);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return { paths: paths.length, nodes: r.value.size, bytes: [...r.value.values()].reduce((a, b) => a + b, 0) };
+  }
+}
+
+/** Whether `cost` is within `max`. */
+export function within(cost: Budget, max: Budget): boolean {
+  return cost.paths <= max.paths && cost.nodes <= max.nodes && cost.bytes <= max.bytes;
 }
 
 /**
@@ -347,25 +427,37 @@ export interface Cover {
   folded: string[];
 }
 
-/** One folder's paths to cover (`coverAll()`): `literal` kept as they are, see `coverPaths()`. */
+/**
+ * One folder's paths to cover (`coverAll()`): `literal` kept as they are, see `coverPaths()`; `names`, for a run
+ * whose sandbox takes every path as a name (Harness Relay's own), where no path is a pattern.
+ */
 export interface CoverList {
   root: string;
   paths: readonly string[];
   literal?: readonly string[];
+  names?: boolean;
 }
 
 /** How many steps of covering run before the event loop is given a turn (`coverAll()`). */
 const STEPS_PER_TURN = 2_000;
 
 /** `coverPaths()`, in steps: it yields now and then, for `coverAll()` to give the event loop a turn. */
-function* coverSteps(root: string, paths: readonly string[], max: number, literal: readonly string[]): Generator<void, Cover> {
+function* coverSteps(
+  root: string,
+  paths: readonly string[],
+  max: Budget,
+  literal: readonly string[],
+  names: boolean,
+): Generator<void, Cover> {
   const prefix = root.endsWith(sep) ? root : root + sep;
   // Every path a walk of `root` gives starts so: compared, not `relative()`'d, as there can be very many.
   const inRoot = (p: string) => p === root || p.startsWith(prefix);
   const depth = (p: string) => (p === root ? 0 : p.slice(prefix.length).split(sep).length);
+  // A folder that may be told as it is: any, to a sandbox that takes every path as a name.
+  const tellable = (p: string) => names || !patterned(p);
   const asIs = new Set(literal);
   const plain = (p: string): string => {
-    if (!patterned(p) || !inRoot(p) || asIs.has(p)) return p;
+    if (tellable(p) || !inRoot(p) || asIs.has(p)) return p;
     for (let up = dirname(p); inRoot(up); up = dirname(up)) {
       if (!patterned(up)) return up;
       if (up === dirname(up)) break;
@@ -378,39 +470,78 @@ function* coverSteps(root: string, paths: readonly string[], max: number, litera
     const all = new Set<string>();
     for (const p of list) {
       all.add(as(p));
-      if (++steps % STEPS_PER_TURN === 0) yield;
+      if (tick()) yield;
     }
     const kept: string[] = [];
     for (const p of all) {
       if (!insideAny(all, dirname(p)) || dirname(p) === p) kept.push(p);
-      if (++steps % STEPS_PER_TURN === 0) yield;
+      if (tick()) yield;
     }
     return kept;
   }
+  const tick = () => ++steps % STEPS_PER_TURN === 0;
   let out = yield* tidy(paths, plain);
-  while (out.length > max) {
-    // How many listed paths each folder above them holds (one a rule would read as a pattern cannot be listed).
-    const holds = new Map<string, number>();
+  for (;;) {
+    const nodes = yield* nodeSteps(root, out, tick);
+    let bytes = 0;
+    for (const b of nodes.values()) bytes += b;
+    if (within({ paths: out.length, nodes: nodes.size, bytes }, max)) break;
+    // How many listed paths each folder above them holds (`n`), and the nodes below it, with their bytes, that
+    // taking it whole would spare (a folder a rule would read as a pattern cannot be listed, but to a sandbox that
+    // takes every path as a name).
+    const holds = new Map<string, { n: number; inner: number; b: number }>();
+    const folder = (up: string) => {
+      let h = holds.get(up);
+      if (!h) holds.set(up, (h = { n: 0, inner: 0, b: 0 }));
+      return h;
+    };
     for (const p of out) {
       if (p === root || !inRoot(p)) continue;
       for (let up = dirname(p); ; up = dirname(up)) {
-        if (!patterned(up)) holds.set(up, (holds.get(up) ?? 0) + 1);
+        if (tellable(up)) folder(up).n++;
         if (up === root || up === dirname(up)) break;
       }
-      if (++steps % STEPS_PER_TURN === 0) yield;
+      if (tick()) yield;
     }
-    // The deepest folders holding more than one are taken whole first (the fewest other files go with them), the
-    // most crowded of them first, only as many as it takes to fit; then the next level up, and so on.
-    const crowded = [...holds].filter(([, n]) => n > 1).map(([dir, n]) => ({ dir, n, depth: depth(dir) }));
-    if (!crowded.length) break; // Only `root` itself, or paths outside it, are left: nothing to take whole.
+    for (const [node, b] of nodes) {
+      if (node === root || !inRoot(node)) continue;
+      for (let up = dirname(node); ; up = dirname(up)) {
+        if (tellable(up)) {
+          const h = folder(up);
+          h.inner++;
+          h.b += b;
+        }
+        if (up === root || up === dirname(up)) break;
+      }
+      if (tick()) yield;
+    }
+    // The deepest folders that take it closer are taken whole first (the fewest other files go with them): past
+    // the paths, those holding more than one; past the nodes or bytes, any (a folder taken whole is one node,
+    // whatever was below it). The most crowded of them first, only as many as it takes to fit; then the next
+    // level up, and so on.
+    const fewer = out.length > max.paths;
+    const shorter = nodes.size > max.nodes || bytes > max.bytes;
+    const crowded = [...holds]
+      .filter(([, h]) => (fewer && h.n > 1) || (shorter && h.n > 0))
+      .map(([dir, h]) => ({ dir, ...h, depth: depth(dir) }));
+    if (!crowded.length) {
+      // None to take but `root` itself (a folder no rule could be told as it is, or one path in each): all of it
+      // whole, so that it fits all the same (a run then refuses a `root` a rule would read as a pattern,
+      // `patternPath()`). Only paths outside `root` left: nothing to take.
+      if (!out.some((p) => p !== root && inRoot(p))) break;
+      out = yield* tidy(out, (p) => (inRoot(p) ? root : p));
+      break;
+    }
     const deepest = crowded.reduce((most, c) => Math.max(most, c.depth), 0);
-    const level = crowded.filter((c) => c.depth === deepest).sort((a, b) => b.n - a.n || (a.dir < b.dir ? -1 : 1));
+    const level = crowded.filter((c) => c.depth === deepest).sort((a, b) => b.n - a.n || b.inner - a.inner || (a.dir < b.dir ? -1 : 1));
     const take = new Set<string>();
-    let size = out.length;
-    for (const { dir, n } of level) {
-      if (size <= max) break;
+    const left = { paths: out.length, nodes: nodes.size, bytes };
+    for (const { dir, n, inner, b } of level) {
+      if (within(left, max)) break;
       take.add(dir);
-      size -= n - 1;
+      left.paths -= n - 1;
+      left.nodes -= inner;
+      left.bytes -= b;
     }
     const into = (p: string): string => {
       if (p === root || !inRoot(p)) return p;
@@ -424,7 +555,7 @@ function* coverSteps(root: string, paths: readonly string[], max: number, litera
   const given = new Set<string>();
   for (const p of paths) {
     given.add(p);
-    if (++steps % STEPS_PER_TURN === 0) yield;
+    if (tick()) yield;
   }
   return { paths: out, folded: out.filter((p) => !given.has(p)) };
 }
@@ -434,13 +565,21 @@ function* coverSteps(root: string, paths: readonly string[], max: number, litera
  * as every sandbox and CLI rule takes them: one with `*`, `?`, `[` or `]`, which they would read as a pattern,
  * as its nearest folder within `root` whose path has none (itself, when none has: a run then refuses to start,
  * `patternPath()`, as it always did), but those in `literal`, kept as they are for rules that tell a name from a
- * pattern themselves; none inside another listed; and at most `max`: past it, the deepest folders holding more than
- * one are taken whole, the most crowded first, only as many as it takes, then the next level up (`root` itself,
- * at worst). What it gives always covers every path it was given, and `folded` names the folders it took whole.
- * Holding the event loop: `coverAll()` in a turn.
+ * pattern themselves, and all of them for a sandbox that takes every path as a name (`names`); none inside another
+ * listed; and within `max` (a `Budget`: paths, their nodes and bytes; or so many paths): past it, the deepest
+ * folders that take it closer (holding more than one path; past the nodes or bytes, any) are taken whole, the most
+ * crowded first, only as many as it takes, then the next level up (`root` itself, at worst, so that it always fits
+ * but for paths outside `root`). What it gives always covers every path it was given, and
+ * `folded` names the folders it took whole. Holding the event loop: `coverAll()` in a turn.
  */
-export function coverPaths(root: string, paths: readonly string[], max: number, literal: readonly string[] = []): Cover {
-  const steps = coverSteps(root, paths, max, literal);
+export function coverPaths(
+  root: string,
+  paths: readonly string[],
+  max: number | Budget,
+  literal: readonly string[] = [],
+  names = false,
+): Cover {
+  const steps = coverSteps(root, paths, asBudget(max), literal, names);
   for (;;) {
     const r = steps.next();
     if (r.done) return r.value;
@@ -469,25 +608,40 @@ export function unseen(scans: readonly TreeScan[], cover: Cover): Unseen {
 }
 
 /**
- * How many of `max` each list may have: all of it when they fit together, else its share by how many it has, one
- * at least (its root whole, at worst: with more lists than `max`, more than `max`, as a list's root cannot be taken
- * with another's; the lists are a project's folder and its old checkouts).
+ * How much of `max` each list may have: all of it when they fit together, else its share by what it costs, its
+ * root at least (its root whole, at worst: with more lists than `max`, more than `max`, as a list's root cannot be
+ * taken with another's; the lists are a project's folder and its old checkouts).
  */
-function shares(lists: readonly CoverList[], max: number): number[] {
-  const total = lists.reduce((n, l) => n + l.paths.length, 0);
-  if (total <= max) return lists.map(() => max);
-  return lists.map((l) => (l.paths.length ? Math.max(1, Math.floor((max * l.paths.length) / total)) : 0));
+function shares(lists: readonly CoverList[], max: Budget): Budget[] {
+  const costs = lists.map((l) => costOf(l.root, l.paths));
+  const total = costs.reduce((a, c) => ({ paths: a.paths + c.paths, nodes: a.nodes + c.nodes, bytes: a.bytes + c.bytes }), {
+    paths: 0,
+    nodes: 0,
+    bytes: 0,
+  });
+  if (within(total, max)) return lists.map(() => max);
+  const part = (all: number, of: number, sum: number, least: number) =>
+    Number.isFinite(all) ? Math.max(least, Math.floor((all * of) / Math.max(1, sum))) : Infinity;
+  return lists.map((l, i) =>
+    costs[i]!.paths
+      ? {
+          paths: part(max.paths, costs[i]!.paths, total.paths, 1),
+          nodes: part(max.nodes, costs[i]!.nodes, total.nodes, 1),
+          bytes: part(max.bytes, costs[i]!.bytes, total.bytes, Buffer.byteLength(l.root)),
+        }
+      : { paths: 0, nodes: 0, bytes: 0 },
+  );
 }
 
 /**
  * Several folders' paths covered as `coverPaths()` covers one, with one budget for them all (`max`, each its
  * share), without holding the event loop: a turn's walks can name a great many.
  */
-export async function coverAll(lists: readonly CoverList[], max: number): Promise<Cover> {
-  const each = shares(lists, max);
+export async function coverAll(lists: readonly CoverList[], max: number | Budget): Promise<Cover> {
+  const each = shares(lists, asBudget(max));
   const out: Cover = { paths: [], folded: [] };
   for (const [i, list] of lists.entries()) {
-    const steps = coverSteps(list.root, list.paths, each[i]!, list.literal ?? []);
+    const steps = coverSteps(list.root, list.paths, each[i]!, list.literal ?? [], list.names ?? false);
     for (;;) {
       const r = steps.next();
       if (r.done) {
@@ -502,11 +656,11 @@ export async function coverAll(lists: readonly CoverList[], max: number): Promis
 }
 
 /** `coverAll()` holding the event loop: for scripts and tests, never for a run's turn. */
-export function coverAllSync(lists: readonly CoverList[], max: number): Cover {
-  const each = shares(lists, max);
+export function coverAllSync(lists: readonly CoverList[], max: number | Budget): Cover {
+  const each = shares(lists, asBudget(max));
   const out: Cover = { paths: [], folded: [] };
   for (const [i, list] of lists.entries()) {
-    const c = coverPaths(list.root, list.paths, each[i]!, list.literal ?? []);
+    const c = coverPaths(list.root, list.paths, each[i]!, list.literal ?? [], list.names ?? false);
     out.paths.push(...c.paths);
     out.folded.push(...c.folded);
   }

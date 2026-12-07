@@ -625,7 +625,10 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     const c2Slot = join(worktreesRoot, c2.id);
     expect(existsSync(c2Slot)).toBe(true);
     const denials = (
-      await (orchestrator as unknown as { projectDenials(c: Conversation): Promise<{ paths: string[] }> }).projectDenials(c1)
+      await (orchestrator as unknown as { projectDenials(c: Conversation, literal: boolean): Promise<{ paths: string[] }> }).projectDenials(
+        c1,
+        false,
+      )
     ).paths;
     expect(denials).toContain(c2Slot);
     expect(denials).not.toContain(c1Slot);
@@ -723,7 +726,11 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     expect(chats()).toEqual(new Set([...chatsBefore, id]));
     expect(slots()).toEqual(new Set([...slotsBefore, id]));
     expect(
-      (await (orchestrator as unknown as { projectDenials(c: Conversation): Promise<{ paths: string[] }> }).projectDenials(c1)).paths,
+      (
+        await (
+          orchestrator as unknown as { projectDenials(c: Conversation, literal: boolean): Promise<{ paths: string[] }> }
+        ).projectDenials(c1, false)
+      ).paths,
     ).toContain(join(worktreesRoot, id));
 
     sendOpening.mockImplementation(async (chatId, text, _uploads, _interrupt, receipt) => {

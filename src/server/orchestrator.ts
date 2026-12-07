@@ -305,7 +305,7 @@ import { sameFolder, validateAgents, validateSettings } from './validate';
 import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
-import { coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
+import { costOf, coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
 
@@ -4015,18 +4015,27 @@ export class Orchestrator {
   /**
    * A notice a turn gives (in `msg`) only when it changed since the conversation's last one of its kind (none: it
    * went), or when the reply that gave that one is gone (a retry, or a message edited and sent again, removed it).
+   * `alike`: kinds whose last notice, word for word and still there, counts as this one told.
    */
-  private tellOnce(conv: Conversation, msg: ChatMessage, kind: string, text: string | undefined, notice: (text: string) => void): void {
+  private tellOnce(
+    conv: Conversation,
+    msg: ChatMessage,
+    kind: string,
+    text: string | undefined,
+    notice: (text: string) => void,
+    alike: readonly string[] = [],
+  ): void {
     let mine = this.told.get(conv.id);
     if (text === undefined) {
       mine?.delete(kind);
       return;
     }
-    const last = mine?.get(kind);
-    if (last?.text === text && conv.messages.some((m) => m.id === last.messageId)) return;
+    const there = (told?: { text: string; messageId: string }) => told?.text === text && conv.messages.some((m) => m.id === told.messageId);
+    if (there(mine?.get(kind))) return;
+    const twin = alike.map((k) => mine?.get(k)).find(there);
     if (!mine) this.told.set(conv.id, (mine = new Map()));
-    mine.set(kind, { text, messageId: msg.id });
-    notice(text);
+    mine.set(kind, twin ?? { text, messageId: msg.id });
+    if (!twin) notice(text);
   }
 
   /**
@@ -4072,12 +4081,15 @@ export class Orchestrator {
     // One budget for them all, the other chats' folders and the project's git folders counted first: a run's sandbox
     // is told so many paths at most. (At worst the project's folder whole, which the team, in its own worktree, never
     // reads, and the user is told.)
+    const max = protectedPathsMax().secrets;
+    const used = costOf(root, fixed);
     const cover = await coverAll(
-      scans.map((scan, i) => {
-        const paths = secretScanPaths(scan);
-        return { root: resolve(roots[i]!), paths, ...(literal ? { literal: paths } : {}) };
-      }),
-      Math.max(1, protectedPathsMax().secrets - fixed.length),
+      scans.map((scan, i) => ({ root: resolve(roots[i]!), paths: secretScanPaths(scan), names: literal })),
+      {
+        paths: Math.max(1, max.paths - used.paths),
+        nodes: Math.max(1, max.nodes - used.nodes),
+        bytes: Math.max(Buffer.byteLength(root), max.bytes - used.bytes),
+      },
     );
     return { paths: [...fixed, ...cover.paths], whole: unseen(scans, cover) };
   }
@@ -8680,7 +8692,8 @@ export class Orchestrator {
       const guarded = await guardOf(conv.settings.checks, [cwd, ...addDirs]);
       const unguarded = guarded.guard?.whole;
       if (repair === undefined) {
-        // Told apart for the members whose sandbox takes every path as a name, whose folders kept whole differ.
+        // Told apart for the members whose sandbox takes every path as a name, whose folders kept whole may differ;
+        // the same folders, for the same reasons, are told once.
         this.tellOnce(
           conv,
           msg,
@@ -8693,6 +8706,7 @@ export class Orchestrator {
               )
             : undefined,
           notice,
+          [literal ? 'secrets' : 'secrets-literal'],
         );
         // Only to a member whose CLI takes the guard's names: the others keep to its patterns, their own way (and
         // leave what was told as it was).

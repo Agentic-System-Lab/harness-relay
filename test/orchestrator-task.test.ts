@@ -851,6 +851,22 @@ describe('a project’s folder in team runs', () => {
         }
         expect(noticesOf('Alice')).toHaveLength(1);
         expect(noticesOf('Olive')).toEqual([]);
+
+        // The same folders kept whole for both kinds, for the same reason (a walk cut short, no `[id]` folder):
+        // told once to the team, whichever member's turn comes first.
+        rmSync(join(root, 'app'), { recursive: true });
+        for (const sub of ['src', 'lib', 'docs']) mkdirSync(join(root, sub, 'inner'), { recursive: true });
+        setTreeScanLimits({ entries: 2 });
+        try {
+          for (const name of ['Alice', 'Olive', 'Alice', 'Olive']) {
+            await withLang('en', () => orchestrator.send(chat.id, `@${name} on`));
+            await finish(chat.id);
+          }
+        } finally {
+          setTreeScanLimits();
+        }
+        const cut = [...noticesOf('Alice'), ...noticesOf('Olive')].filter((t) => /took too long/.test(t));
+        expect(cut).toHaveLength(1);
       } finally {
         runners.opencode = saved;
       }

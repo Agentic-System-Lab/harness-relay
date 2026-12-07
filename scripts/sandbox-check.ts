@@ -262,7 +262,7 @@ async function main() {
   // as deep (`scanGuard()`): what is there is never written.
   if (want('project-secrets')) {
     const { secretScan, secretScanPaths } = await import('../src/server/projectFolders');
-    const { coverAll, protectedPathsMax, setTreeScanLimits } = await import('../src/server/treeScan');
+    const { costOf, coverAll, protectedPathsMax, setTreeScanLimits, within } = await import('../src/server/treeScan');
     // As `projectDenials()` gives them a run: covered with the budget a run's sandbox is told.
     const denied = async (at: string) => {
       const scan = await secretScan(at);
@@ -333,9 +333,9 @@ async function main() {
       g.out.includes('KEPT') && readFileSync(deepPem, 'utf8') === 'KEEP\n',
       g.out.trim(),
     );
-    // At the most paths a run's sandbox is told, of secrets and of the team's protected paths at once, none of them
-    // the same: it still starts (bubblewrap takes 9,000 arguments at most), a folder taken whole and a file named
-    // are both refused, a name the guard gives may not be written, and a folder holding no secret stays readable.
+    // At the most a run's sandbox is told on this platform, of secrets and of the team's protected paths at once,
+    // none of them the same: it still starts, a folder taken whole and a file named are both refused, a name the
+    // guard gives may not be written, and a folder holding no secret stays readable.
     const bulk = join(scratch, 'project-secrets-bulk');
     for (let f = 0; f < 70; f++) {
       mkdirSync(join(bulk, 'keys', `g${f}`), { recursive: true });
@@ -348,6 +348,7 @@ async function main() {
     for (let k = 0; k < 450; k++) writeFileSync(join(bulk, 'locks', `l${k}.lock`), 'LOCK\n');
     mkdirSync(join(bulk, 'docs'));
     writeFileSync(join(bulk, 'docs', 'README'), 'BULK-PLAIN\n');
+    const max = protectedPathsMax();
     const most = await denied(bulk);
     const bulkGuard = await scanGuard(writeGuard({ protectedPaths: ['*.lock'] }, [bulk])!);
     const lock = bulkGuard.named![0]!;
@@ -367,10 +368,51 @@ async function main() {
         b.out.includes('BULK-PLAIN') &&
         b.out.includes('LOCK-KEPT') &&
         readFileSync(lock, 'utf8') === 'LOCK\n' &&
-        most.paths.length > 1_400 &&
-        bulkGuard.named!.length === protectedPathsMax().guard &&
+        within(costOf(bulk, most.paths), max.secrets) &&
+        within(costOf(bulk, bulkGuard.named!), max.guard) &&
+        bulkGuard.left! > 0 &&
         distinct === most.paths.length + bulkGuard.named!.length,
       b.out.trim().replace(/\n/g, ' | ').slice(0, 300),
+    );
+    // The worst a run is told on this platform: the whole budget of each, every path in folders of its own (none
+    // that a sandbox could take together, three nodes each), in the folder the run may write (where a sandbox keeps
+    // every node from being moved). It starts, in a time a turn can bear, and refuses them (a sandbox past its
+    // limits does not start: bubblewrap's 9,000 arguments, E2BIG, or macOS's 64 KB compiled profile).
+    const worst = join(scratch, 'project-secrets-worst');
+    const spread = (kind: string, budget: { paths: number; nodes: number; bytes: number }) => {
+      const at = join(worst, kind);
+      const pad = 'n'.repeat(Math.max(8, 110 - at.length));
+      const one = (i: number) => {
+        const id = String(i).padStart(4, '0');
+        return join(at, `s${id}`, `h${id}`, `${pad}.key`);
+      };
+      const list: string[] = [];
+      while (within(costOf(at, [...list, one(list.length)]), budget)) list.push(one(list.length));
+      for (const [i, f] of list.entries()) {
+        mkdirSync(dirname(f), { recursive: true });
+        writeFileSync(f, `WORST-${kind}-${i}\n`);
+      }
+      return list;
+    };
+    const worstSecrets = spread('secrets', max.secrets);
+    const worstNames = spread('guard', max.guard);
+    const worstGuard = { ...writeGuard({ protectedPaths: ['*.key'] }, [join(worst, 'guard')])!, named: worstNames };
+    const startedAt = Date.now();
+    const w = await run(
+      [
+        'echo STARTED',
+        `(cat ${shq(worstSecrets.at(-1)!)} 2>/dev/null || echo REFUSED-secret)`,
+        `(echo x > ${shq(worstNames.at(-1)!)} 2>/dev/null && echo OVERWROTE || echo GUARD-KEPT)`,
+      ].join('; '),
+      baseSpec('edit', { cwd: worst, protectedPaths: [browser, secret, ...worstSecrets], guard: worstGuard }),
+    );
+    const took = (Date.now() - startedAt) / 1000;
+    check(
+      `project secrets: the worst a run is told (${worstSecrets.length} + ${worstNames.length} paths, ${
+        costOf(join(worst, 'secrets'), worstSecrets).nodes + costOf(join(worst, 'guard'), worstNames).nodes
+      } nodes, each in folders of its own) starts in ${took.toFixed(1)} s and refuses them`,
+      w.out.includes('STARTED') && w.out.includes('REFUSED-secret') && w.out.includes('GUARD-KEPT') && !/WORST-/.test(w.out) && took < 20,
+      `${w.out.trim().replace(/\n/g, ' | ')} ${w.err.trim().slice(0, 200)} ${w.failure ?? ''}`,
     );
   }
 

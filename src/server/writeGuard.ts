@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isOpenProvider, type CheckList, type Provider } from '../shared/types';
@@ -7,6 +8,7 @@ import {
   coverAllSync,
   insideAny,
   protectedPathsMax,
+  within,
   scanTree,
   scanTreeSync,
   type Cover,
@@ -158,6 +160,9 @@ function guardLists(scans: { root: string; scan: TreeScan }[]): { notRead: Cover
   };
 }
 
+/** How many bytes `paths` take. */
+const bytesOf = (paths: readonly string[]) => paths.reduce((n, p) => n + Buffer.byteLength(p), 0);
+
 /**
  * The guard with its walks' results: the folders not read protected whole first (taken whole together when they
  * are too many), then as many matches as the rest of what a run's sandbox is told allows, by name; the matches
@@ -169,15 +174,43 @@ function guardOf(g: WriteGuard, scans: { root: string; scan: TreeScan }[], notRe
   const notReadPaths = [...new Set(notRead.paths)];
   const whole = new Set(notReadPaths);
   const names = [...new Set(matches.paths)].filter((p) => !insideAny(whole, p));
-  const room = Math.max(0, max - notReadPaths.length);
+  // As many as fit in what is left: paths, and their nodes (each with the folders above it up to its working
+  // directory, once: what a sandbox keeps from being moved) and bytes.
+  const roots = scans.map(({ root }) => root);
+  const nodes = new Set<string>();
+  let bytes = 0;
+  const fresh = (p: string): string[] => {
+    const root = roots
+      .filter((r) => p.startsWith(r.endsWith(sep) ? r : r + sep))
+      .reduce<string | undefined>((a, r) => (a && a.length > r.length ? a : r), undefined);
+    if (!root) return nodes.has(p) ? [] : [p];
+    const out: string[] = [];
+    for (let at = p; at !== root && !nodes.has(at); at = dirname(at)) out.push(at);
+    return out;
+  };
+  const add = (list: string[]) => {
+    for (const n of list) {
+      nodes.add(n);
+      bytes += Buffer.byteLength(n);
+    }
+  };
+  for (const p of notReadPaths) add(fresh(p));
+  const kept: string[] = [];
+  for (const p of names) {
+    const more = fresh(p);
+    const cost = { paths: notReadPaths.length + kept.length + 1, nodes: nodes.size + more.length, bytes: bytes + bytesOf(more) };
+    if (!within(cost, max)) break;
+    add(more);
+    kept.push(p);
+  }
   return {
     ...g,
-    named: [...notReadPaths, ...names.slice(0, room)],
+    named: [...notReadPaths, ...kept],
     whole: unseen(
       scans.map(({ scan }) => scan),
       notRead,
     ),
-    left: Math.max(0, names.length - room),
+    left: names.length - kept.length,
   };
 }
 
