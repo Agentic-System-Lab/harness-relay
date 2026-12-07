@@ -257,6 +257,11 @@ const IDENTITY: NodeJS.ProcessEnv = {
 /** Added to .git/info/exclude of repositories we create, so snapshots skip bulky generated folders. */
 export const DEFAULT_EXCLUDES = ['node_modules/', '.venv/', 'venv/', '__pycache__/', '.DS_Store', '.next/', '.turbo/', 'target/'];
 
+/**
+ * The most of a diff the chat shows (`diffText()`, a fixed command's code): one longer is cut, with a note
+ * saying so. Never a limit for a list of files, which is read whole (`MAX_OUTPUT_BYTES`): a project of
+ * 14,000 files, generated logs, lists more than this.
+ */
 const MAX_DIFF_BYTES = 1024 * 1024;
 /** Output limit for file lists and patches; larger output is refused rather than silently cut. */
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
@@ -1674,7 +1679,7 @@ export async function committedBase(root: string): Promise<string> {
 export async function changedPaths(root: string, base: string, head: string, paths: readonly string[]): Promise<string[]> {
   if (!paths.length) return [];
   const r = await inStore(root, ['diff', '--name-only', '--no-renames', '-z', base, head, '--', ...paths.map((p) => `:(literal)${p}`)], {
-    maxCapture: MAX_DIFF_BYTES,
+    maxCapture: MAX_OUTPUT_BYTES,
     keepStart: true,
     complete: true,
   });
@@ -1685,7 +1690,7 @@ export async function changedPaths(root: string, base: string, head: string, pat
 export async function treePaths(root: string, commit: string): Promise<Set<string>> {
   const r = await inStore(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', commit], {
     needs: [commit],
-    maxCapture: MAX_DIFF_BYTES,
+    maxCapture: MAX_OUTPUT_BYTES,
     keepStart: true,
     complete: true,
   });
@@ -1707,7 +1712,7 @@ export async function filteredSnapshot(
     (
       await inStore(root, ['ls-tree', '-r', '-z', '--full-tree', commit], {
         needs: [commit],
-        maxCapture: MAX_DIFF_BYTES,
+        maxCapture: MAX_OUTPUT_BYTES,
         complete: true,
       })
     ).stdout
