@@ -2472,6 +2472,8 @@ export const zhTW = {
       title: '成員怎麼使用 Harness Relay 的工具',
       summary: 'CodeAct 寫程式呼叫工具與 RLM 分段閱讀長文字',
       hint: '一次只能開一種。它們只改變成員使用 Harness Relay 自己工具（瀏覽器、郵件、行事曆、文件⋯⋯）的方式：成員要先在「設定 → App 連線」拿到這些工具才用得到。改了以後，從成員的下一個回合開始生效。',
+      docsLabel: '閱讀實驗室工具說明文件',
+      docsUrl: 'https://harnessrelay.app/zh-TW/docs/tools/#labs-tools',
     },
     fromEnv: (name: string) => `目前的設定來自環境變數 ${name}；在這裡儲存之後，就以這裡為準。`,
     unavailable: (reason: string) => `這台電腦上不能用：${reason}`,
@@ -2527,6 +2529,8 @@ export const zhTW = {
       title: '決策模型（快速分流與預判）',
       summary: '開源 System 1 決策模型（透過 ollaya 執行 Laya / Winnow / Von），免 Python 快速分流',
       hint: '在啟動主導成員 CLI 之前，先用非自回歸的 System 1 決策模型以約 30–40ms 處理高信心的路由與分流判斷，以節省 token 與首字等待時間。只要模型不確定、棄權（abstain）或逾時，Harness Relay 會自動靜默退回主導成員處理，不影響回答品質。',
+      docsLabel: '閱讀決策模型說明與模型選擇指南',
+      docsUrl: 'https://harnessrelay.app/zh-TW/docs/tools/#labs-decision',
       backends: {
         off: {
           title: '關閉（預設）',

@@ -5063,6 +5063,12 @@ export const DECISION_MODEL_PRESETS = [
 
 export type DecisionPresetId = (typeof DECISION_MODEL_PRESETS)[number]['id'];
 
+export interface DecisionHardwareInfo {
+  hasGpu: boolean;
+  gpuLabel: string;
+  recommendedPresetId: DecisionPresetId;
+}
+
 export interface DecisionSetupStatus {
   status: 'idle' | 'installing' | 'starting' | 'ready' | 'error';
   presetId?: DecisionPresetId;
@@ -5070,6 +5076,7 @@ export interface DecisionSetupStatus {
   model?: string;
   message?: string;
   error?: string;
+  hardware?: DecisionHardwareInfo;
 }
 
 export interface DecisionModelSettings {

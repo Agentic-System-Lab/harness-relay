@@ -15,7 +15,7 @@ import {
   testDecisionEndpoint,
   type DecisionDeps,
 } from '../src/server/decisionModel';
-import { selectOllayaAsset } from '../src/server/decisionSetup';
+import { recommendedDecisionPreset, selectOllayaAsset } from '../src/server/decisionSetup';
 import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
@@ -502,5 +502,7 @@ describe('decisionModel', () => {
     expect(selectOllayaAsset('linux', 'x64', false)?.filename).toBe('ollaya-linux-amd64.tar.zst');
     expect(selectOllayaAsset('linux', 'x64', true)?.filename).toBe('ollaya-linux-amd64-cuda.tar.zst');
     expect(selectOllayaAsset('linux', 'arm64', true)?.filename).toBe('ollaya-linux-arm64-cuda.tar.zst');
+    expect(recommendedDecisionPreset(true)).toBe('winnow-e4b');
+    expect(recommendedDecisionPreset(false)).toBe('laya-auto');
   });
 });

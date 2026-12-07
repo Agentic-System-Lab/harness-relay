@@ -819,6 +819,38 @@
             <p>
               <b>免 Python 與跨平台 GPU 加速：</b><code>ollaya</code> 提供單一執行檔，支援 macOS Apple Silicon（Metal/MLX）、Windows（Vulkan 通吃 NVIDIA/AMD/Intel 顯卡或 CUDA）與 Linux（CUDA 或 CPU），模型權重直接由 Hugging Face 下載並經 SHA-256 驗證。
             </p>
+            <p><b>簡易選擇指南</b>（Harness Relay 會自動偵測硬體：有偵測到 GPU 時預設推薦 <b>Winnow E4B</b>，純 CPU 預設推薦 <b>Laya Auto Router</b>）：</p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">你的使用情境與硬體</th>
+                  <th scope="col">建議模型</th>
+                  <th scope="col">原因</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">不確定怎麼選、對話含中文／多語、或沒有獨立顯卡</th>
+                  <td><b>Laya Multilingual</b>（<code>laya:multilingual</code>）</td>
+                  <td>最穩預設：322M 輕量、支援 100+ 語言，純 CPU 也跑得快。</td>
+                </tr>
+                <tr>
+                  <th scope="row">中英文常大量交錯，想讓英文題走英文模型</th>
+                  <td><b>Laya Auto Router</b>（<code>laya</code>）</td>
+                  <td>每次請求自動偵測語系，在 <code>laya:en</code> 與 <code>laya:multilingual</code> 間切換。</td>
+                </tr>
+                <tr>
+                  <th scope="row">有 GPU（Apple Silicon / NVIDIA / Vulkan）且追求最高準確率</th>
+                  <td><b>Winnow E4B</b>（<code>winnow:e4b</code>）</td>
+                  <td>4B 等級準確率最接近 TypeSafe Jev（GPU 上約百毫秒級）；純 CPU 不建議。</td>
+                </tr>
+                <tr>
+                  <th scope="row">純英文對話，想一般分流或追求極致低延遲</th>
+                  <td><b>Laya English</b>（<code>laya:en</code>）或 <b>Von</b>（<code>von</code>）</td>
+                  <td><code>laya:en</code> 通用英文；<code>von</code> 主打 &lt;15ms 超高速分流。</td>
+                </tr>
+              </tbody>
+            </table>
             <p>以下六個決策點都可以個別開關：</p>
             <ul>
               <li><b>空白自動組隊第一題</b>：從過往對話抽取最多 5 筆精簡範例（BM25 相似前 3 筆 + 近期 2 筆），對單純問答直接交由主導成員單人開答，略過組隊探測與規劃回合。</li>

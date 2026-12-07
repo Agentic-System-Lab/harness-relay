@@ -155,14 +155,17 @@ export interface DecisionFormState {
 
 export type DecisionProblem = 'url' | 'confidence';
 
-export function decisionFormFrom(view: DecisionModelView | undefined): DecisionFormState {
+export function decisionFormFrom(
+  view: DecisionModelView | undefined,
+  recommendedPresetId: DecisionPresetId = 'laya-auto',
+): DecisionFormState {
   const gates = Object.fromEntries(DECISION_GATES.map((g) => [g, view?.gates?.[g] !== false])) as Record<DecisionGate, boolean>;
-  const defaultPreset = DECISION_MODEL_PRESETS[0].id;
+  const fallbackPreset = DECISION_MODEL_PRESETS.find((p) => p.id === recommendedPresetId) ?? DECISION_MODEL_PRESETS[0];
   return {
     backend: view?.backend ?? 'off',
-    presetId: view?.presetId ?? (view?.url ? 'custom' : defaultPreset),
+    presetId: view?.presetId ?? (view?.url ? 'custom' : fallbackPreset.id),
     url: view?.url ?? '',
-    systemoneModel: view?.systemoneModel ?? (view?.url ? '' : DECISION_MODEL_PRESETS[0].repo),
+    systemoneModel: view?.systemoneModel ?? (view?.url ? '' : fallbackPreset.repo),
     apiKey: '',
     clearApiKey: false,
     minConfidence: view?.minConfidence ?? DEFAULT_DECISION_CONFIDENCE,

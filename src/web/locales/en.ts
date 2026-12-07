@@ -2445,6 +2445,8 @@ export const en: Messages = {
       title: "How members use Harness Relay's tools",
       summary: 'CodeAct scripting and RLM long-text reading in parts',
       hint: "Only one of these at a time. They change only how members use Harness Relay's own tools (browser, mail, calendar, documents…): a member needs those tools from Settings → Apps first. A change applies from the member's next turn.",
+      docsLabel: 'Read the Labs tools guide',
+      docsUrl: 'https://harnessrelay.app/docs/tools/#labs-tools',
     },
     fromEnv: (name) => `This comes from the environment variable ${name} for now; once you save here, this setting is used instead.`,
     unavailable: (reason) => `Not available on this computer: ${reason}`,
@@ -2502,6 +2504,8 @@ export const en: Messages = {
       title: 'Decision model (fast routing and triage)',
       summary: 'Open-source System 1 model (Laya / Winnow / Von via ollaya) for fast routing and triage',
       hint: 'A non-autoregressive System 1 decision model that handles high-confidence routing and triage decisions in ~30–40ms before spawning the lead agent CLI. Whenever it is uncertain, abstains, or times out, Harness Relay silently falls back to the lead agent so answer quality is never reduced.',
+      docsLabel: 'Read the Decision model guide & how to choose a model',
+      docsUrl: 'https://harnessrelay.app/docs/tools/#labs-decision',
       backends: {
         off: {
           title: 'Off (default)',

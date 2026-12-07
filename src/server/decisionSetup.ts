@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { DECISION_MODEL_PRESETS, DEFAULT_DECISION_CONFIDENCE, type DecisionPresetId, type DecisionSetupStatus } from '../shared/types';
+import {
+  DECISION_MODEL_PRESETS,
+  DEFAULT_DECISION_CONFIDENCE,
+  type DecisionHardwareInfo,
+  type DecisionPresetId,
+  type DecisionSetupStatus,
+} from '../shared/types';
 import { DATA_DIR, type SettingsStore } from './settings';
 
 const execFileAsync = promisify(execFile);
@@ -55,6 +61,32 @@ export function selectOllayaAsset(
       : { filename: 'ollaya-windows-amd64.zip', archive: 'zip', gpuLabel: 'Vulkan GPU / CPU' };
   }
   return undefined;
+}
+
+/** Recommended default preset: `winnow-e4b` when a GPU is detected, otherwise `laya-auto` (Laya Auto Router). */
+export function recommendedDecisionPreset(hasGpu: boolean): DecisionPresetId {
+  return hasGpu ? 'winnow-e4b' : 'laya-auto';
+}
+
+let cachedHardware: Promise<DecisionHardwareInfo> | undefined;
+
+/** Detects local GPU availability once per process and returns the recommended default preset. */
+export function detectDecisionHardware(): Promise<DecisionHardwareInfo> {
+  if (!cachedHardware) {
+    cachedHardware = (async () => {
+      if (process.platform === 'darwin' && process.arch === 'arm64') {
+        return { hasGpu: true, gpuLabel: 'Apple Silicon (Metal/MLX)', recommendedPresetId: recommendedDecisionPreset(true) };
+      }
+      if (await detectNvidiaGpu()) {
+        return { hasGpu: true, gpuLabel: 'NVIDIA CUDA', recommendedPresetId: recommendedDecisionPreset(true) };
+      }
+      if (process.platform === 'linux' && existsSync('/dev/kfd')) {
+        return { hasGpu: true, gpuLabel: 'AMD ROCm', recommendedPresetId: recommendedDecisionPreset(true) };
+      }
+      return { hasGpu: false, gpuLabel: 'CPU', recommendedPresetId: recommendedDecisionPreset(false) };
+    })();
+  }
+  return cachedHardware;
 }
 
 async function detectNvidiaGpu(): Promise<boolean> {

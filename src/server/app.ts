@@ -98,7 +98,7 @@ import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import { testDecisionEndpoint } from './decisionModel';
-import { DecisionModelManager } from './decisionSetup';
+import { DecisionModelManager, detectDecisionHardware } from './decisionSetup';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
 import { dependsGraph, dependsProblem } from '../shared/taskDepends';
@@ -782,7 +782,7 @@ export function createApp({
     settings.setLabs(validLabs(raw, configured, (p, account) => settings.hasAccount(p, account)));
     return c.json(await labsView());
   });
-  app.get('/api/labs/decision/setup', (c) => c.json(decisionManager.status()));
+  app.get('/api/labs/decision/setup', async (c) => c.json({ ...decisionManager.status(), hardware: await detectDecisionHardware() }));
   app.post('/api/labs/decision/setup', async (c) => {
     const raw = await body<{ presetId?: unknown }>(c);
     const id = typeof raw?.presetId === 'string' ? raw.presetId : '';

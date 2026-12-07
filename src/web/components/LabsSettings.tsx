@@ -72,9 +72,21 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   };
 
   useEffect(() => {
-    api.labs().then(show, (e: Error) => setNote({ text: e.message, error: true }));
+    Promise.all([api.labs(), api.decisionSetupStatus().catch((): DecisionSetupStatus => ({ status: 'idle' }))]).then(
+      ([labs, setup]) => {
+        setSetupStatus(setup);
+        setView(labs);
+        setMode(labs.mode);
+        const choice = labChoice(labs.rlmModel);
+        setSource(choice.source);
+        setModel(choice.model);
+        const nextDec = decisionFormFrom(labs.decision, setup.hardware?.recommendedPresetId);
+        setDecision(nextDec);
+        setConfidenceText(String(nextDec.minConfidence));
+      },
+      (e: Error) => setNote({ text: e.message, error: true }),
+    );
     api.backends().then(setBackends, () => undefined);
-    api.decisionSetupStatus().then(setSetupStatus, () => undefined);
   }, []);
 
   // Poll setup status while one-click local install / server startup is running.
@@ -109,6 +121,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const decChanged = decDraft.settings
     ? decisionChanged(view?.decision, decDraft.settings)
     : decision.backend !== (view?.decision?.backend ?? 'off');
+  const recommendedPresetId: DecisionPresetId = setupStatus.hardware?.recommendedPresetId ?? 'laya-auto';
   const selectedPreset = decision.presetId !== 'custom' ? DECISION_MODEL_PRESETS.find((p) => p.id === decision.presetId) : undefined;
   const setupRunning = setupStatus.status === 'installing' || setupStatus.status === 'starting';
 
@@ -181,7 +194,12 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
 
       <div className="library-categories">
         <LibraryCategory id="labs-tools" title={l.tools.title} hint={l.tools.summary}>
-          <p className="muted small">{l.tools.hint}</p>
+          <p className="muted small">
+            {l.tools.hint}{' '}
+            <a href={l.tools.docsUrl} target="_blank" rel="noreferrer">
+              {l.tools.docsLabel}
+            </a>
+          </p>
           {view?.unavailable && <p className="warn-line">{l.unavailable(view.unavailable)}</p>}
           {view?.source === 'env' && <p className="muted small">{l.fromEnv(labEnvName(view))}</p>}
 
@@ -300,7 +318,12 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
         </LibraryCategory>
 
         <LibraryCategory id="labs-decision" title={l.decision.title} hint={l.decision.summary}>
-          <p className="muted small">{l.decision.hint}</p>
+          <p className="muted small">
+            {l.decision.hint}{' '}
+            <a href={l.decision.docsUrl} target="_blank" rel="noreferrer">
+              {l.decision.docsLabel}
+            </a>
+          </p>
 
           <fieldset className="labs-options" disabled={!view || decisionBusy}>
             <legend className="visually-hidden">{l.decision.title}</legend>
@@ -350,7 +373,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                 {DECISION_MODEL_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
-                    {p.recommended ? ` — ${l.decision.presetRecommended}` : ''}
+                    {p.id === recommendedPresetId ? ` — ${l.decision.presetRecommended}` : ''}
                   </option>
                 ))}
                 <option value="custom">{l.decision.presetCustom}</option>
