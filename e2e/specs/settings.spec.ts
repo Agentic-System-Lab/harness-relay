@@ -812,14 +812,20 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
 }) => {
   await page.goto(relay.base + '/#/settings/labs');
   const card = page.getByRole('region', { name: 'Labs' });
-  const off = card.getByRole('radio', { name: 'Off (default)' });
-  const code = card.getByRole('radio', { name: 'Let members script the tools (CodeAct)' });
-  const rlm = card.getByRole('radio', { name: 'Read long texts in parts (RLM)' });
-  const save = card.getByRole('button', { name: 'Save' });
+  const tools = card.getByRole('group', { name: "How members use Harness Relay's tools" });
+  const decision = card.getByRole('group', { name: 'Decision model (fast routing and triage)' });
+  const openTools = () => tools.locator(':scope > summary').click();
+  await expect(tools).not.toHaveAttribute('open', '');
+  await expect(decision).not.toHaveAttribute('open', '');
+  await openTools();
+  const off = tools.getByRole('radio', { name: 'Off (default)' });
+  const code = tools.getByRole('radio', { name: 'Let members script the tools (CodeAct)' });
+  const rlm = tools.getByRole('radio', { name: 'Read long texts in parts (RLM)' });
+  const save = tools.getByRole('button', { name: 'Save' });
   await expect(off).toBeChecked();
   await expect(save).toBeDisabled();
   // Save at the bottom right, below the choices it saves.
-  const [options, button] = await Promise.all([card.locator('.labs-options').boundingBox(), save.boundingBox()]);
+  const [options, button] = await Promise.all([tools.locator('.labs-options').boundingBox(), save.boundingBox()]);
   expect(Math.abs(options!.x + options!.width - (button!.x + button!.width))).toBeLessThanOrEqual(1);
   expect(button!.y).toBeGreaterThanOrEqual(options!.y + options!.height);
   // Each mode says what it costs.
@@ -829,15 +835,15 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   // Reading in parts needs a model on a connection of Model connections: none is set up here.
   await rlm.check();
   await expect(off).not.toBeChecked();
-  const model = card.getByLabel('Model for reading in parts');
+  const model = tools.getByLabel('Model for reading in parts');
   await model.fill('claude-haiku-5-5');
-  await expect(card.getByText('Write it as "backend/model"')).toBeVisible();
+  await expect(tools.getByText('Write it as "backend/model"')).toBeVisible();
   await model.fill('anthropic/claude-haiku-5-5');
-  await expect(card.getByText('That backend is not in Model connections')).toBeVisible();
+  await expect(tools.getByText('That backend is not in Model connections')).toBeVisible();
   await expect(save).toBeDisabled();
 
   // Or through a CLI account, on its plan: any model, or the account's default.
-  const source = card.getByLabel('Ask through');
+  const source = tools.getByLabel('Ask through');
   await expect(source.locator('option').first()).toHaveText(/A model connection/);
   await expect(source.locator('option', { hasText: /^Claude Code/ })).toHaveCount(1);
   // Only the CLIs whose runs can have no tool at all: never Codex, whatever is installed.
@@ -845,19 +851,21 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   await source.selectOption('cli:claude:');
   await expect(model).toHaveValue('');
   await expect(model).toHaveAttribute('placeholder', "Empty: this account's default model");
-  await expect(card.getByText(/Each question starts Claude Code with all its tools/)).toBeVisible();
+  await expect(tools.getByText(/Each question starts Claude Code with all its tools/)).toBeVisible();
   await save.click();
-  await expect(card.getByText("Saved. It applies from the member's next turn.")).toBeVisible();
+  await expect(tools.getByText("Saved. It applies from the member's next turn.")).toBeVisible();
   await page.reload();
+  await openTools();
   await expect(rlm).toBeChecked();
   await expect(source).toHaveValue('cli:claude:');
 
   await code.check();
   await expect(model).toBeHidden();
   await save.click();
-  await expect(card.getByText("Saved. It applies from the member's next turn.")).toBeVisible();
+  await expect(tools.getByText("Saved. It applies from the member's next turn.")).toBeVisible();
   await expect(save).toBeDisabled();
   await page.reload();
+  await openTools();
   await expect(code).toBeChecked();
   await expect(off).not.toBeChecked();
 });

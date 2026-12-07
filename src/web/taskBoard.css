@@ -991,8 +991,8 @@ a.task-badge span {
   }
 }
 
-/* Touch: 44 to tap, also the board's small controls (the reach goes past the control without taking room). */
-@media (pointer: coarse) {
+/* Touch and phone screens: 44 to tap, also the board's small controls (the reach goes past the control without taking room). */
+@media (pointer: coarse), (max-width: 600px) {
   .task-card-actions select,
   .task-new-card select,
   .task-new-card input,

@@ -868,7 +868,11 @@ test.describe('on a phone', () => {
     await expect
       .poll(async () => Math.round((await page.locator('#settings-voice').boundingBox())!.y - (await place()).bottom))
       .toBeGreaterThanOrEqual(8);
-    await page.locator('.settings-page').evaluate((el) => (el.scrollTop = 0));
+    await page.locator('.settings-page').evaluate((el) => {
+      // Tell SettingsPage's deep-link ResizeObserver the reader took over scrolling, as a swipe would.
+      el.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      el.scrollTop = 0;
+    });
     await expect(back).toBeInViewport();
     await back.tap();
     await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
