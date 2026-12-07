@@ -2546,6 +2546,8 @@ export const zhTW = {
       presetRecommended: '推薦',
       presetHfLink: '查看模型資訊',
       setupButton: '一鍵安裝並連線',
+      setupStartModel: '啟動並連線',
+      setupSwitchDownloaded: '切換至此模型',
       setupSwitchModel: '安裝此模型並切換',
       setupBusy: '安裝與啟動中…',
       setupStop: '停止本機伺服器',

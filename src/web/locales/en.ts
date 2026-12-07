@@ -2521,6 +2521,8 @@ export const en: Messages = {
       presetRecommended: 'Recommended',
       presetHfLink: 'Model details',
       setupButton: 'One-click setup & connect',
+      setupStartModel: 'Start & connect',
+      setupSwitchDownloaded: 'Switch to this model',
       setupSwitchModel: 'Install & switch model',
       setupBusy: 'Setting up…',
       setupStop: 'Stop local server',

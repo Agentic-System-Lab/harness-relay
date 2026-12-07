@@ -415,86 +415,99 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                 <option value="custom">{l.decision.presetCustom}</option>
               </select>
 
-              {selectedPreset && (
-                <>
-                  <p className="muted small">
-                    {selectedPreset.params} · {selectedPreset.languages} ·{' '}
-                    <a href={selectedPreset.hfUrl} target="_blank" rel="noreferrer">
-                      {l.decision.presetHfLink}
-                    </a>
-                  </p>
-                  <div className="labs-setup-actions">
-                    {!(setupStatus.status === 'ready' && setupStatus.presetId === selectedPreset.id) && (
-                      <button type="button" className="ghost" disabled={setupRunning || decisionBusy} onClick={() => void runSetup()}>
-                        {setupRunning
-                          ? l.decision.setupBusy
-                          : setupStatus.status === 'ready'
-                            ? l.decision.setupSwitchModel
-                            : l.decision.setupButton}
-                      </button>
-                    )}
-                    {(setupRunning || setupStatus.status === 'ready') && (
-                      <button type="button" className="ghost" onClick={() => void stopSetup()}>
-                        {l.decision.setupStop}
-                      </button>
-                    )}
-                    {!setupRunning && setupStatus.runtimeInstalled && (
-                      <button type="button" className="ghost" disabled={decisionBusy} onClick={() => void uninstallRuntime()}>
-                        {l.decision.uninstallOllaya}
-                      </button>
-                    )}
-                  </div>
-                  {setupStatus.status === 'error' && setupStatus.error ? (
-                    <p className="error-line">{setupStatus.error}</p>
-                  ) : setupRunning ? (
-                    <div
-                      className="voice-progress"
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={Math.min(100, Math.max(0, setupStatus.progress ?? 0))}
-                    >
-                      <div className="bar">
-                        <span style={{ transform: `scaleX(${Math.min(100, Math.max(0, setupStatus.progress ?? 0)) / 100})` }} />
-                      </div>
+              {selectedPreset &&
+                (() => {
+                  const installed = setupStatus.installedModels ?? [];
+                  const modelDownloaded = installed.some(
+                    (m) => m.name === selectedPreset.repo || m.name === `${selectedPreset.repo}:latest`,
+                  );
+                  const presetReady = setupStatus.status === 'ready' && setupStatus.presetId === selectedPreset.id;
+                  const actionLabel = setupRunning
+                    ? l.decision.setupBusy
+                    : modelDownloaded
+                      ? setupStatus.status === 'ready'
+                        ? l.decision.setupSwitchDownloaded
+                        : l.decision.setupStartModel
+                      : setupStatus.runtimeInstalled || setupStatus.status === 'ready'
+                        ? l.decision.setupSwitchModel
+                        : l.decision.setupButton;
+                  return (
+                    <>
                       <p className="muted small">
-                        {Math.min(100, Math.max(0, setupStatus.progress ?? 0))}% · {setupStatus.message || l.decision.setupBusy}
+                        {selectedPreset.params} · {selectedPreset.languages} ·{' '}
+                        <a href={selectedPreset.hfUrl} target="_blank" rel="noreferrer">
+                          {l.decision.presetHfLink}
+                        </a>
                       </p>
-                    </div>
-                  ) : (
-                    <p className="muted small">
-                      {decision.url && view?.decision?.presetId === selectedPreset.id
-                        ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
-                        : setupStatus.runtimeInstalled || setupStatus.status === 'ready'
-                          ? l.decision.setupSwitchHint
-                          : l.decision.setupHint}
-                    </p>
-                  )}
-                  {setupStatus.installedModels && setupStatus.installedModels.length > 0 && (
-                    <div className="labs-installed">
-                      <span className="muted small">{l.decision.installedTitle}</span>
-                      <ul>
-                        {setupStatus.installedModels.map((m) => (
-                          <li key={m.name}>
-                            <span className="small">
-                              <code>{m.name}</code>
-                              {m.size ? <span className="muted"> · {m.size}</span> : null}
-                            </span>
-                            <button
-                              type="button"
-                              className="ghost"
-                              disabled={setupRunning || decisionBusy}
-                              onClick={() => void removeModel(m.name)}
-                            >
-                              {l.decision.deleteModel}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </>
-              )}
+                      <div className="labs-setup-actions">
+                        {!presetReady && (
+                          <button type="button" className="ghost" disabled={setupRunning || decisionBusy} onClick={() => void runSetup()}>
+                            {actionLabel}
+                          </button>
+                        )}
+                        {(setupRunning || setupStatus.status === 'ready') && (
+                          <button type="button" className="ghost" onClick={() => void stopSetup()}>
+                            {l.decision.setupStop}
+                          </button>
+                        )}
+                        {!setupRunning && setupStatus.runtimeInstalled && (
+                          <button type="button" className="ghost" disabled={decisionBusy} onClick={() => void uninstallRuntime()}>
+                            {l.decision.uninstallOllaya}
+                          </button>
+                        )}
+                      </div>
+                      {setupStatus.status === 'error' && setupStatus.error ? (
+                        <p className="error-line">{setupStatus.error}</p>
+                      ) : setupRunning ? (
+                        <div
+                          className="voice-progress"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.min(100, Math.max(0, setupStatus.progress ?? 0))}
+                        >
+                          <div className="bar">
+                            <span style={{ transform: `scaleX(${Math.min(100, Math.max(0, setupStatus.progress ?? 0)) / 100})` }} />
+                          </div>
+                          <p className="muted small">
+                            {Math.min(100, Math.max(0, setupStatus.progress ?? 0))}% · {setupStatus.message || l.decision.setupBusy}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="muted small">
+                          {decision.url && view?.decision?.presetId === selectedPreset.id
+                            ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
+                            : setupStatus.runtimeInstalled || setupStatus.status === 'ready'
+                              ? l.decision.setupSwitchHint
+                              : l.decision.setupHint}
+                        </p>
+                      )}
+                      {setupStatus.installedModels && setupStatus.installedModels.length > 0 && (
+                        <div className="labs-installed">
+                          <span className="muted small">{l.decision.installedTitle}</span>
+                          <ul>
+                            {setupStatus.installedModels.map((m) => (
+                              <li key={m.name}>
+                                <span className="small">
+                                  <code>{m.name}</code>
+                                  {m.size ? <span className="muted"> · {m.size}</span> : null}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  disabled={setupRunning || decisionBusy}
+                                  onClick={() => void removeModel(m.name)}
+                                >
+                                  {l.decision.deleteModel}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
               {decision.presetId === 'custom' && (
                 <>
