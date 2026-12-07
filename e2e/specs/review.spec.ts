@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
@@ -514,6 +515,78 @@ test.describe('lead review', () => {
     await expect(page.getByRole('alert')).toContainText('Refused for the test');
     await expect(box).not.toBeChecked();
   });
+
+  test('shows decision model probability, pass/miss status, and threshold in Question usage when enabled', async ({ page, relay }) => {
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { questions?: Record<string, unknown> };
+        const q = body.questions ?? {};
+        const answers =
+          'first_team' in q
+            ? { first_team: { choice: 'lead_alone', probability: 0.72, abstain: false } }
+            : 'team_action' in q
+              ? { team_action: { choice: 'keep', probability: 0.93, abstain: false } }
+              : 'needs_review' in q
+                ? { needs_review: { value: false, probability: 0.96, abstain: false } }
+                : {};
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ answers }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    try {
+      await relay.api('/api/labs', {
+        method: 'PUT',
+        body: {
+          mode: 'off',
+          decision: {
+            backend: 'systemone',
+            presetId: 'custom',
+            url: `http://127.0.0.1:${addr.port}`,
+            minConfidence: 0.85,
+          },
+        },
+      });
+
+      const id = await startChat(page, 'Tell me a joke', { autoConfirm: true, leadReview: true });
+      await finishedReply(page, 'Claude');
+      await settled(relay, id);
+
+      const first = page.locator('.question-usage').first();
+      await first.locator('summary').click();
+      const firstTable = first.getByRole('table', { name: 'Question usage' });
+      await expect(firstTable.locator('tbody th')).toHaveText([
+        'Decision model · First question · 72% · Not passed (threshold 85%)',
+        'Team planning',
+        /Model check · Claude Code/,
+        /@Claude/,
+        'Decision model · Lead review · 96% · Passed · skip review (threshold 85%)',
+      ]);
+      await expect(firstTable.locator('tbody tr').first().locator('td')).toHaveText(['—', '—', '—']);
+      await first.locator('summary').click();
+
+      // Follow-up passes keepTeam (93% >= 85%), skipping team planning, and leadReview skips review again.
+      await sendToTeam(page, 'Another one please');
+      await expect(replies(page, 'Claude')).toHaveCount(2);
+      await finishedReply(page, 'Claude');
+      await settled(relay, id);
+
+      await page.reload();
+      const second = page.locator('.question-usage').nth(1);
+      await second.locator('summary').click();
+      const secondTable = second.getByRole('table', { name: 'Question usage' });
+      await expect(secondTable.locator('tbody th')).toHaveText([
+        'Decision model · Keep team · 93% · Passed · keep team (threshold 85%)',
+        /@Claude/,
+        'Decision model · Lead review · 96% · Passed · skip review (threshold 85%)',
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
 
 test.describe('lead review in Chinese, on a narrow phone', () => {
@@ -534,5 +607,69 @@ test.describe('lead review in Chinese, on a narrow phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
     const box = await card.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+  });
+
+  test('問題用量明細在開啟決策模型時顯示機率、通過/未過與目前閾值', async ({ page, relay }) => {
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { questions?: Record<string, unknown> };
+        const q = body.questions ?? {};
+        const answers =
+          'first_team' in q
+            ? { first_team: { choice: 'lead_alone', probability: 0.72, abstain: false } }
+            : 'team_action' in q
+              ? { team_action: { choice: 'keep', probability: 0.93, abstain: false } }
+              : {};
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ answers }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    try {
+      await relay.api('/api/labs', {
+        method: 'PUT',
+        body: {
+          mode: 'off',
+          decision: {
+            backend: 'systemone',
+            presetId: 'custom',
+            url: `http://127.0.0.1:${addr.port}`,
+            minConfidence: 0.85,
+          },
+        },
+      });
+
+      const created = await relay.api<{ id: string }>('/api/conversations', {
+        method: 'POST',
+        body: { title: '決策模型測試', agents: [], settings: { autoTeam: true, autoConfirm: true, cwd: relay.workDir } },
+      });
+      await relay.api(`/api/conversations/${created.id}/messages`, { method: 'POST', body: { text: '說個笑話' } });
+      await settled(relay, created.id);
+      await page.goto(`${relay.base}/#/c/${created.id}`);
+
+      const first = page.locator('.question-usage').first();
+      await first.locator('summary').click();
+      const firstTable = first.getByRole('table', { name: '問題用量明細' });
+      await expect(firstTable.locator('tbody th')).toHaveText([
+        '決策模型 · 首題分流 · 72% · 未過（閾值 85%）',
+        '組隊規劃',
+        /模型檢查 · Claude Code/,
+        /@Claude/,
+      ]);
+      await expect(firstTable.locator('tbody tr').first().locator('td')).toHaveText(['—', '—', '—']);
+
+      await relay.api(`/api/conversations/${created.id}/messages`, { method: 'POST', body: { text: '再來一個' } });
+      await settled(relay, created.id);
+      await page.reload();
+      const second = page.locator('.question-usage').nth(1);
+      await second.locator('summary').click();
+      const secondTable = second.getByRole('table', { name: '問題用量明細' });
+      await expect(secondTable.locator('tbody th')).toHaveText(['決策模型 · 沿用團隊 · 93% · 通過 · 沿用團隊（閾值 85%）', /@Claude/]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

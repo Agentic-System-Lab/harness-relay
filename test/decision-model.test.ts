@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DecisionModelSettings } from '../src/shared/types';
+import type { DecisionModelSettings, DecisionUsage } from '../src/shared/types';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
 import {
@@ -581,6 +581,111 @@ describe('decisionModel', () => {
     ).toEqual([
       { name: 'laya:latest', size: '11 KB' },
       { name: 'laya:multilingual', size: '683 MB' },
+    ]);
+  });
+
+  it('emits decision usage traces with probability, threshold, outcome, abstain, and no-response details across gates', async () => {
+    const cfg: DecisionModelSettings = { backend: 'systemone', url: 'http://127.0.0.1:8000', minConfidence: 0.85 };
+    const traces: DecisionUsage[] = [];
+    const record = (t: DecisionUsage) => traces.push(t);
+
+    await decideFirstQuestionSolo(
+      cfg,
+      { question: 'Tell a joke' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { first_team: { choice: 'lead_alone', probability: 0.72, abstain: false } } } })),
+      record,
+    );
+    await decideFirstQuestionSolo(
+      cfg,
+      { question: 'Tell a joke' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { first_team: { choice: 'lead_alone', probability: 0.92, abstain: false } } } })),
+      record,
+    );
+    await decideKeepTeam(
+      cfg,
+      { question: 'Add tests', agents: [{ name: 'A', provider: 'claude', role: 'dev' }], mode: 'relay' },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { team_action: { choice: 'keep', probability: 0.4, abstain: true } } } })),
+      record,
+    );
+    await decideApproval(
+      cfg,
+      {
+        request: { kind: 'command', command: 'npm test', detail: 'npm test' },
+        messages: [],
+        agent: { name: 'A', provider: 'claude' },
+        permission: 'edit',
+        cwds: ['/repo'],
+      },
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'approve', confidence: 0.96, abstain: false },
+            safe: { value: true, confidence: 0.91, abstain: false },
+          },
+        },
+      })),
+      record,
+    );
+    await decideApproval(
+      cfg,
+      {
+        request: { kind: 'command', command: 'rm -rf tmp', detail: 'rm -rf tmp' },
+        messages: [],
+        agent: { name: 'A', provider: 'claude' },
+        permission: 'edit',
+        cwds: ['/repo'],
+      },
+      undefined,
+      mockDeps(() => ({
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'approve', confidence: 0.95, abstain: false },
+            safe: { value: false, confidence: 0.9, abstain: false },
+          },
+        },
+      })),
+      record,
+    );
+    await decideRoundContinue(
+      cfg,
+      { question: 'q', round: 2, rounds: 3, agents: [{ name: 'A', role: 'dev' }], lastRoundReplies: [{ name: 'A', text: 'ok' }] },
+      undefined,
+      mockDeps(() => ({ status: 500, body: 'boom' })),
+      record,
+    );
+    await decideLeadReviewNeeded(
+      cfg,
+      { replies: [{ author: 'A', text: 'Simple answer', changedFiles: [] }], hasFailedChecks: false },
+      undefined,
+      mockDeps(() => ({ status: 200, body: { answers: { needs_review: { value: false, confidence: 0.94, abstain: false } } } })),
+      record,
+    );
+
+    // Caller-aborted requests do not emit a trace.
+    const ac = new AbortController();
+    ac.abort();
+    await decideKeepTeam(
+      cfg,
+      { question: 'Add tests', agents: [{ name: 'A', provider: 'claude', role: 'dev' }], mode: 'relay' },
+      ac.signal,
+      mockDeps(() => ({ status: 200, body: { answers: { team_action: { choice: 'keep', probability: 0.95 } } } })),
+      record,
+    );
+
+    expect(traces).toEqual([
+      { kind: 'decision', gate: 'firstQuestion', probability: 0.72, threshold: 0.85, passed: false },
+      { kind: 'decision', gate: 'firstQuestion', probability: 0.92, threshold: 0.85, passed: true, outcome: 'lead_alone' },
+      { kind: 'decision', gate: 'keepTeam', probability: 0.4, threshold: 0.85, passed: false, abstain: true },
+      { kind: 'decision', gate: 'approval', probability: 0.91, threshold: 0.85, passed: true, outcome: 'approve' },
+      { kind: 'decision', gate: 'approval', probability: 0.9, threshold: 0.85, passed: true, outcome: 'escalate' },
+      { kind: 'decision', gate: 'passGate', round: 2, threshold: 0.85, passed: false },
+      { kind: 'decision', gate: 'leadReview', probability: 0.94, threshold: 0.85, passed: true, outcome: 'skip' },
     ]);
   });
 });

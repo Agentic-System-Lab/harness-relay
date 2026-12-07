@@ -52,7 +52,8 @@ function restoreProjectSchema54(): void {
            ALTER TABLE conversation_groups DROP COLUMN task_updated_at;
            ALTER TABLE task_cards DROP COLUMN source_message_id;
            ALTER TABLE task_cards DROP COLUMN source_thread_id;
-           ALTER TABLE messages DROP COLUMN ui_reply;`);
+           ALTER TABLE messages DROP COLUMN ui_reply;
+           ALTER TABLE messages DROP COLUMN decisions;`);
 }
 
 function sampleConversation(): Conversation {
@@ -122,6 +123,25 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages.map((m) => m.parts)).toEqual([userMsg.parts, agentMsg.parts, followUp.parts]);
   });
 
+  it('persists decision model stage traces on messages across a database restart', () => {
+    const store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const withDecisions: ChatMessage = {
+      ...userMsg,
+      decisions: [
+        { kind: 'decision', gate: 'firstQuestion', probability: 0.72, threshold: 0.85, passed: false },
+        { kind: 'decision', gate: 'leadReview', probability: 0.96, threshold: 0.85, passed: true, outcome: 'skip' },
+      ],
+    };
+    conv.messages.push(withDecisions, agentMsg);
+    store.saveMessage(conv.id, withDecisions, true);
+    store.saveMessage(conv.id, agentMsg, true);
+    const reloaded = new Store(reopen()).get(conv.id)!;
+    expect(reloaded.messages[0]?.decisions).toEqual(withDecisions.decisions);
+    expect(reloaded.messages[1]?.decisions).toBeUndefined();
+  });
+
   it('recovers recorded lead-authored openings during migration and preserves later messages with the same wording as human', () => {
     const store = new Store(db);
     const prompt = 'Inspect the importer';
@@ -185,7 +205,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -1073,7 +1093,7 @@ describe('Store (SQLite)', () => {
     const latestVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
-    db.exec(`ALTER TABLE messages DROP COLUMN ui_reply; PRAGMA user_version = ${version};`);
+    db.exec(`ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; PRAGMA user_version = ${version};`);
     expect(hasUiReply()).toBe(false);
 
     reopen();
