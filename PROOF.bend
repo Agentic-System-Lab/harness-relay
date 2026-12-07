@@ -968,3 +968,142 @@ def Laws.voice_cloud_explicit_chat_audio_overrides(mh, mm):
 
 def Laws.voice_cloud_multimodal_host_auto_uses_chat_audio(mm):
   {==}
+
+# --- 10. Labs: CodeAct / RLM & Decision Model -------------------------------
+
+def Laws.lab_tools_off_never_runs(nw, sb, ht):
+  {==}
+
+def Laws.lab_tools_refused_on_native_windows(mode, sb, ht):
+  match mode:
+    case Feat.LabOff{}:
+      {==}
+    case Feat.LabCodeAct{}:
+      {==}
+    case Feat.LabRlm{}:
+      {==}
+
+def Laws.lab_tools_refused_without_sandbox(mode, nw, ht):
+  match mode nw:
+    case Feat.LabOff{} _:
+      {==}
+    case Feat.LabCodeAct{} True{}:
+      {==}
+    case Feat.LabCodeAct{} False{}:
+      {==}
+    case Feat.LabRlm{} True{}:
+      {==}
+    case Feat.LabRlm{} False{}:
+      {==}
+
+def Laws.run_code_always_sandboxed_even_in_full_access(perm):
+  match perm:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.rlm_never_accepts_non_toolless_cli(cfg):
+  {==}
+
+def Laws.decision_off_always_escalates(g, u, o, a, ab, c):
+  {==}
+
+def Laws.decision_gate_off_always_escalates(b, u, o, a, ab, c):
+  match b:
+    case Feat.DecOff{}:
+      {==}
+    case Feat.DecSystemOne{}:
+      {==}
+
+def Laws.decision_own_relay_port_blocked(b, g, u, a, ab, c):
+  match b g u:
+    case Feat.DecOff{} _ _:
+      {==}
+    case Feat.DecSystemOne{} False{} _:
+      {==}
+    case Feat.DecSystemOne{} True{} False{}:
+      {==}
+    case Feat.DecSystemOne{} True{} True{}:
+      {==}
+
+def Laws.decision_abstain_always_escalates(b, g, u, o, a, c):
+  match b g u o a:
+    case Feat.DecOff{} _ _ _ _:
+      {==}
+    case Feat.DecSystemOne{} False{} _ _ _:
+      {==}
+    case Feat.DecSystemOne{} True{} False{} _ _:
+      {==}
+    case Feat.DecSystemOne{} True{} True{} True{} _:
+      {==}
+    case Feat.DecSystemOne{} True{} True{} False{} False{}:
+      {==}
+    case Feat.DecSystemOne{} True{} True{} False{} True{}:
+      {==}
+
+def Laws.decision_low_confidence_always_escalates(b, g, u, o, a, ab):
+  match b g u o a ab:
+    case Feat.DecOff{} _ _ _ _ _:
+      {==}
+    case Feat.DecSystemOne{} False{} _ _ _ _:
+      {==}
+    case Feat.DecSystemOne{} True{} False{} _ _ _:
+      {==}
+    case Feat.DecSystemOne{} True{} True{} True{} _ _:
+      {==}
+    case Feat.DecSystemOne{} True{} True{} False{} False{} _:
+      {==}
+    case Feat.DecSystemOne{} True{} True{} False{} True{} True{}:
+      {==}
+    case Feat.DecSystemOne{} True{} True{} False{} True{} False{}:
+      {==}
+
+def Laws.decision_approval_never_approves_outside_sandbox(g, a, s):
+  match g:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.decision_approval_requires_safe_true(g, os, a):
+  match g os a:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.decision_lead_review_never_skips_with_changed_files(g, fc, sk):
+  match g:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.decision_lead_review_never_skips_with_failed_checks(g, cf, sk):
+  match g cf:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.decision_round_never_stops_on_round_one(g, cv):
+  match g:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.decision_gpu_recommends_winnow():
+  {==}
+
+def Laws.decision_cpu_recommends_laya_auto():
+  {==}
