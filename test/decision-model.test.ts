@@ -11,6 +11,7 @@ import {
   decideLeadReviewNeeded,
   decideRoundContinue,
   normalizeAnswer,
+  resolveSystemOneModel,
   selectFirstQuestionExamples,
   testDecisionEndpoint,
   type DecisionDeps,
@@ -63,6 +64,21 @@ describe('decisionModel', () => {
       confidence: 0.92,
       abstain: false,
     });
+    // ollaya reports margin (p1-p2) in `confidence` and calibrated probability in `probabilities[choice]`
+    expect(
+      normalizeAnswer(choiceQ, {
+        choice: 'keep',
+        confidence: 0.72,
+        probabilities: { keep: 0.86, redesign: 0.14 },
+      }),
+    ).toEqual({
+      value: 'keep',
+      confidence: 0.86,
+      abstain: false,
+    });
+    expect(resolveSystemOneModel('laya', 'New conversation first message:\n說個笑話')).toBe('laya:multilingual');
+    expect(resolveSystemOneModel('laya', 'New conversation first message:\nTell me a joke')).toBe('laya');
+    expect(resolveSystemOneModel('winnow:e4b', '說個笑話')).toBe('winnow:e4b');
     expect(normalizeAnswer(choiceQ, { choice: 'unknown', probability: 0.99 })).toBeUndefined();
     expect(normalizeAnswer(choiceQ, { choice: 'keep', probability: 0.9, abstain: true })).toEqual({
       value: '',

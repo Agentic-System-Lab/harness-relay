@@ -77,31 +77,49 @@ function parseBool(raw: unknown): boolean | undefined {
   return undefined;
 }
 
+const NON_LATIN_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Thai}\p{Script=Devanagari}]/u;
+
+/**
+ * When using `laya` (Laya Auto Router), our English state/instructions boilerplate can outnumber
+ * a short non-English user prompt (e.g. "說個笑話") and cause `laya`'s ratio-based router to pick
+ * `laya:en`. Explicitly route to `laya:multilingual` whenever `state` contains non-Latin script.
+ */
+export function resolveSystemOneModel(model: string | undefined, state: string): string | undefined {
+  if (model === 'laya' && NON_LATIN_RE.test(state)) return 'laya:multilingual';
+  return model;
+}
+
 /** Normalizes one answer entry from a Laya / SystemOne `/v1/systemone` response. */
 export function normalizeAnswer(q: DecisionQuestion, raw: unknown): DecisionAnswer | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const o = raw as Record<string, unknown>;
   const abstain = Boolean(o.abstain || o.abstained);
-  const confidence = clampConfidence(o.confidence ?? o.probability ?? o.prob);
+  const probs = o.probabilities && typeof o.probabilities === 'object' ? (o.probabilities as Record<string, unknown>) : undefined;
+  const fallbackConf = clampConfidence(o.confidence ?? o.probability ?? o.prob);
   const val = o.value ?? o.choice ?? o.answer ?? o.prediction;
   if (abstain || val === null || val === undefined) {
-    return { value: '', confidence, abstain: true };
+    return { value: '', confidence: fallbackConf, abstain: true };
   }
   if (q.type === 'choice') {
     const s = String(val).trim();
     if (!Object.prototype.hasOwnProperty.call(q.criteria, s)) return undefined;
+    // Prefer calibrated class probability `probabilities[choice]` when present (ollaya reports margin p1-p2 in `confidence`).
+    const confidence = typeof probs?.[s] === 'number' ? clampConfidence(probs[s]) : fallbackConf;
     return { value: s, confidence, abstain: false };
   }
   if (q.type === 'yes_no') {
     const b = parseBool(val);
     if (b === undefined) return undefined;
+    const key = b ? 'yes' : 'no';
+    const confidence = typeof probs?.[key] === 'number' ? clampConfidence(probs[key]) : fallbackConf;
     return { value: b, confidence, abstain: false };
   }
   const n = typeof val === 'number' ? val : typeof val === 'string' && val.trim() !== '' ? Number(val) : NaN;
   if (!Number.isFinite(n)) return undefined;
   if (q.min !== undefined && n < q.min) return undefined;
   if (q.max !== undefined && n > q.max) return undefined;
-  return { value: n, confidence, abstain: false };
+  return { value: n, confidence: fallbackConf, abstain: false };
 }
 
 async function readBodyLimited(res: Response, max: number, signal: AbortSignal): Promise<string> {
@@ -169,10 +187,11 @@ async function askSystemOne(
       'Accept-Encoding': 'identity',
       ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
     };
+    const resolvedModel = resolveSystemOneModel(cfg.systemoneModel, state);
     const payload = {
       state,
       questions,
-      ...(cfg.systemoneModel ? { model: cfg.systemoneModel } : {}),
+      ...(resolvedModel ? { model: resolvedModel } : {}),
     };
     const res = await Promise.race([
       deps.send(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), timeoutMs: DECISION_TIMEOUT_MS, signal }, addresses),
