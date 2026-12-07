@@ -4994,10 +4994,101 @@ export function cliSubModelId(m: CliSubModel): string {
  */
 export const LAB_MODES = ['off', 'code', 'rlm'] as const;
 export type LabMode = (typeof LAB_MODES)[number];
+
+/**
+ * Settings → Advanced → Labs → Decision model: an optional non-autoregressive System 1 decision
+ * model (Laya / TypeSafe SystemOne `POST /v1/systemone`) that handles high-confidence routing and
+ * triage decisions in ~30–40ms and silently escalates to the lead agent whenever uncertain.
+ */
+export const DECISION_BACKENDS = ['off', 'systemone'] as const;
+export type DecisionBackend = (typeof DECISION_BACKENDS)[number];
+
+export const DECISION_GATES = ['keepTeam', 'approval', 'grouping', 'leadReview', 'passGate'] as const;
+export type DecisionGate = (typeof DECISION_GATES)[number];
+
+export const DEFAULT_DECISION_CONFIDENCE = 0.85;
+
+/**
+ * Curated open-source System 1 decision models (Apache 2.0) compatible with `POST /v1/systemone`.
+ * Users can pick one from Labs and run one-click local setup + connection, or choose `custom`.
+ */
+export const DECISION_MODEL_PRESETS = [
+  {
+    id: 'laya-multilingual',
+    name: 'Laya Multilingual (mmBERT-base, 322M)',
+    repo: 'convaiinnovations/laya-multilingual',
+    hfUrl: 'https://huggingface.co/convaiinnovations/laya-multilingual',
+    params: '322M',
+    languages: '100+ languages (incl. zh-TW / EN)',
+    recommended: true,
+  },
+  {
+    id: 'laya-en',
+    name: 'Laya English (ModernBERT-large, 421M)',
+    repo: 'convaiinnovations/laya',
+    hfUrl: 'https://huggingface.co/convaiinnovations/laya',
+    params: '421M',
+    languages: 'English',
+    recommended: false,
+  },
+  {
+    id: 'laya-typed-decisions',
+    name: 'Laya Typed Decisions (ModernBERT-large, 421M)',
+    repo: 'convaiinnovations/laya-typed-decisions',
+    hfUrl: 'https://huggingface.co/convaiinnovations/laya-typed-decisions',
+    params: '421M',
+    languages: 'English · agent workflows',
+    recommended: false,
+  },
+  {
+    id: 'thx-01',
+    name: 'THX-01 (322M, edge/local)',
+    repo: 'doofz/THX-01',
+    hfUrl: 'https://huggingface.co/doofz/THX-01',
+    params: '322M',
+    languages: 'English · lightweight edge',
+    recommended: false,
+  },
+] as const;
+
+export type DecisionPresetId = (typeof DECISION_MODEL_PRESETS)[number]['id'];
+
+export interface DecisionSetupStatus {
+  status: 'idle' | 'installing' | 'starting' | 'ready' | 'error';
+  presetId?: DecisionPresetId;
+  url?: string;
+  model?: string;
+  message?: string;
+  error?: string;
+}
+
+export interface DecisionModelSettings {
+  backend: DecisionBackend;
+  /** Selected open-source preset id, or `'custom'` for a manually configured endpoint. */
+  presetId?: DecisionPresetId | 'custom';
+  /** Base URL of the Laya / SystemOne server (e.g. `http://127.0.0.1:8178`). */
+  url?: string;
+  /** Optional model name / Hugging Face repo sent in the `/v1/systemone` payload. */
+  systemoneModel?: string;
+  /** Optional Bearer token (write-only on update: omit to keep on same origin, `""` to clear). */
+  apiKey?: string;
+  /** Confidence threshold in [0.5, 0.99] (default 0.85); below this or on abstain, escalate. */
+  minConfidence?: number;
+  /** Which decision gates are enabled (unspecified gates default to true when backend is not `off`). */
+  gates?: Partial<Record<DecisionGate, boolean>>;
+}
+
+export interface DecisionModelView extends Omit<DecisionModelSettings, 'apiKey'> {
+  /** Masked API key when one is saved for `systemone`, never the key itself. */
+  apiKeyMasked?: string;
+}
+
 export interface LabSettings {
   mode: LabMode;
   /** With `rlm`: the sub-model, as `<backend>/<model>` or `cli:<provider>[:<account>][/<model>]`. */
   rlmModel?: string;
+  /** Optional Labs decision model settings. */
+  decision?: DecisionModelSettings;
 }
 
 // --- Background jobs ------------------------------------------------------------------------
@@ -5040,7 +5131,8 @@ export const JOB_LIMITS = {
   cardEveryMs: 3000,
 };
 /** `GET /api/labs`: the mode on now, and where it comes from. */
-export interface LabsView extends LabSettings {
+export interface LabsView extends Omit<LabSettings, 'decision'> {
+  decision?: DecisionModelView;
   /** Saved in Settings; the environment's (`RELAY_RUN_CODE`, `RELAY_RLM`) until changed there; or neither (off). */
   source: 'saved' | 'env' | 'default';
   /** Why the modes cannot run on this computer (no sandbox for the code), in the request's language; undefined when they can. */

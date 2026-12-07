@@ -597,6 +597,8 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
 
 兩種都不能在原生 Windows 上使用（在 WSL2 裡可以，桌面 App 預設就把伺服器放在那裡），在 Harness Relay 自己的沙箱啟動不了的地方也不行（Linux 上需要 bubblewrap，可以在**設定 → 進階 → 沙箱**安裝）；卡片上會說明。
 
+- **決策模型（快速分流與預判）。** 可選配的非自回歸 System 1 決策模型（`POST /v1/systemone`，約 30–40ms），在啟動主導成員 CLI 之前先處理高信心的路由與分流判斷，以節省 token 與首字等待時間且不影響回答品質。所有決策點皆採保守退回（fail-closed）：只要信心度低於設定門檻（預設 `0.85`）、模型棄權（abstain）、發生錯誤或逾時，Harness Relay 會自動靜默退回原本的主導成員流程。可從內建的 Apache 2.0 開源模型選單挑選（**Laya Multilingual** `convaiinnovations/laya-multilingual`、**Laya English** `convaiinnovations/laya`、**Laya Typed Decisions** `convaiinnovations/laya-typed-decisions` 或 **THX-01** `doofz/THX-01`）並點選**一鍵安裝並連線**（於獨立 Python 虛擬環境安裝 `laya[serve]` 並於 `127.0.0.1` 啟動與自動連線），或自訂 `ollaya`、`laya-server`、TypeSafe Jev 端點（選填 Bearer token 存於系統金鑰儲存區或加密資料庫）。因為 System 1 模型不生成自由文字，對話標題仍由主導成員產生。五個決策點皆可個別開關：自動組隊追問（沿用原團隊）、幫我核准快速分流、側邊欄自動分組、主導審閱預篩（有改檔或檢查未通過時絕不略過）與多成員討論收斂（僅第 2 輪起生效）。
+
 <a id="agent-的-session各-cli-自己的資料夾與-agentsview"></a>
 
 ### 成員的工作紀錄：各 CLI 自己的資料夾與 AgentsView

@@ -7,6 +7,9 @@ import {
   MAX_ACCOUNT_LABEL,
   type AccountRunSettings,
   type CheckList,
+  DECISION_BACKENDS,
+  type DecisionModelSettings,
+  type DecisionModelView,
   LAB_MODES,
   type LabSettings,
   isEndpointCli,
@@ -868,22 +871,134 @@ export class SettingsStore {
       .run(JSON.stringify(this.leadAgent));
   }
 
+  private static readonly DECISION_KEY_SLOT = 'labs:decision:apiKey';
+
+  private readDecisionKey(saved: Partial<DecisionModelSettings> | undefined): string | undefined {
+    if (!saved || saved.backend !== 'systemone') return undefined;
+    if (this.keyring) {
+      try {
+        return this.keyring.get(SettingsStore.DECISION_KEY_SLOT) || undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    return saved.apiKey || undefined;
+  }
+
+  private sameOrigin(a: string | undefined, b: string | undefined): boolean {
+    if (!a || !b) return false;
+    try {
+      return new URL(a).origin === new URL(b).origin;
+    } catch {
+      return false;
+    }
+  }
+
+  private resolveDecisionForSave(next: DecisionModelSettings, prev: DecisionModelSettings | undefined): DecisionModelSettings {
+    if (next.backend !== 'systemone') {
+      if (this.keyring) {
+        try {
+          this.keyring.delete(SettingsStore.DECISION_KEY_SLOT);
+        } catch {
+          /* ignore */
+        }
+      }
+      const { apiKey: _drop, ...rest } = next;
+      return rest;
+    }
+    let effectiveKey: string | undefined;
+    if (next.apiKey === '') {
+      effectiveKey = undefined;
+    } else if (next.apiKey !== undefined) {
+      effectiveKey = next.apiKey;
+    } else if (this.sameOrigin(prev?.url, next.url)) {
+      effectiveKey = prev?.apiKey;
+    }
+    const { apiKey: _drop, ...withoutKey } = next;
+    if (this.keyring) {
+      if (effectiveKey) this.keyring.set(SettingsStore.DECISION_KEY_SLOT, effectiveKey);
+      else {
+        try {
+          this.keyring.delete(SettingsStore.DECISION_KEY_SLOT);
+        } catch {
+          /* ignore */
+        }
+      }
+      return withoutKey;
+    }
+    return effectiveKey ? { ...withoutKey, apiKey: effectiveKey } : withoutKey;
+  }
+
   /**
    * Settings → Advanced → Labs: the mode saved there; until it is changed there, the environment's (`RELAY_RLM`,
-   * else `RELAY_RUN_CODE`); else off.
+   * else `RELAY_RUN_CODE`); else off. Also returns the optional saved decision model settings.
    */
   labs(env: Pick<ServerConfig, 'runCode' | 'rlmModel'> = CONFIG): LabSettings & { source: 'saved' | 'env' | 'default' } {
     const saved = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
+    const rawDecision =
+      saved?.decision && (DECISION_BACKENDS as readonly unknown[]).includes(saved.decision.backend) ? saved.decision : undefined;
+    const decisionKey = this.readDecisionKey(rawDecision);
+    const decision = rawDecision
+      ? (() => {
+          const { apiKey: _k, ...rest } = rawDecision;
+          return decisionKey ? { ...rest, apiKey: decisionKey } : rest;
+        })()
+      : undefined;
     if (saved && (LAB_MODES as readonly unknown[]).includes(saved.mode) && (saved.mode !== 'rlm' || typeof saved.rlmModel === 'string'))
-      return { mode: saved.mode!, ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}), source: 'saved' };
-    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, source: 'env' };
-    if (env.runCode) return { mode: 'code', source: 'env' };
-    return { mode: 'off', source: 'default' };
+      return {
+        mode: saved.mode!,
+        ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}),
+        ...(decision ? { decision } : {}),
+        source: 'saved',
+      };
+    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, ...(decision ? { decision } : {}), source: 'env' };
+    if (env.runCode) return { mode: 'code', ...(decision ? { decision } : {}), source: 'env' };
+    return { mode: 'off', ...(decision ? { decision } : {}), source: 'default' };
+  }
+
+  /** Decision model settings as saved in Labs, or undefined when off / unset. */
+  decisionModel(): DecisionModelSettings | undefined {
+    const d = this.labs().decision;
+    return d && d.backend !== 'off' ? d : undefined;
+  }
+
+  /** Decision model settings with any SystemOne API key masked for the browser. */
+  decisionModelView(): DecisionModelView | undefined {
+    const d = this.labs().decision;
+    if (!d) return undefined;
+    const { apiKey, ...rest } = d;
+    return apiKey ? { ...rest, apiKeyMasked: maskSecret(apiKey) } : rest;
+  }
+
+  /** Updates only the Labs decision model settings without clobbering a `mode` inherited from env. */
+  setDecision(next: DecisionModelSettings): void {
+    const raw = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
+    const prev = this.labs().decision;
+    const storedDecision = this.resolveDecisionForSave(next, prev);
+    const base =
+      raw && (LAB_MODES as readonly unknown[]).includes(raw.mode)
+        ? { mode: raw.mode, ...(raw.mode === 'rlm' && raw.rlmModel ? { rlmModel: raw.rlmModel } : {}) }
+        : {};
+    this.saveAppSetting('labs', JSON.stringify({ ...base, decision: storedDecision }));
   }
 
   /** Keeps Settings → Advanced → Labs' mode (validated by the caller: `validLabs()`), over the environment's from now on. */
   setLabs(labs: LabSettings): void {
-    this.saveAppSetting('labs', JSON.stringify({ mode: labs.mode, ...(labs.mode === 'rlm' ? { rlmModel: labs.rlmModel } : {}) }));
+    const prev = this.labs().decision;
+    const storedDecision =
+      labs.decision !== undefined
+        ? this.resolveDecisionForSave(labs.decision, prev)
+        : prev
+          ? this.resolveDecisionForSave(prev, prev)
+          : undefined;
+    this.saveAppSetting(
+      'labs',
+      JSON.stringify({
+        mode: labs.mode,
+        ...(labs.mode === 'rlm' ? { rlmModel: labs.rlmModel } : {}),
+        ...(storedDecision ? { decision: storedDecision } : {}),
+      }),
+    );
   }
 
   /**

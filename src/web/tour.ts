@@ -4,7 +4,7 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-export const TOUR_VERSION = 59;
+export const TOUR_VERSION = 60;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
@@ -18,7 +18,7 @@ export const TOUR_STEPS = [
   { id: 'automations', revision: 44 },
   { id: 'apps', revision: 50 }, // common apps and the tool library
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'labs', revision: 53, introduced: 48 }, // CodeAct and RLM (memory and suggestions went to the lead member: agents; background jobs to the tool library: team)
+  { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];

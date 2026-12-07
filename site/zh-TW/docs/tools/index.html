@@ -375,6 +375,7 @@
                     <ol>
                       <li><a href="#labs" aria-label="實驗室：還在試驗中的功能概覽">概覽</a></li>
                       <li><a href="#labs-tools">成員怎麼使用 Harness Relay 的工具</a></li>
+                      <li><a href="#labs-decision">決策模型（快速分流與預判）</a></li>
                     </ol>
                   </details>
                 </li>
@@ -771,7 +772,7 @@
           <section id="labs" aria-labelledby="labs-title">
             <h2 id="labs-title">實驗室：還在試驗中的功能</h2>
             <p>
-              <b>設定 → 進階 → 實驗室</b>放的是還在試驗中的功能，每一項都要你開啟才會使用：<a href="#labs-tools">成員怎麼使用 Harness Relay 的工具</a>，讓成員寫程式來用工具，或分段閱讀長文字，一次只能開一種。
+              <b>設定 → 進階 → 實驗室</b>放的是還在試驗中的功能，每一項都要你開啟才會使用：<a href="#labs-tools">成員怎麼使用 Harness Relay 的工具</a>（CodeAct 或 RLM，一次只能開一種），以及選配的<a href="#labs-decision">決策模型</a>，用來加速日常問答中的分流與預判。
             </p>
             <p>
               長期記憶與主動提議探索以前在這裡，現在屬於首席成員，預設開啟：見<a href="../agents/#long-term-memory">長期記憶</a>與<a href="../agents/#suggestions-to-explore">主動提議探索</a>。
@@ -800,6 +801,28 @@
               兩種都不能在原生 Windows 上使用（在 WSL2 裡可以，桌面 App 預設就讓 Harness Relay 在 WSL2 中執行），在 Harness Relay
               自己的沙箱啟動不了的地方也不行：Linux 上需要 bubblewrap，可以在<b>設定 → 進階 → 沙箱</b>安裝。卡片上會說明。
             </p>
+          </section>
+
+          <section id="labs-decision" aria-labelledby="labs-decision-title">
+            <h2 id="labs-decision-title">決策模型（快速分流與預判）</h2>
+            <p>
+              在<b>設定 → 進階 → 實驗室 → 決策模型</b>中，你可以在主導成員 CLI 前面加上一個非自回歸的 System 1 決策模型（<code>POST /v1/systemone</code>），以約 30–40ms 在<b>不影響回答品質</b>的前提下節省 token 與首字等待時間。所有決策點都採嚴格的<b>保守退回（fail-closed）</b>原則：只要信心度低於設定門檻（預設 <code>0.85</code>）、模型棄權（abstain）、發生錯誤或逾時，Harness Relay 會自動靜默退回原本的主導成員流程。因為 System 1 模型不生成自由文字，對話標題仍由主導成員產生。
+            </p>
+            <p>你可以從內建的開源 Apache 2.0 決策模型清單中挑選並點選<b>一鍵安裝並連線</b>（於獨立 Python 虛擬環境安裝 <code>laya[serve]</code> 並在本機 <code>127.0.0.1</code> 啟動與自動連線），或連線到自架的 <code>ollaya</code> / <code>laya-server</code> / TypeSafe Jev 端點：</p>
+            <ul>
+              <li><b>Laya Multilingual</b>（<code>convaiinnovations/laya-multilingual</code>，mmBERT-base 322M）— 推薦用於中文與多語對話（支援 100+ 語言）。</li>
+              <li><b>Laya English</b>（<code>convaiinnovations/laya</code>，ModernBERT-large 421M）— 通用英文分流與預判。</li>
+              <li><b>Laya Typed Decisions</b>（<code>convaiinnovations/laya-typed-decisions</code>，ModernBERT-large 421M）— 針對 Agent 工作流決策微調。</li>
+              <li><b>THX-01</b>（<code>doofz/THX-01</code>，322M）— 輕量本機 / 邊緣 SystemOne 模型。</li>
+            </ul>
+            <p>以下五個決策點都可以個別開關：</p>
+            <ul>
+              <li><b>自動組隊追問</b>：當新訊息明顯延續目前任務時直接沿用現有團隊，略過帳號／工具探測與主導 CLI 重組。</li>
+              <li><b>幫我核准快速分流</b>：對明顯安全、符合需求的操作快速放行；任何高風險或模糊請求一律升級回主導成員或詢問你（原有的推送／發布／擴大權限防線不變）。</li>
+              <li><b>側邊欄自動分組</b>：替新對話分類到你的側邊欄群組（對話標題仍由主導成員產生）。</li>
+              <li><b>主導審閱預篩</b>：針對簡單、無改檔、無風險的回覆略過重型審閱（只要有改檔或團隊檢查未通過就絕不略過）。</li>
+              <li><b>多成員討論收斂</b>：第 2 輪起若團隊已收斂則提早結束，避免無效啟動（第 1 輪一律完整執行）。</li>
+            </ul>
           </section>
 
           <section id="voice-setup" aria-labelledby="voice-setup-title">

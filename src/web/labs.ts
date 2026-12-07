@@ -1,11 +1,19 @@
 import {
   API_BACKENDS,
+  DECISION_GATES,
+  DECISION_MODEL_PRESETS,
+  DEFAULT_DECISION_CONFIDENCE,
   accountUsable,
   catalogFor,
   cliSubModelId,
   parseBackendModel,
   parseCliSubModel,
   SUB_MODEL_CLIS,
+  type DecisionBackend,
+  type DecisionGate,
+  type DecisionModelSettings,
+  type DecisionModelView,
+  type DecisionPresetId,
   type LabMode,
   type LabSettings,
   type LabsView,
@@ -133,3 +141,72 @@ export function labChanged(view: LabsView | undefined, draft: LabSettings): bool
 
 /** The environment variable a setting from the environment came from. */
 export const labEnvName = (view: LabsView): string => (view.mode === 'rlm' ? 'RELAY_RLM' : 'RELAY_RUN_CODE');
+
+export interface DecisionFormState {
+  backend: DecisionBackend;
+  presetId: DecisionPresetId | 'custom';
+  url: string;
+  systemoneModel: string;
+  apiKey: string;
+  clearApiKey: boolean;
+  minConfidence: number;
+  gates: Record<DecisionGate, boolean>;
+}
+
+export type DecisionProblem = 'url' | 'confidence';
+
+export function decisionFormFrom(view: DecisionModelView | undefined): DecisionFormState {
+  const gates = Object.fromEntries(DECISION_GATES.map((g) => [g, view?.gates?.[g] !== false])) as Record<DecisionGate, boolean>;
+  const defaultPreset = DECISION_MODEL_PRESETS[0].id;
+  return {
+    backend: view?.backend ?? 'off',
+    presetId: view?.presetId ?? (view?.url ? 'custom' : defaultPreset),
+    url: view?.url ?? '',
+    systemoneModel: view?.systemoneModel ?? (view?.url ? '' : DECISION_MODEL_PRESETS[0].repo),
+    apiKey: '',
+    clearApiKey: false,
+    minConfidence: view?.minConfidence ?? DEFAULT_DECISION_CONFIDENCE,
+    gates,
+  };
+}
+
+export function decisionDraft(form: DecisionFormState): { settings?: DecisionModelSettings; problem?: DecisionProblem } {
+  if (form.backend === 'off') return { settings: { backend: 'off' } };
+  if (!Number.isFinite(form.minConfidence) || form.minConfidence < 0.5 || form.minConfidence > 0.99) {
+    return { problem: 'confidence' };
+  }
+  const minConfidence = Math.round(form.minConfidence * 100) / 100;
+  const gates: Partial<Record<DecisionGate, boolean>> = {};
+  for (const g of DECISION_GATES) gates[g] = Boolean(form.gates[g]);
+
+  const url = form.url.trim();
+  if (!url || !/^https?:\/\/\S+$/i.test(url)) return { problem: 'url' };
+  const systemoneModel = form.systemoneModel.trim();
+  const apiKey = form.clearApiKey ? '' : form.apiKey.trim() || undefined;
+  return {
+    settings: {
+      backend: 'systemone',
+      presetId: form.presetId,
+      url: url.replace(/\/+$/, ''),
+      ...(systemoneModel ? { systemoneModel } : {}),
+      ...(apiKey !== undefined ? { apiKey } : {}),
+      minConfidence,
+      gates,
+    },
+  };
+}
+
+export function decisionChanged(view: DecisionModelView | undefined, next: DecisionModelSettings): boolean {
+  const prevBackend = view?.backend ?? 'off';
+  if (prevBackend !== next.backend) return true;
+  if (next.backend === 'off') return false;
+  if ((view?.minConfidence ?? DEFAULT_DECISION_CONFIDENCE) !== (next.minConfidence ?? DEFAULT_DECISION_CONFIDENCE)) return true;
+  for (const g of DECISION_GATES) {
+    if ((view?.gates?.[g] !== false) !== (next.gates?.[g] !== false)) return true;
+  }
+  if ((view?.presetId ?? 'custom') !== (next.presetId ?? 'custom')) return true;
+  if ((view?.url ?? '') !== (next.url ?? '')) return true;
+  if ((view?.systemoneModel ?? '') !== (next.systemoneModel ?? '')) return true;
+  if (next.apiKey !== undefined) return true;
+  return false;
+}

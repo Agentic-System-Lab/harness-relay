@@ -11,6 +11,10 @@ import {
   BACKEND_LIMITS,
   CHECK_LIMITS,
   CWD_MISSING,
+  DECISION_BACKENDS,
+  DECISION_GATES,
+  DECISION_MODEL_PRESETS,
+  DEFAULT_DECISION_CONFIDENCE,
   ENDPOINT_ID_RE,
   GROUP_LIMITS,
   LAB_MODES,
@@ -51,6 +55,9 @@ import {
   type CheckList,
   type ConversationGroup,
   type ConversationSettings,
+  type DecisionGate,
+  type DecisionModelSettings,
+  type DecisionPresetId,
   type LabSettings,
   type LeadAgentSettings,
   type McpServerUpdate,
@@ -304,6 +311,51 @@ export function validateLead(input: unknown): LeadAgentSettings {
  * set up now (`configured`: the API backends with a key and the endpoints, by id), or through one of the
  * accounts of a CLI of `SUB_MODEL_CLIS` (`cli:<provider>[:<account>][/<model>]`, `hasAccount`).
  */
+export function validDecisionModel(input: unknown): DecisionModelSettings | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== 'object') bad(t().labsBadDecisionBackend);
+  const d = input as Partial<DecisionModelSettings>;
+  const backend = d.backend ?? 'off';
+  if (!(DECISION_BACKENDS as readonly unknown[]).includes(backend)) bad(t().labsBadDecisionBackend);
+  if (backend === 'off') return { backend: 'off' };
+
+  let minConfidence = DEFAULT_DECISION_CONFIDENCE;
+  if (d.minConfidence !== undefined) {
+    if (typeof d.minConfidence !== 'number' || !Number.isFinite(d.minConfidence) || d.minConfidence < 0.5 || d.minConfidence > 0.99) {
+      bad(t().labsDecisionBadConfidence);
+    }
+    minConfidence = Math.round(d.minConfidence * 100) / 100;
+  }
+
+  const gates: Partial<Record<DecisionGate, boolean>> = {};
+  if (d.gates && typeof d.gates === 'object') {
+    for (const g of DECISION_GATES) {
+      if (typeof d.gates[g] === 'boolean') gates[g] = d.gates[g];
+    }
+  }
+  const hasGates = Object.keys(gates).length > 0;
+
+  const rawUrl = typeof d.url === 'string' ? d.url.trim() : '';
+  if (!rawUrl) bad(t().labsDecisionNoUrl);
+  const url = validEndpointUrl(rawUrl);
+  const presetIds = DECISION_MODEL_PRESETS.map((p) => p.id) as readonly string[];
+  const presetId: DecisionPresetId | 'custom' | undefined =
+    d.presetId === 'custom' || (typeof d.presetId === 'string' && presetIds.includes(d.presetId))
+      ? (d.presetId as DecisionPresetId | 'custom')
+      : undefined;
+  const systemoneModel = optionalString(d.systemoneModel, 'decision.systemoneModel', 200);
+  const apiKey = d.apiKey === undefined ? undefined : optionalString(d.apiKey, 'decision.apiKey', 500);
+  return {
+    backend: 'systemone',
+    ...(presetId ? { presetId } : {}),
+    url,
+    ...(systemoneModel ? { systemoneModel } : {}),
+    ...(apiKey !== undefined ? { apiKey } : {}),
+    minConfidence,
+    ...(hasGates ? { gates } : {}),
+  };
+}
+
 export function validLabs(
   input: unknown,
   configured: readonly string[],
@@ -311,7 +363,9 @@ export function validLabs(
 ): LabSettings {
   const l = (input ?? {}) as Partial<LabSettings>;
   if (!(LAB_MODES as readonly unknown[]).includes(l.mode)) bad(t().labsBadMode);
-  if (l.mode !== 'rlm') return { mode: l.mode as LabSettings['mode'] };
+  const decision = validDecisionModel(l.decision);
+  const withDecision = (base: LabSettings): LabSettings => (decision ? { ...base, decision } : base);
+  if (l.mode !== 'rlm') return withDecision({ mode: l.mode as LabSettings['mode'] });
   const id = typeof l.rlmModel === 'string' ? l.rlmModel.trim() : '';
   if (!id) bad(t().labsNoModel);
   if (id.length > 300) bad(t().labsBadModel(id.slice(0, 40)));
@@ -320,12 +374,12 @@ export function validLabs(
     if (!hasAccount(cli.provider, cli.account)) bad(t().labsNoCliAccount(PROVIDER_LABEL[cli.provider], cli.account));
     // A model of the user's own endpoints or API keys would go to the CLI's maker: asked on its connection instead.
     if (cli.model && parseBackendModel(cli.model)) bad(t().labsCliConnectionModel(PROVIDER_LABEL[cli.provider], cli.model));
-    return { mode: 'rlm', rlmModel: cliSubModelId(cli) };
+    return withDecision({ mode: 'rlm', rlmModel: cliSubModelId(cli) });
   }
   const parsed = parseBackendModel(id);
   if (!parsed) bad(t().labsBadModel(id));
   if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
-  return { mode: 'rlm', rlmModel: id };
+  return withDecision({ mode: 'rlm', rlmModel: id });
 }
 
 /** An account's name: a string of up to `MAX_ACCOUNT_LABEL` characters, with no line breaks. */

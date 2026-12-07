@@ -12660,10 +12660,25 @@ a.share-action {
   display: grid;
   gap: 6px;
 }
-.labs-model input,
+.labs-model input:not([type='checkbox']):not([type='radio']),
 .labs-model select {
   max-width: 420px;
   width: 100%;
+}
+.labs-gates {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+.labs-model .check-row {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+.labs-model .check-row input[type='checkbox'] {
+  flex: none;
+  width: auto;
+  max-width: none;
+  margin: 3px 0 0;
 }
 @media (max-width: 640px) {
   .labs-tradeoffs {
