@@ -1585,7 +1585,7 @@ const zhTW = {
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
   secretsWhole: (n: number, some: string[], why: WholeWhy) =>
     `這一輪完全讀不到專案裡的 ${n.toLocaleString('zh-TW')} 個資料夾（${some.join('、')}${n > some.length ? '…' : ''}）：${[
-      why.large ? '資料夾太大，沒能逐一找出其中的機密檔' : '',
+      why.large ? '資料夾太大或讀取太慢，沒能逐一找出其中的機密檔' : '',
       why.unreadable ? 'Harness Relay 打不開其中一些資料夾' : '',
       why.folded ? '有些資料夾裡的機密檔沒辦法逐一交給沙箱（路徑含 [、* 或 ?，或這類檔案太多），只好整個擋住' : '',
     ]
@@ -1593,9 +1593,9 @@ const zhTW = {
       .join('；')}。`,
   guardWhole: (n: number, some: string[], why: WholeWhy) =>
     `這一輪不能寫入 ${n.toLocaleString('zh-TW')} 個資料夾（${some.join('、')}${n > some.length ? '…' : ''}）：${[
-      why.large ? '資料夾太大，沒能逐一找出團隊檢查的受保護路徑' : '',
+      why.large ? '資料夾太大或讀取太慢，沒能逐一找出團隊檢查的受保護路徑' : '',
       why.unreadable ? 'Harness Relay 打不開其中一些資料夾來找團隊檢查的受保護路徑' : '',
-      why.folded ? '沒檢查完的資料夾太多，只好連同上層資料夾一起擋住' : '',
+      why.folded ? '有些沒檢查完的資料夾沒辦法逐一交給沙箱（路徑含 [、* 或 ?，或這類資料夾太多），只好連同上層資料夾一起擋住' : '',
     ]
       .filter(Boolean)
       .join('；')}。`,
@@ -3357,7 +3357,7 @@ const en: ServerMessages = {
     `The chat’s folder is too big to copy into the project (at most ${files.toLocaleString('en')} files)`,
   secretsWhole: (n: number, some: string[], why: WholeWhy) =>
     `This turn cannot read ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} of the project at all (${some.join(', ')}${n > some.length ? '…' : ''}): ${[
-      why.large ? 'they were too large to look through for secret files' : '',
+      why.large ? 'looking through them for secret files took too long (they were too large, or slow to read)' : '',
       why.unreadable ? 'Harness Relay could not open some of them' : '',
       why.folded
         ? 'some hold secret files a sandbox cannot be told of one by one (a path holding [, * or ?, or too many such files), so the folder is kept whole'
@@ -3367,9 +3367,11 @@ const en: ServerMessages = {
       .join('; ')}.`,
   guardWhole: (n: number, some: string[], why: WholeWhy) =>
     `This turn cannot write in ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} (${some.join(', ')}${n > some.length ? '…' : ''}): ${[
-      why.large ? "they were too large to look through for the team checks' protected paths" : '',
+      why.large ? "looking through them for the team checks' protected paths took too long (they were too large, or slow to read)" : '',
       why.unreadable ? "Harness Relay could not open some of them to look for the team checks' protected paths" : '',
-      why.folded ? 'too many folders were left unread to name one by one, so the folders above them are kept whole' : '',
+      why.folded
+        ? 'some hold folders it did not look through that a sandbox cannot be told of one by one (a path holding [, * or ?, or too many of them), so a folder above them is kept whole'
+        : '',
     ]
       .filter(Boolean)
       .join('; ')}.`,

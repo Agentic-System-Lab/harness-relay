@@ -313,9 +313,9 @@ async function main() {
       g.out.includes('KEPT') && readFileSync(deepPem, 'utf8') === 'KEEP\n',
       g.out.trim(),
     );
-    // At the most paths a run's sandbox is told, of secrets and of the team's protected paths at once: it still
-    // starts (bubblewrap takes 9,000 arguments at most), a folder taken whole and a file named are both refused,
-    // and a folder holding no secret stays readable.
+    // At the most paths a run's sandbox is told, of secrets and of the team's protected paths at once, none of them
+    // the same: it still starts (bubblewrap takes 9,000 arguments at most), a folder taken whole and a file named
+    // are both refused, a name the guard gives may not be written, and a folder holding no secret stays readable.
     const bulk = join(scratch, 'project-secrets-bulk');
     for (let f = 0; f < 70; f++) {
       mkdirSync(join(bulk, 'keys', `g${f}`), { recursive: true });
@@ -323,26 +323,33 @@ async function main() {
     }
     mkdirSync(join(bulk, 'pems'));
     for (let k = 0; k < 450; k++) writeFileSync(join(bulk, 'pems', `p${k}.pem`), 'PEM\n');
+    // The guard's own: no secret file's name.
+    mkdirSync(join(bulk, 'locks'));
+    for (let k = 0; k < 450; k++) writeFileSync(join(bulk, 'locks', `l${k}.lock`), 'LOCK\n');
     mkdirSync(join(bulk, 'docs'));
     writeFileSync(join(bulk, 'docs', 'README'), 'BULK-PLAIN\n');
     const most = await denied(bulk);
-    const bulkGuard = await scanGuard(writeGuard({ protectedPaths: ['*.pem'] }, [bulk])!);
+    const bulkGuard = await scanGuard(writeGuard({ protectedPaths: ['*.lock'] }, [bulk])!);
+    const lock = bulkGuard.named![0]!;
+    const distinct = new Set([...most.paths, ...bulkGuard.named!]).size;
     const probeBulk = [
       `echo STARTED`,
       `(cat ${shq(join(bulk, 'keys', 'g0', 'k0.key'))} 2>/dev/null || echo REFUSED-g0)`,
       `(cat ${shq(join(bulk, 'keys', 'g69', 'k24.key'))} 2>/dev/null || echo REFUSED-g69)`,
       `(cat ${shq(join(bulk, 'docs', 'README'))} 2>/dev/null || echo REFUSED-docs)`,
-      `(echo x > ${shq(join(bulk, 'pems', 'p0.pem'))} 2>/dev/null && echo OVERWROTE || echo PEM-KEPT)`,
+      `(echo x > ${shq(lock)} 2>/dev/null && echo OVERWROTE || echo LOCK-KEPT)`,
     ].join('; ');
     const b = await run(probeBulk, baseSpec('edit', { cwd: bulk, protectedPaths: [browser, secret, ...most.paths], guard: bulkGuard }));
     check(
-      `project secrets: at the most paths a run is told (${most.paths.length} + ${bulkGuard.named!.length}), the run starts and refuses them`,
+      `project secrets: at the most paths a run is told (${most.paths.length} + ${bulkGuard.named!.length}, ${distinct} apart), the run starts and refuses them`,
       b.out.includes('STARTED') &&
         !/KEY-/.test(b.out) &&
         b.out.includes('BULK-PLAIN') &&
-        b.out.includes('PEM-KEPT') &&
+        b.out.includes('LOCK-KEPT') &&
+        readFileSync(lock, 'utf8') === 'LOCK\n' &&
         most.paths.length > 1_400 &&
-        bulkGuard.named!.length === protectedPathsMax().guard,
+        bulkGuard.named!.length === protectedPathsMax().guard &&
+        distinct === most.paths.length + bulkGuard.named!.length,
       b.out.trim().replace(/\n/g, ' | ').slice(0, 300),
     );
   }

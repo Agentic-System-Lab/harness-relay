@@ -10,7 +10,7 @@ import { agentMessages, calls, conversation, fake, finish, orchestrator, project
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { AgentRunError } from '../src/server/agents';
+import { AgentRunError, runners } from '../src/server/agents';
 import { withLang } from '../src/server/i18n';
 import { decodeAttachments } from '../src/server/attachments';
 import { projectRoot } from '../src/server/projectFolders';
@@ -687,10 +687,10 @@ describe('a project’s folder in team runs', () => {
       // The folders named as the user knows them, from the project's folder, and why.
       const told = noticesOf().slice(1).join('\n');
       expect(told).toMatch(
-        /This turn cannot read \d+ folders? of the project at all \((app|services|src)[^)]*\): they were too large to look through/,
+        /This turn cannot read \d+ folders? of the project at all \((app|services|src)[^)]*\): looking through them for secret files took too long/,
       );
       expect(told).toMatch(
-        /This turn cannot write in \d+ folders? \(src\): they were too large to look through for the team checks' protected paths/,
+        /This turn cannot write in \d+ folders? \(src\): looking through them for the team checks' protected paths took too long/,
       );
       expect(told).not.toContain(root);
       const afterCut = noticesOf().length;
@@ -709,8 +709,92 @@ describe('a project’s folder in team runs', () => {
       await withLang('en', () => orchestrator.send(chat.id, '@Alice finish'));
       await finish(chat.id);
       expect(noticesOf().slice(afterCut)).toEqual([expect.stringMatching(/^This turn cannot read 1 folder of the project at all \(app\)/)]);
+      // The reply that told it is retried, and so gone: the new reply tells it again, as it still holds.
+      await withLang('en', () => orchestrator.retry(chat.id, agentMessages(store.get(chat.id)!).at(-1)!.id));
+      await finish(chat.id);
+      expect(noticesOf().slice(afterCut)).toEqual([expect.stringMatching(/^This turn cannot read 1 folder of the project at all \(app\)/)]);
+      expect(
+        agentMessages(store.get(chat.id)!)
+          .at(-1)!
+          .parts.some((p) => p.type === 'notice'),
+      ).toBe(true);
     },
   );
+
+  it('counts the other chats’ folders and the project’s git folders against what a run is told of its secret files', async () => {
+    const g = taskGroup();
+    const root = join(project, 'budget-game');
+    for (const [dir, file] of [
+      ['a', '.env'],
+      ['a', '.env.local'],
+      ['b', '.env'],
+      ['b', '.env.local'],
+    ]) {
+      mkdirSync(join(root, dir), { recursive: true });
+      writeFileSync(join(root, dir, file), 'T=1\n');
+    }
+    store.setTaskRoot(g, await projectRoot(root));
+    const sibling = conversation({ mode: 'relay', permission: 'edit' });
+    store.moveToGroup(sibling.id, g);
+    const chat = conversation({ mode: 'relay', permission: 'edit' });
+    store.moveToGroup(chat.id, g);
+    await orchestrator.giveProjectFolder(chat.id, root);
+    // Three paths: the git folders (two at least) and the sibling's folder leave one, the project's folder whole.
+    setTreeScanLimits({ paths: { secrets: 3 } });
+    try {
+      await withLang('en', () => orchestrator.send(chat.id, '@Alice look'));
+      await finish(chat.id);
+    } finally {
+      setTreeScanLimits();
+    }
+    const run = calls.filter((c) => c.name === 'Alice').at(-1)!;
+    expect(run.protectedPaths).toContain(root);
+    expect(run.protectedPaths).not.toContain(join(root, 'a'));
+    expect(
+      agentMessages(store.get(chat.id)!)
+        .flatMap((m) => m.parts)
+        .some((p) => p.type === 'notice' && /^This turn cannot read 1 folder of the project at all \(budget-game\)/.test(p.text)),
+    ).toBe(true);
+  });
+
+  it('tells the guard’s folders kept whole only to a member whose CLI takes its names, and leaves it told for the others', async () => {
+    const saved = runners.cursor;
+    runners.cursor = { ...runners.claude, provider: 'cursor' };
+    setTreeScanLimits({ entries: 2 });
+    try {
+      const cwd = join(project, 'guarded');
+      for (const sub of ['src', 'lib', 'docs']) mkdirSync(join(cwd, sub, 'inner'), { recursive: true });
+      const chat = conversation({ mode: 'relay', permission: 'edit', cwd, checks: { protectedPaths: ['*.pem'] } });
+      chat.agents = [
+        { id: 'a', name: 'Alice', provider: 'claude', role: '' },
+        { id: 'b', name: 'Bob', provider: 'cursor', role: '' },
+      ];
+      store.saveMeta(chat);
+      const noticesOf = (name: string) =>
+        agentMessages(store.get(chat.id)!)
+          .filter((m) => m.agentName === name)
+          .flatMap((m) => m.parts)
+          .flatMap((p) => (p.type === 'notice' && p.text.startsWith('This turn cannot write') ? [p.text] : []));
+      // Cursor keeps to the guard's patterns its own way: the folders the walk did not read are nothing to it.
+      await withLang('en', () => orchestrator.send(chat.id, '@Bob look'));
+      await finish(chat.id);
+      expect(noticesOf('Bob')).toEqual([]);
+      // Claude Code takes its names, these folders among them: told.
+      await withLang('en', () => orchestrator.send(chat.id, '@Alice look'));
+      await finish(chat.id);
+      expect(noticesOf('Alice')).toHaveLength(1);
+      // Bob's turn again leaves what Alice was told as it was: she is not told it again.
+      await withLang('en', () => orchestrator.send(chat.id, '@Bob again'));
+      await finish(chat.id);
+      await withLang('en', () => orchestrator.send(chat.id, '@Alice again'));
+      await finish(chat.id);
+      expect(noticesOf('Alice')).toHaveLength(1);
+      expect(noticesOf('Bob')).toEqual([]);
+    } finally {
+      setTreeScanLimits();
+      runners.cursor = saved;
+    }
+  });
 
   it('brings a chat’s old folder into its team’s worktree when it moves in, leaving the old folder and the project’s as they were', async () => {
     const g = taskGroup();

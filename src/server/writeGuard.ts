@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-import type { CheckList } from '../shared/types';
+import { isOpenProvider, type CheckList, type Provider } from '../shared/types';
 import { compilePattern, hasTextSet, isProtected, protectedPatterns, type CompiledPattern } from '../shared/checks';
 import {
   coverAll,
@@ -165,12 +165,14 @@ function guardLists(scans: { root: string; scan: TreeScan }[]): { notRead: Cover
  */
 function guardOf(g: WriteGuard, scans: { root: string; scan: TreeScan }[], notRead: Cover, matches: Cover): WriteGuard {
   const max = protectedPathsMax().guard;
-  const whole = new Set(notRead.paths);
-  const names = matches.paths.filter((p) => !insideAny(whole, p));
-  const room = Math.max(0, max - notRead.paths.length);
+  // Once each: working directories inside one another find the same.
+  const notReadPaths = [...new Set(notRead.paths)];
+  const whole = new Set(notReadPaths);
+  const names = [...new Set(matches.paths)].filter((p) => !insideAny(whole, p));
+  const room = Math.max(0, max - notReadPaths.length);
   return {
     ...g,
-    named: [...notRead.paths, ...names.slice(0, room)],
+    named: [...notReadPaths, ...names.slice(0, room)],
     whole: unseen(
       scans.map(({ scan }) => scan),
       notRead,
@@ -184,13 +186,24 @@ function guardOf(g: WriteGuard, scans: { root: string; scan: TreeScan }[], notRe
  * folder, not what is under it), for a CLI whose rules take only literal paths: a path made after this (a new
  * `x.pem`) is not among them, nor a link that leads nowhere (a sandbox would put a stand-in at its target).
  * Every folder read but `SKIP`'s, at any depth, or protected whole when the walk could not read it (`whole`);
- * without holding the event loop. Once for a turn.
+ * without holding the event loop. Once for a turn. (`walked`, for tests: told what the walks found.)
  */
-export async function scanGuard(g: WriteGuard): Promise<WriteGuard> {
+export async function scanGuard(g: WriteGuard, walked?: (scans: TreeScan[]) => void): Promise<WriteGuard> {
   const patterns = compiled(g);
   const scans = await Promise.all(realDirs(g).map(async (root) => ({ root, scan: await scanTree(root, judgeGuard(root, patterns)) })));
+  walked?.(scans.map(({ scan }) => scan));
   const { notRead, matches } = guardLists(scans);
   return guardOf(g, scans, await coverAll(notRead, protectedPathsMax().guard), await coverAll(matches, Infinity));
+}
+
+/**
+ * Whether a member's CLI takes the guard's names (`named`), and so the folders protected whole with them and the
+ * names left over concern it (the turn tells its user of them): Claude Code (not on native Windows, where it has
+ * no rules of the guard), Codex and the open agents (Harness Relay's own sandbox). The others take its patterns
+ * alone, their own way.
+ */
+export function guardByName(provider: Provider, platform: NodeJS.Platform = process.platform): boolean {
+  return (provider === 'claude' && platform !== 'win32') || provider === 'codex' || isOpenProvider(provider);
 }
 
 /** What `guardedNow()` worked out itself for a guard `scanGuard()` had not: a turn asks for it more than once. */

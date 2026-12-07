@@ -5,7 +5,7 @@
  * folder that is no repository), the root's files whose names say they hold secrets, and secret file names.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -20,7 +20,7 @@ import {
   secretScanPaths,
   type SecretScan,
 } from '../src/server/projectFolders';
-import { coverPaths, coveredBy, protectedPathsMax, setTreeScanLimits } from '../src/server/treeScan';
+import { coverAll, coverPaths, coveredBy, protectedPathsMax, setTreeScanLimits, unseen } from '../src/server/treeScan';
 import { createWorktree, setRepoStore, settleWorkspace } from '../src/server/workspace';
 import { slow } from './timeouts';
 
@@ -223,6 +223,27 @@ describe('a project’s folder', () => {
     expect(covered(scan).sort()).toEqual([join(root, 'credentials-service'), join(root, 'secrets')].sort());
     expect(scan.envFiles.sort()).toEqual([join(root, 'credentials-service', '.env.local'), join(root, 'secrets', 'db', '.env')].sort());
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'tells the user nothing of a folder named for secrets it could not open: it is kept whole for its name, as always',
+    async () => {
+      mkdirSync(join(root, 'secrets'));
+      mkdirSync(join(root, 'locked'));
+      chmodSync(join(root, 'secrets'), 0o000);
+      chmodSync(join(root, 'locked'), 0o000);
+      try {
+        const scan = await secretScan(root);
+        expect(scan.unreadable.sort()).toEqual([join(root, 'locked'), join(root, 'secrets')].sort());
+        const cover = await coverAll([{ root, paths: secretScanPaths(scan) }], protectedPathsMax().secrets);
+        expect(cover.paths.sort()).toEqual([join(root, 'locked'), join(root, 'secrets')].sort());
+        // Only the folder it could not look through is news.
+        expect(unseen([scan], cover)).toEqual({ paths: [join(root, 'locked')], large: false, unreadable: true, folded: false });
+      } finally {
+        chmodSync(join(root, 'secrets'), 0o700);
+        chmodSync(join(root, 'locked'), 0o700);
+      }
+    },
+  );
 
   it('spells a folder one way for the walks it shares, whatever way it was given', async () => {
     writeFileSync(join(root, '.env'), 'X=1\n');

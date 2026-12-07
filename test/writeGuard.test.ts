@@ -1,9 +1,18 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { coveredBy, setTreeScanLimits } from '../src/server/treeScan';
-import { guardGlobs, guardedNow, isGuarded, sandboxGuardGlobs, sandboxRegexLength, scanGuard, writeGuard } from '../src/server/writeGuard';
+import {
+  guardByName,
+  guardGlobs,
+  guardedNow,
+  isGuarded,
+  sandboxGuardGlobs,
+  sandboxRegexLength,
+  scanGuard,
+  writeGuard,
+} from '../src/server/writeGuard';
 import { slow } from './timeouts';
 
 let dir: string;
@@ -149,6 +158,48 @@ describe('write guard', () => {
     } finally {
       setTreeScanLimits();
     }
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'protects a folder it could not open whole, both ways of reading, and says so',
+    async () => {
+      mkdirSync(join(dir, 'locked', 'deep'), { recursive: true });
+      writeFileSync(join(dir, 'locked', 'deep', 'key.pem'), 'x');
+      writeFileSync(join(dir, 'open.pem'), 'x');
+      chmodSync(join(dir, 'locked'), 0o000);
+      try {
+        const g = writeGuard({ protectedPaths: ['*.pem'] }, [dir], 'darwin')!;
+        const scanned = await scanGuard(g);
+        expect([...scanned.named!].sort()).toEqual([join(dir, 'locked'), join(dir, 'open.pem')].sort());
+        expect(scanned.whole).toMatchObject({ paths: [join(dir, 'locked')], unreadable: true, large: false });
+        expect([...guardedNow(g)].sort()).toEqual([...scanned.named!].sort());
+      } finally {
+        chmodSync(join(dir, 'locked'), 0o700);
+      }
+    },
+  );
+
+  it('names a match once when working directories are inside one another, and counts what is left over once', async () => {
+    mkdirSync(join(dir, 'sub'));
+    for (let i = 0; i < 3; i++) writeFileSync(join(dir, 'sub', `k${i}.pem`), 'x');
+    setTreeScanLimits({ paths: { guard: 2 } });
+    try {
+      const scanned = await scanGuard(writeGuard({ protectedPaths: ['*.pem'] }, [dir, join(dir, 'sub')], 'darwin')!);
+      expect(scanned.named).toHaveLength(2);
+      expect(new Set(scanned.named).size).toBe(2);
+      expect(scanned.left).toBe(1);
+    } finally {
+      setTreeScanLimits();
+    }
+  });
+
+  it('is taken by name by Claude Code (but on native Windows), Codex and the open agents only', () => {
+    expect(guardByName('claude', 'darwin')).toBe(true);
+    expect(guardByName('claude', 'linux')).toBe(true);
+    expect(guardByName('claude', 'win32')).toBe(false);
+    expect(guardByName('codex', 'linux')).toBe(true);
+    for (const open of ['opencode', 'goose', 'cline', 'openhands', 'pi'] as const) expect(guardByName(open, 'linux')).toBe(true);
+    for (const other of ['grok', 'cursor', 'antigravity', 'copilot', 'muse'] as const) expect(guardByName(other, 'darwin')).toBe(false);
   });
 
   it.skipIf(process.platform === 'win32')('names no link that leads nowhere, and a link that leads somewhere', async () => {

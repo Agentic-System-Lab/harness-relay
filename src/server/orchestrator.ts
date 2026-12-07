@@ -304,7 +304,7 @@ import { currentLang, isBranchTitle, isDefaultTitle, runForAgent, t, withLang } 
 import { sameFolder, validateAgents, validateSettings } from './validate';
 import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
-import { realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
+import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
 import { coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
@@ -314,7 +314,9 @@ export function shownIn(paths: readonly string[], bases: readonly string[]): str
   return paths.map((p) => {
     for (const base of bases) {
       const rel = relative(base, p);
-      if (rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return rel.split(sep).join('/');
+      // The folder itself, by its name.
+      if (rel === '') return basename(p) || p;
+      if (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return rel.split(sep).join('/');
     }
     return p;
   });
@@ -1498,6 +1500,7 @@ export class Orchestrator {
         await run.done;
       }
       await this.grouper.cancel(convId);
+      this.told.delete(convId);
       // Stop every one first, then wait: one slow to end must not keep the others going.
       const revisions = [...(this.revisions.get(convId) ?? [])];
       for (const r of revisions) r.abort.abort();
@@ -4003,18 +4006,23 @@ export class Orchestrator {
     }
   }
 
-  /** The last notice of each kind a conversation's turns gave (`tellOnce()`). */
-  private told = new Map<string, string>();
+  /** Each conversation's last notice of each kind its turns gave, and the reply that gave it (`tellOnce()`). */
+  private told = new Map<string, Map<string, { text: string; messageId: string }>>();
 
-  /** A notice a turn gives only when it changed since the conversation's last one of its kind (none: it went). */
-  private tellOnce(convId: string, kind: string, text: string | undefined, notice: (text: string) => void): void {
-    const key = `${convId}\0${kind}`;
+  /**
+   * A notice a turn gives (in `msg`) only when it changed since the conversation's last one of its kind (none: it
+   * went), or when the reply that gave that one is gone (a retry, or a message edited and sent again, removed it).
+   */
+  private tellOnce(conv: Conversation, msg: ChatMessage, kind: string, text: string | undefined, notice: (text: string) => void): void {
+    let mine = this.told.get(conv.id);
     if (text === undefined) {
-      this.told.delete(key);
+      mine?.delete(kind);
       return;
     }
-    if (this.told.get(key) === text) return;
-    this.told.set(key, text);
+    const last = mine?.get(kind);
+    if (last?.text === text && conv.messages.some((m) => m.id === last.messageId)) return;
+    if (!mine) this.told.set(conv.id, (mine = new Map()));
+    mine.set(kind, { text, messageId: msg.id });
     notice(text);
   }
 
@@ -4055,15 +4063,15 @@ export class Orchestrator {
     // Its working directory is the project's folder alone (`giveProjectFolder()`): the walks of it and of old checkouts.
     const scans = await Promise.all([secretScan(root), ...legacy.map((w) => secretScan(w.path, true))]);
     const roots = [root, ...legacy.map((w) => w.path)];
-    // One budget for them all: a run's sandbox is told so many paths at most.
+    const fixed = [...theirs, ...projectGitPaths(root), ...legacy.map((w) => join(w.path, '.git'))];
+    // One budget for them all, the other chats' folders and the project's git folders counted first: a run's sandbox
+    // is told so many paths at most. (At worst the project's folder whole, which the team, in its own worktree, never
+    // reads, and the user is told.)
     const cover = await coverAll(
       scans.map((scan, i) => ({ root: resolve(roots[i]!), paths: secretScanPaths(scan) })),
-      protectedPathsMax().secrets,
+      Math.max(1, protectedPathsMax().secrets - fixed.length),
     );
-    return {
-      paths: [...theirs, ...projectGitPaths(root), ...legacy.map((w) => join(w.path, '.git')), ...cover.paths],
-      whole: unseen(scans, cover),
-    };
+    return { paths: [...fixed, ...cover.paths], whole: unseen(scans, cover) };
   }
 
   /** Includes queued shares. SQLite membership and the project board must outlive every Git update and its result. */
@@ -8662,7 +8670,8 @@ export class Orchestrator {
       const unguarded = guarded.guard?.whole;
       if (repair === undefined) {
         this.tellOnce(
-          conv.id,
+          conv,
+          msg,
           'secrets',
           secretsWhole.length
             ? t().secretsWhole(
@@ -8673,15 +8682,20 @@ export class Orchestrator {
             : undefined,
           notice,
         );
-        this.tellOnce(
-          conv.id,
-          'guard',
-          unguarded?.paths.length
-            ? t().guardWhole(unguarded.paths.length, shownIn(unguarded.paths.slice(0, 3), [cwd, ...addDirs]), unguarded)
-            : undefined,
-          notice,
-        );
-        this.tellOnce(conv.id, 'guard-left', guarded.guard?.left ? t().guardLeft(guarded.guard.left) : undefined, notice);
+        // Only to a member whose CLI takes the guard's names: the others keep to its patterns, their own way (and
+        // leave what was told as it was).
+        if (guardByName(agent.provider)) {
+          this.tellOnce(
+            conv,
+            msg,
+            'guard',
+            unguarded?.paths.length
+              ? t().guardWhole(unguarded.paths.length, shownIn(unguarded.paths.slice(0, 3), [cwd, ...addDirs]), unguarded)
+              : undefined,
+            notice,
+          );
+          this.tellOnce(conv, msg, 'guard-left', guarded.guard?.left ? t().guardLeft(guarded.guard.left) : undefined, notice);
+        }
       }
       // Over loopback HTTP for the CLIs that keep its token in memory (`GATEWAY_OVER_HTTP`), else the stdio
       // program; below full access, a CLI whose sandbox holds its MCP servers gets no stdio stand-in

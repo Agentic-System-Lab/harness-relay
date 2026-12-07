@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { expect } from 'vitest';
 import { secretFile, secretScan, secretScanPaths } from '../src/server/projectFolders';
-import { coverAll, insideAny, protectedPathsMax, setTreeScanLimits, unseen } from '../src/server/treeScan';
+import { coverAll, insideAny, protectedPathsMax, setTreeScanLimits, unseen, type TreeScan } from '../src/server/treeScan';
 import { scanGuard, writeGuard } from '../src/server/writeGuard';
 import { compilePattern, isProtected } from '../src/shared/checks';
 
@@ -93,7 +93,10 @@ export async function checkRandomScans(protects: Protects, o: { seed: number; tr
           const scan = await secretScan(root);
           const cover = await coverAll([{ root, paths: secretScanPaths(scan) }], max.secrets);
           const whole = unseen([scan], cover);
-          const guard = await scanGuard(writeGuard({ protectedPaths: GUARD_RULES }, [root], 'darwin')!);
+          // The guard's own walks, as they went: what it read is told by them, never by what it protects.
+          let guardScans: TreeScan[] = [];
+          const guard = await scanGuard(writeGuard({ protectedPaths: GUARD_RULES }, [root], 'darwin')!, (scans) => (guardScans = scans));
+          expect(guardScans.length).toBe(1);
           setTreeScanLimits();
           expect(cover.paths.length).toBeLessThanOrEqual(max.secrets);
           expect(guard.named!.length).toBeLessThanOrEqual(max.guard);
@@ -112,7 +115,7 @@ export async function checkRandomScans(protects: Protects, o: { seed: number; tr
             {
               name: 'guard',
               paths: new Set(guard.named),
-              notRead: new Set(guard.whole!.paths),
+              notRead: new Set(guardScans.flatMap((g) => [...g.unread, ...g.unreadable])),
               told: new Set(guard.whole!.paths),
               matches: (rel: string) => isProtected(rel, guardPatterns),
               left: guard.left ?? 0,
@@ -125,13 +128,20 @@ export async function checkRandomScans(protects: Protects, o: { seed: number; tr
               expect(scan.unread).toEqual([]);
               expect(scan.unreadable).toEqual(lockedWalked ? [locked.path] : []);
             }
+            // The folder it cannot read is never passed over: it, or a folder holding it, is named not read (but
+            // inside a folder no walk goes into, or, for the guard, a match it names whole and never goes into).
+            if (locked && !SKIP.test(relative(root, locked.path).split(sep).join('/'))) {
+              let named = false;
+              if (c.name === 'guard')
+                for (let up = dirname(locked.path); up.length > root.length; up = dirname(up))
+                  if (c.paths.has(up) && c.matches(relative(root, up).split(sep).join('/'), basename(up))) named = true;
+              if (!named) expect(insideAny(c.notRead, locked.path), `${c.name}: ${locked.path} passed over`).toBe(true);
+            }
             let unprotectedMatches = 0;
             for (const e of unique) {
               const rel = relative(root, e.path).split(sep).join('/');
               // Folders no walk looks in (git's own, installed packages) are other protections' to keep.
               if (SKIP.test(rel.split('/').slice(0, -1).join('/')) || (e.dir && SKIP.test(rel))) continue;
-              // Inside a folder it could not read and did not name unread (inside one passed over): not walked.
-              if (locked && e.path.startsWith(locked.path + sep) && !insideAny(c.notRead, locked.path)) continue;
               const matches = c.matches(rel, basename(e.path));
               // Under a folder a match named (not one it did not read), everything is protected with it.
               let up = dirname(e.path);

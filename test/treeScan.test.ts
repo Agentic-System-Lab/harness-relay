@@ -5,19 +5,52 @@
  */
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { coverAll, coverPaths, coveredBy, scanTree, scanTreeSync, setTreeScanLimits, unseen, type ScanJudge } from '../src/server/treeScan';
+import type { Dirent } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import {
+  coverAll,
+  coverPaths,
+  coveredBy,
+  readInBatches,
+  readsUnderWay,
+  scanTree,
+  scanTreeSync,
+  setTreeScanLimits,
+  unseen,
+  type ReadDir,
+  type ScanJudge,
+} from '../src/server/treeScan';
 import { checkRandomScans, randomFrom } from './scanTrees';
 
 let dir: string;
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-scan-')));
 });
-afterEach(() => {
+afterEach(async () => {
   setTreeScanLimits();
   rmSync(dir, { recursive: true, force: true });
+  // No test leaves a read under way behind it: the server's reads are shared by every walk.
+  await until(() => readsUnderWay().reading === 0);
 });
+
+/** Waits (a few seconds at most) for `ok`. */
+async function until(ok: () => boolean): Promise<void> {
+  for (const start = Date.now(); !ok() && Date.now() - start < 5_000;) await new Promise((go) => setTimeout(go, 10));
+  expect(ok()).toBe(true);
+}
+
+/** A reader whose reads of the folders `hangs` names never come back until `release()`, the others read as usual. */
+function hanging(hangs: (dir: string) => boolean) {
+  const held: (() => void)[] = [];
+  const reads = new Map<string, number>();
+  const read: ReadDir = (d) => {
+    reads.set(d, (reads.get(d) ?? 0) + 1);
+    return hangs(d) ? new Promise((ok) => held.push(() => ok([]))) : readdir(d, { withFileTypes: true });
+  };
+  return { read, reads, release: () => held.splice(0).forEach((go) => go()) };
+}
 
 /** Names `.env`, reads every other folder but `.git`. */
 const judge: ScanJudge = (e) => (e.name === '.env' ? 'name' : e.isDirectory() && e.name !== '.git' ? 'enter' : 'pass');
@@ -78,15 +111,74 @@ describe('a walk of a folder', () => {
     mkdirSync(join(dir, 'fine', 'deeper'), { recursive: true });
     writeFileSync(join(dir, 'fine', 'deeper', '.env'), 'x');
     setTreeScanLimits({ ms: 300 });
-    const { readdir } = await import('node:fs/promises');
-    const started = Date.now();
-    // A mount that hangs: its read never settles.
-    const scan = await scanTree(dir, judge, (d) =>
-      d === join(dir, 'hangs') ? new Promise(() => {}) : readdir(d, { withFileTypes: true }),
-    );
-    expect(Date.now() - started).toBeLessThan(5_000);
-    expect(scan.unread).toEqual([join(dir, 'hangs')]);
-    expect(scan.named).toEqual([join(dir, 'fine', 'deeper', '.env')]);
+    // A mount that hangs: its read does not come back (until the test is done).
+    const hang = hanging((d) => d === join(dir, 'hangs'));
+    try {
+      const started = Date.now();
+      const scan = await scanTree(dir, judge, hang.read);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(scan.unread).toEqual([join(dir, 'hangs')]);
+      expect(scan.named).toEqual([join(dir, 'fine', 'deeper', '.env')]);
+    } finally {
+      hang.release();
+    }
+  });
+
+  it('never reads a folder again while its read is under way, keeps within the server’s reads, and ends at once when all are stuck', async () => {
+    for (const name of ['h0', 'h1', 'h2', 'h3']) mkdirSync(join(dir, name));
+    mkdirSync(join(dir, 'fine'));
+    writeFileSync(join(dir, 'fine', '.env'), 'x');
+    const hang = hanging((d) => basename(d).startsWith('h'));
+    try {
+      setTreeScanLimits({ ms: 150 });
+      const first = await scanTree(dir, judge, hang.read);
+      // Three reads at most, all walks together: the folders whose reads did not come back hold them all.
+      expect(readsUnderWay()).toMatchObject({ reading: 3, abandoned: 3 });
+      for (const h of ['h0', 'h1', 'h2', 'h3']) expect(coveredBy(first.unread, join(dir, h))).toBe(true);
+      // Once past a walk's whole time they are stuck: a walk then ends at once, naming everything unread, rather
+      // than waiting out its own time for reads that are not coming back.
+      await new Promise((go) => setTimeout(go, 200));
+      setTreeScanLimits({ ms: 5_000 });
+      const started = Date.now();
+      expect(await scanTree(dir, judge, hang.read)).toEqual({ named: [], unread: [dir], unreadable: [] });
+      expect(Date.now() - started).toBeLessThan(2_000);
+      // One read comes back: a walk reads again, but never a folder whose read is still under way (it waits for it).
+      hang.release();
+      await until(() => readsUnderWay().reading === 0);
+      const again = hanging((d) => d === join(dir, 'h0'));
+      setTreeScanLimits({ ms: 150 });
+      const [a, b] = await Promise.all([scanTree(dir, judge, again.read), scanTree(dir, judge, again.read)]);
+      expect(again.reads.get(join(dir, 'h0'))).toBe(1);
+      expect(again.reads.get(dir)).toBe(1);
+      for (const scan of [a, b]) {
+        expect(scan.unread).toEqual([join(dir, 'h0')]);
+        expect(scan.named).toEqual([join(dir, 'fine', '.env')]);
+      }
+      again.release();
+    } finally {
+      hang.release();
+    }
+  });
+
+  it('reads a folder found great a thousand entries at a time from then on, and names one past what it reads unread', async () => {
+    mkdirSync(join(dir, 'great'));
+    for (let i = 0; i < 60; i++) writeFileSync(join(dir, 'great', `f${i}`), '');
+    writeFileSync(join(dir, 'great', '.env'), 'x');
+    mkdirSync(join(dir, 'small'));
+    writeFileSync(join(dir, 'small', '.env'), 'x');
+    setTreeScanLimits({ batched: 20 });
+    // Found great on its first read: read at once then, in batches after, each finding the same.
+    const once = await scanTree(dir, judge);
+    expect(readInBatches(join(dir, 'great'))).toBe(true);
+    expect(readInBatches(join(dir, 'small'))).toBe(false);
+    expect(sorted((await scanTree(dir, judge)).named)).toEqual(sorted(once.named));
+    expect(sorted(once.named)).toEqual(sorted([join(dir, 'great', '.env'), join(dir, 'small', '.env')]));
+    // Past what it reads of one folder: named unread, its entries not judged, either way of reading.
+    setTreeScanLimits({ batched: 20, folder: 50 });
+    for (const scan of [await scanTree(dir, judge), scanTreeSync(dir, judge)]) {
+      expect(scan.unread).toEqual([join(dir, 'great')]);
+      expect(scan.named).toEqual([join(dir, 'small', '.env')]);
+    }
   });
 
   it('names a folder it is told to name and goes into it too, for what it holds', async () => {
@@ -119,7 +211,20 @@ describe('a walk of a folder', () => {
 
   it('lets the event loop run while it reads, and while it covers what it found', async () => {
     for (let i = 0; i < 40; i++) mkdirSync(join(dir, `f${i}`, 'a', 'b'), { recursive: true });
-    expect((await longestHold(() => scanTree(dir, judge))).ticks).toBeGreaterThan(40);
+    expect((await longestHold(() => scanTree(dir, judge))).ticks).toBeGreaterThan(10);
+    // One great folder (a dataset of 400,000 files) is judged a few thousand entries at a time, never at once.
+    const great = Array.from({ length: 400_000 }, (_, i) => fakeEntry(`f${i}.png`));
+    const judgeAll = () => {
+      for (const e of great) judge(e, join(dir, e.name));
+    };
+    judgeAll();
+    const judging = performance.now();
+    judgeAll();
+    const judgedAtOnce = performance.now() - judging;
+    const flat = await longestHold(() => scanTree(dir, judge, async (d) => (d === dir ? great : [])));
+    expect(flat.hold, `held ${flat.hold.toFixed(1)} ms of ${judgedAtOnce.toFixed(1)} ms at once`).toBeLessThan(
+      Math.max(judgedAtOnce / 4, 15),
+    );
     // Covering a great many paths (a broad protected path in a large project) gives the event loop a turn too: it
     // never holds it for long, where covering them at once would hold it for all of it.
     const root = join(dir, 'proj');
@@ -230,6 +335,11 @@ describe('the walks that protect something, on random trees', () => {
 });
 
 /** The longest the event loop was held while `work` ran (between two turns it was given), and how many turns it had. */
+/** An entry as a folder's read gives it: a plain file. */
+function fakeEntry(name: string): Dirent {
+  return { name, isDirectory: () => false, isSymbolicLink: () => false, isFile: () => true } as unknown as Dirent;
+}
+
 async function longestHold(work: () => Promise<unknown>): Promise<{ hold: number; ticks: number }> {
   let hold = 0;
   let ticks = 0;

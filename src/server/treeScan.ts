@@ -1,5 +1,5 @@
 import { readdirSync, type Dirent } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { opendir, readdir } from 'node:fs/promises';
 import { dirname, sep } from 'node:path';
 
 /*
@@ -13,23 +13,19 @@ import { dirname, sep } from 'node:path';
 /**
  * How much one walk reads at most: entries, and milliseconds (a timer, so that a folder whose read never comes
  * back, on a mount that hangs, ends the walk too); past either, the folders it has not finished reading are named
- * as unread. `width`: how many folders it reads at once, fewer than libuv's four threads, so that the server's
- * other file work goes on meanwhile (a project of 186,000 entries: under a second, the event loop held a few
- * milliseconds at most).
+ * as unread. `folder`: a folder holding more entries than this is named unread, its entries not judged.
+ * `batched`: a folder found holding more entries than this is read a thousand at a time from then on, never past
+ * `folder`, so that one great folder (a dataset's) holds the event loop once, not at every turn; the others are
+ * read at once, a quarter of the reads. `width`: how many folders the server reads at once, all its walks together,
+ * fewer than libuv's four threads, so that the server's other file work goes on meanwhile, and goes on when reads
+ * never come back: a folder being read is never read again before that read ends, whichever walk reaches it (a
+ * project of 186,000 entries: under a second, the event loop held a few milliseconds at most).
  */
-export const TREE_SCAN_LIMITS = { entries: 1_000_000, ms: 30_000, width: 3 } as const;
+export const TREE_SCAN_LIMITS = { entries: 1_000_000, folder: 1_000_000, batched: 10_000, ms: 30_000, width: 3 } as const;
 
-/**
- * How many paths a run's sandbox is told at most, of the project's secret files and of the team checks'
- * protected paths: sandbox-runtime gives bubblewrap 9,000 arguments at most on Linux, up to three for each path
- * it denies and again for each it may not write (what may not be read may not be written either), and the run's
- * other protected paths need some too (on Linux a run given 2,900 started, one given 3,900 did not). Past `secrets`, the folders holding the most are protected whole, and the
- * user told which (`coverAll()`); past `guard`, the names left over are left to the protected paths' patterns and
- * to the checks once the team has answered, and the user told so (`scanGuard()`).
- */
 export const PROTECTED_PATHS = { secrets: 1_500, guard: 200 } as const;
 
-type Limits = { entries: number; ms: number; width: number; paths: { secrets: number; guard: number } };
+type Limits = { entries: number; folder: number; batched: number; ms: number; width: number; paths: { secrets: number; guard: number } };
 
 let limits: Limits = { ...TREE_SCAN_LIMITS, paths: { ...PROTECTED_PATHS } };
 
@@ -65,6 +61,9 @@ export interface TreeScan {
 /** A folder that went, or became something else, while the walk ran: nothing of it is there to protect. */
 const gone = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException)?.code ?? '');
 
+/** How many of a folder's entries are judged before the event loop is given a turn. */
+const JUDGED_PER_TURN = 2_000;
+
 /** One walk's state, which both ways of reading share. */
 class Walk {
   readonly named: string[] = [];
@@ -72,7 +71,7 @@ class Walk {
   readonly unreadable: string[] = [];
   /** Folders to read, the last first (depth first: the folders it leaves unread are few, and whole). */
   readonly stack: string[];
-  /** The folders being read now (the walk that reads several at once). */
+  /** The folders being read or judged now (the walk that reads several at once). */
   readonly reading = new Set<string>();
   /** Past its limits: what it had not finished is named unread, and a read that comes back later is not looked at. */
   over = false;
@@ -94,7 +93,7 @@ class Walk {
     return false;
   }
 
-  /** Stops: every folder left to read, and every one whose read has not come back, is named unread. */
+  /** Stops: every folder left to read, and every one whose read or judging has not finished, is named unread. */
   stop(): void {
     if (this.over) return;
     this.over = true;
@@ -102,16 +101,29 @@ class Walk {
     this.reading.clear();
   }
 
-  read(dir: string, entries: Dirent[]): void {
-    if (this.over) return;
-    this.reading.delete(dir);
+  /** A folder's entries came back: none of them judged yet. Whether to judge them (one too large is named unread). */
+  begin(dir: string, entries: readonly Dirent[]): boolean {
+    if (this.over) return false;
+    if (entries.length > limits.folder) {
+      this.reading.delete(dir);
+      this.unread.push(dir);
+      return false;
+    }
     this.seen += entries.length;
-    for (const e of entries) {
+    return true;
+  }
+
+  /** Judges `entries` from `from` to `to`; at their end, the folder is done. */
+  judgeSome(dir: string, entries: readonly Dirent[], from: number, to: number): void {
+    if (this.over) return;
+    for (let i = from; i < to; i++) {
+      const e = entries[i]!;
       const path = `${dir}${dir.endsWith(sep) ? '' : sep}${e.name}`;
       const j = this.judge(e, path);
       if (j === 'name' || j === 'name-enter') this.named.push(path);
       if (j === 'enter' || j === 'name-enter') this.stack.push(path);
     }
+    if (to >= entries.length) this.reading.delete(dir);
   }
 
   failed(dir: string, err: unknown): void {
@@ -125,45 +137,146 @@ class Walk {
   }
 }
 
-/** How a folder's entries are read: `readdir()` (another only in tests, as a read that never comes back). */
+/** How a folder's entries are read (another only in tests, as a read that never comes back). */
 export type ReadDir = (dir: string) => Promise<Dirent[]>;
 
-const readDir: ReadDir = (dir) => readdir(dir, { withFileTypes: true });
+/** The folders found holding more than `batched` entries (the last thousand found): read a thousand at a time. */
+const great = new Set<string>();
+
+/** For tests: whether a folder is read a thousand entries at a time. */
+export function readInBatches(dir: string): boolean {
+  return great.has(dir);
+}
+
+/** At once (one read of the server's), or for a folder found great, a thousand at a time, never more than one past `folder`. */
+const readDir: ReadDir = async (dir) => {
+  if (!great.has(dir)) {
+    const entries = await readdir(dir, { withFileTypes: true });
+    if (entries.length > limits.batched) {
+      if (great.size >= 1_000) great.clear();
+      great.add(dir);
+    }
+    return entries;
+  }
+  const d = await opendir(dir, { bufferSize: 1024 });
+  const out: Dirent[] = [];
+  try {
+    for (let e = await d.read(); e; e = await d.read()) if (out.push(e) > limits.folder) break;
+  } finally {
+    await d.close();
+  }
+  return out;
+};
 
 /**
- * Walks `root` without holding the event loop: `width` folders read at once, each folder's entries judged as
- * it comes. Never follows a link. `root` gone: nothing named, nothing unread. Ends by its time limit, a read
- * that has not come back by then named unread.
+ * A folder's read under way, which every walk reaching that folder meanwhile shares (`walks`: how many wait for
+ * it); past `stuck`, a walk's whole time after it began, no walk can wait for it (a mount that hangs).
+ */
+interface Reading {
+  entries: Promise<Dirent[]>;
+  walks: number;
+  stuck: number;
+}
+
+/** The server's folder reads under way, all walks together: at most `width`. */
+const readings = new Map<string, Reading>();
+/** Walks waiting for a read to end before they start another. */
+const waiting = new Set<() => void>();
+
+function wake(): void {
+  for (const go of [...waiting]) go();
+}
+
+/** Whether every read the server may have is under way past a walk's whole time: none is sure to end in time. */
+function allStuck(): boolean {
+  const now = Date.now();
+  return readings.size >= limits.width && [...readings.values()].every((r) => !r.walks && now > r.stuck);
+}
+
+/** For tests: how many folder reads the server has under way, how many of them no walk waits for, and how many are stuck. */
+export function readsUnderWay(): { reading: number; abandoned: number; stuck: number } {
+  const now = Date.now();
+  const all = [...readings.values()];
+  return { reading: all.length, abandoned: all.filter((r) => !r.walks).length, stuck: all.filter((r) => !r.walks && now > r.stuck).length };
+}
+
+/**
+ * Walks `root` without holding the event loop: within the server's `width` reads at once, each folder's entries
+ * judged a few thousand at a time. Never follows a link. `root` gone: nothing named, nothing unread. Ends by its
+ * time limit, a read that has not come back by then named unread, and at once, everything left named unread, when
+ * every read the server may have is stuck (under way past a walk's whole time).
  */
 export async function scanTree(root: string, judge: ScanJudge, read: ReadDir = readDir): Promise<TreeScan> {
   const walk = new Walk(root, judge);
+  /** The reads this walk waits for. */
+  const mine = new Map<string, Reading>();
   let active = 0;
+  let ended = false;
   await new Promise<void>((done) => {
     const timer = setTimeout(() => {
       walk.stop();
       finish();
     }, limits.ms);
     function finish() {
+      if (ended) return;
+      ended = true;
       clearTimeout(timer);
+      waiting.delete(pump);
+      // Reads it leaves behind keep their place among the server's until they end: no folder is read twice at once.
+      for (const [dir, r] of mine) if (readings.get(dir) === r) r.walks--;
+      mine.clear();
       done();
     }
-    const pump = () => {
-      while (active < limits.width && walk.stack.length && walk.mayRead()) {
-        const dir = walk.stack.pop()!;
-        active++;
+    async function judgeAll(dir: string, entries: Dirent[]) {
+      if (!walk.begin(dir, entries)) return;
+      for (let from = 0; ; from += JUDGED_PER_TURN) {
+        walk.judgeSome(dir, entries, from, Math.min(from + JUDGED_PER_TURN, entries.length));
+        if (walk.over || from + JUDGED_PER_TURN >= entries.length) return;
+        await new Promise<void>((go) => setImmediate(go));
+      }
+    }
+    function pump() {
+      waiting.delete(pump);
+      if (ended) return;
+      while (walk.stack.length && walk.mayRead()) {
+        const dir = walk.stack[walk.stack.length - 1]!;
+        let r = readings.get(dir);
+        if (!r) {
+          if (readings.size >= limits.width) {
+            // Every read the server may have is stuck: none is sure to end in time, so it ends now.
+            if (allStuck()) walk.stop();
+            else waiting.add(pump);
+            break;
+          }
+          const started: Reading = { entries: read(dir), walks: 0, stuck: Date.now() + limits.ms };
+          r = started;
+          readings.set(dir, started);
+          const settle = () => {
+            if (readings.get(dir) !== started) return;
+            readings.delete(dir);
+            wake();
+          };
+          started.entries.then(settle, settle);
+        }
+        r.walks++;
+        walk.stack.pop();
         walk.reading.add(dir);
-        read(dir)
+        mine.set(dir, r);
+        active++;
+        r.entries
           .then(
-            (entries) => walk.read(dir, entries),
+            (entries) => (ended ? undefined : judgeAll(dir, entries)),
             (err: unknown) => walk.failed(dir, err),
           )
           .finally(() => {
             active--;
+            if (ended) return;
+            mine.delete(dir);
             pump();
           });
       }
       if (walk.over || (!active && !walk.stack.length)) finish();
-    };
+    }
     pump();
   });
   return walk.result();
@@ -182,7 +295,7 @@ export function scanTreeSync(root: string, judge: ScanJudge): TreeScan {
       walk.failed(dir, err);
       continue;
     }
-    walk.read(dir, entries);
+    if (walk.begin(dir, entries)) walk.judgeSome(dir, entries, 0, entries.length);
   }
   return walk.result();
 }
@@ -325,11 +438,13 @@ export function coverPaths(root: string, paths: readonly string[], max: number, 
 
 /**
  * What walks' covered paths keep from a run whole in place of what they hold: the folders they did not read (but
- * those inside a folder named whole already), and the folders the covering took whole; and why, for the user.
+ * those inside a folder named whole already, and a folder named for its own name, a `secrets/` it could not go
+ * into: kept whole as it always is), and the folders the covering took whole; and why, for the user.
  */
 export function unseen(scans: readonly TreeScan[], cover: Cover): Unseen {
-  const unread = scans.flatMap((s) => s.unread);
-  const unreadable = scans.flatMap((s) => s.unreadable);
+  const named = new Set(scans.flatMap((s) => s.named));
+  const unread = scans.flatMap((s) => s.unread).filter((p) => !named.has(p));
+  const unreadable = scans.flatMap((s) => s.unreadable).filter((p) => !named.has(p));
   const notRead = new Set([...unread, ...unreadable]);
   const folded = new Set(cover.folded);
   const paths = cover.paths.filter((p) => notRead.has(p) || folded.has(p));
@@ -342,7 +457,11 @@ export function unseen(scans: readonly TreeScan[], cover: Cover): Unseen {
   };
 }
 
-/** How many of `max` each list may have: all of it when they fit together, else its share by how many it has. */
+/**
+ * How many of `max` each list may have: all of it when they fit together, else its share by how many it has, one
+ * at least (its root whole, at worst: with more lists than `max`, more than `max`, as a list's root cannot be taken
+ * with another's; the lists are a project's folder and its old checkouts).
+ */
 function shares(lists: readonly CoverList[], max: number): number[] {
   const total = lists.reduce((n, l) => n + l.paths.length, 0);
   if (total <= max) return lists.map(() => max);

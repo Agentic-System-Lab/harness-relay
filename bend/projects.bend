@@ -385,14 +385,15 @@ def depends_survives(dependent_left: Bool, prerequisite_left: Bool, project_kept
 
 # Walks whose result protects something (src/server/treeScan.ts: a project's secret files, `secretScan()`;
 # the team's protected paths as names, `scanGuard()`; the `.env` files `knownSecrets()` reads).
-# What a walk knows of a folder, as `Walk.mayRead()` and `Walk.failed()` decide it.
+# What a walk knows of a folder, as `Walk.mayRead()`, `Walk.begin()` and `Walk.failed()` decide it.
 type ScanReach is Data:
   ReadFolder{}
   UnreadFolder{}
   GoneFolder{}
 
-# Past its limits (entries, time) every folder left is unread; a folder it could not read is unread,
-# but one that went while it walked (ENOENT, ENOTDIR), which holds nothing to protect.
+# Past its limits (entries, time, a folder holding more entries than it reads, every read the server may have
+# stuck) every folder left is unread; a folder it could not read is unread, but one that went while it walked
+# (ENOENT, ENOTDIR), which holds nothing to protect.
 def folder_reach(within_limits: Bool, read_ok: Bool, gone: Bool) -> ScanReach:
   match within_limits read_ok gone:
     case False{} _ _:
