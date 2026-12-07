@@ -105,12 +105,33 @@ function* nodeSteps(root: string, paths: Iterable<string>, tick: () => boolean):
   return nodes;
 }
 
-/** What `paths` walked from `root` cost a sandbox told them (`Budget`). */
+/** What `paths` walked from `root` cost a sandbox told them (`Budget`), in steps. */
+function* costSteps(root: string, paths: readonly string[], tick: () => boolean): Generator<void, Budget> {
+  const nodes = yield* nodeSteps(root, paths, tick);
+  let bytes = 0;
+  for (const b of nodes.values()) bytes += b;
+  return { paths: paths.length, nodes: nodes.size, bytes };
+}
+
+/** What `paths` walked from `root` cost a sandbox told them (`Budget`), holding the event loop: a few paths only. */
 export function costOf(root: string, paths: readonly string[]): Budget {
-  const steps = nodeSteps(root, paths, () => false);
+  return atOnce(costSteps(root, paths, () => false));
+}
+
+/** Steps run to their end at once. */
+function atOnce<T>(steps: Generator<void, T>): T {
   for (;;) {
     const r = steps.next();
-    if (r.done) return { paths: paths.length, nodes: r.value.size, bytes: [...r.value.values()].reduce((a, b) => a + b, 0) };
+    if (r.done) return r.value;
+  }
+}
+
+/** Steps run to their end, the event loop given a turn between them. */
+async function stepped<T>(steps: Generator<void, T>): Promise<T> {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    await new Promise<void>((go) => setImmediate(go));
   }
 }
 
@@ -579,11 +600,7 @@ export function coverPaths(
   literal: readonly string[] = [],
   names = false,
 ): Cover {
-  const steps = coverSteps(root, paths, asBudget(max), literal, names);
-  for (;;) {
-    const r = steps.next();
-    if (r.done) return r.value;
-  }
+  return atOnce(coverSteps(root, paths, asBudget(max), literal, names));
 }
 
 /**
@@ -610,10 +627,15 @@ export function unseen(scans: readonly TreeScan[], cover: Cover): Unseen {
 /**
  * How much of `max` each list may have: all of it when they fit together, else its share by what it costs, its
  * root at least (its root whole, at worst: with more lists than `max`, more than `max`, as a list's root cannot be
- * taken with another's; the lists are a project's folder and its old checkouts).
+ * taken with another's; the lists are a project's folder and its old checkouts). In steps: their costs walk every
+ * path's folders, a great many for a broad protected path. Exported for its tests.
  */
-function shares(lists: readonly CoverList[], max: Budget): Budget[] {
-  const costs = lists.map((l) => costOf(l.root, l.paths));
+export function* shareSteps(lists: readonly CoverList[], max: Budget): Generator<void, Budget[]> {
+  if (lists.length < 2) return lists.map(() => max);
+  let steps = 0;
+  const tick = () => ++steps % STEPS_PER_TURN === 0;
+  const costs: Budget[] = [];
+  for (const l of lists) costs.push(yield* costSteps(l.root, l.paths, tick));
   const total = costs.reduce((a, c) => ({ paths: a.paths + c.paths, nodes: a.nodes + c.nodes, bytes: a.bytes + c.bytes }), {
     paths: 0,
     nodes: 0,
@@ -633,36 +655,27 @@ function shares(lists: readonly CoverList[], max: Budget): Budget[] {
   );
 }
 
-/**
- * Several folders' paths covered as `coverPaths()` covers one, with one budget for them all (`max`, each its
- * share), without holding the event loop: a turn's walks can name a great many.
- */
-export async function coverAll(lists: readonly CoverList[], max: number | Budget): Promise<Cover> {
-  const each = shares(lists, asBudget(max));
+/** Several lists covered, each within its share of `max`, in steps. */
+function* coverAllSteps(lists: readonly CoverList[], max: number | Budget): Generator<void, Cover> {
+  const each = yield* shareSteps(lists, asBudget(max));
   const out: Cover = { paths: [], folded: [] };
   for (const [i, list] of lists.entries()) {
-    const steps = coverSteps(list.root, list.paths, each[i]!, list.literal ?? [], list.names ?? false);
-    for (;;) {
-      const r = steps.next();
-      if (r.done) {
-        out.paths.push(...r.value.paths);
-        out.folded.push(...r.value.folded);
-        break;
-      }
-      await new Promise<void>((go) => setImmediate(go));
-    }
-  }
-  return out;
-}
-
-/** `coverAll()` holding the event loop: for scripts and tests, never for a run's turn. */
-export function coverAllSync(lists: readonly CoverList[], max: number | Budget): Cover {
-  const each = shares(lists, asBudget(max));
-  const out: Cover = { paths: [], folded: [] };
-  for (const [i, list] of lists.entries()) {
-    const c = coverPaths(list.root, list.paths, each[i]!, list.literal ?? [], list.names ?? false);
+    const c = yield* coverSteps(list.root, list.paths, each[i]!, list.literal ?? [], list.names ?? false);
     out.paths.push(...c.paths);
     out.folded.push(...c.folded);
   }
   return out;
+}
+
+/**
+ * Several folders' paths covered as `coverPaths()` covers one, with one budget for them all (`max`, each its
+ * share), without holding the event loop: a turn's walks can name a great many.
+ */
+export function coverAll(lists: readonly CoverList[], max: number | Budget): Promise<Cover> {
+  return stepped(coverAllSteps(lists, max));
+}
+
+/** `coverAll()` holding the event loop: for scripts and tests, never for a run's turn. */
+export function coverAllSync(lists: readonly CoverList[], max: number | Budget): Cover {
+  return atOnce(coverAllSteps(lists, max));
 }

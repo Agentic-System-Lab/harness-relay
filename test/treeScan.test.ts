@@ -13,6 +13,7 @@ import { readdir } from 'node:fs/promises';
 import {
   costOf,
   coverAll,
+  coverAllSync,
   coverPaths,
   coveredBy,
   readInBatches,
@@ -20,6 +21,7 @@ import {
   scanTree,
   scanTreeSync,
   setTreeScanLimits,
+  shareSteps,
   unseen,
   type ReadDir,
   type ScanJudge,
@@ -266,6 +268,25 @@ describe('a walk of a folder', () => {
     const atOnce = performance.now() - started;
     const { hold } = await longestHold(() => coverAll([{ root, paths: many }], 400));
     expect(hold, `held ${hold.toFixed(1)} ms of ${atOnce.toFixed(1)} ms at once`).toBeLessThan(Math.max(atOnce / 4, 15));
+    // Shared between two folders, the covering never holds the loop for long either, nor does counting what each
+    // list costs a sandbox (each path with its folders), which gives the event loop turns as it goes.
+    const other = join(dir, 'old');
+    const two = [
+      { root, paths: many.slice(0, 75_000) },
+      { root: other, paths: many.slice(75_000).map((p) => join(other, p.slice(root.length + 1))) },
+    ];
+    coverAllSync(two, 400);
+    const twoStarted = performance.now();
+    coverAllSync(two, 400);
+    const twoAtOnce = performance.now() - twoStarted;
+    const shared = await longestHold(() => coverAll(two, 400));
+    expect(shared.hold, `held ${shared.hold.toFixed(1)} ms of ${twoAtOnce.toFixed(1)} ms at once`).toBeLessThan(
+      Math.max(twoAtOnce / 4, 15),
+    );
+    const counting = shareSteps(two, { paths: 400, nodes: Infinity, bytes: Infinity });
+    let turns = 0;
+    while (!counting.next().done) turns++;
+    expect(turns).toBeGreaterThanOrEqual(150_000 / 2_000);
   }, 60_000);
 });
 
