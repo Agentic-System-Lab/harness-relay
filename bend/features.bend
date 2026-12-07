@@ -176,3 +176,111 @@ def resolve_cloud_api(
       ResolvedChatAudio{}
     case ApiAuto{} False{} False{}:
       ResolvedTranscriptions{}
+
+# Labs — CodeAct / RLM tool mode (`src/server/runCode.ts`, `src/server/llmQuery.ts`, `src/server/validate.ts`).
+type LabToolMode is Data:
+  LabOff{}
+  LabCodeAct{}
+  LabRlm{}
+
+type RlmSourceKind is Data:
+  RlmConnection{}
+  RlmToollessCli{}
+  RlmOtherCli{}
+
+def can_run_lab_tools(
+  mode: LabToolMode,
+  native_windows: Bool,
+  sandbox_ok: Bool,
+  has_tools: Bool
+) -> Bool:
+  match mode:
+    case LabOff{}:
+      False{}
+    case LabCodeAct{}:
+      Bool.and(Bool.not(native_windows), Bool.and(sandbox_ok, has_tools))
+    case LabRlm{}:
+      Bool.and(Bool.not(native_windows), Bool.and(sandbox_ok, has_tools))
+
+# `run_code` ALWAYS executes inside Harness Relay's OS sandbox, regardless of chat permission.
+def run_code_uses_sandbox(perm: P.Permission) -> Bool:
+  match perm:
+    case P.ReadOnly{}:
+      True{}
+    case P.Edit{}:
+      True{}
+    case P.Full{}:
+      True{}
+
+# RLM sub-model source: only a configured model connection or a toolless-capable CLI (Claude/Copilot/Muse).
+def can_use_rlm_source(source: RlmSourceKind, configured: Bool) -> Bool:
+  match source:
+    case RlmConnection{}:
+      configured
+    case RlmToollessCli{}:
+      configured
+    case RlmOtherCli{}:
+      False{}
+
+# Labs — System 1 Decision model (`src/server/decisionModel.ts`, `src/server/decisionSetup.ts`).
+type DecisionBackend is Data:
+  DecOff{}
+  DecSystemOne{}
+
+type DecisionPreset is Data:
+  PresetWinnowE4b{}
+  PresetLayaAuto{}
+
+# Fail-closed gate precondition: every guard must hold or Harness Relay escalates to the lead agent.
+def can_use_decision_gate(
+  backend: DecisionBackend,
+  gate_on: Bool,
+  has_url: Bool,
+  own_relay_port: Bool,
+  answer_ok: Bool,
+  abstained: Bool,
+  conf_meets_min: Bool
+) -> Bool:
+  match backend:
+    case DecOff{}:
+      False{}
+    case DecSystemOne{}:
+      Bool.and(gate_on,
+        Bool.and(has_url,
+          Bool.and(Bool.not(own_relay_port),
+            Bool.and(answer_ok,
+              Bool.and(Bool.not(abstained), conf_meets_min)))))
+
+def decision_can_auto_approve(
+  gate_ok: Bool,
+  outside_sandbox: Bool,
+  action_approve: Bool,
+  safe_ok: Bool
+) -> Bool:
+  Bool.and(gate_ok,
+    Bool.and(Bool.not(outside_sandbox),
+      Bool.and(action_approve, safe_ok)))
+
+def decision_can_skip_lead_review(
+  gate_ok: Bool,
+  has_changed_files: Bool,
+  has_failed_checks: Bool,
+  model_says_skip: Bool
+) -> Bool:
+  Bool.and(gate_ok,
+    Bool.and(Bool.not(has_changed_files),
+      Bool.and(Bool.not(has_failed_checks), model_says_skip)))
+
+def decision_can_stop_round(
+  gate_ok: Bool,
+  is_round_one: Bool,
+  model_converged: Bool
+) -> Bool:
+  Bool.and(gate_ok, Bool.and(Bool.not(is_round_one), model_converged))
+
+def recommended_decision_preset(has_gpu: Bool) -> DecisionPreset:
+  match has_gpu:
+    case True{}:
+      PresetWinnowE4b{}
+    case False{}:
+      PresetLayaAuto{}

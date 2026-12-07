@@ -87,6 +87,8 @@ import {
   type GenerativeUiSettingsView,
   type JobsSettingsView,
   UI_LIMITS,
+  DECISION_MODEL_PRESETS,
+  type DecisionPresetId,
   type LabsView,
   type PlannedThread,
   REVISE_REQUEST_MAX,
@@ -95,6 +97,8 @@ import { ADJUSTMENT_LIMIT } from './projectAdjustments';
 import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
+import { testDecisionEndpoint } from './decisionModel';
+import { DecisionModelManager, detectDecisionHardware } from './decisionSetup';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
 import { dependsGraph, dependsProblem } from '../shared/taskDepends';
@@ -171,6 +175,7 @@ import {
   validateAccountUpdate,
   validateAgents,
   validateLead,
+  validDecisionModel,
   validLabs,
   validateMcpServer,
   validateProviderUpdate,
@@ -753,18 +758,82 @@ export function createApp({
   /** Settings → Advanced → Labs as the page shows it: the mode on now, where it comes from, and whether it can run here. */
   const labsView = async (): Promise<LabsView> => {
     const unavailable = await labsUnavailable();
+    const { decision: _raw, ...base } = settings.labs();
+    const decision = settings.decisionModelView();
     return {
-      ...settings.labs(),
+      ...base,
+      ...(decision ? { decision } : {}),
       ...(unavailable ? { unavailable } : {}),
     };
   };
+  const decisionManager = new DecisionModelManager();
+  process.once('exit', () => decisionManager.stop());
   app.get('/api/labs', async (c) => c.json(await labsView()));
   app.put('/api/labs', async (c) => {
     // Only a model connection set up now (an API backend with its key, or an endpoint), or an account of
     // one of the CLIs it can be asked through.
     const configured = settings.backends.configured();
-    settings.setLabs(validLabs(await body<unknown>(c), configured, (p, account) => settings.hasAccount(p, account)));
+    const raw = await body<Record<string, unknown>>(c);
+    if (raw && typeof raw === 'object' && raw.mode === undefined && raw.decision !== undefined) {
+      const decision = validDecisionModel(raw.decision);
+      if (decision) settings.setDecision(decision);
+      return c.json(await labsView());
+    }
+    settings.setLabs(validLabs(raw, configured, (p, account) => settings.hasAccount(p, account)));
     return c.json(await labsView());
+  });
+  const decisionSetupView = async () => ({
+    ...decisionManager.status(),
+    ...(await decisionManager.inspect()),
+    hardware: await detectDecisionHardware(),
+  });
+  app.get('/api/labs/decision/setup', async (c) => c.json(await decisionSetupView()));
+  app.post('/api/labs/decision/setup', async (c) => {
+    const raw = await body<{ presetId?: unknown }>(c);
+    const id = typeof raw?.presetId === 'string' ? raw.presetId : '';
+    if (!DECISION_MODEL_PRESETS.some((p) => p.id === id)) {
+      throw new HttpError(400, t().invalidField('presetId'));
+    }
+    decisionManager.startSetup(id as DecisionPresetId, settings);
+    return c.json(await decisionSetupView());
+  });
+  app.delete('/api/labs/decision/setup', async (c) => {
+    decisionManager.stop();
+    return c.json(await decisionSetupView());
+  });
+  app.delete('/api/labs/decision/model', async (c) => {
+    const raw = await body<{ name?: unknown }>(c);
+    const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
+    if (!name) throw new HttpError(400, t().invalidField('name'));
+    try {
+      await decisionManager.deleteModel(name, settings);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+    return c.json({ status: await decisionSetupView(), labs: await labsView() });
+  });
+  app.delete('/api/labs/decision/runtime', async (c) => {
+    await decisionManager.uninstall(settings);
+    return c.json({ status: await decisionSetupView(), labs: await labsView() });
+  });
+  app.post('/api/labs/decision/test', async (c) => {
+    const raw = await body<{ decision?: unknown }>(c);
+    const validated = raw?.decision !== undefined ? validDecisionModel(raw.decision) : settings.decisionModel();
+    if (!validated || validated.backend !== 'systemone') {
+      throw new HttpError(400, t().labsDecisionNoUrl);
+    }
+    const prev = settings.decisionModel();
+    const withKey =
+      validated.apiKey === undefined && prev?.url && prev.apiKey
+        ? (() => {
+            try {
+              return new URL(prev.url).origin === new URL(validated.url ?? '').origin ? { ...validated, apiKey: prev.apiKey } : validated;
+            } catch {
+              return validated;
+            }
+          })()
+        : validated;
+    return c.json(await testDecisionEndpoint(withKey));
   });
 
   // --- Background jobs: Settings → Advanced → Tool library → Background jobs (jobs.ts) --------------------

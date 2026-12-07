@@ -897,3 +897,111 @@ law voice_cloud_explicit_chat_audio_overrides:
 law voice_cloud_multimodal_host_auto_uses_chat_audio:
   for mm: Bool
   {Feat.resolve_cloud_api(Feat.ApiAuto{}, True{}, mm) == Feat.ResolvedChatAudio{} : Feat.CloudApiResolved}
+
+# --- 10. Labs: CodeAct / RLM & Decision Model -------------------------------
+
+law lab_tools_off_never_runs:
+  for nw: Bool
+  for sb: Bool
+  for ht: Bool
+  {Feat.can_run_lab_tools(Feat.LabOff{}, nw, sb, ht) == False{} : Bool}
+
+law lab_tools_refused_on_native_windows:
+  for mode: Feat.LabToolMode
+  for sb: Bool
+  for ht: Bool
+  {Feat.can_run_lab_tools(mode, True{}, sb, ht) == False{} : Bool}
+
+law lab_tools_refused_without_sandbox:
+  for mode: Feat.LabToolMode
+  for nw: Bool
+  for ht: Bool
+  {Feat.can_run_lab_tools(mode, nw, False{}, ht) == False{} : Bool}
+
+law run_code_always_sandboxed_even_in_full_access:
+  for perm: Perm.Permission
+  {Feat.run_code_uses_sandbox(perm) == True{} : Bool}
+
+law rlm_never_accepts_non_toolless_cli:
+  for cfg: Bool
+  {Feat.can_use_rlm_source(Feat.RlmOtherCli{}, cfg) == False{} : Bool}
+
+law decision_off_always_escalates:
+  for g: Bool
+  for u: Bool
+  for o: Bool
+  for a: Bool
+  for ab: Bool
+  for c: Bool
+  {Feat.can_use_decision_gate(Feat.DecOff{}, g, u, o, a, ab, c) == False{} : Bool}
+
+law decision_gate_off_always_escalates:
+  for b: Feat.DecisionBackend
+  for u: Bool
+  for o: Bool
+  for a: Bool
+  for ab: Bool
+  for c: Bool
+  {Feat.can_use_decision_gate(b, False{}, u, o, a, ab, c) == False{} : Bool}
+
+law decision_own_relay_port_blocked:
+  for b: Feat.DecisionBackend
+  for g: Bool
+  for u: Bool
+  for a: Bool
+  for ab: Bool
+  for c: Bool
+  {Feat.can_use_decision_gate(b, g, u, True{}, a, ab, c) == False{} : Bool}
+
+law decision_abstain_always_escalates:
+  for b: Feat.DecisionBackend
+  for g: Bool
+  for u: Bool
+  for o: Bool
+  for a: Bool
+  for c: Bool
+  {Feat.can_use_decision_gate(b, g, u, o, a, True{}, c) == False{} : Bool}
+
+law decision_low_confidence_always_escalates:
+  for b: Feat.DecisionBackend
+  for g: Bool
+  for u: Bool
+  for o: Bool
+  for a: Bool
+  for ab: Bool
+  {Feat.can_use_decision_gate(b, g, u, o, a, ab, False{}) == False{} : Bool}
+
+law decision_approval_never_approves_outside_sandbox:
+  for g: Bool
+  for a: Bool
+  for s: Bool
+  {Feat.decision_can_auto_approve(g, True{}, a, s) == False{} : Bool}
+
+law decision_approval_requires_safe_true:
+  for g: Bool
+  for os: Bool
+  for a: Bool
+  {Feat.decision_can_auto_approve(g, os, a, False{}) == False{} : Bool}
+
+law decision_lead_review_never_skips_with_changed_files:
+  for g: Bool
+  for fc: Bool
+  for sk: Bool
+  {Feat.decision_can_skip_lead_review(g, True{}, fc, sk) == False{} : Bool}
+
+law decision_lead_review_never_skips_with_failed_checks:
+  for g: Bool
+  for cf: Bool
+  for sk: Bool
+  {Feat.decision_can_skip_lead_review(g, cf, True{}, sk) == False{} : Bool}
+
+law decision_round_never_stops_on_round_one:
+  for g: Bool
+  for cv: Bool
+  {Feat.decision_can_stop_round(g, True{}, cv) == False{} : Bool}
+
+law decision_gpu_recommends_winnow:
+  {Feat.recommended_decision_preset(True{}) == Feat.PresetWinnowE4b{} : Feat.DecisionPreset}
+
+law decision_cpu_recommends_laya_auto:
+  {Feat.recommended_decision_preset(False{}) == Feat.PresetLayaAuto{} : Feat.DecisionPreset}

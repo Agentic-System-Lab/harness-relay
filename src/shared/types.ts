@@ -4994,10 +4994,129 @@ export function cliSubModelId(m: CliSubModel): string {
  */
 export const LAB_MODES = ['off', 'code', 'rlm'] as const;
 export type LabMode = (typeof LAB_MODES)[number];
+
+/**
+ * Settings → Advanced → Labs → Decision model: an optional non-autoregressive System 1 decision
+ * model (Laya / TypeSafe SystemOne `POST /v1/systemone`) that handles high-confidence routing and
+ * triage decisions in ~30–40ms and silently escalates to the lead agent whenever uncertain.
+ */
+export const DECISION_BACKENDS = ['off', 'systemone'] as const;
+export type DecisionBackend = (typeof DECISION_BACKENDS)[number];
+
+export const DECISION_GATES = ['firstQuestion', 'keepTeam', 'approval', 'grouping', 'leadReview', 'passGate'] as const;
+export type DecisionGate = (typeof DECISION_GATES)[number];
+
+export const DEFAULT_DECISION_CONFIDENCE = 0.85;
+
+/**
+ * Curated open-source System 1 decision models (Apache 2.0) served locally via `ollaya`
+ * (`POST /v1/systemone`, zero Python required). Users can pick one from Labs and click
+ * "One-click setup & connect", or choose `custom` for any self-hosted/remote SystemOne server.
+ */
+export const DECISION_MODEL_PRESETS = [
+  {
+    id: 'laya-multilingual',
+    name: 'Laya Multilingual (mmBERT-base, 322M)',
+    repo: 'laya:multilingual',
+    hfUrl: 'https://huggingface.co/convaiinnovations/laya-multilingual',
+    params: '322M · CPU / GPU',
+    languages: '100+ languages (incl. zh-TW / EN)',
+    recommended: true,
+  },
+  {
+    id: 'laya-auto',
+    name: 'Laya Auto Router (EN + Multilingual)',
+    repo: 'laya',
+    hfUrl: 'https://huggingface.co/convaiinnovations/laya',
+    params: '322M–421M · CPU / GPU',
+    languages: 'Auto script router (EN + 100+ languages)',
+    recommended: false,
+  },
+  {
+    id: 'laya-en',
+    name: 'Laya English (ModernBERT-large, 421M)',
+    repo: 'laya:en',
+    hfUrl: 'https://huggingface.co/convaiinnovations/laya',
+    params: '421M · CPU / GPU',
+    languages: 'English',
+    recommended: false,
+  },
+  {
+    id: 'winnow-e4b',
+    name: 'Winnow E4B (4B, highest accuracy · GPU)',
+    repo: 'winnow:e4b',
+    hfUrl: 'https://ollaya.dev/search',
+    params: '4B · GPU recommended (Metal / Vulkan / CUDA)',
+    languages: 'Multilingual · highest accuracy',
+    recommended: false,
+  },
+  {
+    id: 'von',
+    name: 'Von (ModernBERT, 395M · ultra-fast)',
+    repo: 'von',
+    hfUrl: 'https://ollaya.dev/search',
+    params: '395M · CPU / GPU',
+    languages: 'English · sub-15ms',
+    recommended: false,
+  },
+] as const;
+
+export type DecisionPresetId = (typeof DECISION_MODEL_PRESETS)[number]['id'];
+
+export interface DecisionHardwareInfo {
+  hasGpu: boolean;
+  gpuLabel: string;
+  recommendedPresetId: DecisionPresetId;
+}
+
+export interface InstalledDecisionModel {
+  name: string;
+  size: string;
+}
+
+export interface DecisionSetupStatus {
+  status: 'idle' | 'installing' | 'starting' | 'ready' | 'error';
+  presetId?: DecisionPresetId;
+  url?: string;
+  model?: string;
+  /** Overall installation & startup progress percentage (0–100). */
+  progress?: number;
+  message?: string;
+  error?: string;
+  hardware?: DecisionHardwareInfo;
+  /** Whether Harness Relay's managed `ollaya` runtime binary is installed on disk. */
+  runtimeInstalled?: boolean;
+  /** Models currently downloaded in Harness Relay's managed `ollaya` store. */
+  installedModels?: InstalledDecisionModel[];
+}
+
+export interface DecisionModelSettings {
+  backend: DecisionBackend;
+  /** Selected open-source preset id, or `'custom'` for a manually configured endpoint. */
+  presetId?: DecisionPresetId | 'custom';
+  /** Base URL of the Laya / SystemOne server (e.g. `http://127.0.0.1:8178`). */
+  url?: string;
+  /** Optional model name / Hugging Face repo sent in the `/v1/systemone` payload. */
+  systemoneModel?: string;
+  /** Optional Bearer token (write-only on update: omit to keep on same origin, `""` to clear). */
+  apiKey?: string;
+  /** Confidence threshold in [0.5, 0.99] (default 0.85); below this or on abstain, escalate. */
+  minConfidence?: number;
+  /** Which decision gates are enabled (unspecified gates default to true when backend is not `off`). */
+  gates?: Partial<Record<DecisionGate, boolean>>;
+}
+
+export interface DecisionModelView extends Omit<DecisionModelSettings, 'apiKey'> {
+  /** Masked API key when one is saved for `systemone`, never the key itself. */
+  apiKeyMasked?: string;
+}
+
 export interface LabSettings {
   mode: LabMode;
   /** With `rlm`: the sub-model, as `<backend>/<model>` or `cli:<provider>[:<account>][/<model>]`. */
   rlmModel?: string;
+  /** Optional Labs decision model settings. */
+  decision?: DecisionModelSettings;
 }
 
 // --- Background jobs ------------------------------------------------------------------------
@@ -5040,7 +5159,8 @@ export const JOB_LIMITS = {
   cardEveryMs: 3000,
 };
 /** `GET /api/labs`: the mode on now, and where it comes from. */
-export interface LabsView extends LabSettings {
+export interface LabsView extends Omit<LabSettings, 'decision'> {
+  decision?: DecisionModelView;
   /** Saved in Settings; the environment's (`RELAY_RUN_CODE`, `RELAY_RLM`) until changed there; or neither (off). */
   source: 'saved' | 'env' | 'default';
   /** Why the modes cannot run on this computer (no sandbox for the code), in the request's language; undefined when they can. */

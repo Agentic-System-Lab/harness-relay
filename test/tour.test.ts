@@ -122,8 +122,9 @@ describe('guided tour', () => {
     const team = TOUR_STEPS.findIndex((s) => s.id === 'team');
     expect(en.tour.steps[team]!.body).toContain('Long commands run as jobs that wake members.');
     expect(zhTW.tour.steps[team]!.body).toContain('耗時的指令會交給背景工作，跑完再叫醒成員。');
-    // Labs is back to its ways of using the tools, as it was read in 53.
-    expect(changed(parseGuide(null, guide({ seen: { labs: 53 } })), 'labs')).toBe(false);
+    // Labs moved on in 60 (Decision model), so a browser that read it in 53 is asked again.
+    expect(changed(parseGuide(null, guide({ seen: { labs: 60 } })), 'labs')).toBe(false);
+    expect(changed(parseGuide(null, guide({ seen: { labs: 53 } })), 'labs')).toBe(true);
     expect(en.tour.steps.at(-1)!.body).not.toContain('background jobs');
   });
 
@@ -230,6 +231,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 59, fingerprint: '4b4b5d67af79' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 60, fingerprint: '003fa3e48954' });
   });
 });

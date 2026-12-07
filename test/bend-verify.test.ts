@@ -43,6 +43,9 @@ import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
+import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
+import { recommendedDecisionPreset } from '../src/server/decisionSetup';
+import { validLabs } from '../src/server/validate';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -969,5 +972,106 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(uiMod.can_serve_widget_file!(false, true, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, false, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, true, false)).toBe(false);
+  });
+
+  it('matches Labs CodeAct/RLM and Decision model fail-closed invariants', async () => {
+    const featMod = await load('features');
+
+    // 1. Labs tool mode (CodeAct / RLM): native Windows & sandbox guard, always-sandboxed run_code, RLM source validation
+    expect(featMod.can_run_lab_tools!({ $: 'LabOff' }, false, true, true)).toBe(false);
+    expect(featMod.can_run_lab_tools!({ $: 'LabCodeAct' }, true, true, true)).toBe(false);
+    expect(featMod.can_run_lab_tools!({ $: 'LabRlm' }, false, false, true)).toBe(false);
+    expect(featMod.can_run_lab_tools!({ $: 'LabRlm' }, false, true, true)).toBe(true);
+    for (const permTag of ['ReadOnly', 'Edit', 'Full'] as const) {
+      expect(featMod.run_code_uses_sandbox!({ $: permTag })).toBe(true);
+    }
+    expect(featMod.can_use_rlm_source!({ $: 'RlmConnection' }, true)).toBe(true);
+    expect(featMod.can_use_rlm_source!({ $: 'RlmToollessCli' }, true)).toBe(true);
+    expect(featMod.can_use_rlm_source!({ $: 'RlmOtherCli' }, true)).toBe(false);
+    // Real validLabs accepts claude/copilot/muse for RLM CLI source and rejects codex/grok/cursor
+    expect(() => validLabs({ mode: 'rlm', rlmModel: 'cli:claude/default' }, [], (p) => p === 'claude')).not.toThrow();
+    expect(() => validLabs({ mode: 'rlm', rlmModel: 'cli:codex/default' }, [], () => true)).toThrow();
+
+    // 2. Labs decision model: fail-closed gate, Approve-for-me outsideSandbox, Lead Review, round 1, hardware default
+    expect(featMod.can_use_decision_gate!({ $: 'DecOff' }, true, true, false, true, false, true)).toBe(false);
+    expect(featMod.can_use_decision_gate!({ $: 'DecSystemOne' }, true, true, true, true, false, true)).toBe(false);
+    expect(featMod.can_use_decision_gate!({ $: 'DecSystemOne' }, true, true, false, true, true, true)).toBe(false);
+    expect(featMod.can_use_decision_gate!({ $: 'DecSystemOne' }, true, true, false, true, false, false)).toBe(false);
+    expect(featMod.can_use_decision_gate!({ $: 'DecSystemOne' }, true, true, false, true, false, true)).toBe(true);
+
+    const alwaysYesDeps: DecisionDeps = {
+      send: async () =>
+        new Response(
+          JSON.stringify({
+            answers: {
+              action: { choice: 'approve', confidence: 0.99, abstain: false },
+              safe: { value: true, confidence: 0.99, abstain: false },
+              needs_review: { value: false, confidence: 0.99, abstain: false },
+              discussion: { choice: 'converged', confidence: 0.99, abstain: false },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      net: { lookup: async () => ['127.0.0.1'] },
+      relayPorts: () => [8787],
+      own: () => ['127.0.0.1'],
+    };
+    const decCfg = { backend: 'systemone' as const, url: 'http://127.0.0.1:8000', minConfidence: 0.85 };
+
+    // Approve-for-me: outsideSandbox ALWAYS escalates, matching Bend
+    for (const outsideSandbox of [false, true]) {
+      const tsVerdict = await decideApproval(
+        decCfg,
+        {
+          request: { kind: 'command', command: 'npm test', detail: 'npm test', outsideSandbox },
+          messages: [],
+          agent: { name: 'Claude', provider: 'claude' },
+          permission: 'edit',
+          cwds: ['/repo'],
+        },
+        undefined,
+        alwaysYesDeps,
+      );
+      expect(Boolean(tsVerdict?.approve)).toBe(featMod.decision_can_auto_approve!(true, outsideSandbox, true, true));
+    }
+
+    // Lead review: changed files or failed checks NEVER skip, matching Bend
+    for (const hasChangedFiles of [false, true]) {
+      for (const hasFailedChecks of [false, true]) {
+        const tsVerdict = await decideLeadReviewNeeded(
+          decCfg,
+          {
+            replies: [{ author: 'Claude', text: 'Done', changedFiles: hasChangedFiles ? ['a.ts'] : [] }],
+            hasFailedChecks,
+          },
+          undefined,
+          alwaysYesDeps,
+        );
+        expect(tsVerdict === 'skip').toBe(featMod.decision_can_skip_lead_review!(true, hasChangedFiles, hasFailedChecks, true));
+      }
+    }
+
+    // Multi-agent round convergence: round 1 NEVER stops early, matching Bend
+    for (const round of [1, 2]) {
+      const tsVerdict = await decideRoundContinue(
+        decCfg,
+        {
+          question: 'Explain closures',
+          round,
+          rounds: 3,
+          agents: [{ name: 'A', role: 'dev' }],
+          lastRoundReplies: [{ name: 'A', text: 'Done' }],
+        },
+        undefined,
+        alwaysYesDeps,
+      );
+      expect(tsVerdict === 'stop').toBe(featMod.decision_can_stop_round!(true, round === 1, true));
+    }
+
+    // Hardware auto-detected default preset matches Bend
+    for (const hasGpu of [true, false]) {
+      const bendTag = (featMod.recommended_decision_preset!(hasGpu) as { $: string }).$;
+      expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
+    }
   });
 });

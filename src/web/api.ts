@@ -22,6 +22,8 @@ import type {
   AlertPrefs,
   ApiBackend,
   ModelBackendsView,
+  DecisionPresetId,
+  DecisionSetupStatus,
   LabSettings,
   GenerativeUiSettingsView,
   JobsSettingsView,
@@ -1022,7 +1024,19 @@ export const api = {
   backends: () => request<ModelBackendsView>('GET', '/api/backends'),
   // Settings → Advanced → Labs
   labs: () => request<LabsView>('GET', '/api/labs'),
-  updateLabs: (b: LabSettings) => request<LabsView>('PUT', '/api/labs', b),
+  updateLabs: (b: LabSettings | { decision: NonNullable<LabSettings['decision']> }) => request<LabsView>('PUT', '/api/labs', b),
+  decisionSetupStatus: () => request<DecisionSetupStatus>('GET', '/api/labs/decision/setup'),
+  setupDecisionModel: (presetId: DecisionPresetId) => request<DecisionSetupStatus>('POST', '/api/labs/decision/setup', { presetId }),
+  stopDecisionSetup: () => request<DecisionSetupStatus>('DELETE', '/api/labs/decision/setup'),
+  deleteDecisionModel: (name: string) =>
+    request<{ status: DecisionSetupStatus; labs: LabsView }>('DELETE', '/api/labs/decision/model', { name }),
+  uninstallDecisionRuntime: () => request<{ status: DecisionSetupStatus; labs: LabsView }>('DELETE', '/api/labs/decision/runtime'),
+  testDecisionModel: (decision?: NonNullable<LabSettings['decision']>) =>
+    request<{ ok: true; latencyMs: number } | { ok: false; error: string }>(
+      'POST',
+      '/api/labs/decision/test',
+      decision ? { decision } : {},
+    ),
   // Settings → Advanced → Tool library → Background jobs
   jobsSettings: () => request<JobsSettingsView>('GET', '/api/jobs/settings'),
   updateJobsSettings: (on: boolean) => request<JobsSettingsView>('PUT', '/api/jobs/settings', { on }),

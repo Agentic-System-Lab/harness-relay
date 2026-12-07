@@ -8,6 +8,7 @@ import {
 } from '../shared/types';
 import { runners } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
+import { decideGroup } from './decisionModel';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { leadReply, strictObject } from './planner';
@@ -204,10 +205,26 @@ export class AutoGrouper {
   ): Promise<void> {
     const lead = this.settings.lead;
     const name = titled !== undefined;
+    const fast = await decideGroup(
+      this.settings.decisionModel(),
+      {
+        question,
+        groups: groups.map((g) => ({ id: g.id, name: g.name, examples: this.store.groupTitles(g.id, EXAMPLE_TITLES) })),
+      },
+      signal,
+    );
+    if (signal.aborted) return;
+    if (fast.handledGroup && groups.length) {
+      this.store.sortIntoGroup(conv.id, fast.groupId ?? null);
+    }
+    const leadGroups = fast.handledGroup ? [] : groups;
+    const leadName = name;
+    if (!leadGroups.length && !leadName) return;
+
     const prompt = buildGroupPrompt(
       question,
-      groups.map((g) => ({ name: g.name, examples: this.store.groupTitles(g.id, EXAMPLE_TITLES) })),
-      name,
+      leadGroups.map((g) => ({ name: g.name, examples: this.store.groupTitles(g.id, EXAMPLE_TITLES) })),
+      leadName,
     );
     let reply = '';
     const result = await runners[lead.provider].run({
@@ -218,7 +235,7 @@ export class AutoGrouper {
       sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
       prompt,
       systemPrompt: GROUPER_BRIEFING,
-      outputSchema: name ? groupSchema(groups.length > 0, true) : GROUP_SCHEMA,
+      outputSchema: leadName ? groupSchema(leadGroups.length > 0, true) : GROUP_SCHEMA,
       cwd: conv.settings.cwd,
       permission: 'read-only',
       stateKey: stateKeys.sort(conv.id),
@@ -234,7 +251,7 @@ export class AutoGrouper {
     });
     if (result.sessionId && !signal.aborted) this.onSession?.(conv, lead.provider, result.sessionId);
     if (signal.aborted) return;
-    if (name) {
+    if (leadName) {
       const title = parseTitleReply(reply, result.structured);
       // Only over the title the first message gave it: one the user typed meanwhile stays.
       const live = this.store.get(conv.id);
@@ -245,7 +262,7 @@ export class AutoGrouper {
       }
     }
     // Groups deleted meanwhile are skipped by the store.
-    if (groups.length) this.store.sortIntoGroup(conv.id, parseGroupReply(reply, groups, result.structured)?.id ?? null);
+    if (leadGroups.length) this.store.sortIntoGroup(conv.id, parseGroupReply(reply, leadGroups, result.structured)?.id ?? null);
   }
 
   /** The conversation is being deleted: stop sorting it, and wait until that has wound down. */

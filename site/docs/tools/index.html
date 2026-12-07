@@ -378,6 +378,7 @@
                     <ol>
                       <li><a href="#labs" aria-label="Labs: experimental features overview">Overview</a></li>
                       <li><a href="#labs-tools">How members use Harness Relay's tools</a></li>
+                      <li><a href="#labs-decision">Decision model (fast routing &amp; triage)</a></li>
                     </ol>
                   </details>
                 </li>
@@ -871,8 +872,8 @@
             <h2 id="labs-title">Labs: experimental features</h2>
             <p>
               <b>Settings → Advanced → Labs</b> holds features that are still experimental, each off until you
-              turn it on: <a href="#labs-tools">how members use Harness Relay's tools</a>, to let members script the tools, or
-              read a long text in parts, one at a time.
+              turn it on: <a href="#labs-tools">how members use Harness Relay's tools</a> (CodeAct or RLM, one at a time) and
+              an optional <a href="#labs-decision">decision model</a> for fast routing and triage.
             </p>
             <p>
               Long-term memory and suggestions to explore were here before. They are the lead member's now, on by default: see
@@ -915,6 +916,69 @@
               Harness Relay's own sandbox cannot start: on Linux it needs bubblewrap, which <b>Settings → Advanced → Sandboxes</b>
               installs. The card says so.
             </p>
+          </section>
+
+          <section id="labs-decision" aria-labelledby="labs-decision-title">
+            <h2 id="labs-decision-title">Decision model (fast routing &amp; triage)</h2>
+            <p>
+              In <b>Settings → Advanced → Labs → Decision model</b>, you can add a non-autoregressive System 1 decision model
+              (<code>POST /v1/systemone</code>) in front of the lead agent CLI to cut token spend and latency (~30–40ms) without
+              lowering answer quality. Every gate is strictly <b>fail-closed</b>: whenever confidence is below your threshold
+              (default <code>0.85</code>), the model abstains, errors or times out, Harness Relay silently falls back to the
+              normal lead agent flow. Because System 1 models do not generate free-form text, chat titles still use the lead agent.
+            </p>
+            <p>Pick a curated open-source Apache 2.0 model and click <b>One-click setup &amp; connect</b> (downloads the standalone <a href="https://github.com/ollaya-dev/ollaya"><code>ollaya</code></a> binary with no Python required, pulls the selected model, and connects automatically on <code>127.0.0.1</code>), or point to any custom <code>laya-server</code> / TypeSafe Jev endpoint:</p>
+            <ul>
+              <li><b>Laya Multilingual</b> (<code>laya:multilingual</code>, mmBERT-base 322M, 1024 ctx) — recommended whenever your chats include Chinese or non-English text (100+ languages); fast on CPU or GPU.</li>
+              <li><b>Laya Auto Router</b> (<code>laya</code>) — detects script/language automatically and routes between <code>laya:en</code> and <code>laya:multilingual</code>.</li>
+              <li><b>Laya English</b> (<code>laya:en</code>, ModernBERT-large 421M) — general English routing and triage.</li>
+              <li><b>Winnow E4B</b> (<code>winnow:e4b</code>, 4B) — highest accuracy on typed decisions; GPU recommended (Metal/MLX, Vulkan or CUDA).</li>
+              <li><b>Von</b> (<code>von</code>, ModernBERT 395M) — ultra-fast English local router (sub-15ms).</li>
+            </ul>
+            <p>
+              <b>Zero Python &amp; GPU acceleration:</b> <code>ollaya</code> ships standalone binaries for macOS Apple Silicon (Metal/MLX), Windows (Vulkan across NVIDIA/AMD/Intel GPUs or CUDA), and Linux (CUDA or CPU), with SHA-256 verified weights pulled directly from Hugging Face.
+            </p>
+            <p><b>Quick way to choose a model</b> (Harness Relay auto-detects your hardware and defaults to <b>Winnow E4B</b> when a GPU is present, or <b>Laya Auto Router</b> on CPU):</p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">Your setup / chats</th>
+                  <th scope="col">Recommended model</th>
+                  <th scope="col">Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Have a GPU (Apple Silicon / NVIDIA / Vulkan) &amp; want best accuracy</th>
+                  <td><b>Winnow E4B</b> (<code>winnow:e4b</code>)</td>
+                  <td>GPU default: 4B-class accuracy close to TypeSafe Jev (~113ms on RTX GPU); too heavy for CPU-only.</td>
+                </tr>
+                <tr>
+                  <th scope="row">CPU-only, not sure, or mixed English &amp; non-English chats</th>
+                  <td><b>Laya Auto Router</b> (<code>laya</code>)</td>
+                  <td>CPU default: detects language per request and routes between <code>laya:en</code> and <code>laya:multilingual</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Tighter RAM/disk on CPU with Chinese / multilingual chats</th>
+                  <td><b>Laya Multilingual</b> (<code>laya:multilingual</code>)</td>
+                  <td>Single 322M model supporting 100+ languages without keeping both EN and multilingual weights loaded.</td>
+                </tr>
+                <tr>
+                  <th scope="row">English-only chats, general or lowest latency</th>
+                  <td><b>Laya English</b> (<code>laya:en</code>) or <b>Von</b> (<code>von</code>)</td>
+                  <td><code>laya:en</code> for general English; <code>von</code> for sub-15ms ultra-fast routing.</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>You can toggle each of the six decision gates individually:</p>
+            <ul>
+              <li><b>Blank auto-team first question</b>: uses compact BM25-similar and recent chat history (up to 5 examples) to fast-path simple, self-contained first questions directly to the lead member alone, skipping team design probes and the planning turn.</li>
+              <li><b>Auto team follow-ups</b>: keeps the existing team directly when a follow-up clearly continues the current task, skipping account/tool probes and the lead CLI turn.</li>
+              <li><b>Approve for me triage</b>: fast-approves clearly safe, in-scope requests and escalates anything destructive, risky or ambiguous (publish/push/grant guardrails remain enforced).</li>
+              <li><b>Sidebar auto-grouping</b>: sorts new conversations into your sidebar groups (chat titles still use the lead agent).</li>
+              <li><b>Lead review pre-filter</b>: skips heavy lead reviews on simple, no-edit, no-risk replies (never skips when files changed or team checks failed).</li>
+              <li><b>Multi-agent round convergence</b>: stops round 2+ early once the team has converged (round 1 always runs in full).</li>
+            </ul>
           </section>
 
           <section id="voice-setup" aria-labelledby="voice-setup-title">

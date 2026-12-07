@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Labs card of Settings → Advanced: How members use Harness Relay’s tools with Read long texts in parts (RLM) on, asked through a model connection with anthropic/claude-haiku-5-5 (long-term memory and suggestions to explore are the lead member's now, not here). Its Save at the bottom right, below the modes. Made-up Anthropic key on an isolated local server. Language en, viewport 1280 × 2200, device scale factor 2. Encoded with cwebp -q 86.",
-  "createdAt": "2026-11-30T18:39:45.000Z"
+  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. The Labs card of Settings → Advanced with collapsible items: How members use Harness Relay's tools (collapsed) and Decision model (expanded, showing Laya / SystemOne HTTP endpoint http://127.0.0.1:8000, model laya-mmbert, confidence 0.85, and the five decision gates). Isolated local server. Language en, viewport 1280 × 2200, device scale factor 2. Encoded with cwebp -q 86.",
+  "createdAt": "2026-12-07T12:24:06.779Z"
 }

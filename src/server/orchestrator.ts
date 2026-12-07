@@ -124,6 +124,7 @@ import { needsPlanOpening } from './projectPlan';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
+import { reviewStart } from '../shared/review';
 import { splitTask, type TaskOp } from '../shared/task';
 import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, stoppedLast, taskNow, wakesInARow } from './taskGroups';
 import { knownSecrets } from './projectSecrets';
@@ -206,6 +207,15 @@ import {
 import { endpointModel } from './backends';
 import { checkModel } from './modelCheck';
 import { REVIEWER_BRIEFING, REVIEW_SCHEMA, buildReviewPrompt, hasNewReplies, parseReviewReply, reviewMaterial } from './reviewer';
+import {
+  decideApproval,
+  decideFirstQuestionSolo,
+  decideKeepTeam,
+  decideLeadReviewNeeded,
+  decideRoundContinue,
+  selectFirstQuestionExamples,
+  type FirstQuestionExample,
+} from './decisionModel';
 import {
   APPROVAL_REVIEWER_BRIEFING,
   APPROVAL_REVIEW_LIMITS,
@@ -3270,15 +3280,31 @@ export class Orchestrator {
     dirs: string[],
     signal: AbortSignal,
   ): Promise<ApprovalVerdict | { failed: string }> {
-    let release: () => void;
-    try {
-      release = await this.reviewSlot(signal);
-    } catch {
-      return { failed: t().approvalReviewFailed('stopped') };
-    }
-    const lead = this.settings.lead;
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
+    // Fast fail-closed triage runs before taking a slow CLI review slot so ~30ms decisions never queue behind CLI turns.
+    const fastVerdict = await decideApproval(
+      this.settings.decisionModel(),
+      {
+        request: req,
+        messages: conv.messages,
+        agent: { name: agent.name, provider: agent.provider },
+        permission: conv.settings.permission,
+        cwds: dirs,
+      },
+      both,
+    );
+    if (fastVerdict) return fastVerdict;
+    if (both.aborted)
+      return { failed: timeout.aborted && !signal.aborted ? t().approvalReviewTimeout : t().approvalReviewFailed('stopped') };
+
+    let release: () => void;
+    try {
+      release = await this.reviewSlot(both);
+    } catch {
+      return { failed: timeout.aborted && !signal.aborted ? t().approvalReviewTimeout : t().approvalReviewFailed('stopped') };
+    }
+    const lead = this.settings.lead;
     try {
       let reply = '';
       const result = await runners[lead.provider].run({
@@ -5153,8 +5179,27 @@ export class Orchestrator {
    * could not run now (its CLI or account unavailable, out of its limits), as a design finds it: the
    * summary then goes as before, to the team the lead agent designs.
    */
-  async leadAlone(conv: Conversation): Promise<AgentConfig | undefined> {
-    if (conv.agents.length || pendingPlan(conv.messages) || this.isBusy(conv.id)) return undefined;
+  /**
+   * Builds the lead member alone synchronously (0ms) for the Decision Model `firstQuestion`
+   * fast-path, avoiding `planner.context()`'s multi-second full CLI/account/MCP probe on the
+   * HTTP request path.
+   */
+  private fastLeadMember(conv: Conversation): AgentConfig | undefined {
+    if (conv.agents.length || pendingPlan(conv.messages)) return undefined;
+    const lead = this.settings.lead;
+    return {
+      id: randomUUID(),
+      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      provider: lead.provider,
+      role: t().leadAloneRole,
+      ...(lead.model ? { model: lead.model } : {}),
+      ...(lead.effort ? { effort: lead.effort } : {}),
+      ...(lead.account ? { account: lead.account } : {}),
+    };
+  }
+
+  async leadAlone(conv: Conversation, { ignoreBusy = false }: { ignoreBusy?: boolean } = {}): Promise<AgentConfig | undefined> {
+    if (conv.agents.length || pendingPlan(conv.messages) || (!ignoreBusy && this.isBusy(conv.id))) return undefined;
     const lead = this.settings.lead;
     try {
       const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
@@ -5171,6 +5216,26 @@ export class Orchestrator {
       ...(lead.effort ? { effort: lead.effort } : {}),
       ...(lead.account ? { account: lead.account } : {}),
     };
+  }
+
+  /** Compact recent chats (first user question + adopted team) for the blank-chat decision gate. */
+  private recentTeamExamples(excludeConvId: string, limit = 30): FirstQuestionExample[] {
+    const out: FirstQuestionExample[] = [];
+    for (const summary of this.store.list(() => false)) {
+      if (out.length >= limit) break;
+      if (summary.id === excludeConvId) continue;
+      const c = this.store.get(summary.id);
+      if (!c || !c.agents.length) continue;
+      const firstUser = c.messages.find((m) => m.author.kind === 'user' && !m.suggested && textOf(m).trim());
+      const hasAgentReply = c.messages.some((m) => m.author.kind === 'agent' && m.status === 'done');
+      if (!firstUser || !hasAgentReply) continue;
+      const teamSummary =
+        c.agents.length === 1
+          ? `solo (${c.agents[0]!.name})`
+          : `${c.agents.length}-agent ${c.settings.mode} (${c.agents.map((a) => a.name).join(', ')})`;
+      out.push({ question: textOf(firstUser), teamSummary });
+    }
+    return out;
   }
 
   /** The chat's team becomes `member` alone (the lead member alone, `leadAlone()`), or none again. */
@@ -5213,17 +5278,17 @@ export class Orchestrator {
   private async start(conv: Conversation, text: string, opts: StartOptions = {}): Promise<void> {
     const { beforePost, files = [] } = opts;
     // The lead member alone, in a chat that still has no team: its team of one from now on.
-    const sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
-    const only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
+    let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
+    let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
     const convId = conv.id;
     // A run that designs the team writes nothing (the lead agent is read-only and nobody else
     // speaks), so it locks nothing.
-    const planning = Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts));
+    let planning = Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts));
     // Reserved until the run is registered, so a settings change or an apply cannot slip in while the
-    // workspace is prepared, and a delete waits for it; a message sent meanwhile waits in the queue.
+    // workspace (or the optional keep-team gate) is prepared, and a delete waits for it; a message sent
+    // meanwhile waits in the queue.
     const release = this.reserve(convId);
     this.starting.add(convId);
-    if (planning) this.designing.add(convId);
     if (sole) this.setSoleMember(conv, sole);
     // Messages queued from now on were sent after this one: they wait for the first turn. When the
     // user answers an agent's question, scheduled messages stay queued too: the run picks up where
@@ -5237,6 +5302,37 @@ export class Orchestrator {
     let resume: Schedule | undefined;
     let tracking: TrackedRun | undefined;
     try {
+      const decCfg = this.settings.decisionModel();
+      if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && conv.agents.length > 0 && text.trim()) {
+        const keepDecision = await decideKeepTeam(decCfg, {
+          question: text,
+          agents: conv.agents,
+          mode: conv.settings.mode,
+          recentHistory: historyForLead(conv.messages.slice(-6)),
+        });
+        if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
+          throw new HttpError(404, t().conversationNotFound);
+        }
+        if (this.closing) throw new HttpError(503, t().shuttingDown);
+        if (keepDecision === 'keep') planning = false;
+      } else if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !sole && conv.agents.length === 0 && text.trim()) {
+        const examples = selectFirstQuestionExamples(text, this.recentTeamExamples(convId));
+        const firstDecision = await decideFirstQuestionSolo(decCfg, { question: text, examples });
+        if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
+          throw new HttpError(404, t().conversationNotFound);
+        }
+        if (this.closing) throw new HttpError(503, t().shuttingDown);
+        if (firstDecision === 'lead_alone') {
+          const fastSole = this.fastLeadMember(conv);
+          if (fastSole) {
+            sole = fastSole;
+            only = [fastSole];
+            this.setSoleMember(conv, fastSole);
+            planning = false;
+          }
+        }
+      }
+      if (planning) this.designing.add(convId);
       const ws = await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
       const writes = ws.folders && !ws.isolated && !planning ? rootsOf(ws) : undefined;
@@ -7878,6 +7974,23 @@ export class Orchestrator {
     // Before the review, and while the folders are still locked: the review reads the result too.
     await this.finishChecks(conv, run);
     if (!this.reviewsNow(conv, run)) return;
+    const reviewMat = reviewMaterial(conv.messages);
+    const reviewSkip = await decideLeadReviewNeeded(
+      this.settings.decisionModel(),
+      {
+        replies: reviewMat.replies.map((m) => {
+          const author = m.author;
+          return {
+            author: author.kind === 'agent' ? (conv.agents.find((a) => a.id === author.agentId)?.name ?? author.agentId) : author.kind,
+            text: textOf(m),
+            changedFiles: (m.changes ?? []).flatMap((c) => c.files.map((f) => f.path)),
+          };
+        }),
+        hasFailedChecks: conv.messages.slice(reviewStart(conv.messages)).some((m) => Boolean(m.checks && m.checks.status !== 'passed')),
+      },
+      run.abort.signal,
+    );
+    if (reviewSkip === 'skip') return;
     run.reviewing = true;
     // The review writes nothing: other conversations may write in these folders meanwhile.
     if (run.lockRoots) {
@@ -7948,7 +8061,31 @@ export class Orchestrator {
 
     if (mode === 'parallel' && run.ws.isolated) await this.prepareWorktrees(conv, s.participants, rootsOf(run.ws));
 
+    let prevRoundMsgs: ChatMessage[] = [];
     for (let round = s.round; round <= s.rounds && !aborted(); round++) {
+      if (round >= 2 && prevRoundMsgs.length && !conv.queue?.length) {
+        const question =
+          posted.map(textOf).filter(Boolean).join('\n\n') ||
+          textOf(conv.messages.findLast((m) => m.author.kind === 'user') ?? ({ parts: [] } as unknown as ChatMessage));
+        const roundDecision = await decideRoundContinue(
+          this.settings.decisionModel(),
+          {
+            question,
+            round,
+            rounds: s.rounds,
+            agents: s.participants,
+            lastRoundReplies: prevRoundMsgs.filter(spoke).map((m) => {
+              const author = m.author;
+              return {
+                name: author.kind === 'agent' ? (conv.agents.find((a) => a.id === author.agentId)?.name ?? author.agentId) : author.kind,
+                text: textOf(m),
+              };
+            }),
+          },
+          run.abort.signal,
+        );
+        if (roundDecision === 'stop') break;
+      }
       const speakers = round === s.round ? s.first.map((f) => f.agent) : s.participants;
       const info = (a: AgentConfig): TurnInfo => ({ mode, round, rounds: s.rounds, answered: answered(a) });
       const pause = (askers: AgentConfig[], rest: AgentConfig[]) =>
@@ -7999,6 +8136,7 @@ export class Orchestrator {
           );
       }
       if (msgs.length && !msgs.some(spoke)) break; // everyone passed: the discussion has converged
+      prevRoundMsgs = msgs;
     }
   }
 
