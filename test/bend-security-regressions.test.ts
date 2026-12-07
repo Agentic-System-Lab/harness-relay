@@ -421,21 +421,21 @@ describe('VULN-1/5/7/8: API, Orchestrator, and JobManager project atomicity, iso
     expect(res2.status).toBe(400);
     expect(existsSync(join(nonRepo, '.git'))).toBe(false);
 
-    // Valid root on g1, then g2 trying to steal same root or change g1's root must fail before touching disk
+    // Valid root on g1; changing g1's root must fail before touching disk, while another project may share it
     const validRoot = join(root, 'v8-ValidRoot');
     const resOk = await send('PUT', `/api/groups/${g1.id}/task`, { task: true, goal: 'Build', root: validRoot, createRoot: true });
     expect(resOk.status).toBe(200);
 
     // On case-insensitive filesystems (macOS/Windows), re-submitting same root with different case must NOT falsely 409,
-    // and another group submitting a case-variant of the same root MUST 409 projectRootTaken.
+    // and another group submitting a case-variant of the same root resolves to the same canonical root.
     if (process.platform === 'darwin' || process.platform === 'win32') {
       const lowerRoot = join(root, 'v8-validroot');
       const resSame = await send('PUT', `/api/groups/${g1.id}/task`, { task: true, goal: 'Build v2', root: lowerRoot });
       expect(resSame.status).toBe(200);
 
       const g3 = (await (await send('POST', '/api/groups', { name: 'G3' })).json()) as ConversationGroup;
-      const resTaken = await send('PUT', `/api/groups/${g3.id}/task`, { task: true, goal: 'Steal', root: lowerRoot });
-      expect(resTaken.status).toBe(409);
+      const resShared = await send('PUT', `/api/groups/${g3.id}/task`, { task: true, goal: 'Share', root: lowerRoot });
+      expect(resShared.status).toBe(200);
     }
 
     const otherNewDir = join(root, 'v8-change-root-should-not-create');

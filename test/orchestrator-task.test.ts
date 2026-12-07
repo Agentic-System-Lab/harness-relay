@@ -890,4 +890,49 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(await orchestrator.shareWork(rules.id, '')).toMatchObject({ status: 'shared' });
     expect(existsSync(join(root, 'Alice.txt'))).toBe(true);
   });
+
+  it('isolates chats of two projects sharing the same folder and brings shared changes across them', async () => {
+    store.createGroup({ id: 'g1', name: 'Project A' });
+    store.setTaskGroup('g1', true, 'Ship A');
+    store.createGroup({ id: 'g2', name: 'Project B' });
+    store.setTaskGroup('g2', true, 'Ship B');
+    const g1 = 'g1';
+    const g2 = 'g2';
+    const root = join(project, 'shared-repo');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'shared\n');
+    const resolved = await projectRoot(root);
+    store.setTaskRoot(g1, resolved);
+    store.setTaskRoot(g2, resolved);
+
+    const chatA = conversation({ mode: 'relay', permission: 'edit' });
+    const chatB = conversation({ mode: 'relay', permission: 'edit' });
+    chatB.agents = [{ id: 'b', name: 'Bob', provider: 'claude', role: 'You are Bob.' }];
+    store.saveMeta(chatB);
+    store.moveToGroup(chatA.id, g1);
+    store.moveToGroup(chatB.id, g2);
+    await orchestrator.giveProjectFolder(chatA.id, resolved);
+    await orchestrator.giveProjectFolder(chatB.id, resolved);
+
+    // Chat A runs before Chat B has ever written: Chat B's worktree slot is still reserved in Chat A's protectedPaths.
+    await orchestrator.send(chatA.id, '@Alice add file from project A');
+    await finish(chatA.id);
+    const turnA = calls.find((c) => c.name === 'Alice')!;
+    const slotB = join(process.env.RELAY_DATA_DIR!, 'worktrees', chatB.id);
+    if (process.platform !== 'win32') {
+      expect(turnA.protectedPaths).toContain(slotB);
+    }
+    expect(existsSync(join(resolved, 'Alice.txt'))).toBe(false);
+
+    // Chat A shares its work to the shared folder; Chat B's turn then starts from the updated folder.
+    expect(await orchestrator.shareWork(chatA.id, 'Added Alice.txt')).toMatchObject({ status: 'shared' });
+    expect(existsSync(join(resolved, 'Alice.txt'))).toBe(true);
+
+    await orchestrator.send(chatB.id, '@Bob check shared folder');
+    await finish(chatB.id);
+    const wtB = teamWorktree(chatB.id, resolved)!;
+    expect(existsSync(join(wtB.path, 'Alice.txt'))).toBe(true);
+    expect(existsSync(join(wtB.path, 'Bob.txt'))).toBe(true);
+    expect(existsSync(join(resolved, 'Bob.txt'))).toBe(false);
+  });
 });

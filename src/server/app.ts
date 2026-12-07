@@ -1787,7 +1787,7 @@ export function createApp({
     const attachments = b.attachments === undefined ? undefined : decodeAttachments(b.attachments);
     if (attachments?.length) checkFolderNames(attachments);
     // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
-    // repository's own top folder, used by no other project. Checked before anything changes.
+    // repository's own top folder. Multiple projects may share a folder. Checked before anything changes.
     let root: string | undefined;
     const requestedRoot = b.root === undefined || b.root === null || b.root === '' ? (!group.task ? group.keptRoot : undefined) : b.root;
     if (b.task && requestedRoot !== undefined) {
@@ -1800,9 +1800,6 @@ export function createApp({
       const candidate = realPath(expanded);
       const hadBefore = group.keptRoot ?? group.task?.root;
       if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
-      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root && sameRoot(g.task.root, candidate))) {
-        throw new HttpError(409, t().projectRootTaken);
-      }
       // Never mkdirSync a new folder inside an existing repository (which projectRoot() would reject anyway).
       if (b.createRoot === true && !existsSync(candidate)) {
         let anc = dirname(candidate);
@@ -1820,9 +1817,6 @@ export function createApp({
       const latest = getGroup(group.id);
       const had = latest.keptRoot ?? latest.task?.root;
       if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
-      if (store.listGroups().some((g) => g.id !== group.id && g.task?.root && sameRoot(g.task.root, resolvedRoot))) {
-        throw new HttpError(409, t().projectRootTaken);
-      }
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);

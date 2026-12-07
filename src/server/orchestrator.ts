@@ -3992,10 +3992,14 @@ export class Orchestrator {
     const worktrees = join(DATA_DIR, 'worktrees');
     const group = this.store.taskGroupOf(conv.id);
     const root = group?.task?.root;
-    // Reserve sibling project threads' worktree directories now so sandboxes deny them even before their first write turn.
+    // Reserve sibling project threads' worktree directories (including other projects sharing the same folder)
+    // now so sandboxes deny them even before their first write turn.
     if (group && root) {
-      for (const th of this.store.taskThreads(group.id)) {
-        if (th.id !== conv.id) this.ensureWorktreeSlot(th.id);
+      for (const g of this.store.listGroups()) {
+        if (!g.task?.root || !sameFolder(g.task.root, root)) continue;
+        for (const th of this.store.taskThreads(g.id)) {
+          if (th.id !== conv.id) this.ensureWorktreeSlot(th.id);
+        }
       }
     }
     let theirs: string[] = [];

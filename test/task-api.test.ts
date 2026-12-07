@@ -314,7 +314,7 @@ describe('task groups API', () => {
     }
   });
 
-  it('sets a project’s folder once: a repository’s own top folder, made when asked, used by no other project', async () => {
+  it('sets a project’s folder once: a repository’s own top folder, made when asked, and shareable across projects', async () => {
     const group = await taskGroup();
     const folder = join(root, 'proj-a');
     // Missing: said so (the dialog asks), then made.
@@ -328,18 +328,18 @@ describe('task groups API', () => {
     // Set once.
     mkdirSync(join(root, 'proj-b'));
     await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, root: join(root, 'proj-b') }), 409);
-    // Not a folder inside another repository, nor another project's.
+    // Not a folder inside another repository, but another project may share the same top folder.
     const other = await taskGroup('Second');
     mkdirSync(join(folder, 'sub'));
     await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: join(folder, 'sub') }), 400);
-    await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: folder }), 409);
-    // Made a plain group, it keeps its folder for when it is a project again.
+    const shared = await json<ConversationGroup>(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: folder }));
+    expect(shared.task?.root).toBe(realpathSync(folder));
+    // Made a plain group, it keeps its folder and can become a project again even while another project uses it.
     expect((await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }))).keptRoot).toBe(
       realpathSync(folder),
     );
-    await json(await send('PUT', `/api/groups/${other.id}/task`, { task: true, root: folder }));
-    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Reopen' }), 409);
-    expect(store.getGroup(group.id)?.task).toBeUndefined();
+    const reopened = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Reopen' }));
+    expect(reopened.task?.root).toBe(realpathSync(folder));
   });
 
   it('puts a chat started in the project, and one moved in, in the project’s folder, its old files in its team’s worktree; one moved out keeps it', async () => {

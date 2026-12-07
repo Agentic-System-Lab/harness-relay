@@ -320,30 +320,20 @@ law committed_import_keeps_the_staged_file:
 law invalid_goal_never_inits_project_root:
   for fv: Bool
   for rc: Bool
-  for rt: Bool
   for ir: Bool
-  {Proj.may_init_project_root(False{}, fv, rc, rt, ir) == False{} : Bool}
+  {Proj.may_init_project_root(False{}, fv, rc, ir) == False{} : Bool}
 
 law invalid_goal_files_never_init_project_root:
   for gv: Bool
   for rc: Bool
-  for rt: Bool
   for ir: Bool
-  {Proj.may_init_project_root(gv, False{}, rc, rt, ir) == False{} : Bool}
+  {Proj.may_init_project_root(gv, False{}, rc, ir) == False{} : Bool}
 
 law conflicting_root_never_inits_project_root:
   for gv: Bool
   for fv: Bool
-  for rt: Bool
   for ir: Bool
-  {Proj.may_init_project_root(gv, fv, True{}, rt, ir) == False{} : Bool}
-
-law taken_root_never_inits_project_root:
-  for gv: Bool
-  for fv: Bool
-  for rc: Bool
-  for ir: Bool
-  {Proj.may_init_project_root(gv, fv, rc, True{}, ir) == False{} : Bool}
+  {Proj.may_init_project_root(gv, fv, True{}, ir) == False{} : Bool}
 
 # --- 3. Turn Orchestration, Steering, Passes & Pause ------------------------
 
