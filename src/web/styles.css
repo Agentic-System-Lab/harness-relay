@@ -12677,6 +12677,33 @@ a.share-action {
   gap: 8px;
   margin: 2px 0;
 }
+.labs-installed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.labs-installed ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.labs-installed li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.labs-installed li button {
+  padding: 3px 10px;
+  font-size: 12px;
+}
 .labs-model .check-row {
   align-items: flex-start;
   line-height: 1.45;

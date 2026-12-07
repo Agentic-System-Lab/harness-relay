@@ -782,18 +782,39 @@ export function createApp({
     settings.setLabs(validLabs(raw, configured, (p, account) => settings.hasAccount(p, account)));
     return c.json(await labsView());
   });
-  app.get('/api/labs/decision/setup', async (c) => c.json({ ...decisionManager.status(), hardware: await detectDecisionHardware() }));
+  const decisionSetupView = async () => ({
+    ...decisionManager.status(),
+    ...(await decisionManager.inspect()),
+    hardware: await detectDecisionHardware(),
+  });
+  app.get('/api/labs/decision/setup', async (c) => c.json(await decisionSetupView()));
   app.post('/api/labs/decision/setup', async (c) => {
     const raw = await body<{ presetId?: unknown }>(c);
     const id = typeof raw?.presetId === 'string' ? raw.presetId : '';
     if (!DECISION_MODEL_PRESETS.some((p) => p.id === id)) {
       throw new HttpError(400, t().invalidField('presetId'));
     }
-    return c.json({ ...decisionManager.startSetup(id as DecisionPresetId, settings), hardware: await detectDecisionHardware() });
+    decisionManager.startSetup(id as DecisionPresetId, settings);
+    return c.json(await decisionSetupView());
   });
   app.delete('/api/labs/decision/setup', async (c) => {
     decisionManager.stop();
-    return c.json({ ...decisionManager.status(), hardware: await detectDecisionHardware() });
+    return c.json(await decisionSetupView());
+  });
+  app.delete('/api/labs/decision/model', async (c) => {
+    const raw = await body<{ name?: unknown }>(c);
+    const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
+    if (!name) throw new HttpError(400, t().invalidField('name'));
+    try {
+      await decisionManager.deleteModel(name, settings);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+    return c.json({ status: await decisionSetupView(), labs: await labsView() });
+  });
+  app.delete('/api/labs/decision/runtime', async (c) => {
+    await decisionManager.uninstall(settings);
+    return c.json({ status: await decisionSetupView(), labs: await labsView() });
   });
   app.post('/api/labs/decision/test', async (c) => {
     const raw = await body<{ decision?: unknown }>(c);

@@ -12,6 +12,7 @@ import {
   type DecisionHardwareInfo,
   type DecisionPresetId,
   type DecisionSetupStatus,
+  type InstalledDecisionModel,
 } from '../shared/types';
 import { DATA_DIR, type SettingsStore } from './settings';
 
@@ -137,6 +138,24 @@ function findBinaryRecursive(dir: string, targetName: string): string | undefine
     }
   }
   return undefined;
+}
+
+const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._:/-]+$/;
+
+/** Parses `ollaya list` tabular output (`NAME  ID  SIZE  MODIFIED`) into model entries. */
+export function parseOllayaListOutput(output: string): InstalledDecisionModel[] {
+  const models: InstalledDecisionModel[] = [];
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || /^NAME\s+/i.test(line)) continue;
+    const cols = line.split(/\s{2,}/);
+    const name = cols[0]?.trim();
+    const size = cols[2]?.trim() ?? '';
+    if (name && SAFE_MODEL_NAME_RE.test(name)) {
+      models.push({ name, size });
+    }
+  }
+  return models;
 }
 
 function formatBytes(bytes: number): string {
@@ -416,6 +435,7 @@ async function waitForOllaya(
 export class DecisionModelManager {
   private state: DecisionSetupStatus = { status: 'idle' };
   private proc: ChildProcess | undefined;
+  private running: { url: string; bin: string; gpuLabel: string; host: string; modelsDir: string } | undefined;
   private activeAbort: AbortController | undefined;
   private runId = 0;
 
@@ -423,6 +443,75 @@ export class DecisionModelManager {
 
   status(): DecisionSetupStatus {
     return { ...this.state };
+  }
+
+  private managedBinary(): string | undefined {
+    const targetName = process.platform === 'win32' ? 'ollaya.exe' : 'ollaya';
+    return findBinaryRecursive(join(this.dataDir, 'decision-model', 'runtime'), targetName);
+  }
+
+  /** Inspects disk for Harness Relay's managed `ollaya` binary and downloaded models. */
+  async inspect(): Promise<{ runtimeInstalled: boolean; installedModels: InstalledDecisionModel[] }> {
+    const root = join(this.dataDir, 'decision-model');
+    const modelsDir = join(root, 'models');
+    const managed = this.managedBinary();
+    const bin = managed ?? (await findOllayaOnPath());
+    let installedModels: InstalledDecisionModel[] = [];
+    if (bin && existsSync(modelsDir)) {
+      try {
+        const { stdout } = await execFileAsync(bin, ['list'], {
+          cwd: root,
+          env: { ...process.env, OLLAYA_MODELS: modelsDir },
+          timeout: 5_000,
+        });
+        installedModels = parseOllayaListOutput(stdout);
+      } catch {
+        /* ignore list errors when runtime is mid-install */
+      }
+    }
+    return { runtimeInstalled: Boolean(managed), installedModels };
+  }
+
+  /** Removes a single downloaded model from Harness Relay's managed `ollaya` store. */
+  async deleteModel(name: string, settings: SettingsStore): Promise<void> {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.includes('..') || !SAFE_MODEL_NAME_RE.test(trimmed)) {
+      throw new Error('Invalid model name');
+    }
+    const root = join(this.dataDir, 'decision-model');
+    const modelsDir = join(root, 'models');
+    const bin = this.managedBinary() ?? (await findOllayaOnPath());
+    if (!bin) throw new Error('ollaya is not installed');
+    await execFileAsync(bin, ['rm', trimmed], {
+      cwd: root,
+      env: { ...process.env, OLLAYA_MODELS: modelsDir },
+      timeout: 30_000,
+    });
+    const activeModel = this.state.model;
+    const matchesActive = activeModel && (trimmed === activeModel || trimmed === `${activeModel}:latest`);
+    if (matchesActive && this.state.status === 'ready') {
+      this.state = { status: 'idle' };
+    }
+    const cur = settings.decisionModel();
+    if (
+      cur &&
+      cur.presetId !== 'custom' &&
+      cur.systemoneModel &&
+      (trimmed === cur.systemoneModel || trimmed === `${cur.systemoneModel}:latest`)
+    ) {
+      settings.setDecision({ backend: 'off' });
+    }
+  }
+
+  /** Stops `ollaya serve`, deletes Harness Relay's managed `ollaya` binary + all models, and disables preset config. */
+  async uninstall(settings: SettingsStore): Promise<void> {
+    this.stop();
+    const root = join(this.dataDir, 'decision-model');
+    rmSync(root, { recursive: true, force: true });
+    const cur = settings.decisionModel();
+    if (cur && cur.presetId !== 'custom') {
+      settings.setDecision({ backend: 'off' });
+    }
   }
 
   stop(): void {
@@ -437,32 +526,45 @@ export class DecisionModelManager {
       }
     }
     this.proc = undefined;
+    this.running = undefined;
     this.state = { status: 'idle' };
   }
 
   /**
    * Downloads `ollaya` (base binary + optional GPU runtime overlay if not already installed),
    * launches `ollaya serve` on `127.0.0.1`, pulls the selected open-source model, and saves the
-   * connection in Settings automatically.
+   * connection in Settings automatically. When `ollaya serve` is already running, reuses the
+   * running daemon and only pulls + switches to the newly selected model.
    */
   startSetup(presetId: DecisionPresetId, settings: SettingsStore): DecisionSetupStatus {
     const preset = DECISION_MODEL_PRESETS.find((p) => p.id === presetId);
     if (!preset) {
       throw new Error(`Unknown decision model preset: ${presetId}`);
     }
-    this.stop();
+    const reuse = this.proc && this.proc.exitCode === null && this.running ? this.running : undefined;
+    if (reuse) {
+      this.runId++;
+      this.activeAbort?.abort();
+    } else {
+      this.stop();
+    }
     const myRun = this.runId;
     const ac = new AbortController();
     this.activeAbort = ac;
     this.state = {
-      status: 'installing',
+      status: reuse ? 'starting' : 'installing',
       presetId,
+      ...(reuse ? { url: reuse.url } : {}),
       model: preset.repo,
-      progress: 2,
-      message: `Checking ollaya runtime for ${preset.name}…`,
+      progress: reuse ? 5 : 2,
+      message: reuse ? `Pulling ${preset.repo}…` : `Checking ollaya runtime for ${preset.name}…`,
     };
 
-    void this.runSetup(myRun, preset, settings, ac.signal).catch((err: unknown) => {
+    const job = reuse
+      ? this.pullAndConnect(myRun, preset, settings, ac.signal, reuse, 5)
+      : this.runSetup(myRun, preset, settings, ac.signal);
+
+    void job.catch((err: unknown) => {
       if (this.runId !== myRun) return;
       this.state = {
         status: 'error',
@@ -597,7 +699,10 @@ export class DecisionModelManager {
     });
     this.proc = child;
     child.on('exit', () => {
-      if (this.proc === child) this.proc = undefined;
+      if (this.proc === child) {
+        this.proc = undefined;
+        this.running = undefined;
+      }
     });
 
     try {
@@ -606,45 +711,58 @@ export class DecisionModelManager {
         if (child.exitCode === null) child.kill('SIGTERM');
         return;
       }
-
-      this.state = {
-        status: 'starting',
-        presetId: preset.id,
-        url,
-        model: preset.repo,
-        progress: 45,
-        message: `Pulling ${preset.repo}…`,
-      };
-      let lastPullPct = 45;
-      await pullModelWithProgress(url, bin, preset.repo, root, env, signal, (ratio, detail) => {
-        if (this.runId !== myRun || signal.aborted) return;
-        const pct = ratio !== undefined ? Math.max(lastPullPct, Math.round(45 + ratio * 53)) : lastPullPct;
-        lastPullPct = pct;
-        this.state = {
-          status: 'starting',
-          presetId: preset.id,
-          url,
-          model: preset.repo,
-          progress: pct,
-          message: `Pulling ${preset.repo}… ${detail}`,
-        };
-      });
+      const running = { url, bin, gpuLabel, host, modelsDir };
+      this.running = running;
+      await this.pullAndConnect(myRun, preset, settings, signal, running, 45);
     } catch (err) {
       if (child.exitCode === null) child.kill('SIGTERM');
+      this.running = undefined;
       const tail = stderrChunks.join('').trim().slice(-240);
       throw new Error(tail ? `${(err as Error).message}: ${tail}` : (err as Error).message);
     }
+  }
 
-    if (this.runId !== myRun || signal.aborted) {
-      if (child.exitCode === null) child.kill('SIGTERM');
-      return;
-    }
+  private async pullAndConnect(
+    myRun: number,
+    preset: (typeof DECISION_MODEL_PRESETS)[number],
+    settings: SettingsStore,
+    signal: AbortSignal,
+    running: { url: string; bin: string; gpuLabel: string; host: string; modelsDir: string },
+    startPct: number,
+  ): Promise<void> {
+    const root = join(this.dataDir, 'decision-model');
+    const env = { ...process.env, OLLAYA_HOST: running.host, OLLAYA_MODELS: running.modelsDir };
+    this.state = {
+      status: 'starting',
+      presetId: preset.id,
+      url: running.url,
+      model: preset.repo,
+      progress: startPct,
+      message: `Pulling ${preset.repo}…`,
+    };
+    let lastPullPct = startPct;
+    const span = 98 - startPct;
+    await pullModelWithProgress(running.url, running.bin, preset.repo, root, env, signal, (ratio, detail) => {
+      if (this.runId !== myRun || signal.aborted) return;
+      const pct = ratio !== undefined ? Math.max(lastPullPct, Math.round(startPct + ratio * span)) : lastPullPct;
+      lastPullPct = pct;
+      this.state = {
+        status: 'starting',
+        presetId: preset.id,
+        url: running.url,
+        model: preset.repo,
+        progress: pct,
+        message: `Pulling ${preset.repo}… ${detail}`,
+      };
+    });
+
+    if (this.runId !== myRun || signal.aborted) return;
 
     const prev = settings.labs().decision;
     settings.setDecision({
       backend: 'systemone',
       presetId: preset.id,
-      url,
+      url: running.url,
       systemoneModel: preset.repo,
       minConfidence: prev?.minConfidence ?? DEFAULT_DECISION_CONFIDENCE,
       ...(prev?.gates ? { gates: prev.gates } : {}),
@@ -653,10 +771,10 @@ export class DecisionModelManager {
     this.state = {
       status: 'ready',
       presetId: preset.id,
-      url,
+      url: running.url,
       model: preset.repo,
       progress: 100,
-      message: `Connected to ${preset.name} via ollaya (${gpuLabel}) on ${url}`,
+      message: `Connected to ${preset.name} via ollaya (${running.gpuLabel}) on ${running.url}`,
     };
   }
 }

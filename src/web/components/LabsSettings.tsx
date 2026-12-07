@@ -172,6 +172,37 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
     }
   };
 
+  const removeModel = async (name: string) => {
+    if (!window.confirm(l.decision.deleteModelConfirm(name))) return;
+    setDecisionBusy(true);
+    setDecisionNote(undefined);
+    try {
+      const res = await api.deleteDecisionModel(name);
+      setSetupStatus(res.status);
+      show(res.labs, res.status.hardware?.recommendedPresetId);
+    } catch (e) {
+      setDecisionNote({ text: (e as Error).message, error: true });
+    } finally {
+      setDecisionBusy(false);
+    }
+  };
+
+  const uninstallRuntime = async () => {
+    if (!window.confirm(l.decision.uninstallConfirm)) return;
+    setDecisionBusy(true);
+    setDecisionNote(undefined);
+    try {
+      const res = await api.uninstallDecisionRuntime();
+      setSetupStatus(res.status);
+      show(res.labs, res.status.hardware?.recommendedPresetId);
+      setDecisionNote({ text: l.decision.uninstallDone });
+    } catch (e) {
+      setDecisionNote({ text: (e as Error).message, error: true });
+    } finally {
+      setDecisionBusy(false);
+    }
+  };
+
   const testConnection = async () => {
     if (!decDraft.settings || decDraft.settings.backend !== 'systemone') return;
     setTesting(true);
@@ -393,12 +424,23 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                     </a>
                   </p>
                   <div className="labs-setup-actions">
-                    <button type="button" className="ghost" disabled={setupRunning || decisionBusy} onClick={() => void runSetup()}>
-                      {setupRunning ? l.decision.setupBusy : l.decision.setupButton}
-                    </button>
+                    {!(setupStatus.status === 'ready' && setupStatus.presetId === selectedPreset.id) && (
+                      <button type="button" className="ghost" disabled={setupRunning || decisionBusy} onClick={() => void runSetup()}>
+                        {setupRunning
+                          ? l.decision.setupBusy
+                          : setupStatus.status === 'ready'
+                            ? l.decision.setupSwitchModel
+                            : l.decision.setupButton}
+                      </button>
+                    )}
                     {(setupRunning || setupStatus.status === 'ready') && (
                       <button type="button" className="ghost" onClick={() => void stopSetup()}>
                         {l.decision.setupStop}
+                      </button>
+                    )}
+                    {!setupRunning && setupStatus.runtimeInstalled && (
+                      <button type="button" className="ghost" disabled={decisionBusy} onClick={() => void uninstallRuntime()}>
+                        {l.decision.uninstallOllaya}
                       </button>
                     )}
                   </div>
@@ -423,8 +465,33 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                     <p className="muted small">
                       {decision.url && view?.decision?.presetId === selectedPreset.id
                         ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
-                        : l.decision.setupHint}
+                        : setupStatus.runtimeInstalled || setupStatus.status === 'ready'
+                          ? l.decision.setupSwitchHint
+                          : l.decision.setupHint}
                     </p>
+                  )}
+                  {setupStatus.installedModels && setupStatus.installedModels.length > 0 && (
+                    <div className="labs-installed">
+                      <span className="muted small">{l.decision.installedTitle}</span>
+                      <ul>
+                        {setupStatus.installedModels.map((m) => (
+                          <li key={m.name}>
+                            <span className="small">
+                              <code>{m.name}</code>
+                              {m.size ? <span className="muted"> · {m.size}</span> : null}
+                            </span>
+                            <button
+                              type="button"
+                              className="ghost"
+                              disabled={setupRunning || decisionBusy}
+                              onClick={() => void removeModel(m.name)}
+                            >
+                              {l.decision.deleteModel}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </>
               )}

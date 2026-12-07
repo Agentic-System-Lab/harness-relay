@@ -5069,6 +5069,11 @@ export interface DecisionHardwareInfo {
   recommendedPresetId: DecisionPresetId;
 }
 
+export interface InstalledDecisionModel {
+  name: string;
+  size: string;
+}
+
 export interface DecisionSetupStatus {
   status: 'idle' | 'installing' | 'starting' | 'ready' | 'error';
   presetId?: DecisionPresetId;
@@ -5079,6 +5084,10 @@ export interface DecisionSetupStatus {
   message?: string;
   error?: string;
   hardware?: DecisionHardwareInfo;
+  /** Whether Harness Relay's managed `ollaya` runtime binary is installed on disk. */
+  runtimeInstalled?: boolean;
+  /** Models currently downloaded in Harness Relay's managed `ollaya` store. */
+  installedModels?: InstalledDecisionModel[];
 }
 
 export interface DecisionModelSettings {

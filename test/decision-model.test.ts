@@ -16,7 +16,7 @@ import {
   testDecisionEndpoint,
   type DecisionDeps,
 } from '../src/server/decisionModel';
-import { recommendedDecisionPreset, selectOllayaAsset } from '../src/server/decisionSetup';
+import { parseOllayaListOutput, recommendedDecisionPreset, selectOllayaAsset } from '../src/server/decisionSetup';
 import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
@@ -573,5 +573,14 @@ describe('decisionModel', () => {
     });
     expect(recommendedDecisionPreset(true)).toBe('winnow-e4b');
     expect(recommendedDecisionPreset(false)).toBe('laya-auto');
+
+    expect(
+      parseOllayaListOutput(
+        'NAME                ID             SIZE     MODIFIED\nlaya:latest         89aa53ce17e1   11 KB    2 minutes ago\nlaya:multilingual   2840506e1f97   683 MB   2 minutes ago\n',
+      ),
+    ).toEqual([
+      { name: 'laya:latest', size: '11 KB' },
+      { name: 'laya:multilingual', size: '683 MB' },
+    ]);
   });
 });

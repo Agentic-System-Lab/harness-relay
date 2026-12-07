@@ -1028,6 +1028,9 @@ export const api = {
   decisionSetupStatus: () => request<DecisionSetupStatus>('GET', '/api/labs/decision/setup'),
   setupDecisionModel: (presetId: DecisionPresetId) => request<DecisionSetupStatus>('POST', '/api/labs/decision/setup', { presetId }),
   stopDecisionSetup: () => request<DecisionSetupStatus>('DELETE', '/api/labs/decision/setup'),
+  deleteDecisionModel: (name: string) =>
+    request<{ status: DecisionSetupStatus; labs: LabsView }>('DELETE', '/api/labs/decision/model', { name }),
+  uninstallDecisionRuntime: () => request<{ status: DecisionSetupStatus; labs: LabsView }>('DELETE', '/api/labs/decision/runtime'),
   testDecisionModel: (decision?: NonNullable<LabSettings['decision']>) =>
     request<{ ok: true; latencyMs: number } | { ok: false; error: string }>(
       'POST',
