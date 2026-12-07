@@ -929,11 +929,14 @@
             </p>
             <p>Pick a curated open-source Apache 2.0 model and click <b>One-click setup &amp; connect</b> (installs <code>laya[serve]</code> in an isolated Python venv and connects on <code>127.0.0.1</code>), or point to any custom <code>ollaya</code> / <code>laya-server</code> / TypeSafe Jev endpoint:</p>
             <ul>
-              <li><b>Laya Multilingual</b> (<code>convaiinnovations/laya-multilingual</code>, mmBERT-base 322M) — recommended for Chinese and multilingual chats (100+ languages).</li>
-              <li><b>Laya English</b> (<code>convaiinnovations/laya</code>, ModernBERT-large 421M) — general English routing and triage.</li>
-              <li><b>Laya Typed Decisions</b> (<code>convaiinnovations/laya-typed-decisions</code>, ModernBERT-large 421M) — tuned for agent workflow decisions.</li>
+              <li><b>Laya Multilingual</b> (<code>convaiinnovations/laya-multilingual</code>, mmBERT-base 322M, 1024 ctx) — recommended whenever your chats include Chinese or non-English text (100+ languages).</li>
+              <li><b>Laya Typed Decisions</b> (<code>convaiinnovations/laya-typed-decisions</code>, ModernBERT-large 421M, 1024 ctx) — English-focused and tuned specifically for structured agent workflow routing, observability and multi-field triage (longer context than base Laya English).</li>
+              <li><b>Laya English</b> (<code>convaiinnovations/laya</code>, ModernBERT-large 421M, 512 ctx) — general English routing and triage.</li>
               <li><b>THX-01</b> (<code>doofz/THX-01</code>, 322M) — lightweight edge/local SystemOne model.</li>
             </ul>
+            <p>
+              <b>Hardware &amp; GPU acceleration:</b> All four models are compact encoder checkpoints (322M–421M parameters, under 1 GB VRAM in FP16). They run on NVIDIA GPUs (CUDA, ~10–40ms), Apple Silicon (MPS), or plain CPU without requiring a dedicated GPU.
+            </p>
             <p>You can toggle each of the six decision gates individually:</p>
             <ul>
               <li><b>Blank auto-team first question</b>: uses compact BM25-similar and recent chat history (up to 5 examples) to fast-path simple, self-contained first questions directly to the lead member alone, skipping team design probes and the planning turn.</li>

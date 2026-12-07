@@ -810,11 +810,14 @@
             </p>
             <p>你可以從內建的開源 Apache 2.0 決策模型清單中挑選並點選<b>一鍵安裝並連線</b>（於獨立 Python 虛擬環境安裝 <code>laya[serve]</code> 並在本機 <code>127.0.0.1</code> 啟動與自動連線），或連線到自架的 <code>ollaya</code> / <code>laya-server</code> / TypeSafe Jev 端點：</p>
             <ul>
-              <li><b>Laya Multilingual</b>（<code>convaiinnovations/laya-multilingual</code>，mmBERT-base 322M）— 推薦用於中文與多語對話（支援 100+ 語言）。</li>
-              <li><b>Laya English</b>（<code>convaiinnovations/laya</code>，ModernBERT-large 421M）— 通用英文分流與預判。</li>
-              <li><b>Laya Typed Decisions</b>（<code>convaiinnovations/laya-typed-decisions</code>，ModernBERT-large 421M）— 針對 Agent 工作流決策微調。</li>
-              <li><b>THX-01</b>（<code>doofz/THX-01</code>，322M）— 輕量本機 / 邊緣 SystemOne 模型。</li>
+              <li><b>Laya Multilingual</b>（<code>convaiinnovations/laya-multilingual</code>，mmBERT-base 322M、1024 ctx）— 支援 100+ 語言，只要對話包含中文或多語混合一律優先選這款。</li>
+              <li><b>Laya Typed Decisions</b>（<code>convaiinnovations/laya-typed-decisions</code>，ModernBERT-large 421M、1024 ctx）— 英文為主，特別針對 Agent 工作流決策、結構化多欄位分流與追蹤強化微調，且 context 比一般 Laya English 更長。</li>
+              <li><b>Laya English</b>（<code>convaiinnovations/laya</code>，ModernBERT-large 421M、512 ctx）— 通用英文分流與預判。</li>
+              <li><b>THX-01</b>（<code>doofz/THX-01</code>，322M）— 輕量本機／邊緣 SystemOne 模型。</li>
             </ul>
+            <p>
+              <b>硬體與 GPU 加速：</b>這四款都是輕量 Encoder 模型（322M–421M 參數，FP16 顯存不到 1 GB），支援跑在 NVIDIA GPU（CUDA，約 10–40ms）與 Apple Silicon（MPS）上，沒有獨立顯卡時也能直接在 CPU 本機流暢執行。
+            </p>
             <p>以下六個決策點都可以個別開關：</p>
             <ul>
               <li><b>空白自動組隊第一題</b>：從過往對話抽取最多 5 筆精簡範例（BM25 相似前 3 筆 + 近期 2 筆），對單純問答直接交由主導成員單人開答，略過組隊探測與規劃回合。</li>
