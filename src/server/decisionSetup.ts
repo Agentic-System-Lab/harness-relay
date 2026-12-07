@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -151,25 +152,150 @@ async function downloadFile(
   signal: AbortSignal,
   onProgress?: (received: number, total: number) => void,
 ): Promise<void> {
-  const timeout = AbortSignal.timeout(180_000);
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.any([signal, timeout]) });
-  if (!res.ok || !res.body) throw new Error(`Failed to download ${url} (HTTP ${res.status})`);
-  const total = Number(res.headers.get('content-length') ?? 0) || 0;
-  let received = 0;
-  let lastEmit = 0;
-  const meter = new Transform({
-    transform(chunk: Buffer, _enc, cb) {
-      received += chunk.length;
-      const now = Date.now();
-      if (onProgress && (now - lastEmit >= 150 || (total > 0 && received >= total))) {
-        lastEmit = now;
-        onProgress(received, total);
-      }
-      cb(null, chunk);
-    },
+  const stall = new AbortController();
+  const STALL_MS = 180_000;
+  let timer = setTimeout(() => stall.abort(new Error('Download stalled (no data for 3 minutes)')), STALL_MS);
+  const bump = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stall.abort(new Error('Download stalled (no data for 3 minutes)')), STALL_MS);
+  };
+  const combined = AbortSignal.any([signal, stall.signal]);
+  try {
+    const res = await fetch(url, { redirect: 'follow', signal: combined });
+    if (!res.ok || !res.body) throw new Error(`Failed to download ${url} (HTTP ${res.status})`);
+    const total = Number(res.headers.get('content-length') ?? 0) || 0;
+    let received = 0;
+    let lastEmit = 0;
+    const meter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        bump();
+        received += chunk.length;
+        const now = Date.now();
+        if (onProgress && (now - lastEmit >= 150 || (total > 0 && received >= total))) {
+          lastEmit = now;
+          onProgress(received, total);
+        }
+        cb(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), meter, createWriteStream(dest), {
+      signal: combined,
+    });
+    if (onProgress) onProgress(received, total || received);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Streams `POST /api/pull` over `node:http` with an inactivity stall timer (reset on every chunk)
+ * instead of a fixed total timeout, so multi-GB model downloads never abort while data is flowing
+ * and are not subject to undici's default body/headers timeouts.
+ */
+function streamLocalPull(
+  url: string,
+  repo: string,
+  signal: AbortSignal,
+  onProgress: (ratio: number | undefined, detail: string) => void,
+): Promise<'ok' | 'unsupported'> {
+  return new Promise((resolve, reject) => {
+    const target = new URL('/api/pull', url);
+    const payload = JSON.stringify({ model: repo, stream: true });
+    const STALL_MS = 300_000;
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      fn();
+    };
+    const bump = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        req.destroy();
+        finish(() => reject(new Error('Model pull stalled (no progress for 5 minutes)')));
+      }, STALL_MS);
+    };
+    const onAbort = () => {
+      req.destroy();
+      finish(() => reject(new Error('Setup cancelled')));
+    };
+    const req = httpRequest(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: target.pathname,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      },
+      (res) => {
+        bump();
+        const status = res.statusCode ?? 0;
+        if (status === 404 || status === 405) {
+          res.resume();
+          finish(() => resolve('unsupported'));
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          let errBody = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            if (errBody.length < 300) errBody += chunk;
+          });
+          res.on('end', () =>
+            finish(() => reject(new Error(`ollaya /api/pull returned HTTP ${status}${errBody ? `: ${errBody.slice(0, 160)}` : ''}`))),
+          );
+          res.on('error', (err) => finish(() => reject(err)));
+          return;
+        }
+        let buf = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          bump();
+          buf += chunk;
+          let nl = buf.indexOf('\n');
+          while (nl !== -1) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) {
+              try {
+                const ev = JSON.parse(line) as { status?: string; total?: number; completed?: number; error?: string };
+                if (ev.error) {
+                  req.destroy();
+                  finish(() => reject(new Error(ev.error)));
+                  return;
+                }
+                if (typeof ev.total === 'number' && ev.total > 0 && typeof ev.completed === 'number') {
+                  const ratio = Math.min(1, Math.max(0, ev.completed / ev.total));
+                  onProgress(ratio, `${formatBytes(ev.completed)} / ${formatBytes(ev.total)}`);
+                } else if (ev.status) {
+                  onProgress(undefined, ev.status);
+                }
+              } catch {
+                /* ignore non-JSON line */
+              }
+            }
+            nl = buf.indexOf('\n');
+          }
+        });
+        res.on('end', () => finish(() => resolve('ok')));
+        res.on('error', (err) => finish(() => reject(err)));
+      },
+    );
+    req.on('error', (err) => finish(() => reject(err)));
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    bump();
+    req.end(payload);
   });
-  await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), meter, createWriteStream(dest), { signal });
-  if (onProgress) onProgress(received, total || received);
 }
 
 /**
@@ -185,60 +311,8 @@ async function pullModelWithProgress(
   signal: AbortSignal,
   onProgress: (ratio: number | undefined, detail: string) => void,
 ): Promise<void> {
-  const pullTimeout = AbortSignal.timeout(600_000);
-  const combined = AbortSignal.any([signal, pullTimeout]);
-  try {
-    const res = await fetch(`${url}/api/pull`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: repo, stream: true }),
-      signal: combined,
-    });
-    if (res.ok && res.body) {
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let nl = buf.indexOf('\n');
-        while (nl !== -1) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (line) {
-            try {
-              const ev = JSON.parse(line) as { status?: string; total?: number; completed?: number; error?: string };
-              if (ev.error) throw new Error(ev.error);
-              if (typeof ev.total === 'number' && ev.total > 0 && typeof ev.completed === 'number') {
-                const ratio = Math.min(1, Math.max(0, ev.completed / ev.total));
-                onProgress(ratio, `${formatBytes(ev.completed)} / ${formatBytes(ev.total)}`);
-              } else if (ev.status) {
-                onProgress(undefined, ev.status);
-              }
-            } catch (e) {
-              if (e instanceof SyntaxError) {
-                /* ignore partial/non-JSON line */
-              } else {
-                throw e;
-              }
-            }
-          }
-          nl = buf.indexOf('\n');
-        }
-      }
-      return;
-    }
-    if (res.status !== 404 && res.status !== 405) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`ollaya /api/pull returned HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
-    }
-  } catch (err) {
-    if (signal.aborted) throw err;
-    // Only fall back to CLI when /api/pull is unsupported; rethrow real pull errors.
-    if (err instanceof Error && err.message.startsWith('ollaya /api/pull returned')) throw err;
-    if (err instanceof Error && !/fetch failed|ECONNREFUSED|404|405/i.test(err.message)) throw err;
-  }
+  const outcome = await streamLocalPull(url, repo, signal, onProgress);
+  if (outcome === 'ok') return;
 
   // Fallback: run `ollaya pull <repo>` and parse percentage markers from stdout/stderr.
   await new Promise<void>((resolve, reject) => {
