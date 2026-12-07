@@ -13,7 +13,7 @@ import { API_BACKEND_ENV, INHERITED_BACKEND_VARS, backendRun, type BackendRun } 
 import { clearUserFlags, removeTree } from '../fsRemove';
 import { t } from '../i18n';
 import type { NativeProbe } from '../native';
-import { patternPath, protectedReads, realPath } from '../protect';
+import { protectedReads, realPath } from '../protect';
 import { CommandNotFoundError } from '../process';
 import {
   makeRunDirs,
@@ -486,10 +486,8 @@ export async function startOpenProcess(
     const available = await deps.sandboxAvailable();
     // The reason already says what failed and how to fix it, in the user's language: passed on as it is.
     if (!available.ok) throw new AgentRunError(available.reason);
+    // Harness Relay's own sandbox takes every one as a name, `[` and `*` included (`relaySandboxConfig()`).
     protectedPaths = o.protectedPaths ?? protectedReads();
-    // A path the sandbox would read as a pattern would be left unprotected: the run does not start.
-    const pattern = patternPath(protectedPaths);
-    if (pattern) throw new AgentRunError(t().protectedPattern(pattern));
   }
   const root = openAgentHome(o.env);
   // The state key's own folder; without a key, the run's own, removed after it.

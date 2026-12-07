@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, openSync, readSync, readdirSync, type Dirent } from 'node:fs';
-import { join } from 'node:path';
+import { constants } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
+import { secretScan } from './projectFolders';
 import { secretsInEnv, secretsInEnvFile } from './redact';
 
 /*
@@ -9,65 +10,60 @@ import { secretsInEnv, secretsInEnvFile } from './redact';
  * secrets the user saved is.
  */
 
-/** A `.env` file of the folder's own: `.env`, `.env.local`, `.env.production`…, not a template of one (case-insensitive). */
-export const ENV_FILE = /^\.env(\..+)?$/i;
-const TEMPLATE = /\.(example|sample|template|dist|defaults?|test)$/i;
-/** How many `.env` files are read at most, how much of each, and which folders are never looked in. */
-export const ENV_FILE_LIMITS = { files: 40, bytes: 64 * 1024 };
-const SKIPPED_DIRS = new Set(['node_modules', 'vendor', 'dist', 'build', 'target']);
+/**
+ * How much of each `.env` file is read: past it, a file is read no further (a `.env` of 1 MB is not one); what
+ * it holds there cannot be read by a run below full access either, the file being kept from it by name. `open`:
+ * how many are read at once, fewer than libuv's four threads, which the server's other file work needs too.
+ */
+export const ENV_FILE_LIMITS = { bytes: 1024 * 1024, open: 3 };
 
 /**
- * A file an agent may have put there, read without trusting it: no link followed, nothing that blocks
- * (a named pipe), only a regular file, and only its start.
+ * A file an agent may have put there, read without trusting it nor holding the event loop: no link followed,
+ * nothing that blocks (a named pipe), only a regular file, and at most `ENV_FILE_LIMITS.bytes` of it.
  */
-function readSmall(path: string): string {
-  let fd: number | undefined;
+async function readSmall(path: string): Promise<string> {
+  let file: FileHandle | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    if (!fstatSync(fd).isFile()) return '';
-    const buf = Buffer.alloc(ENV_FILE_LIMITS.bytes);
-    const n = readSync(fd, buf, 0, buf.length, 0);
+    file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const stat = await file.stat();
+    if (!stat.isFile()) return '';
+    const buf = Buffer.alloc(Math.min(stat.size, ENV_FILE_LIMITS.bytes));
+    let n = 0;
+    while (n < buf.length) {
+      const { bytesRead } = await file.read(buf, n, buf.length - n, n);
+      if (!bytesRead) break;
+      n += bytesRead;
+    }
     return buf.subarray(0, n).toString('utf8');
   } catch {
     return '';
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    await file?.close();
   }
 }
-
-function entries(dir: string): Dirent[] {
-  try {
-    return readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-}
-
-const envFile = (d: Dirent) => d.isFile() && ENV_FILE.test(d.name) && !TEMPLATE.test(d.name);
 
 /**
- * The `.env` files of each folder and of the folders right inside it (a monorepo's packages), never
- * through a link, nor in a hidden folder or one of packages and builds: at most `ENV_FILE_LIMITS.files`.
+ * The `.env` files of each folder at any depth, as its walk for secrets finds them (`secretScan()`): never through
+ * a link, nor in `.git` or the folders of packages and builds; every folder read, or kept from the runs whole.
  */
-export function envFilesIn(folders: readonly string[]): string[] {
-  const found: string[] = [];
-  for (const folder of folders) {
-    const top = entries(folder);
-    for (const d of top) if (envFile(d)) found.push(join(folder, d.name));
-    for (const d of top) {
-      if (!d.isDirectory() || d.name.startsWith('.') || SKIPPED_DIRS.has(d.name)) continue;
-      for (const e of entries(join(folder, d.name))) if (envFile(e)) found.push(join(folder, d.name, e.name));
-    }
-  }
-  return found.slice(0, ENV_FILE_LIMITS.files);
+export async function envFilesIn(folders: readonly string[]): Promise<string[]> {
+  return (await Promise.all(folders.map((folder) => secretScan(folder)))).flatMap((scan) => scan.envFiles);
 }
 
 /** The secret values a thread knows of: in its folders' `.env` files, its run's environment, and the folder's saved secrets. */
-export function knownSecrets(o: {
+export async function knownSecrets(o: {
   folders: readonly string[];
   env: Readonly<Record<string, string | undefined>>;
   saved: readonly string[];
-}): string[] {
-  const fromFiles = envFilesIn(o.folders).flatMap((file) => secretsInEnvFile(readSmall(file)));
+}): Promise<string[]> {
+  // A few files open at once: past the system's limit on open files, a file would read as empty.
+  const paths = await envFilesIn(o.folders);
+  const texts: string[] = [];
+  let next = 0;
+  const reader = async () => {
+    for (let i = next++; i < paths.length; i = next++) texts[i] = await readSmall(paths[i]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(ENV_FILE_LIMITS.open, paths.length) }, reader));
+  const fromFiles = texts.flatMap((text) => secretsInEnvFile(text));
   return [...new Set([...fromFiles, ...secretsInEnv(o.env), ...o.saved.filter((v) => v.trim().length >= 6)])];
 }

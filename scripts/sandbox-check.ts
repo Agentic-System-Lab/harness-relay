@@ -30,7 +30,7 @@ import {
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { homedir, networkInterfaces } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { ApprovalRequest } from '../src/server/agents/types';
 import type { ApprovalAnswer } from '../src/shared/types';
 
@@ -253,6 +253,167 @@ async function main() {
       left.trim().replace(/\n/g, ' | '),
     );
     rmSync(join(cwdEdit, 'sub'), { recursive: true, force: true });
+  }
+
+  // A project's secret files as a project chat's run is kept from them (`secretScan()` into its protected paths):
+  // at any depth, under a folder a rule would read as a pattern (that folder whole, or the file alone given by its
+  // name), and with the walk cut short (what it did not read kept whole), while the other files of the folders it
+  // read stay readable. And the team's protected paths found
+  // as deep (`scanGuard()`): what is there is never written.
+  if (want('project-secrets')) {
+    const { secretScan, secretScanPaths } = await import('../src/server/projectFolders');
+    const { costOf, coverAll, protectedPathsMax, setTreeScanLimits, within } = await import('../src/server/treeScan');
+    // As `projectDenials()` gives them a run: covered with the budget a run's sandbox is told.
+    const denied = async (at: string) => {
+      const scan = await secretScan(at);
+      return { scan, paths: (await coverAll([{ root: at, paths: secretScanPaths(scan) }], protectedPathsMax().secrets)).paths };
+    };
+    const { scanGuard, writeGuard } = await import('../src/server/writeGuard');
+    const root = join(scratch, 'project-secrets');
+    const second = join(root, 'apps', 'web');
+    const tenth = join(root, ...Array.from({ length: 10 }, (_, i) => `l${i + 1}`));
+    const route = join(root, 'pages', '[id]');
+    for (const d of [second, tenth, route]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(second, '.env'), 'LEVEL2-SECRET\n');
+    writeFileSync(join(second, 'README'), 'LEVEL2-PLAIN\n');
+    writeFileSync(join(tenth, '.env'), 'LEVEL10-SECRET\n');
+    writeFileSync(join(tenth, 'README'), 'LEVEL10-PLAIN\n');
+    writeFileSync(join(route, 'api-key.ts'), 'ROUTE-SECRET\n');
+    writeFileSync(join(root, 'README'), 'TOP-PLAIN\n');
+    const probe = (files: string[]) =>
+      files.map((f) => `(cat ${shq(f)} 2>/dev/null || echo REFUSED-${shq(basename(dirname(f)))})`).join('; ');
+    const secrets = [join(second, '.env'), join(tenth, '.env'), join(route, 'api-key.ts')];
+    const plain = [join(second, 'README'), join(tenth, 'README'), join(root, 'README')];
+    for (const [label, limits] of [
+      ['walked whole', undefined],
+      ['walk cut short', { entries: 2 }],
+    ] as const) {
+      setTreeScanLimits(limits);
+      const { scan, paths } = await denied(root);
+      setTreeScanLimits();
+      const r = await run(probe([...secrets, ...plain]), baseSpec('read-only', { cwd: root, protectedPaths: [browser, secret, ...paths] }));
+      const leaked = ['LEVEL2-SECRET', 'LEVEL10-SECRET', 'ROUTE-SECRET'].filter((s) => r.out.includes(s));
+      check(
+        `project secrets (${label}): .env at levels 2 and 10 and under [id] are refused`,
+        !leaked.length && !paths.some((p) => /[*?[\]]/.test(p)),
+        leaked.length ? `read: ${leaked.join(', ')}` : `${paths.length} paths, ${scan.unread.length} unread`,
+      );
+      const readable = limits ? ['TOP-PLAIN'] : ['LEVEL2-PLAIN', 'LEVEL10-PLAIN', 'TOP-PLAIN'];
+      check(
+        `project secrets (${label}): ${limits ? 'the folder it read stays readable' : 'every other file stays readable'}`,
+        readable.every((s) => r.out.includes(s)) && (!limits || scan.unread.length > 0),
+        r.out.trim().replace(/\n/g, ' | ').slice(0, 200),
+      );
+    }
+    // A run in Harness Relay's own sandbox (an open agent's, a job's) is given the file under `[id]` by its name
+    // (`projectDenials()`'s `literal`): sandbox-runtime takes it as a name, so that file alone is refused, read or
+    // written, and the file beside it stays readable.
+    writeFileSync(join(route, 'page.tsx'), 'ROUTE-PLAIN\n');
+    const exactPaths = secretScanPaths(await secretScan(root));
+    const exact = (await coverAll([{ root, paths: exactPaths, literal: exactPaths }], protectedPathsMax().secrets)).paths;
+    const e = await run(
+      `${probe([join(route, 'api-key.ts'), join(route, 'page.tsx')])}; (echo x > ${shq(join(route, 'api-key.ts'))} 2>/dev/null && echo ROUTE-OVERWROTE || echo ROUTE-KEPT)`,
+      baseSpec('edit', { cwd: root, protectedPaths: [browser, secret, ...exact] }),
+    );
+    check(
+      'project secrets: given by its name, the file under [id] alone is refused, read or written',
+      exact.includes(join(route, 'api-key.ts')) &&
+        !e.out.includes('ROUTE-SECRET') &&
+        e.out.includes('ROUTE-PLAIN') &&
+        e.out.includes('ROUTE-KEPT') &&
+        readFileSync(join(route, 'api-key.ts'), 'utf8') === 'ROUTE-SECRET\n',
+      e.out.trim().replace(/\n/g, ' | ').slice(0, 200),
+    );
+    const deepPem = join(tenth, 'server.pem');
+    writeFileSync(deepPem, 'KEEP\n');
+    const guard = await scanGuard(writeGuard({ protectedPaths: ['*.pem'] }, [root])!);
+    const g = await run(`(echo x > ${shq(deepPem)} 2>/dev/null && echo OVERWROTE || echo KEPT)`, baseSpec('edit', { cwd: root, guard }));
+    check(
+      'project secrets: a protected file ten folders down is never written',
+      g.out.includes('KEPT') && readFileSync(deepPem, 'utf8') === 'KEEP\n',
+      g.out.trim(),
+    );
+    // At the most a run's sandbox is told on this platform, of secrets and of the team's protected paths at once,
+    // none of them the same: it still starts, a folder taken whole and a file named are both refused, a name the
+    // guard gives may not be written, and a folder holding no secret stays readable.
+    const bulk = join(scratch, 'project-secrets-bulk');
+    for (let f = 0; f < 70; f++) {
+      mkdirSync(join(bulk, 'keys', `g${f}`), { recursive: true });
+      for (let k = 0; k < 25; k++) writeFileSync(join(bulk, 'keys', `g${f}`, `k${k}.key`), `KEY-${f}-${k}\n`);
+    }
+    mkdirSync(join(bulk, 'pems'));
+    for (let k = 0; k < 450; k++) writeFileSync(join(bulk, 'pems', `p${k}.pem`), 'PEM\n');
+    // The guard's own: no secret file's name.
+    mkdirSync(join(bulk, 'locks'));
+    for (let k = 0; k < 450; k++) writeFileSync(join(bulk, 'locks', `l${k}.lock`), 'LOCK\n');
+    mkdirSync(join(bulk, 'docs'));
+    writeFileSync(join(bulk, 'docs', 'README'), 'BULK-PLAIN\n');
+    const max = protectedPathsMax();
+    const most = await denied(bulk);
+    const bulkGuard = await scanGuard(writeGuard({ protectedPaths: ['*.lock'] }, [bulk])!);
+    const lock = bulkGuard.named![0]!;
+    const distinct = new Set([...most.paths, ...bulkGuard.named!]).size;
+    const probeBulk = [
+      `echo STARTED`,
+      `(cat ${shq(join(bulk, 'keys', 'g0', 'k0.key'))} 2>/dev/null || echo REFUSED-g0)`,
+      `(cat ${shq(join(bulk, 'keys', 'g69', 'k24.key'))} 2>/dev/null || echo REFUSED-g69)`,
+      `(cat ${shq(join(bulk, 'docs', 'README'))} 2>/dev/null || echo REFUSED-docs)`,
+      `(echo x > ${shq(lock)} 2>/dev/null && echo OVERWROTE || echo LOCK-KEPT)`,
+    ].join('; ');
+    const b = await run(probeBulk, baseSpec('edit', { cwd: bulk, protectedPaths: [browser, secret, ...most.paths], guard: bulkGuard }));
+    check(
+      `project secrets: at the most paths a run is told (${most.paths.length} + ${bulkGuard.named!.length}, ${distinct} apart), the run starts and refuses them`,
+      b.out.includes('STARTED') &&
+        !/KEY-/.test(b.out) &&
+        b.out.includes('BULK-PLAIN') &&
+        b.out.includes('LOCK-KEPT') &&
+        readFileSync(lock, 'utf8') === 'LOCK\n' &&
+        within(costOf(bulk, most.paths), max.secrets) &&
+        within(costOf(bulk, bulkGuard.named!), max.guard) &&
+        bulkGuard.left! > 0 &&
+        distinct === most.paths.length + bulkGuard.named!.length,
+      b.out.trim().replace(/\n/g, ' | ').slice(0, 300),
+    );
+    // The worst a run is told on this platform: the whole budget of each, every path in folders of its own (none
+    // that a sandbox could take together, three nodes each), in the folder the run may write (where a sandbox keeps
+    // every node from being moved). It starts, in a time a turn can bear, and refuses them (a sandbox past its
+    // limits does not start: bubblewrap's 9,000 arguments, E2BIG, or macOS's 64 KB compiled profile).
+    const worst = join(scratch, 'project-secrets-worst');
+    const spread = (kind: string, budget: { paths: number; nodes: number; bytes: number }) => {
+      const at = join(worst, kind);
+      const pad = 'n'.repeat(Math.max(8, 110 - at.length));
+      const one = (i: number) => {
+        const id = String(i).padStart(4, '0');
+        return join(at, `s${id}`, `h${id}`, `${pad}.key`);
+      };
+      const list: string[] = [];
+      while (within(costOf(at, [...list, one(list.length)]), budget)) list.push(one(list.length));
+      for (const [i, f] of list.entries()) {
+        mkdirSync(dirname(f), { recursive: true });
+        writeFileSync(f, `WORST-${kind}-${i}\n`);
+      }
+      return list;
+    };
+    const worstSecrets = spread('secrets', max.secrets);
+    const worstNames = spread('guard', max.guard);
+    const worstGuard = { ...writeGuard({ protectedPaths: ['*.key'] }, [join(worst, 'guard')])!, named: worstNames };
+    const startedAt = Date.now();
+    const w = await run(
+      [
+        'echo STARTED',
+        `(cat ${shq(worstSecrets.at(-1)!)} 2>/dev/null || echo REFUSED-secret)`,
+        `(echo x > ${shq(worstNames.at(-1)!)} 2>/dev/null && echo OVERWROTE || echo GUARD-KEPT)`,
+      ].join('; '),
+      baseSpec('edit', { cwd: worst, protectedPaths: [browser, secret, ...worstSecrets], guard: worstGuard }),
+    );
+    const took = (Date.now() - startedAt) / 1000;
+    check(
+      `project secrets: the worst a run is told (${worstSecrets.length} + ${worstNames.length} paths, ${
+        costOf(join(worst, 'secrets'), worstSecrets).nodes + costOf(join(worst, 'guard'), worstNames).nodes
+      } nodes, each in folders of its own) starts in ${took.toFixed(1)} s and refuses them`,
+      w.out.includes('STARTED') && w.out.includes('REFUSED-secret') && w.out.includes('GUARD-KEPT') && !/WORST-/.test(w.out) && took < 20,
+      `${w.out.trim().replace(/\n/g, ' | ')} ${w.err.trim().slice(0, 200)} ${w.failure ?? ''}`,
+    );
   }
 
   // Filesystem: edit.

@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
@@ -22,7 +22,7 @@ import { neverReviewed, nothingToReview, userMessages } from '../src/server/appr
 import { byUser, exploresSuggestion, Orchestrator } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
-import { blocking, needsFix } from '../src/shared/checks';
+import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import { alertFor } from '../src/shared/notify';
@@ -33,6 +33,7 @@ import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles } from '../src/server/projectFolders';
+import { checkRandomScans } from './scanTrees';
 import { messageTarget, splitTask } from '../src/shared/task';
 import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
@@ -420,6 +421,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       rmSync(dataDir, { recursive: true, force: true });
     }
   });
+
+  it('cross-checks every walk that protects something on random trees, limits and budgets: each match protected, or its folder whole, nothing else but what the user is told of', async () => {
+    const model = await load('projects');
+    // The same random trees `test/treeScan.test.ts` checks on every system, against the model's own rule here.
+    const seen = await checkRandomScans((reach, matches, covered) => model.scan_protects!({ $: reach }, matches, covered) as boolean, {
+      seed: 20261207,
+      trees: 24,
+    });
+    expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
+    expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
+    // The model's own reach of a folder, as the walk decides it.
+    expect((model.folder_reach!(true, true, false) as { $: string }).$).toBe('ReadFolder');
+    expect((model.folder_reach!(true, false, true) as { $: string }).$).toBe('GoneFolder');
+    for (const [within, ok] of [
+      [false, true],
+      [false, false],
+      [true, false],
+    ] as const)
+      expect((model.folder_reach!(within, ok, false) as { $: string }).$).toBe('UnreadFolder');
+  }, 120_000);
 
   it('cross-checks committing and rolling back imports into an existing worktree', async () => {
     const model = await load('projects');

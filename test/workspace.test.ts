@@ -40,6 +40,7 @@ import {
   ensureRepo,
   excludePathspecs,
   fileAt,
+  filteredSnapshot,
   forgetCommits,
   keepCommits,
   parseDiffFiles,
@@ -196,6 +197,80 @@ describe('snapshot', () => {
     expect(excludePathspecs(repo, [join(dir, 'elsewhere'), dir, ''])).toEqual([]);
     expect(excludePathspecs(repo, [join(repo, 'agents', 'codex')])).toEqual([':(exclude,literal)agents/codex']);
   });
+});
+
+describe('file lists longer than a diff the chat shows', () => {
+  /** Files in each big commit: their names alone past 1 MB, the most a diff the chat shows holds. */
+  const COUNT = 6000;
+  const names = Array.from({ length: COUNT }, (_, i) => `logs/run-${i % 60}/${'x'.repeat(180)}-${i}.log`);
+
+  /**
+   * A commit in Harness Relay's own repository for `repo` of `COUNT` files with long names and `extra`,
+   * made there directly (nothing on disk): a folder of generated logs, as the project that found this
+   * held (14,000 files, its tree's listing 2.5 MB). Each of its files holds `text`.
+   */
+  const bigCommit = (text: string, extra: Record<string, string> = {}): string => {
+    const store = repoStore(repo);
+    const blob = (content: string) =>
+      execFileSync('git', ['--git-dir', store, 'hash-object', '-w', '--stdin'], { input: content, encoding: 'utf8' }).trim();
+    const shared = blob(text);
+    const entries = [...names.map((p) => `100644 ${shared}\t${p}`), ...Object.entries(extra).map(([p, c]) => `100644 ${blob(c)}\t${p}`)];
+    const env = { ...process.env, GIT_INDEX_FILE: join(dir, `big-index-${text.trim()}`) };
+    execFileSync('git', ['--git-dir', store, 'update-index', '--index-info'], { input: entries.join('\n') + '\n', env });
+    const tree = execFileSync('git', ['--git-dir', store, 'write-tree'], { env, encoding: 'utf8' }).trim();
+    const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
+    return execFileSync('git', ['--git-dir', store, ...identity, 'commit-tree', tree, '-m', 'big'], { encoding: 'utf8' }).trim();
+  };
+
+  beforeEach(async () => {
+    await ensureRepo(repo);
+    // Harness Relay's own repository for it, made by its first snapshot.
+    await snapshot(repo);
+  });
+
+  it(
+    "are read whole: a tree's paths and the paths that changed",
+    async () => {
+      const first = bigCommit('one\n');
+      const listing = execFileSync('git', ['--git-dir', repoStore(repo), 'ls-tree', '-r', '--name-only', first], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      expect(listing.length).toBeGreaterThan(1024 * 1024);
+      const paths = await treePaths(repo, first);
+      expect(paths.size).toBe(COUNT);
+      expect(paths.has(names[COUNT - 1]!)).toBe(true);
+      // Every file changed, the folder named once: its changed paths past 1 MB. No caller names a folder (a fixed
+      // command's code names each file on the command line, which holds less than its output), but the list is read
+      // whole all the same.
+      const second = bigCommit('two\n');
+      const changed = await changedPaths(repo, first, second, ['logs']);
+      expect(changed).toHaveLength(COUNT);
+      expect(new Set(changed)).toEqual(paths);
+    },
+    slow(60_000),
+  );
+
+  it(
+    "filter a project's snapshot whole, and keep a chat's private files from its baseline",
+    async () => {
+      const isEnv = (path: string) => path.split('/').some((part) => part === '.env');
+      const source = bigCommit('one\n', { 'config/.env': 'TOKEN=a\n', 'README.md': 'hello\n' });
+      const filtered = await filteredSnapshot(repo, source, isEnv);
+      const kept = await treePaths(repo, filtered.commit);
+      expect(kept.size).toBe(COUNT + 1);
+      expect(kept.has('config/.env')).toBe(false);
+      expect(kept.has('README.md')).toBe(true);
+      // Nothing to leave out: the same tree.
+      const all = await filteredSnapshot(repo, source, () => false);
+      expect(all.tree).toBe(inStore(repo, 'rev-parse', `${source}^{tree}`));
+      // Brought up to date, the chat's own `.env` (its baseline's) stays, whatever the project's is now.
+      const later = bigCommit('two\n', { 'config/.env': 'TOKEN=b\n' });
+      const rebased = await filteredSnapshot(repo, later, isEnv, source);
+      expect((await treePaths(repo, rebased.commit)).size).toBe(COUNT + 1);
+      expect(inStore(repo, 'show', `${rebased.commit}:config/.env`)).toBe('TOKEN=a');
+    },
+    slow(60_000),
+  );
 });
 
 describe('worktrees', () => {

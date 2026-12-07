@@ -373,6 +373,24 @@ def Laws.ordinary_run_never_reads_goal_copy(same):
 def Laws.other_slot_never_reads_goal_copy(reader):
   and_false_r(reader)
 
+def Laws.scan_never_leaves_a_match_out(within, ok, covered):
+  match within ok:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.scan_past_limits_protects_whole(ok, gone, matches, covered):
+  {==}
+
+def Laws.scan_unreadable_folder_protected_whole(matches, covered):
+  {==}
+
+def Laws.scan_read_folder_keeps_plain_files_readable(gone):
+  {==}
+
 def Laws.rollback_preserves_the_original_file(original, staged):
   {==}
 

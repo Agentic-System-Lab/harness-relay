@@ -658,10 +658,15 @@ describe.skipIf(process.platform === 'win32')('relaySandboxRefusal', () => {
     expect(relaySandboxRefusal(spec({ permission: 'edit' }), ctx)).toBeUndefined();
   });
 
-  it('refuses relative paths and protected or config paths a sandbox would read as patterns', () => {
+  it('refuses relative paths and config paths a sandbox would read as patterns, and takes such a protected path as a name', () => {
     expect(relaySandboxRefusal(spec({ writable: ['state'] }), ctx)).toMatch(/state/);
-    expect(relaySandboxRefusal(spec({ protectedPaths: [join(home, 'Profiles*')] }), ctx)).toMatch(/Profiles\*/);
     expect(relaySandboxRefusal(spec({ readOnly: [join(home, 'conf[1].json')] }), ctx)).toMatch(/conf\[1\]/);
+    // A project's secret file under `[projectId]`, kept from the run by itself: sandbox-runtime is given it as a name.
+    const route = join(dir, 'app', '[projectId]', 'api-keys.tsx');
+    expect(relaySandboxRefusal(spec({ protectedPaths: [route, join(home, 'Profiles*')] }), ctx)).toBeUndefined();
+    const paths = relaySandboxPaths(spec({ protectedPaths: [route] }), ctx, runDirs);
+    expect(paths.denyRead).toContain(route);
+    expect(paths.denyWrite).toContain(route);
   });
 
   it("names voice input's folder when a folder the run may write overlaps it", () => {
@@ -1351,9 +1356,7 @@ describe.skipIf(process.platform === 'win32')('fail closed', () => {
     await expect(sandboxCommand('/bin/sh', [], {}, spec({ allowedHosts: ['localhost:8787'] }), { ctx, available: ok })).rejects.toThrow(
       /Harness Relay/,
     );
-    await expect(sandboxCommand('/bin/sh', [], {}, spec({ protectedPaths: [join(home, 'a*')] }), { ctx, available: ok })).rejects.toThrow(
-      /a\*/,
-    );
+    await expect(sandboxCommand('/bin/sh', [], {}, spec({ readOnly: [join(home, 'a*')] }), { ctx, available: ok })).rejects.toThrow(/a\*/);
     await expect(sandboxCommand('no-such-agent-cli', [], { PATH: '/usr/bin' }, spec(), { ctx, available: ok })).rejects.toThrow(
       /no-such-agent-cli/,
     );

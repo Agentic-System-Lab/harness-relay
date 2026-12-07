@@ -863,9 +863,10 @@ export function relaySandboxPaths(
 /**
  * Why the run may not start with these paths, or undefined:
  * - a path that is not absolute;
- * - a protected or config path whose name has `*`, `?` or `[`, which a sandbox reads as a pattern
- *   (sandbox-runtime is given every path as a literal name, but this keeps the rule the other CLIs'
- *   sandboxes have, `patternPath()`);
+ * - a config path whose name has `*`, `?` or `[`, which a sandbox reads as a pattern (sandbox-runtime
+ *   is given every path as a literal name, but this keeps the rule the other CLIs' sandboxes have,
+ *   `patternPath()`); a protected path may have them: a project's secret file under `[projectId]` is
+ *   kept from the run alone, by its name (`projectDenials()`);
  * - in edit mode, a working directory that holds Harness Relay or what decides how the agents run
  *   (`relayFolderRefusal()`);
  * - a folder the run may write that holds or is in Harness Relay's folder (outside its data folder's
@@ -883,7 +884,7 @@ export function relaySandboxRefusal(
   const all = [...cwds, ...spec.writable, ...spec.readOnly, ...spec.protectedPaths, ...(spec.attachmentsDir ? [spec.attachmentsDir] : [])];
   const relativePath = all.find((p) => !isAbsolute(p));
   if (relativePath !== undefined) return t().relaySandboxRelative(relativePath);
-  const pattern = patternPath([...spec.protectedPaths, ...spec.readOnly]);
+  const pattern = patternPath(spec.readOnly);
   if (pattern) return t().protectedPattern(pattern);
   if (spec.permission === 'edit') {
     for (const cwd of cwds) {

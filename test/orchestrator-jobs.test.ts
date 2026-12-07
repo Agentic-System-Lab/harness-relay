@@ -125,6 +125,22 @@ function startsJob(
 const cardOf = (msg: ChatMessage | undefined) => msg?.parts.find((p): p is JobPart => p.type === 'job');
 
 describe('background jobs in a conversation', () => {
+  it('starts no job for a turn that ended meanwhile (stopped, or done while the project was looked through)', async () => {
+    const grants = fakeGateway();
+    const { runs } = standInJobs();
+    settings.setJobs(true);
+    const conv = solo();
+    let jobs: NonNullable<ReturnType<typeof fakeGateway>[number]['ctx']['jobs']> | undefined;
+    fake.inTurn = async () => {
+      jobs ??= grants.at(-1)!.ctx.jobs;
+    };
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    await expect(jobs!.start({ name: 'late', command: 'x', timeoutMin: 5, wake: true })).rejects.toThrow(/turn has ended/);
+    expect(runs).toHaveLength(0);
+    expect(cardOf(firstReply(conv))).toBeUndefined();
+  });
+
   it('gives the job tools only while the tool library has them on, in a chat that may edit files', async () => {
     const grants = fakeGateway();
     standInJobs();
@@ -656,6 +672,11 @@ describe('background jobs in a conversation', () => {
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'README.md'), 'game\n');
     writeFileSync(join(folder, '.env'), 'API_TOKEN=x\n');
+    // A secret file under a folder named like a pattern: a job runs in Harness Relay's own sandbox, which takes
+    // every path as a name, so that file alone is kept from it.
+    mkdirSync(join(folder, 'app', '[id]'), { recursive: true });
+    writeFileSync(join(folder, 'app', '[id]', 'api-key.ts'), 'export {};\n');
+    writeFileSync(join(folder, 'app', '[id]', 'page.tsx'), 'export {};\n');
     store.setTaskRoot('g', await projectRoot(folder));
     const other = solo();
     const conv = solo();
@@ -677,7 +698,10 @@ describe('background jobs in a conversation', () => {
     // (the folder holding them, beside its own chat's) and the project's secret files.
     const theirs = join(own.slice(0, own.indexOf(sep + conv.id + sep)), other.id);
     expect(worktreeOf(other.id).startsWith(theirs + sep)).toBe(true);
-    expect(specs[0]!.protectedPaths).toEqual(expect.arrayContaining([theirs, join(folder, '.env')]));
+    expect(specs[0]!.protectedPaths).toEqual(
+      expect.arrayContaining([theirs, join(folder, '.env'), join(folder, 'app', '[id]', 'api-key.ts')]),
+    );
+    expect(specs[0]!.protectedPaths).not.toContain(join(folder, 'app'));
     expect(specs[0]!.protectedPaths.some((p) => own.startsWith(p))).toBe(false);
   });
 

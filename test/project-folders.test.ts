@@ -5,13 +5,24 @@
  * folder that is no repository), the root's files whose names say they hold secrets, and secret file names.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { withLang } from '../src/server/i18n';
-import { copyChatFiles, projectHead, projectRoot, secretFile, secretFilesIn } from '../src/server/projectFolders';
+import {
+  copyChatFiles,
+  projectHead,
+  projectRoot,
+  secretFile,
+  secretFilesIn,
+  secretScan,
+  secretScanPaths,
+  type SecretScan,
+} from '../src/server/projectFolders';
+import { coverAll, coverPaths, coveredBy, protectedPathsMax, setTreeScanLimits, unseen } from '../src/server/treeScan';
 import { createWorktree, setRepoStore, settleWorkspace } from '../src/server/workspace';
+import { slow } from './timeouts';
 
 let dir: string;
 let root: string;
@@ -153,7 +164,98 @@ describe('a project’s folder', () => {
     writeFileSync(join(root, 'node_modules', 'credentials.json'), '');
     expect(secretFilesIn(root).sort()).toEqual([join(root, '.env'), join(root, 'src', 'server.pem')].sort());
   });
+
+  it(
+    'finds them at any depth and past any number of entries, none a rule would read as a pattern, and in one walk for callers at once',
+    async () => {
+      // Deeper than the four folders, and past the 5,000 entries, it once stopped at.
+      const deep = join(root, ...Array.from({ length: 10 }, (_, i) => `d${i}`));
+      mkdirSync(deep, { recursive: true });
+      writeFileSync(join(deep, '.env'), 'X=1\n');
+      mkdirSync(join(root, 'a-logs'));
+      for (let i = 0; i < 6000; i++) writeFileSync(join(root, 'a-logs', `${i}.log`), '');
+      mkdirSync(join(root, 'z-server'));
+      writeFileSync(join(root, 'z-server', '.env'), 'X=2\n');
+      // A folder a rule would read as a pattern (a Next.js route): its nearest folder that is not.
+      mkdirSync(join(root, 'src', 'pages', '[projectId]'), { recursive: true });
+      writeFileSync(join(root, 'src', 'pages', '[projectId]', 'api-keys.tsx'), '');
+      const [scan, again] = await Promise.all([secretScan(root), secretScan(root)]);
+      expect(again).toBe(scan);
+      expect(scan.unread).toEqual([]);
+      expect(scan.unreadable).toEqual([]);
+      expect(covered(scan).sort()).toEqual([join(deep, '.env'), join(root, 'z-server', '.env'), join(root, 'src', 'pages')].sort());
+      expect(scan.envFiles.sort()).toEqual([join(deep, '.env'), join(root, 'z-server', '.env')].sort());
+      expect(secretFilesIn(root).sort()).toEqual(covered(scan).sort());
+      // Past the walk's limits (here once the root is read), what it did not read is protected whole: none left out.
+      setTreeScanLimits({ entries: 3 });
+      try {
+        const cut = await secretScan(root);
+        expect(cut.unread.length).toBeGreaterThan(0);
+        for (const path of [
+          join(deep, '.env'),
+          join(root, 'z-server', '.env'),
+          join(root, 'src', 'pages', '[projectId]', 'api-keys.tsx'),
+        ]) {
+          expect(coveredBy(covered(cut), path)).toBe(true);
+        }
+      } finally {
+        setTreeScanLimits();
+      }
+    },
+    slow(60_000),
+  );
+
+  it('protects an old chat’s checkout’s package folders whole, which its snapshots could hold', async () => {
+    mkdirSync(join(root, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(root, 'node_modules', 'x', 'index.js'), '');
+    writeFileSync(join(root, '.env'), 'X=1\n');
+    expect(covered(await secretScan(root, true)).sort()).toEqual([join(root, '.env'), join(root, 'node_modules')].sort());
+    expect(covered(await secretScan(root))).toEqual([join(root, '.env')]);
+  });
+
+  it('protects a folder named for secrets whole, and still finds the .env files in it, whose values are blanked', async () => {
+    mkdirSync(join(root, 'secrets', 'db'), { recursive: true });
+    writeFileSync(join(root, 'secrets', 'db', '.env'), 'X=1\n');
+    mkdirSync(join(root, 'credentials-service'));
+    writeFileSync(join(root, 'credentials-service', '.env.local'), 'X=2\n');
+    writeFileSync(join(root, 'credentials-service', '.env.example'), 'X=\n');
+    const scan = await secretScan(root);
+    expect(covered(scan).sort()).toEqual([join(root, 'credentials-service'), join(root, 'secrets')].sort());
+    expect(scan.envFiles.sort()).toEqual([join(root, 'credentials-service', '.env.local'), join(root, 'secrets', 'db', '.env')].sort());
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'tells the user nothing of a folder named for secrets it could not open: it is kept whole for its name, as always',
+    async () => {
+      mkdirSync(join(root, 'secrets'));
+      mkdirSync(join(root, 'locked'));
+      chmodSync(join(root, 'secrets'), 0o000);
+      chmodSync(join(root, 'locked'), 0o000);
+      try {
+        const scan = await secretScan(root);
+        expect(scan.unreadable.sort()).toEqual([join(root, 'locked'), join(root, 'secrets')].sort());
+        const cover = await coverAll([{ root, paths: secretScanPaths(scan) }], protectedPathsMax().secrets);
+        expect(cover.paths.sort()).toEqual([join(root, 'locked'), join(root, 'secrets')].sort());
+        // Only the folder it could not look through is news.
+        expect(unseen([scan], cover)).toEqual({ paths: [join(root, 'locked')], large: false, unreadable: true, folded: false });
+      } finally {
+        chmodSync(join(root, 'secrets'), 0o700);
+        chmodSync(join(root, 'locked'), 0o700);
+      }
+    },
+  );
+
+  it('spells a folder one way for the walks it shares, whatever way it was given', async () => {
+    writeFileSync(join(root, '.env'), 'X=1\n');
+    const [a, b] = await Promise.all([secretScan(root), secretScan(join(root, 'x', '..') + sep)]);
+    expect(b).toBe(a);
+  });
 });
+
+/** What a run is kept from for a folder's scan (`coverPaths()` of it, as `projectDenials()` covers it). */
+function covered(scan: SecretScan): string[] {
+  return coverPaths(root, secretScanPaths(scan), protectedPathsMax().secrets).paths;
+}
 
 describe('names', () => {
   it('knows a secret file by its name, narrower than every dotfile', () => {

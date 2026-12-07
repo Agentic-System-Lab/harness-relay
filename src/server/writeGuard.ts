@@ -1,7 +1,23 @@
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-import type { CheckList } from '../shared/types';
+import { isOpenProvider, type CheckList, type Provider } from '../shared/types';
 import { compilePattern, hasTextSet, isProtected, protectedPatterns, type CompiledPattern } from '../shared/checks';
+import {
+  coverAll,
+  coverAllSync,
+  insideAny,
+  protectedPathsMax,
+  within,
+  scanTree,
+  scanTreeSync,
+  type Cover,
+  type CoverList,
+  type ScanJudge,
+  type TreeScan,
+  type Unseen,
+  unseen,
+} from './treeScan';
 
 /**
  * The team checks' protected paths, for a CLI to refuse writing them before it happens (each adapter in
@@ -16,6 +32,19 @@ export interface WriteGuard {
   dirs: string[];
   /** The protected paths, tidied (`tidyPattern`): gitignore-like, relative to each working directory. */
   patterns: string[];
+  /**
+   * What they match in the working directories when the turn starts, and the folders the walk did not read
+   * (protected whole), at most as many as a run's sandbox is told (`PROTECTED_PATHS.guard`): worked out for the
+   * turn without holding the event loop (`scanGuard()`), else by `guardedNow()` itself.
+   */
+  named?: readonly string[];
+  /** The folders protected whole as that walk did not read them (among `named`), and why: for the user to be told. */
+  whole?: Unseen;
+  /**
+   * How many matches are not among `named`, past how many a run's sandbox is told: left to the patterns, for the
+   * CLIs whose rules take them, and to the checks once the team has answered; for the user to be told.
+   */
+  left?: number;
 }
 
 /**
@@ -103,50 +132,129 @@ export function guardGlobs(g: WriteGuard): string[] {
 
 /**
  * Folders never looked in for what a guard matches today: git's own, and installed dependencies and
- * build caches, which can hold more entries than the walk's budget.
+ * build caches (what the team writes there is still found once it has answered).
  */
 const SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.tox', 'target', '.next', '.gradle']);
 
-/** What `guardedNow()` found for a guard: a turn asks for it more than once (Claude Code's settings and arguments). */
+/** How a working directory is walked for what the guard matches: a match named (a folder whole, if it is there), every other folder read but `SKIP`'s. */
+function judgeGuard(root: string, patterns: CompiledPattern[]): ScanJudge {
+  // Every path the walk gives starts with `root` and a separator: cut, not `relative()`, for each of its entries.
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  const slash = sep !== '/';
+  return (e, path) => {
+    if (!path.startsWith(prefix)) return 'pass';
+    const rel = slash ? path.slice(prefix.length).split(sep).join('/') : path.slice(prefix.length);
+    // A link that leads nowhere is no match: a sandbox would put a stand-in at its target.
+    if (isProtected(rel, patterns)) return !e.isSymbolicLink() || exists(path) ? 'name' : 'pass';
+    return e.isDirectory() && !SKIP.has(e.name) ? 'enter' : 'pass';
+  };
+}
+
+/** What a guard's walks are covered as: the folders not read, then the matches, each their own way (`guardOf()`). */
+function guardLists(scans: { root: string; scan: TreeScan }[]): { notRead: CoverList[]; matches: CoverList[] } {
+  return {
+    notRead: scans.map(({ root, scan }) => ({ root, paths: [...scan.unread, ...scan.unreadable] })),
+    // A match is kept as it is, a path a rule would read as a pattern too: each CLI's rules leave that one to the
+    // pattern's own glob, as before, and never its folder whole, which the team works in. None inside another.
+    matches: scans.map(({ root, scan }) => ({ root, paths: scan.named, literal: scan.named })),
+  };
+}
+
+/** How many bytes `paths` take. */
+const bytesOf = (paths: readonly string[]) => paths.reduce((n, p) => n + Buffer.byteLength(p), 0);
+
+/**
+ * The guard with its walks' results: the folders not read protected whole first (taken whole together when they
+ * are too many), then as many matches as the rest of what a run's sandbox is told allows, by name; the matches
+ * left over are counted (`left`), never taken whole: the team works beside them.
+ */
+function guardOf(g: WriteGuard, scans: { root: string; scan: TreeScan }[], notRead: Cover, matches: Cover): WriteGuard {
+  const max = protectedPathsMax().guard;
+  // Once each: working directories inside one another find the same.
+  const notReadPaths = [...new Set(notRead.paths)];
+  const whole = new Set(notReadPaths);
+  const names = [...new Set(matches.paths)].filter((p) => !insideAny(whole, p));
+  // As many as fit in what is left: paths, and their nodes (each with the folders above it up to its working
+  // directory, once: what a sandbox keeps from being moved) and bytes.
+  const roots = scans.map(({ root }) => root);
+  const nodes = new Set<string>();
+  let bytes = 0;
+  const fresh = (p: string): string[] => {
+    const root = roots
+      .filter((r) => p.startsWith(r.endsWith(sep) ? r : r + sep))
+      .reduce<string | undefined>((a, r) => (a && a.length > r.length ? a : r), undefined);
+    if (!root) return nodes.has(p) ? [] : [p];
+    const out: string[] = [];
+    for (let at = p; at !== root && !nodes.has(at); at = dirname(at)) out.push(at);
+    return out;
+  };
+  const add = (list: string[]) => {
+    for (const n of list) {
+      nodes.add(n);
+      bytes += Buffer.byteLength(n);
+    }
+  };
+  for (const p of notReadPaths) add(fresh(p));
+  const kept: string[] = [];
+  for (const p of names) {
+    const more = fresh(p);
+    const cost = { paths: notReadPaths.length + kept.length + 1, nodes: nodes.size + more.length, bytes: bytes + bytesOf(more) };
+    if (!within(cost, max)) break;
+    add(more);
+    kept.push(p);
+  }
+  return {
+    ...g,
+    named: [...notReadPaths, ...kept],
+    whole: unseen(
+      scans.map(({ scan }) => scan),
+      notRead,
+    ),
+    left: names.length - kept.length,
+  };
+}
+
+/**
+ * The guard with what it matches in its working directories now (`named`), as absolute real paths (a matching
+ * folder, not what is under it), for a CLI whose rules take only literal paths: a path made after this (a new
+ * `x.pem`) is not among them, nor a link that leads nowhere (a sandbox would put a stand-in at its target).
+ * Every folder read but `SKIP`'s, at any depth, or protected whole when the walk could not read it (`whole`);
+ * without holding the event loop. Once for a turn. (`walked`, for tests: told what the walks found.)
+ */
+export async function scanGuard(g: WriteGuard, walked?: (scans: TreeScan[]) => void): Promise<WriteGuard> {
+  const patterns = compiled(g);
+  const scans = await Promise.all(realDirs(g).map(async (root) => ({ root, scan: await scanTree(root, judgeGuard(root, patterns)) })));
+  walked?.(scans.map(({ scan }) => scan));
+  const { notRead, matches } = guardLists(scans);
+  return guardOf(g, scans, await coverAll(notRead, protectedPathsMax().guard), await coverAll(matches, Infinity));
+}
+
+/**
+ * Whether a member's CLI takes the guard's names (`named`), and so the folders protected whole with them and the
+ * names left over concern it (the turn tells its user of them): Claude Code (not on native Windows, where it has
+ * no rules of the guard), Codex and the open agents (Harness Relay's own sandbox). The others take its patterns
+ * alone, their own way.
+ */
+export function guardByName(provider: Provider, platform: NodeJS.Platform = process.platform): boolean {
+  return (provider === 'claude' && platform !== 'win32') || provider === 'codex' || isOpenProvider(provider);
+}
+
+/** What `guardedNow()` worked out itself for a guard `scanGuard()` had not: a turn asks for it more than once. */
 const found = new WeakMap<WriteGuard, string[]>();
 
 /**
- * What the guard matches in its working directories now, as absolute real paths (a matching folder, not
- * what is under it), for a CLI whose rules take only literal paths: a path made after this (a new
- * `x.pem`) is not among them, nor a link that leads nowhere (a sandbox would put a stand-in at its
- * target). Folder by folder, the shallow ones first, never in `SKIP`; at most `limit` paths, after
- * looking at most `budget` entries in each working directory. Worked out once for a guard.
+ * What the guard matches now (`scanGuard()`'s `named`): as the turn worked it out, or, for a guard it did not
+ * (scripts, tests), worked out here once, holding the event loop while it reads.
  */
-export function guardedNow(g: WriteGuard, limit = 200, budget = 20_000): string[] {
-  // Kept only for the usual limits: another call's limits look again.
-  const usual = limit === 200 && budget === 20_000;
-  const known = usual ? found.get(g) : undefined;
+export function guardedNow(g: WriteGuard): string[] {
+  if (g.named) return [...g.named];
+  const known = found.get(g);
   if (known) return known;
   const patterns = compiled(g);
-  const out: string[] = [];
-  for (const root of realDirs(g)) {
-    let seen = 0;
-    const queue = [root];
-    while (queue.length && out.length < limit && seen < budget) {
-      const dir = queue.shift()!;
-      let entries;
-      try {
-        entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const e of entries) {
-        if (out.length >= limit || ++seen > budget) break;
-        const path = join(dir, e.name);
-        const rel = relativeInside(root, path);
-        if (rel === undefined) continue;
-        if (isProtected(rel, patterns)) {
-          if (exists(path)) out.push(path);
-        } else if (e.isDirectory() && !e.isSymbolicLink() && !SKIP.has(e.name)) queue.push(path);
-      }
-    }
-  }
-  if (usual) found.set(g, out);
+  const scans = realDirs(g).map((root) => ({ root, scan: scanTreeSync(root, judgeGuard(root, patterns)) }));
+  const { notRead, matches } = guardLists(scans);
+  const out = [...(guardOf(g, scans, coverAllSync(notRead, protectedPathsMax().guard), coverAllSync(matches, Infinity)).named ?? [])];
+  found.set(g, out);
   return out;
 }
 

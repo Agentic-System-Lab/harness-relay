@@ -70,14 +70,14 @@ describe('what a project’s thread knows is secret', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('reads the .env files of its folders and of the folders right inside, never templates, links, hidden or package folders', () => {
+  it('reads the .env files of its folders at any depth, hidden folders too, never templates, links or package folders', async () => {
     writeFileSync(join(dir, '.env'), 'API_TOKEN=top-level-Token1\n');
     writeFileSync(join(dir, '.env.local'), 'SECRET_KEY=local-Secret22\n');
     writeFileSync(join(dir, '.env.example'), 'API_TOKEN=example-Token3\n');
     writeFileSync(join(dir, '.env.test'), 'API_TOKEN=test-Token44\n');
     mkdirSync(join(dir, 'apps'));
     mkdirSync(join(dir, 'apps', 'web'));
-    writeFileSync(join(dir, 'apps', 'web', '.env'), 'API_TOKEN=too-deep-Token5\n');
+    writeFileSync(join(dir, 'apps', 'web', '.env'), 'API_TOKEN=deeper-Token5\n');
     mkdirSync(join(dir, 'api'));
     writeFileSync(join(dir, 'api', '.env'), 'API_TOKEN=package-Token6\n');
     mkdirSync(join(dir, 'node_modules'));
@@ -92,20 +92,33 @@ describe('what a project’s thread knows is secret', () => {
       } catch {
         // No links here (Windows without the right): nothing to check.
       }
-      expect(
-        envFilesIn([dir])
-          .map((f) => f.slice(dir.length + 1).replace(/\\/g, '/'))
-          .sort(),
-      ).toEqual(['.env', '.env.local', 'api/.env']);
-      expect(knownSecrets({ folders: [dir], env: { GH_TOKEN: GITHUB }, saved: ['saved-value', 'abc'] }).sort()).toEqual(
-        [GITHUB, 'local-Secret22', 'package-Token6', 'saved-value', 'top-level-Token1'].sort(),
+      expect((await envFilesIn([dir])).map((f) => f.slice(dir.length + 1).replace(/\\/g, '/')).sort()).toEqual([
+        '.env',
+        '.env.local',
+        '.hidden/.env',
+        'api/.env',
+        'apps/web/.env',
+      ]);
+      expect((await knownSecrets({ folders: [dir], env: { GH_TOKEN: GITHUB }, saved: ['saved-value', 'abc'] })).sort()).toEqual(
+        [GITHUB, 'deeper-Token5', 'hidden-Token8', 'local-Secret22', 'package-Token6', 'saved-value', 'top-level-Token1'].sort(),
       );
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
   });
 
-  it('knows nothing of a folder that is not there', () => {
-    expect(knownSecrets({ folders: [join(dir, 'missing')], env: {}, saved: [] })).toEqual([]);
+  it('reads every .env file of a large project, past the 40 it once stopped at, a few at a time', async () => {
+    // 300 services, each with its own: more than the files a process may have open at once on macOS (256).
+    for (let i = 0; i < 300; i++) {
+      mkdirSync(join(dir, 'services', `s${i}`, 'config'), { recursive: true });
+      writeFileSync(join(dir, 'services', `s${i}`, 'config', '.env'), `API_TOKEN=service-${i}-Token\n`);
+    }
+    const known = await knownSecrets({ folders: [dir], env: {}, saved: [] });
+    expect(known).toHaveLength(300);
+    expect(known).toEqual(expect.arrayContaining(['service-0-Token', 'service-299-Token']));
+  });
+
+  it('knows nothing of a folder that is not there', async () => {
+    expect(await knownSecrets({ folders: [join(dir, 'missing')], env: {}, saved: [] })).toEqual([]);
   });
 });
