@@ -158,6 +158,7 @@ async function askSystemOne(
   questions: Record<string, DecisionQuestion>,
   signal: AbortSignal,
   deps: DecisionDeps,
+  timeoutMs = DECISION_TIMEOUT_MS,
 ): Promise<DecisionResult> {
   const started = Date.now();
   if (!cfg.url) throw new Error('SystemOne URL is not configured');
@@ -194,7 +195,7 @@ async function askSystemOne(
       ...(resolvedModel ? { model: resolvedModel } : {}),
     };
     const res = await Promise.race([
-      deps.send(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), timeoutMs: DECISION_TIMEOUT_MS, signal }, addresses),
+      deps.send(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), timeoutMs, signal }, addresses),
       stopped,
     ]);
     const text = await Promise.race([readBodyLimited(res, MAX_RESPONSE_BYTES, signal), stopped]);
@@ -236,13 +237,14 @@ export async function askDecision(
   }
 }
 
-/** Probes a SystemOne endpoint with a tiny health/choice request for the Settings "Test connection" button. */
+/** Probes a SystemOne endpoint with a tiny health/choice request for the Settings "Test connection" button or warm-up. */
 export async function testDecisionEndpoint(
   cfg: DecisionModelSettings,
   signal?: AbortSignal,
   deps: DecisionDeps = defaultDeps,
+  timeoutMs = DECISION_TIMEOUT_MS,
 ): Promise<{ ok: true; latencyMs: number } | { ok: false; error: string }> {
-  const timeout = AbortSignal.timeout(DECISION_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
     const res = await askSystemOne(
@@ -260,6 +262,7 @@ export async function testDecisionEndpoint(
       },
       combined,
       deps,
+      timeoutMs,
     );
     if (!res.answers.ping) return { ok: false, error: 'Server responded without a valid /v1/systemone answer.' };
     return { ok: true, latencyMs: res.latencyMs };

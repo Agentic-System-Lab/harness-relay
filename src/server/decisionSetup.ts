@@ -14,6 +14,7 @@ import {
   type DecisionSetupStatus,
   type InstalledDecisionModel,
 } from '../shared/types';
+import { testDecisionEndpoint } from './decisionModel';
 import { DATA_DIR, type SettingsStore } from './settings';
 
 const execFileAsync = promisify(execFile);
@@ -741,7 +742,7 @@ export class DecisionModelManager {
       message: `Pulling ${preset.repo}…`,
     };
     let lastPullPct = startPct;
-    const span = 98 - startPct;
+    const span = 95 - startPct;
     await pullModelWithProgress(running.url, running.bin, preset.repo, root, env, signal, (ratio, detail) => {
       if (this.runId !== myRun || signal.aborted) return;
       const pct = ratio !== undefined ? Math.max(lastPullPct, Math.round(startPct + ratio * span)) : lastPullPct;
@@ -757,6 +758,34 @@ export class DecisionModelManager {
     });
 
     if (this.runId !== myRun || signal.aborted) return;
+
+    // Warm up model weights in RAM/GPU with a dry-run /v1/systemone call so the very first user
+    // question runs at hot latency (~30–40ms) and any runtime/model failure surfaces immediately.
+    const warmupTargets = preset.repo === 'laya' ? ['laya:multilingual', 'laya:en'] : [preset.repo];
+    let lastWarmMs = 0;
+    for (let i = 0; i < warmupTargets.length; i++) {
+      if (this.runId !== myRun || signal.aborted) return;
+      const target = warmupTargets[i]!;
+      this.state = {
+        status: 'starting',
+        presetId: preset.id,
+        url: running.url,
+        model: preset.repo,
+        progress: 96 + Math.min(3, i * 2),
+        message: `Warming up ${target}…`,
+      };
+      const warm = await testDecisionEndpoint(
+        { backend: 'systemone', url: running.url, systemoneModel: target },
+        signal,
+        undefined,
+        60_000,
+      );
+      if (this.runId !== myRun || signal.aborted) return;
+      if (!warm.ok) {
+        throw new Error(`Model warm-up failed for ${target}: ${warm.error}`);
+      }
+      lastWarmMs = warm.latencyMs;
+    }
 
     const prev = settings.labs().decision;
     settings.setDecision({
@@ -774,7 +803,7 @@ export class DecisionModelManager {
       url: running.url,
       model: preset.repo,
       progress: 100,
-      message: `Connected to ${preset.name} via ollaya (${running.gpuLabel}) on ${running.url}`,
+      message: `Connected to ${preset.name} via ollaya (${running.gpuLabel}) on ${running.url} (warmed up in ${lastWarmMs} ms)`,
     };
   }
 }
