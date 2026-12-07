@@ -105,7 +105,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
           }
         })
         .catch(() => undefined);
-    }, 1000);
+    }, 600);
     return () => window.clearInterval(timer);
   }, [setupStatus.status, l.decision.saved]);
 
@@ -404,13 +404,26 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                   </div>
                   {setupStatus.status === 'error' && setupStatus.error ? (
                     <p className="error-line">{setupStatus.error}</p>
+                  ) : setupRunning ? (
+                    <div
+                      className="voice-progress"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.min(100, Math.max(0, setupStatus.progress ?? 0))}
+                    >
+                      <div className="bar">
+                        <span style={{ transform: `scaleX(${Math.min(100, Math.max(0, setupStatus.progress ?? 0)) / 100})` }} />
+                      </div>
+                      <p className="muted small">
+                        {Math.min(100, Math.max(0, setupStatus.progress ?? 0))}% · {setupStatus.message || l.decision.setupBusy}
+                      </p>
+                    </div>
                   ) : (
                     <p className="muted small">
-                      {setupRunning && setupStatus.message
-                        ? setupStatus.message
-                        : decision.url && view?.decision?.presetId === selectedPreset.id
-                          ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
-                          : l.decision.setupHint}
+                      {decision.url && view?.decision?.presetId === selectedPreset.id
+                        ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
+                        : l.decision.setupHint}
                     </p>
                   )}
                 </>

@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import {
@@ -138,11 +138,138 @@ function findBinaryRecursive(dir: string, targetName: string): string | undefine
   return undefined;
 }
 
-async function downloadFile(url: string, dest: string, signal: AbortSignal): Promise<void> {
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+async function downloadFile(
+  url: string,
+  dest: string,
+  signal: AbortSignal,
+  onProgress?: (received: number, total: number) => void,
+): Promise<void> {
   const timeout = AbortSignal.timeout(180_000);
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.any([signal, timeout]) });
   if (!res.ok || !res.body) throw new Error(`Failed to download ${url} (HTTP ${res.status})`);
-  await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(dest), { signal });
+  const total = Number(res.headers.get('content-length') ?? 0) || 0;
+  let received = 0;
+  let lastEmit = 0;
+  const meter = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      received += chunk.length;
+      const now = Date.now();
+      if (onProgress && (now - lastEmit >= 150 || (total > 0 && received >= total))) {
+        lastEmit = now;
+        onProgress(received, total);
+      }
+      cb(null, chunk);
+    },
+  });
+  await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), meter, createWriteStream(dest), { signal });
+  if (onProgress) onProgress(received, total || received);
+}
+
+/**
+ * Pulls a model from `ollaya`, preferring the Ollama-compatible streaming HTTP `/api/pull`
+ * endpoint for exact byte-level progress and falling back to `ollaya pull` CLI output parsing.
+ */
+async function pullModelWithProgress(
+  url: string,
+  bin: string,
+  repo: string,
+  root: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  onProgress: (ratio: number | undefined, detail: string) => void,
+): Promise<void> {
+  const pullTimeout = AbortSignal.timeout(600_000);
+  const combined = AbortSignal.any([signal, pullTimeout]);
+  try {
+    const res = await fetch(`${url}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: repo, stream: true }),
+      signal: combined,
+    });
+    if (res.ok && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl = buf.indexOf('\n');
+        while (nl !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (line) {
+            try {
+              const ev = JSON.parse(line) as { status?: string; total?: number; completed?: number; error?: string };
+              if (ev.error) throw new Error(ev.error);
+              if (typeof ev.total === 'number' && ev.total > 0 && typeof ev.completed === 'number') {
+                const ratio = Math.min(1, Math.max(0, ev.completed / ev.total));
+                onProgress(ratio, `${formatBytes(ev.completed)} / ${formatBytes(ev.total)}`);
+              } else if (ev.status) {
+                onProgress(undefined, ev.status);
+              }
+            } catch (e) {
+              if (e instanceof SyntaxError) {
+                /* ignore partial/non-JSON line */
+              } else {
+                throw e;
+              }
+            }
+          }
+          nl = buf.indexOf('\n');
+        }
+      }
+      return;
+    }
+    if (res.status !== 404 && res.status !== 405) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`ollaya /api/pull returned HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+    }
+  } catch (err) {
+    if (signal.aborted) throw err;
+    // Only fall back to CLI when /api/pull is unsupported; rethrow real pull errors.
+    if (err instanceof Error && err.message.startsWith('ollaya /api/pull returned')) throw err;
+    if (err instanceof Error && !/fetch failed|ECONNREFUSED|404|405/i.test(err.message)) throw err;
+  }
+
+  // Fallback: run `ollaya pull <repo>` and parse percentage markers from stdout/stderr.
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(bin, ['pull', repo], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const onAbort = () => {
+      if (child.exitCode === null) child.kill('SIGTERM');
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    let tail = '';
+    const onData = (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      tail = (tail + text).slice(-400);
+      const match = /(\d{1,3})%/.exec(text);
+      if (match) {
+        const pct = Math.min(100, Math.max(0, Number(match[1])));
+        onProgress(pct / 100, `${pct}%`);
+      }
+    };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+    child.on('error', (e) => {
+      signal.removeEventListener('abort', onAbort);
+      reject(e);
+    });
+    child.on('exit', (code) => {
+      signal.removeEventListener('abort', onAbort);
+      if (signal.aborted) reject(new Error('Setup cancelled'));
+      else if (code === 0) resolve();
+      else reject(new Error(`ollaya pull failed (code ${code})${tail.trim() ? `: ${tail.trim().slice(-160)}` : ''}`));
+    });
+  });
 }
 
 async function extractArchive(
@@ -257,6 +384,7 @@ export class DecisionModelManager {
       status: 'installing',
       presetId,
       model: preset.repo,
+      progress: 2,
       message: `Checking ollaya runtime for ${preset.name}…`,
     };
 
@@ -297,27 +425,55 @@ export class DecisionModelManager {
       );
     }
 
-    const downloadAndExtract = async (item: OllayaArchive, label: string) => {
+    const downloadAndExtract = async (item: OllayaArchive, label: string, startPct: number, endPct: number) => {
+      const dlEnd = Math.max(startPct + 1, endPct - 2);
       this.state = {
         status: 'installing',
         presetId: preset.id,
         model: preset.repo,
+        progress: startPct,
         message: label,
       };
       const tmpArchive = join(root, `${item.filename}.${myRun}.tmp`);
       try {
-        await downloadFile(`${OLLAYA_RELEASE_BASE}/${item.filename}`, tmpArchive, signal);
+        await downloadFile(`${OLLAYA_RELEASE_BASE}/${item.filename}`, tmpArchive, signal, (received, total) => {
+          if (this.runId !== myRun || signal.aborted) return;
+          const ratio = total > 0 ? Math.min(1, received / total) : 0;
+          const pct = Math.round(startPct + ratio * (dlEnd - startPct));
+          const sizeNote = total > 0 ? ` (${formatBytes(received)} / ${formatBytes(total)})` : ` (${formatBytes(received)})`;
+          this.state = {
+            status: 'installing',
+            presetId: preset.id,
+            model: preset.repo,
+            progress: pct,
+            message: `${label}${sizeNote}`,
+          };
+        });
         if (this.runId !== myRun || signal.aborted) throw new Error('Setup cancelled');
+        this.state = {
+          status: 'installing',
+          presetId: preset.id,
+          model: preset.repo,
+          progress: dlEnd,
+          message: `Extracting ${item.filename}…`,
+        };
         await extractArchive(tmpArchive, item.archive, installDir, signal);
+        this.state = {
+          status: 'installing',
+          presetId: preset.id,
+          model: preset.repo,
+          progress: endPct,
+          message: `Extracted ${item.filename}`,
+        };
       } finally {
         rmSync(tmpArchive, { force: true });
       }
     };
 
-    await downloadAndExtract(asset.base, `Downloading ollaya ${OLLAYA_RELEASE_TAG} (${asset.gpuLabel})…`);
+    await downloadAndExtract(asset.base, `Downloading ollaya ${OLLAYA_RELEASE_TAG} (${asset.gpuLabel})…`, 4, asset.addon ? 26 : 36);
     if (asset.addon) {
       // GPU runtime overlay (e.g. MLX Metal / CUDA / ROCm); non-fatal if unavailable so CPU fallback still works.
-      await downloadAndExtract(asset.addon, `Downloading ${asset.gpuLabel} runtime overlay…`).catch((err: unknown) => {
+      await downloadAndExtract(asset.addon, `Downloading ${asset.gpuLabel} runtime overlay…`, 27, 38).catch((err: unknown) => {
         if (signal.aborted || this.runId !== myRun) throw err;
         console.warn('[decision-setup] GPU overlay download skipped:', (err as Error).message);
       });
@@ -352,6 +508,7 @@ export class DecisionModelManager {
       presetId: preset.id,
       url,
       model: preset.repo,
+      progress: 40,
       message: `Starting ollaya daemon (${gpuLabel}) on ${url}…`,
     };
 
@@ -381,9 +538,23 @@ export class DecisionModelManager {
         presetId: preset.id,
         url,
         model: preset.repo,
+        progress: 45,
         message: `Pulling ${preset.repo}…`,
       };
-      await execFileAsync(bin, ['pull', preset.repo], { cwd: root, env, timeout: 300_000, signal });
+      let lastPullPct = 45;
+      await pullModelWithProgress(url, bin, preset.repo, root, env, signal, (ratio, detail) => {
+        if (this.runId !== myRun || signal.aborted) return;
+        const pct = ratio !== undefined ? Math.max(lastPullPct, Math.round(45 + ratio * 53)) : lastPullPct;
+        lastPullPct = pct;
+        this.state = {
+          status: 'starting',
+          presetId: preset.id,
+          url,
+          model: preset.repo,
+          progress: pct,
+          message: `Pulling ${preset.repo}… ${detail}`,
+        };
+      });
     } catch (err) {
       if (child.exitCode === null) child.kill('SIGTERM');
       const tail = stderrChunks.join('').trim().slice(-240);
@@ -410,6 +581,7 @@ export class DecisionModelManager {
       presetId: preset.id,
       url,
       model: preset.repo,
+      progress: 100,
       message: `Connected to ${preset.name} via ollaya (${gpuLabel}) on ${url}`,
     };
   }

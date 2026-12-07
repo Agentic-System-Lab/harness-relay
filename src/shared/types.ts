@@ -5074,6 +5074,8 @@ export interface DecisionSetupStatus {
   presetId?: DecisionPresetId;
   url?: string;
   model?: string;
+  /** Overall installation & startup progress percentage (0–100). */
+  progress?: number;
   message?: string;
   error?: string;
   hardware?: DecisionHardwareInfo;
