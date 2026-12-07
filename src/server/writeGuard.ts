@@ -2,7 +2,20 @@ import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { CheckList } from '../shared/types';
 import { compilePattern, hasTextSet, isProtected, protectedPatterns, type CompiledPattern } from '../shared/checks';
-import { coverPaths, PROTECTED_PATHS_MAX, scanTree, scanTreeSync, type ScanJudge, type TreeScan } from './treeScan';
+import {
+  coverAll,
+  coverAllSync,
+  insideAny,
+  protectedPathsMax,
+  scanTree,
+  scanTreeSync,
+  type Cover,
+  type CoverList,
+  type ScanJudge,
+  type TreeScan,
+  type Unseen,
+  unseen,
+} from './treeScan';
 
 /**
  * The team checks' protected paths, for a CLI to refuse writing them before it happens (each adapter in
@@ -19,12 +32,17 @@ export interface WriteGuard {
   patterns: string[];
   /**
    * What they match in the working directories when the turn starts, and the folders the walk did not read
-   * (protected whole), as `coverPaths()` gives them: worked out for the turn without holding the event loop
-   * (`scanGuard()`), else by `guardedNow()` itself.
+   * (protected whole), at most as many as a run's sandbox is told (`PROTECTED_PATHS.guard`): worked out for the
+   * turn without holding the event loop (`scanGuard()`), else by `guardedNow()` itself.
    */
   named?: readonly string[];
-  /** The folders that walk did not read, for the user to be told. */
-  unread?: readonly string[];
+  /** The folders protected whole as that walk did not read them (among `named`), and why: for the user to be told. */
+  whole?: Unseen;
+  /**
+   * How many matches are not among `named`, past how many a run's sandbox is told: left to the patterns, for the
+   * CLIs whose rules take them, and to the checks once the team has answered; for the user to be told.
+   */
+  left?: number;
 }
 
 /**
@@ -124,18 +142,40 @@ function judgeGuard(root: string, patterns: CompiledPattern[]): ScanJudge {
   return (e, path) => {
     if (!path.startsWith(prefix)) return 'pass';
     const rel = slash ? path.slice(prefix.length).split(sep).join('/') : path.slice(prefix.length);
-    if (isProtected(rel, patterns)) return exists(path) ? 'name' : 'pass';
+    // A link that leads nowhere is no match: a sandbox would put a stand-in at its target.
+    if (isProtected(rel, patterns)) return !e.isSymbolicLink() || exists(path) ? 'name' : 'pass';
     return e.isDirectory() && !SKIP.has(e.name) ? 'enter' : 'pass';
   };
 }
 
-function guardPaths(g: WriteGuard, scans: { root: string; scan: TreeScan }[]): WriteGuard {
+/** What a guard's walks are covered as: the folders not read, then the matches, each their own way (`guardOf()`). */
+function guardLists(scans: { root: string; scan: TreeScan }[]): { notRead: CoverList[]; matches: CoverList[] } {
+  return {
+    notRead: scans.map(({ root, scan }) => ({ root, paths: [...scan.unread, ...scan.unreadable] })),
+    // A match is kept as it is, a path a rule would read as a pattern too: each CLI's rules leave that one to the
+    // pattern's own glob, as before, and never its folder whole, which the team works in. None inside another.
+    matches: scans.map(({ root, scan }) => ({ root, paths: scan.named, literal: scan.named })),
+  };
+}
+
+/**
+ * The guard with its walks' results: the folders not read protected whole first (taken whole together when they
+ * are too many), then as many matches as the rest of what a run's sandbox is told allows, by name; the matches
+ * left over are counted (`left`), never taken whole: the team works beside them.
+ */
+function guardOf(g: WriteGuard, scans: { root: string; scan: TreeScan }[], notRead: Cover, matches: Cover): WriteGuard {
+  const max = protectedPathsMax().guard;
+  const whole = new Set(notRead.paths);
+  const names = matches.paths.filter((p) => !insideAny(whole, p));
+  const room = Math.max(0, max - notRead.paths.length);
   return {
     ...g,
-    // A match whose path a rule would read as a pattern stays as it is: each CLI's rules leave it to the pattern's own
-    // glob, as before; never its folder whole, which the team works in. A folder not read is protected whole.
-    named: scans.flatMap(({ root, scan }) => coverPaths(root, [...scan.named, ...scan.unread], PROTECTED_PATHS_MAX, scan.named)),
-    unread: scans.flatMap(({ scan }) => scan.unread),
+    named: [...notRead.paths, ...names.slice(0, room)],
+    whole: unseen(
+      scans.map(({ scan }) => scan),
+      notRead,
+    ),
+    left: Math.max(0, names.length - room),
   };
 }
 
@@ -143,13 +183,14 @@ function guardPaths(g: WriteGuard, scans: { root: string; scan: TreeScan }[]): W
  * The guard with what it matches in its working directories now (`named`), as absolute real paths (a matching
  * folder, not what is under it), for a CLI whose rules take only literal paths: a path made after this (a new
  * `x.pem`) is not among them, nor a link that leads nowhere (a sandbox would put a stand-in at its target).
- * Every folder read but `SKIP`'s, at any depth, or protected whole when the walk could not read it (`unread`);
+ * Every folder read but `SKIP`'s, at any depth, or protected whole when the walk could not read it (`whole`);
  * without holding the event loop. Once for a turn.
  */
 export async function scanGuard(g: WriteGuard): Promise<WriteGuard> {
   const patterns = compiled(g);
   const scans = await Promise.all(realDirs(g).map(async (root) => ({ root, scan: await scanTree(root, judgeGuard(root, patterns)) })));
-  return guardPaths(g, scans);
+  const { notRead, matches } = guardLists(scans);
+  return guardOf(g, scans, await coverAll(notRead, protectedPathsMax().guard), await coverAll(matches, Infinity));
 }
 
 /** What `guardedNow()` worked out itself for a guard `scanGuard()` had not: a turn asks for it more than once. */
@@ -164,12 +205,9 @@ export function guardedNow(g: WriteGuard): string[] {
   const known = found.get(g);
   if (known) return known;
   const patterns = compiled(g);
-  const out = [
-    ...(guardPaths(
-      g,
-      realDirs(g).map((root) => ({ root, scan: scanTreeSync(root, judgeGuard(root, patterns)) })),
-    ).named ?? []),
-  ];
+  const scans = realDirs(g).map((root) => ({ root, scan: scanTreeSync(root, judgeGuard(root, patterns)) }));
+  const { notRead, matches } = guardLists(scans);
+  const out = [...(guardOf(g, scans, coverAllSync(notRead, protectedPathsMax().guard), coverAllSync(matches, Infinity)).named ?? [])];
   found.set(g, out);
   return out;
 }

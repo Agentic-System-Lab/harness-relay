@@ -404,9 +404,11 @@ def folder_reach(within_limits: Bool, read_ok: Bool, gone: Bool) -> ScanReach:
     case True{} False{} False{}:
       UnreadFolder{}
 
-# Whether an entry is protected: in a folder read, when its name matches (`named`) or when `coverPaths()`
-# took a folder holding it whole (`covered`: a path a rule would read as a pattern, or more than
-# `PROTECTED_PATHS_MAX`); in a folder not read, always, the folder being protected whole.
+# Whether an entry is protected: in a folder read, when its name matches (`named`) or when the covering
+# took a folder holding it whole (`covered`: a path a rule would read as a pattern, or more than a run's
+# sandbox is told, `PROTECTED_PATHS`), which the turn tells the user of (`unseen()`); in a folder not read,
+# always, the folder being protected whole. Nothing else is: no plain file of a folder read is kept from a
+# run unless the user is told the folder holding it is.
 def scan_protects(reach: ScanReach, matches: Bool, covered: Bool) -> Bool:
   match reach:
     case ReadFolder{}:

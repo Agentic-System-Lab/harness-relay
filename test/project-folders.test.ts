@@ -7,11 +7,20 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { withLang } from '../src/server/i18n';
-import { copyChatFiles, projectHead, projectRoot, secretFile, secretFilesIn, secretScan } from '../src/server/projectFolders';
-import { coveredBy, setTreeScanLimits } from '../src/server/treeScan';
+import {
+  copyChatFiles,
+  projectHead,
+  projectRoot,
+  secretFile,
+  secretFilesIn,
+  secretScan,
+  secretScanPaths,
+  type SecretScan,
+} from '../src/server/projectFolders';
+import { coverPaths, coveredBy, protectedPathsMax, setTreeScanLimits } from '../src/server/treeScan';
 import { createWorktree, setRepoStore, settleWorkspace } from '../src/server/workspace';
 import { slow } from './timeouts';
 
@@ -173,9 +182,10 @@ describe('a project’s folder', () => {
       const [scan, again] = await Promise.all([secretScan(root), secretScan(root)]);
       expect(again).toBe(scan);
       expect(scan.unread).toEqual([]);
-      expect(scan.paths.sort()).toEqual([join(deep, '.env'), join(root, 'z-server', '.env'), join(root, 'src', 'pages')].sort());
+      expect(scan.unreadable).toEqual([]);
+      expect(covered(scan).sort()).toEqual([join(deep, '.env'), join(root, 'z-server', '.env'), join(root, 'src', 'pages')].sort());
       expect(scan.envFiles.sort()).toEqual([join(deep, '.env'), join(root, 'z-server', '.env')].sort());
-      expect(secretFilesIn(root).sort()).toEqual(scan.paths.sort());
+      expect(secretFilesIn(root).sort()).toEqual(covered(scan).sort());
       // Past the walk's limits (here once the root is read), what it did not read is protected whole: none left out.
       setTreeScanLimits({ entries: 3 });
       try {
@@ -186,7 +196,7 @@ describe('a project’s folder', () => {
           join(root, 'z-server', '.env'),
           join(root, 'src', 'pages', '[projectId]', 'api-keys.tsx'),
         ]) {
-          expect(coveredBy(cut.paths, path)).toBe(true);
+          expect(coveredBy(covered(cut), path)).toBe(true);
         }
       } finally {
         setTreeScanLimits();
@@ -199,10 +209,32 @@ describe('a project’s folder', () => {
     mkdirSync(join(root, 'node_modules', 'x'), { recursive: true });
     writeFileSync(join(root, 'node_modules', 'x', 'index.js'), '');
     writeFileSync(join(root, '.env'), 'X=1\n');
-    expect((await secretScan(root, true)).paths.sort()).toEqual([join(root, '.env'), join(root, 'node_modules')].sort());
-    expect((await secretScan(root)).paths).toEqual([join(root, '.env')]);
+    expect(covered(await secretScan(root, true)).sort()).toEqual([join(root, '.env'), join(root, 'node_modules')].sort());
+    expect(covered(await secretScan(root))).toEqual([join(root, '.env')]);
+  });
+
+  it('protects a folder named for secrets whole, and still finds the .env files in it, whose values are blanked', async () => {
+    mkdirSync(join(root, 'secrets', 'db'), { recursive: true });
+    writeFileSync(join(root, 'secrets', 'db', '.env'), 'X=1\n');
+    mkdirSync(join(root, 'credentials-service'));
+    writeFileSync(join(root, 'credentials-service', '.env.local'), 'X=2\n');
+    writeFileSync(join(root, 'credentials-service', '.env.example'), 'X=\n');
+    const scan = await secretScan(root);
+    expect(covered(scan).sort()).toEqual([join(root, 'credentials-service'), join(root, 'secrets')].sort());
+    expect(scan.envFiles.sort()).toEqual([join(root, 'credentials-service', '.env.local'), join(root, 'secrets', 'db', '.env')].sort());
+  });
+
+  it('spells a folder one way for the walks it shares, whatever way it was given', async () => {
+    writeFileSync(join(root, '.env'), 'X=1\n');
+    const [a, b] = await Promise.all([secretScan(root), secretScan(join(root, 'x', '..') + sep)]);
+    expect(b).toBe(a);
   });
 });
+
+/** What a run is kept from for a folder's scan (`coverPaths()` of it, as `projectDenials()` covers it). */
+function covered(scan: SecretScan): string[] {
+  return coverPaths(root, secretScanPaths(scan), protectedPathsMax().secrets).paths;
+}
 
 describe('names', () => {
   it('knows a secret file by its name, narrower than every dotfile', () => {

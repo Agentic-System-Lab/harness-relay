@@ -179,6 +179,9 @@ export function runForAgent(name: string, run: FixedCommandRun, how: 'tried' | '
     : `Ran the fixed command "${name}" once: ${line}`;
 }
 
+/** Why folders are kept from a turn whole (`Unseen` in `treeScan.ts`). */
+type WholeWhy = { large: boolean; unreadable: boolean; folded: boolean };
+
 const zhTW = {
   jobs: {
     stopped: '在結束前被停止。',
@@ -1580,10 +1583,24 @@ const zhTW = {
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
-  secretsUnread: (n: number, some: string[]) =>
-    `資料夾太大，沒能逐一檢查其中有沒有機密檔：這一輪讀不到這 ${n.toLocaleString('zh-TW')} 個沒檢查完的資料夾（${some.join('、')}${n > some.length ? '…' : ''}）。`,
-  guardUnread: (n: number, some: string[]) =>
-    `工作資料夾太大，沒能逐一找出團隊檢查的受保護路徑：這一輪不能寫入這 ${n.toLocaleString('zh-TW')} 個沒檢查完的資料夾（${some.join('、')}${n > some.length ? '…' : ''}）。`,
+  secretsWhole: (n: number, some: string[], why: WholeWhy) =>
+    `這一輪完全讀不到專案裡的 ${n.toLocaleString('zh-TW')} 個資料夾（${some.join('、')}${n > some.length ? '…' : ''}）：${[
+      why.large ? '資料夾太大，沒能逐一找出其中的機密檔' : '',
+      why.unreadable ? 'Harness Relay 打不開其中一些資料夾' : '',
+      why.folded ? '有些資料夾裡的機密檔沒辦法逐一交給沙箱（路徑含 [、* 或 ?，或這類檔案太多），只好整個擋住' : '',
+    ]
+      .filter(Boolean)
+      .join('；')}。`,
+  guardWhole: (n: number, some: string[], why: WholeWhy) =>
+    `這一輪不能寫入 ${n.toLocaleString('zh-TW')} 個資料夾（${some.join('、')}${n > some.length ? '…' : ''}）：${[
+      why.large ? '資料夾太大，沒能逐一找出團隊檢查的受保護路徑' : '',
+      why.unreadable ? 'Harness Relay 打不開其中一些資料夾來找團隊檢查的受保護路徑' : '',
+      why.folded ? '沒檢查完的資料夾太多，只好連同上層資料夾一起擋住' : '',
+    ]
+      .filter(Boolean)
+      .join('；')}。`,
+  guardLeft: (m: number) =>
+    `團隊檢查保護的檔案中，有 ${m.toLocaleString('zh-TW')} 個超過這一輪的沙箱能逐一指名的數量：能用路徑樣式的 CLI 仍會拒絕寫入，其餘的改動在團隊回答後的檢查裡一樣會被找出來。`,
   projectRootSet: '這個專案已經有資料夾了',
   projectShared: (n: number) => `分享到專案：${n} 個檔案`,
   projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
@@ -3338,10 +3355,26 @@ const en: ServerMessages = {
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>
     `The chat’s folder is too big to copy into the project (at most ${files.toLocaleString('en')} files)`,
-  secretsUnread: (n: number, some: string[]) =>
-    `A folder was too large to look through for secret files: this turn cannot read the ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} not looked through (${some.join(', ')}${n > some.length ? '…' : ''}).`,
-  guardUnread: (n: number, some: string[]) =>
-    `A working directory was too large to look through for the team checks' protected paths: this turn cannot write in the ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} not looked through (${some.join(', ')}${n > some.length ? '…' : ''}).`,
+  secretsWhole: (n: number, some: string[], why: WholeWhy) =>
+    `This turn cannot read ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} of the project at all (${some.join(', ')}${n > some.length ? '…' : ''}): ${[
+      why.large ? 'they were too large to look through for secret files' : '',
+      why.unreadable ? 'Harness Relay could not open some of them' : '',
+      why.folded
+        ? 'some hold secret files a sandbox cannot be told of one by one (a path holding [, * or ?, or too many such files), so the folder is kept whole'
+        : '',
+    ]
+      .filter(Boolean)
+      .join('; ')}.`,
+  guardWhole: (n: number, some: string[], why: WholeWhy) =>
+    `This turn cannot write in ${n.toLocaleString('en')} ${n === 1 ? 'folder' : 'folders'} (${some.join(', ')}${n > some.length ? '…' : ''}): ${[
+      why.large ? "they were too large to look through for the team checks' protected paths" : '',
+      why.unreadable ? "Harness Relay could not open some of them to look for the team checks' protected paths" : '',
+      why.folded ? 'too many folders were left unread to name one by one, so the folders above them are kept whole' : '',
+    ]
+      .filter(Boolean)
+      .join('; ')}.`,
+  guardLeft: (m: number) =>
+    `The team checks protect ${m.toLocaleString('en')} more ${m === 1 ? 'file' : 'files'} than this turn's sandbox can be told of by name: a CLI that takes the protected paths as patterns still refuses writing them, and any change to the others is still found by the checks once the team has answered.`,
   projectRootSet: 'This project has a folder already',
   projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
   projectSecretName: (path: string) => `${path}: its name says it holds secrets`,

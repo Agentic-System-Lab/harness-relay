@@ -125,6 +125,22 @@ function startsJob(
 const cardOf = (msg: ChatMessage | undefined) => msg?.parts.find((p): p is JobPart => p.type === 'job');
 
 describe('background jobs in a conversation', () => {
+  it('starts no job for a turn that ended meanwhile (stopped, or done while the project was looked through)', async () => {
+    const grants = fakeGateway();
+    const { runs } = standInJobs();
+    settings.setJobs(true);
+    const conv = solo();
+    let jobs: NonNullable<ReturnType<typeof fakeGateway>[number]['ctx']['jobs']> | undefined;
+    fake.inTurn = async () => {
+      jobs ??= grants.at(-1)!.ctx.jobs;
+    };
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    await expect(jobs!.start({ name: 'late', command: 'x', timeoutMin: 5, wake: true })).rejects.toThrow(/turn has ended/);
+    expect(runs).toHaveLength(0);
+    expect(cardOf(firstReply(conv))).toBeUndefined();
+  });
+
   it('gives the job tools only while the tool library has them on, in a chat that may edit files', async () => {
     const grants = fakeGateway();
     standInJobs();

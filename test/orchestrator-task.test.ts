@@ -660,13 +660,18 @@ describe('a project’s folder in team runs', () => {
           .flatMap((m) => m.parts)
           .flatMap((p) => (p.type === 'notice' ? [p.text] : []));
 
-      await orchestrator.send(chat.id, '@Alice write the rules');
+      await withLang('en', () => orchestrator.send(chat.id, '@Alice write the rules'));
       await finish(chat.id);
       const first = calls.filter((c) => c.name === 'Alice').at(-1)!;
-      // Six folders down, and one a rule would read as a pattern through its nearest folder that is not.
+      // Six folders down, and one a rule would read as a pattern through its nearest folder that is not, which the
+      // user is told is kept whole, and why.
       expect(first.protectedPaths).toEqual(expect.arrayContaining([join(deep, '.env'), join(root, 'app')]));
       expect(first.protectedPaths!.some((p) => p.includes('['))).toBe(false);
-      expect(noticesOf()).toEqual([]);
+      expect(noticesOf()).toEqual([
+        expect.stringMatching(
+          /^This turn cannot read 1 folder of the project at all \(app\): some hold secret files a sandbox cannot be told/,
+        ),
+      ]);
 
       // A walk cut short: what it did not read is kept from the run whole, the deep secret with it, and the user is told.
       setTreeScanLimits({ entries: 2 });
@@ -679,14 +684,31 @@ describe('a project’s folder in team runs', () => {
       const second = calls.filter((c) => c.name === 'Alice').at(-1)!;
       expect(coveredBy(second.protectedPaths!, join(deep, '.env'))).toBe(true);
       expect(coveredBy(second.protectedPaths!, join(root, 'app', '[id]', 'api-key.ts'))).toBe(true);
-      // The folders named as the user knows them, from the project's folder.
-      expect(noticesOf().join('\n')).toMatch(
-        /too large to look through for secret files: this turn cannot read the \d+ folders? not looked through \((app|services|src)/,
+      // The folders named as the user knows them, from the project's folder, and why.
+      const told = noticesOf().slice(1).join('\n');
+      expect(told).toMatch(
+        /This turn cannot read \d+ folders? of the project at all \((app|services|src)[^)]*\): they were too large to look through/,
       );
-      expect(noticesOf().join('\n')).toMatch(
-        /too large to look through for the team checks' protected paths: this turn cannot write in the \d+ folders? not looked through \(src\)/,
+      expect(told).toMatch(
+        /This turn cannot write in \d+ folders? \(src\): they were too large to look through for the team checks' protected paths/,
       );
-      expect(noticesOf().join('\n')).not.toContain(root);
+      expect(told).not.toContain(root);
+      const afterCut = noticesOf().length;
+      expect(afterCut).toBe(3);
+
+      // Told once while it stays so: the same again says nothing new.
+      setTreeScanLimits({ entries: 2 });
+      try {
+        await withLang('en', () => orchestrator.send(chat.id, '@Alice and again'));
+        await finish(chat.id);
+      } finally {
+        setTreeScanLimits();
+      }
+      expect(noticesOf()).toHaveLength(afterCut);
+      // Walked whole again: only the folder kept whole for its pattern, told again as it changed; the guard's went.
+      await withLang('en', () => orchestrator.send(chat.id, '@Alice finish'));
+      await finish(chat.id);
+      expect(noticesOf().slice(afterCut)).toEqual([expect.stringMatching(/^This turn cannot read 1 folder of the project at all \(app\)/)]);
     },
   );
 

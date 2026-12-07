@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import type {
@@ -265,6 +265,7 @@ import {
   projectHead,
   projectRebaseHead,
   secretScan,
+  secretScanPaths,
   secretsInChange,
 } from './projectFolders';
 import { redactKeyFormats, redactValues } from './redact';
@@ -304,6 +305,7 @@ import { sameFolder, validateAgents, validateSettings } from './validate';
 import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
+import { coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
 
@@ -2202,6 +2204,7 @@ export class Orchestrator {
     place: { cwd: string; addDirs: string[] },
     run: { unattended: boolean; automation?: string },
     beforeCard: () => void,
+    turn: AbortSignal,
   ): GatewayJobs {
     const own = (id: string): JobPart => {
       const part = this.jobParts(conv).find((p) => p.id === id);
@@ -2215,6 +2218,8 @@ export class Orchestrator {
         // What it may not reach, the project's secret files found first (without holding the event loop).
         const where = await this.jobPlace(conv, place.cwd, place.addDirs);
         if (this.closing) throw stopping();
+        // The turn stopped or ended meanwhile: its reply is done, and nobody may be woken for a job of it.
+        if (turn.aborted) throw new JobRefused('This turn has ended: no background job can start from it now.');
         const job = this.jobs.start(
           {
             convId: conv.id,
@@ -2914,7 +2919,8 @@ export class Orchestrator {
     const taken = ops.slice(0, TASK_LIMITS.blocksPerReply);
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once.
     const shares = taken.flatMap((op) => (op.kind === 'share' ? [op.text] : []));
-    const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), await this.threadSecrets(conv, agent), msg.id);
+    const known = await this.threadSecrets(conv, agent);
+    const done = applyTaskOps(this.store, conv, agent, taken, Date.now(), known, msg.id);
     if (done?.actions.length) {
       this.addTaskActions(msg, done.groupId, done.name, done.actions);
       if (
@@ -3997,13 +4003,29 @@ export class Orchestrator {
     }
   }
 
+  /** The last notice of each kind a conversation's turns gave (`tellOnce()`). */
+  private told = new Map<string, string>();
+
+  /** A notice a turn gives only when it changed since the conversation's last one of its kind (none: it went). */
+  private tellOnce(convId: string, kind: string, text: string | undefined, notice: (text: string) => void): void {
+    const key = `${convId}\0${kind}`;
+    if (text === undefined) {
+      this.told.delete(key);
+      return;
+    }
+    if (this.told.get(key) === text) return;
+    this.told.set(key, text);
+    notice(text);
+  }
+
   /**
    * What a member's run may not read, beyond what every run may not (`agentProtectedReads()`): the other
    * conversations' worktrees (the other chats of a project work in theirs), and in its own project's folder the
-   * files whose names say they hold secrets, at any depth (`secretScan()`). `unread`: the folders the walks did not
-   * read, which are kept from it whole, for the user to be told.
+   * files whose names say they hold secrets, at any depth (`secretScan()`), at most as many as a run's sandbox is
+   * told (`PROTECTED_PATHS.secrets`, `coverAll()`). `whole`: the folders kept from it whole in place of what they
+   * hold (not read, or holding paths no sandbox can be told one by one), for the user to be told.
    */
-  private async projectDenials(conv: Conversation): Promise<{ paths: string[]; unread: string[] }> {
+  private async projectDenials(conv: Conversation): Promise<{ paths: string[]; whole: Unseen }> {
     const own = Object.values(conv.worktrees ?? {})
       .flat()
       .map((w) => w.path);
@@ -4026,15 +4048,21 @@ export class Orchestrator {
     } catch {
       // No worktrees yet.
     }
-    if (!root) return { paths: theirs, unread: [] };
+    if (!root) return { paths: theirs, whole: unseen([], { paths: [], folded: [] }) };
     const legacy = Object.values(conv.worktrees ?? {})
       .flat()
       .filter((w) => w.root === root && !isolatedProjectCheckout(root, w.path));
     // Its working directory is the project's folder alone (`giveProjectFolder()`): the walks of it and of old checkouts.
-    const [inRoot, ...old] = await Promise.all([secretScan(root), ...legacy.map((w) => secretScan(w.path, true))]);
+    const scans = await Promise.all([secretScan(root), ...legacy.map((w) => secretScan(w.path, true))]);
+    const roots = [root, ...legacy.map((w) => w.path)];
+    // One budget for them all: a run's sandbox is told so many paths at most.
+    const cover = await coverAll(
+      scans.map((scan, i) => ({ root: resolve(roots[i]!), paths: secretScanPaths(scan) })),
+      protectedPathsMax().secrets,
+    );
     return {
-      paths: [...theirs, ...projectGitPaths(root), ...inRoot!.paths, ...legacy.flatMap((w, i) => [join(w.path, '.git'), ...old[i]!.paths])],
-      unread: [inRoot!, ...old].flatMap((scan) => scan.unread),
+      paths: [...theirs, ...projectGitPaths(root), ...legacy.map((w) => join(w.path, '.git')), ...cover.paths],
+      whole: unseen(scans, cover),
     };
   }
 
@@ -8625,15 +8653,36 @@ export class Orchestrator {
       // (None on Windows, as the runs' other protected paths: no sandbox there reads them.)
       const denial = conv.settings.permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv);
       const denied = denial?.paths ?? [];
-      // A folder too large to look through for secrets is kept from the run whole: the user is told which.
-      if (denial?.unread.length && repair === undefined)
-        notice(t().secretsUnread(denial.unread.length, shownIn(denial.unread.slice(0, 3), [projectFolderOf(this.store, conv) ?? cwd])));
-      // The team's protected paths as names, for a CLI whose rules take no pattern: a folder too large to look through
-      // is protected whole, and the user told which.
+      // A folder kept from the run whole in place of what it holds (not looked through, or holding secret files no
+      // sandbox can be told one by one): the user is told which and why, once while it stays so.
+      const secretsWhole = denial?.whole.paths ?? [];
+      // The team's protected paths as names, for a CLI whose rules take no pattern: a folder not looked through is
+      // protected whole, and matches past what a sandbox is told are left to the patterns and the checks; told too.
       const guarded = await guardOf(conv.settings.checks, [cwd, ...addDirs]);
-      const unguarded = guarded.guard?.unread ?? [];
-      if (unguarded.length && repair === undefined)
-        notice(t().guardUnread(unguarded.length, shownIn(unguarded.slice(0, 3), [cwd, ...addDirs])));
+      const unguarded = guarded.guard?.whole;
+      if (repair === undefined) {
+        this.tellOnce(
+          conv.id,
+          'secrets',
+          secretsWhole.length
+            ? t().secretsWhole(
+                secretsWhole.length,
+                shownIn(secretsWhole.slice(0, 3), [projectFolderOf(this.store, conv) ?? cwd]),
+                denial!.whole,
+              )
+            : undefined,
+          notice,
+        );
+        this.tellOnce(
+          conv.id,
+          'guard',
+          unguarded?.paths.length
+            ? t().guardWhole(unguarded.paths.length, shownIn(unguarded.paths.slice(0, 3), [cwd, ...addDirs]), unguarded)
+            : undefined,
+          notice,
+        );
+        this.tellOnce(conv.id, 'guard-left', guarded.guard?.left ? t().guardLeft(guarded.guard.left) : undefined, notice);
+      }
       // Over loopback HTTP for the CLIs that keep its token in memory (`GATEWAY_OVER_HTTP`), else the stdio
       // program; below full access, a CLI whose sandbox holds its MCP servers gets no stdio stand-in
       // (`GATEWAY_SANDBOXED_MCP`), and one with no HTTP way at all none (`GATEWAY_FULL_ACCESS_ONLY`).
@@ -8698,6 +8747,7 @@ export class Orchestrator {
                         () => {
                           textOpen = false;
                         },
+                        turnSignal,
                       ),
                     }
                   : {}),

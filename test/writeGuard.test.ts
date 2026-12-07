@@ -91,13 +91,18 @@ describe('write guard', () => {
       mkdirSync(join(dir, 'zz'));
       writeFileSync(join(dir, 'zz', 'last.pem'), 'x');
       const g = writeGuard({ protectedPaths: ['.env', '*.pem'] }, [dir], 'darwin')!;
-      const scanned = await scanGuard(g);
+      // Every one, given a budget that holds them (past it, they are counted: below).
+      setTreeScanLimits({ paths: { guard: 1_000 } });
+      const scanned = await scanGuard(g).finally(() => setTreeScanLimits());
       expect(scanned.named).toHaveLength(252);
       expect(scanned.named).toEqual(expect.arrayContaining([join(deep, '.env'), join(dir, 'zz', 'last.pem'), join(dir, 'k249.pem')]));
-      expect(scanned.unread).toEqual([]);
+      expect(scanned.whole!.paths).toEqual([]);
+      expect(scanned.left).toBe(0);
       // What the turn worked out is what every CLI's rules are given; the walk of its own finds the same.
       expect(guardedNow(scanned).sort()).toEqual([...scanned.named!].sort());
+      setTreeScanLimits({ paths: { guard: 1_000 } });
       expect(guardedNow(g).sort()).toEqual([...scanned.named!].sort());
+      setTreeScanLimits();
     },
     slow(60_000),
   );
@@ -114,11 +119,44 @@ describe('write guard', () => {
     setTreeScanLimits({ entries: 1 });
     try {
       const cut = await scanGuard(g);
-      expect(cut.unread!.length).toBeGreaterThan(0);
+      expect(cut.whole!.paths.length).toBeGreaterThan(0);
+      expect(cut.whole!.large).toBe(true);
       for (const path of [join(dir, 'app', '[id]', '.env'), join(dir, 'a', 'b', '.env')]) expect(coveredBy(cut.named!, path)).toBe(true);
     } finally {
       setTreeScanLimits();
     }
+  });
+
+  it('names past what a sandbox is told are left to the patterns and the checks, counted, never folders taken whole', async () => {
+    // A monorepo's tests beside its sources: the team works in those folders, which stay writable whatever the count.
+    for (let p = 0; p < 30; p++) {
+      mkdirSync(join(dir, 'packages', `p${p}`, 'src'), { recursive: true });
+      for (let i = 0; i < 5; i++) {
+        writeFileSync(join(dir, 'packages', `p${p}`, 'src', `m${i}.ts`), 'x');
+        writeFileSync(join(dir, 'packages', `p${p}`, 'src', `m${i}.test.ts`), 'x');
+      }
+    }
+    setTreeScanLimits({ paths: { guard: 40 } });
+    try {
+      const g = writeGuard({ protectedPaths: ['*.test.ts'] }, [dir], 'darwin')!;
+      for (const scanned of [await scanGuard(g), { ...g, named: guardedNow(g) }]) {
+        expect(scanned.named).toHaveLength(40);
+        for (const p of scanned.named!) expect(p).toMatch(/\.test\.ts$/);
+      }
+      const scanned = await scanGuard(g);
+      expect(scanned.left).toBe(110);
+      expect(scanned.whole!.paths).toEqual([]);
+    } finally {
+      setTreeScanLimits();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('names no link that leads nowhere, and a link that leads somewhere', async () => {
+    writeFileSync(join(dir, 'real.pem'), 'x');
+    symlinkSync(join(dir, 'real.pem'), join(dir, 'there.pem'));
+    symlinkSync(join(dir, 'gone'), join(dir, 'nowhere.pem'));
+    const g = writeGuard({ protectedPaths: ['*.pem'] }, [dir], 'darwin')!;
+    expect([...(await scanGuard(g)).named!].sort()).toEqual([join(dir, 'real.pem'), join(dir, 'there.pem')].sort());
   });
 
   it("gives sandbox-runtime's globs: the folder's own wildcards as sets of one, `**` in a name as `*`, no negated set, none too long", () => {

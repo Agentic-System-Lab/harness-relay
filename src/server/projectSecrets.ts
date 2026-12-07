@@ -13,9 +13,9 @@ import { secretsInEnv, secretsInEnvFile } from './redact';
 /**
  * How much of each `.env` file is read: past it, a file is read no further (a `.env` of 1 MB is not one); what
  * it holds there cannot be read by a run below full access either, the file being kept from it by name. `open`:
- * how many are read at once.
+ * how many are read at once, fewer than libuv's four threads, which the server's other file work needs too.
  */
-export const ENV_FILE_LIMITS = { bytes: 1024 * 1024, open: 16 };
+export const ENV_FILE_LIMITS = { bytes: 1024 * 1024, open: 3 };
 
 /**
  * A file an agent may have put there, read without trusting it nor holding the event loop: no link followed,

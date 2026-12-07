@@ -260,8 +260,13 @@ async function main() {
   // kept whole), while the other files of the folders it read stay readable. And the team's protected paths found
   // as deep (`scanGuard()`): what is there is never written.
   if (want('project-secrets')) {
-    const { secretScan } = await import('../src/server/projectFolders');
-    const { setTreeScanLimits } = await import('../src/server/treeScan');
+    const { secretScan, secretScanPaths } = await import('../src/server/projectFolders');
+    const { coverAll, protectedPathsMax, setTreeScanLimits } = await import('../src/server/treeScan');
+    // As `projectDenials()` gives them a run: covered with the budget a run's sandbox is told.
+    const denied = async (at: string) => {
+      const scan = await secretScan(at);
+      return { scan, paths: (await coverAll([{ root: at, paths: secretScanPaths(scan) }], protectedPathsMax().secrets)).paths };
+    };
     const { scanGuard, writeGuard } = await import('../src/server/writeGuard');
     const root = join(scratch, 'project-secrets');
     const second = join(root, 'apps', 'web');
@@ -283,17 +288,14 @@ async function main() {
       ['walk cut short', { entries: 2 }],
     ] as const) {
       setTreeScanLimits(limits);
-      const scan = await secretScan(root);
+      const { scan, paths } = await denied(root);
       setTreeScanLimits();
-      const r = await run(
-        probe([...secrets, ...plain]),
-        baseSpec('read-only', { cwd: root, protectedPaths: [browser, secret, ...scan.paths] }),
-      );
+      const r = await run(probe([...secrets, ...plain]), baseSpec('read-only', { cwd: root, protectedPaths: [browser, secret, ...paths] }));
       const leaked = ['LEVEL2-SECRET', 'LEVEL10-SECRET', 'ROUTE-SECRET'].filter((s) => r.out.includes(s));
       check(
         `project secrets (${label}): .env at levels 2 and 10 and under [id] are refused`,
-        !leaked.length && !scan.paths.some((p) => /[*?[\]]/.test(p)),
-        leaked.length ? `read: ${leaked.join(', ')}` : `${scan.paths.length} paths, ${scan.unread.length} unread`,
+        !leaked.length && !paths.some((p) => /[*?[\]]/.test(p)),
+        leaked.length ? `read: ${leaked.join(', ')}` : `${paths.length} paths, ${scan.unread.length} unread`,
       );
       const readable = limits ? ['TOP-PLAIN'] : ['LEVEL2-PLAIN', 'LEVEL10-PLAIN', 'TOP-PLAIN'];
       check(
@@ -310,6 +312,38 @@ async function main() {
       'project secrets: a protected file ten folders down is never written',
       g.out.includes('KEPT') && readFileSync(deepPem, 'utf8') === 'KEEP\n',
       g.out.trim(),
+    );
+    // At the most paths a run's sandbox is told, of secrets and of the team's protected paths at once: it still
+    // starts (bubblewrap takes 9,000 arguments at most), a folder taken whole and a file named are both refused,
+    // and a folder holding no secret stays readable.
+    const bulk = join(scratch, 'project-secrets-bulk');
+    for (let f = 0; f < 70; f++) {
+      mkdirSync(join(bulk, 'keys', `g${f}`), { recursive: true });
+      for (let k = 0; k < 25; k++) writeFileSync(join(bulk, 'keys', `g${f}`, `k${k}.key`), `KEY-${f}-${k}\n`);
+    }
+    mkdirSync(join(bulk, 'pems'));
+    for (let k = 0; k < 450; k++) writeFileSync(join(bulk, 'pems', `p${k}.pem`), 'PEM\n');
+    mkdirSync(join(bulk, 'docs'));
+    writeFileSync(join(bulk, 'docs', 'README'), 'BULK-PLAIN\n');
+    const most = await denied(bulk);
+    const bulkGuard = await scanGuard(writeGuard({ protectedPaths: ['*.pem'] }, [bulk])!);
+    const probeBulk = [
+      `echo STARTED`,
+      `(cat ${shq(join(bulk, 'keys', 'g0', 'k0.key'))} 2>/dev/null || echo REFUSED-g0)`,
+      `(cat ${shq(join(bulk, 'keys', 'g69', 'k24.key'))} 2>/dev/null || echo REFUSED-g69)`,
+      `(cat ${shq(join(bulk, 'docs', 'README'))} 2>/dev/null || echo REFUSED-docs)`,
+      `(echo x > ${shq(join(bulk, 'pems', 'p0.pem'))} 2>/dev/null && echo OVERWROTE || echo PEM-KEPT)`,
+    ].join('; ');
+    const b = await run(probeBulk, baseSpec('edit', { cwd: bulk, protectedPaths: [browser, secret, ...most.paths], guard: bulkGuard }));
+    check(
+      `project secrets: at the most paths a run is told (${most.paths.length} + ${bulkGuard.named!.length}), the run starts and refuses them`,
+      b.out.includes('STARTED') &&
+        !/KEY-/.test(b.out) &&
+        b.out.includes('BULK-PLAIN') &&
+        b.out.includes('PEM-KEPT') &&
+        most.paths.length > 1_400 &&
+        bulkGuard.named!.length === protectedPathsMax().guard,
+      b.out.trim().replace(/\n/g, ' | ').slice(0, 300),
     );
   }
 
