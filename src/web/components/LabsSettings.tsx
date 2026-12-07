@@ -364,8 +364,8 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                       {l.decision.presetHfLink}
                     </a>
                   </p>
-                  <div className="button-row">
-                    <button type="button" className="secondary" disabled={setupRunning || decisionBusy} onClick={() => void runSetup()}>
+                  <div className="labs-setup-actions">
+                    <button type="button" className="ghost" disabled={setupRunning || decisionBusy} onClick={() => void runSetup()}>
                       {setupRunning ? l.decision.setupBusy : l.decision.setupButton}
                     </button>
                     {setupStatus.status === 'ready' && (
@@ -374,57 +374,67 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                       </button>
                     )}
                   </div>
-                  <p className="muted small">{setupRunning && setupStatus.message ? setupStatus.message : l.decision.setupHint}</p>
+                  <p className="muted small">
+                    {setupRunning && setupStatus.message
+                      ? setupStatus.message
+                      : decision.url && view?.decision?.presetId === selectedPreset.id
+                        ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
+                        : l.decision.setupHint}
+                  </p>
                 </>
               )}
 
-              <label htmlFor="labs-decision-url" className="small">
-                {l.decision.url}
-              </label>
-              <input
-                id="labs-decision-url"
-                value={decision.url}
-                placeholder={l.decision.urlPlaceholder}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(e) => setDecision((prev) => ({ ...prev, url: e.target.value }))}
-              />
-              <p className="muted small">{l.decision.urlHint}</p>
-
-              <label htmlFor="labs-decision-s1-model" className="small">
-                {l.decision.systemoneModel}
-              </label>
-              <input
-                id="labs-decision-s1-model"
-                value={decision.systemoneModel}
-                placeholder={l.decision.systemoneModelPlaceholder}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(e) => setDecision((prev) => ({ ...prev, systemoneModel: e.target.value }))}
-              />
-
-              <label htmlFor="labs-decision-apikey" className="small">
-                {l.decision.apiKey}
-              </label>
-              <input
-                id="labs-decision-apikey"
-                type="password"
-                value={decision.apiKey}
-                placeholder={
-                  view?.decision?.apiKeyMasked && !decision.clearApiKey ? l.decision.apiKeySaved(view.decision.apiKeyMasked) : ''
-                }
-                autoComplete="off"
-                onChange={(e) => setDecision((prev) => ({ ...prev, apiKey: e.target.value, clearApiKey: false }))}
-              />
-              {view?.decision?.apiKeyMasked && (
-                <label className="check-row small">
+              {decision.presetId === 'custom' && (
+                <>
+                  <label htmlFor="labs-decision-url" className="small">
+                    {l.decision.url}
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={decision.clearApiKey}
-                    onChange={(e) => setDecision((prev) => ({ ...prev, clearApiKey: e.target.checked, apiKey: '' }))}
+                    id="labs-decision-url"
+                    value={decision.url}
+                    placeholder={l.decision.urlPlaceholder}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => setDecision((prev) => ({ ...prev, url: e.target.value }))}
                   />
-                  <span>{l.decision.apiKeyClear}</span>
-                </label>
+                  <p className="muted small">{l.decision.urlHint}</p>
+
+                  <label htmlFor="labs-decision-s1-model" className="small">
+                    {l.decision.systemoneModel}
+                  </label>
+                  <input
+                    id="labs-decision-s1-model"
+                    value={decision.systemoneModel}
+                    placeholder={l.decision.systemoneModelPlaceholder}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => setDecision((prev) => ({ ...prev, systemoneModel: e.target.value }))}
+                  />
+
+                  <label htmlFor="labs-decision-apikey" className="small">
+                    {l.decision.apiKey}
+                  </label>
+                  <input
+                    id="labs-decision-apikey"
+                    type="password"
+                    value={decision.apiKey}
+                    placeholder={
+                      view?.decision?.apiKeyMasked && !decision.clearApiKey ? l.decision.apiKeySaved(view.decision.apiKeyMasked) : ''
+                    }
+                    autoComplete="off"
+                    onChange={(e) => setDecision((prev) => ({ ...prev, apiKey: e.target.value, clearApiKey: false }))}
+                  />
+                  {view?.decision?.apiKeyMasked && (
+                    <label className="check-row small">
+                      <input
+                        type="checkbox"
+                        checked={decision.clearApiKey}
+                        onChange={(e) => setDecision((prev) => ({ ...prev, clearApiKey: e.target.checked, apiKey: '' }))}
+                      />
+                      <span>{l.decision.apiKeyClear}</span>
+                    </label>
+                  )}
+                </>
               )}
 
               <label htmlFor="labs-decision-confidence" className="small">
@@ -475,7 +485,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
             {decision.backend === 'systemone' && (
               <button
                 type="button"
-                className="secondary"
+                className="ghost"
                 onClick={() => void testConnection()}
                 disabled={!decDraft.settings || testing || decisionBusy}
               >

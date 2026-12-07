@@ -12670,6 +12670,13 @@ a.share-action {
   gap: 8px;
   margin-top: 4px;
 }
+.labs-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0;
+}
 .labs-model .check-row {
   align-items: flex-start;
   line-height: 1.45;
