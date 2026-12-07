@@ -450,7 +450,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                             {l.decision.setupStop}
                           </button>
                         )}
-                        {!setupRunning && setupStatus.runtimeInstalled && (
+                        {!setupRunning && setupStatus.status !== 'ready' && setupStatus.runtimeInstalled && (
                           <button type="button" className="ghost" disabled={decisionBusy} onClick={() => void uninstallRuntime()}>
                             {l.decision.uninstallOllaya}
                           </button>

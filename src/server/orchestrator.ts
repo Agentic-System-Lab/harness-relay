@@ -5179,6 +5179,25 @@ export class Orchestrator {
    * could not run now (its CLI or account unavailable, out of its limits), as a design finds it: the
    * summary then goes as before, to the team the lead agent designs.
    */
+  /**
+   * Builds the lead member alone synchronously (0ms) for the Decision Model `firstQuestion`
+   * fast-path, avoiding `planner.context()`'s multi-second full CLI/account/MCP probe on the
+   * HTTP request path.
+   */
+  private fastLeadMember(conv: Conversation): AgentConfig | undefined {
+    if (conv.agents.length || pendingPlan(conv.messages)) return undefined;
+    const lead = this.settings.lead;
+    return {
+      id: randomUUID(),
+      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      provider: lead.provider,
+      role: t().leadAloneRole,
+      ...(lead.model ? { model: lead.model } : {}),
+      ...(lead.effort ? { effort: lead.effort } : {}),
+      ...(lead.account ? { account: lead.account } : {}),
+    };
+  }
+
   async leadAlone(conv: Conversation, { ignoreBusy = false }: { ignoreBusy?: boolean } = {}): Promise<AgentConfig | undefined> {
     if (conv.agents.length || pendingPlan(conv.messages) || (!ignoreBusy && this.isBusy(conv.id))) return undefined;
     const lead = this.settings.lead;
@@ -5304,11 +5323,7 @@ export class Orchestrator {
         }
         if (this.closing) throw new HttpError(503, t().shuttingDown);
         if (firstDecision === 'lead_alone') {
-          const fastSole = await this.leadAlone(conv, { ignoreBusy: true });
-          if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
-            throw new HttpError(404, t().conversationNotFound);
-          }
-          if (this.closing) throw new HttpError(503, t().shuttingDown);
+          const fastSole = this.fastLeadMember(conv);
           if (fastSole) {
             sole = fastSole;
             only = [fastSole];
