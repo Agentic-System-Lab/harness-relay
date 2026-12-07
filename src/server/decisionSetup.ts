@@ -191,7 +191,7 @@ async function pullModelWithProgress(
     const res = await fetch(`${url}/api/pull`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: repo, stream: true }),
+      body: JSON.stringify({ model: repo, stream: true }),
       signal: combined,
     });
     if (res.ok && res.body) {
