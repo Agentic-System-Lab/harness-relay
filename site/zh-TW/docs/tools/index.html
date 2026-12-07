@@ -808,15 +808,16 @@
             <p>
               在<b>設定 → 進階 → 實驗室 → 決策模型</b>中，你可以在主導成員 CLI 前面加上一個非自回歸的 System 1 決策模型（<code>POST /v1/systemone</code>），以約 30–40ms 在<b>不影響回答品質</b>的前提下節省 token 與首字等待時間。所有決策點都採嚴格的<b>保守退回（fail-closed）</b>原則：只要信心度低於設定門檻（預設 <code>0.85</code>）、模型棄權（abstain）、發生錯誤或逾時，Harness Relay 會自動靜默退回原本的主導成員流程。因為 System 1 模型不生成自由文字，對話標題仍由主導成員產生。
             </p>
-            <p>你可以從內建的開源 Apache 2.0 決策模型清單中挑選並點選<b>一鍵安裝並連線</b>（於獨立 Python 虛擬環境安裝 <code>laya[serve]</code> 並在本機 <code>127.0.0.1</code> 啟動與自動連線），或連線到自架的 <code>ollaya</code> / <code>laya-server</code> / TypeSafe Jev 端點：</p>
+            <p>你可以從內建的開源 Apache 2.0 決策模型清單中挑選並點選<b>一鍵安裝並連線</b>（自動下載 <a href="https://github.com/ollaya-dev/ollaya"><code>ollaya</code></a> 單一執行檔、免裝 Python，自動拉取所選模型並在本機 <code>127.0.0.1</code> 啟動與連線），或連線到自架的 <code>laya-server</code> / TypeSafe Jev 端點：</p>
             <ul>
-              <li><b>Laya Multilingual</b>（<code>convaiinnovations/laya-multilingual</code>，mmBERT-base 322M、1024 ctx）— 支援 100+ 語言，只要對話包含中文或多語混合一律優先選這款。</li>
-              <li><b>Laya Typed Decisions</b>（<code>convaiinnovations/laya-typed-decisions</code>，ModernBERT-large 421M、1024 ctx）— 英文為主，特別針對 Agent 工作流決策、結構化多欄位分流與追蹤強化微調，且 context 比一般 Laya English 更長。</li>
-              <li><b>Laya English</b>（<code>convaiinnovations/laya</code>，ModernBERT-large 421M、512 ctx）— 通用英文分流與預判。</li>
-              <li><b>THX-01</b>（<code>doofz/THX-01</code>，322M）— 輕量本機／邊緣 SystemOne 模型。</li>
+              <li><b>Laya Multilingual</b>（<code>laya:multilingual</code>，mmBERT-base 322M、1024 ctx）— 支援 100+ 語言，只要對話包含中文或多語混合一律優先選這款，CPU / GPU 皆流暢。</li>
+              <li><b>Laya Auto Router</b>（<code>laya</code>）— 自動偵測文字語系並在 <code>laya:en</code> 與 <code>laya:multilingual</code> 間切換。</li>
+              <li><b>Laya English</b>（<code>laya:en</code>，ModernBERT-large 421M）— 通用英文分流與預判。</li>
+              <li><b>Winnow E4B</b>（<code>winnow:e4b</code>，4B）— 最高準確率（逼近 TypeSafe Jev），建議搭配 GPU（Metal/MLX、Vulkan 或 CUDA）使用。</li>
+              <li><b>Von</b>（<code>von</code>，ModernBERT 395M）— 超低延遲英文路由器（&lt;15ms）。</li>
             </ul>
             <p>
-              <b>硬體與 GPU 加速：</b>這四款都是輕量 Encoder 模型（322M–421M 參數，FP16 顯存不到 1 GB），支援跑在 NVIDIA GPU（CUDA，約 10–40ms）與 Apple Silicon（MPS）上，沒有獨立顯卡時也能直接在 CPU 本機流暢執行。
+              <b>免 Python 與跨平台 GPU 加速：</b><code>ollaya</code> 提供單一執行檔，支援 macOS Apple Silicon（Metal/MLX）、Windows（Vulkan 通吃 NVIDIA/AMD/Intel 顯卡或 CUDA）與 Linux（CUDA 或 CPU），模型權重直接由 Hugging Face 下載並經 SHA-256 驗證。
             </p>
             <p>以下六個決策點都可以個別開關：</p>
             <ul>

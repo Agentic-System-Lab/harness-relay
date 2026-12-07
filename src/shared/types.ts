@@ -5009,44 +5009,54 @@ export type DecisionGate = (typeof DECISION_GATES)[number];
 export const DEFAULT_DECISION_CONFIDENCE = 0.85;
 
 /**
- * Curated open-source System 1 decision models (Apache 2.0) compatible with `POST /v1/systemone`.
- * Users can pick one from Labs and run one-click local setup + connection, or choose `custom`.
+ * Curated open-source System 1 decision models (Apache 2.0) served locally via `ollaya`
+ * (`POST /v1/systemone`, zero Python required). Users can pick one from Labs and click
+ * "One-click setup & connect", or choose `custom` for any self-hosted/remote SystemOne server.
  */
 export const DECISION_MODEL_PRESETS = [
   {
     id: 'laya-multilingual',
     name: 'Laya Multilingual (mmBERT-base, 322M)',
-    repo: 'convaiinnovations/laya-multilingual',
+    repo: 'laya:multilingual',
     hfUrl: 'https://huggingface.co/convaiinnovations/laya-multilingual',
-    params: '322M',
+    params: '322M · CPU / GPU',
     languages: '100+ languages (incl. zh-TW / EN)',
     recommended: true,
   },
   {
+    id: 'laya-auto',
+    name: 'Laya Auto Router (EN + Multilingual)',
+    repo: 'laya',
+    hfUrl: 'https://huggingface.co/convaiinnovations/laya',
+    params: '322M–421M · CPU / GPU',
+    languages: 'Auto script router (EN + 100+ languages)',
+    recommended: false,
+  },
+  {
     id: 'laya-en',
     name: 'Laya English (ModernBERT-large, 421M)',
-    repo: 'convaiinnovations/laya',
+    repo: 'laya:en',
     hfUrl: 'https://huggingface.co/convaiinnovations/laya',
-    params: '421M',
+    params: '421M · CPU / GPU',
     languages: 'English',
     recommended: false,
   },
   {
-    id: 'laya-typed-decisions',
-    name: 'Laya Typed Decisions (ModernBERT-large, 421M)',
-    repo: 'convaiinnovations/laya-typed-decisions',
-    hfUrl: 'https://huggingface.co/convaiinnovations/laya-typed-decisions',
-    params: '421M',
-    languages: 'English · agent workflows',
+    id: 'winnow-e4b',
+    name: 'Winnow E4B (4B, highest accuracy · GPU)',
+    repo: 'winnow:e4b',
+    hfUrl: 'https://ollaya.dev/search',
+    params: '4B · GPU recommended (Metal / Vulkan / CUDA)',
+    languages: 'Multilingual · highest accuracy',
     recommended: false,
   },
   {
-    id: 'thx-01',
-    name: 'THX-01 (322M, edge/local)',
-    repo: 'doofz/THX-01',
-    hfUrl: 'https://huggingface.co/doofz/THX-01',
-    params: '322M',
-    languages: 'English · lightweight edge',
+    id: 'von',
+    name: 'Von (ModernBERT, 395M · ultra-fast)',
+    repo: 'von',
+    hfUrl: 'https://ollaya.dev/search',
+    params: '395M · CPU / GPU',
+    languages: 'English · sub-15ms',
     recommended: false,
   },
 ] as const;

@@ -927,15 +927,16 @@
               (default <code>0.85</code>), the model abstains, errors or times out, Harness Relay silently falls back to the
               normal lead agent flow. Because System 1 models do not generate free-form text, chat titles still use the lead agent.
             </p>
-            <p>Pick a curated open-source Apache 2.0 model and click <b>One-click setup &amp; connect</b> (installs <code>laya[serve]</code> in an isolated Python venv and connects on <code>127.0.0.1</code>), or point to any custom <code>ollaya</code> / <code>laya-server</code> / TypeSafe Jev endpoint:</p>
+            <p>Pick a curated open-source Apache 2.0 model and click <b>One-click setup &amp; connect</b> (downloads the standalone <a href="https://github.com/ollaya-dev/ollaya"><code>ollaya</code></a> binary with no Python required, pulls the selected model, and connects automatically on <code>127.0.0.1</code>), or point to any custom <code>laya-server</code> / TypeSafe Jev endpoint:</p>
             <ul>
-              <li><b>Laya Multilingual</b> (<code>convaiinnovations/laya-multilingual</code>, mmBERT-base 322M, 1024 ctx) — recommended whenever your chats include Chinese or non-English text (100+ languages).</li>
-              <li><b>Laya Typed Decisions</b> (<code>convaiinnovations/laya-typed-decisions</code>, ModernBERT-large 421M, 1024 ctx) — English-focused and tuned specifically for structured agent workflow routing, observability and multi-field triage (longer context than base Laya English).</li>
-              <li><b>Laya English</b> (<code>convaiinnovations/laya</code>, ModernBERT-large 421M, 512 ctx) — general English routing and triage.</li>
-              <li><b>THX-01</b> (<code>doofz/THX-01</code>, 322M) — lightweight edge/local SystemOne model.</li>
+              <li><b>Laya Multilingual</b> (<code>laya:multilingual</code>, mmBERT-base 322M, 1024 ctx) — recommended whenever your chats include Chinese or non-English text (100+ languages); fast on CPU or GPU.</li>
+              <li><b>Laya Auto Router</b> (<code>laya</code>) — detects script/language automatically and routes between <code>laya:en</code> and <code>laya:multilingual</code>.</li>
+              <li><b>Laya English</b> (<code>laya:en</code>, ModernBERT-large 421M) — general English routing and triage.</li>
+              <li><b>Winnow E4B</b> (<code>winnow:e4b</code>, 4B) — highest accuracy on typed decisions; GPU recommended (Metal/MLX, Vulkan or CUDA).</li>
+              <li><b>Von</b> (<code>von</code>, ModernBERT 395M) — ultra-fast English local router (sub-15ms).</li>
             </ul>
             <p>
-              <b>Hardware &amp; GPU acceleration:</b> All four models are compact encoder checkpoints (322M–421M parameters, under 1 GB VRAM in FP16). They run on NVIDIA GPUs (CUDA, ~10–40ms), Apple Silicon (MPS), or plain CPU without requiring a dedicated GPU.
+              <b>Zero Python &amp; GPU acceleration:</b> <code>ollaya</code> ships standalone binaries for macOS Apple Silicon (Metal/MLX), Windows (Vulkan across NVIDIA/AMD/Intel GPUs or CUDA), and Linux (CUDA or CPU), with SHA-256 verified weights pulled directly from Hugging Face.
             </p>
             <p>You can toggle each of the six decision gates individually:</p>
             <ul>

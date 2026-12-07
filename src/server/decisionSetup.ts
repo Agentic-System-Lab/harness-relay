@@ -1,7 +1,9 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { DECISION_MODEL_PRESETS, DEFAULT_DECISION_CONFIDENCE, type DecisionPresetId, type DecisionSetupStatus } from '../shared/types';
 import { DATA_DIR, type SettingsStore } from './settings';
@@ -9,44 +11,107 @@ import { DATA_DIR, type SettingsStore } from './settings';
 const execFileAsync = promisify(execFile);
 
 /*
- * One-click local setup & process manager for open-source System 1 decision models (Laya / THX-01)
- * behind a local `POST /v1/systemone` FastAPI server inside `<dataDir>/decision-model/`.
+ * One-click standalone setup & process manager for open-source System 1 decision models via
+ * `ollaya` (`ollaya-dev/ollaya`, Apache 2.0): single binary, zero Python required, supporting
+ * macOS (Apple Silicon Metal/MLX), Windows (Vulkan/CUDA), and Linux (CUDA/CPU).
  *
- * Installs `laya[serve]` into a dedicated Python virtual environment (never touching the system
- * Python), downloads the selected Hugging Face checkpoint on first run, starts a local uvicorn
- * server bound strictly to `127.0.0.1:<ephemeralPort>`, and saves the connection in Settings once
- * `/health` reports ready.
+ * Mirrors `voice.ts`'s `whisper.cpp` pattern: reuses `ollaya` on PATH if present, otherwise
+ * downloads the matching release binary into `<dataDir>/decision-model/bin/`, launches
+ * `ollaya serve` bound strictly to `127.0.0.1:<ephemeralPort>`, pulls the chosen model via
+ * `ollaya pull <model>`, and saves the connection in Settings automatically.
  */
 
-const SERVE_PY = `import os
-import sys
-from fastapi import FastAPI
-from pydantic import BaseModel
-import uvicorn
-import laya
+export const OLLAYA_RELEASE_TAG = 'v0.18.0';
+const OLLAYA_RELEASE_BASE = `https://github.com/ollaya-dev/ollaya/releases/download/${OLLAYA_RELEASE_TAG}`;
 
-MODEL = os.environ.get("LAYA_MODEL", "convaiinnovations/laya-multilingual")
-agent = laya.Agent(MODEL)
-app = FastAPI()
+export interface OllayaAssetSpec {
+  filename: string;
+  archive: 'tgz' | 'tar.zst' | 'zip';
+  gpuLabel: string;
+}
 
-class SystemOneRequest(BaseModel):
-    state: str
-    questions: dict
-    model: str | None = None
+/** Picks the best standalone `ollaya` release asset for the current OS, arch, and GPU. */
+export function selectOllayaAsset(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  hasNvidia = false,
+): OllayaAssetSpec | undefined {
+  if (platform === 'darwin' && arch === 'arm64') {
+    return { filename: 'ollaya-darwin-arm64-mlx.tgz', archive: 'tgz', gpuLabel: 'Apple Silicon (Metal/MLX)' };
+  }
+  if (platform === 'linux' && arch === 'x64') {
+    return hasNvidia
+      ? { filename: 'ollaya-linux-amd64-cuda.tar.zst', archive: 'tar.zst', gpuLabel: 'NVIDIA CUDA' }
+      : { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst', gpuLabel: 'CPU' };
+  }
+  if (platform === 'linux' && arch === 'arm64') {
+    return hasNvidia
+      ? { filename: 'ollaya-linux-arm64-cuda.tar.zst', archive: 'tar.zst', gpuLabel: 'NVIDIA CUDA' }
+      : { filename: 'ollaya-linux-arm64.tar.zst', archive: 'tar.zst', gpuLabel: 'CPU' };
+  }
+  if (platform === 'win32' && arch === 'x64') {
+    return hasNvidia
+      ? { filename: 'ollaya-windows-amd64-cuda.zip', archive: 'zip', gpuLabel: 'NVIDIA CUDA' }
+      : { filename: 'ollaya-windows-amd64.zip', archive: 'zip', gpuLabel: 'Vulkan GPU / CPU' };
+  }
+  return undefined;
+}
 
-@app.get("/health")
-def health():
-    return {"ok": True, "model": MODEL}
+async function detectNvidiaGpu(): Promise<boolean> {
+  if (process.platform === 'darwin') return false;
+  return execFileAsync('nvidia-smi', ['-L'], { timeout: 3000 })
+    .then(() => true)
+    .catch(() => false);
+}
 
-@app.post("/v1/systemone")
-def systemone(req: SystemOneRequest):
-    out = agent.predict(req.state, req.questions)
-    return out if isinstance(out, dict) and "answers" in out else {"answers": out}
+async function findOllayaOnPath(): Promise<string | undefined> {
+  const bin = process.platform === 'win32' ? 'ollaya.exe' : 'ollaya';
+  return execFileAsync(bin, ['--version'], { timeout: 3000 })
+    .then(() => bin)
+    .catch(() => undefined);
+}
 
-if __name__ == "__main__":
-    port = int(os.environ.get("LAYA_PORT", "8178"))
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
-`;
+function findBinaryRecursive(dir: string, targetName: string): string | undefined {
+  if (!existsSync(dir)) return undefined;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isFile() && entry.name === targetName) return full;
+    if (entry.isDirectory()) {
+      const nested = findBinaryRecursive(full, targetName);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+async function downloadFile(url: string, dest: string): Promise<void> {
+  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) });
+  if (!res.ok || !res.body) throw new Error(`Failed to download ${url} (HTTP ${res.status})`);
+  await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(dest));
+}
+
+async function extractArchive(archivePath: string, archiveType: OllayaAssetSpec['archive'], destDir: string): Promise<void> {
+  mkdirSync(destDir, { recursive: true });
+  if (archiveType === 'tgz') {
+    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], { timeout: 60_000 });
+  } else if (archiveType === 'tar.zst') {
+    await execFileAsync('tar', ['--zstd', '-xf', archivePath, '-C', destDir], { timeout: 60_000 });
+  } else {
+    if (process.platform === 'win32') {
+      await execFileAsync(
+        'powershell',
+        [
+          '-NoProfile',
+          '-Command',
+          `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
+        ],
+        { timeout: 60_000 },
+      );
+    } else {
+      await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60_000 });
+    }
+  }
+}
 
 function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -61,25 +126,21 @@ function findFreePort(): Promise<number> {
   });
 }
 
-function venvPython(venvDir: string): string {
-  return process.platform === 'win32' ? join(venvDir, 'Scripts', 'python.exe') : join(venvDir, 'bin', 'python');
-}
-
-async function waitForHealth(url: string, proc: ChildProcess, timeoutMs = 180_000): Promise<void> {
+async function waitForOllaya(url: string, proc: ChildProcess, timeoutMs = 45_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (proc.exitCode !== null) {
-      throw new Error(`Decision model server exited early (code ${proc.exitCode})`);
+      throw new Error(`ollaya serve exited early (code ${proc.exitCode})`);
     }
     try {
-      const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(1500) });
+      const res = await fetch(`${url}/api/version`, { signal: AbortSignal.timeout(1500) });
       if (res.ok) return;
     } catch {
-      /* still starting / downloading weights */
+      /* daemon starting */
     }
-    await new Promise((r) => setTimeout(r, 750));
+    await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error('Timed out waiting for the local decision model server to start');
+  throw new Error('Timed out waiting for ollaya serve to become ready');
 }
 
 export class DecisionModelManager {
@@ -107,8 +168,8 @@ export class DecisionModelManager {
   }
 
   /**
-   * Starts installing (if needed) and launching the chosen open-source decision model preset in the
-   * background, saving its local `127.0.0.1` URL into `settings` once ready.
+   * Downloads `ollaya` (if not already installed), launches `ollaya serve` on `127.0.0.1`,
+   * pulls the selected open-source model, and saves the connection in Settings automatically.
    */
   startSetup(presetId: DecisionPresetId, settings: SettingsStore): DecisionSetupStatus {
     const preset = DECISION_MODEL_PRESETS.find((p) => p.id === presetId);
@@ -121,7 +182,7 @@ export class DecisionModelManager {
       status: 'installing',
       presetId,
       model: preset.repo,
-      message: `Preparing Python environment for ${preset.name}…`,
+      message: `Checking ollaya runtime for ${preset.name}…`,
     };
 
     void this.runSetup(myRun, preset, settings).catch((err: unknown) => {
@@ -137,56 +198,71 @@ export class DecisionModelManager {
     return this.status();
   }
 
+  private async ensureOllayaBinary(
+    myRun: number,
+    root: string,
+    preset: (typeof DECISION_MODEL_PRESETS)[number],
+  ): Promise<{ bin: string; gpuLabel: string }> {
+    const onPath = await findOllayaOnPath();
+    if (onPath) return { bin: onPath, gpuLabel: 'system ollaya' };
+
+    const targetName = process.platform === 'win32' ? 'ollaya.exe' : 'ollaya';
+    const binDir = join(root, 'bin');
+    const existing = findBinaryRecursive(binDir, targetName);
+    if (existing) return { bin: existing, gpuLabel: 'managed ollaya' };
+
+    const hasNvidia = await detectNvidiaGpu();
+    const asset = selectOllayaAsset(process.platform, process.arch, hasNvidia);
+    if (!asset) {
+      throw new Error(
+        `No prebuilt ollaya binary for ${process.platform}/${process.arch}. Install ollaya manually or use a custom SystemOne endpoint.`,
+      );
+    }
+
+    this.state = {
+      status: 'installing',
+      presetId: preset.id,
+      model: preset.repo,
+      message: `Downloading ollaya ${OLLAYA_RELEASE_TAG} (${asset.gpuLabel})…`,
+    };
+    const archivePath = join(root, asset.filename);
+    try {
+      await downloadFile(`${OLLAYA_RELEASE_BASE}/${asset.filename}`, archivePath);
+      if (this.runId !== myRun) throw new Error('cancelled');
+      await extractArchive(archivePath, asset.archive, binDir);
+    } finally {
+      rmSync(archivePath, { force: true });
+    }
+
+    const bin = findBinaryRecursive(binDir, targetName);
+    if (!bin) throw new Error(`Downloaded archive did not contain ${targetName}`);
+    if (process.platform !== 'win32') chmodSync(bin, 0o755);
+    return { bin, gpuLabel: asset.gpuLabel };
+  }
+
   private async runSetup(myRun: number, preset: (typeof DECISION_MODEL_PRESETS)[number], settings: SettingsStore): Promise<void> {
     const root = join(this.dataDir, 'decision-model');
-    const venvDir = join(root, 'venv');
-    const py = venvPython(venvDir);
-    mkdirSync(root, { recursive: true });
+    const modelsDir = join(root, 'models');
+    mkdirSync(modelsDir, { recursive: true });
 
-    const sysPython = process.platform === 'win32' ? 'python' : 'python3';
-    if (!existsSync(py)) {
-      await execFileAsync(sysPython, ['-m', 'venv', venvDir], { timeout: 60_000 }).catch(() => {
-        throw new Error(`Python 3 (${sysPython}) is required for one-click local setup.`);
-      });
-    }
+    const { bin, gpuLabel } = await this.ensureOllayaBinary(myRun, root, preset);
     if (this.runId !== myRun) return;
 
-    // Install laya[serve] only if not already importable in the isolated venv.
-    const hasLaya = await execFileAsync(py, ['-c', 'import laya, fastapi, uvicorn'], { timeout: 15_000 })
-      .then(() => true)
-      .catch(() => false);
-    if (!hasLaya) {
-      this.state = {
-        status: 'installing',
-        presetId: preset.id,
-        model: preset.repo,
-        message: 'Installing laya[serve] into isolated environment…',
-      };
-      await execFileAsync(py, ['-m', 'pip', 'install', '--quiet', 'laya[serve]', 'fastapi', 'uvicorn'], {
-        timeout: 300_000,
-      });
-    }
-    if (this.runId !== myRun) return;
-
-    const scriptPath = join(root, 'serve.py');
-    writeFileSync(scriptPath, SERVE_PY, 'utf8');
     const port = await findFreePort();
-    const url = `http://127.0.0.1:${port}`;
+    const host = `127.0.0.1:${port}`;
+    const url = `http://${host}`;
+    const env = { ...process.env, OLLAYA_HOST: host, OLLAYA_MODELS: modelsDir };
 
     this.state = {
       status: 'starting',
       presetId: preset.id,
       url,
       model: preset.repo,
-      message: `Downloading / loading ${preset.repo} on ${url}…`,
+      message: `Starting ollaya daemon (${gpuLabel}) on ${url}…`,
     };
 
     const stderrChunks: string[] = [];
-    const child = spawn(py, [scriptPath], {
-      cwd: root,
-      env: { ...process.env, LAYA_MODEL: preset.repo, LAYA_PORT: String(port) },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    });
+    const child = spawn(bin, ['serve'], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] });
     child.stderr?.on('data', (d: Buffer) => {
       if (stderrChunks.length < 20) stderrChunks.push(d.toString('utf8'));
     });
@@ -196,12 +272,26 @@ export class DecisionModelManager {
     });
 
     try {
-      await waitForHealth(url, child);
+      await waitForOllaya(url, child);
+      if (this.runId !== myRun) {
+        if (child.exitCode === null) child.kill('SIGTERM');
+        return;
+      }
+
+      this.state = {
+        status: 'starting',
+        presetId: preset.id,
+        url,
+        model: preset.repo,
+        message: `Pulling ${preset.repo}…`,
+      };
+      await execFileAsync(bin, ['pull', preset.repo], { cwd: root, env, timeout: 300_000 });
     } catch (err) {
       if (child.exitCode === null) child.kill('SIGTERM');
       const tail = stderrChunks.join('').trim().slice(-240);
       throw new Error(tail ? `${(err as Error).message}: ${tail}` : (err as Error).message);
     }
+
     if (this.runId !== myRun) {
       if (child.exitCode === null) child.kill('SIGTERM');
       return;
@@ -222,7 +312,7 @@ export class DecisionModelManager {
       presetId: preset.id,
       url,
       model: preset.repo,
-      message: `Connected to ${preset.name} on ${url}`,
+      message: `Connected to ${preset.name} via ollaya (${gpuLabel}) on ${url}`,
     };
   }
 }

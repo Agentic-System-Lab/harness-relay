@@ -15,6 +15,7 @@ import {
   testDecisionEndpoint,
   type DecisionDeps,
 } from '../src/server/decisionModel';
+import { selectOllayaAsset } from '../src/server/decisionSetup';
 import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
@@ -488,5 +489,18 @@ describe('decisionModel', () => {
     expect(decision).toBe('lead_alone');
     expect(seenState).toContain('Past chats and chosen teams:');
     expect(seenState).toContain('solo (Claude)');
+  });
+
+  it('selects the right standalone ollaya release asset across macOS, Linux, and Windows', () => {
+    expect(selectOllayaAsset('darwin', 'arm64', false)).toEqual({
+      filename: 'ollaya-darwin-arm64-mlx.tgz',
+      archive: 'tgz',
+      gpuLabel: 'Apple Silicon (Metal/MLX)',
+    });
+    expect(selectOllayaAsset('win32', 'x64', false)?.filename).toBe('ollaya-windows-amd64.zip');
+    expect(selectOllayaAsset('win32', 'x64', true)?.filename).toBe('ollaya-windows-amd64-cuda.zip');
+    expect(selectOllayaAsset('linux', 'x64', false)?.filename).toBe('ollaya-linux-amd64.tar.zst');
+    expect(selectOllayaAsset('linux', 'x64', true)?.filename).toBe('ollaya-linux-amd64-cuda.tar.zst');
+    expect(selectOllayaAsset('linux', 'arm64', true)?.filename).toBe('ollaya-linux-arm64-cuda.tar.zst');
   });
 });

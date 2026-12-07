@@ -2525,7 +2525,7 @@ export const zhTW = {
     },
     decision: {
       title: '決策模型（快速分流與預判）',
-      summary: '開源 System 1 決策模型（Laya / THX-01），約 30–40ms 完成分流與預判',
+      summary: '開源 System 1 決策模型（透過 ollaya 執行 Laya / Winnow / Von），免 Python 快速分流',
       hint: '在啟動主導成員 CLI 之前，先用非自回歸的 System 1 決策模型以約 30–40ms 處理高信心的路由與分流判斷，以節省 token 與首字等待時間。只要模型不確定、棄權（abstain）或逾時，Harness Relay 會自動靜默退回主導成員處理，不影響回答品質。',
       backends: {
         off: {
@@ -2533,18 +2533,19 @@ export const zhTW = {
           what: '所有的團隊規劃、側邊欄分組、自動核准與主導審閱都照平常走主導成員 CLI。',
         },
         systemone: {
-          title: 'System 1 決策模型（Laya / SystemOne）',
-          what: '連線到專用的非自回歸決策伺服器（POST /v1/systemone，相容 Laya、THX-01、laya-server、ollaya 與 TypeSafe Jev），產出校準機率與棄權判斷。不生成自由文字（對話標題仍由主導成員產生）。',
+          title: 'System 1 決策模型（Ollaya / SystemOne）',
+          what: '連線到專用的非自回歸決策伺服器（POST /v1/systemone，由 ollaya 驅動，亦相容 laya-server 與 TypeSafe Jev），產出校準機率與棄權判斷。不生成自由文字（對話標題仍由主導成員產生）。',
         },
       },
       presetLabel: '開源決策模型',
       presetCustom: '自訂 SystemOne 端點（ollaya / laya-server / Jev）',
       presetRecommended: '推薦',
-      presetHfLink: '在 Hugging Face 查看模型',
+      presetHfLink: '查看模型資訊',
       setupButton: '一鍵安裝並連線',
       setupBusy: '安裝與啟動中…',
       setupStop: '停止本機伺服器',
-      setupHint: '會在 Harness Relay 資料夾建立獨立 Python 虛擬環境安裝 laya[serve]，在本機 127.0.0.1 啟動所選模型並自動儲存連線設定。',
+      setupHint:
+        '自動下載 ollaya 單一執行檔（免 Python；macOS 支援 Metal/MLX、Windows 支援 Vulkan/CUDA、Linux 支援 CUDA/CPU），拉取所選模型並於 127.0.0.1 自動連線。',
       testButton: '測試連線',
       testBusy: '測試中…',
       testOk: (ms: number) => `連線成功（${ms} ms）。`,
@@ -4645,7 +4646,7 @@ export const zhTW = {
       },
       {
         title: '實驗室',
-        body: '可以試用 CodeAct 讓成員寫程式呼叫工具、RLM 分段閱讀長文，或加上開源 System 1 決策模型（Laya / THX-01）加速路由、分組與安全審核，不影響回答品質。所有實驗功能預設關閉。',
+        body: '可以試用 CodeAct 讓成員寫程式呼叫工具、RLM 分段閱讀長文，或透過 ollaya 一鍵啟用開源 System 1 決策模型（Laya / Winnow）加速路由與審核，不影響回答品質。所有實驗功能預設關閉。',
         action: '開啟實驗室',
       },
     ] as { title: string; body: string; action?: string }[],

@@ -2500,7 +2500,7 @@ export const en: Messages = {
     },
     decision: {
       title: 'Decision model (fast routing and triage)',
-      summary: 'Open-source System 1 model (Laya / THX-01) for ~30–40ms routing and triage',
+      summary: 'Open-source System 1 model (Laya / Winnow / Von via ollaya) for fast routing and triage',
       hint: 'A non-autoregressive System 1 decision model that handles high-confidence routing and triage decisions in ~30–40ms before spawning the lead agent CLI. Whenever it is uncertain, abstains, or times out, Harness Relay silently falls back to the lead agent so answer quality is never reduced.',
       backends: {
         off: {
@@ -2508,19 +2508,19 @@ export const en: Messages = {
           what: 'Every routing, grouping, approval and review decision runs through the lead agent CLI as usual.',
         },
         systemone: {
-          title: 'System 1 decision model (Laya / SystemOne)',
-          what: 'Uses a dedicated non-autoregressive System 1 decision server (POST /v1/systemone, compatible with Laya, THX-01, laya-server, ollaya and TypeSafe Jev) for calibrated decisions with built-in abstain. Does not generate free-form text (chat titles still use the lead agent).',
+          title: 'System 1 decision model (Ollaya / SystemOne)',
+          what: 'Uses a dedicated non-autoregressive System 1 decision server (POST /v1/systemone, powered by ollaya or compatible with laya-server and TypeSafe Jev) for calibrated decisions with built-in abstain. Does not generate free-form text (chat titles still use the lead agent).',
         },
       },
       presetLabel: 'Open-source decision model',
       presetCustom: 'Custom SystemOne endpoint (ollaya / laya-server / Jev)',
       presetRecommended: 'Recommended',
-      presetHfLink: 'Model card on Hugging Face',
+      presetHfLink: 'Model details',
       setupButton: 'One-click setup & connect',
       setupBusy: 'Setting up…',
       setupStop: 'Stop local server',
       setupHint:
-        'Installs laya[serve] into an isolated Python environment inside Harness Relay data, starts the selected model on 127.0.0.1, and saves the connection automatically.',
+        'Downloads the standalone ollaya binary (no Python needed; Metal/MLX on Apple Silicon, Vulkan/CUDA on Windows, CUDA/CPU on Linux), pulls the selected model, and connects automatically on 127.0.0.1.',
       testButton: 'Test connection',
       testBusy: 'Testing…',
       testOk: (ms: number) => `Connected (${ms} ms).`,
@@ -4653,7 +4653,7 @@ export const en: Messages = {
       },
       {
         title: 'Labs',
-        body: 'Try CodeAct to script tools, RLM to read long texts in parts, or an open-source System 1 Decision model (Laya / THX-01) for fast routing and triage. Off by default.',
+        body: 'Try CodeAct to script tools, RLM to read long texts in parts, or an open-source System 1 Decision model (Laya / Winnow via ollaya) for fast routing and triage. Off by default.',
         action: 'Open Labs',
       },
     ],
