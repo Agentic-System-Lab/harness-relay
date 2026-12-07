@@ -2528,17 +2528,17 @@ export const zhTW = {
     decision: {
       title: '決策模型（快速分流與預判）',
       summary: '開源 System 1 決策模型（透過 ollaya 執行 Laya / Winnow / Von），免 Python 快速分流',
-      hint: '在啟動主導成員 CLI 之前，先用非自回歸的 System 1 決策模型以約 30–40ms 處理高信心的路由與分流判斷，以節省 token 與首字等待時間。只要模型不確定、棄權（abstain）或逾時，Harness Relay 會自動靜默退回主導成員處理，不影響回答品質。',
+      hint: '在啟動首席成員 CLI 之前，先用非自回歸的 System 1 決策模型以約 30–40ms 處理高信心的路由與分流判斷，以節省 token 與首字等待時間。只要模型不確定、棄權（abstain）或逾時，Harness Relay 會自動靜默退回首席成員處理，不影響回答品質。',
       docsLabel: '閱讀決策模型說明與模型選擇指南',
       docsUrl: 'https://harnessrelay.app/zh-TW/docs/tools/#labs-decision',
       backends: {
         off: {
           title: '關閉（預設）',
-          what: '所有的團隊規劃、側邊欄分組、自動核准與主導審閱都照平常走主導成員 CLI。',
+          what: '所有的團隊規劃、側邊欄分組、自動核准與首席成員審閱都照平常走首席成員 CLI。',
         },
         systemone: {
           title: 'System 1 決策模型（Ollaya / SystemOne）',
-          what: '連線到專用的非自回歸決策伺服器（POST /v1/systemone，由 ollaya 驅動，亦相容 laya-server 與 TypeSafe Jev），產出校準機率與棄權判斷。不生成自由文字（對話標題仍由主導成員產生）。',
+          what: '連線到專用的非自回歸決策伺服器（POST /v1/systemone，由 ollaya 驅動，亦相容 laya-server 與 TypeSafe Jev），產出校準機率與棄權判斷。不生成自由文字（對話標題仍由首席成員產生）。',
         },
       },
       presetLabel: '開源決策模型',
@@ -2564,14 +2564,14 @@ export const zhTW = {
       apiKeySaved: (masked: string) => `已儲存（${masked}）— 留空會保留原本的 token`,
       apiKeyClear: '清除已儲存的 token',
       confidence: '最低採信門檻（0.50–0.99）',
-      confidenceHint: '信心度低於此值或模型棄權時，會自動退回主導成員處理。',
+      confidenceHint: '信心度低於此值或模型棄權時，會自動退回首席成員處理。',
       gatesTitle: '套用的決策點',
       gates: {
-        firstQuestion: '空白自動組隊第一題（參考相似與近期紀錄，單純問答直接由主導成員單人開答）',
+        firstQuestion: '空白自動組隊第一題（參考相似與近期紀錄，單純問答直接由首席成員單人開答）',
         keepTeam: '自動組隊追問（明顯延續原任務時直接沿用團隊，略過重組與探測）',
-        approval: '幫我核准快速分流（明顯安全的操作直接放行；有疑慮時退回主導成員或詢問你）',
-        grouping: '側邊欄自動分組（對話標題仍由主導成員產生）',
-        leadReview: '主導審閱預篩（簡單、無改檔、無風險的回覆略過重型審閱）',
+        approval: '幫我核准快速分流（明顯安全的操作直接放行；有疑慮時退回首席成員或詢問你）',
+        grouping: '側邊欄自動分組（對話標題仍由首席成員產生）',
+        leadReview: '首席成員審閱預篩（簡單、無改檔、無風險的回覆略過重型審閱）',
         passGate: '多成員討論收斂（第 2 輪起若已收斂則提早結束，不影響第 1 輪）',
       },
       problems: {
