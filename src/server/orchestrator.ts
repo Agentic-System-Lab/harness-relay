@@ -5179,8 +5179,8 @@ export class Orchestrator {
    * could not run now (its CLI or account unavailable, out of its limits), as a design finds it: the
    * summary then goes as before, to the team the lead agent designs.
    */
-  async leadAlone(conv: Conversation): Promise<AgentConfig | undefined> {
-    if (conv.agents.length || pendingPlan(conv.messages) || this.isBusy(conv.id)) return undefined;
+  async leadAlone(conv: Conversation, { ignoreBusy = false }: { ignoreBusy?: boolean } = {}): Promise<AgentConfig | undefined> {
+    if (conv.agents.length || pendingPlan(conv.messages) || (!ignoreBusy && this.isBusy(conv.id))) return undefined;
     const lead = this.settings.lead;
     try {
       const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
@@ -5259,8 +5259,8 @@ export class Orchestrator {
   private async start(conv: Conversation, text: string, opts: StartOptions = {}): Promise<void> {
     const { beforePost, files = [] } = opts;
     // The lead member alone, in a chat that still has no team: its team of one from now on.
-    const sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
-    const only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
+    let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
+    let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
     const convId = conv.id;
     // A run that designs the team writes nothing (the lead agent is read-only and nobody else
     // speaks), so it locks nothing.
@@ -5304,12 +5304,14 @@ export class Orchestrator {
         }
         if (this.closing) throw new HttpError(503, t().shuttingDown);
         if (firstDecision === 'lead_alone') {
-          const fastSole = await this.leadAlone(conv);
+          const fastSole = await this.leadAlone(conv, { ignoreBusy: true });
           if (this.deleting.has(convId) || this.store.get(convId) !== conv) {
             throw new HttpError(404, t().conversationNotFound);
           }
           if (this.closing) throw new HttpError(503, t().shuttingDown);
           if (fastSole) {
+            sole = fastSole;
+            only = [fastSole];
             this.setSoleMember(conv, fastSole);
             planning = false;
           }

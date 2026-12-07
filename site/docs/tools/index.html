@@ -949,19 +949,19 @@
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Not sure, Chinese / multilingual chats, or CPU-only</th>
-                  <td><b>Laya Multilingual</b> (<code>laya:multilingual</code>)</td>
-                  <td>Safe default: 322M, supports 100+ languages, fast even on CPU.</td>
-                </tr>
-                <tr>
-                  <th scope="row">Heavy mix of English &amp; non-English chats</th>
-                  <td><b>Laya Auto Router</b> (<code>laya</code>)</td>
-                  <td>Detects language per request and routes between <code>laya:en</code> and <code>laya:multilingual</code>.</td>
-                </tr>
-                <tr>
                   <th scope="row">Have a GPU (Apple Silicon / NVIDIA / Vulkan) &amp; want best accuracy</th>
                   <td><b>Winnow E4B</b> (<code>winnow:e4b</code>)</td>
-                  <td>4B-class accuracy close to TypeSafe Jev (~113ms on RTX GPU); too heavy for CPU-only.</td>
+                  <td>GPU default: 4B-class accuracy close to TypeSafe Jev (~113ms on RTX GPU); too heavy for CPU-only.</td>
+                </tr>
+                <tr>
+                  <th scope="row">CPU-only, not sure, or mixed English &amp; non-English chats</th>
+                  <td><b>Laya Auto Router</b> (<code>laya</code>)</td>
+                  <td>CPU default: detects language per request and routes between <code>laya:en</code> and <code>laya:multilingual</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Tighter RAM/disk on CPU with Chinese / multilingual chats</th>
+                  <td><b>Laya Multilingual</b> (<code>laya:multilingual</code>)</td>
+                  <td>Single 322M model supporting 100+ languages without keeping both EN and multilingual weights loaded.</td>
                 </tr>
                 <tr>
                   <th scope="row">English-only chats, general or lowest latency</th>

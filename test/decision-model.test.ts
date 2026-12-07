@@ -204,6 +204,36 @@ describe('decisionModel', () => {
       approveBoth,
     );
     expect(verdict?.approve).toBe(true);
+
+    // Requests outside the sandbox always escalate without trusting the decision model
+    let outsideCalled = false;
+    const outsideDeps = mockDeps(() => {
+      outsideCalled = true;
+      return {
+        status: 200,
+        body: {
+          answers: {
+            action: { choice: 'approve', confidence: 0.99, abstain: false },
+            safe: { value: true, confidence: 0.99, abstain: false },
+          },
+        },
+      };
+    });
+    expect(
+      await decideApproval(
+        cfg,
+        {
+          request: { kind: 'command', command: 'cat /etc/hosts', detail: 'cat /etc/hosts', outsideSandbox: true },
+          messages: [],
+          agent: { name: 'Claude', provider: 'claude' },
+          permission: 'edit',
+          cwds: ['/repo'],
+        },
+        undefined,
+        outsideDeps,
+      ),
+    ).toBeUndefined();
+    expect(outsideCalled).toBe(false);
   });
 
   it('classifies sidebar groups via SystemOne and leaves titles to the lead agent', async () => {
@@ -491,17 +521,40 @@ describe('decisionModel', () => {
     expect(seenState).toContain('solo (Claude)');
   });
 
-  it('selects the right standalone ollaya release asset across macOS, Linux, and Windows', () => {
-    expect(selectOllayaAsset('darwin', 'arm64', false)).toEqual({
-      filename: 'ollaya-darwin-arm64-mlx.tgz',
-      archive: 'tgz',
+  it('selects the right standalone ollaya base + GPU addon assets across macOS, Linux, and Windows', () => {
+    expect(selectOllayaAsset('darwin', 'arm64', 'none')).toEqual({
+      base: { filename: 'ollaya-darwin-arm64.tgz', archive: 'tgz' },
+      addon: { filename: 'ollaya-darwin-arm64-mlx.tgz', archive: 'tgz' },
       gpuLabel: 'Apple Silicon (Metal/MLX)',
     });
-    expect(selectOllayaAsset('win32', 'x64', false)?.filename).toBe('ollaya-windows-amd64.zip');
-    expect(selectOllayaAsset('win32', 'x64', true)?.filename).toBe('ollaya-windows-amd64-cuda.zip');
-    expect(selectOllayaAsset('linux', 'x64', false)?.filename).toBe('ollaya-linux-amd64.tar.zst');
-    expect(selectOllayaAsset('linux', 'x64', true)?.filename).toBe('ollaya-linux-amd64-cuda.tar.zst');
-    expect(selectOllayaAsset('linux', 'arm64', true)?.filename).toBe('ollaya-linux-arm64-cuda.tar.zst');
+    expect(selectOllayaAsset('win32', 'x64', 'none')).toEqual({
+      base: { filename: 'ollaya-windows-amd64.zip', archive: 'zip' },
+      gpuLabel: 'Vulkan GPU / CPU',
+    });
+    expect(selectOllayaAsset('win32', 'x64', 'nvidia')).toEqual({
+      base: { filename: 'ollaya-windows-amd64.zip', archive: 'zip' },
+      addon: { filename: 'ollaya-windows-amd64-cuda.zip', archive: 'zip' },
+      gpuLabel: 'NVIDIA CUDA',
+    });
+    expect(selectOllayaAsset('linux', 'x64', 'none')).toEqual({
+      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
+      gpuLabel: 'CPU',
+    });
+    expect(selectOllayaAsset('linux', 'x64', 'nvidia')).toEqual({
+      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
+      addon: { filename: 'ollaya-linux-amd64-cuda.tar.zst', archive: 'tar.zst' },
+      gpuLabel: 'NVIDIA CUDA',
+    });
+    expect(selectOllayaAsset('linux', 'x64', 'rocm')).toEqual({
+      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
+      addon: { filename: 'ollaya-linux-amd64-rocm.tar.zst', archive: 'tar.zst' },
+      gpuLabel: 'AMD ROCm',
+    });
+    expect(selectOllayaAsset('linux', 'arm64', 'nvidia')).toEqual({
+      base: { filename: 'ollaya-linux-arm64.tar.zst', archive: 'tar.zst' },
+      addon: { filename: 'ollaya-linux-arm64-cuda.tar.zst', archive: 'tar.zst' },
+      gpuLabel: 'NVIDIA CUDA',
+    });
     expect(recommendedDecisionPreset(true)).toBe('winnow-e4b');
     expect(recommendedDecisionPreset(false)).toBe('laya-auto');
   });

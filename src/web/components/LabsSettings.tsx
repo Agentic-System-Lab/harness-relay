@@ -60,13 +60,13 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const [setupStatus, setSetupStatus] = useState<DecisionSetupStatus>({ status: 'idle' });
   const [testing, setTesting] = useState(false);
 
-  const show = (v: LabsView) => {
+  const show = (v: LabsView, recommendedId?: DecisionPresetId) => {
     setView(v);
     setMode(v.mode);
     const choice = labChoice(v.rlmModel);
     setSource(choice.source);
     setModel(choice.model);
-    const nextDec = decisionFormFrom(v.decision);
+    const nextDec = decisionFormFrom(v.decision, recommendedId ?? setupStatus.hardware?.recommendedPresetId);
     setDecision(nextDec);
     setConfidenceText(String(nextDec.minConfidence));
   };
@@ -366,7 +366,12 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                   setDecision((prev) => ({
                     ...prev,
                     presetId: nextId,
-                    ...(preset ? { systemoneModel: preset.repo } : {}),
+                    ...(preset
+                      ? {
+                          systemoneModel: preset.repo,
+                          url: view?.decision?.presetId === nextId ? (view.decision.url ?? '') : '',
+                        }
+                      : {}),
                   }));
                 }}
               >
@@ -391,19 +396,23 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                     <button type="button" className="ghost" disabled={setupRunning || decisionBusy} onClick={() => void runSetup()}>
                       {setupRunning ? l.decision.setupBusy : l.decision.setupButton}
                     </button>
-                    {setupStatus.status === 'ready' && (
+                    {(setupRunning || setupStatus.status === 'ready') && (
                       <button type="button" className="ghost" onClick={() => void stopSetup()}>
                         {l.decision.setupStop}
                       </button>
                     )}
                   </div>
-                  <p className="muted small">
-                    {setupRunning && setupStatus.message
-                      ? setupStatus.message
-                      : decision.url && view?.decision?.presetId === selectedPreset.id
-                        ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
-                        : l.decision.setupHint}
-                  </p>
+                  {setupStatus.status === 'error' && setupStatus.error ? (
+                    <p className="error-line">{setupStatus.error}</p>
+                  ) : (
+                    <p className="muted small">
+                      {setupRunning && setupStatus.message
+                        ? setupStatus.message
+                        : decision.url && view?.decision?.presetId === selectedPreset.id
+                          ? `${decision.url} (${decision.systemoneModel || selectedPreset.repo})`
+                          : l.decision.setupHint}
+                    </p>
+                  )}
                 </>
               )}
 

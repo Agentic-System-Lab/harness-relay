@@ -789,11 +789,11 @@ export function createApp({
     if (!DECISION_MODEL_PRESETS.some((p) => p.id === id)) {
       throw new HttpError(400, t().invalidField('presetId'));
     }
-    return c.json(decisionManager.startSetup(id as DecisionPresetId, settings));
+    return c.json({ ...decisionManager.startSetup(id as DecisionPresetId, settings), hardware: await detectDecisionHardware() });
   });
-  app.delete('/api/labs/decision/setup', (c) => {
+  app.delete('/api/labs/decision/setup', async (c) => {
     decisionManager.stop();
-    return c.json(decisionManager.status());
+    return c.json({ ...decisionManager.status(), hardware: await detectDecisionHardware() });
   });
   app.post('/api/labs/decision/test', async (c) => {
     const raw = await body<{ decision?: unknown }>(c);

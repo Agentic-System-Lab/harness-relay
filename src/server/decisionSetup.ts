@@ -19,53 +19,82 @@ const execFileAsync = promisify(execFile);
 /*
  * One-click standalone setup & process manager for open-source System 1 decision models via
  * `ollaya` (`ollaya-dev/ollaya`, Apache 2.0): single binary, zero Python required, supporting
- * macOS (Apple Silicon Metal/MLX), Windows (Vulkan/CUDA), and Linux (CUDA/CPU).
+ * macOS (Apple Silicon Metal/MLX), Windows (Vulkan/CUDA), and Linux (CUDA/ROCm/CPU).
  *
- * Mirrors `voice.ts`'s `whisper.cpp` pattern: reuses `ollaya` on PATH if present, otherwise
- * downloads the matching release binary into `<dataDir>/decision-model/bin/`, launches
- * `ollaya serve` bound strictly to `127.0.0.1:<ephemeralPort>`, pulls the chosen model via
- * `ollaya pull <model>`, and saves the connection in Settings automatically.
+ * Note on release packaging: `ollaya`'s base archive (`ollaya-darwin-arm64.tgz`,
+ * `ollaya-linux-amd64.tar.zst`, `ollaya-windows-amd64.zip`) contains `bin/ollaya`, while the
+ * optional `-mlx` / `-cuda` / `-rocm` archives are companion GPU library overlays unpacked into
+ * the same root directory (`lib/ollaya/...`).
  */
 
 export const OLLAYA_RELEASE_TAG = 'v0.18.0';
 const OLLAYA_RELEASE_BASE = `https://github.com/ollaya-dev/ollaya/releases/download/${OLLAYA_RELEASE_TAG}`;
 
-export interface OllayaAssetSpec {
+export interface OllayaArchive {
   filename: string;
   archive: 'tgz' | 'tar.zst' | 'zip';
-  gpuLabel: string;
 }
 
-/** Picks the best standalone `ollaya` release asset for the current OS, arch, and GPU. */
-export function selectOllayaAsset(
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-  hasNvidia = false,
-): OllayaAssetSpec | undefined {
-  if (platform === 'darwin' && arch === 'arm64') {
-    return { filename: 'ollaya-darwin-arm64-mlx.tgz', archive: 'tgz', gpuLabel: 'Apple Silicon (Metal/MLX)' };
-  }
-  if (platform === 'linux' && arch === 'x64') {
-    return hasNvidia
-      ? { filename: 'ollaya-linux-amd64-cuda.tar.zst', archive: 'tar.zst', gpuLabel: 'NVIDIA CUDA' }
-      : { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst', gpuLabel: 'CPU' };
-  }
-  if (platform === 'linux' && arch === 'arm64') {
-    return hasNvidia
-      ? { filename: 'ollaya-linux-arm64-cuda.tar.zst', archive: 'tar.zst', gpuLabel: 'NVIDIA CUDA' }
-      : { filename: 'ollaya-linux-arm64.tar.zst', archive: 'tar.zst', gpuLabel: 'CPU' };
-  }
-  if (platform === 'win32' && arch === 'x64') {
-    return hasNvidia
-      ? { filename: 'ollaya-windows-amd64-cuda.zip', archive: 'zip', gpuLabel: 'NVIDIA CUDA' }
-      : { filename: 'ollaya-windows-amd64.zip', archive: 'zip', gpuLabel: 'Vulkan GPU / CPU' };
-  }
-  return undefined;
+export interface OllayaAssetSpec {
+  /** Base archive containing `bin/ollaya` (or `ollaya.exe`). */
+  base: OllayaArchive;
+  /** Optional GPU runtime overlay unpacked alongside `bin/ollaya` (e.g. MLX Metal / CUDA / ROCm). */
+  addon?: OllayaArchive;
+  gpuLabel: string;
 }
 
 /** Recommended default preset: `winnow-e4b` when a GPU is detected, otherwise `laya-auto` (Laya Auto Router). */
 export function recommendedDecisionPreset(hasGpu: boolean): DecisionPresetId {
   return hasGpu ? 'winnow-e4b' : 'laya-auto';
+}
+
+/** Picks the base `ollaya` binary archive plus any GPU runtime overlay for the current OS, arch, and GPU. */
+export function selectOllayaAsset(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  gpu: 'none' | 'nvidia' | 'rocm' = 'none',
+): OllayaAssetSpec | undefined {
+  if (platform === 'darwin' && arch === 'arm64') {
+    return {
+      base: { filename: 'ollaya-darwin-arm64.tgz', archive: 'tgz' },
+      addon: { filename: 'ollaya-darwin-arm64-mlx.tgz', archive: 'tgz' },
+      gpuLabel: 'Apple Silicon (Metal/MLX)',
+    };
+  }
+  if (platform === 'linux' && arch === 'x64') {
+    return {
+      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
+      ...(gpu === 'nvidia'
+        ? { addon: { filename: 'ollaya-linux-amd64-cuda.tar.zst', archive: 'tar.zst' as const }, gpuLabel: 'NVIDIA CUDA' }
+        : gpu === 'rocm'
+          ? { addon: { filename: 'ollaya-linux-amd64-rocm.tar.zst', archive: 'tar.zst' as const }, gpuLabel: 'AMD ROCm' }
+          : { gpuLabel: 'CPU' }),
+    };
+  }
+  if (platform === 'linux' && arch === 'arm64') {
+    return {
+      base: { filename: 'ollaya-linux-arm64.tar.zst', archive: 'tar.zst' },
+      ...(gpu === 'nvidia'
+        ? { addon: { filename: 'ollaya-linux-arm64-cuda.tar.zst', archive: 'tar.zst' as const }, gpuLabel: 'NVIDIA CUDA' }
+        : { gpuLabel: 'CPU' }),
+    };
+  }
+  if (platform === 'win32' && arch === 'x64') {
+    return {
+      base: { filename: 'ollaya-windows-amd64.zip', archive: 'zip' },
+      ...(gpu === 'nvidia'
+        ? { addon: { filename: 'ollaya-windows-amd64-cuda.zip', archive: 'zip' as const }, gpuLabel: 'NVIDIA CUDA' }
+        : { gpuLabel: 'Vulkan GPU / CPU' }),
+    };
+  }
+  return undefined;
+}
+
+async function detectNvidiaGpu(): Promise<boolean> {
+  if (process.platform === 'darwin') return false;
+  return execFileAsync('nvidia-smi', ['-L'], { timeout: 3000 })
+    .then(() => true)
+    .catch(() => false);
 }
 
 let cachedHardware: Promise<DecisionHardwareInfo> | undefined;
@@ -89,13 +118,6 @@ export function detectDecisionHardware(): Promise<DecisionHardwareInfo> {
   return cachedHardware;
 }
 
-async function detectNvidiaGpu(): Promise<boolean> {
-  if (process.platform === 'darwin') return false;
-  return execFileAsync('nvidia-smi', ['-L'], { timeout: 3000 })
-    .then(() => true)
-    .catch(() => false);
-}
-
 async function findOllayaOnPath(): Promise<string | undefined> {
   const bin = process.platform === 'win32' ? 'ollaya.exe' : 'ollaya';
   return execFileAsync(bin, ['--version'], { timeout: 3000 })
@@ -116,18 +138,24 @@ function findBinaryRecursive(dir: string, targetName: string): string | undefine
   return undefined;
 }
 
-async function downloadFile(url: string, dest: string): Promise<void> {
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) });
+async function downloadFile(url: string, dest: string, signal: AbortSignal): Promise<void> {
+  const timeout = AbortSignal.timeout(180_000);
+  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.any([signal, timeout]) });
   if (!res.ok || !res.body) throw new Error(`Failed to download ${url} (HTTP ${res.status})`);
-  await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(dest));
+  await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(dest), { signal });
 }
 
-async function extractArchive(archivePath: string, archiveType: OllayaAssetSpec['archive'], destDir: string): Promise<void> {
+async function extractArchive(
+  archivePath: string,
+  archiveType: OllayaArchive['archive'],
+  destDir: string,
+  signal: AbortSignal,
+): Promise<void> {
   mkdirSync(destDir, { recursive: true });
   if (archiveType === 'tgz') {
-    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], { timeout: 60_000 });
+    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], { timeout: 60_000, signal });
   } else if (archiveType === 'tar.zst') {
-    await execFileAsync('tar', ['--zstd', '-xf', archivePath, '-C', destDir], { timeout: 60_000 });
+    await execFileAsync('tar', ['--zstd', '-xf', archivePath, '-C', destDir], { timeout: 60_000, signal });
   } else {
     if (process.platform === 'win32') {
       await execFileAsync(
@@ -137,10 +165,10 @@ async function extractArchive(archivePath: string, archiveType: OllayaAssetSpec[
           '-Command',
           `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
         ],
-        { timeout: 60_000 },
+        { timeout: 60_000, signal },
       );
     } else {
-      await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60_000 });
+      await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60_000, signal });
     }
   }
 }
@@ -158,14 +186,23 @@ function findFreePort(): Promise<number> {
   });
 }
 
-async function waitForOllaya(url: string, proc: ChildProcess, timeoutMs = 45_000): Promise<void> {
+async function waitForOllaya(
+  url: string,
+  proc: ChildProcess,
+  getSpawnError: () => Error | undefined,
+  signal: AbortSignal,
+  timeoutMs = 45_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (signal.aborted) throw new Error('Setup cancelled');
+    const spawnErr = getSpawnError();
+    if (spawnErr) throw new Error(`Failed to start ollaya: ${spawnErr.message}`);
     if (proc.exitCode !== null) {
       throw new Error(`ollaya serve exited early (code ${proc.exitCode})`);
     }
     try {
-      const res = await fetch(`${url}/api/version`, { signal: AbortSignal.timeout(1500) });
+      const res = await fetch(`${url}/api/version`, { signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) });
       if (res.ok) return;
     } catch {
       /* daemon starting */
@@ -178,6 +215,7 @@ async function waitForOllaya(url: string, proc: ChildProcess, timeoutMs = 45_000
 export class DecisionModelManager {
   private state: DecisionSetupStatus = { status: 'idle' };
   private proc: ChildProcess | undefined;
+  private activeAbort: AbortController | undefined;
   private runId = 0;
 
   constructor(private dataDir = DATA_DIR) {}
@@ -188,6 +226,8 @@ export class DecisionModelManager {
 
   stop(): void {
     this.runId++;
+    this.activeAbort?.abort();
+    this.activeAbort = undefined;
     if (this.proc && this.proc.exitCode === null) {
       try {
         this.proc.kill('SIGTERM');
@@ -200,8 +240,9 @@ export class DecisionModelManager {
   }
 
   /**
-   * Downloads `ollaya` (if not already installed), launches `ollaya serve` on `127.0.0.1`,
-   * pulls the selected open-source model, and saves the connection in Settings automatically.
+   * Downloads `ollaya` (base binary + optional GPU runtime overlay if not already installed),
+   * launches `ollaya serve` on `127.0.0.1`, pulls the selected open-source model, and saves the
+   * connection in Settings automatically.
    */
   startSetup(presetId: DecisionPresetId, settings: SettingsStore): DecisionSetupStatus {
     const preset = DECISION_MODEL_PRESETS.find((p) => p.id === presetId);
@@ -210,6 +251,8 @@ export class DecisionModelManager {
     }
     this.stop();
     const myRun = this.runId;
+    const ac = new AbortController();
+    this.activeAbort = ac;
     this.state = {
       status: 'installing',
       presetId,
@@ -217,7 +260,7 @@ export class DecisionModelManager {
       message: `Checking ollaya runtime for ${preset.name}…`,
     };
 
-    void this.runSetup(myRun, preset, settings).catch((err: unknown) => {
+    void this.runSetup(myRun, preset, settings, ac.signal).catch((err: unknown) => {
       if (this.runId !== myRun) return;
       this.state = {
         status: 'error',
@@ -234,51 +277,70 @@ export class DecisionModelManager {
     myRun: number,
     root: string,
     preset: (typeof DECISION_MODEL_PRESETS)[number],
+    signal: AbortSignal,
   ): Promise<{ bin: string; gpuLabel: string }> {
     const onPath = await findOllayaOnPath();
     if (onPath) return { bin: onPath, gpuLabel: 'system ollaya' };
 
     const targetName = process.platform === 'win32' ? 'ollaya.exe' : 'ollaya';
-    const binDir = join(root, 'bin');
-    const existing = findBinaryRecursive(binDir, targetName);
+    // Versioned directory so bumping OLLAYA_RELEASE_TAG never runs a stale cached binary.
+    const installDir = join(root, 'runtime', OLLAYA_RELEASE_TAG);
+    const existing = findBinaryRecursive(installDir, targetName);
     if (existing) return { bin: existing, gpuLabel: 'managed ollaya' };
 
-    const hasNvidia = await detectNvidiaGpu();
-    const asset = selectOllayaAsset(process.platform, process.arch, hasNvidia);
+    const hw = await detectDecisionHardware();
+    const gpu: 'none' | 'nvidia' | 'rocm' = hw.gpuLabel === 'NVIDIA CUDA' ? 'nvidia' : hw.gpuLabel === 'AMD ROCm' ? 'rocm' : 'none';
+    const asset = selectOllayaAsset(process.platform, process.arch, gpu);
     if (!asset) {
       throw new Error(
         `No prebuilt ollaya binary for ${process.platform}/${process.arch}. Install ollaya manually or use a custom SystemOne endpoint.`,
       );
     }
 
-    this.state = {
-      status: 'installing',
-      presetId: preset.id,
-      model: preset.repo,
-      message: `Downloading ollaya ${OLLAYA_RELEASE_TAG} (${asset.gpuLabel})…`,
+    const downloadAndExtract = async (item: OllayaArchive, label: string) => {
+      this.state = {
+        status: 'installing',
+        presetId: preset.id,
+        model: preset.repo,
+        message: label,
+      };
+      const tmpArchive = join(root, `${item.filename}.${myRun}.tmp`);
+      try {
+        await downloadFile(`${OLLAYA_RELEASE_BASE}/${item.filename}`, tmpArchive, signal);
+        if (this.runId !== myRun || signal.aborted) throw new Error('Setup cancelled');
+        await extractArchive(tmpArchive, item.archive, installDir, signal);
+      } finally {
+        rmSync(tmpArchive, { force: true });
+      }
     };
-    const archivePath = join(root, asset.filename);
-    try {
-      await downloadFile(`${OLLAYA_RELEASE_BASE}/${asset.filename}`, archivePath);
-      if (this.runId !== myRun) throw new Error('cancelled');
-      await extractArchive(archivePath, asset.archive, binDir);
-    } finally {
-      rmSync(archivePath, { force: true });
+
+    await downloadAndExtract(asset.base, `Downloading ollaya ${OLLAYA_RELEASE_TAG} (${asset.gpuLabel})…`);
+    if (asset.addon) {
+      // GPU runtime overlay (e.g. MLX Metal / CUDA / ROCm); non-fatal if unavailable so CPU fallback still works.
+      await downloadAndExtract(asset.addon, `Downloading ${asset.gpuLabel} runtime overlay…`).catch((err: unknown) => {
+        if (signal.aborted || this.runId !== myRun) throw err;
+        console.warn('[decision-setup] GPU overlay download skipped:', (err as Error).message);
+      });
     }
 
-    const bin = findBinaryRecursive(binDir, targetName);
+    const bin = findBinaryRecursive(installDir, targetName);
     if (!bin) throw new Error(`Downloaded archive did not contain ${targetName}`);
     if (process.platform !== 'win32') chmodSync(bin, 0o755);
     return { bin, gpuLabel: asset.gpuLabel };
   }
 
-  private async runSetup(myRun: number, preset: (typeof DECISION_MODEL_PRESETS)[number], settings: SettingsStore): Promise<void> {
+  private async runSetup(
+    myRun: number,
+    preset: (typeof DECISION_MODEL_PRESETS)[number],
+    settings: SettingsStore,
+    signal: AbortSignal,
+  ): Promise<void> {
     const root = join(this.dataDir, 'decision-model');
     const modelsDir = join(root, 'models');
     mkdirSync(modelsDir, { recursive: true });
 
-    const { bin, gpuLabel } = await this.ensureOllayaBinary(myRun, root, preset);
-    if (this.runId !== myRun) return;
+    const { bin, gpuLabel } = await this.ensureOllayaBinary(myRun, root, preset, signal);
+    if (this.runId !== myRun || signal.aborted) return;
 
     const port = await findFreePort();
     const host = `127.0.0.1:${port}`;
@@ -294,7 +356,11 @@ export class DecisionModelManager {
     };
 
     const stderrChunks: string[] = [];
+    let spawnErr: Error | undefined;
     const child = spawn(bin, ['serve'], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] });
+    child.on('error', (err) => {
+      spawnErr = err;
+    });
     child.stderr?.on('data', (d: Buffer) => {
       if (stderrChunks.length < 20) stderrChunks.push(d.toString('utf8'));
     });
@@ -304,8 +370,8 @@ export class DecisionModelManager {
     });
 
     try {
-      await waitForOllaya(url, child);
-      if (this.runId !== myRun) {
+      await waitForOllaya(url, child, () => spawnErr, signal);
+      if (this.runId !== myRun || signal.aborted) {
         if (child.exitCode === null) child.kill('SIGTERM');
         return;
       }
@@ -317,14 +383,14 @@ export class DecisionModelManager {
         model: preset.repo,
         message: `Pulling ${preset.repo}…`,
       };
-      await execFileAsync(bin, ['pull', preset.repo], { cwd: root, env, timeout: 300_000 });
+      await execFileAsync(bin, ['pull', preset.repo], { cwd: root, env, timeout: 300_000, signal });
     } catch (err) {
       if (child.exitCode === null) child.kill('SIGTERM');
       const tail = stderrChunks.join('').trim().slice(-240);
       throw new Error(tail ? `${(err as Error).message}: ${tail}` : (err as Error).message);
     }
 
-    if (this.runId !== myRun) {
+    if (this.runId !== myRun || signal.aborted) {
       if (child.exitCode === null) child.kill('SIGTERM');
       return;
     }

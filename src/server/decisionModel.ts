@@ -387,6 +387,8 @@ export async function decideApproval(
   deps: DecisionDeps = defaultDeps,
 ): Promise<ApprovalVerdict | undefined> {
   if (!decisionGateEnabled(cfg, 'approval')) return undefined;
+  // Never fast-approve requests that ask to run outside the OS sandbox.
+  if (input.request.outsideSandbox) return undefined;
   const msgs = userMessages(input.messages);
   const state = [
     `Agent: ${input.agent.name} (${PROVIDER_LABEL[input.agent.provider]})`,
