@@ -2550,6 +2550,7 @@ export const zhTW = {
       setupSwitchDownloaded: '切換至此模型',
       setupSwitchModel: '安裝此模型並切換',
       setupBusy: '安裝與啟動中…',
+      setupCancel: '停止安裝',
       setupStop: '停止本機伺服器',
       installedTitle: '已下載的本機模型',
       deleteModel: '刪除',

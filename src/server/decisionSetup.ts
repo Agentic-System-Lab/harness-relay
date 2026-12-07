@@ -274,6 +274,7 @@ function streamLocalPull(
           return;
         }
         let buf = '';
+        const largeLayers = new Map<string, { completed: number; total: number }>();
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => {
           bump();
@@ -284,15 +285,35 @@ function streamLocalPull(
             buf = buf.slice(nl + 1);
             if (line) {
               try {
-                const ev = JSON.parse(line) as { status?: string; total?: number; completed?: number; error?: string };
+                const ev = JSON.parse(line) as {
+                  status?: string;
+                  digest?: string;
+                  total?: number;
+                  completed?: number;
+                  error?: string;
+                };
                 if (ev.error) {
                   req.destroy();
                   finish(() => reject(new Error(ev.error)));
                   return;
                 }
                 if (typeof ev.total === 'number' && ev.total > 0 && typeof ev.completed === 'number') {
-                  const ratio = Math.min(1, Math.max(0, ev.completed / ev.total));
-                  onProgress(ratio, `${formatBytes(ev.completed)} / ${formatBytes(ev.total)}`);
+                  const completed = Math.min(ev.total, Math.max(0, ev.completed));
+                  if (ev.total >= 1_000_000) {
+                    const key = ev.digest || `${ev.status ?? 'blob'}:${ev.total}`;
+                    largeLayers.set(key, { completed, total: ev.total });
+                    let sumDone = 0;
+                    let sumTotal = 0;
+                    for (const layer of largeLayers.values()) {
+                      sumDone += layer.completed;
+                      sumTotal += layer.total;
+                    }
+                    const ratio = sumTotal > 0 ? Math.min(1, sumDone / sumTotal) : 0;
+                    onProgress(ratio, `${formatBytes(completed)} / ${formatBytes(ev.total)}`);
+                  } else {
+                    // Tiny manifest/config blobs (<1 MB) shouldn't snap the progress bar to 95%.
+                    onProgress(undefined, `${formatBytes(completed)} / ${formatBytes(ev.total)}`);
+                  }
                 } else if (ev.status) {
                   onProgress(undefined, ev.status);
                 }
@@ -745,7 +766,7 @@ export class DecisionModelManager {
     const span = 95 - startPct;
     await pullModelWithProgress(running.url, running.bin, preset.repo, root, env, signal, (ratio, detail) => {
       if (this.runId !== myRun || signal.aborted) return;
-      const pct = ratio !== undefined ? Math.max(lastPullPct, Math.round(startPct + ratio * span)) : lastPullPct;
+      const pct = ratio !== undefined ? Math.round(startPct + ratio * span) : lastPullPct;
       lastPullPct = pct;
       this.state = {
         status: 'starting',

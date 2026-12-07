@@ -447,7 +447,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                         )}
                         {(setupRunning || setupStatus.status === 'ready') && (
                           <button type="button" className="ghost" onClick={() => void stopSetup()}>
-                            {l.decision.setupStop}
+                            {setupRunning ? l.decision.setupCancel : l.decision.setupStop}
                           </button>
                         )}
                         {!setupRunning && setupStatus.status !== 'ready' && setupStatus.runtimeInstalled && (

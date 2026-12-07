@@ -2525,6 +2525,7 @@ export const en: Messages = {
       setupSwitchDownloaded: 'Switch to this model',
       setupSwitchModel: 'Install & switch model',
       setupBusy: 'Setting up…',
+      setupCancel: 'Stop setup',
       setupStop: 'Stop local server',
       installedTitle: 'Installed local models',
       deleteModel: 'Delete',
