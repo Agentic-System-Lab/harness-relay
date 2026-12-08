@@ -116,22 +116,32 @@ export function FileBrowser({
     };
   }, [conv.id, root, dir, reload]);
 
+  /** A file just opened from the list, which the focus follows where the list then hides (one column). */
+  const opened = useRef(false);
   const open = (e: FileEntry) => {
     const path = joinPath(dir, e.name);
     if (e.kind === 'dir') {
       setDir(path);
       setQuery('');
-    } else if (path !== file) leaving(() => setFile(path));
+    } else if (path !== file)
+      leaving(() => {
+        opened.current = true;
+        setFile(path);
+      });
   };
 
-  /** The file just closed with Back to the list, whose row takes the focus once the list shows again. */
-  const closed = useRef<string | undefined>(undefined);
+  /**
+   * The file just closed with Back to the list, and the folder listed then: its row takes the focus once
+   * that list shows again, but not once the user went to another folder meanwhile.
+   */
+  const closed = useRef<{ path: string; dir: string; root: string } | undefined>(undefined);
   /** Back to the list, where the panel has one column (a phone, a tablet standing up): its button is in the head. */
   const back = () =>
     leaving(() => {
-      closed.current = file;
+      closed.current = file === undefined ? undefined : { path: file, dir, root };
       setFile(undefined);
     });
+  const backButton = useRef<HTMLButtonElement>(null);
 
   /** A folder's name in the list: with several working directories, each also by its folder's name. */
   const rootName = (id: string) => {
@@ -231,26 +241,34 @@ export function FileBrowser({
   const stillLoading = useAfter(loading && !listError, STILL_WORKING_MS);
 
   // Back in the list, the row of the file just closed takes the focus (its button in the head is gone), and
-  // the list scrolls to show it; the dialog itself, when the file is in another folder now.
+  // the list scrolls to show it; the dialog itself, when the file is in another folder than the one listed.
+  // Left alone once the user went to another folder or working directory meanwhile.
   useEffect(() => {
-    const path = closed.current;
-    if (file !== undefined || path === undefined || loading) return;
+    const last = closed.current;
+    if (file !== undefined || last === undefined || loading) return;
     closed.current = undefined;
-    const name = parentPath(path) === dir ? path.split('/').pop() : undefined;
+    if (last.dir !== dir || last.root !== root) return;
+    const name = parentPath(last.path) === dir ? last.path.split('/').pop() : undefined;
     const row = [...(dialog.current?.querySelectorAll<HTMLButtonElement>('.file-item') ?? [])].find(
       (b) => name !== undefined && b.getAttribute('aria-label') === name,
     );
     (row ?? dialog.current)?.focus();
-  }, [file, loading, dir]);
+  }, [file, loading, dir, root]);
 
-  // Where the file is read as one page, the pane scrolls: each file opens at its top, and a line under the
-  // head shows once it has scrolled (the pane hidden with the list loses its place without telling).
-  const pane = useRef<HTMLElement>(null);
-  const [scrolled, setScrolled] = useState(false);
+  // A file opened from the list where the list then hides (one column): the focus, left on a row no longer
+  // shown, goes to Back to the list, first in the head. Where the list stays beside it, it stays on the row.
   useEffect(() => {
-    pane.current?.scrollTo({ top: 0 });
-    setScrolled(false);
-  }, [root, file]);
+    if (!opened.current || file === undefined) return;
+    opened.current = false;
+    const focused = document.activeElement as HTMLElement | null;
+    const lost = !focused || focused === document.body || focused === dialog.current || focused.offsetParent === null;
+    if (lost && backButton.current?.offsetParent) backButton.current.focus();
+  }, [file]);
+
+  // Where the file is read as one page, the pane scrolls, and a line under the head shows once it has. The
+  // pane hides with the list between two files, which takes it back to its top.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => setScrolled(false), [root, file]);
 
   return (
     <div className="modal-scrim" onClick={() => leaving(onClose)}>
@@ -266,8 +284,8 @@ export function FileBrowser({
         <header className="drawer-head file-browser-head">
           {/* Shown where the list and the file take turns (one column), in place of the title. */}
           {file && (
-            <button className="ghost small-button file-browser-back" onClick={back}>
-              ← {t.files.back}
+            <button ref={backButton} className="ghost small-button file-browser-back" onClick={back}>
+              <span aria-hidden="true">←</span> {t.files.back}
             </button>
           )}
           <h2>
@@ -472,7 +490,7 @@ export function FileBrowser({
             )}
           </section>
 
-          <section className="preview-pane" ref={pane} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
+          <section className="preview-pane" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
             {file ? (
               <Preview
                 key={`${root}:${file}`}

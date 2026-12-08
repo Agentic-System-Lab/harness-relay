@@ -9724,6 +9724,22 @@ summary + .checks-editor-body {
   display: none;
 }
 
+/* By touch, a finger's reach (44) as Close beside it has, up into the head's padding (dialogs.css). */
+@media (pointer: coarse) {
+  .file-browser-back {
+    position: relative;
+  }
+
+  .file-browser-back::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: -4px;
+    left: 0;
+    height: 44px;
+  }
+}
+
 .preview-title {
   flex: 1;
   min-width: 0;
@@ -9788,6 +9804,8 @@ summary + .checks-editor-body {
   flex: 1;
   min-height: 0;
   display: grid;
+  /* One cell the size of the box, so that a tall image's max-height (100%) is the box's, not its own. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   overflow: auto;
   background: var(--surface);
@@ -9933,9 +9951,15 @@ summary + .checks-editor-body {
     display: none;
   }
 
-  /* Its name first, its actions beside it while they fit (a tablet), else on a line of their own. */
+  /* Its name first, its actions beside it while they fit (a tablet), else on a line of their own; a long
+     name wraps, whole, as no tooltip shows it by touch. */
   .file-browser .preview-title {
     flex: 1 1 240px;
+  }
+
+  .file-browser .preview-title strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   /* A file read as a page (previewReadsAsPage in files.ts): the pane scrolls, its name, actions and notes
@@ -9979,6 +10003,22 @@ summary + .checks-editor-body {
   }
 }
 
+/* With a mouse (a narrow window: the desktop app's, a browser's), a code file keeps a box of its own that
+   scrolls both ways, its name and actions above it, as on a wide screen: read as a page, its sideways
+   scrollbar would be under its last line, out of a mouse's reach. */
+@media (max-width: 820px) and (hover: hover) and (pointer: fine) {
+  .preview.reads-as-page:has(> .code-view) {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .preview.reads-as-page > .code-view {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
 /* A phone: the panel takes the whole screen (design language 10.3), clear of a notch and the home
    indicator. */
 @media (max-width: 560px) {
@@ -9997,6 +10037,13 @@ summary + .checks-editor-body {
   .file-browser .file-pane,
   .file-browser .preview {
     padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  /* By touch, Back's and Close's reach (44) would pass the screen's top from the head's 12: it reaches 6
+     down instead, into the 8 between the head and the file, short of what scrolls there. */
+  .file-browser .file-browser-back::after,
+  .file-browser .relay-dialog-close::after {
+    bottom: -6px;
   }
 }
 
@@ -10921,6 +10968,11 @@ a.settings-member-row:hover {
   .reported-file .preview-title {
     order: 2;
     flex-basis: 100%;
+  }
+
+  /* At the top right, also alone on its line (no Rendered / Source: loading, or not Markdown). */
+  .reported-file .relay-dialog-close {
+    margin-left: auto;
   }
 }
 
