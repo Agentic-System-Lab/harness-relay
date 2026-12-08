@@ -205,18 +205,23 @@ export function SettingsPage({
   // A row of Apps and tools is opened once it is on the page (the library loads by itself), and kept in
   // place instead of its card. A category's own link shows it from its top.
   const loaded = settings !== null;
+  // A category (Apps and Notifications too, though their address is also their first card's): its top,
+  // its name and first sentence in view, as for the others. Once, as its link is followed: not again when
+  // the settings arrive (half a second on a slow computer), by which time the reader may have scrolled it.
+  useEffect(() => {
+    if ((!section || isCategory(section)) && !item) {
+      const scroller = document.querySelector<HTMLElement>('.settings-page');
+      if (scroller) scroller.scrollTop = 0;
+    }
+  }, [section, item, landing?.key]);
   useEffect(() => {
     const scroller = document.querySelector<HTMLElement>('.settings-page');
     /** A search result's folded row with no link of its own, and whether the card it leads to takes the focus. */
     const anchor = landing?.entry.anchor;
     const mark = Boolean(landing && !item && !anchor);
-    // A category (Apps and Notifications too, though their address is also their first card's): its top,
-    // its name and first sentence in view, as for the others. A row of Apps and tools goes on to the row,
-    // and so does a search result's row in it (the sign-in settings).
-    if (!section || isCategory(section)) {
-      if (scroller && !item) scroller.scrollTop = 0;
-      if (!item && !anchor && !mark) return;
-    }
+    // A row of Apps and tools goes on to the row, and so does a search result's row in it (the sign-in
+    // settings); a category alone stays at its top (above).
+    if ((!section || isCategory(section)) && !item && !anchor && !mark) return;
     if (!loaded) return;
     const layout = scroller?.querySelector<HTMLElement>('.page-inner');
     if (!layout || !scroller) return;

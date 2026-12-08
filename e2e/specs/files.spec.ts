@@ -457,7 +457,10 @@ test.describe('files and changes', () => {
       join(relay.workDir, 'src', 'long.ts'),
       Array.from(
         { length: 120 },
-        (_, i) => `export const line${i + 1} = compute(${i + 1}, { label: 'a value that runs past a narrow window' });`,
+        // About 140 characters: past an 800-pixel window in any system's monospace font, Windows' narrower
+        // Consolas included, in which the lines of 90 fitted.
+        (_, i) =>
+          `export const line${i + 1} = compute(${i + 1}, { label: 'a value that runs well past a narrow window, whichever monospace font draws it' });`,
       ).join('\n'),
     );
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);

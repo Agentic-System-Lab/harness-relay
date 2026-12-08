@@ -493,6 +493,28 @@ test.describe('settings', () => {
     await page.goto(relay.base + '/#/settings/tour');
     await expect(category('Appearance')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' })).toBeVisible();
+    // Settings that come late (half a second on a slow computer) leave a category where the reader has
+    // scrolled it by then: its top was shown once, as its link was followed.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/settings', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(relay.base + '/#/settings/advanced');
+    await page.reload();
+    await expect(page.locator('#settings-labs')).toBeVisible();
+    // The card that waits for the settings.
+    const sessions = page.locator('#settings-sessions');
+    await expect(sessions).toHaveCount(0);
+    const scroller = page.locator('.settings-page');
+    await scroller.evaluate((el) => el.scrollTo(0, 400));
+    release();
+    await expect(sessions).toBeAttached();
+    // The page's effects, which follow the cards.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 50))));
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(400);
+    await page.unroute('**/api/settings');
   });
 
   test('on a phone, the categories are a row above the cards, each a touch target', async ({ page, relay }) => {
