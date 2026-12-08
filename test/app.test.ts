@@ -219,6 +219,53 @@ describe('skills picked in New chat, New automation and New project', () => {
     expect((await app.request('/api/new-chat/skills', json('POST', { permission: 'root' }))).status).toBe(400);
   });
 
+  it("asks a new chat's menu in the folders that are there, leaving out one New chat will make, and in the default ones when none is chosen", async () => {
+    const docs = join(project, 'menu-docs');
+    mkdirSync(docs, { recursive: true });
+    const menu = vi.spyOn(orchestrator, 'newChatSkillMenu').mockResolvedValue({ groups: [] });
+    const ask = (b: Record<string, unknown>) => app.request('/api/new-chat/skills', json('POST', b));
+    try {
+      // A missing extra folder: the main one and the other extra one still asked.
+      expect((await ask({ cwd: project, extraCwds: [join(project, 'not-yet'), docs], permission: 'edit' })).status).toBe(200);
+      expect(menu).toHaveBeenLastCalledWith({ cwd: project, extraCwds: [docs], permission: 'edit' });
+      // The main folder missing: the first extra one that is there takes its place.
+      expect((await ask({ cwd: join(project, 'not-yet'), extraCwds: [docs] })).status).toBe(200);
+      expect(menu).toHaveBeenLastCalledWith({ cwd: docs, permission: 'read-only' });
+      // None chosen: the default folders, as the chat would have.
+      expect((await ask({ cwd: '' })).status).toBe(200);
+      expect(menu.mock.lastCall![0]).toMatchObject({ cwd: expect.any(String), permission: 'read-only' });
+    } finally {
+      menu.mockRestore();
+    }
+  });
+
+  it('makes no working directory for a new automation whose skill is refused', async () => {
+    const dir = join(project, 'skilled', 'new');
+    const create = (skills: unknown) =>
+      app.request(
+        '/api/schedules',
+        json(
+          'POST',
+          {
+            settings: { cwd: dir },
+            createCwd: true,
+            schedule: { text: '/alpha go', repeat: { kind: 'manual' }, timeZone: 'UTC', skills },
+          },
+          { 'x-relay-lang': 'en' },
+        ),
+      );
+    const check = vi.spyOn(orchestrator, 'newScheduleSkills').mockRejectedValueOnce(new HttpError(409, 'gone'));
+    try {
+      expect((await create([alpha])).status).toBe(409);
+      // Checked in a chat whose folder is not made yet: the default one stands in.
+      expect(check.mock.calls[0]![0].settings.cwd).not.toBe(dir);
+    } finally {
+      check.mockRestore();
+    }
+    expect(existsSync(dir)).toBe(false);
+    expect(store.list(() => false)).toEqual([]);
+  });
+
   it('sends the first question with its skills, each for a CLI, only in a chat whose lead member designs the team', async () => {
     for (const bad of [
       { firstMessage: '/alpha go', skills: [{ ...alpha, provider: undefined, agentId: 'a' }] },

@@ -70,6 +70,7 @@ import {
   type Conversation,
   type ServerLimits,
   type ConversationSchedule,
+  type ConversationSettings,
   type NewScheduleHook,
   type ScheduleUpdate,
   type Lang,
@@ -2394,7 +2395,16 @@ export function createApp({
     // A new automation names an account that is there, on or off.
     refuseMissingTrigger(update, true);
     refuseRelayFolderFirst(b.settings, defaultCwds());
-    const s = validateSettings({ ...(b.settings ?? {}), autoTeam: true }, defaultCwds(), b.createCwd === true);
+    // Its skills are checked before a missing working directory is made (a side effect), as the form's menu lists
+    // them for it (`POST /api/new-chat/skills`): with the folders that are there, else the default ones.
+    const given = { ...(b.settings ?? {}), autoTeam: true };
+    let s: ConversationSettings;
+    try {
+      s = validateSettings(given, defaultCwds(), false);
+    } catch (err) {
+      if (!(b.createCwd === true && err instanceof HttpError && err.code === CWD_MISSING)) throw err;
+      s = validateSettings({ ...given, cwd: undefined, extraCwds: undefined }, defaultCwds(), false);
+    }
     const conv: Conversation = {
       id: randomUUID(),
       title:
@@ -2416,6 +2426,7 @@ export function createApp({
     // team for the message, and says who uses each.
     const skilled = picked ? await orchestrator.newScheduleSkills(conv, picked) : undefined;
     if (skilled?.sole) conv.agents = [skilled.sole];
+    if (b.createCwd === true) conv.settings = validateSettings(given, defaultCwds(), true);
     const schedule: ConversationSchedule = {
       ...update,
       lang: currentLang(),
@@ -3005,11 +3016,25 @@ export function createApp({
       throw new HttpError(400, t().invalidField('permission'));
     }
     const permission = (b.permission as Permission | undefined) ?? 'read-only';
+    // The folders the chat would have (the default ones when none is chosen); one not there yet (New chat makes it)
+    // is left out, the others kept.
+    const chosen = b.cwd === undefined || b.cwd === '' ? defaultCwds() : { cwd: b.cwd, extraCwds: b.extraCwds };
     let folders: { cwd?: string; extraCwds?: string[] } = {};
     try {
-      folders = validDirectories(b.cwd === undefined || b.cwd === '' ? settings.defaultCwd : b.cwd, b.extraCwds);
+      folders = validDirectories(chosen.cwd, chosen.extraCwds);
     } catch (err) {
       if (!(err instanceof HttpError && err.code === CWD_MISSING)) throw err;
+      const missing = new Set(err.paths ?? []);
+      const extra = Array.isArray(chosen.extraCwds) ? chosen.extraCwds.filter((d): d is string => typeof d === 'string') : [];
+      const there = (d: unknown) => typeof d === 'string' && d.trim() !== '' && !missing.has(expandPath(d));
+      const [first, ...rest] = [chosen.cwd, ...extra].filter(there) as string[];
+      if (first) {
+        try {
+          folders = validDirectories(first, rest);
+        } catch (again) {
+          if (!(again instanceof HttpError && again.code === CWD_MISSING)) throw again;
+        }
+      }
     }
     return c.json(await orchestrator.newChatSkillMenu({ ...folders, permission }));
   });

@@ -340,7 +340,7 @@ export function ScheduleDrawer({
             settings={conv.settings}
             team={teamNames}
             convId={conv.id}
-            // Its members' skills (none before the chat has a team): several go to the members they are for.
+            // Its members' skills (none before the chat has a team): several to the chat's team, each with the member it is for.
             skillMenu={
               conv.agents.length
                 ? {

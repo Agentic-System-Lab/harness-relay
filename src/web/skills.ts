@@ -192,7 +192,7 @@ export function addPick(picks: readonly SkillPick[], pick: SkillPick): SkillPick
 /**
  * Where a message with these picks goes, as the line below the box says it: one skill straight to its member,
  * with no team designed; several to the team the lead member designs for them (`design`: a message in any chat,
- * or a chat not made yet), or to the members they are for (an existing chat's automation, which keeps its team).
+ * or a chat not made yet), or to the chat's team, each with the member it is for (an existing chat's automation, which keeps its team).
  */
 export type SkillRoute =
   { kind: 'one'; skill: string; who: string } | { kind: 'design'; skills: string } | { kind: 'members'; skills: string; who: string[] };

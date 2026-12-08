@@ -1045,7 +1045,6 @@ function validTrigger(input: unknown): ScheduleTrigger {
   }
 }
 
-/** A schedule to save. Missing choices take their defaults: on, refuse approvals, skip missed times. */
 /** A skill a message or an automation is sent with (`SkillRequest`), as the `/` menu sends it; refused (400) when it is not one. */
 function validSkillRequest(v: unknown): SkillRequest {
   if (!v || typeof v !== 'object' || Array.isArray(v)) bad(t().skillUnavailable);
@@ -1076,6 +1075,7 @@ export function validSkillRequests(skills: unknown, skill?: unknown): SkillReque
   return out;
 }
 
+/** A schedule to save. Missing choices take their defaults: on, refuse approvals, skip missed times. */
 export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
   const b = (input ?? {}) as Record<string, unknown>;
   const text = typeof b.text === 'string' ? b.text.trim() : '';

@@ -32,7 +32,7 @@ export interface SkillBox {
   loadKey: string;
   /** A skill can be picked now (`skillsAllowed()` in a chat; a form always). */
   enabled: boolean;
-  /** Several picks go to the team the lead member designs for them (else, in an existing chat's automation, which keeps its team, to the members they are for). */
+  /** Several picks go to the team the lead member designs for them (else, in an existing chat's automation, which keeps its team, to that team, each with the member it is for). */
   design: boolean;
 }
 
@@ -207,7 +207,7 @@ export function useSkillMenu({ box, text, caret, blocked = false, target, apply 
 
 /**
  * The line below (or above) a box with skills picked: where the message goes (one skill straight to its member;
- * several to the team the lead member designs, or to the members they are for), or that it waits for the team,
+ * several to the team the lead member designs, or to the chat's team, each with its member), or that it waits for the team,
  * and Cancel, which takes the picks out of the text.
  */
 export function SkillLine({

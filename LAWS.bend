@@ -543,6 +543,16 @@ law direct_run_never_hands_off:
   for f: Bool
   {Orch.relay_hands_off(s, f, True{}) == False{} : Bool}
 
+law member_given_a_skill_starts_a_relay_run:
+  for m: Bool
+  for any: Bool
+  for l: Bool
+  {Orch.relay_member_starts(m, True{}, any, l) == True{} : Bool}
+
+law relay_with_nobody_named_starts_the_leader_alone:
+  for l: Bool
+  {Orch.relay_member_starts(False{}, False{}, False{}, l) == l : Bool}
+
 law picked_skill_run_is_direct:
   for r: Bool
   for pd: Bool

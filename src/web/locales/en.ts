@@ -2389,7 +2389,7 @@ export const en: Messages = {
       sources: { builtin: 'Built-in', library: 'Library', cli: "CLI's own" },
       route: (skill, name) => `/${skill} goes straight to ${name}, with no team designed`,
       design: (skills) => `${skills} go to the lead member, who designs the team and gives each to a member`,
-      members: (skills, names) => `${skills} go to ${names}, each with its skill`,
+      members: (skills, names) => `${skills} go to the chat's team, each used by the member picked (${names})`,
       waits: (skills) => `${skills} can be sent once the team is idle (done replying, no answer awaited, the queue sent)`,
       cancel: 'Cancel the skill',
       cancelAll: 'Cancel the skills',

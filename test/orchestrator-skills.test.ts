@@ -462,6 +462,133 @@ describe('skills picked with /', () => {
     });
   });
 
+  it('edited, a message of several skills: two still typed have the team designed again, one goes to the member that used it, none is an ordinary message', async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoConfirm: true });
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      agents: [
+        { name: 'Alice', provider: 'claude', role: 'Writer.' },
+        { name: 'Bob', provider: 'claude', role: 'Checker.' },
+      ],
+      skills: [
+        { skill: 'alpha', member: 'Bob' },
+        { skill: 'beta', member: 'Alice' },
+      ],
+    });
+    await orchestrator.send(conv.id, '/alpha /beta go', undefined, false, undefined, {
+      skills: [
+        { name: 'alpha', source: 'library', agentId: 'a' },
+        { name: 'beta', source: 'library', agentId: 'b' },
+      ],
+    });
+    await finish(conv.id);
+    const member = (name: string) => conv.agents.find((a) => a.name === name)!;
+    const sent = () => conv.messages.find((m) => m.author.kind === 'user')!;
+
+    // Both still typed: several again, so the lead member designs the team again, each skill told to its member.
+    calls.length = 0;
+    await orchestrator.resend(conv.id, sent().id, '/alpha /beta go further');
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['lead', 'Alice', 'Bob']);
+    expect(told(calls[1]!.prompt, 'beta') && !told(calls[1]!.prompt, 'alpha')).toBe(true);
+    expect(told(calls[2]!.prompt, 'alpha') && !told(calls[2]!.prompt, 'beta')).toBe(true);
+    expect(sent().parts[0]).toMatchObject({
+      text: '/alpha /beta go further',
+      skills: [
+        { name: 'alpha', agentId: member('Bob').id },
+        { name: 'beta', agentId: member('Alice').id },
+      ],
+    });
+
+    // One left: to the member that used it alone, with no design.
+    calls.length = 0;
+    await orchestrator.resend(conv.id, sent().id, '/alpha only this');
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Bob']);
+    expect(told(calls[0]!.prompt, 'alpha')).toBe(true);
+    expect(calls[0]!.prompt).toContain('The user asked you alone');
+    expect(sent().parts[0]).toMatchObject({ skill: { name: 'alpha', agentId: member('Bob').id } });
+    expect(sent().parts[0]).not.toHaveProperty('skills');
+
+    // None left: an ordinary message to the whole team.
+    calls.length = 0;
+    await orchestrator.resend(conv.id, sent().id, 'no skill now');
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
+    expect(calls.some((c) => told(c.prompt, 'alpha') || told(c.prompt, 'beta'))).toBe(false);
+    expect(sent().parts[0]).not.toHaveProperty('skill');
+    expect(sent().parts[0]).not.toHaveProperty('skills');
+    expect(conv.messages.filter((m) => m.plan)).toHaveLength(0);
+  });
+
+  it('edited, a skill of several whose member left is refused, changing nothing', async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoConfirm: true });
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      agents: [
+        { name: 'Alice', provider: 'claude', role: 'Writer.' },
+        { name: 'Bob', provider: 'claude', role: 'Checker.' },
+      ],
+      skills: [
+        { skill: 'alpha', member: 'Bob' },
+        { skill: 'beta', member: 'Alice' },
+      ],
+    });
+    await orchestrator.send(conv.id, '/alpha /beta go', undefined, false, undefined, {
+      skills: [
+        { name: 'alpha', source: 'library', agentId: 'a' },
+        { name: 'beta', source: 'library', agentId: 'b' },
+      ],
+    });
+    await finish(conv.id);
+    conv.agents = conv.agents.filter((a) => a.name !== 'Bob');
+    store.saveMeta(conv);
+    const before = conv.messages.length;
+    const sent = conv.messages.find((m) => m.author.kind === 'user')!;
+    calls.length = 0;
+    await expect(orchestrator.resend(conv.id, sent.id, '/alpha only this')).rejects.toMatchObject({ status: 409 });
+    expect(calls).toHaveLength(0);
+    expect(conv.messages).toHaveLength(before);
+    expect(sent.parts[0]).toMatchObject({ text: '/alpha /beta go' });
+  });
+
+  it('retried, a reply in a run of several skills is told its member’s skill again, and the round’s others answer again too', async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoConfirm: true });
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      agents: [
+        { name: 'Alice', provider: 'claude', role: 'Writer.' },
+        { name: 'Bob', provider: 'claude', role: 'Checker.' },
+      ],
+      skills: [
+        { skill: 'alpha', member: 'Bob' },
+        { skill: 'beta', member: 'Alice' },
+      ],
+    });
+    await orchestrator.send(conv.id, '/alpha /beta go', undefined, false, undefined, {
+      skills: [
+        { name: 'alpha', source: 'library', agentId: 'a' },
+        { name: 'beta', source: 'library', agentId: 'b' },
+      ],
+    });
+    await finish(conv.id);
+    calls.length = 0;
+    await orchestrator.retry(conv.id, agentMessages(conv)[0]!.id);
+    await finish(conv.id);
+    // No design again: the same team, each told its own skill again in its fresh session.
+    expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
+    expect(told(calls[0]!.prompt, 'beta') && !told(calls[0]!.prompt, 'alpha')).toBe(true);
+    expect(told(calls[1]!.prompt, 'alpha') && !told(calls[1]!.prompt, 'beta')).toBe(true);
+    expect(calls[0]!.prompt).not.toContain('The user asked you alone');
+    expect(conv.messages.filter((m) => m.plan)).toHaveLength(1);
+  });
+
   it("in relay mode, an automation's several skills for a team set by hand start each of their members, as @mentions would", async () => {
     withNative();
     librarySkills();
@@ -490,6 +617,20 @@ describe('skills picked with /', () => {
           { name: 'alpha', source: 'library', agentId: 'a' },
           { name: 'secret-skill', source: 'cli', agentId: 'b' },
         ],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    // The same name twice, and more than a message takes.
+    await expect(
+      orchestrator.send(conv.id, '/alpha /alpha', undefined, false, undefined, {
+        skills: [
+          { name: 'alpha', source: 'library', agentId: 'a' },
+          { name: 'alpha', source: 'library', agentId: 'b' },
+        ],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      orchestrator.send(conv.id, 'six', undefined, false, undefined, {
+        skills: ['alpha', 'beta', 'c', 'd', 'e', 'f'].map((name) => ({ name, source: 'library' as const, agentId: 'a' })),
       }),
     ).rejects.toMatchObject({ status: 409 });
     expect(calls).toHaveLength(0);
@@ -570,7 +711,7 @@ describe('skills picked with /', () => {
     expect(told(alice.prompt, 'alpha') && told(alice.prompt, 'beta')).toBe(true);
   });
 
-  it("an automation's skill goes to its member alone; several to theirs; a skill gone fails, and none waits in the queue", async () => {
+  it("an automation's skill goes to its member alone; several to the chat's team, each with its member; a skill gone fails, and none waits in the queue", async () => {
     withNative();
     librarySkills();
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
@@ -590,7 +731,11 @@ describe('skills picked with /', () => {
     ]);
     expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    // The chat's team answers as it is (no design), Alice told both skills, Bob none.
+    expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
+    expect(told(calls[0]!.prompt, 'alpha') && told(calls[0]!.prompt, 'beta')).toBe(true);
+    expect(told(calls[1]!.prompt, 'alpha') || told(calls[1]!.prompt, 'beta')).toBe(false);
+    expect(conv.messages.some((m) => m.plan)).toBe(false);
 
     // While the team replies, it is tried again later: never queued.
     let release!: () => void;
@@ -604,11 +749,147 @@ describe('skills picked with /', () => {
       await finish(conv.id);
     }
 
-    // Its member gone: failed, for the user to pick again.
+    // Its member gone: failed, for the user to pick again, also while another member is on its CLI (never moved to
+    // that one); and with nobody on its CLI.
+    calls.length = 0;
     automation(conv, '/alpha daily', [{ name: 'alpha', source: 'library', provider: 'claude', agentId: 'gone', agentName: 'Gone' }]);
+    expect(await orchestrator.sendScheduled(conv.id)).toMatchObject({ result: 'failed', reason: expect.stringContaining('/alpha') });
+    expect(calls).toHaveLength(0);
+    expect(conv.schedule?.skills).toEqual([{ name: 'alpha', source: 'library', provider: 'claude', agentId: 'gone', agentName: 'Gone' }]);
     conv.agents = [{ id: 'z', name: 'Zed', provider: 'codex', role: '' }];
     store.saveMeta(conv);
     expect(await orchestrator.sendScheduled(conv.id)).toMatchObject({ result: 'failed', reason: expect.stringContaining('/alpha') });
+  });
+
+  it("in relay mode, every member the lead member's design gives one of several skills starts, not the first alone", async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', autoTeam: true, autoConfirm: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      mode: 'relay',
+      agents: [
+        { name: 'Alice', provider: 'claude', role: 'Lead.' },
+        { name: 'Bob', provider: 'claude', role: 'Writer.' },
+        { name: 'Carol', provider: 'claude', role: 'Checker.' },
+      ],
+      skills: [
+        { skill: 'alpha', member: 'Bob' },
+        { skill: 'beta', member: 'Carol' },
+      ],
+    });
+    await orchestrator.send(conv.id, '/alpha /beta compare', undefined, false, undefined, {
+      skills: [
+        { name: 'alpha', source: 'library', provider: 'claude' },
+        { name: 'beta', source: 'library', provider: 'claude' },
+      ],
+    });
+    await finish(conv.id);
+    const turns = calls.filter((c) => c.name !== 'lead').map((c) => c.name);
+    // Bob and Carol start, as @mentioned members would; Alice, the leader, given none, does not.
+    expect([...turns].sort()).toEqual(['Bob', 'Carol']);
+    expect(told(calls.find((c) => c.name === 'Bob')!.prompt, 'alpha')).toBe(true);
+    expect(told(calls.find((c) => c.name === 'Carol')!.prompt, 'beta')).toBe(true);
+
+    // Continue: they answered already, so the leader goes on as usual.
+    calls.length = 0;
+    await orchestrator.send(conv.id, '');
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+  });
+
+  it("an automation's skill keeps the member the user picked over an earlier design's, until a new design names another", async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
+    // The automation's team, designed for its skills: alpha to Alice.
+    const design = {
+      id: 'design',
+      author: { kind: 'system' as const },
+      createdAt: 1,
+      parts: [],
+      status: 'done' as const,
+      plan: {
+        status: 'ready' as const,
+        forSchedule: true,
+        confirmedAt: 1,
+        lead: { provider: 'claude' as const },
+        agents: conv.agents,
+        settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 5 },
+        skills: [
+          { name: 'alpha', member: 'Alice' },
+          { name: 'beta', member: 'Bob' },
+        ],
+      },
+    };
+    conv.messages.push(design as unknown as Conversation['messages'][number]);
+    store.saveMessage(conv.id, conv.messages.at(-1)!, true);
+    // Saved for the CLI (as a new automation's are): the design's members.
+    automation(conv, '/alpha /beta daily', [
+      { name: 'alpha', source: 'library', provider: 'claude' },
+      { name: 'beta', source: 'library', provider: 'claude' },
+    ]);
+    expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
+    await finish(conv.id);
+    expect(conv.schedule?.skills?.map((u) => u.agentName)).toEqual(['Alice', 'Bob']);
+    expect(told(calls.find((c) => c.name === 'Alice')!.prompt, 'alpha')).toBe(true);
+
+    // The user picks alpha for Bob in the automation's window: the earlier design no longer decides.
+    const picked = await orchestrator.scheduleSkills(conv, [
+      { name: 'alpha', source: 'library', agentId: 'b' },
+      { name: 'beta', source: 'library', agentId: 'b' },
+    ]);
+    automation(conv, '/alpha /beta daily', picked);
+    calls.length = 0;
+    expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
+    await finish(conv.id);
+    const bob = calls.find((c) => c.name === 'Bob')!;
+    expect(told(bob.prompt, 'alpha') && told(bob.prompt, 'beta')).toBe(true);
+    expect(conv.schedule?.skills?.map((u) => u.agentName)).toEqual(['Bob', 'Bob']);
+
+    // The team gone, a new design for the automation names its members: its skills go to them.
+    conv.agents = [];
+    conv.settings = { ...conv.settings, autoConfirm: true };
+    store.saveMeta(conv);
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      agents: [
+        { name: 'Dana', provider: 'claude', role: 'Writer.' },
+        { name: 'Eli', provider: 'claude', role: 'Checker.' },
+      ],
+      skills: [
+        { skill: 'alpha', member: 'Eli' },
+        { skill: 'beta', member: 'Dana' },
+      ],
+    });
+    calls.length = 0;
+    await orchestrator.designForSchedule(conv.id);
+    await finish(conv.id);
+    expect(calls.find((c) => c.name === 'lead')!.prompt).toContain('<skills>');
+    expect(conv.schedule?.skills?.map((u) => [u.name, u.agentName])).toEqual([
+      ['alpha', 'Eli'],
+      ['beta', 'Dana'],
+    ]);
+    expect(conv.schedule?.skills?.map((u) => u.agentId)).toEqual(['alpha', 'beta'].map((_, i) => conv.agents[1 - i]!.id));
+  });
+
+  it("an automation's skills saved for a CLI stay as they are while its chat has no team, and a new one is refused", async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    const saved = [
+      { name: 'alpha', source: 'library' as const, provider: 'claude' as const },
+      { name: 'beta', source: 'library' as const, provider: 'claude' as const },
+    ];
+    automation(conv, '/alpha /beta daily', saved);
+    expect(await orchestrator.scheduleSkills(conv, saved)).toEqual(saved);
+    await expect(
+      orchestrator.scheduleSkills(conv, [...saved.slice(0, 1), { name: 'gamma', source: 'library', provider: 'claude' }]),
+    ).rejects.toMatchObject({ status: 400 });
   });
 
   it("an automation's skill saved for a CLI is given, when it is edited, to the member on it", async () => {

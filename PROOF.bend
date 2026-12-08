@@ -587,6 +587,16 @@ def Laws.direct_run_never_hands_off(s, f):
     case True{} False{}:
       {==}
 
+def Laws.member_given_a_skill_starts_a_relay_run(m, any, l):
+  match m:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.relay_with_nobody_named_starts_the_leader_alone(l):
+  {==}
+
 def Laws.picked_skill_run_is_direct(r, pd):
   {==}
 

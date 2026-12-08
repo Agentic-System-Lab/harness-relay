@@ -25,6 +25,7 @@ import {
   exploresSuggestion,
   Orchestrator,
   relayHandsOff,
+  relayStarters,
   runDirect,
   scheduledSkillSend,
   skillMayStart,
@@ -690,6 +691,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
     for (const skipped of bools)
       for (const direct of bools) expect(askersGoOn(skipped, direct)).toBe(orchMod.askers_go_on!(skipped, direct));
+    // Who starts a relay run, for every way three members can be @mentioned or given one of the question's skills.
+    const team = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    const subsets = (bits: number) => team.filter((_, i) => bits & (1 << i));
+    for (let m = 0; m < 8; m++)
+      for (let k = 0; k < 8; k++) {
+        const mentioned = subsets(m);
+        const skilled = subsets(k);
+        const starts = relayStarters(team, mentioned, skilled).map((a) => a.id);
+        for (const [i, a] of team.entries())
+          expect(starts.includes(a.id), JSON.stringify({ m, k, a: a.id })).toBe(
+            orchMod.relay_member_starts!(mentioned.includes(a), skilled.includes(a), m + k > 0, i === 0),
+          );
+        expect(new Set(starts).size).toBe(starts.length);
+      }
 
     // The orchestrator itself: a run that is one member's (a picked skill's `only`) designs no team, and has one round.
     const db = openDatabase(':memory:');

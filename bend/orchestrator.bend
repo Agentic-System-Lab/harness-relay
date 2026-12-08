@@ -201,6 +201,24 @@ def run_rounds(one_member: Bool, rounds: Nat) -> Nat:
 def relay_hands_off(spoke: Bool, follow_up: Bool, direct: Bool) -> Bool:
   Bool.and(spoke, Bool.and(Bool.not(follow_up), Bool.not(direct)))
 
+# Whether a member starts a relay run (`relayStarters()`, `Orchestrator.schedule()`): one the message @mentions, or
+# one its several skills are for that has not answered it yet (`skilledToStart()`), as an @mentioned one does; else,
+# when nobody is named either way, the leader alone. A member given a skill always gets a turn.
+def relay_member_starts(mentioned: Bool, skilled: Bool, anyone_named: Bool, leader: Bool) -> Bool:
+  match mentioned:
+    case True{}:
+      True{}
+    case False{}:
+      match skilled:
+        case True{}:
+          True{}
+        case False{}:
+          match anyone_named:
+            case True{}:
+              False{}
+            case False{}:
+              leader
+
 # Whether a run is direct (`Run.direct`): a picked skill's, or the run that resumes one after the member asked
 # the user (`RunPause.direct`), so its answer stays that member's alone.
 def run_direct(picked_skill: Bool, resumed: Bool, paused_direct: Bool) -> Bool:
