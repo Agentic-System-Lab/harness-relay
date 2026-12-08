@@ -108,6 +108,8 @@ import type {
   SearchResult,
   SkillMenu,
   SkillRequest,
+  LimitsSettingsPatch,
+  LimitsSettingsView,
   ServerLimits,
   SettingsUpdate,
   SettingsView,
@@ -1095,8 +1097,12 @@ export const api = {
       timeout.clear();
     }
   },
-  /** What the server's environment sets that the UI keeps to or shows (`useLimits()`). */
+  /** Effective runtime limits the UI keeps to or shows (`useLimits()`). */
   limits: () => request<ServerLimits>('GET', '/api/limits'),
+  /** Settings → Advanced → Runtime limits: effective values, saved overrides, startup env and sources. */
+  limitsSettings: () => request<LimitsSettingsView>('GET', '/api/settings/limits'),
+  /** Saves or clears runtime limit overrides immediately without restarting the server. */
+  updateLimitsSettings: (patch: LimitsSettingsPatch) => request<LimitsSettingsView>('PUT', '/api/settings/limits', patch),
   /** This version, and the desktop app's updates (only the version otherwise). */
   update: () => request<UpdateStatus>('GET', '/api/update'),
   /**

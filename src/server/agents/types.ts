@@ -204,6 +204,11 @@ export interface RunOptions {
    * `SUB_MODEL_CLIS` honour it, and it is given to no other.
    */
   toolless?: boolean;
+  /**
+   * Safety timeout for this turn in milliseconds; defaults to `TURN_TIMEOUT_MS` (`CONFIG.turnTimeoutMs`).
+   * Orchestrator and lead callers pass the live value from Settings → Advanced → Runtime limits.
+   */
+  timeoutMs?: number;
 }
 
 /** A JSON Schema for `RunOptions.outputSchema`. */
@@ -347,9 +352,15 @@ export class AgentRunError extends Error {
 
 /**
  * Per-turn safety net; long coding tasks are fine, a hung CLI is not. 1 day unless
- * `RELAY_TURN_TIMEOUT_MIN` says otherwise (`config.ts`); a turn waiting for the user's answer counts too.
+ * `RELAY_TURN_TIMEOUT_MIN` or Settings → Advanced → Runtime limits says otherwise (`config.ts`);
+ * a turn waiting for the user's answer counts too.
  */
 export const TURN_TIMEOUT_MS = CONFIG.turnTimeoutMs;
+
+/** Effective timeout for a turn: `opts.timeoutMs` when provided, else startup `TURN_TIMEOUT_MS`. */
+export function turnTimeoutMs(opts?: Pick<RunOptions, 'timeoutMs'>): number {
+  return opts?.timeoutMs ?? TURN_TIMEOUT_MS;
+}
 
 /** An ACP tool call's `kind` as a `ToolCallKind`: one ACP does not name (`switch_mode`, say) is `other`; none, undefined. */
 export function toolCallKind(kind: unknown): ToolCallKind | undefined {

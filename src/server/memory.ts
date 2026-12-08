@@ -481,6 +481,7 @@ export class LongTermMemory {
       systemPrompt: TIDY_BRIEFING,
       cwd: this.settings.defaultCwd,
       permission: 'read-only',
+      timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
       stateKey: stateKeys.memory(),
       // Nothing of an earlier tidying is read again: each one starts from the notes as they are.
       freshState: true,

@@ -1,6 +1,15 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { DEFAULT_LIMITS, parseBackendModel, parseCliSubModel, SUB_MODEL_CLIS, type MailServer, type ServerLimits } from '../shared/types';
+import {
+  DEFAULT_LIMITS,
+  SERVER_LIMIT_KEYS,
+  SERVER_LIMIT_SPECS,
+  parseBackendModel,
+  parseCliSubModel,
+  SUB_MODEL_CLIS,
+  type MailServer,
+  type ServerLimits,
+} from '../shared/types';
 
 /**
  * What the server's environment sets at startup besides its port, host and data folder
@@ -101,17 +110,38 @@ export interface ServerConfig extends ServerLimits {
 /**
  * The whole numbers each limit may be set to: from one, and below a value no setup needs, to catch a typo.
  * The turn timeout and a background job's longest time limit go up to 7 days, well below the 24.8 days a
- * timer can wait (`setTimeout`).
+ * timer can wait (`setTimeout`). Shared with Settings → Advanced → Runtime limits (`SERVER_LIMIT_SPECS`).
  */
 const RANGES = {
-  RELAY_MAX_ACCOUNTS: [1, 100],
-  RELAY_MAX_TEAM_AGENTS: [1, 32],
-  RELAY_TURN_TIMEOUT_MIN: [1, 7 * 24 * 60],
-  RELAY_JOBS_PER_CHAT: [1, 16],
-  RELAY_JOBS_RUNNING: [1, 64],
-  RELAY_JOB_MAX_HOURS: [1, 7 * 24],
-  RELAY_JOB_WAKES_IN_A_ROW: [1, 100],
+  RELAY_MAX_ACCOUNTS: [SERVER_LIMIT_SPECS.maxAccounts.min, SERVER_LIMIT_SPECS.maxAccounts.max],
+  RELAY_MAX_TEAM_AGENTS: [SERVER_LIMIT_SPECS.maxTeamAgents.min, SERVER_LIMIT_SPECS.maxTeamAgents.max],
+  RELAY_MAX_AUTO_TEAM_AGENTS: [SERVER_LIMIT_SPECS.maxAutoTeamAgents.min, SERVER_LIMIT_SPECS.maxAutoTeamAgents.max],
+  RELAY_TURN_TIMEOUT_MIN: [SERVER_LIMIT_SPECS.turnTimeoutMinutes.min, SERVER_LIMIT_SPECS.turnTimeoutMinutes.max],
+  RELAY_CHECK_AUTO_FIXES: [SERVER_LIMIT_SPECS.checkAutoFixes.min, SERVER_LIMIT_SPECS.checkAutoFixes.max],
+  RELAY_JOBS_PER_CHAT: [SERVER_LIMIT_SPECS.jobsPerChat.min, SERVER_LIMIT_SPECS.jobsPerChat.max],
+  RELAY_JOBS_RUNNING: [SERVER_LIMIT_SPECS.jobsRunning.min, SERVER_LIMIT_SPECS.jobsRunning.max],
+  RELAY_JOB_MAX_HOURS: [SERVER_LIMIT_SPECS.jobMaxHours.min, SERVER_LIMIT_SPECS.jobMaxHours.max],
+  RELAY_JOB_WAKES_IN_A_ROW: [SERVER_LIMIT_SPECS.jobWakesInARow.min, SERVER_LIMIT_SPECS.jobWakesInARow.max],
 } as const;
+
+/** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
+function parseWholeEnv(raw: string | undefined, min: number, max: number): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const n = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : NaN;
+}
+
+/** Which runtime limits `env` explicitly set (valid values only), so Settings can distinguish env from default. */
+export function readEnvLimits(env: NodeJS.ProcessEnv = process.env): Partial<ServerLimits> {
+  const out: Partial<ServerLimits> = {};
+  for (const key of SERVER_LIMIT_KEYS) {
+    const spec = SERVER_LIMIT_SPECS[key];
+    const parsed = parseWholeEnv(env[spec.env], spec.min, spec.max);
+    if (parsed !== undefined && !Number.isNaN(parsed)) out[key] = parsed;
+  }
+  return out;
+}
 
 /** The configuration `env` sets, and what in it is not valid (each such value left at its default). */
 export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: ServerConfig; problems: string[] } {
@@ -236,7 +266,17 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   if (rlmModel && env.RELAY_RUN_CODE?.trim().toLowerCase() === 'off')
     problems.push('RELAY_RLM needs run_code: leave RELAY_RUN_CODE unset, or set it to on.');
 
+  const maxTeamAgents = whole('RELAY_MAX_TEAM_AGENTS', DEFAULT_LIMITS.maxTeamAgents);
+  const autoProblemsBefore = problems.length;
+  const maxAutoTeamAgents = whole('RELAY_MAX_AUTO_TEAM_AGENTS', DEFAULT_LIMITS.maxAutoTeamAgents);
+  // Only refuse an auto-team limit above the team limit when RELAY_MAX_AUTO_TEAM_AGENTS was explicitly set
+  // and parsed cleanly: lowering RELAY_MAX_TEAM_AGENTS alone still lets the lead cap its auto-team at maxTeamAgents.
+  if (env.RELAY_MAX_AUTO_TEAM_AGENTS?.trim() && problems.length === autoProblemsBefore && maxAutoTeamAgents > maxTeamAgents)
+    problems.push(
+      `RELAY_MAX_AUTO_TEAM_AGENTS=${maxAutoTeamAgents} is more than the members a team may have (RELAY_MAX_TEAM_AGENTS=${maxTeamAgents}): raise that too, or lower it.`,
+    );
   const turnTimeoutMinutes = whole('RELAY_TURN_TIMEOUT_MIN', DEFAULT_LIMITS.turnTimeoutMinutes);
+  const checkAutoFixes = whole('RELAY_CHECK_AUTO_FIXES', DEFAULT_LIMITS.checkAutoFixes);
   const jobsPerChat = whole('RELAY_JOBS_PER_CHAT', DEFAULT_LIMITS.jobsPerChat);
   const jobsRunning = whole('RELAY_JOBS_RUNNING', DEFAULT_LIMITS.jobsRunning);
   // A chat could never run more than the whole server does: say so rather than show a limit that never applies.
@@ -256,9 +296,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
-    maxTeamAgents: whole('RELAY_MAX_TEAM_AGENTS', DEFAULT_LIMITS.maxTeamAgents),
+    maxTeamAgents,
+    maxAutoTeamAgents,
     turnTimeoutMinutes,
     turnTimeoutMs: turnTimeoutMinutes * 60_000,
+    checkAutoFixes,
     jobsPerChat,
     jobsRunning,
     jobMaxHours: whole('RELAY_JOB_MAX_HOURS', DEFAULT_LIMITS.jobMaxHours),
@@ -291,7 +333,9 @@ export function limitsOf(c: ServerLimits): ServerLimits {
   return {
     maxAccounts: c.maxAccounts,
     maxTeamAgents: c.maxTeamAgents,
+    maxAutoTeamAgents: c.maxAutoTeamAgents,
     turnTimeoutMinutes: c.turnTimeoutMinutes,
+    checkAutoFixes: c.checkAutoFixes,
     jobsPerChat: c.jobsPerChat,
     jobsRunning: c.jobsRunning,
     jobMaxHours: c.jobMaxHours,
@@ -302,5 +346,7 @@ export function limitsOf(c: ServerLimits): ServerLimits {
 const read = readConfig();
 /** This server's configuration, from its environment at startup. */
 export const CONFIG: ServerConfig = read.config;
+/** Runtime limits explicitly set in this server's startup environment. */
+export const ENV_LIMITS: Partial<ServerLimits> = readEnvLimits();
 /** What in this server's environment is not valid; the server does not start while there is any. */
 export const CONFIG_PROBLEMS: readonly string[] = read.problems;

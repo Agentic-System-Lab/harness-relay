@@ -22,7 +22,7 @@ import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
-import { CONFIG, limitsOf } from './config';
+import { CONFIG, ENV_LIMITS, limitsOf } from './config';
 import { APP_SERVERS, DRAFT_APPS, HOSTED_APPS, type DraftApp } from '../shared/apps';
 import { TeamsGraph } from './connectors/teams';
 import { githubSignOut, githubStatus } from './connectors/apps';
@@ -68,6 +68,8 @@ import {
   type CheckList,
   type AgentConfig,
   type Conversation,
+  DEFAULT_LIMITS,
+  SERVER_LIMIT_KEYS,
   type ServerLimits,
   type ConversationSchedule,
   type ConversationSettings,
@@ -277,6 +279,8 @@ export interface AppDeps {
   desktopLang?: (lang: Lang) => void;
   /** Accounts per CLI, team size and the turn timeout, from the environment (`config.ts`; others in tests). */
   limits?: ServerLimits;
+  /** Which limit keys were set by the startup environment (tests passing `limits` infer differing keys when omitted). */
+  envLimits?: Partial<ServerLimits>;
   /** Puts a problem report's screenshots on GitHub as a secret gist, and deletes it again (`gh`; fakes in tests). */
   screenshotGists?: {
     upload(files: GistUpload[]): Promise<ReportScreenshots>;
@@ -425,7 +429,8 @@ export function createApp({
   teams = new TeamsGraph(),
   updates = new Updates(undefined, version),
   desktopLang,
-  limits = limitsOf(CONFIG),
+  limits,
+  envLimits,
   push,
   alerts,
   scheduler,
@@ -450,6 +455,11 @@ export function createApp({
   },
 }: AppDeps): Hono {
   const app = new Hono();
+  const baseLimits = limits ?? limitsOf(CONFIG);
+  const envLimitSet: Partial<ServerLimits> =
+    envLimits ??
+    (limits ? Object.fromEntries(SERVER_LIMIT_KEYS.filter((k) => limits[k] !== DEFAULT_LIMITS[k]).map((k) => [k, limits[k]])) : ENV_LIMITS);
+  const getLimits = () => settings.limits(baseLimits);
   // Cua installed from Settings (or updated over Harness Relay's own copy, its computers turned off first and
   // none started meanwhile): the desktop image its computers are made from is downloaded next.
   appDependencies.guard('cua', computer.installGuard());
@@ -1278,8 +1288,8 @@ export function createApp({
     if (isOpenProvider(p)) throw new HttpError(400, t().openNoLogin(PROVIDER_LABEL[p]));
     const b = await body<{ label?: unknown }>(c);
     const label = validAccountLabel(b.label ?? '');
-    if (settings.accountIds(p).length + 1 >= limits.maxAccounts)
-      throw new HttpError(409, t().tooManyAccounts(PROVIDER_LABEL[p], limits.maxAccounts));
+    const maxAccounts = getLimits().maxAccounts;
+    if (settings.accountIds(p).length + 1 >= maxAccounts) throw new HttpError(409, t().tooManyAccounts(PROVIDER_LABEL[p], maxAccounts));
     const id = settings.addAccount(p, label);
     if (p === 'grok') {
       // The folders the default account trusts (which Settings shows) are trusted for this one too.
@@ -1345,10 +1355,17 @@ export function createApp({
     return c.json(await providers.usage(p, account(c, p), c.req.query('refresh') === '1'));
   });
 
-  // What the server's environment sets that the UI keeps to or shows: accounts per CLI, team size, the
-  // turn timeout (`RELAY_MAX_ACCOUNTS`, `RELAY_MAX_TEAM_AGENTS`, `RELAY_TURN_TIMEOUT_MIN`), and background
-  // jobs' limits (`RELAY_JOBS_PER_CHAT`, `RELAY_JOBS_RUNNING`, `RELAY_JOB_MAX_HOURS`, `RELAY_JOB_WAKES_IN_A_ROW`).
-  app.get('/api/limits', (c) => c.json(limits));
+  // Effective runtime limits the UI keeps to or shows (Settings → Advanced → Runtime limits overrides startup env, else defaults).
+  app.get('/api/limits', (c) => c.json(getLimits()));
+
+  // Settings → Advanced → Runtime limits: effective values, saved overrides, startup env values and source per key.
+  app.get('/api/settings/limits', (c) => c.json(settings.limitsView(baseLimits, envLimitSet)));
+  app.put('/api/settings/limits', async (c) => {
+    const b = await body<Record<string, unknown>>(c);
+    const res = settings.setLimits(b, baseLimits, envLimitSet);
+    if ('error' in res) throw new HttpError(400, res.error);
+    return c.json(res);
+  });
 
   // Which Harness Relay this is, and on what, for a problem report the user sends by email.
   app.get('/api/about', async (c) => c.json(await aboutInfo(desktopApp, version)));
@@ -1747,7 +1764,7 @@ export function createApp({
         String(b.description ?? '')
           .trim()
           .slice(0, 2000) || undefined,
-      agents: validateAgents(b.agents, limits.maxTeamAgents),
+      agents: validateAgents(b.agents, getLimits().maxTeamAgents),
       // A template's own list: never marked as Settings' default (`fromDefault`), which it would replace.
       settings: { mode: s.mode, rounds: s.rounds, maxHops: s.maxHops, permission: s.permission, ...ownChecks(s.checks) },
     };
@@ -2338,7 +2355,7 @@ export function createApp({
       const now = Date.now();
       // Auto team: the lead agent designs the team for each question, starting with the first.
       // The agents first: creating a missing working directory is a side effect.
-      const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, limits.maxTeamAgents);
+      const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
       // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
       const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
@@ -2495,7 +2512,7 @@ export function createApp({
     let confirmed = false;
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
     const res = await orchestrator.exclusive(conv.id, t().busySettings, async () => {
-      const agents = b.agents ? validateAgents(b.agents, limits.maxTeamAgents) : conv.agents;
+      const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
       // After the agents: creating a missing working directory is a side effect.
       if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
       const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };

@@ -55,6 +55,7 @@ export const CATEGORY_SECTIONS = {
     'tools',
     'sandboxes',
     'env',
+    'limits',
     'handoffs',
     'sessions',
     'publish',

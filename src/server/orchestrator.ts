@@ -67,7 +67,7 @@ import {
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type { GatewayGroup, JobPart, JobWake } from '../shared/types';
-import { JobManager, JobRefused, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
+import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -124,7 +124,6 @@ import {
 import { outboxAnswerText, type Outbox } from './outbox';
 import type { TraceSink } from './agentsview';
 import { approvalKeys, exactLineRule, isAllowed } from './approvals';
-import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
@@ -1471,7 +1470,7 @@ export class Orchestrator {
       announce: (made) => this.onSuggestions?.(made),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
     });
-    this.useJobs(new JobManager());
+    this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
     store.recoverTaskPlans();
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
   }
@@ -3469,6 +3468,7 @@ export class Orchestrator {
         outputSchema: APPROVAL_SCHEMA,
         cwd: dirs[0] ?? conv.settings.cwd,
         permission: 'read-only',
+        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
         model: await this.modelFor(lead.provider, lead.model, lead.account),
         effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
         signal: both,
@@ -6111,7 +6111,7 @@ export class Orchestrator {
         },
         opts.request,
         {
-          ...(opts.autoFix ? { autoFix: { attempt: opts.autoFix, of: CHECK_LIMITS.autoFixes } } : {}),
+          ...(opts.autoFix ? { autoFix: { attempt: opts.autoFix, of: this.settings.limits().checkAutoFixes } } : {}),
           ...(opts.taskWake ? { taskWake: opts.taskWake } : {}),
           ...(opts.openingSource ? { openingSource: opts.openingSource } : {}),
           ...(opts.uiReply ? { uiReply: opts.uiReply } : {}),
@@ -7225,7 +7225,13 @@ export class Orchestrator {
     const discovery = randomUUID();
     this.activity(conv.id, msg, { type: 'tool_start', id: discovery, name: t().planCheckAccounts });
     try {
-      ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
+      const rawCtx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
+      const liveLimits = this.settings.limits();
+      ctx = {
+        ...rawCtx,
+        maxTeamAgents: rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents,
+        maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
+      };
       this.activity(conv.id, msg, { type: 'tool_end', id: discovery, ok: true });
       run.abort.signal.throwIfAborted();
       if (!memberAvailable(ctx, lead)) msg.plan!.leadUnavailable = true;
@@ -7250,6 +7256,7 @@ export class Orchestrator {
         outputSchema: PLAN_SCHEMA,
         cwd: conv.settings.cwd,
         permission: 'read-only',
+        timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
         stateKey: stateKeys.lead(conv.id),
         model: await this.modelFor(lead.provider, lead.model, lead.account),
         effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
@@ -7385,6 +7392,7 @@ export class Orchestrator {
         cwd: conv.settings.cwd,
         ...(addDirs.length ? { addDirs } : {}),
         permission: 'read-only',
+        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
         stateKey: stateKeys.review(conv.id),
         model: await this.modelFor(lead.provider, lead.model, lead.account),
         effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
@@ -7914,7 +7922,7 @@ export class Orchestrator {
       !conv.pause &&
       !run.unattended &&
       !run.abort.signal.aborted &&
-      before < CHECK_LIMITS.autoFixes
+      before < this.settings.limits().checkAutoFixes
     ) {
       const fixer = this.fixer(conv, result, replies);
       if (fixer) run.autoFixNext = { messageId: msg.id, agentId: fixer.id, attempt: before + 1 };
@@ -8066,7 +8074,7 @@ export class Orchestrator {
       !this.mayStart(conv)
     )
       return this.startQueued(conv);
-    void this.start(conv, t().checksAutoFixMessage(agent.name, next.attempt, CHECK_LIMITS.autoFixes), {
+    void this.start(conv, t().checksAutoFixMessage(agent.name, next.attempt, this.settings.limits().checkAutoFixes), {
       only: [agent],
       keepTeam: true,
       fixChecks: msg.id,
@@ -8563,7 +8571,7 @@ export class Orchestrator {
     if (request.length > REVISE_REQUEST_MAX) throw new HttpError(400, t().reviseTooLong(REVISE_REQUEST_MAX));
     // A team saved before the team limit was lowered may be larger: the lead may be asked to shrink it
     // (its answer is cut to the limit).
-    const draftMax = Math.max(CONFIG.maxTeamAgents, conv.agents.length);
+    const draftMax = Math.max(this.settings.limits().maxTeamAgents, conv.agents.length);
     const draft: TeamDraft = { agents: validateAgents(input.agents, draftMax), settings: teamSettings(input.settings, conv.settings) };
     // What the drawer says (maybe not saved yet), for the lead to read; it works in the saved folder.
     const place = draftPlace(input.settings, conv.settings);
@@ -8607,7 +8615,13 @@ export class Orchestrator {
     let ctx: PlannerContext;
     try {
       // The folder the team will work in: the drawer's, saved or not.
-      ctx = await this.planner.context(place.cwd, place.extraCwds);
+      const rawCtx = await this.planner.context(place.cwd, place.extraCwds);
+      const liveLimits = this.settings.limits();
+      ctx = {
+        ...rawCtx,
+        maxTeamAgents: rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents,
+        maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
+      };
       if (signal.aborted) throw stopped();
       result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
@@ -8631,6 +8645,7 @@ export class Orchestrator {
         cwd: conv.settings.cwd,
         stateKey: stateKeys.revise(conv.id),
         permission: 'read-only',
+        timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
         model: await this.modelFor(lead.provider, lead.model, lead.account),
         effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
         signal,
@@ -9777,6 +9792,7 @@ export class Orchestrator {
             nativeItems,
             Boolean(run.refuseApprovals),
             this.trackingSource(run)?.schedule,
+            this.settings.limits().checkAutoFixes,
           ),
           sessionId: state.sessionId,
           cwd,
@@ -9784,6 +9800,7 @@ export class Orchestrator {
           ...guarded,
           ...(hooks ? { hooks } : {}),
           permission: conv.settings.permission,
+          timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
           stateKey: stateKeys.member(conv.id, agent.id),
           freshState,
           model,

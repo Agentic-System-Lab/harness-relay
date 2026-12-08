@@ -13,6 +13,8 @@ export interface LimitsStore {
    * sign-in page would answer 401, which signs the browser out (perhaps just as it signs in).
    */
   refreshIfListened(): void;
+  /** Pushes updated limits immediately (after saving in Settings → Advanced → Runtime limits). */
+  set(next: ServerLimits): void;
 }
 
 const same = (a: ServerLimits, b: ServerLimits) => (Object.keys(DEFAULT_LIMITS) as Array<keyof ServerLimits>).every((k) => a[k] === b[k]);
@@ -25,14 +27,17 @@ const same = (a: ServerLimits, b: ServerLimits) => (Object.keys(DEFAULT_LIMITS) 
 export function limitsStore(load: () => Promise<ServerLimits>): LimitsStore {
   let limits = DEFAULT_LIMITS;
   let asking = false;
+  // Incremented by `set()` so an older in-flight `refresh()` never overwrites freshly saved limits.
+  let version = 0;
   const listeners = new Set<() => void>();
   const refresh = () => {
     if (asking) return;
     asking = true;
+    const seen = version;
     load().then(
       (l) => {
         asking = false;
-        if (same(l, limits)) return;
+        if (seen !== version || same(l, limits)) return;
         limits = l;
         listeners.forEach((f) => f());
       },
@@ -52,6 +57,12 @@ export function limitsStore(load: () => Promise<ServerLimits>): LimitsStore {
     refreshIfListened: () => {
       if (listeners.size) refresh();
     },
+    set(next: ServerLimits) {
+      version += 1;
+      if (same(next, limits)) return;
+      limits = next;
+      listeners.forEach((f) => f());
+    },
   };
 }
 
@@ -69,6 +80,11 @@ export function refreshLimits(): void {
 if (typeof window !== 'undefined') {
   window.addEventListener('focus', refreshLimits);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshLimits());
+}
+
+/** Updates every `useLimits()` listener immediately once Settings saves new runtime limits. */
+export function applyLimits(next: ServerLimits): void {
+  store.set(next);
 }
 
 /** The server's limits (accounts per CLI, team size, the turn timeout, background jobs'), the defaults until they arrive. */

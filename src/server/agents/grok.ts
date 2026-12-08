@@ -38,7 +38,7 @@ import {
 } from './acp';
 import {
   AgentRunError,
-  TURN_TIMEOUT_MS,
+  turnTimeoutMs,
   clip,
   summarizeInput,
   tailText,
@@ -1580,7 +1580,7 @@ async function grokTurn(o: RunOptions, args: string[], sandbox: string | undefin
     cwd: o.cwd,
     env,
     signal: stop.signal,
-    timeoutMs: TURN_TIMEOUT_MS,
+    timeoutMs: turnTimeoutMs(o),
     keepStdinOpen: true,
     onSpawn: (c) => (child = c),
     onLine: conn.handleLine,

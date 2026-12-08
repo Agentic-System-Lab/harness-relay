@@ -204,6 +204,7 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   }
   card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
   card('env', t.agentEnv.cardTitle, t.agentEnv.cardHint, 'env');
+  card('limits', t.runtimeLimits.title, t.runtimeLimits.hint, 'limits');
   card('handoffs', s.handoffsTitle, t.handoffs.settings.intro, 'handoffs');
   card('sessions', s.sessions, s.sessionsHint, 'sessions');
   card('publish', t.publish.card.title, t.publish.card.hint, 'publish');

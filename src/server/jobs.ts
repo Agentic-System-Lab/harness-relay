@@ -291,11 +291,11 @@ export interface JobDeps {
   makeRunDirs: () => RelaySandboxRunDirs;
   removeRunDirs: (dirs: RelaySandboxRunDirs) => void;
   now: () => number;
-  /** How many may run at once, for how long, and how many wakes in a row (the server's `CONFIG`). */
-  limits: JobLimits;
+  /** How many may run at once, for how long, and how many wakes in a row (static or live getter from Settings). */
+  limits: JobLimits | (() => JobLimits);
 }
 
-export const defaultJobDeps = (): JobDeps => ({
+export const defaultJobDeps = (): JobDeps & { limits: JobLimits } => ({
   platform: process.platform,
   dataDir: DATA_DIR,
   sandboxCommand,
@@ -327,7 +327,7 @@ export class JobManager {
 
   /** How many jobs may run at once, for how long, and how many may wake a chat in a row. */
   get limits(): JobLimits {
-    return this.deps.limits;
+    return typeof this.deps.limits === 'function' ? this.deps.limits() : this.deps.limits;
   }
 
   /** The system its jobs run on, whose sandbox's protected paths they get (`Orchestrator.jobPlace()`). */
@@ -364,7 +364,7 @@ export class JobManager {
   start(owner: JobOwner, req: JobRequest, place: JobPlace): Job {
     if (this.deps.platform === 'win32')
       throw new JobRefused('Background jobs do not run on native Windows: Harness Relay runs them in WSL2 only there.');
-    const { jobsPerChat, jobsRunning } = this.deps.limits;
+    const { jobsPerChat, jobsRunning } = this.limits;
     if (this.running(owner.convId).length >= jobsPerChat)
       throw new JobRefused(
         `This chat already runs ${jobsPerChat} background ${jobsPerChat === 1 ? 'job' : 'jobs'}, the most at once: wait for it to end, or stop one with job_stop.`,
@@ -749,9 +749,9 @@ async function withJobs(ctx: GatewayContext, run: (jobs: GatewayJobs) => Promise
  * (`act`). Each reaches only its own conversation's jobs, through its turn (`GatewayContext.jobs`).
  * A job's time limit goes up to `maxHours` (`RELAY_JOB_MAX_HOURS`).
  */
-export function jobTools(maxHours: number = CONFIG.jobMaxHours): GatewayTool[] {
-  const maxMin = maxHours * 60;
-  const read = (args: Record<string, unknown>) => readJobRequest(args, maxHours);
+export function jobTools(maxHours: number | (() => number) = () => CONFIG.jobMaxHours): GatewayTool[] {
+  const getMaxHours = typeof maxHours === 'function' ? maxHours : () => maxHours;
+  const read = (args: Record<string, unknown>) => readJobRequest(args, getMaxHours());
   return [
     {
       name: 'job_start',
@@ -759,24 +759,27 @@ export function jobTools(maxHours: number = CONFIG.jobMaxHours): GatewayTool[] {
       tier: 'act',
       description:
         'Start a background job: a long shell command (training a model, a long test suite or benchmark) that Harness Relay runs apart from your turn, so your turn can end while it goes on. Do not wait for it or poll it: end your turn. When it ends, Harness Relay sends a message (via="job") with how it ended, its metrics and the end of its output, which wakes you. It runs in the working directory, which it may read but (below full access) not write: write results to the folder in $RELAY_JOB_OUT, and a metrics.json there (an object of numbers) is read and reported. Below full access it runs in a sandbox with no network, so install what it needs in your own turn first.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          name: {
-            type: 'string',
-            description: `A short name for the job, shown on its card (at most ${JOB_LIMITS.nameChars} characters).`,
+      get inputSchema() {
+        const maxMin = getMaxHours() * 60;
+        return {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description: `A short name for the job, shown on its card (at most ${JOB_LIMITS.nameChars} characters).`,
+            },
+            command: { type: 'string', description: 'The shell command line to run (sh), in the working directory.' },
+            timeout_minutes: {
+              type: 'integer',
+              minimum: 1,
+              maximum: maxMin,
+              description: `Stop it after this many minutes (default ${Math.min(JOB_LIMITS.timeoutMin, maxMin)}, at most ${maxMin}).`,
+            },
+            wake: { type: 'boolean', description: 'Wake you with its result when it ends (default true).' },
           },
-          command: { type: 'string', description: 'The shell command line to run (sh), in the working directory.' },
-          timeout_minutes: {
-            type: 'integer',
-            minimum: 1,
-            maximum: maxMin,
-            description: `Stop it after this many minutes (default ${Math.min(JOB_LIMITS.timeoutMin, maxMin)}, at most ${maxMin}).`,
-          },
-          wake: { type: 'boolean', description: 'Wake you with its result when it ends (default true).' },
-        },
-        required: ['command'],
-        additionalProperties: false,
+          required: ['command'],
+          additionalProperties: false,
+        };
       },
       describe: (args) => {
         const req = read(args);

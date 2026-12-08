@@ -25,7 +25,6 @@ import { runners } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { CHECKS_BRIEFING, CHECKS_SCHEMA, buildChecksPrompt, decideChecks, type ChecksPlace, type ChecksVariant } from './checksDraft';
 import { questionDir } from './cliSubModel';
-import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { ORGANIZER_BRIEFING, ORGANIZE_LIMITS, ORGANIZE_SCHEMA, buildOrganizePrompt, decideOrganize } from './grouping';
 import { t } from './i18n';
@@ -158,10 +157,16 @@ export class LeadDrafts {
       agents:
         Array.isArray(input.agents) && input.agents.length === 0
           ? []
-          : validateAgents(input.agents, Math.max(CONFIG.maxTeamAgents, PROVIDERS.length)),
+          : validateAgents(input.agents, Math.max(this.settings.limits().maxTeamAgents, PROVIDERS.length)),
       settings: teamSettings(input.settings, { mode: 'roundtable', rounds: 1, maxHops: 8 }),
     };
-    const ctx = await this.planner.context();
+    const rawCtx = await this.planner.context();
+    const liveLimits = this.settings.limits();
+    const ctx = {
+      ...rawCtx,
+      maxTeamAgents: rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents,
+      maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
+    };
     const fresh = draft.agents.every((a) => !a.role.trim());
     const answer = await this.run({
       key: 'template',
@@ -197,7 +202,7 @@ export class LeadDrafts {
     }
     const answer = await this.run({
       key: `checks.${conv?.id ?? variant}`,
-      prompt: buildChecksPrompt(request, before, place, variant),
+      prompt: buildChecksPrompt(request, before, place, variant, process.platform, this.settings.limits().checkAutoFixes),
       systemPrompt: CHECKS_BRIEFING,
       outputSchema: CHECKS_SCHEMA,
       cwds: place?.cwds,
@@ -357,6 +362,7 @@ export class LeadDrafts {
         // Nothing of an earlier draft is read again: each one starts from the editor as it is.
         freshState: true,
         permission: 'read-only',
+        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
         model: await this.modelFor(lead.provider, lead.model, lead.account),
         effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
         signal,

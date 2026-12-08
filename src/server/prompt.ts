@@ -118,12 +118,12 @@ export type BriefingWorkspace =
  * The team checks, for agents that may write: what Harness Relay checks once the team has answered, so
  * that they keep to it from the start.
  */
-function checksRules(conv: Conversation, ws: BriefingWorkspace): string {
+function checksRules(conv: Conversation, ws: BriefingWorkspace, autoFixes: number = CHECK_LIMITS.autoFixes): string {
   const list = conv.settings.checks;
   if (conv.settings.permission === 'read-only' || !hasChecks(list)) return '';
   const lines = checkRuleLines(list, ws.kind === 'team' ? 'team' : conv.settings.mode);
   const auto = list.autoFix
-    ? `\n  - A user message marked via="team-checks" was sent by Harness Relay itself, not typed by the user: the checks failed, and you are to fix what failed (at most ${CHECK_LIMITS.autoFixes} times in a row, then the user decides).`
+    ? `\n  - A user message marked via="team-checks" was sent by Harness Relay itself, not typed by the user: the checks failed, and you are to fix what failed (at most ${autoFixes} times in a row, then the user decides).`
     : '';
   return `\n- Team checks: once the team has answered, Harness Relay checks the team's work against these rules and tells the team what failed:\n${lines.map((l) => `  - ${l}`).join('\n')}${auto}`;
 }
@@ -161,8 +161,8 @@ export function checkRuleLines(list: CheckList, mode: Mode | 'team', platform: N
   return lines;
 }
 
-function workspaceRules(conv: Conversation, ws: BriefingWorkspace, provider: Provider): string {
-  return workspaceAccess(conv, ws) + checksRules(conv, ws) + hooksRules(conv, provider);
+function workspaceRules(conv: Conversation, ws: BriefingWorkspace, provider: Provider, autoFixes?: number): string {
+  return workspaceAccess(conv, ws) + checksRules(conv, ws, autoFixes) + hooksRules(conv, provider);
 }
 
 const HOOK_KINDS: Record<CheckHook['tools'], string> = {
@@ -718,6 +718,8 @@ export function buildBriefing(
   unattended = false,
   /** The schedule whose goal this run works on (its own, or the one that opened this chat), when it tracks one. */
   tracked?: ConversationSchedule,
+  /** Live automatic-fix cap for team checks (`RELAY_CHECK_AUTO_FIXES` / Settings); defaults to `CHECK_LIMITS.autoFixes`. */
+  checkAutoFixes?: number,
 ): string {
   const { settings, agents } = conv;
   const order = agents.map((a) => `@${a.name}`).join(' → ');
@@ -752,7 +754,7 @@ ${team}
 - To hand the user a file you made (a PDF, slides, a document, a spreadsheet, an archive…), save it inside your working directory and link it with a path relative to that directory, e.g. \`[Q3 report](out/report.pdf)\`, or \`[Deck](<out/Q3 deck.pptx>)\` when the path has spaces. The user downloads it from that link, on this computer or another device; only files inside your working directory can be downloaded.
 
 # Workspace
-${workspaceRules(conv, ws, agent.provider)}${handoffSection()}${generativeUiSection(Boolean(tools.generativeUi))}${toolSections(tools, !nativeOff.includes('skills'), canReadFiles(agent.provider, nativeOff, nativeItems), settings.cwd)}`;
+${workspaceRules(conv, ws, agent.provider, checkAutoFixes)}${handoffSection()}${generativeUiSection(Boolean(tools.generativeUi))}${toolSections(tools, !nativeOff.includes('skills'), canReadFiles(agent.provider, nativeOff, nativeItems), settings.cwd)}`;
 }
 
 /**

@@ -304,6 +304,8 @@ export interface BrowserServiceOptions {
    * browser's own pages sent back), so that they run where no window may open.
    */
   windowHeadless?: boolean;
+  /** Live turn timeout in milliseconds (`RELAY_TURN_TIMEOUT_MIN` / Settings); defaults to `CONFIG.turnTimeoutMs`. */
+  turnTimeoutMs?: () => number;
 }
 
 /** One conversation's browser. */
@@ -1316,7 +1318,7 @@ export class BrowserService {
       // As long as the user takes to answer about its host, then what its server is given (`answerMs`).
       const clock = answerClock(s.call, this.answerMs);
       try {
-        await until(() => seen.navigated || seen.stopped || clock.over(), CONFIG.turnTimeoutMs);
+        await until(() => seen.navigated || seen.stopped || clock.over(), this.o.turnTimeoutMs?.() ?? CONFIG.turnTimeoutMs);
       } finally {
         clock.stop();
       }
@@ -1353,7 +1355,7 @@ export class BrowserService {
       ctx.signal,
       this.answerMs,
       url,
-      s.send<{ errorText?: string; loaderId?: string }>('Page.navigate', { url }, CONFIG.turnTimeoutMs),
+      s.send<{ errorText?: string; loaderId?: string }>('Page.navigate', { url }, this.o.turnTimeoutMs?.() ?? CONFIG.turnTimeoutMs),
     );
     if (r.errorText) {
       const denied = s.denied;
@@ -1700,8 +1702,9 @@ export class BrowserService {
             return typeof url === 'string' && sameAddress(url, e.url);
           })
         : undefined;
-      void s.send('Page.navigate', { url: e.url }, CONFIG.turnTimeoutMs).catch(() => undefined);
-      if (requested && !(await requested)) void s.send('Page.navigate', { url: e.url }, CONFIG.turnTimeoutMs).catch(() => undefined);
+      const navTimeout = this.o.turnTimeoutMs?.() ?? CONFIG.turnTimeoutMs;
+      void s.send('Page.navigate', { url: e.url }, navTimeout).catch(() => undefined);
+      if (requested && !(await requested)) void s.send('Page.navigate', { url: e.url }, navTimeout).catch(() => undefined);
     } catch {
       ticket.emit({ type: 'notice', kind: 'refused', url: e.url });
     }
@@ -1789,7 +1792,7 @@ export class BrowserService {
     keep.unref();
     let end: HandoverWake;
     try {
-      if (lastWeb) void w.send('Page.navigate', { url: lastWeb }, CONFIG.turnTimeoutMs).catch(() => undefined);
+      if (lastWeb) void w.send('Page.navigate', { url: lastWeb }, this.o.turnTimeoutMs?.() ?? CONFIG.turnTimeoutMs).catch(() => undefined);
       await w.send('Page.bringToFront').catch(() => undefined);
       end = await ticket.wait(ms, ctx.signal, gone);
     } finally {

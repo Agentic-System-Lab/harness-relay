@@ -21,6 +21,7 @@ import { converse, runProcess, tail } from '../process';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
+  turnTimeoutMs,
   clip,
   imageData,
   parseJsonLine,
@@ -2274,12 +2275,13 @@ async function runClaudeTurn(
   // What else keeps the input open once the turn has its result: approvals waiting, background
   // subagents at work, a turn Claude Code starts by itself after one.
   // Never past a moment before the turn's own limit, so that Claude Code answers before that ends it.
+  const timeoutMs = turnTimeoutMs(o);
   const hold = new ClaudeInputHold(
     () => maybeEndInput(),
     {
       followUp: CLAUDE_FOLLOW_UP_MS,
-      background: claudeBackgroundHoldMs(o.nativeOn),
-      deadline: Date.now() + TURN_TIMEOUT_MS - CLAUDE_BG_WAIT_MARGIN_MS,
+      background: claudeBackgroundHoldMs(o.nativeOn, timeoutMs),
+      deadline: Date.now() + timeoutMs - CLAUDE_BG_WAIT_MARGIN_MS,
     },
     (taskIds) => {
       for (const taskId of taskIds)
@@ -2404,7 +2406,7 @@ async function runClaudeTurn(
     bin: o.bin,
     args,
     cwd: o.cwd,
-    env: { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn) },
+    env: { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn, timeoutMs) },
     keepStdinOpen: true,
     onSpawn: (c) => {
       child = c;
@@ -2417,7 +2419,7 @@ async function runClaudeTurn(
       if (!gate) sendPrompt();
     },
     signal: stop.signal,
-    timeoutMs: TURN_TIMEOUT_MS,
+    timeoutMs,
     onLine: (line) => {
       if (gate) {
         const msg = parseJsonLine(line);

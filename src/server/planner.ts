@@ -113,6 +113,8 @@ export interface PlannerContext {
   library?: LibraryItem[];
   /** Most members a team may have; absent = `RELAY_MAX_TEAM_AGENTS`, else 8 (tests set others). */
   maxTeamAgents?: number;
+  /** Most members of a team the lead agent designs by itself; absent = `RELAY_MAX_AUTO_TEAM_AGENTS`, else 5 (capped by `maxTeamAgents`). */
+  maxAutoTeamAgents?: number;
 }
 
 /** How long a design waits for a CLI to say what it loads by itself (the CLIs' probes go on, and are kept). */
@@ -210,6 +212,8 @@ export interface PlannerSources {
     /** The other working directories (Claude Code loads their skills too). */
     addDirs?: readonly string[],
   ): Promise<Pick<NativeSetup, 'skills' | 'mcpServers' | 'builtinTools' | 'agents' | 'plugins'> & { problems?: NativeProblem[] }>;
+  /** Live runtime limits (`maxTeamAgents`, `maxAutoTeamAgents`); absent = startup `CONFIG`. */
+  limits?: () => { maxTeamAgents: number; maxAutoTeamAgents: number };
 }
 
 type Staffing = NonNullable<PlannerContext['staffing']>;
@@ -460,6 +464,7 @@ export async function plannerContext(
       }),
     );
   }
+  const liveLimits = src.limits?.();
   return {
     available,
     accounts,
@@ -468,6 +473,7 @@ export async function plannerContext(
     ...(staffing ? { staffing } : {}),
     ...(cwd ? { native } : {}),
     ...(library ? { library } : {}),
+    ...(liveLimits ? { maxTeamAgents: liveLimits.maxTeamAgents, maxAutoTeamAgents: liveLimits.maxAutoTeamAgents } : {}),
   };
 }
 
@@ -541,12 +547,11 @@ function teamLimit(ctx: Pick<PlannerContext, 'maxTeamAgents'>): number {
 }
 
 /**
- * Most members of a team the lead agent designs by itself: kept small, as the prompt asks it to keep a
- * team proportionate (it may run without anyone choosing its size: auto-confirm, schedules), and never
- * more than a team may have. Asked to change a team, it may go up to that (`teamLimit`).
+ * Most members of a team the lead agent designs by itself: `RELAY_MAX_AUTO_TEAM_AGENTS` (or Settings), else 5,
+ * and never more than a team may have (`teamLimit`). Asked to change a team, it may go up to `teamLimit`.
  */
-function newTeamLimit(ctx: Pick<PlannerContext, 'maxTeamAgents'>): number {
-  return Math.min(5, teamLimit(ctx));
+function newTeamLimit(ctx: Pick<PlannerContext, 'maxTeamAgents' | 'maxAutoTeamAgents'>): number {
+  return Math.min(ctx.maxAutoTeamAgents ?? CONFIG.maxAutoTeamAgents, teamLimit(ctx));
 }
 
 /** The templates a team may be: those within the team limit (one saved before it was lowered may be larger). */

@@ -734,7 +734,7 @@ export async function acpTurn(o: RunOptions, spec: AcpAgentSpec, deps: AcpTurnDe
   const cli = PROVIDER_LABEL[spec.provider];
   const proc = await startOpenProcess(spec, o, (ctx) => spec.args(ctx), deps);
   try {
-    return await acpSession(o, spec, proc.ctx, proc, deps.timeoutMs, cli);
+    return await acpSession(o, spec, proc.ctx, proc, o.timeoutMs ?? deps.timeoutMs, cli);
   } finally {
     await proc.dispose().catch((err: Error) => console.warn(`[${spec.provider}] could not end its sandbox:`, err.message));
   }

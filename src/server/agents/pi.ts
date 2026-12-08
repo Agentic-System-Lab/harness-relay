@@ -1246,7 +1246,7 @@ async function piSession(
     cwd: o.cwd,
     env: proc.env,
     signal: stop.signal,
-    timeoutMs: deps.timeoutMs,
+    timeoutMs: o.timeoutMs ?? deps.timeoutMs,
     keepStdinOpen: true,
     maxCapture: 1024,
     onSpawn: (c) => {
