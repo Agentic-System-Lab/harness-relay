@@ -5,7 +5,9 @@ import type { Conversation, ConversationGroup } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
 import {
+  awaitingPlan,
   chatId,
+  chooseChatAction,
   chooseToCreate,
   chooseWhen,
   composer,
@@ -169,6 +171,66 @@ test.describe('skills picked with /', () => {
     expect(skillTurns(relay, 'alpha')).toHaveLength(1);
     expect(skillTurns(relay, 'beta')).toHaveLength(1);
     expect(skillTurns(relay, 'alpha')[0]!.proc).not.toBe(skillTurns(relay, 'beta')[0]!.proc);
+  });
+
+  test("an existing chat's automation saved with several skills has the lead member design its team, which its runs keep", async ({
+    page,
+    relay,
+  }) => {
+    await librarySkills(relay);
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Alice', provider: 'claude' },
+        { name: 'Bob', provider: 'claude' },
+      ],
+      { mode: 'relay', rounds: 1, permission: 'read-only' },
+    );
+    await chooseChatAction(page, 'Automation');
+    const drawer = page.getByRole('dialog', { name: 'Automation' });
+    const message = drawer.getByRole('textbox', { name: 'Message to send the team' });
+    await pickSkill(page, message, 'alpha', '@Alice');
+    await pickSkill(page, message, 'beta', '@Bob');
+    await message.pressSequentially('check the changes');
+    // A team set by hand: the line says the design comes once it is saved, not at each run.
+    await expect(drawer.locator('.skill-line')).toContainText(
+      '/alpha, /beta: once you save, the lead member designs the team for them and gives each to a member',
+    );
+    await flowNext(drawer).click();
+    await chooseWhen(drawer, 'No set times');
+    await flowNext(drawer).click();
+    await drawer.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(drawer).toBeHidden();
+    // Saved, the lead member's design waits in the chat, the skills on the members it names; nothing runs yet.
+    const card = await proposedTeam(page);
+    await expect(card.locator('.plan-skill')).toHaveText(['/alpha', '/beta']);
+    const lead = relay.fakeLog().find((e) => e.prompt?.includes('<skills>'));
+    expect(lead?.prompt).toContain("- alpha (claude) picked from @Alice's skills");
+    expect(lead?.prompt).toContain("- beta (claude) picked from @Bob's skills");
+    await card.getByRole('button', { name: 'Confirm team' }).click();
+    await expect(awaitingPlan(page)).toHaveCount(0);
+    const conv = await relay.api<Conversation>('/api/conversations/' + encodeURIComponent(id));
+    const member = conv.agents[0]!;
+    expect(conv.agents).toHaveLength(1);
+    expect(conv.schedule?.skills?.map((u) => [u.name, u.agentId, u.agentName])).toEqual([
+      ['alpha', member.id, member.name],
+      ['beta', member.id, member.name],
+    ]);
+    expect(conv.messages.some((m) => m.author.kind === 'user')).toBe(false);
+    expect(skillTurns(relay, 'alpha')).toHaveLength(0);
+
+    // A run keeps the team the design made: its member is told both skills, with no design.
+    await chooseChatAction(page, 'Automation');
+    await drawer.getByRole('button', { name: 'Run once now' }).click();
+    await drawer.getByRole('button', { name: 'Close' }).click();
+    const sent = page.locator('.msg-user').filter({ hasText: 'check the changes' });
+    await expect(sent.locator('.skill-tag')).toHaveText([`/alpha · @${member.name}`, `/beta · @${member.name}`]);
+    await finishedReply(page, member.name);
+    const after = await settled(relay, id);
+    expect(after.messages.filter((m) => m.plan)).toHaveLength(1);
+    expect(skillTurns(relay, 'alpha')).toHaveLength(1);
+    expect(skillTurns(relay, 'beta')).toHaveLength(1);
   });
 
   test("New chat's question picks several skills: the lead member designs the team and gives each to the member it names", async ({
