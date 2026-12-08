@@ -9753,6 +9753,13 @@ summary + .checks-editor-body {
   white-space: nowrap;
 }
 
+/* A file's name and notes keep 12rem beside its actions, which go to a line of their own under them where
+   they do not fit beside that (design language 3, buttons: the words give way, but not to a few letters a
+   line). One column (below) gives it 240px. */
+.preview-head > .preview-title {
+  flex: 1 1 12rem;
+}
+
 .preview-actions {
   display: flex;
   flex-wrap: wrap;

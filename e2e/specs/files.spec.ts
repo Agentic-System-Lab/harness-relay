@@ -476,7 +476,14 @@ test.describe('files and changes', () => {
     // Whatever it says (Copied for a moment after a click), so that its absence is not that moment's.
     const copyButton = browser.locator('.preview-actions .file-copy-button');
     await expect(list.locator('.file-name', { hasText: /^README\.md$/ })).toBeVisible();
+    // Up one level: a bent arrow (↰) drawn as an icon, not a ↑ that reads as Upload; off at the working directory itself.
+    const up = browser.getByRole('button', { name: 'Up one level' });
+    await expect(up).toHaveAttribute('title', 'Up one level');
+    await expect(up.locator('svg')).toBeVisible();
+    await expect(up).toHaveText('');
+    await expect(up).toBeDisabled();
     await list.locator('.file-name', { hasText: /^src$/ }).click();
+    await expect(up).toBeEnabled();
     await list.locator('.file-name', { hasText: /^hello\.ts$/ }).click();
     await expect(browser.locator('.code-text')).toContainText('export function hello(name: string): string {');
     // Highlighted as TypeScript (src/web/highlight.ts): its keywords and types in their own colours.
@@ -621,9 +628,13 @@ test.describe('files and changes', () => {
               fits: Math.round(Math.max(...kids.map((c) => c.getBoundingClientRect().right))) <= Math.round(box.right),
               cut: [...el.querySelectorAll('.segmented button')].some((b) => b.scrollWidth > b.clientWidth),
               label: (el.querySelector('.file-copy-button .action-label') as HTMLElement | null)?.getBoundingClientRect().width ?? 0,
+              // The file's name and notes beside them, or above them where they do not fit beside it.
+              title: el.parentElement!.querySelector('.preview-title')!.getBoundingClientRect().width,
             };
           });
           expect(r, `${width}px`).toMatchObject({ lines: 1, fits: true, cut: false });
+          // Never squeezed to a few letters a line: 12rem at the least (design language 3, buttons).
+          expect(r.title, `${width}px: the file's name keeps its room`).toBeGreaterThanOrEqual(191.5);
           places.add((await actions.getAttribute('class'))?.match(/copy-(label|icon|menu)/)?.[1]);
           // Exactly one Copy contents: in the row (named or an icon, named for a screen reader and in its title either way), or under ⋯.
           const inRow = await row.isVisible();

@@ -35,7 +35,17 @@ import { PROVIDER_COLOR, formatBytes, relativeTime } from '../util';
 import { CopyButton } from './CopyButton';
 import { DiscardConfirm } from './DiscardConfirm';
 import { FileEditor, useFolderWrites } from './FileEditing';
-import { ChevronIcon, CopyIcon, DownloadIcon, ExternalIcon, FolderIcon, PencilIcon, PreviewIcon, TrashIcon } from './icons';
+import {
+  ChevronIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExternalIcon,
+  FolderIcon,
+  ParentFolderIcon,
+  PencilIcon,
+  PreviewIcon,
+  TrashIcon,
+} from './icons';
 import { NotebookPreview } from './NotebookPreview';
 import { useAfter } from './useAfter';
 import { useDialog } from './useDialog';
@@ -359,7 +369,7 @@ export function FileBrowser({
                 aria-label={t.files.up}
                 title={t.files.up}
               >
-                ↑
+                <ParentFolderIcon size={15} />
               </button>
               <input
                 type="search"

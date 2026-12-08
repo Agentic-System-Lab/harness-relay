@@ -141,6 +141,19 @@ export function TrashIcon({ size }: { size?: number }) {
   );
 }
 
+/**
+ * A bent arrow up and to the left (↰): out of this folder, to the one it is in (the Files panel's Up one
+ * level). Not a plain ↑, which reads as Upload (an arrow on a bar) beside it, or as the message box's Send.
+ */
+export function ParentFolderIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="m14 9-5-5-5 5" />
+      <path d="M20 20h-7a4 4 0 0 1-4-4V4" />
+    </Svg>
+  );
+}
+
 export function FolderIcon({ size }: { size?: number }) {
   return (
     <Svg size={size}>
