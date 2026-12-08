@@ -12,6 +12,12 @@ import {
   type DecisionModelView,
   LAB_MODES,
   type LabSettings,
+  type LimitSource,
+  type LimitsSettingsView,
+  SERVER_LIMIT_KEYS,
+  SERVER_LIMIT_SPECS,
+  type ServerLimitKey,
+  type ServerLimits,
   isEndpointCli,
   isOpenProvider,
   nativeItemsFor,
@@ -45,7 +51,7 @@ import {
 import type { RunBackends } from './agents/types';
 import { codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
-import { CONFIG, type ServerConfig } from './config';
+import { CONFIG, ENV_LIMITS, limitsOf, type ServerConfig } from './config';
 import { transaction, type Database } from './db';
 import { t } from './i18n';
 import { devRunVars } from './ports';
@@ -1041,6 +1047,75 @@ export class SettingsStore {
   /** Keeps the interactive replies switch, over the environment's from now on. */
   setGenerativeUi(on: boolean): void {
     this.saveAppSetting('generative_ui', on ? 'on' : 'off');
+  }
+
+  /** Saved runtime limit overrides from `app_settings` (`limits`), keeping only valid in-range integers. */
+  private savedLimits(): Partial<ServerLimits> {
+    const raw = parseJson(this.appSetting('limits') ?? 'null');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Partial<ServerLimits> = {};
+    for (const key of SERVER_LIMIT_KEYS) {
+      const v = (raw as Record<string, unknown>)[key];
+      const spec = SERVER_LIMIT_SPECS[key];
+      if (typeof v === 'number' && Number.isSafeInteger(v) && v >= spec.min && v <= spec.max) out[key] = v;
+    }
+    return out;
+  }
+
+  /**
+   * Effective runtime limits: saved overrides in Settings → Advanced → Runtime limits win over startup
+   * environment variables (`CONFIG`), which win over `DEFAULT_LIMITS`.
+   */
+  limits(env: ServerLimits = CONFIG): ServerLimits {
+    return { ...limitsOf(env), ...this.savedLimits() };
+  }
+
+  /** Effective runtime limits with their saved overrides, startup env values and source per key. */
+  limitsView(envConfig: ServerLimits = CONFIG, envSet: Partial<ServerLimits> = ENV_LIMITS): LimitsSettingsView {
+    const saved = this.savedLimits();
+    const effective: ServerLimits = { ...limitsOf(envConfig), ...saved };
+    const env: Partial<ServerLimits> = {};
+    const sources = {} as Record<ServerLimitKey, LimitSource>;
+    for (const key of SERVER_LIMIT_KEYS) {
+      if (envSet[key] !== undefined) env[key] = envSet[key];
+      sources[key] = saved[key] !== undefined ? 'saved' : envSet[key] !== undefined ? 'env' : 'default';
+    }
+    return { effective, saved, env, sources };
+  }
+
+  /**
+   * Validates and applies a patch of runtime limits (`number` saves an override, `null` clears it back to env/default).
+   * Returns `{ error }` on invalid input or cross-limit conflict without modifying stored values.
+   */
+  setLimits(
+    patch: Record<string, unknown>,
+    envConfig: ServerLimits = CONFIG,
+    envSet: Partial<ServerLimits> = ENV_LIMITS,
+  ): LimitsSettingsView | { error: string } {
+    const nextSaved: Partial<ServerLimits> = { ...this.savedLimits() };
+    for (const [key, raw] of Object.entries(patch)) {
+      if (!(SERVER_LIMIT_KEYS as readonly string[]).includes(key)) return { error: t().limitUnknown(key) };
+      const k = key as ServerLimitKey;
+      if (raw === null) {
+        delete nextSaved[k];
+        continue;
+      }
+      const spec = SERVER_LIMIT_SPECS[k];
+      if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < spec.min || raw > spec.max) {
+        return { error: t().limitInvalid(spec.env, spec.min, spec.max) };
+      }
+      nextSaved[k] = raw;
+    }
+    const nextEffective: ServerLimits = { ...limitsOf(envConfig), ...nextSaved };
+    if (nextEffective.jobsPerChat > nextEffective.jobsRunning) {
+      return { error: t().limitJobsPerChatExceedsRunning(nextEffective.jobsPerChat, nextEffective.jobsRunning) };
+    }
+    if (nextSaved.maxAutoTeamAgents !== undefined && nextEffective.maxAutoTeamAgents > nextEffective.maxTeamAgents) {
+      return { error: t().limitAutoTeamExceedsTeam(nextEffective.maxAutoTeamAgents, nextEffective.maxTeamAgents) };
+    }
+    if (Object.keys(nextSaved).length === 0) this.db.prepare("DELETE FROM app_settings WHERE key = 'limits'").run();
+    else this.saveAppSetting('limits', JSON.stringify(nextSaved));
+    return this.limitsView(envConfig, envSet);
   }
 
   /** Voice input settings. */

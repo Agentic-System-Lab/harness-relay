@@ -118,8 +118,10 @@ test.describe('the guided tour', () => {
     await page.keyboard.press('ArrowRight');
     await expect(shown(page)).toHaveText('Automations');
 
-    // The last topic finishes it.
+    // The last topic finishes it (Customize settings, with links to Tool library and Runtime limits).
     await listed(page, titles.at(-1)!).click();
+    await expect(tour(page).getByRole('link', { name: 'Open Tool library' })).toHaveAttribute('href', '#/settings/tools');
+    await expect(tour(page).getByRole('link', { name: 'Open Runtime limits' })).toHaveAttribute('href', '#/settings/limits');
     await expect(tour(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
     await tour(page).getByRole('button', { name: 'Done' }).click();
     await expect(tour(page)).toBeHidden();
@@ -128,7 +130,7 @@ test.describe('the guided tour', () => {
     await page.reload();
     await appShown(page);
     await expect(tour(page)).toHaveCount(0);
-    await expect(nudge(page)).toContainText('The guided tour has 6 topics you have not read. Take a look?');
+    await expect(nudge(page)).toContainText('The guided tour has 7 topics you have not read. Take a look?');
   });
 
   test('asks on the home page about the topics left: Show me opens the first of them, Not now stops asking', async ({ page }) => {
@@ -182,7 +184,7 @@ test.describe('the guided tour', () => {
     await page.reload();
     await appShown(page);
     await expect(tour(page)).toHaveCount(0);
-    await expect(nudge(page)).toContainText('The guided tour has 10 topics you have not read. Take a look?');
+    await expect(nudge(page)).toContainText('The guided tour has 11 topics you have not read. Take a look?');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(checked(page)).toHaveText(['Meet Harness Relay', 'Get a member ready']);
@@ -204,7 +206,7 @@ test.describe('the guided tour', () => {
     });
     await page.reload();
     await appShown(page);
-    await expect(nudge(page)).toContainText('The guided tour has 8 topics you have not read.');
+    await expect(nudge(page)).toContainText('The guided tour has 9 topics you have not read.');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
     // Getting a member ready changed since: it tells of the lead member's long-term memory and suggestions, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
@@ -246,9 +248,15 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('RLM');
     await expect(tour(page)).not.toContainText('long-term memory');
     await expect(tour(page)).not.toContainText('background jobs');
-    await tour(page).getByRole('link', { name: 'Open Labs' }).click();
-    await expect(page).toHaveURL(/#\/settings\/labs$/);
-    await expect(page.locator('#settings-labs')).toBeInViewport();
+    // Customize settings (the last topic): Tool library and live Runtime limits under Advanced.
+    await listed(page, 'Customize settings').click();
+    await expect(tour(page)).toContainText('tool library');
+    await expect(tour(page)).toContainText('runtime limits');
+    await expect(tour(page).getByRole('link', { name: 'Open Tool library' })).toHaveAttribute('href', /#\/settings\/tools$/);
+    await expect(tour(page).getByRole('link', { name: 'Open Runtime limits' })).toHaveAttribute('href', /#\/settings\/limits$/);
+    await tour(page).getByRole('link', { name: 'Open Runtime limits' }).click();
+    await expect(page).toHaveURL(/#\/settings\/limits$/);
+    await expect(page.locator('#settings-limits')).toBeInViewport();
     await page.goBack();
     await page.reload();
     await appShown(page);

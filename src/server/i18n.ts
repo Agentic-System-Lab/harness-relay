@@ -1080,6 +1080,12 @@ const zhTW = {
   labsBadDecisionBackend: '決策模型來源只能是關閉或 SystemOne 決策伺服器（Laya / THX-01 / Jev）。',
   labsDecisionNoUrl: '決策模型需要填寫伺服器網址。',
   labsDecisionBadConfidence: '信心門檻必須介於 0.5 到 0.99 之間。',
+  limitUnknown: (key: string) => `不支援的執行上限設定：${key}。`,
+  limitInvalid: (env: string, min: number, max: number) => `${env} 必須是 ${min} 到 ${max} 之間的整數。`,
+  limitJobsPerChatExceedsRunning: (perChat: number, running: number) =>
+    `每個對話同時執行的背景工作數（${perChat}）不能大於整台伺服器的上限（${running}）：請調高伺服器上限或調低對話上限。`,
+  limitAutoTeamExceedsTeam: (autoMax: number, teamMax: number) =>
+    `首席成員自動組隊的人數上限（${autoMax}）不能大於團隊成員總數上限（${teamMax}）：請調高團隊人數上限或調低自動組隊上限。`,
   decisionApprovedReason: '決策模型判定此操作安全且符合你的需求。',
   checksCommandNoFolder: (cwd: string) => (cwd ? `找不到要執行指令的資料夾「${cwd}」，或它不在對話的資料夾裡。` : '找不到對話的資料夾。'),
   checksCommandsAtEnd: '團隊做完這一輪後才會執行指令檢查。',
@@ -2840,6 +2846,12 @@ const en: ServerMessages = {
   labsBadDecisionBackend: 'Decision model backend must be off or a SystemOne decision server (Laya / THX-01 / Jev).',
   labsDecisionNoUrl: 'A SystemOne decision model needs a server URL.',
   labsDecisionBadConfidence: 'Confidence threshold must be between 0.5 and 0.99.',
+  limitUnknown: (key) => `Unknown runtime limit: ${key}.`,
+  limitInvalid: (env, min, max) => `${env} must be a whole number from ${min} to ${max}.`,
+  limitJobsPerChatExceedsRunning: (perChat, running) =>
+    `Background jobs per chat (${perChat}) cannot exceed the server-wide limit (${running}): raise the server limit or lower the per-chat limit.`,
+  limitAutoTeamExceedsTeam: (autoMax, teamMax) =>
+    `Auto-team member limit (${autoMax}) cannot exceed the team member limit (${teamMax}): raise the team limit or lower the auto-team limit.`,
   decisionApprovedReason: 'Approved by the decision model as safe and aligned with your request.',
   checksCommandNoFolder: (cwd) =>
     cwd ? `The folder "${cwd}" to run it in is not there, or not in the chat's folders.` : "The chat's folder is not there.",

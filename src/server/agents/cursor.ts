@@ -22,7 +22,7 @@ import {
 } from './acp';
 import {
   AgentRunError,
-  TURN_TIMEOUT_MS,
+  turnTimeoutMs,
   clip,
   summarizeInput,
   tailText,
@@ -797,7 +797,7 @@ async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> 
     cwd: o.cwd, // Cursor reads the instruction files (AGENTS.md, .cursor/rules…) from the folder it starts in
     env,
     signal: stop.signal,
-    timeoutMs: TURN_TIMEOUT_MS,
+    timeoutMs: turnTimeoutMs(o),
     keepStdinOpen: true,
     onSpawn: (c) => (child = c),
     onLine: conn.handleLine,

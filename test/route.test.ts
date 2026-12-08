@@ -159,6 +159,7 @@ describe('client routes', () => {
         'tools',
         'sandboxes',
         'env',
+        'limits',
         'handoffs',
         'sessions',
         'publish',

@@ -129,6 +129,10 @@ describe('settings search: ranking', () => {
     expect(first('en', 'cursor-agent')).toBe('cursor');
     expect(first('zh-TW', 'gemini')).toBe('antigravity');
     expect(first('en', 'CodeAct')).toBe('labs');
+    expect(first('en', 'runtime limits')).toBe('limits');
+    expect(first('en', 'RELAY_MAX_TEAM_AGENTS')).toBe('limits');
+    expect(first('zh-TW', '執行上限')).toBe('limits');
+    expect(first('zh-TW', '客製化')).toBe('limits');
   });
 
   it('needs every word to match somewhere in the same setting', () => {

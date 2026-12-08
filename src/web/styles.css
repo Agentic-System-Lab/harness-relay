@@ -7734,6 +7734,7 @@ summary + .checks-editor-body {
 .tour-foot {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
@@ -11629,6 +11630,131 @@ a.share-action {
 
 .env-name code {
   overflow-wrap: anywhere;
+}
+
+/* Settings → Advanced → Runtime limits: editable server limits overriding startup env vars immediately. */
+.runtime-limits-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 12px 0;
+}
+
+.runtime-limits-group-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: none;
+}
+
+.runtime-limits-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.runtime-limit-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.runtime-limit-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.runtime-limit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.runtime-limit-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.runtime-limit-env {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.runtime-limit-source {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.runtime-limit-source.is-saved {
+  color: var(--accent, var(--info));
+  border-color: color-mix(in srgb, var(--accent, var(--info)) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent, var(--info)) 10%, transparent);
+}
+
+.runtime-limit-source.is-env {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.runtime-limit-desc,
+.runtime-limit-meta {
+  margin: 0;
+}
+
+.runtime-limit-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.runtime-limit-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.runtime-limit-input-wrap input[type='number'] {
+  width: 88px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.runtime-limit-unit {
+  min-width: 44px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .runtime-limit-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .runtime-limit-control {
+    justify-content: space-between;
+  }
 }
 
 /* The notification inbox (the bell beside the sidebar's collapse button): the team's notifications,

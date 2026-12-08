@@ -39,23 +39,37 @@ describe('guided tour', () => {
 
   it.each([en, zhTW])('names the way there of each topic that has one, in $langName', (messages) => {
     TOUR_STEPS.forEach((s, n) => {
-      expect(Boolean(messages.tour.steps[n]!.action), s.id).toBe(Boolean(TOPIC_LINKS[s.id]));
+      const rawLink = TOPIC_LINKS[s.id];
+      const links = rawLink ? (Array.isArray(rawLink) ? rawLink : [rawLink]) : [];
+      const rawAction = messages.tour.steps[n]!.action;
+      const actions = rawAction ? (Array.isArray(rawAction) ? rawAction : [rawAction]) : [];
+      expect(actions.length, s.id).toBe(links.length);
+      for (const label of actions) expect(label.length, s.id).toBeGreaterThan(0);
     });
   });
 
   it("leads each topic's button where it says, the computer's to Settings' Computer (Cua) row", () => {
-    for (const [id, link] of Object.entries(TOPIC_LINKS)) {
-      const route = routeFromHash(link.href);
-      // A page this version has, never the home page an unknown address opens.
-      expect(route.page, id).not.toBe('home');
-      if (link.item) expect(route, id).toEqual({ page: 'settings', section: itemTab(link.item), item: link.item });
-      else if (link.section) expect(route, id).toEqual({ page: 'settings', section: link.section });
+    for (const [id, raw] of Object.entries(TOPIC_LINKS)) {
+      const links = Array.isArray(raw) ? raw : [raw];
+      for (const link of links) {
+        const route = routeFromHash(link.href);
+        // A page this version has, never the home page an unknown address opens.
+        expect(route.page, id).not.toBe('home');
+        if (link.item) expect(route, id).toEqual({ page: 'settings', section: itemTab(link.item), item: link.item });
+        else if (link.section) expect(route, id).toEqual({ page: 'settings', section: link.section });
+      }
     }
     // While the team works: the tool library's Background jobs row itself.
     expect(TOPIC_LINKS.team).toEqual({ href: '#/settings/tools/jobs', item: 'jobs' });
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });
     expect(TOPIC_LINKS.apps).toEqual({ href: '#/settings/apps', section: 'apps' });
     expect(TOPIC_LINKS.labs).toEqual({ href: '#/settings/labs', section: 'labs' });
+    // Customize settings (the last topic): Tool library and Runtime limits under Settings → Advanced.
+    expect(TOUR_STEPS.at(-1)!.id).toBe('customize');
+    expect(TOPIC_LINKS.customize).toEqual([
+      { href: '#/settings/tools', section: 'tools' },
+      { href: '#/settings/limits', section: 'limits' },
+    ]);
   });
 
   it('keeps each topic short', () => {
@@ -84,12 +98,24 @@ describe('guided tour', () => {
     expect(guideOnStart(parseGuide('999', null))).toBeNull();
     // An older one: the topics changed since, plus three that did not exist yet.
     const old = parseGuide('20', null);
-    expect(unread(old)).toEqual(['agents', 'chat', 'team', 'replies', 'tasks', 'phone', 'automations', 'apps', 'computer', 'labs']);
-    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'tasks', 'computer', 'labs']);
+    expect(unread(old)).toEqual([
+      'agents',
+      'chat',
+      'team',
+      'replies',
+      'tasks',
+      'phone',
+      'automations',
+      'apps',
+      'computer',
+      'labs',
+      'customize',
+    ]);
+    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'tasks', 'computer', 'labs', 'customize']);
     expect(guideOnStart(old)).toBe('ask');
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
-    expect(unread(last)).toEqual(['agents', 'chat', 'team', 'replies', 'tasks', 'apps', 'computer', 'labs']);
+    expect(unread(last)).toEqual(['agents', 'chat', 'team', 'replies', 'tasks', 'apps', 'computer', 'labs', 'customize']);
     expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'chat', 'team', 'replies', 'apps']);
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
@@ -110,6 +136,7 @@ describe('guided tour', () => {
       'apps',
       'computer',
       'labs',
+      'customize',
     ]);
   });
 
@@ -125,7 +152,8 @@ describe('guided tour', () => {
     // Labs moved on in 60 (Decision model), so a browser that read it in 53 is asked again.
     expect(changed(parseGuide(null, guide({ seen: { labs: 60 } })), 'labs')).toBe(false);
     expect(changed(parseGuide(null, guide({ seen: { labs: 53 } })), 'labs')).toBe(true);
-    expect(en.tour.steps.at(-1)!.body).not.toContain('background jobs');
+    const labs = TOUR_STEPS.findIndex((s) => s.id === 'labs');
+    expect(en.tour.steps[labs]!.body).not.toContain('background jobs');
   });
 
   it('marks a topic read in an earlier revision as changed', () => {
@@ -179,7 +207,7 @@ describe('guided tour', () => {
     const old = storage({ 'relay:onboarded': '47', 'relay:guide': guide({ quiet: 47 }) });
     try {
       expect(pendingTour()).toBe('ask');
-      for (const id of ['agents', 'chat', 'team', 'replies', 'tasks', 'apps', 'computer', 'labs'] as const) markRead(id);
+      for (const id of ['agents', 'chat', 'team', 'replies', 'tasks', 'apps', 'computer', 'labs', 'customize'] as const) markRead(id);
       expect(pendingTour()).toBeNull();
       expect(old.get('relay:onboarded')).toBe('47');
     } finally {
@@ -231,6 +259,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 61, fingerprint: '409be987e278' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 62, fingerprint: '701929f6ccc3' });
   });
 });

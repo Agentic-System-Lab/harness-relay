@@ -515,6 +515,7 @@ describe('the docs', () => {
       'labs-tools',
       'labs-decision',
       'voice-setup',
+      'runtime-limits',
     ];
     const order = [...steps, 'trouble', ...advanced];
     const pages = docs.filter((d) => d.path === 'docs/tools/');
@@ -557,7 +558,8 @@ describe('the docs', () => {
       expect(parents('trouble')).toEqual([]);
       for (const id of ['library', 'mcp-servers', 'skills', 'memory', 'background-jobs', 'hooks', 'default-team-checks'])
         expect(parents(id).slice(0, 2)).toEqual([more, zh ? '工具庫' : 'Tool library']);
-      for (const id of ['own-setup', 'labs', 'labs-tools', 'labs-decision', 'voice-setup']) expect(parents(id)[0]).toBe(more);
+      for (const id of ['own-setup', 'labs', 'labs-tools', 'labs-decision', 'voice-setup', 'runtime-limits'])
+        expect(parents(id)[0]).toBe(more);
       for (const [section, assets] of Object.entries({
         'oauth-settings': ['tools-oauth-accounts'],
         'google-oauth-setup': ['google-cloud-client-details', 'tools-oauth-settings'],

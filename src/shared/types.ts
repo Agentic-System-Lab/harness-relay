@@ -172,10 +172,16 @@ export function approvalsOf(v: unknown, permission: Permission): { approvals?: '
 }
 
 /**
- * Most members a team may have, set by hand or by the lead agent, unless `RELAY_MAX_TEAM_AGENTS` says
- * otherwise (`src/server/config.ts`; the UI gets the server's from `GET /api/limits`).
+ * Most members a team may have, set by hand or by the lead agent, unless `RELAY_MAX_TEAM_AGENTS` or
+ * Settings → Advanced → Runtime limits says otherwise (`src/server/config.ts`; the UI gets the server's
+ * from `GET /api/limits`).
  */
 export const DEFAULT_MAX_TEAM_AGENTS = 8;
+/**
+ * Most members of a team the lead agent designs by itself, unless `RELAY_MAX_AUTO_TEAM_AGENTS` or
+ * Settings → Advanced → Runtime limits says otherwise (never more than `maxTeamAgents`).
+ */
+export const DEFAULT_MAX_AUTO_TEAM_AGENTS = 5;
 
 export interface AgentConfig {
   id: string;
@@ -2055,6 +2061,9 @@ export const STEER_PROVIDERS: readonly Provider[] = ['claude', 'codex', 'grok', 
  * commands, the longest command line and folder, and a command's time limit in minutes (default, most);
  * how many hooks, and a hook's time limit in seconds (default, most).
  */
+/** How many automatic fixes team checks may try in a row by default, unless `RELAY_CHECK_AUTO_FIXES` or Settings says otherwise. */
+export const DEFAULT_CHECK_AUTO_FIXES = 3;
+
 export const CHECK_LIMITS = {
   protectedPaths: 50,
   pattern: 300,
@@ -2067,7 +2076,7 @@ export const CHECK_LIMITS = {
   hooks: 10,
   hookTimeoutSec: 60,
   maxHookTimeoutSec: 600,
-  autoFixes: 3,
+  autoFixes: DEFAULT_CHECK_AUTO_FIXES,
 };
 
 /** The commit pattern the Conventional Commits button fills in. */
@@ -4622,14 +4631,18 @@ export const DEFAULT_MAX_ACCOUNTS = 10;
 /** Each agent turn's safety timeout in minutes (1 day), unless `RELAY_TURN_TIMEOUT_MIN` says otherwise. */
 export const DEFAULT_TURN_TIMEOUT_MIN = 24 * 60;
 
-/** `GET /api/limits`: what the server's environment sets that the UI keeps to or shows. */
+/** `GET /api/limits`: the runtime limits the UI keeps to or shows (Settings overrides startup environment, else defaults). */
 export interface ServerLimits {
-  /** Accounts per CLI, the default one included. */
+  /** Accounts per CLI, the default one included (`RELAY_MAX_ACCOUNTS`). */
   maxAccounts: number;
-  /** Most members a team may have. */
+  /** Most members a team may have (`RELAY_MAX_TEAM_AGENTS`). */
   maxTeamAgents: number;
-  /** Each agent turn's safety timeout, in minutes (a turn waiting for the user's answer included). */
+  /** Most members of a team the lead agent designs by itself (`RELAY_MAX_AUTO_TEAM_AGENTS`). */
+  maxAutoTeamAgents: number;
+  /** Each agent turn's safety timeout, in minutes (`RELAY_TURN_TIMEOUT_MIN`; a turn waiting for the user's answer included). */
   turnTimeoutMinutes: number;
+  /** How many automatic fixes team checks may try in a row (`RELAY_CHECK_AUTO_FIXES`). */
+  checkAutoFixes: number;
   /** Background jobs running at once in one chat (`RELAY_JOBS_PER_CHAT`), and on this server (`RELAY_JOBS_RUNNING`). */
   jobsPerChat: number;
   jobsRunning: number;
@@ -4642,16 +4655,123 @@ export interface ServerLimits {
   jobWakesInARow: number;
 }
 
-/** The limits when the environment sets none; the UI shows these until the server's arrive. */
+export type ServerLimitKey = keyof ServerLimits;
+
+/** The limits when neither Settings nor the environment sets one; the UI shows these until the server's arrive. */
 export const DEFAULT_LIMITS: ServerLimits = {
   maxAccounts: DEFAULT_MAX_ACCOUNTS,
   maxTeamAgents: DEFAULT_MAX_TEAM_AGENTS,
+  maxAutoTeamAgents: DEFAULT_MAX_AUTO_TEAM_AGENTS,
   turnTimeoutMinutes: DEFAULT_TURN_TIMEOUT_MIN,
+  checkAutoFixes: DEFAULT_CHECK_AUTO_FIXES,
   jobsPerChat: 2,
   jobsRunning: 4,
   jobMaxHours: 24,
   jobWakesInARow: 10,
 };
+
+/** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
+export interface ServerLimitSpec {
+  key: ServerLimitKey;
+  env: string;
+  min: number;
+  max: number;
+  defaultValue: number;
+}
+
+/** Runtime limits in the order Settings → Advanced → Runtime limits displays them. */
+export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
+  'maxTeamAgents',
+  'maxAutoTeamAgents',
+  'turnTimeoutMinutes',
+  'checkAutoFixes',
+  'maxAccounts',
+  'jobsPerChat',
+  'jobsRunning',
+  'jobMaxHours',
+  'jobWakesInARow',
+];
+
+/** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
+export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
+  maxTeamAgents: {
+    key: 'maxTeamAgents',
+    env: 'RELAY_MAX_TEAM_AGENTS',
+    min: 1,
+    max: 32,
+    defaultValue: DEFAULT_LIMITS.maxTeamAgents,
+  },
+  maxAutoTeamAgents: {
+    key: 'maxAutoTeamAgents',
+    env: 'RELAY_MAX_AUTO_TEAM_AGENTS',
+    min: 1,
+    max: 32,
+    defaultValue: DEFAULT_LIMITS.maxAutoTeamAgents,
+  },
+  turnTimeoutMinutes: {
+    key: 'turnTimeoutMinutes',
+    env: 'RELAY_TURN_TIMEOUT_MIN',
+    min: 1,
+    max: 7 * 24 * 60,
+    defaultValue: DEFAULT_LIMITS.turnTimeoutMinutes,
+  },
+  checkAutoFixes: {
+    key: 'checkAutoFixes',
+    env: 'RELAY_CHECK_AUTO_FIXES',
+    min: 1,
+    max: 20,
+    defaultValue: DEFAULT_LIMITS.checkAutoFixes,
+  },
+  maxAccounts: {
+    key: 'maxAccounts',
+    env: 'RELAY_MAX_ACCOUNTS',
+    min: 1,
+    max: 100,
+    defaultValue: DEFAULT_LIMITS.maxAccounts,
+  },
+  jobsPerChat: {
+    key: 'jobsPerChat',
+    env: 'RELAY_JOBS_PER_CHAT',
+    min: 1,
+    max: 16,
+    defaultValue: DEFAULT_LIMITS.jobsPerChat,
+  },
+  jobsRunning: {
+    key: 'jobsRunning',
+    env: 'RELAY_JOBS_RUNNING',
+    min: 1,
+    max: 64,
+    defaultValue: DEFAULT_LIMITS.jobsRunning,
+  },
+  jobMaxHours: {
+    key: 'jobMaxHours',
+    env: 'RELAY_JOB_MAX_HOURS',
+    min: 1,
+    max: 7 * 24,
+    defaultValue: DEFAULT_LIMITS.jobMaxHours,
+  },
+  jobWakesInARow: {
+    key: 'jobWakesInARow',
+    env: 'RELAY_JOB_WAKES_IN_A_ROW',
+    min: 1,
+    max: 100,
+    defaultValue: DEFAULT_LIMITS.jobWakesInARow,
+  },
+};
+
+/** Where a runtime limit's effective value comes from: saved in Settings, startup environment, or built-in default. */
+export type LimitSource = 'saved' | 'env' | 'default';
+
+/** `GET /api/settings/limits` and `PUT /api/settings/limits`: effective limits, saved overrides, env values and sources. */
+export interface LimitsSettingsView {
+  effective: ServerLimits;
+  saved: Partial<ServerLimits>;
+  env: Partial<ServerLimits>;
+  sources: Record<ServerLimitKey, LimitSource>;
+}
+
+/** Patch sent to `PUT /api/settings/limits`: a whole number saves an override, `null` clears it back to env/default. */
+export type LimitsSettingsPatch = Partial<Record<ServerLimitKey, number | null>>;
 /** Longest name of an account. */
 export const MAX_ACCOUNT_LABEL = 40;
 /** Account ids: made by the server (8 hex digits); `default` names the default account in URLs. */

@@ -238,6 +238,7 @@ export class AutoGrouper {
       outputSchema: leadName ? groupSchema(leadGroups.length > 0, true) : GROUP_SCHEMA,
       cwd: conv.settings.cwd,
       permission: 'read-only',
+      timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
       stateKey: stateKeys.sort(conv.id),
       model: this.modelFor
         ? await this.modelFor(lead.provider, lead.model, lead.account)

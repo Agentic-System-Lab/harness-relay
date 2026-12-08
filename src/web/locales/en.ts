@@ -4221,6 +4221,8 @@ export const en: Messages = {
         checks: 'team checks, checks, protected paths, commit format, tests, lint',
         sandboxes: 'sandbox, isolation, security, permissions, bubblewrap, AppArmor, Seatbelt',
         env: 'environment variables, env, variables, API keys, PATH',
+        limits:
+          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW',
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
         sessions: 'work history, sessions, history, records, CLI home, home folder, AgentsView',
         publish: 'publish, deploy, hosting, cloud, database, Render, Neon, PostgreSQL',
@@ -4616,6 +4618,82 @@ export const en: Messages = {
     },
   },
 
+  runtimeLimits: {
+    title: 'Runtime limits',
+    hint: 'Adjust the limits that shape team size, turn timeouts, automatic check fixes and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.',
+    groups: {
+      team: 'Teams & turns',
+      jobs: 'Background jobs',
+    },
+    sources: {
+      saved: 'Custom',
+      env: 'From env',
+      default: 'Default',
+    },
+    items: {
+      maxTeamAgents: {
+        label: 'Max team members',
+        description: 'Most members a team may have, set manually or revised by the lead member.',
+        unit: 'members',
+      },
+      maxAutoTeamAgents: {
+        label: 'Max auto-designed team members',
+        description: 'Most members the lead member chooses when designing a new team by itself (capped at Max team members).',
+        unit: 'members',
+      },
+      turnTimeoutMinutes: {
+        label: 'Per-turn safety timeout',
+        description: 'Longest time one agent turn may run, including time spent waiting for your answer or approval.',
+        unit: 'min',
+      },
+      checkAutoFixes: {
+        label: 'Team check auto-fix retries',
+        description: 'How many consecutive times failed team checks are sent back to the team automatically.',
+        unit: 'times',
+      },
+      maxAccounts: {
+        label: 'Max accounts per CLI',
+        description: 'Accounts each CLI may hold (the default one included), for mixing subscriptions or keys.',
+        unit: 'accounts',
+      },
+      jobsPerChat: {
+        label: 'Background jobs per chat',
+        description: 'Background jobs running at once in a single chat (cannot exceed the server-wide limit).',
+        unit: 'jobs',
+      },
+      jobsRunning: {
+        label: 'Background jobs on this server',
+        description: 'Background jobs running at once across all chats combined.',
+        unit: 'jobs',
+      },
+      jobMaxHours: {
+        label: 'Max background job duration',
+        description: 'Longest time limit a member may request when starting a background job.',
+        unit: 'hours',
+      },
+      jobWakesInARow: {
+        label: 'Consecutive job wake-ups',
+        description: 'How many finished background jobs may wake the team in a row without a message from you or a schedule.',
+        unit: 'times',
+      },
+    },
+    rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,
+    rangeWithEnv: (min, max, envVal, def) => `Range ${min}–${max} · startup env ${envVal} (default ${def})`,
+    cappedAtTeam: (teamMax) => `Currently capped at the team member limit (${teamMax}).`,
+    resetOne: 'Reset',
+    resetOneLabel: (name) => `Reset ${name} to default or environment value`,
+    resetAll: 'Reset all',
+    saved: 'Saved — takes effect immediately.',
+    resetOneDone: (env) => `Reset ${env} — takes effect immediately.`,
+    resetAllDone: 'Reset all limits to environment or default values — takes effect immediately.',
+    errors: {
+      range: (min, max) => `Enter a whole number from ${min} to ${max}.`,
+      jobsPerChatExceedsRunning: (perChat, running) =>
+        `Background jobs per chat (${perChat}) cannot exceed the server-wide limit (${running}).`,
+      autoTeamExceedsTeam: (autoMax, teamMax) => `Max auto-designed team members (${autoMax}) cannot exceed Max team members (${teamMax}).`,
+    },
+  },
+
   update: {
     title: 'A new version is out',
     body: (version, current) => `This is ${version}. You're using ${current}.`,
@@ -4709,6 +4787,11 @@ export const en: Messages = {
         title: 'Labs',
         body: 'Try CodeAct to script tools, RLM to read long texts in parts, or an open-source System 1 Decision model (Laya / Winnow via ollaya) for fast routing and triage. Off by default.',
         action: 'Open Labs',
+      },
+      {
+        title: 'Customize settings',
+        body: 'In Settings → Advanced, manage the tool library (MCP servers, skills, memory, hooks, team checks) and tune runtime limits like team size, timeouts and auto-fix retries live.',
+        action: ['Open Tool library', 'Open Runtime limits'],
       },
     ],
   },

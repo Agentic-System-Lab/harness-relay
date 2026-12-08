@@ -23,6 +23,7 @@ import { codexBindTeamHooks, codexListTeamHooks, codexTeamHooks, codexVerifyTeam
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
+  turnTimeoutMs,
   clip,
   clipPath,
   summarizeInput,
@@ -167,6 +168,7 @@ export function codexConfig(
   mcpServers: McpServerSpec[] = [],
   native: { off: readonly NativePart[]; items?: NativeItemsOff; user?: CodexUserMcp } = { off: [] },
   addDirs: readonly string[] = [],
+  timeoutMs: number = TURN_TIMEOUT_MS,
 ): Record<string, unknown> {
   const mcpOff = codexMcpOff(native.off, native.items ?? {}, native.user ?? NO_USER_MCP);
   const write = { network_access: false, ...(addDirs.length ? { writable_roots: [...addDirs] } : {}) };
@@ -175,7 +177,7 @@ export function codexConfig(
     ...(permission === 'edit' ? { sandbox_workspace_write: write } : {}),
     ...CODEX_FIXED_CONFIG,
     ...codexNativeConfig(native.off, native.items),
-    ...codexMcpConfig(mcpServers, permission === 'full', mcpOff.turnOff, mcpOff.toolsOff),
+    ...codexMcpConfig(mcpServers, permission === 'full', mcpOff.turnOff, mcpOff.toolsOff, timeoutMs),
   };
 }
 
@@ -305,6 +307,7 @@ export function codexMcpConfig(
   approveTools = false,
   turnOff: string[] = [],
   toolsOff: Record<string, string[]> = {},
+  timeoutMs: number = TURN_TIMEOUT_MS,
 ): Record<string, unknown> {
   const has = (vars: Record<string, string>) => Object.keys(vars).length > 0;
   const table = {
@@ -320,7 +323,7 @@ export function codexMcpConfig(
           ...(approveTools ? { default_tools_approval_mode: 'approve' } : {}),
           // Harness Relay's own tools may wait for the user's answer about an act (or a page's host): as long
           // as a turn may last, not Codex's 5 minutes, after which it would tell the model the call failed.
-          ...(s.name === GATEWAY_SERVER_NAME ? { tool_timeout_sec: Math.ceil(TURN_TIMEOUT_MS / 1000) } : {}),
+          ...(s.name === GATEWAY_SERVER_NAME ? { tool_timeout_sec: Math.ceil(timeoutMs / 1000) } : {}),
         },
       ]),
     ),
@@ -493,6 +496,7 @@ export function codexThreadRequest(
     | 'nativeItems'
     | 'protectedPaths'
     | 'guard'
+    | 'timeoutMs'
   >,
   user: CodexUserMcp = NO_USER_MCP,
   platform: NodeJS.Platform = process.platform,
@@ -503,7 +507,14 @@ export function codexThreadRequest(
 ): { method: 'thread/start' | 'thread/resume'; params: Record<string, unknown> } {
   const ask = Boolean(o.requestApproval) && o.permission !== 'full';
   const profile = codexProfile(o.permission, o.protectedPaths, platform, o.addDirs, o.guard);
-  const config = codexConfig(o.permission, o.effort, o.mcpServers, { off: o.nativeOff ?? [], items: o.nativeItems, user }, o.addDirs);
+  const config = codexConfig(
+    o.permission,
+    o.effort,
+    o.mcpServers,
+    { off: o.nativeOff ?? [], items: o.nativeItems, user },
+    o.addDirs,
+    turnTimeoutMs(o),
+  );
   // A profile keeps the network off by itself; the legacy setting is for the legacy sandbox only.
   if (profile) delete config.sandbox_workspace_write;
   const provider = endpoint ? codexEndpointProvider(endpoint.endpoint.id) : undefined;
@@ -1115,7 +1126,7 @@ const codexTurnRunner: AgentRunner = {
       cwd: o.cwd,
       env: o.env,
       signal: stop.signal,
-      timeoutMs: TURN_TIMEOUT_MS,
+      timeoutMs: turnTimeoutMs(o),
       keepStdinOpen: true,
       onSpawn: (c) => (child = c),
       onLine: conn.handleLine,
