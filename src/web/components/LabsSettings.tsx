@@ -145,6 +145,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
     setDecisionNote(undefined);
     try {
       show(await api.updateLabs({ decision: decDraft.settings }));
+      void api.decisionSetupStatus().then(setSetupStatus, () => undefined);
       setDecisionNote({ text: l.decision.saved });
     } catch (e) {
       setDecisionNote({ text: (e as Error).message, error: true });
@@ -612,7 +613,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                 type="button"
                 className="ghost"
                 onClick={() => void testConnection()}
-                disabled={!decDraft.settings || testing || decisionBusy}
+                disabled={!decDraft.settings || testing || decisionBusy || setupRunning}
               >
                 {testing ? l.decision.testBusy : l.decision.testButton}
               </button>
