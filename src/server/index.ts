@@ -78,6 +78,7 @@ import {
 import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
 import { VoiceService } from './voice';
+import { DecisionModelManager } from './decisionSetup';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { commonAppDependencies } from './appDependencies';
@@ -134,6 +135,7 @@ const providers = new ProviderService(settings);
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
+const decisionManager = new DecisionModelManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
@@ -407,6 +409,7 @@ const app = createApp({
   orchestrator,
   providers,
   voice,
+  decisionManager,
   meetings,
   clis,
   sandboxSetup,
@@ -522,6 +525,8 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   idle.start();
   alerts.start();
   inbox.start();
+  // Reconnect a previously configured managed ollaya decision model in the background.
+  void decisionManager.restore(settings);
 });
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
@@ -564,6 +569,7 @@ async function shutdown(code = 0): Promise<void> {
   providers.shutdown();
   meetings.shutdown();
   voice.shutdown();
+  decisionManager.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
     previews.close(),

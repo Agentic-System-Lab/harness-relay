@@ -10,6 +10,7 @@ import {
   DECISION_MODEL_PRESETS,
   DEFAULT_DECISION_CONFIDENCE,
   type DecisionHardwareInfo,
+  type DecisionModelSettings,
   type DecisionPresetId,
   type DecisionSetupStatus,
   type InstalledDecisionModel,
@@ -142,6 +143,53 @@ function findBinaryRecursive(dir: string, targetName: string): string | undefine
 }
 
 const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._:/-]+$/;
+
+/** Matches a model repo name against `ollaya list` output (which appends `:latest` to untagged repos). */
+export function isModelInstalled(installed: readonly InstalledDecisionModel[], model: string): boolean {
+  const trimmed = model.trim();
+  if (!trimmed) return false;
+  return installed.some((m) => m.name === trimmed || m.name === `${trimmed}:latest`);
+}
+
+/**
+ * Whether a saved decision model config represents a Harness Relay-managed local `ollaya` preset
+ * that should be restored automatically on server restart.
+ *
+ * Disabled configs, custom endpoints, authenticated endpoints (with an API key), and non-loopback
+ * URLs are never auto-restored.
+ */
+export function managedDecisionPreset(cfg: DecisionModelSettings | undefined): (typeof DECISION_MODEL_PRESETS)[number] | undefined {
+  if (!cfg || cfg.backend !== 'systemone') return undefined;
+  if (!cfg.presetId || cfg.presetId === 'custom') return undefined;
+  if (cfg.apiKey) return undefined;
+  const preset = DECISION_MODEL_PRESETS.find((p) => p.id === cfg.presetId);
+  if (!preset) return undefined;
+  if (cfg.url) {
+    try {
+      const u = new URL(cfg.url);
+      const loopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]' || u.hostname === '::1';
+      if (u.protocol !== 'http:' || !loopback) return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return preset;
+}
+
+function warmupTargetsFor(model: string): string[] {
+  return model === 'laya' ? ['laya:multilingual', 'laya:en'] : [model];
+}
+
+async function listOllayaModels(bin: string, root: string, modelsDir: string): Promise<InstalledDecisionModel[]> {
+  const env: NodeJS.ProcessEnv = { ...process.env, OLLAYA_MODELS: modelsDir };
+  delete env.OLLAYA_HOST;
+  const { stdout } = await execFileAsync(bin, ['list'], {
+    cwd: root,
+    env,
+    timeout: 5_000,
+  });
+  return parseOllayaListOutput(stdout);
+}
 
 /** Parses `ollaya list` tabular output (`NAME  ID  SIZE  MODIFIED`) into model entries. */
 export function parseOllayaListOutput(output: string): InstalledDecisionModel[] {
@@ -434,6 +482,8 @@ async function waitForOllaya(
   getSpawnError: () => Error | undefined,
   signal: AbortSignal,
   timeoutMs = 45_000,
+  fetchFn: typeof fetch = fetch,
+  pollIntervalMs = 400,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -444,14 +494,24 @@ async function waitForOllaya(
       throw new Error(`ollaya serve exited early (code ${proc.exitCode})`);
     }
     try {
-      const res = await fetch(`${url}/api/version`, { signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) });
+      const res = await fetchFn(`${url}/api/version`, { signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) });
       if (res.ok) return;
     } catch {
       /* daemon starting */
     }
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, pollIntervalMs));
   }
   throw new Error('Timed out waiting for ollaya serve to become ready');
+}
+
+export interface DecisionSetupDeps {
+  findOnPath?: () => Promise<string | undefined>;
+  listModels?: (bin: string, root: string, modelsDir: string) => Promise<InstalledDecisionModel[]>;
+  freePort?: () => Promise<number>;
+  spawn?: typeof spawn;
+  fetch?: typeof fetch;
+  testEndpoint?: typeof testDecisionEndpoint;
+  pollIntervalMs?: number;
 }
 
 export class DecisionModelManager {
@@ -460,8 +520,36 @@ export class DecisionModelManager {
   private running: { url: string; bin: string; gpuLabel: string; host: string; modelsDir: string } | undefined;
   private activeAbort: AbortController | undefined;
   private runId = 0;
+  private exitAttached = false;
+  private readonly onProcessExit = () => this.stop();
+  private readonly deps: Required<DecisionSetupDeps>;
 
-  constructor(private dataDir = DATA_DIR) {}
+  constructor(
+    private dataDir = DATA_DIR,
+    deps: DecisionSetupDeps = {},
+  ) {
+    this.deps = {
+      findOnPath: deps.findOnPath ?? findOllayaOnPath,
+      listModels: deps.listModels ?? listOllayaModels,
+      freePort: deps.freePort ?? findFreePort,
+      spawn: deps.spawn ?? spawn,
+      fetch: deps.fetch ?? ((...args) => fetch(...args)),
+      testEndpoint: deps.testEndpoint ?? testDecisionEndpoint,
+      pollIntervalMs: deps.pollIntervalMs ?? 400,
+    };
+  }
+
+  private attachExitCleanup(): void {
+    if (this.exitAttached) return;
+    this.exitAttached = true;
+    process.once('exit', this.onProcessExit);
+  }
+
+  private detachExitCleanup(): void {
+    if (!this.exitAttached) return;
+    this.exitAttached = false;
+    process.off('exit', this.onProcessExit);
+  }
 
   status(): DecisionSetupStatus {
     return { ...this.state };
@@ -472,21 +560,27 @@ export class DecisionModelManager {
     return findBinaryRecursive(join(this.dataDir, 'decision-model', 'runtime'), targetName);
   }
 
+  private async findExistingBinary(root: string): Promise<{ bin: string; gpuLabel: string } | undefined> {
+    const onPath = await this.deps.findOnPath();
+    if (onPath) return { bin: onPath, gpuLabel: 'system ollaya' };
+    const targetName = process.platform === 'win32' ? 'ollaya.exe' : 'ollaya';
+    const versioned = findBinaryRecursive(join(root, 'runtime', OLLAYA_RELEASE_TAG), targetName);
+    if (versioned) return { bin: versioned, gpuLabel: 'managed ollaya' };
+    const managed = this.managedBinary();
+    if (managed) return { bin: managed, gpuLabel: 'managed ollaya' };
+    return undefined;
+  }
+
   /** Inspects disk for Harness Relay's managed `ollaya` binary and downloaded models. */
   async inspect(): Promise<{ runtimeInstalled: boolean; installedModels: InstalledDecisionModel[] }> {
     const root = join(this.dataDir, 'decision-model');
     const modelsDir = join(root, 'models');
     const managed = this.managedBinary();
-    const bin = managed ?? (await findOllayaOnPath());
+    const bin = managed ?? (await this.deps.findOnPath());
     let installedModels: InstalledDecisionModel[] = [];
     if (bin && existsSync(modelsDir)) {
       try {
-        const { stdout } = await execFileAsync(bin, ['list'], {
-          cwd: root,
-          env: { ...process.env, OLLAYA_MODELS: modelsDir },
-          timeout: 5_000,
-        });
-        installedModels = parseOllayaListOutput(stdout);
+        installedModels = await this.deps.listModels(bin, root, modelsDir);
       } catch {
         /* ignore list errors when runtime is mid-install */
       }
@@ -502,11 +596,13 @@ export class DecisionModelManager {
     }
     const root = join(this.dataDir, 'decision-model');
     const modelsDir = join(root, 'models');
-    const bin = this.managedBinary() ?? (await findOllayaOnPath());
+    const bin = this.managedBinary() ?? (await this.deps.findOnPath());
     if (!bin) throw new Error('ollaya is not installed');
+    const env: NodeJS.ProcessEnv = { ...process.env, OLLAYA_MODELS: modelsDir };
+    delete env.OLLAYA_HOST;
     await execFileAsync(bin, ['rm', trimmed], {
       cwd: root,
-      env: { ...process.env, OLLAYA_MODELS: modelsDir },
+      env,
       timeout: 30_000,
     });
     const activeModel = this.state.model;
@@ -540,6 +636,7 @@ export class DecisionModelManager {
     this.runId++;
     this.activeAbort?.abort();
     this.activeAbort = undefined;
+    this.detachExitCleanup();
     if (this.proc && this.proc.exitCode === null) {
       try {
         this.proc.kill('SIGTERM');
@@ -550,6 +647,166 @@ export class DecisionModelManager {
     this.proc = undefined;
     this.running = undefined;
     this.state = { status: 'idle' };
+  }
+
+  /**
+   * Restores a previously connected managed `ollaya` preset on server startup using only the
+   * binary and model weights already on disk (never downloads binaries or pulls models over the
+   * network). If the previous daemon is still reachable (e.g. after a hard crash), reconnects
+   * without spawning a duplicate; otherwise spawns a fresh `ollaya serve`, warms up the model,
+   * and updates the saved loopback URL while keeping all other decision settings intact.
+   */
+  async restore(settings: SettingsStore): Promise<boolean> {
+    if (this.proc && this.proc.exitCode === null) return false;
+    if (this.activeAbort || this.state.status === 'installing' || this.state.status === 'starting') return false;
+    const cfg = settings.decisionModel();
+    const preset = managedDecisionPreset(cfg);
+    if (!cfg || !preset) return false;
+
+    const myRun = ++this.runId;
+    const ac = new AbortController();
+    this.activeAbort = ac;
+    const signal = ac.signal;
+    const targetModel = cfg.systemoneModel?.trim() || preset.repo;
+    let startedRestore = false;
+    let spawnedChild: ChildProcess | undefined;
+
+    try {
+      const root = join(this.dataDir, 'decision-model');
+      const modelsDir = join(root, 'models');
+      const found = await this.findExistingBinary(root);
+      if (this.runId !== myRun || signal.aborted || !found) return false;
+      if (!existsSync(modelsDir)) return false;
+
+      let installed: InstalledDecisionModel[];
+      try {
+        installed = await this.deps.listModels(found.bin, root, modelsDir);
+      } catch {
+        return false;
+      }
+      if (this.runId !== myRun || signal.aborted) return false;
+      if (!isModelInstalled(installed, targetModel)) return false;
+
+      startedRestore = true;
+      this.state = {
+        status: 'starting',
+        presetId: preset.id,
+        ...(cfg.url ? { url: cfg.url } : {}),
+        model: targetModel,
+        progress: 15,
+        message: `Restoring ${preset.name} via ollaya…`,
+      };
+
+      // If an earlier daemon is still alive on the saved loopback URL (e.g. after SIGKILL),
+      // verify it answers `/v1/systemone` and reconnect instead of spawning a duplicate process.
+      if (cfg.url) {
+        const savedBase = cfg.url.replace(/\/+$/, '');
+        try {
+          const ver = await this.deps.fetch(`${savedBase}/api/version`, {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+          });
+          if (ver.ok) {
+            const probe = await this.deps.testEndpoint(cfg, signal, undefined, 10_000);
+            if (this.runId !== myRun || signal.aborted) return false;
+            if (probe.ok) {
+              const latest = settings.decisionModel();
+              if (!latest || latest.backend !== 'systemone' || latest.presetId !== preset.id) {
+                this.state = { status: 'idle' };
+                return false;
+              }
+              this.state = {
+                status: 'ready',
+                presetId: preset.id,
+                url: cfg.url,
+                model: targetModel,
+                progress: 100,
+                message: `Reconnected to ${preset.name} via ollaya on ${cfg.url} (${probe.latencyMs} ms)`,
+              };
+              return true;
+            }
+          }
+        } catch {
+          /* expected after clean shutdown: old port is no longer listening */
+        }
+      }
+      if (this.runId !== myRun || signal.aborted) return false;
+
+      const { child, running } = await this.spawnOllayaDaemon(
+        myRun,
+        root,
+        modelsDir,
+        found.bin,
+        found.gpuLabel,
+        preset,
+        targetModel,
+        signal,
+      );
+      spawnedChild = child;
+      if (this.runId !== myRun || signal.aborted) {
+        if (child.exitCode === null) child.kill('SIGTERM');
+        return false;
+      }
+
+      const lastWarmMs = await this.warmUpModel(myRun, preset, targetModel, running.url, signal, 65);
+      if (this.runId !== myRun || signal.aborted) {
+        if (child.exitCode === null) child.kill('SIGTERM');
+        return false;
+      }
+
+      // Never clobber settings if the user disabled or switched decision model while restore ran.
+      const latest = settings.decisionModel();
+      if (!latest || latest.backend !== 'systemone' || latest.presetId !== preset.id) {
+        if (this.proc === child) this.stop();
+        return false;
+      }
+
+      settings.setDecision({
+        backend: 'systemone',
+        presetId: preset.id,
+        url: running.url,
+        systemoneModel: targetModel,
+        minConfidence: latest.minConfidence ?? DEFAULT_DECISION_CONFIDENCE,
+        ...(latest.gates ? { gates: latest.gates } : {}),
+      });
+
+      this.state = {
+        status: 'ready',
+        presetId: preset.id,
+        url: running.url,
+        model: targetModel,
+        progress: 100,
+        message: `Restored ${preset.name} via ollaya (${running.gpuLabel}) on ${running.url} (warmed up in ${lastWarmMs} ms)`,
+      };
+      return true;
+    } catch (err) {
+      if (spawnedChild) {
+        if (spawnedChild.exitCode === null) {
+          try {
+            spawnedChild.kill('SIGTERM');
+          } catch {
+            /* ignore */
+          }
+        }
+        if (this.proc === spawnedChild) {
+          this.proc = undefined;
+          this.running = undefined;
+          this.detachExitCleanup();
+        }
+      }
+      if (this.runId !== myRun || signal.aborted) return false;
+      console.warn('[decision-setup] auto-restore failed:', (err as Error).message);
+      if (startedRestore) {
+        this.state = {
+          status: 'error',
+          presetId: preset.id,
+          model: targetModel,
+          error: (err as Error).message.slice(0, 400),
+        };
+      }
+      return false;
+    } finally {
+      if (this.activeAbort === ac) this.activeAbort = undefined;
+    }
   }
 
   /**
@@ -586,15 +843,19 @@ export class DecisionModelManager {
       ? this.pullAndConnect(myRun, preset, settings, ac.signal, reuse, 5)
       : this.runSetup(myRun, preset, settings, ac.signal);
 
-    void job.catch((err: unknown) => {
-      if (this.runId !== myRun) return;
-      this.state = {
-        status: 'error',
-        presetId,
-        model: preset.repo,
-        error: (err as Error).message.slice(0, 400),
-      };
-    });
+    void job
+      .catch((err: unknown) => {
+        if (this.runId !== myRun) return;
+        this.state = {
+          status: 'error',
+          presetId,
+          model: preset.repo,
+          error: (err as Error).message.slice(0, 400),
+        };
+      })
+      .finally(() => {
+        if (this.activeAbort === ac) this.activeAbort = undefined;
+      });
 
     return this.status();
   }
@@ -605,7 +866,7 @@ export class DecisionModelManager {
     preset: (typeof DECISION_MODEL_PRESETS)[number],
     signal: AbortSignal,
   ): Promise<{ bin: string; gpuLabel: string }> {
-    const onPath = await findOllayaOnPath();
+    const onPath = await this.deps.findOnPath();
     if (onPath) return { bin: onPath, gpuLabel: 'system ollaya' };
 
     const targetName = process.platform === 'win32' ? 'ollaya.exe' : 'ollaya';
@@ -683,6 +944,107 @@ export class DecisionModelManager {
     return { bin, gpuLabel: asset.gpuLabel };
   }
 
+  private async spawnOllayaDaemon(
+    myRun: number,
+    root: string,
+    modelsDir: string,
+    bin: string,
+    gpuLabel: string,
+    preset: (typeof DECISION_MODEL_PRESETS)[number],
+    model: string,
+    signal: AbortSignal,
+  ): Promise<{ child: ChildProcess; running: { url: string; bin: string; gpuLabel: string; host: string; modelsDir: string } }> {
+    const port = await this.deps.freePort();
+    if (this.runId !== myRun || signal.aborted) throw new Error('Setup cancelled');
+    const host = `127.0.0.1:${port}`;
+    const url = `http://${host}`;
+    const env = { ...process.env, OLLAYA_HOST: host, OLLAYA_MODELS: modelsDir };
+
+    this.state = {
+      status: 'starting',
+      presetId: preset.id,
+      url,
+      model,
+      progress: 40,
+      message: `Starting ollaya daemon (${gpuLabel}) on ${url}…`,
+    };
+
+    const stderrChunks: string[] = [];
+    let spawnErr: Error | undefined;
+    const child = this.deps.spawn(bin, ['serve'], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] });
+    child.on('error', (err) => {
+      spawnErr = err;
+    });
+    child.stderr?.on('data', (d: Buffer) => {
+      if (stderrChunks.length < 20) stderrChunks.push(d.toString('utf8'));
+    });
+    this.proc = child;
+    this.attachExitCleanup();
+    child.on('exit', () => {
+      if (this.proc === child) {
+        this.proc = undefined;
+        this.running = undefined;
+        this.detachExitCleanup();
+        if (this.state.status === 'ready') {
+          this.state = { status: 'idle' };
+        }
+      }
+    });
+
+    try {
+      await waitForOllaya(url, child, () => spawnErr, signal, 45_000, this.deps.fetch, this.deps.pollIntervalMs);
+      if (this.runId !== myRun || signal.aborted) {
+        if (child.exitCode === null) child.kill('SIGTERM');
+        throw new Error('Setup cancelled');
+      }
+      const running = { url, bin, gpuLabel, host, modelsDir };
+      this.running = running;
+      return { child, running };
+    } catch (err) {
+      if (child.exitCode === null) child.kill('SIGTERM');
+      if (this.proc === child) {
+        this.proc = undefined;
+        this.detachExitCleanup();
+      }
+      this.running = undefined;
+      const tail = stderrChunks.join('').trim().slice(-240);
+      throw new Error(tail ? `${(err as Error).message}: ${tail}` : (err as Error).message);
+    }
+  }
+
+  private async warmUpModel(
+    myRun: number,
+    preset: (typeof DECISION_MODEL_PRESETS)[number],
+    model: string,
+    url: string,
+    signal: AbortSignal,
+    baseProgress = 96,
+  ): Promise<number> {
+    // Warm up model weights in RAM/GPU with a dry-run /v1/systemone call so the very first user
+    // question runs at hot latency (~30–40ms) and any runtime/model failure surfaces immediately.
+    const warmupTargets = warmupTargetsFor(model);
+    let lastWarmMs = 0;
+    for (let i = 0; i < warmupTargets.length; i++) {
+      if (this.runId !== myRun || signal.aborted) throw new Error('Setup cancelled');
+      const target = warmupTargets[i]!;
+      this.state = {
+        status: 'starting',
+        presetId: preset.id,
+        url,
+        model,
+        progress: Math.min(99, baseProgress + i * Math.max(2, Math.floor((99 - baseProgress) / warmupTargets.length))),
+        message: `Warming up ${target}…`,
+      };
+      const warm = await this.deps.testEndpoint({ backend: 'systemone', url, systemoneModel: target }, signal, undefined, 60_000);
+      if (this.runId !== myRun || signal.aborted) throw new Error('Setup cancelled');
+      if (!warm.ok) {
+        throw new Error(`Model warm-up failed for ${target}: ${warm.error}`);
+      }
+      lastWarmMs = warm.latencyMs;
+    }
+    return lastWarmMs;
+  }
+
   private async runSetup(
     myRun: number,
     preset: (typeof DECISION_MODEL_PRESETS)[number],
@@ -696,52 +1058,9 @@ export class DecisionModelManager {
     const { bin, gpuLabel } = await this.ensureOllayaBinary(myRun, root, preset, signal);
     if (this.runId !== myRun || signal.aborted) return;
 
-    const port = await findFreePort();
-    const host = `127.0.0.1:${port}`;
-    const url = `http://${host}`;
-    const env = { ...process.env, OLLAYA_HOST: host, OLLAYA_MODELS: modelsDir };
-
-    this.state = {
-      status: 'starting',
-      presetId: preset.id,
-      url,
-      model: preset.repo,
-      progress: 40,
-      message: `Starting ollaya daemon (${gpuLabel}) on ${url}…`,
-    };
-
-    const stderrChunks: string[] = [];
-    let spawnErr: Error | undefined;
-    const child = spawn(bin, ['serve'], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] });
-    child.on('error', (err) => {
-      spawnErr = err;
-    });
-    child.stderr?.on('data', (d: Buffer) => {
-      if (stderrChunks.length < 20) stderrChunks.push(d.toString('utf8'));
-    });
-    this.proc = child;
-    child.on('exit', () => {
-      if (this.proc === child) {
-        this.proc = undefined;
-        this.running = undefined;
-      }
-    });
-
-    try {
-      await waitForOllaya(url, child, () => spawnErr, signal);
-      if (this.runId !== myRun || signal.aborted) {
-        if (child.exitCode === null) child.kill('SIGTERM');
-        return;
-      }
-      const running = { url, bin, gpuLabel, host, modelsDir };
-      this.running = running;
-      await this.pullAndConnect(myRun, preset, settings, signal, running, 45);
-    } catch (err) {
-      if (child.exitCode === null) child.kill('SIGTERM');
-      this.running = undefined;
-      const tail = stderrChunks.join('').trim().slice(-240);
-      throw new Error(tail ? `${(err as Error).message}: ${tail}` : (err as Error).message);
-    }
+    const { running } = await this.spawnOllayaDaemon(myRun, root, modelsDir, bin, gpuLabel, preset, preset.repo, signal);
+    if (this.runId !== myRun || signal.aborted) return;
+    await this.pullAndConnect(myRun, preset, settings, signal, running, 45);
   }
 
   private async pullAndConnect(
@@ -780,33 +1099,8 @@ export class DecisionModelManager {
 
     if (this.runId !== myRun || signal.aborted) return;
 
-    // Warm up model weights in RAM/GPU with a dry-run /v1/systemone call so the very first user
-    // question runs at hot latency (~30–40ms) and any runtime/model failure surfaces immediately.
-    const warmupTargets = preset.repo === 'laya' ? ['laya:multilingual', 'laya:en'] : [preset.repo];
-    let lastWarmMs = 0;
-    for (let i = 0; i < warmupTargets.length; i++) {
-      if (this.runId !== myRun || signal.aborted) return;
-      const target = warmupTargets[i]!;
-      this.state = {
-        status: 'starting',
-        presetId: preset.id,
-        url: running.url,
-        model: preset.repo,
-        progress: 96 + Math.min(3, i * 2),
-        message: `Warming up ${target}…`,
-      };
-      const warm = await testDecisionEndpoint(
-        { backend: 'systemone', url: running.url, systemoneModel: target },
-        signal,
-        undefined,
-        60_000,
-      );
-      if (this.runId !== myRun || signal.aborted) return;
-      if (!warm.ok) {
-        throw new Error(`Model warm-up failed for ${target}: ${warm.error}`);
-      }
-      lastWarmMs = warm.latencyMs;
-    }
+    const lastWarmMs = await this.warmUpModel(myRun, preset, preset.repo, running.url, signal, 96);
+    if (this.runId !== myRun || signal.aborted) return;
 
     const prev = settings.labs().decision;
     settings.setDecision({

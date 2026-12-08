@@ -236,6 +236,8 @@ export interface AppDeps {
   providers: ProviderService;
   /** Voice input; created on demand when not given (it does nothing until used). */
   voice?: VoiceService;
+  /** Managed System 1 decision model daemon (`ollaya`); created on demand when not given. */
+  decisionManager?: DecisionModelManager;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
@@ -408,6 +410,7 @@ export function createApp({
   orchestrator,
   providers,
   voice = new VoiceService(settings),
+  decisionManager = new DecisionModelManager(),
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
@@ -780,8 +783,6 @@ export function createApp({
       ...(unavailable ? { unavailable } : {}),
     };
   };
-  const decisionManager = new DecisionModelManager();
-  process.once('exit', () => decisionManager.stop());
   app.get('/api/labs', async (c) => c.json(await labsView()));
   app.put('/api/labs', async (c) => {
     // Only a model connection set up now (an API backend with its key, or an endpoint), or an account of
@@ -790,10 +791,15 @@ export function createApp({
     const raw = await body<Record<string, unknown>>(c);
     if (raw && typeof raw === 'object' && raw.mode === undefined && raw.decision !== undefined) {
       const decision = validDecisionModel(raw.decision);
-      if (decision) settings.setDecision(decision);
+      if (decision) {
+        settings.setDecision(decision);
+        if (decision.backend === 'off' || decision.presetId === 'custom') decisionManager.stop();
+      }
       return c.json(await labsView());
     }
-    settings.setLabs(validLabs(raw, configured, (p, account) => settings.hasAccount(p, account)));
+    const labs = validLabs(raw, configured, (p, account) => settings.hasAccount(p, account));
+    settings.setLabs(labs);
+    if (labs.decision && (labs.decision.backend === 'off' || labs.decision.presetId === 'custom')) decisionManager.stop();
     return c.json(await labsView());
   });
   const decisionSetupView = async () => ({

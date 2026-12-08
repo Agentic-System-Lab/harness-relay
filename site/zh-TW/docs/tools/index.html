@@ -821,7 +821,7 @@
               <li><b>Von</b>（<code>von</code>，ModernBERT 395M）— 超低延遲英文路由器（&lt;15ms）。</li>
             </ul>
             <p>
-              <b>免 Python 與跨平台 GPU 加速：</b><code>ollaya</code> 提供單一執行檔，支援 macOS Apple Silicon（Metal/MLX）、Windows（Vulkan 通吃 NVIDIA/AMD/Intel 顯卡或 CUDA）與 Linux（CUDA 或 CPU），模型權重直接由 Hugging Face 下載並經 SHA-256 驗證。
+              <b>免 Python 與跨平台 GPU 加速：</b><code>ollaya</code> 提供單一執行檔，支援 macOS Apple Silicon（Metal/MLX）、Windows（Vulkan 通吃 NVIDIA/AMD/Intel 顯卡或 CUDA）與 Linux（CUDA 或 CPU），模型權重直接由 Hugging Face 下載並經 SHA-256 驗證。Harness Relay 重啟時，先前啟用的受管 <code>ollaya</code> 模型會自動從磁碟於背景重啟並完成預熱。
             </p>
             <p><b>簡易選擇指南</b>（Harness Relay 會自動偵測硬體：有偵測到 GPU 時預設推薦 <b>Winnow E4B</b>，純 CPU 預設推薦 <b>Laya Auto Router</b>）：</p>
             <table class="doc-table">

@@ -612,7 +612,7 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                 type="button"
                 className="ghost"
                 onClick={() => void testConnection()}
-                disabled={!decDraft.settings || testing || decisionBusy}
+                disabled={!decDraft.settings || testing || decisionBusy || setupRunning}
               >
                 {testing ? l.decision.testBusy : l.decision.testButton}
               </button>
