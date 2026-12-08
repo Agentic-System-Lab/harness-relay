@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import type { Download, Locator, Page } from '@playwright/test';
@@ -448,6 +448,11 @@ test.describe('files and changes', () => {
     });
     writeFileSync(join(relay.workDir, 'src', 'baseline.ipynb'), notebook);
     writeFileSync(join(relay.workDir, 'src', 'data.bin'), Buffer.from([0, 1, 2, 0, 255, 0]));
+    writeFileSync(join(relay.workDir, 'src', 'dot.png'), Buffer.from(png, 'base64'));
+    writeFileSync(join(relay.workDir, 'src', 'table.csv'), 'date,text\r\n2026-12-08,Hello\r\n');
+    writeFileSync(join(relay.workDir, 'src', 'empty.txt'), '');
+    writeFileSync(join(relay.workDir, 'src', 'latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])); // café in Latin-1
+    writeFileSync(join(relay.workDir, 'src', 'gone.txt'), 'soon gone\n');
     writeFileSync(
       join(relay.workDir, 'src', 'long.ts'),
       Array.from(
@@ -456,25 +461,77 @@ test.describe('files and changes', () => {
       ).join('\n'),
     );
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    // What Copy contents puts on the clipboard, caught as it is written.
+    await page.evaluate(() => {
+      const copied: string[] = [];
+      (window as unknown as { e2eCopied: string[] }).e2eCopied = copied;
+      navigator.clipboard.writeText = async (text: string) => void copied.push(text);
+    });
+    const copied = () => page.evaluate(() => (window as unknown as { e2eCopied: string[] }).e2eCopied.splice(0));
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
     await expect(browser).toBeVisible();
     const list = browser.locator('.file-list');
+    const copyContents = browser.locator('.preview-actions').getByRole('button', { name: 'Copy contents' });
+    // Whatever it says (Copied for a moment after a click), so that its absence is not that moment's.
+    const copyButton = browser.locator('.preview-actions .file-copy-button');
     await expect(list.locator('.file-name', { hasText: /^README\.md$/ })).toBeVisible();
+    // Up one level: a bent arrow turning up, drawn as an icon, not a ↑ that reads as Upload; off at the working directory itself.
+    const up = browser.getByRole('button', { name: 'Up one level' });
+    await expect(up).toHaveAttribute('title', 'Up one level');
+    await expect(up.locator('svg')).toBeVisible();
+    await expect(up).toHaveText('');
+    await expect(up).toBeDisabled();
     await list.locator('.file-name', { hasText: /^src$/ }).click();
+    await expect(up).toBeEnabled();
     await list.locator('.file-name', { hasText: /^hello\.ts$/ }).click();
     await expect(browser.locator('.code-text')).toContainText('export function hello(name: string): string {');
     // Highlighted as TypeScript (src/web/highlight.ts): its keywords and types in their own colours.
     await expect(browser.locator('.code-text.hljs .hljs-keyword').first()).toHaveText('export');
     await expect(browser.locator('.code-text.hljs .hljs-built_in, .code-text.hljs .hljs-type').first()).toHaveText('string');
+    // Copy contents copies the file as it is, then says so for a moment.
+    await expect(copyContents).toHaveAttribute('title', 'Copy everything in hello.ts');
+    await copyContents.click();
+    await expect.poll(copied).toEqual([readFileSync(join(relay.workDir, 'src', 'hello.ts'), 'utf8')]);
+    await expect(browser.locator('.preview-actions').getByRole('button', { name: 'Copied' })).toBeVisible();
+    await expect(copyContents).toBeVisible();
+    // Its line breaks as the file has them (CRLF), not as the page shows them.
+    await list.getByText('table.csv', { exact: true }).click();
+    await expect(browser.locator('.code-text')).toContainText('2026-12-08,Hello');
+    await copyContents.click();
+    await expect.poll(copied).toEqual(['date,text\r\n2026-12-08,Hello\r\n']);
 
-    // What cannot be shown says so, with Download in its place.
+    // What cannot be shown says so, with Download in its place, and has nothing to copy; nor has an image or an empty file.
     await list.getByText('data.bin', { exact: true }).click();
     await expect(browser.locator('.preview-unshown')).toContainText("This file can't be shown here.");
     await expect(browser.locator('.preview-unshown').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'data.bin');
+    await expect(copyButton).toHaveCount(0);
+    await list.getByText('dot.png', { exact: true }).click();
+    await expect(browser.getByRole('img', { name: 'dot.png' })).toHaveJSProperty('naturalWidth', 1);
+    await expect(copyButton).toHaveCount(0);
+    await list.getByText('empty.txt', { exact: true }).click();
+    await expect(browser.locator('.preview-empty')).toHaveText('This file is empty.');
+    await expect(copyButton).toHaveCount(0);
+    // Text that is not UTF-8 shows U+FFFD for what could not be read: copying that would not be the file.
+    await list.getByText('latin1.txt', { exact: true }).click();
+    await expect(browser.locator('.code-text')).toContainText('caf\uFFFD');
+    await expect(copyButton).toHaveCount(0);
+    // A file that failed to load again (gone): what the panel still holds is no longer the file.
+    await list.getByText('gone.txt', { exact: true }).click();
+    await expect(copyContents).toBeVisible();
+    await expect(browser.locator('.preview-actions .file-edit-button')).toBeVisible();
+    unlinkSync(join(relay.workDir, 'src', 'gone.txt'));
+    await browser.locator('.preview').getByRole('button', { name: 'Refresh' }).click();
+    await expect(browser.locator('.preview')).toContainText("Couldn't open this file.");
+    await expect(copyButton).toHaveCount(0);
+    // Nor Edit, whose editor would not open on what is no longer the file.
+    await expect(browser.locator('.preview-actions .file-edit-button')).toHaveCount(0);
 
     await list.getByText('baseline.ipynb', { exact: true }).click();
     await expect(browser.getByRole('heading', { name: 'Baseline' })).toBeVisible();
+    // Shown rendered, a notebook copies its source: the file as it is.
+    await copyContents.click();
+    await expect.poll(copied).toEqual([notebook]);
     await expect(browser.locator('.preview-title')).toContainText('42 cells');
     await expect(browser.getByRole('img', { name: 'Diagram' })).toHaveJSProperty('naturalWidth', 1);
     await expect(browser.getByText('Missing', { exact: true })).toBeVisible();
@@ -502,7 +559,10 @@ test.describe('files and changes', () => {
     await expect(browser.getByRole('heading', { name: 'Baseline' })).toBeVisible();
     await browser.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(browser.getByRole('textbox', { name: 'Contents of baseline.ipynb' })).toHaveValue(notebook);
+    // While it is edited, its text box is there to select: no Copy contents.
+    await expect(copyButton).toHaveCount(0);
     await browser.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(copyContents).toBeVisible();
 
     // A notebook still being written falls back to its original text on refresh.
     writeFileSync(join(relay.workDir, 'src', 'baseline.ipynb'), '{"cells":');
@@ -516,6 +576,8 @@ test.describe('files and changes', () => {
     await expect(browser.locator('.warn-line')).toContainText('only the first');
     await expect(browser.getByRole('radio', { name: 'Preview' })).toHaveCount(0);
     await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    // Only its beginning came: nothing to copy that would pass for the whole file (Download has it all).
+    await expect(copyButton).toHaveCount(0);
 
     // A narrow window with a mouse (the desktop app's, a browser's): the list and the file take turns, but a
     // code file keeps its own box, scrolling both ways under its name and actions, so that its sideways
@@ -534,6 +596,114 @@ test.describe('files and changes', () => {
     await page.keyboard.press('Escape');
     await expect(browser).toBeHidden();
   });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`a file's Copy contents keeps its actions on one line at any width: named, as an icon, or under ⋯ (${lang})`, async ({
+        page,
+        relay,
+      }) => {
+        test.setTimeout(90_000);
+        writeFileSync(join(relay.workDir, 'notes.md'), '# Notes\n\nSome text.\n');
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+        const files = lang === 'en' ? 'Files' : '檔案';
+        const name = lang === 'en' ? 'Copy contents' : '複製內容';
+        await chooseChatAction(page, files);
+        const browser = page.getByRole('dialog', { name: files });
+        // A Markdown file has the most actions: Edit, Preview / Source, Copy contents, Download, refresh and ⋯.
+        await browser.locator('.file-list').getByTitle('notes.md', { exact: true }).click();
+        const actions = browser.locator('.preview-actions');
+        await expect(actions.locator('.segmented')).toBeVisible();
+        const row = actions.locator('.file-copy-button');
+        const menu = actions.locator('.more-menu-list');
+        // Where the panel has one column or two, from a desktop to a phone held sideways and back.
+        const places = new Set<string | undefined>();
+        for (const width of [1280, 1024, 960, 940, 900, 880, 860, 850, 840, 834, 827, 821, 820, 768, 700, 640, 600, 595, 575, 561]) {
+          await page.setViewportSize({ width, height: 800 });
+          await expect(actions).toBeInViewport();
+          const r = await actions.evaluate((el) => {
+            const kids = [...el.children].filter((c) => (c as HTMLElement).offsetParent);
+            const box = el.getBoundingClientRect();
+            return {
+              lines: new Set(kids.map((c) => Math.round((c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2) / 4))).size,
+              fits: Math.round(Math.max(...kids.map((c) => c.getBoundingClientRect().right))) <= Math.round(box.right),
+              cut: [...el.querySelectorAll('.segmented button')].some((b) => b.scrollWidth > b.clientWidth),
+              label: (el.querySelector('.file-copy-button .action-label') as HTMLElement | null)?.getBoundingClientRect().width ?? 0,
+              // The file's name and notes beside them, or above them where they do not fit beside it.
+              title: el.parentElement!.querySelector('.preview-title')!.getBoundingClientRect().width,
+            };
+          });
+          expect(r, `${width}px`).toMatchObject({ lines: 1, fits: true, cut: false });
+          // Never squeezed to a few letters a line: 12rem at the least (design language 3, buttons).
+          expect(r.title, `${width}px: the file's name keeps its room`).toBeGreaterThanOrEqual(191.5);
+          places.add((await actions.getAttribute('class'))?.match(/copy-(label|icon|menu)/)?.[1]);
+          // Exactly one Copy contents: in the row (named or an icon, named for a screen reader and in its title either way), or under ⋯.
+          const inRow = await row.isVisible();
+          if (inRow) await expect(row, `${width}px`).toHaveAccessibleName(name);
+          if (width === 1280) expect(r.label, 'named on a wide screen').toBeGreaterThan(1);
+          await actions.locator('.more-menu-button').click();
+          await expect(menu).toBeVisible();
+          const box = (await menu.boundingBox())!;
+          expect(box.x, `${width}px: ⋯'s menu on the screen`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `${width}px: ⋯'s menu on the screen`).toBeLessThanOrEqual(width);
+          await expect(menu.getByRole('button', { name, exact: true }), `${width}px`).toHaveCount(inRow ? 0 : 1);
+          await actions.locator('.more-menu-button').click();
+          await expect(menu).toBeHidden();
+        }
+        // Beside a conversation, the panel has too little room for it named at some of these widths (on main, 21px
+        // to spare at 827px): it moved, it did not stay named and push the row onto two lines.
+        expect(places.has(undefined), 'always placed').toBe(false);
+        expect(places.size, [...places].join(', ')).toBeGreaterThan(1);
+
+        // To the fraction of a pixel, as a zoomed page's widths are: the head given exactly the width of the actions
+        // with Copy contents named, then a quarter of a pixel less. One line either way.
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await expect(actions).toHaveClass(/copy-label/);
+        const head = browser.locator('.preview-head');
+        const need = await actions.evaluate((el) => el.getBoundingClientRect().width);
+        const narrow = (width: number) =>
+          head.evaluate((h, w) => {
+            h.style.boxSizing = 'content-box';
+            h.style.paddingInline = '0';
+            h.style.width = `${w}px`;
+            h.style.maxWidth = 'none';
+          }, width);
+        const oneLine = () =>
+          actions.evaluate((el) => {
+            const kids = [...el.children].filter((c) => (c as HTMLElement).offsetParent);
+            return new Set(kids.map((c) => Math.round((c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2) / 4))).size;
+          });
+        await narrow(need - 0.25);
+        await expect(actions).toHaveClass(/copy-(icon|menu)/);
+        expect(await oneLine(), 'a quarter of a pixel short').toBe(1);
+        await narrow(need);
+        await expect(actions).toHaveClass(/copy-label/);
+        expect(await oneLine(), 'exactly its width').toBe(1);
+        // Copied, with its check, measured as it is at rest: still named after the panel renders again.
+        await page.evaluate(() => {
+          navigator.clipboard.writeText = async () => undefined;
+        });
+        await row.click();
+        await expect(row).toHaveClass(/copy-done/);
+        await browser.getByRole('searchbox', { name: lang === 'en' ? 'Filter this folder' : '篩選這個資料夾' }).fill('n');
+        // Read at once, not waited for: it would be named again once Copied is over anyway.
+        expect(await row.getAttribute('class'), 'still Copied').toMatch(/copy-done/);
+        expect(await actions.getAttribute('class'), 'named while Copied shows').toMatch(/copy-label/);
+        await expect(row).not.toHaveClass(/copy-done/);
+        await expect(actions).toHaveClass(/copy-label/);
+        // As an icon beside named Edit and Download, as tall as they are.
+        await narrow(need - 0.25);
+        await expect(actions).toHaveClass(/copy-(icon|menu)/);
+        if (await row.isVisible()) {
+          const heights = await actions.evaluate((el) =>
+            ['.file-edit-button', '.file-copy-button'].map((s) => el.querySelector(s)!.getBoundingClientRect().height),
+          );
+          expect(Math.abs(heights[0] - heights[1]), `Edit ${heights[0]}px, Copy contents ${heights[1]}px`).toBeLessThanOrEqual(0.5);
+        }
+      });
+    });
 
   test('a text file is edited and saved in Files, and a save over a newer version offers to reload', async ({ page, relay }) => {
     writeFileSync(join(relay.workDir, 'queue.csv'), 'date,text\r\n2026-11-23,Hello\r\n');

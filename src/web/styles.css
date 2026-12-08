@@ -9753,6 +9753,13 @@ summary + .checks-editor-body {
   white-space: nowrap;
 }
 
+/* A file's name and notes keep 12rem beside its actions, which go to a line of their own under them where
+   they do not fit beside that (design language 3, buttons: the words give way, but not to a few letters a
+   line). One column (below) gives it 240px. */
+.preview-head > .preview-title {
+  flex: 1 1 12rem;
+}
+
 .preview-actions {
   display: flex;
   flex-wrap: wrap;
@@ -10053,8 +10060,50 @@ summary + .checks-editor-body {
   gap: 6px;
 }
 
+/* Copy contents (FileBrowser's useCopyPlace, files.ts copyPlace): named where the actions have room for it on
+   one line, an icon where only that fits, else under ⋯, whose copy of it shows only then (design §10.3). */
+.preview-actions .more-menu-list .file-copy-menu {
+  display: none;
+}
+
+.preview-actions.copy-menu .more-menu-list .file-copy-menu {
+  display: inline-flex;
+}
+
+.preview-actions.copy-menu > .file-copy-button {
+  display: none;
+}
+
+/* As an icon: its name kept for screen readers and in its title, as a phone's actions are. */
+.preview-actions.copy-icon > .file-copy-button {
+  justify-content: center;
+  min-width: 36px;
+}
+
+/* Beside named Edit and Download, as tall as they are: its name stays in its line, 0 wide (and the gap before
+   it taken back). A phone hides every action's name its own way, all of them 36px tall (below). */
+@media (min-width: 561px) {
+  .preview-actions.copy-icon > .file-copy-button .action-label {
+    display: inline-block;
+    width: 0;
+    margin-left: -6px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+}
+
+/* What useCopyPlace measures: the actions on one line at their own width, out of sight and out of the flow. */
+.preview-actions.copy-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  width: max-content;
+  max-width: none;
+  flex-wrap: nowrap;
+}
+
 /* A phone: the file's actions on one line (design language 4: one row), so that ⋯ stays at its end and its
-   menu opens on the screen. Edit, Download, Open and Open in new tab show their icons alone, their names
+   menu opens on the screen. Edit, Copy contents, Download, Open and Open in new tab show their icons alone, their names
    kept for screen readers and in their titles; Rendered / Source takes the room left, cut if it must. */
 @media (max-width: 560px) {
   .preview-actions {

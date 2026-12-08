@@ -742,7 +742,10 @@ test.describe('on a phone', () => {
   for (const lang of ['en', 'zh-TW'] as const)
     test.describe(lang, () => {
       test.use({ lang });
-      test(`a file's actions in Files stay on one line, and ⋯'s Copy path opens on the screen (${lang})`, async ({ page, relay }) => {
+      test(`a file's actions in Files stay on one line, Copy contents among them, and ⋯'s Copy path opens on the screen (${lang})`, async ({
+        page,
+        relay,
+      }) => {
         writeFileSync(join(relay.workDir, 'critic-final.md'), '# E1b review\n\nPassed.\n');
         // Two working folders: the head has the folder picker too, beside Back to the list (a file open) and Close.
         await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {
@@ -757,8 +760,16 @@ test.describe('on a phone', () => {
         const panel = page.getByRole('dialog', { name: files });
         await panel.getByTitle('critic-final.md', { exact: true }).tap();
         const actions = panel.locator('.preview-actions');
-        // Edit, Rendered / Source, Download, refresh and ⋯: the most a file has.
+        // Edit, Rendered / Source, Copy contents, Download, refresh and ⋯: the most a file has.
         await expect(actions.locator('.segmented')).toBeVisible();
+        await expect(actions.locator('.file-copy-button')).toBeVisible();
+        // What Copy contents puts on the clipboard, caught as it is written.
+        await page.evaluate(() => {
+          const copied: string[] = [];
+          (window as unknown as { e2eCopied: string[] }).e2eCopied = copied;
+          navigator.clipboard.writeText = async (text: string) => void copied.push(text);
+        });
+        const copyName = lang === 'en' ? 'Copy contents' : '複製內容';
         for (const width of [412, 360, 320]) {
           await page.setViewportSize({ width, height: 844 });
           // The head: Back to the list in the title's place, the folder picker and Close on one line, Close inside the screen.
@@ -802,6 +813,24 @@ test.describe('on a phone', () => {
           // Named for a screen reader though shown as icons.
           await expect(actions.getByRole('button', { name: lang === 'en' ? 'Edit' : '編輯', exact: true })).toBeVisible();
           await expect(actions.getByRole('link', { name: lang === 'en' ? 'Download' : '下載', exact: true })).toBeVisible();
+          const rowCopy = actions.locator('.file-copy-button');
+          const menuCopy = actions.locator('.more-menu-list').getByRole('button', { name: copyName, exact: true });
+          // Copy contents where the row has room for it, measured (whatever the language and font), else under ⋯:
+          // one or the other, never both, never neither. A phone's usual width has room.
+          const inRow = await rowCopy.isVisible();
+          if (width === 412) expect(inRow, `${width}px`).toBe(true);
+          if (inRow) {
+            // An icon alone in the row, its name kept for a screen reader and its title; 36px at the least, as Download.
+            await expect(rowCopy).toHaveAccessibleName(copyName);
+            const label = await rowCopy.locator('.action-label').evaluate((el) => el.getBoundingClientRect().width);
+            expect(label, `${width}px`).toBeLessThanOrEqual(1);
+            await expect(rowCopy).toHaveAttribute(
+              'title',
+              lang === 'en' ? 'Copy everything in critic-final.md' : '複製 critic-final.md 的全部內容',
+            );
+            const b = (await rowCopy.boundingBox())!;
+            expect(Math.min(b.width, b.height), `${width}px`).toBeGreaterThanOrEqual(36);
+          }
           // ⋯ at the line's end: its menu opens inside the screen.
           await actions.locator('.more-menu-button').tap();
           const copy = actions.getByRole('button', { name: lang === 'en' ? 'Copy path' : '複製路徑' });
@@ -809,8 +838,25 @@ test.describe('on a phone', () => {
           const box = (await actions.locator('.more-menu-list').boundingBox())!;
           expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
+          if (inRow) await expect(menuCopy).toBeHidden();
+          else await expect(menuCopy).toBeVisible();
           await actions.locator('.more-menu-button').tap();
+          await expect(copy).toBeHidden();
         }
+        // Narrower than any phone's row has room for: under ⋯, named in full, copying the file as it is.
+        await page.setViewportSize({ width: 300, height: 844 });
+        await expect(actions.locator('.file-copy-button')).toBeHidden();
+        await actions.locator('.more-menu-button').tap();
+        const menuCopy = actions.locator('.more-menu-list').getByRole('button', { name: copyName, exact: true });
+        await expect(menuCopy).toBeVisible();
+        await expect(menuCopy).toContainText(copyName);
+        const menu = (await actions.locator('.more-menu-list').boundingBox())!;
+        expect(menu.x).toBeGreaterThanOrEqual(0);
+        expect(menu.x + menu.width).toBeLessThanOrEqual(300);
+        await menuCopy.tap();
+        await expect
+          .poll(() => page.evaluate(() => (window as unknown as { e2eCopied: string[] }).e2eCopied))
+          .toEqual(['# E1b review\n\nPassed.\n']);
       });
     });
 

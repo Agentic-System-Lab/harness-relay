@@ -6,6 +6,7 @@ import {
   type ChatMessage,
   type Conversation,
   type FileEntry,
+  type FilePreview,
   type FilePreviewKind,
   type Provider,
   type ZipCheck,
@@ -98,6 +99,41 @@ export function lineCount(text: string): number {
 export function previewReadsAsPage(kind: FilePreviewKind | undefined, { editing, pdf }: { editing: boolean; pdf: boolean }): boolean {
   if (editing) return false;
   return pdf || (kind !== 'image' && kind !== 'video' && kind !== 'audio');
+}
+
+/**
+ * What a file's Copy contents puts on the clipboard, or undefined where it offers none: the text of a text
+ * file the server read whole and without loss (`FilePreview.whole`: valid UTF-8 without NUL, a UTF-8 byte
+ * order mark left out), as it came: Markdown's and a notebook's source, also while they are shown
+ * rendered, its line breaks as the file has them. None for an image, a video, audio or what cannot be
+ * shown (no text to copy); an empty file (nothing to copy); one over the preview's limit (only its
+ * beginning came: a part would pass for the whole, and Download has it all); text that is not valid
+ * UTF-8 or holds a NUL (shown with U+FFFD for what could not be read, or cut where it is pasted: not the
+ * file); a PDF (drawn, whatever the server took it for); after the file failed to load again (what is
+ * held is no longer what the file holds); nor while it is edited (its text box is there to select, and
+ * what it copied would not be what was typed).
+ */
+export function copyableText(
+  preview: FilePreview | null | undefined,
+  { editing, pdf, failed }: { editing: boolean; pdf: boolean; failed: boolean },
+): string | undefined {
+  if (editing || pdf || failed || preview?.kind !== 'text' || preview.truncated || !preview.whole || !preview.text) return undefined;
+  return preview.text;
+}
+
+/** Where a file's Copy contents goes in its actions (FileBrowser measures the widths). */
+export type CopyPlace = 'label' | 'icon' | 'menu';
+
+/**
+ * Where Copy contents goes, given the room the file's actions have and their width on one line with it
+ * named and with it as an icon: named where that fits, an icon where only that does, else under ⋯, so
+ * that the actions stay on one line, whatever the language, the font, the file's other actions, the
+ * panel's width (a phone's, a tablet's, a narrow window's) and the page's zoom. Compared as measured, to
+ * the fraction of a pixel: no slack, as a fraction too wide already wraps the row.
+ */
+export function copyPlace(room: number, { label, icon }: { label: number; icon: number }): CopyPlace {
+  if (label <= room) return 'label';
+  return icon <= room ? 'icon' : 'menu';
 }
 
 /**

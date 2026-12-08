@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   FILE_LIMITS,
   LEAD_SKILL_AGENT_ID,
@@ -15,6 +15,8 @@ import { useT } from '../i18n';
 import { SHOW_LOADING_MS, STILL_WORKING_MS } from '../dialogs';
 import { canEdit } from '../fileEdit';
 import {
+  copyPlace,
+  copyableText,
   crumbs,
   fileTouches,
   filterEntries,
@@ -25,6 +27,7 @@ import {
   previewReadsAsPage,
   touchInside,
   zipChoice,
+  type CopyPlace,
   type FileTouch,
 } from '../files';
 import { readNotebook } from '../notebook';
@@ -32,7 +35,17 @@ import { PROVIDER_COLOR, formatBytes, relativeTime } from '../util';
 import { CopyButton } from './CopyButton';
 import { DiscardConfirm } from './DiscardConfirm';
 import { FileEditor, useFolderWrites } from './FileEditing';
-import { ChevronIcon, CopyIcon, DownloadIcon, ExternalIcon, FolderIcon, PencilIcon, PreviewIcon, TrashIcon } from './icons';
+import {
+  ChevronIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExternalIcon,
+  FolderIcon,
+  ParentFolderIcon,
+  PencilIcon,
+  PreviewIcon,
+  TrashIcon,
+} from './icons';
 import { NotebookPreview } from './NotebookPreview';
 import { useAfter } from './useAfter';
 import { useDialog } from './useDialog';
@@ -356,7 +369,7 @@ export function FileBrowser({
                 aria-label={t.files.up}
                 title={t.files.up}
               >
-                ↑
+                <ParentFolderIcon size={15} />
               </button>
               <input
                 type="search"
@@ -544,6 +557,88 @@ function Failure({ sentence, reason, onRetry }: { sentence: string; reason: stri
   );
 }
 
+/**
+ * Where a file's Copy contents goes in its actions (`copyPlace()` in files.ts): measured on a copy of the
+ * actions, out of sight and out of the page's flow (so that a scrolled pane never moves), at their width
+ * on one line with it named and as an icon, against the room the head gives them, to the fraction of a
+ * pixel (a zoomed page's widths have fractions). Again when what the actions hold changed (another view,
+ * editing, the language), when the head's width changes, and once the fonts have loaded.
+ */
+function useCopyPlace(
+  head: RefObject<HTMLDivElement | null>,
+  row: RefObject<HTMLDivElement | null>,
+  active: boolean,
+  /** Its name: measured with it, not with the shorter Copied it says for a moment after a click. */
+  name: string,
+): CopyPlace {
+  const [place, setPlace] = useState<CopyPlace>('label');
+  const measure = useCallback(() => {
+    const box = head.current;
+    const actions = row.current;
+    if (!box || !actions) return;
+    const probe = actions.cloneNode(true) as HTMLElement;
+    probe.className = 'preview-actions copy-measure';
+    probe.setAttribute('aria-hidden', 'true');
+    for (const el of probe.querySelectorAll('[id]')) el.removeAttribute('id');
+    // As it is at rest: its name, and its own icon's size, not the larger check it shows for a moment after a click.
+    const copy = probe.querySelector('.file-copy-button');
+    copy?.classList.remove('copy-done', 'copy-failed');
+    const label = copy?.querySelector('.action-label');
+    if (label) label.textContent = name;
+    const mark = copy?.querySelector('svg');
+    mark?.setAttribute('width', String(COPY_ICON_SIZE));
+    mark?.setAttribute('height', String(COPY_ICON_SIZE));
+    box.appendChild(probe);
+    const named = probe.getBoundingClientRect().width;
+    probe.classList.add('copy-icon');
+    const icon = probe.getBoundingClientRect().width;
+    probe.remove();
+    const style = getComputedStyle(box);
+    const room =
+      box.getBoundingClientRect().width -
+      ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce(
+        (sum, side) => sum + (parseFloat(style[side as 'paddingLeft']) || 0),
+        0,
+      );
+    setPlace(copyPlace(room, { label: named, icon }));
+  }, [head, row, name]);
+  // Measured again only when what the actions hold changed (their markup), not at every render of the chat beside.
+  const measured = useRef('');
+  useLayoutEffect(() => {
+    if (!active) {
+      measured.current = '';
+      return;
+    }
+    const now = row.current?.innerHTML ?? '';
+    if (now === measured.current) return;
+    measured.current = now;
+    measure();
+  });
+  useEffect(() => {
+    const box = head.current;
+    if (!active || !box) return;
+    let width = -1;
+    const resized = new ResizeObserver(([entry]) => {
+      const now = entry?.contentRect.width ?? -1;
+      if (now === width) return;
+      const first = width < 0;
+      width = now;
+      if (!first) measure();
+    });
+    resized.observe(box);
+    let live = true;
+    void document.fonts?.ready.then(() => live && measure());
+    return () => {
+      live = false;
+      resized.disconnect();
+    };
+  }, [active, head, measure]);
+  return place;
+}
+
+/** The size of Copy contents' icon, which its measure gives the check it shows for a moment after a click. */
+const COPY_ICON_SIZE = 14;
+
 /** ⋯: the actions that need no room of their own (the whole path, to copy). Escape or a click elsewhere closes it. */
 function MoreMenu({ children }: { children: ReactNode }) {
   const t = useT();
@@ -655,7 +750,8 @@ function Preview({
   const isPdf = /\.pdf$/i.test(name);
   const [pdfPages, setPdfPages] = useState<number>();
   useEffect(() => setPdfPages(undefined), [conv.id, root, path]);
-  const editable = !isPdf && canEdit({ writable }, preview);
+  // Not once the file failed to load again: what is held is no longer the file, and its editor would not open.
+  const editable = !isPdf && !error && canEdit({ writable }, preview);
   // A text file it could edit in a folder where it may write: here it may not (design §11.3, no permission).
   const lockedHere = !isPdf && !writable && canEdit({ writable: true }, preview);
   const showLoading = useAfter(!preview && !error, SHOW_LOADING_MS);
@@ -689,10 +785,28 @@ function Preview({
 
   // In one column, the file's name, actions and notes scroll away with what it holds (files.ts).
   const page = previewReadsAsPage(preview?.kind, { editing: inEditor, pdf: isPdf });
+  // A text file read whole and without loss, as it came (files.ts): none for media, what cannot be shown,
+  // an empty, truncated or not UTF-8 file, a PDF, after a failed reload, or while editing.
+  const copyable = copyableText(preview, { editing: inEditor, pdf: isPdf, failed: Boolean(error) });
+  const sourceToggle = !inEditor && preview?.kind === 'text' && Boolean(isMarkdown(name) || notebook);
+  // Named, an icon, or under ⋯: whatever keeps the actions on one line.
+  const head = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const copyAt = useCopyPlace(head, actions, copyable !== undefined, t.files.copyContents);
+  const copyContents = (where: 'row' | 'menu') => (
+    <CopyButton
+      className={`ghost small-button ${where === 'row' ? 'file-copy-button' : 'file-copy-menu'}`}
+      label={t.files.copyContents}
+      labelClassName={where === 'row' ? 'action-label' : undefined}
+      title={t.files.copyContentsHint(name)}
+      icon={<CopyIcon size={COPY_ICON_SIZE} />}
+      text={() => copyable ?? ''}
+    />
+  );
 
   return (
     <div className={`preview ${page ? 'reads-as-page' : ''}`}>
-      <div className="preview-head">
+      <div className="preview-head" ref={head}>
         <div className="preview-title">
           <strong title={path}>{name}</strong>
           {preview && (
@@ -711,7 +825,7 @@ function Preview({
             </span>
           )}
         </div>
-        <div className="preview-actions">
+        <div className={copyable === undefined ? 'preview-actions' : `preview-actions copy-${copyAt}`} ref={actions}>
           {editable && !inEditor && (
             <button className="ghost small-button file-edit-button" onClick={() => setEditing(true)} title={t.filesEdit.editHint(name)}>
               <PencilIcon size={14} />
@@ -724,7 +838,7 @@ function Preview({
               <span className="action-label">{t.appPreview.open}</span>
             </button>
           )}
-          {!inEditor && preview?.kind === 'text' && (isMarkdown(name) || notebook) && (
+          {sourceToggle && (
             <div className="segmented" role="radiogroup">
               <button role="radio" aria-checked={!source} className={!source ? 'on' : ''} onClick={() => setSource(false)}>
                 {t.files.rendered}
@@ -740,6 +854,7 @@ function Preview({
               <span className="action-label">{t.files.openRaw}</span>
             </a>
           )}
+          {copyable !== undefined && copyContents('row')}
           {preview && download}
           {/* Not while editing: what was typed would go. */}
           {!inEditor && (
@@ -748,6 +863,8 @@ function Preview({
             </button>
           )}
           <MoreMenu>
+            {/* Shown only where the actions have no room for Copy contents (`copy-menu`, styles.css). */}
+            {copyable !== undefined && copyContents('menu')}
             <CopyButton className="ghost small-button" label={t.files.copyPath} icon={<CopyIcon size={14} />} text={() => fullPath} />
           </MoreMenu>
         </div>

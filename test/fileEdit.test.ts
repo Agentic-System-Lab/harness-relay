@@ -406,6 +406,25 @@ describe("the preview's version", () => {
     expect(previewFile(project, 'long.txt').version).toBeUndefined();
     expect(previewFile(project, 'empty.txt').version).toBe(fileVersion(Buffer.alloc(0)));
   });
+
+  it('marks text decoded without loss as whole, also through a link, which has no version', () => {
+    writeFileSync(join(project, 'latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9])); // café in Latin-1
+    writeFileSync(join(project, 'big5.csv'), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5, 0x0d, 0x0a])); // 中文 in Big5
+    writeFileSync(join(project, 'late-nul.txt'), Buffer.concat([Buffer.alloc(9000, 0x61), Buffer.from([0])]));
+    writeFileSync(join(project, 'long.txt'), 'x'.repeat(FILE_LIMITS.maxPreviewBytes + 1));
+    writeFileSync(join(project, 'crlf.csv'), 'a,中\r\n1,2\r\n');
+    writeFileSync(join(project, 'bom.txt'), Buffer.from([0xef, 0xbb, 0xbf, 0x68, 0x69, 0x0a]));
+    // Shown with U+FFFD in place of the bytes it could not read, or a NUL that cuts what is pasted: not whole.
+    expect(previewFile(project, 'latin1.txt')).toMatchObject({ kind: 'text', text: 'caf\uFFFD' });
+    for (const name of ['latin1.txt', 'big5.csv', 'late-nul.txt', 'long.txt'])
+      expect(previewFile(project, name).whole, name).toBeUndefined();
+    expect(previewFile(project, 'crlf.csv')).toMatchObject({ text: 'a,中\r\n1,2\r\n', whole: true });
+    // A UTF-8 byte order mark is not part of the text.
+    expect(previewFile(project, 'bom.txt')).toMatchObject({ text: 'hi\n', whole: true });
+    symlinkSync(join(project, 'crlf.csv'), join(project, 'alias.csv'));
+    expect(previewFile(project, 'alias.csv')).toMatchObject({ whole: true });
+    expect(previewFile(project, 'alias.csv').version).toBeUndefined();
+  });
 });
 
 describe('file names', () => {
