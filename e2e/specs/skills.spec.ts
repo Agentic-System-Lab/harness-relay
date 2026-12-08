@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { devices, type Page } from '@playwright/test';
+import { devices, type Locator, type Page } from '@playwright/test';
 import type { Conversation, ConversationGroup } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
@@ -30,10 +30,16 @@ import type { RelayServer } from '../support/relay';
  */
 const DOCTOR = 'harness-relay-doctor';
 
-/** Two skills in the tool library, `alpha` and `beta`, for every CLI: a message can pick both. */
-async function librarySkills(relay: RelayServer): Promise<void> {
+/**
+ * A skill whose name is wider than the menu on any screen, with no place a line could break but `_` (as Antigravity's
+ * own `document_deliverables`), near the most a name keeps (`SKILL_MENU_LIMITS.name`).
+ */
+const LONG = 'document_deliverables_spreadsheets_documents_and_slides_produced_and_verified_before_handing_over';
+
+/** Two skills in the tool library, `alpha` and `beta` (and `extra`), for every CLI: a message can pick both. */
+async function librarySkills(relay: RelayServer, extra: readonly string[] = []): Promise<void> {
   const dir = join(relay.root, 'library-skills');
-  for (const name of ['alpha', 'beta']) {
+  for (const name of ['alpha', 'beta', ...extra]) {
     mkdirSync(join(dir, name), { recursive: true });
     writeFileSync(join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: The ${name} steps.\n---\n\nDo ${name}.\n`);
   }
@@ -51,6 +57,36 @@ async function pickSkill(page: Page, box: ReturnType<Page['locator']>, name: str
     .click();
 }
 
+/**
+ * The menu scrolls up and down only: nothing in it is wider than it, so it cannot be scrolled sideways, and the
+ * `LONG` name wraps within its row, its kind and whose it is beside or below it, all inside the menu.
+ */
+async function scrollsDownOnly(menu: Locator): Promise<void> {
+  // Its first row (a team lists it once for each member).
+  const row = menu
+    .getByRole('option')
+    .filter({ has: menu.page().locator('.skill-name', { hasText: `/${LONG}` }) })
+    .first();
+  await row.scrollIntoViewIfNeeded();
+  expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await menu.evaluate((el) => ((el.scrollLeft = 200), el.scrollLeft))).toBe(0);
+  const [list, name, source, agent, oneLine] = await Promise.all([
+    menu.boundingBox(),
+    row.locator('.skill-name').boundingBox(),
+    row.locator('.skill-source').boundingBox(),
+    row.locator('.skill-agent').boundingBox(),
+    // The first row's name (harness-relay-doctor) is on one line.
+    menu.getByRole('option').first().locator('.skill-name').boundingBox(),
+  ]);
+  for (const box of [name!, source!, agent!]) {
+    expect(box.x).toBeGreaterThanOrEqual(list!.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(list!.x + list!.width);
+  }
+  // On more than one line: it wrapped, whole, rather than being cut.
+  expect(name!.height).toBeGreaterThan(oneLine!.height * 1.5);
+  await expect(row.locator('.skill-name')).toHaveText(`/${LONG}`);
+}
+
 /** The turns whose prompt told the member to use a library skill, by its name. */
 const skillTurns = (relay: RelayServer, name: string) =>
   relay.fakeLog().filter((e) => e.prompt?.includes(`The user picked the skill "${name}"`));
@@ -60,7 +96,7 @@ test.describe('skills picked with /', () => {
     page,
     relay,
   }) => {
-    await librarySkills(relay);
+    await librarySkills(relay, [LONG]);
     const id = await openTeamChat(
       page,
       relay,
@@ -85,8 +121,8 @@ test.describe('skills picked with /', () => {
     await expect(desc).toHaveText(/…$/);
     expect((await desc.textContent())!.length).toBeLessThanOrEqual(90);
     await expect(rows.first()).toHaveAttribute('title', /fewer tokens/);
-    // Nothing in the menu is wider than the menu.
-    expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    // Nothing in the menu is wider than the menu, a name too long for its row included: it scrolls up and down only.
+    await scrollsDownOnly(menu);
 
     // Escape closes it; typing on opens it again.
     await composer(page).press('Escape');
@@ -391,7 +427,11 @@ test.describe('skills picked with / on a phone', () => {
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
   test.skip(({ browserName }) => browserName === 'firefox', 'no mobile emulation in Firefox');
 
-  test('the menu fits the screen, a row is 44px high to tap, and the description still shows', async ({ page, relay }) => {
+  test('the menu fits the screen, scrolls up and down only, a row is 44px high to tap, and the description still shows', async ({
+    page,
+    relay,
+  }) => {
+    await librarySkills(relay, [LONG]);
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' });
     await composer(page).fill('/');
     const menu = page.getByRole('listbox', { name: '技能' });
@@ -400,6 +440,7 @@ test.describe('skills picked with / on a phone', () => {
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await scrollsDownOnly(menu);
     const row = menu.getByRole('option').first();
     await expect(row.locator('.skill-source')).toHaveText('內建');
     await expect(row.locator('.skill-agent')).toHaveText('首席成員');
@@ -423,6 +464,7 @@ test.describe('skills picked with / on a phone', () => {
     expect(list!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
     expect(list!.x + list!.width).toBeLessThanOrEqual(viewport.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await scrollsDownOnly(menu);
     await menu.getByRole('option').first().tap();
     await expect(question).toHaveValue(`/${DOCTOR} `);
     await expect(page.locator('.skill-line')).toContainText(`/${DOCTOR} 直接交給 Claude Code`);
