@@ -388,8 +388,10 @@ export class ProviderService {
     }
   }
 
-  statusAll(refresh = false): Promise<ProviderStatus[]> {
-    return Promise.all(PROVIDERS.map((p) => this.status(p, refresh)));
+  async statusAll(refresh = false): Promise<ProviderStatus[]> {
+    const list = await Promise.all(PROVIDERS.map((p) => this.status(p, refresh)));
+    this.settings.adoptFirstLead(list);
+    return list;
   }
 
   // -------------------------------------------------------------------------

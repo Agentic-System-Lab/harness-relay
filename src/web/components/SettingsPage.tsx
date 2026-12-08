@@ -34,7 +34,7 @@ import {
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import { LANG_NAMES, useI18n, useT, type Messages } from '../i18n';
-import { changes } from '../leadCard';
+import { changes, leadCardShown } from '../leadCard';
 import { useLimits } from '../limits';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
@@ -257,19 +257,33 @@ export function SettingsPage({
   }, [section, item, loaded, landing?.key]);
 
   useEffect(() => {
+    let live = true;
     api.getSettings().then(
       (s) => {
+        if (!live) return;
         setSettings(s);
         setCwds(cwdsOf({ cwd: s.defaultCwd, extraCwds: s.defaultExtraCwds }));
       },
-      (e: Error) => setMsg({ text: e.message, error: true }),
+      (e: Error) => {
+        if (live) setMsg({ text: e.message, error: true });
+      },
     );
-    void refreshProviders(true);
+    void refreshProviders(true).then(() => {
+      if (live)
+        api.getSettings().then(
+          (s) => live && setSettings(s),
+          () => {},
+        );
+    });
+    return () => {
+      live = false;
+    };
   }, [refreshProviders]);
 
-  // A CLI installed or removed from its card: its status, its models and its executable path changed.
+  // A CLI installed, signed in, or removed: refresh provider status first (which may adopt the first ready lead), then sync settings.
   const cliChanged = useCallback(async () => {
-    await Promise.all([refreshProviders(true), api.getSettings().then(setSettings, () => {})]);
+    await refreshProviders(true);
+    await api.getSettings().then(setSettings, () => {});
   }, [refreshProviders]);
   /** A card's install, update, switch or removal changed (or was refused): its status, settings and install asked again. */
   const cardChanged = useCallback(async () => {
@@ -280,7 +294,7 @@ export function SettingsPage({
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([refreshProviders(true), onCheckUpdate()]);
+      await Promise.all([cliChanged(), onCheckUpdate()]);
     } finally {
       setRefreshing(false);
     }
@@ -317,6 +331,10 @@ export function SettingsPage({
     if (ready.has(p) || section === p) shownBefore.current.add(p);
     return addOpen || shownBefore.current.has(p);
   };
+  /** Lead member card: hidden while no member is ready yet (unless linked directly), kept once shown. */
+  const leadShownBefore = useRef(false);
+  const leadShown = leadCardShown(ready.size, section, leadShownBefore.current);
+  if (leadShown) leadShownBefore.current = true;
   const tools = useToolLibrary();
 
   // On a phone the categories stay at the top of the page as it scrolls (design 8.5), beside the menu
@@ -445,7 +463,7 @@ export function SettingsPage({
                 adding={addOpen}
                 onAdd={() => setAdding(!addOpen)}
               />
-              {settings && (
+              {settings && leadShown && (
                 <LeadCard
                   lead={settings.lead}
                   chatTitles={settings.chatTitles}
@@ -467,7 +485,7 @@ export function SettingsPage({
                     onInstallView={installs.update}
                     onCliChanged={cardChanged}
                     onSettings={setSettings}
-                    onRefresh={() => refreshProviders(true)}
+                    onRefresh={() => cliChanged()}
                     onDefaults={() => refreshProviders()}
                   />
                 ))}
@@ -483,7 +501,7 @@ export function SettingsPage({
                     onInstallView={installs.update}
                     onCliChanged={cardChanged}
                     onSettings={setSettings}
-                    onRefresh={() => refreshProviders(true)}
+                    onRefresh={() => cliChanged()}
                   />
                 ))}
               </div>
@@ -492,7 +510,7 @@ export function SettingsPage({
                 <BackendsCard
                   onChanged={() => {
                     setBackendsTick((n) => n + 1);
-                    void refreshProviders(true);
+                    void cliChanged();
                   }}
                 />
               </div>

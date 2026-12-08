@@ -33,6 +33,7 @@ import {
   type Permission,
   type Provider,
   type ProviderAccountUpdate,
+  type ProviderStatus,
   type ProviderAccountView,
   type ProviderEnvView,
   type ProviderSettingsUpdate,
@@ -309,6 +310,8 @@ export class SettingsStore {
   /** The default's other working directories, after `cwd`. */
   private extraCwds: string[];
   private leadAgent: LeadAgentSettings = { provider: 'claude' };
+  /** Whether a lead member has been saved in `app_settings` (either chosen by the user or adopted from the first ready member). */
+  private leadSaved = false;
   private voiceSettings: VoiceSettings = {
     mode: 'local',
     cloudBackend: 'openai',
@@ -452,6 +455,7 @@ export class SettingsStore {
             effort: v.effort || undefined,
             account: typeof v.account === 'string' && ACCOUNT_ID_RE.test(v.account) ? v.account : undefined,
           };
+          this.leadSaved = true;
         }
       } catch {
         /* keep the default */
@@ -866,9 +870,41 @@ export class SettingsStore {
       effort: lead.effort?.trim() || undefined,
       account: lead.account && this.hasAccount(lead.provider, lead.account) ? lead.account : undefined,
     };
+    this.leadSaved = true;
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('lead_agent', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(JSON.stringify(this.leadAgent));
+  }
+
+  /**
+   * When no lead member has been saved yet (fresh installation), adopts the first ready member as the
+   * lead so adding a non-Claude CLI or open-source member first works immediately without a warning.
+   * Persists the choice once adopted so later installations never switch the lead unexpectedly.
+   */
+  adoptFirstLead(statuses: readonly ProviderStatus[]): boolean {
+    if (this.leadSaved) return false;
+    const readyOf = (s: ProviderStatus): { ready: boolean; account?: string } => {
+      if (!s.installed || s.tooOld) return { ready: false };
+      if (isOpenProvider(s.provider)) return { ready: s.auth.loggedIn === true };
+      const acc = s.accounts.find((a) => a.auth.loggedIn || a.usingStoredApiKey);
+      return acc ? { ready: true, account: acc.id || undefined } : { ready: false };
+    };
+    const current = statuses.find((s) => s.provider === this.leadAgent.provider);
+    if (current) {
+      const cur = readyOf(current);
+      if (cur.ready) {
+        this.setLead({ provider: current.provider, ...(cur.account ? { account: cur.account } : {}) });
+        return true;
+      }
+    }
+    for (const s of statuses) {
+      const r = readyOf(s);
+      if (r.ready) {
+        this.setLead({ provider: s.provider, ...(r.account ? { account: r.account } : {}) });
+        return true;
+      }
+    }
+    return false;
   }
 
   private static readonly DECISION_KEY_SLOT = 'labs:decision:apiKey';
