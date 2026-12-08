@@ -410,6 +410,11 @@ function makeComponents(
         >
           {children}
         </FileLink>
+      ) : href?.startsWith('#/') ? (
+        // A place in this app (`#/settings/…`, as the doctor's steps link to): opened here, not in a new tab.
+        <a href={href} className={className}>
+          {children}
+        </a>
       ) : (
         <a href={href} className={className} target="_blank" rel="noreferrer">
           {children}

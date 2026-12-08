@@ -989,6 +989,11 @@ const zhTW = {
   mediaNotFound: '找不到這個圖片、影片或音檔（只能顯示或播放資料夾裡的圖片、影片與音檔）',
   downloadNotFound: '找不到這個檔案（只能下載資料夾裡的檔案）',
   followUpUnavailable: '這則回覆目前無法追問。請重新選擇回覆或改問全隊。',
+  skillUnavailable:
+    '這個技能現在無法使用：可能已被移除，或團隊正在回覆、正在等你回答，或還有訊息在佇列中等待。等團隊回覆完、佇列送出後，再用 / 重新選擇。',
+  skillAloneRole: '你是這個對話唯一的成員，負責回答使用者在這裡提出的要求。',
+  doctorDescription:
+    '逐步引導你拿掉各 agent 不必要載入的設定（MCP 伺服器、指示檔、技能、外掛、hooks、子代理⋯），減少 token 消耗，讓回覆更快、品質更好。',
   busy: '團隊還在回覆中，請先等待或按停止',
   busySettings: '團隊回覆中，無法修改設定',
   busyApply: '團隊還在回覆中，請等回覆結束再套用',
@@ -2739,6 +2744,11 @@ const en: ServerMessages = {
   mediaNotFound: "Image, video or audio file not found (only images, videos and audio in the chat's folders can be shown or played)",
   downloadNotFound: "File not found (only files in the chat's folders can be downloaded)",
   followUpUnavailable: 'That reply is unavailable for follow-up. Select a reply again or ask the whole team.',
+  skillUnavailable:
+    'That skill cannot be used now: it may have been removed, the team is replying or waiting for your answer, or messages wait in the queue. Pick it again with / once the team is done and the queue is sent.',
+  skillAloneRole: "You are this chat's only member, and you answer the user's requests here.",
+  doctorDescription:
+    'Walks you step by step through leaving out what your agents need not load (MCP servers, instruction files, skills, plugins, hooks, subagents…), to spend fewer tokens and get quicker, better replies.',
   busy: 'The team is still replying — wait or press Stop',
   busySettings: 'The team is replying; settings cannot be changed now',
   busyApply: 'The team is still replying — apply once it has finished',

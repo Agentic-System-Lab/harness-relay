@@ -276,6 +276,26 @@ describe('retrying a task after losing the HTTP response', () => {
       expect((await app.request(path, json('POST', { text: 'Why?', followUp }))).status).toBe(400);
     }
     expect((await app.request(path, json('POST', { text: 'Why?', followUp: 'stale-reply' }))).status).toBe(409);
+    // A skill picked with `/`: well formed, for a member or a CLI (never both), else refused before anything runs.
+    for (const skill of [
+      'doctor',
+      {},
+      { name: '', source: 'builtin', agentId: 'a' },
+      { name: 'x', source: 'other', agentId: 'a' },
+      { name: 'x', source: 'cli' },
+      { name: 'x', source: 'cli', agentId: 'a', provider: 'claude' },
+      { name: 'x', source: 'cli', provider: 'nope' },
+      { name: 'x'.repeat(101), source: 'cli', agentId: 'a' },
+    ]) {
+      expect((await app.request(path, json('POST', { text: '/x', skill }))).status, JSON.stringify(skill)).toBe(400);
+    }
+    expect((await app.request(path, json('POST', { text: '/x', skill: { name: 'x', source: 'cli', agentId: 'nobody' } }))).status).toBe(
+      409,
+    );
+    const menu = await get('/api/conversations/' + conv.id + '/skills');
+    expect(menu.status).toBe(200);
+    expect(((await menu.json()) as { groups: { skills: { name: string }[] }[] }).groups[0]?.skills[0]?.name).toBe('harness-relay-doctor');
+    expect((await get('/api/conversations/nope/skills')).status).toBe(404);
     const requestId = 'b'.repeat(32);
     const prepare = vi.spyOn(orchestrator, 'prepareWorkspace').mockRejectedValueOnce(new HttpError(409, 'busy'));
     try {

@@ -2403,6 +2403,22 @@ export const zhTW = {
   },
 
   composer: {
+    skills: {
+      /** The `/` menu's name, for screen readers. */
+      menuLabel: '技能',
+      loading: '正在讀取可用的技能⋯',
+      failed: (detail: string) => `讀不到技能清單：${detail}`,
+      /** A CLI that did not say which skills it loads by itself: only the others are listed. */
+      unknown: (names: string, _count: number) => `${names} 這次沒說自帶哪些技能，先列出其他技能。`,
+      sources: { builtin: '內建', library: '技能庫', cli: 'CLI 自帶' } as Record<'builtin' | 'library' | 'cli', string>,
+      /** Above the box once a skill is picked: who answers it, with no team designed. */
+      route: (skill: string, name: string) => `/${skill} 直接交給 ${name}，不經首席成員組隊`,
+      /** The team got busy meanwhile (an automation, another browser, a question): the picked skill waits, unsent. */
+      waits: (skill: string) => `/${skill} 要等團隊閒下來才能送出（回覆完、沒有在等你回答、佇列已送出）`,
+      cancel: '取消技能',
+      /** Under a sent message that picked a skill. */
+      tag: (skill: string, name: string) => `/${skill} · ${name}`,
+    },
     memberRoute: (name: string) => `由 @${name} 回答`,
     askTeam: '改問全隊',
     memberNext: (name: string) => `接下來由 @${name} 回答`,
@@ -4662,7 +4678,7 @@ export const zhTW = {
       },
       {
         title: '收到回覆後',
-        body: '回覆可附上互動卡片、試算器與視覺畫布。下一題預設由剛才單獨回答的成員接手，可改問全隊或點追問圖示換人。可從回覆分享對話，或在提問下方展開「問題用量明細」比較 token 與費用。',
+        body: '回覆可附上互動卡片、試算器與視覺畫布。下一題預設由剛才單獨回答的成員接手，可改問全隊或點追問圖示換人；打 / 可直接交給一位成員某個技能，例如精簡設定的 harness-relay-doctor。可從回覆分享對話，或在提問下方展開「問題用量明細」比較 token 與費用。',
       },
       {
         title: '專案',

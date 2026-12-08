@@ -402,7 +402,7 @@ Harness Relay 會略過它自己執行的對話：每次執行時程式回報的
 
 ### 各 CLI 自己載入的內容
 
-每個帳號的框裡都有 **這個 CLI 自己載入的 skill、MCP、hook 與記憶等**：展開後按 **查詢**，就能看這個 CLI 在這個帳號的資料夾、預設工作目錄下自己的設定（Claude Code 也包含預設工作目錄之後的那些，它也會載入其中的 skill），和工具庫分開，每類一個分頁：它的 **Skills**（附來源）、**MCP 工具**（每個 MCP 伺服器，CLI 有回報時附狀態，以及它提供的工具）、**內建工具**（Claude Code）、**Hooks**（何時執行、在哪裡設定，不顯示指令）、**Subagents**（Claude Code、Grok 與 Cursor，以及 Antigravity 與 Copilot 的自訂 agent）、**Plugins**，以及它會讀的 **指示** 和 **記憶** 檔。Harness Relay 查詢時不會送 prompt，所以不會呼叫模型：Claude Code 與 Codex 回答時會啟動它們的 MCP 伺服器，Claude Code 也會執行你設定的 hooks。Cursor 沒有這種查詢，它的清單來自它已知會讀的檔案，不會啟動它。Antigravity 用 `agy -p /skills`、`/hooks` 與 `/agents` 列出它的 skill、hook 與自訂 agent，這些指令不必呼叫模型、不會開對話，也不耗用額度（未登入時會失敗，只顯示一則說明），再用 `agy plugin list` 列出 plugin；它的 MCP 伺服器與指示檔則來自它會讀的檔案。Copilot 用 `copilot mcp list`、`skill list`、`instruction list` 與 `plugin list` 列出它的 MCP 伺服器、skill、指示檔與 plugin，這些指令不會開啟 session；它的 hook 與自訂 agent 則來自它會讀的檔案。Muse Code 用 `muse skills list --json` 列出它的 skill，查詢時用一個和執行時一樣、它自己的設定資料夾，所以專案的 skill（Muse 只在它信任的工作區才載入）不會列出；它的 MCP 伺服器（只列名稱）與 hook（事件與 matcher，絕不列出指令）來自它的 `settings.json`。為了列出工具，會送給 Claude Code `/usage`，這是它自己回答的指令（不花費用量，也不會留下 session）；如果你有名為 `usage` 的 skill 或指令，就不送，內建工具也就不會列出。展開這一區不會查詢，所以你可以先改不載入的設定，不必啟動 CLI。Claude Code 和 Codex 沒有提供指示檔清單，所以列出的是依它們的讀檔規則找到、目前存在的檔案。點檔案或有路徑的 skill 就能閱讀內容（Markdown 可切換預覽與原始內容）。
+每個帳號的框裡都有 **這個 CLI 自己載入的 skill、MCP、hook 與記憶等**：展開後按 **查詢**，就能看這個 CLI 在這個帳號的資料夾、預設工作目錄下自己的設定（Claude Code 也包含預設工作目錄之後的那些，它也會載入其中的 skill），和工具庫分開，每類一個分頁：它的 **Skills**（附來源）、**MCP 工具**（每個 MCP 伺服器，CLI 有回報時附狀態，以及它提供的工具）、**內建工具**（Claude Code）、**Hooks**（何時執行、在哪裡設定，不顯示指令）、**Subagents**（Claude Code、Grok 與 Cursor，以及 Antigravity 與 Copilot 的自訂 agent）、**Plugins**，以及它會讀的 **指示** 和 **記憶** 檔。Harness Relay 查詢時不會送 prompt，所以不會呼叫模型：Claude Code 與 Codex 回答時會啟動它們的 MCP 伺服器，Claude Code 也會執行你設定的 hooks。Cursor 沒有這種查詢，它的清單來自它已知會讀的檔案，不會啟動它。Antigravity 用 `agy -p /skills`、`/hooks` 與 `/agents` 列出它的 skill、hook 與自訂 agent，這些指令不必呼叫模型、不會開對話，也不耗用額度（未登入時會失敗，只顯示一則說明），再用 `agy plugin list` 列出 plugin；它的 MCP 伺服器與指示檔則來自它會讀的檔案。Copilot 用 `copilot mcp list`、`skill list`、`instruction list` 與 `plugin list` 列出它的 MCP 伺服器、skill、指示檔與 plugin，這些指令不會開啟 session；它的 hook 與自訂 agent 則來自它會讀的檔案。Muse Code 用 `muse skills list --json` 列出它的 skill，查詢時用一個和執行時一樣、它自己的設定資料夾，所以專案的 skill（Muse 只在它信任的工作區才載入）不會列出；它的 MCP 伺服器（只列名稱）與 hook（事件與 matcher，絕不列出指令）來自它的 `settings.json`。為了列出工具，會送給 Claude Code `/usage`，這是它自己回答的指令（不花費用量，也不會留下 session）；如果你有名為 `usage` 的 skill 或指令，就不送，內建工具也就不會列出。展開這一區不會查詢，所以你可以先改不載入的設定，不必啟動 CLI。想要一步步把所有 coding agent 一起檢查一遍，可以在對話裡打 `/harness-relay-doctor`（見[用 / 挑技能](#用--挑技能)）。Claude Code 和 Codex 沒有提供指示檔清單，所以列出的是依它們的讀檔規則找到、目前存在的檔案。點檔案或有路徑的 skill 就能閱讀內容（Markdown 可切換預覽與原始內容）。
 
 使用 Claude Code CLI 2.1.287 以上版本時，若查詢能確認實際載入的 mod，就會顯示 **Mods** 分頁，列出這些項目，包含內建 mod。勾選 mod，這個帳號的 Relay 執行就會將它排除。取消勾選可恢復載入，按**重新查詢**可確認實際載入的項目。同時列在 **Plugins** 的 mod 在兩個分頁共用同一個設定。開啟 **Plugins → 全部不載入** 時，這些已安裝的 mod 也會停用，內建 mod 仍可個別勾選。Claude Code 的內建政策防護 mod 沒有勾選框。名稱中 `@` 後面是來源，例如 `@builtin`。若自訂的 `usage` 指令或 skill 使查詢無法取得啟動清單，分頁也會隱藏。[桌面截圖](media/claude-mods-zh-TW.png) · [手機截圖](media/claude-mods-phone-zh-TW.png)
 
@@ -734,6 +734,14 @@ AgentsView 預設會隱藏使用者只說了一則訊息的 session。你只傳�
 定向追問在各模式下都只讓該成員回答一個回合，略過組隊與接力交棒。團隊設定、輪數及選用的首席審閱會照原設定運作。
 
 ![關於登入逾時的追問由 QA 回答](media/follow-up-zh-TW.png)
+
+### 用 / 挑技能
+
+在訊息開頭，或訊息開頭的 @ 成員之後（`@Bob /`）打 `/`，會列出成員能用的技能，繼續打字可以依名稱或名稱中某一段的開頭篩選（打 `doc` 會找到 harness-relay-doctor）（方向鍵加 **Enter** 或 **Tab** 選取，**Escape** 關閉清單）。**harness-relay-doctor** 永遠排第一，標為**內建**：每個 coding agent 都有。接著是各成員從工具庫拿到的技能（**技能庫**），最後是各成員的 CLI 自己載入、照 Harness Relay 執行時留下的技能（**CLI 自帶**，見[各 CLI 自己載入的內容](#各-cli-自己載入的內容)）。每一列寫出交給誰，以及技能的說明，太長時以「…」截斷；游標移到該列可以看到完整說明。訊息 @ 了成員，或是定向追問某位成員時，清單只列他們的技能。還沒有團隊的對話（例如組隊被停下），則列出你能用的每個 coding agent，首席成員的排第一。「新對話」表單的輸入框沒有 `/` 清單：它的第一則訊息會交給首席成員組隊。訊息其他位置的 `/` 只是文字（`ls /`、路徑），按 **Enter** 就會送出。打開清單不會再去問各 coding agent 載入了什麼：顯示的是它們上次的回答（在設定裡該 CLI 的卡片按**詢問**會重新問）；在這個工作目錄還沒問過的，才會問一次。
+
+選了技能會把 `/名稱` 放進訊息，輸入框上方寫明這則**直接交給**該成員、**不經首席成員組隊**：只有那位成員回答一次，任何模式都一樣，接力模式下也不交棒，你回答它的提問後也一樣（還沒有團隊的對話，那個 coding agent 會成為唯一的成員）。按**取消技能**會把 `/名稱` 拿掉，從文字裡刪掉它也一樣。送出的訊息會標出用了哪個技能。只有團隊閒置時才能挑技能：團隊工作中、佇列裡有訊息，或有成員在等你回答時都不行。選好技能後團隊才忙起來（自動化、另一個瀏覽器）時，技能會等著，**送出**按鈕會停用，直到團隊再次閒置，或你取消技能。那位成員在等你回答時按**略過問題**，它會不帶回答、自己繼續。編輯訊息時，只要 `/名稱` 還在就保留技能；在該成員的回覆按**重試**，它會再帶著技能單獨回答。開啟首席審閱時，首席成員會審閱這則回覆，和追問一樣。
+
+**harness-relay-doctor** 幫你精簡 coding agent 每個回合都會載入的東西，讓每回合用更少 token、回覆更快也更聚焦。成員會讀一份報告：這裡能用的每個 coding agent 自己載入了什麼（MCP 伺服器與其工具、指示與記憶檔及各約多少 token、技能、外掛、hooks、子代理與內建工具）、已經拿掉的與還能拿掉的，以及工具庫給它的東西。接著它一次處理一個區塊，省最多的先，問你用到哪些，說明關掉每一項能省什麼、會少什麼，每則回覆結尾附上步驟卡片，連到設定裡對應的位置。它自己什麼都不改：由你動手，它的下一則回覆再處理下一個區塊。全部做完後，在每張卡片再按一次**詢問**，確認現在執行時載入了什麼。
 
 ### 問題用量明細
 

@@ -505,6 +505,101 @@ def Laws.auto_team_never_designs_for_pause_answer(auto_t, keep, sch, ment):
     case True{} False{} False{}:
       {==}
 
+def Laws.busy_refuses_skill(p, q, ai, o, c, m):
+  {==}
+
+def Laws.paused_refuses_skill(b, q, ai, o, c, m):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.queued_messages_refuse_skill(b, p, ai, o, c, m):
+  match b p:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.answer_or_interrupt_refuses_skill(b, p, q, o, c, m):
+  match b p q:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+
+def Laws.other_recipient_refuses_skill(b, p, q, ai, c, m):
+  match b p q ai:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} False{} _:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+
+def Laws.skill_the_member_lacks_is_refused(b, p, q, ai, o, c):
+  match b p q ai o:
+    case True{} _ _ _ _:
+      {==}
+    case False{} True{} _ _ _:
+      {==}
+    case False{} False{} False{} _ _:
+      {==}
+    case False{} False{} True{} True{} _:
+      {==}
+    case False{} False{} True{} False{} True{}:
+      {==}
+    case False{} False{} True{} False{} False{}:
+      and_false_r(c)
+
+def Laws.idle_member_with_skill_starts_now():
+  {==}
+
+def Laws.one_member_run_never_designs(auto_t, has_t, keep, sch, ans, ment):
+  {==}
+
+def Laws.one_member_run_has_one_round(n):
+  {==}
+
+def Laws.direct_run_never_hands_off(s, f):
+  match s f:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.picked_skill_run_is_direct(r, pd):
+  {==}
+
+def Laws.resumed_direct_run_stays_direct(ps):
+  match ps:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.answered_askers_go_on(d):
+  {==}
+
+def Laws.skipped_direct_member_goes_on_alone():
+  {==}
+
+def Laws.skipped_team_askers_wait():
+  {==}
+
 # --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 def Laws.sandbox_denial_never_team_failure():

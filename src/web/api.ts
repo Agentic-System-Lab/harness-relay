@@ -106,6 +106,8 @@ import type {
   NewScheduleHook,
   ScheduleUpdate,
   SearchResult,
+  SkillMenu,
+  SkillRequest,
   ServerLimits,
   SettingsUpdate,
   SettingsView,
@@ -598,8 +600,10 @@ export const api = {
   reorganizeGroups: (b: GroupReorganize) =>
     request<{ groups: ConversationGroup[]; created: ConversationGroup[] }>('POST', '/api/groups/reorganize', b),
   /** While the team replies the message waits for the next turn (`queued`); `interrupt` stops the team and sends it now. */
-  send: (id: string, text: string, attachments: AttachmentUpload[] = [], interrupt = false, followUp?: string) =>
-    postTask<{ ok: true; queued: boolean }>(`/api/conversations/${id}/messages`, { text, attachments, interrupt, followUp }),
+  send: (id: string, text: string, attachments: AttachmentUpload[] = [], interrupt = false, followUp?: string, skill?: SkillRequest) =>
+    postTask<{ ok: true; queued: boolean }>(`/api/conversations/${id}/messages`, { text, attachments, interrupt, followUp, skill }),
+  /** The message box's `/` menu: the skills of the agents a message can be for. */
+  skills: (id: string, signal?: AbortSignal) => request<SkillMenu>('GET', `/api/conversations/${id}/skills`, undefined, signal),
   /** Take back a message still waiting to be delivered; returns it. */
   withdraw: (id: string, messageId: string) => request<ChatMessage>('DELETE', `/api/conversations/${id}/queue/${messageId}`),
   attachmentUrl: (convId: string, attachmentId: string) => `/api/conversations/${convId}/attachments/${attachmentId}`,

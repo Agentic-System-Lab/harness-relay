@@ -997,7 +997,10 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
     const uiResponse = m.uiReply
       ? `<ui_response part="${dataAttr(m.uiReply.partId)}">\n${dataBody(JSON.stringify(m.uiReply.values), [...PROMPT_BLOCKS, 'ui_response'])}\n</ui_response>`
       : '';
-    return `<message from="user"${via}>\n${[forwardText(m), uiResponse, attachmentList(conv, m), event].filter(Boolean).join('\n\n')}\n</message>`;
+    // A skill the user picked for one member (`/name`): who it was for, so the others read it as theirs to leave.
+    const picked = m.parts.find((p) => p.type === 'text')?.skill;
+    const skill = picked ? ` skill="${dataAttr(picked.name)}" for="@${dataAttr(picked.agentName)}"` : '';
+    return `<message from="user"${via}${skill}>\n${[forwardText(m), uiResponse, attachmentList(conv, m), event].filter(Boolean).join('\n\n')}\n</message>`;
   }
   const via = m.provider ? ` via="${PROVIDER_LABEL[m.provider]}"` : '';
   const status = m.status === 'error' ? ' status="failed"' : m.status === 'aborted' ? ' status="stopped"' : '';
@@ -1086,6 +1089,8 @@ Fix it so that the whole result passes, unless the user says otherwise. Do not w
 export interface TurnInfo {
   /** A directed follow-up, with an excerpt for a reference such as “why?”. Empty when resuming after a question. */
   followUp?: string;
+  /** A skill the user picked for this member alone (`/name`): no handoff, the floor returns to the user. */
+  direct?: boolean;
   mode: Mode;
   round: number;
   rounds: number;
@@ -1111,6 +1116,8 @@ export interface TurnInfo {
   taskMessages?: string;
   /** This chat's background jobs still running, a line each (`jobLine()`), told each turn while there are any. */
   jobs?: string;
+  /** The skill the user picked for this member in their latest message (`skillSection()`, `doctorSection()`). */
+  skill?: string;
 }
 
 function taskTurnSection(now: string | undefined): string {
@@ -1164,6 +1171,10 @@ export function buildTurnPrompt(
     cue = `It's your turn, @${agent.name}. The user is following up on your reply. Answer directly.`;
     if (turn.followUp) cue += `\nExcerpt of your earlier reply: ${JSON.stringify(turn.followUp)}`;
     if (turn.answered) cue += ' ' + answered;
+  } else if (turn.direct) {
+    // A skill the user picked for this member: it answers alone, and the floor returns to the user.
+    cue = `It's your turn, @${agent.name}. The user asked you alone, with the skill they picked: answer directly; no teammate speaks after you.`;
+    if (turn.answered) cue += ' ' + answered;
   } else if (turn.answered) {
     cue = `It's your turn, @${agent.name}. ${answered}`;
     if (turn.mode === 'relay') cue += ' Mention a teammate to hand off; otherwise the floor returns to the user.';
@@ -1178,7 +1189,8 @@ export function buildTurnPrompt(
     if (turn.round > 1) cue += ` Reply with ${PASS_TOKEN} if you have nothing new to add.`;
   }
   const notes = turn.notes?.length ? `\n\n${turn.notes.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';
-  return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${taskTurnSection(turn.task)}${turn.taskMessages ?? ''}${notes}\n\n${cue}`;
+  const skill = turn.skill ? `\n\n${turn.skill}` : '';
+  return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${taskTurnSection(turn.task)}${turn.taskMessages ?? ''}${notes}${skill}\n\n${cue}`;
 }
 
 /**

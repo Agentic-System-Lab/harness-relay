@@ -2073,6 +2073,21 @@ export class NativeSetupService {
   }
 
   /**
+   * For the message box's `/` menu and the doctor's report, which should never start a CLI on their own
+   * once it answered: the last answer for this CLI, folder and account however old (even one that said
+   * nothing), while what is left out of the runs is the same; the CLI is asked only when there is none
+   * yet, or what is left out changed since. Never asked again in the background (as `recent()` does):
+   * Settings' Ask, the lead agent's design and runs refresh it.
+   */
+  known(provider: Provider, cwd: string, account?: string, addDirs: readonly string[] = []): Promise<NativeProbe> {
+    const off = this.settings.nativeOff?.(provider, account) ?? [];
+    const items = this.settings.nativeItems?.(provider, account) ?? {};
+    const last = this.answered.get(this.key(provider, cwd, account, addDirs));
+    if (last && sameParts(last.off, off) && sameNativeItems(last.items, items)) return Promise.resolve(last.probe);
+    return this.get(provider, cwd, false, account, addDirs);
+  }
+
+  /**
    * The latest answer for this CLI, executable, folder and account, however old; the CLI is asked only
    * when there is none yet. For checks against what the UI was shown (opening a reported file), which
    * should not start the CLI again.

@@ -55,6 +55,7 @@
 - **每個問題都有自己的團隊**：首席 agent 從你的範本挑選或設計團隊（角色、模型、推理強度、發言順序），團隊會直接開始回答，你也可以要求先等你確認；開啟審閱時，團隊回答完它會審閱回覆，標出需要你注意的地方。（[自動組隊](docs/user-guide.zh-TW.md#自動組隊)、[範本](docs/user-guide.zh-TW.md#範本)、[首席 agent 審閱](docs/user-guide.zh-TW.md#首席成員審閱)）
 - **agent 之間互相溝通**：圓桌、平行或接力三種模式，也能用 `@` 指定成員。（[對話規則](docs/user-guide.zh-TW.md#對話規則)）
 - **追問一位成員。** 如果上一題只有一位成員提到某個錯誤碼，直接問起那個錯誤碼，就會由該成員回答。也可以按回覆下方的問號，向作者追問。[追問操作說明](docs/user-guide.zh-TW.md#追問一位成員)
+- **用 `/` 把技能交給一位成員。** 打 `/` 列出成員的技能，選一個就直接交給該成員、不經首席成員組隊；內建的 `harness-relay-doctor` 會帶你拿掉各 CLI 不必要載入的設定，讓每回合用更少 token。[用 / 挑技能](docs/user-guide.zh-TW.md#用--挑技能)
 - **問題用量明細。** 在提問下方展開明細，即可比較組隊規劃、模型檢查、成員回合與首席審閱各自回報的輸入 token、輸出 token 和費用。[查看問題用量明細](docs/user-guide.zh-TW.md#問題用量明細)
 - **用 git 安全地改檔**：每個工作目錄（一個對話最多八個）都會成為 git repository，每則回覆都列出它改了哪些檔案並附上 diff，平行模式中每個 agent 在自己的 worktree 工作，另一個對話正在修改同一個資料夾時開始的對話也在自己的 worktree 裡工作。（[檢視與套用修改](docs/user-guide.zh-TW.md#檢視與套用修改)、[兩個對話同一個資料夾](docs/user-guide.zh-TW.md#兩個對話同一個資料夾)）
 - **由你掌控**：每個對話有自己的權限（唯讀、可編輯、替我核准、完全存取），超出範圍的動作在對話中請你核准（替我核准時，首席 agent 先放行它認為安全的，其餘才問你）；agent 不確定時先問你而不亂猜，或給你一張可以逐項勾選的步驟清單；要密鑰時用卡片，值不進聊天也不交給 agent，只交給 Harness Relay 在自己的沙箱裡執行的腳本；需要登入的指令由你從卡片上執行；要你親自登入網站時，對話的瀏覽器會交給你；團隊回覆時你也能插話。（[核准](docs/user-guide.zh-TW.md#核准)、[密鑰與固定指令](docs/user-guide.zh-TW.md#密鑰與固定指令)、[對話](docs/user-guide.zh-TW.md#4-對話)）
@@ -75,7 +76,7 @@
 - **agent 自己的功能**：每個帳號開關各 CLI 自己的 subagent 與 Claude Code 的 workflow；subagent 的步驟收在啟動它的那一步底下；訊息直接送進正在發言的成員進行中的回合；你自己模型的上下文長度；成員自己的上限。（[Subagent 與 workflow](docs/user-guide.zh-TW.md#subagent-與-workflow)）
 - **背景工作**：成員把要跑很久的指令（訓練、很長的測試）交給 Harness Relay，在成員的回合結束後繼續執行，低於完全存取時在 Harness Relay 自己的沙箱裡，跑完叫醒成員；預設開啟，設定在工具庫。（[背景工作](docs/user-guide.zh-TW.md#背景工作)）
 - **互動式回覆**：十二個 CLI 的成員（含唯讀對話）都能回傳互動卡片（指標卡、原生圖表、可排序表格、方案比較、時間軸、即時試算器與決策卡）與無網路沙盒互動畫布，也能展開到對話旁的面板；預設開啟，設定在工具庫。（[互動式回覆](docs/user-guide.zh-TW.md#互動式回覆)）
-- **實驗室**：還在試驗中的 Harness Relay 工具用法，要你開啟才會使用，一次只能開一種：在 Harness Relay 自己的沙箱裡寫程式來用工具（CodeAct），或用你選的模型分段閱讀長文字（RLM），每一種都寫了代價。（[實驗室](docs/user-guide.zh-TW.md#實驗室)）
+- **實驗室**：還在試驗中的功能，每一項都要你開啟才會使用，也都寫了代價。Harness Relay 工具的用法，一次只能開一種：在 Harness Relay 自己的沙箱裡寫程式來用工具（CodeAct），或用你選的模型分段閱讀長文字（RLM）。還有決策模型：在首席成員之前加一個開源的 System 1 模型（Laya、Winnow 或 Von，一鍵安裝，或用你自己的端點），幾十毫秒內完成分流與預判，省下 token 與等待；沒把握時就交回首席成員決定。（[實驗室](docs/user-guide.zh-TW.md#實驗室)）
 - **設定一次，每個 CLI 都適用**：找不到的 CLI 在它的卡片上一鍵安裝（也能再移除），MCP 伺服器（用 OAuth 登入的也在這裡登入）、skill 與記憶的工具庫，每個 CLI 多個帳號、每個帳號的方案用量、各 CLI 自己載入的內容，以及在 [AgentsView](https://www.agentsview.io) 中檢視 agent 的 session。（[安裝 CLI](docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[工具庫](docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[多個帳號](docs/user-guide.zh-TW.md#多個帳號)、[方案用量](docs/user-guide.zh-TW.md#方案用量)、[AgentsView](docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)）
 - **完全在本機，你的裝置都能用**：所有資料存在單一 SQLite 檔案，伺服器只監聽 `127.0.0.1`；透過 Tailscale 用手機連線；選用的桌面 app；English 與繁體中文。（[用手機連線](docs/remote-access.zh-TW.md#1-把伺服器分享到-tailnet)、[桌面 app](#桌面-app)）
 
