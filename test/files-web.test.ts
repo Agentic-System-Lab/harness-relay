@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   codeLanguage,
+  copyableText,
   crumbs,
   fileTouches,
   filterEntries,
@@ -12,7 +13,7 @@ import {
   touchInside,
   zipChoice,
 } from '../src/web/files';
-import { TEAM_WORKTREE, type ChatMessage, type FileEntry, type MessageChanges } from '../src/shared/types';
+import { TEAM_WORKTREE, type ChatMessage, type FileEntry, type FilePreview, type MessageChanges } from '../src/shared/types';
 
 describe('file browser paths', () => {
   it('builds the breadcrumb from the root down', () => {
@@ -75,6 +76,34 @@ describe('file browser listing and preview', () => {
     // An image, a video or audio fits the panel; the editor's text box fills it.
     for (const kind of ['image', 'video', 'audio'] as const) expect(previewReadsAsPage(kind, reading)).toBe(false);
     expect(previewReadsAsPage('text', { editing: true, pdf: false })).toBe(false);
+  });
+});
+
+describe("a file's Copy contents", () => {
+  const reading = { editing: false, pdf: false };
+  const file = (preview: Partial<FilePreview>): FilePreview => ({ path: 'a', size: 1, mtime: 0, kind: 'text', ...preview });
+
+  it('copies a text file the preview holds whole, as it came', () => {
+    // Code, Markdown or a notebook (their source, also while shown rendered), CRLF line breaks kept.
+    expect(copyableText(file({ text: 'export const a = 1;\n' }), reading)).toBe('export const a = 1;\n');
+    expect(copyableText(file({ text: '# Plan\r\n\r\n- one\r\n' }), reading)).toBe('# Plan\r\n\r\n- one\r\n');
+    // One the Files panel cannot edit (no version: through a link, or not valid UTF-8) is still whole.
+    expect(copyableText(file({ text: 'café', version: undefined }), reading)).toBe('café');
+    expect(copyableText(file({ text: ' ' }), reading)).toBe(' ');
+  });
+
+  it('offers none for what has no text, an empty or truncated file, a PDF, or while editing', () => {
+    expect(copyableText(null, reading)).toBeUndefined(); // still loading
+    expect(copyableText(undefined, reading)).toBeUndefined();
+    for (const kind of ['image', 'video', 'audio', 'binary'] as const) expect(copyableText(file({ kind }), reading)).toBeUndefined();
+    expect(copyableText(file({ text: '' }), reading)).toBeUndefined();
+    expect(copyableText(file({}), reading)).toBeUndefined();
+    // Only its beginning came: a part would pass for the whole.
+    expect(copyableText(file({ text: 'the beginning', truncated: true }), reading)).toBeUndefined();
+    // A small PDF the server read as text is drawn, not text.
+    expect(copyableText(file({ text: '%PDF-1.7' }), { editing: false, pdf: true })).toBeUndefined();
+    // Its text box is there to select.
+    expect(copyableText(file({ text: 'typed', version: 'v1' }), { editing: true, pdf: false })).toBeUndefined();
   });
 });
 

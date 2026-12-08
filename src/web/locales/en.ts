@@ -4026,6 +4026,8 @@ export const en: Messages = {
     rendered: 'Preview',
     source: 'Source',
     copyPath: 'Copy path',
+    copyContents: 'Copy contents',
+    copyContentsHint: (name) => `Copy everything in ${name}`,
     openRaw: 'Open in a new tab',
     download: 'Download',
     downloadHint: (name) => `Save ${name} to this device`,

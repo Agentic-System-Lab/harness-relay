@@ -4029,6 +4029,9 @@ export const zhTW = {
     rendered: '預覽',
     source: '原始內容',
     copyPath: '複製路徑',
+    /** A text file's whole text, to the clipboard (files.ts, `copyableText`). */
+    copyContents: '複製內容',
+    copyContentsHint: (name: string) => `複製 ${name} 的全部內容`,
     openRaw: '在新分頁開啟',
     download: '下載',
     downloadHint: (name: string) => `把 ${name} 下載到這台裝置`,

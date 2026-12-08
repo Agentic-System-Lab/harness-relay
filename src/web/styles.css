@@ -10053,8 +10053,26 @@ summary + .checks-editor-body {
   gap: 6px;
 }
 
+/* Copy contents is a file's own action (files.ts, copyableText); its copy under ⋯ shows only where the row
+   has no room for it beside Rendered / Source (below). */
+.preview-actions .more-menu-list .file-copy-menu {
+  display: none;
+}
+
+/* A narrow phone (under 360): Edit, Rendered / Source, Copy contents, Download, refresh and ⋯ do not fit one
+   row with Rendered / Source whole, so beside them Copy contents goes under ⋯ (design §10.3). */
+@media (max-width: 359px) {
+  .preview-actions > .file-copy-button.beside-toggle {
+    display: none;
+  }
+
+  .preview-actions .more-menu-list .file-copy-menu {
+    display: inline-flex;
+  }
+}
+
 /* A phone: the file's actions on one line (design language 4: one row), so that ⋯ stays at its end and its
-   menu opens on the screen. Edit, Download, Open and Open in new tab show their icons alone, their names
+   menu opens on the screen. Edit, Copy contents, Download, Open and Open in new tab show their icons alone, their names
    kept for screen readers and in their titles; Rendered / Source takes the room left, cut if it must. */
 @media (max-width: 560px) {
   .preview-actions {

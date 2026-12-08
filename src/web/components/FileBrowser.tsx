@@ -15,6 +15,7 @@ import { useT } from '../i18n';
 import { SHOW_LOADING_MS, STILL_WORKING_MS } from '../dialogs';
 import { canEdit } from '../fileEdit';
 import {
+  copyableText,
   crumbs,
   fileTouches,
   filterEntries,
@@ -689,6 +690,19 @@ function Preview({
 
   // In one column, the file's name, actions and notes scroll away with what it holds (files.ts).
   const page = previewReadsAsPage(preview?.kind, { editing: inEditor, pdf: isPdf });
+  // A text file held whole, as it came; none for media, what cannot be shown, an empty or truncated file, a PDF, or while editing.
+  const copyable = copyableText(preview, { editing: inEditor, pdf: isPdf });
+  const sourceToggle = !inEditor && preview?.kind === 'text' && Boolean(isMarkdown(name) || notebook);
+  const copyContents = (where: 'row' | 'menu') => (
+    <CopyButton
+      className={`ghost small-button ${where === 'row' ? 'file-copy-button' : 'file-copy-menu'}${sourceToggle ? ' beside-toggle' : ''}`}
+      label={t.files.copyContents}
+      labelClassName={where === 'row' ? 'action-label' : undefined}
+      title={t.files.copyContentsHint(name)}
+      icon={<CopyIcon size={14} />}
+      text={() => copyable ?? ''}
+    />
+  );
 
   return (
     <div className={`preview ${page ? 'reads-as-page' : ''}`}>
@@ -724,7 +738,7 @@ function Preview({
               <span className="action-label">{t.appPreview.open}</span>
             </button>
           )}
-          {!inEditor && preview?.kind === 'text' && (isMarkdown(name) || notebook) && (
+          {sourceToggle && (
             <div className="segmented" role="radiogroup">
               <button role="radio" aria-checked={!source} className={!source ? 'on' : ''} onClick={() => setSource(false)}>
                 {t.files.rendered}
@@ -740,6 +754,7 @@ function Preview({
               <span className="action-label">{t.files.openRaw}</span>
             </a>
           )}
+          {copyable !== undefined && copyContents('row')}
           {preview && download}
           {/* Not while editing: what was typed would go. */}
           {!inEditor && (
@@ -748,6 +763,8 @@ function Preview({
             </button>
           )}
           <MoreMenu>
+            {/* On a narrow phone, beside Rendered / Source, Copy contents is here instead (styles.css). */}
+            {copyable !== undefined && sourceToggle && copyContents('menu')}
             <CopyButton className="ghost small-button" label={t.files.copyPath} icon={<CopyIcon size={14} />} text={() => fullPath} />
           </MoreMenu>
         </div>

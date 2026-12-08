@@ -6,6 +6,7 @@ import {
   type ChatMessage,
   type Conversation,
   type FileEntry,
+  type FilePreview,
   type FilePreviewKind,
   type Provider,
   type ZipCheck,
@@ -98,6 +99,23 @@ export function lineCount(text: string): number {
 export function previewReadsAsPage(kind: FilePreviewKind | undefined, { editing, pdf }: { editing: boolean; pdf: boolean }): boolean {
   if (editing) return false;
   return pdf || (kind !== 'image' && kind !== 'video' && kind !== 'audio');
+}
+
+/**
+ * What a file's Copy contents puts on the clipboard, or undefined where it offers none: the text of a text
+ * file the preview holds whole, as it came (Markdown's and a notebook's source, also while they are shown
+ * rendered; its line breaks as the file has them). None for an image, a video, audio or what cannot be
+ * shown (no text to copy), an empty file (nothing to copy), one over the preview's limit (only its
+ * beginning came: a part would pass for the whole, and Download has it all), a PDF (drawn, whatever the
+ * server took it for), nor while the file is edited (its text box is there to select, and what it copied
+ * would not be what was typed).
+ */
+export function copyableText(
+  preview: FilePreview | null | undefined,
+  { editing, pdf }: { editing: boolean; pdf: boolean },
+): string | undefined {
+  if (editing || pdf || preview?.kind !== 'text' || preview.truncated || !preview.text) return undefined;
+  return preview.text;
 }
 
 /**

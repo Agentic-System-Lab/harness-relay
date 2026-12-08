@@ -448,6 +448,9 @@ test.describe('files and changes', () => {
     });
     writeFileSync(join(relay.workDir, 'src', 'baseline.ipynb'), notebook);
     writeFileSync(join(relay.workDir, 'src', 'data.bin'), Buffer.from([0, 1, 2, 0, 255, 0]));
+    writeFileSync(join(relay.workDir, 'src', 'dot.png'), Buffer.from(png, 'base64'));
+    writeFileSync(join(relay.workDir, 'src', 'table.csv'), 'date,text\r\n2026-12-08,Hello\r\n');
+    writeFileSync(join(relay.workDir, 'src', 'empty.txt'), '');
     writeFileSync(
       join(relay.workDir, 'src', 'long.ts'),
       Array.from(
@@ -456,10 +459,20 @@ test.describe('files and changes', () => {
       ).join('\n'),
     );
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    // What Copy contents puts on the clipboard, caught as it is written.
+    await page.evaluate(() => {
+      const copied: string[] = [];
+      (window as unknown as { e2eCopied: string[] }).e2eCopied = copied;
+      navigator.clipboard.writeText = async (text: string) => void copied.push(text);
+    });
+    const copied = () => page.evaluate(() => (window as unknown as { e2eCopied: string[] }).e2eCopied.splice(0));
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
     await expect(browser).toBeVisible();
     const list = browser.locator('.file-list');
+    const copyContents = browser.locator('.preview-actions').getByRole('button', { name: 'Copy contents' });
+    // Whatever it says (Copied for a moment after a click), so that its absence is not that moment's.
+    const copyButton = browser.locator('.preview-actions .file-copy-button');
     await expect(list.locator('.file-name', { hasText: /^README\.md$/ })).toBeVisible();
     await list.locator('.file-name', { hasText: /^src$/ }).click();
     await list.locator('.file-name', { hasText: /^hello\.ts$/ }).click();
@@ -467,14 +480,35 @@ test.describe('files and changes', () => {
     // Highlighted as TypeScript (src/web/highlight.ts): its keywords and types in their own colours.
     await expect(browser.locator('.code-text.hljs .hljs-keyword').first()).toHaveText('export');
     await expect(browser.locator('.code-text.hljs .hljs-built_in, .code-text.hljs .hljs-type').first()).toHaveText('string');
+    // Copy contents copies the file as it is, then says so for a moment.
+    await expect(copyContents).toHaveAttribute('title', 'Copy everything in hello.ts');
+    await copyContents.click();
+    await expect.poll(copied).toEqual([readFileSync(join(relay.workDir, 'src', 'hello.ts'), 'utf8')]);
+    await expect(browser.locator('.preview-actions').getByRole('button', { name: 'Copied' })).toBeVisible();
+    await expect(copyContents).toBeVisible();
+    // Its line breaks as the file has them (CRLF), not as the page shows them.
+    await list.getByText('table.csv', { exact: true }).click();
+    await expect(browser.locator('.code-text')).toContainText('2026-12-08,Hello');
+    await copyContents.click();
+    await expect.poll(copied).toEqual(['date,text\r\n2026-12-08,Hello\r\n']);
 
-    // What cannot be shown says so, with Download in its place.
+    // What cannot be shown says so, with Download in its place, and has nothing to copy; nor has an image or an empty file.
     await list.getByText('data.bin', { exact: true }).click();
     await expect(browser.locator('.preview-unshown')).toContainText("This file can't be shown here.");
     await expect(browser.locator('.preview-unshown').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'data.bin');
+    await expect(copyButton).toHaveCount(0);
+    await list.getByText('dot.png', { exact: true }).click();
+    await expect(browser.getByRole('img', { name: 'dot.png' })).toHaveJSProperty('naturalWidth', 1);
+    await expect(copyButton).toHaveCount(0);
+    await list.getByText('empty.txt', { exact: true }).click();
+    await expect(browser.locator('.preview-empty')).toHaveText('This file is empty.');
+    await expect(copyButton).toHaveCount(0);
 
     await list.getByText('baseline.ipynb', { exact: true }).click();
     await expect(browser.getByRole('heading', { name: 'Baseline' })).toBeVisible();
+    // Shown rendered, a notebook copies its source: the file as it is.
+    await copyContents.click();
+    await expect.poll(copied).toEqual([notebook]);
     await expect(browser.locator('.preview-title')).toContainText('42 cells');
     await expect(browser.getByRole('img', { name: 'Diagram' })).toHaveJSProperty('naturalWidth', 1);
     await expect(browser.getByText('Missing', { exact: true })).toBeVisible();
@@ -502,7 +536,10 @@ test.describe('files and changes', () => {
     await expect(browser.getByRole('heading', { name: 'Baseline' })).toBeVisible();
     await browser.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(browser.getByRole('textbox', { name: 'Contents of baseline.ipynb' })).toHaveValue(notebook);
+    // While it is edited, its text box is there to select: no Copy contents.
+    await expect(copyButton).toHaveCount(0);
     await browser.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(copyContents).toBeVisible();
 
     // A notebook still being written falls back to its original text on refresh.
     writeFileSync(join(relay.workDir, 'src', 'baseline.ipynb'), '{"cells":');
@@ -516,6 +553,8 @@ test.describe('files and changes', () => {
     await expect(browser.locator('.warn-line')).toContainText('only the first');
     await expect(browser.getByRole('radio', { name: 'Preview' })).toHaveCount(0);
     await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    // Only its beginning came: nothing to copy that would pass for the whole file (Download has it all).
+    await expect(copyButton).toHaveCount(0);
 
     // A narrow window with a mouse (the desktop app's, a browser's): the list and the file take turns, but a
     // code file keeps its own box, scrolling both ways under its name and actions, so that its sideways
