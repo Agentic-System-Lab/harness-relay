@@ -147,7 +147,9 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
       {c.skippedAt ? (
         <p className="small muted checks-note">{t.checks.skipped}</p>
       ) : c.fixBy && c.fixAuto ? (
-        <p className="small muted checks-note">{t.checks.autoFixing(c.fixBy, (c.autoFixes ?? 0) + 1, checkAutoFixes)}</p>
+        <p className="small muted checks-note">
+          {t.checks.autoFixing(c.fixBy, (c.autoFixes ?? 0) + 1, Math.max((c.autoFixes ?? 0) + 1, checkAutoFixes))}
+        </p>
       ) : (
         c.fixBy && <p className="small muted checks-note">{t.checks.fixBy(c.fixBy)}</p>
       )}

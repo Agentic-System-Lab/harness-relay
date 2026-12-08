@@ -407,7 +407,7 @@ export const MUSE_RUN_PREFIX = 'run-';
 const runsInUse = new Set<string>();
 
 /** Removes the config folders runs left behind (the server stopped during one), once older than a turn may last. */
-function sweepRuns(root: string, now = Date.now()): void {
+function sweepRuns(root: string, maxAgeMs = TURN_TIMEOUT_MS, now = Date.now()): void {
   let names: string[];
   try {
     names = readdirSync(root);
@@ -418,7 +418,7 @@ function sweepRuns(root: string, now = Date.now()): void {
     const dir = join(root, name);
     if (!name.startsWith(MUSE_RUN_PREFIX) || runsInUse.has(dir)) continue;
     try {
-      if (now - lstatSync(dir).mtimeMs > TURN_TIMEOUT_MS + 60_000) rmSync(dir, { recursive: true, force: true }); // links go, not what they lead to
+      if (now - lstatSync(dir).mtimeMs > maxAgeMs + 60_000) rmSync(dir, { recursive: true, force: true }); // links go, not what they lead to
     } catch {
       // gone already: the next run tries again
     }
@@ -486,6 +486,8 @@ export function prepareMuseRun(
     hooks?: { turn: TurnHooks; program: HookProgram };
     /** RLM's sub-model (`RunOptions.toolless`): its reminders off (`museRunSettings`). */
     toolless?: boolean;
+    /** Active turn timeout for stale-run sweep protection. */
+    timeoutMs?: number;
   } = {},
 ): MuseRun {
   const platform = opts.platform ?? process.platform;
@@ -499,7 +501,7 @@ export function prepareMuseRun(
   }
   const root = opts.root ?? museRunsDir();
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  sweepRuns(root);
+  sweepRuns(root, Math.max(TURN_TIMEOUT_MS, opts.timeoutMs ?? TURN_TIMEOUT_MS));
   const dir = mkdtempSync(join(root, MUSE_RUN_PREFIX));
   chmodSync(dir, 0o700);
   runsInUse.add(dir);
@@ -1130,6 +1132,7 @@ export const museRunner: AgentRunner = {
         dirs: [o.cwd, ...(o.addDirs ?? [])],
         ...(o.hooks && program ? { hooks: { turn: o.hooks, program } } : {}),
         ...(o.toolless ? { toolless: true } : {}),
+        timeoutMs: turnTimeoutMs(o),
       });
     } catch (err) {
       throw new AgentRunError(t().museConfigFailed((err as Error).message));

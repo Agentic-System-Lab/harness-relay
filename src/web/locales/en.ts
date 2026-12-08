@@ -4784,14 +4784,14 @@ export const en: Messages = {
         action: 'Install Cua',
       },
       {
-        title: 'Customize limits',
-        body: 'Tune team size, auto-team cap, turn timeout, check auto-fix retries and background-job limits in Settings. Changes apply immediately without restarting and can be reset anytime.',
-        action: 'Open Runtime limits',
-      },
-      {
         title: 'Labs',
         body: 'Try CodeAct to script tools, RLM to read long texts in parts, or an open-source System 1 Decision model (Laya / Winnow via ollaya) for fast routing and triage. Off by default.',
         action: 'Open Labs',
+      },
+      {
+        title: 'Customize settings',
+        body: 'In Settings → Advanced, manage the tool library (MCP servers, skills, memory, hooks, team checks) and tune runtime limits like team size, timeouts and auto-fix retries live.',
+        action: ['Open Tool library', 'Open Runtime limits'],
       },
     ],
   },

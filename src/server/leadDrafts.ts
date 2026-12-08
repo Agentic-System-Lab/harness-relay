@@ -25,7 +25,6 @@ import { runners } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { CHECKS_BRIEFING, CHECKS_SCHEMA, buildChecksPrompt, decideChecks, type ChecksPlace, type ChecksVariant } from './checksDraft';
 import { questionDir } from './cliSubModel';
-import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { ORGANIZER_BRIEFING, ORGANIZE_LIMITS, ORGANIZE_SCHEMA, buildOrganizePrompt, decideOrganize } from './grouping';
 import { t } from './i18n';

@@ -234,11 +234,14 @@ describe('server configuration from the environment', () => {
       'RELAY_MAX_AUTO_TEAM_AGENTS=10 is more than the members a team may have (RELAY_MAX_TEAM_AGENTS=8): raise that too, or lower it.',
     ]);
     expect(readConfig({ RELAY_MAX_TEAM_AGENTS: '4', RELAY_MAX_AUTO_TEAM_AGENTS: '5' }).problems).toHaveLength(1);
+    // An invalid RELAY_MAX_AUTO_TEAM_AGENTS when RELAY_MAX_TEAM_AGENTS < 5 reports only the parse error, not a bogus cross-limit error.
+    const badAuto = readConfig({ RELAY_MAX_TEAM_AGENTS: '3', RELAY_MAX_AUTO_TEAM_AGENTS: 'abc' });
+    expect(badAuto.problems).toHaveLength(1);
+    expect(badAuto.problems[0]).toContain('RELAY_MAX_AUTO_TEAM_AGENTS=abc');
     expect(readEnvLimits({ RELAY_MAX_TEAM_AGENTS: '8', RELAY_CHECK_AUTO_FIXES: '6', RELAY_MAX_ACCOUNTS: 'bad' })).toEqual({
       maxTeamAgents: 8,
       checkAutoFixes: 6,
     });
-    expect(ENV_LIMITS).toEqual({});
   });
 
   it("reads background jobs' limits as whole numbers in their ranges, a chat's no more than the server's", () => {
@@ -359,6 +362,7 @@ describe('server configuration from the environment', () => {
   it("reads this server's environment once, which the tests leave unset", () => {
     expect(CONFIG_PROBLEMS).toEqual([]);
     expect(limitsOf(CONFIG)).toEqual(DEFAULT_LIMITS);
+    expect(ENV_LIMITS).toEqual({});
     expect(CONFIG.runCode).toBe(false);
     expect(CONFIG.rlmModel).toBeUndefined();
   });

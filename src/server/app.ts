@@ -1358,7 +1358,6 @@ export function createApp({
   app.get('/api/settings/limits', (c) => c.json(settings.limitsView(baseLimits, envLimitSet)));
   app.put('/api/settings/limits', async (c) => {
     const b = await body<Record<string, unknown>>(c);
-    if (!b || typeof b !== 'object' || Array.isArray(b)) throw new HttpError(400, t().invalidField('limits'));
     const res = settings.setLimits(b, baseLimits, envLimitSet);
     if ('error' in res) throw new HttpError(400, res.error);
     return c.json(res);

@@ -434,30 +434,6 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
-  // Runtime limits: three slider rows inside a Settings card, applied immediately with a check.
-  limits: () => (
-    <svg viewBox="0 0 400 280" focusable="false">
-      <g className="enter">
-        <rect className="tour-art-card" x="54" y="18" width="292" height="244" rx="16" />
-        <rect className="line" x="78" y="42" width="112" height="10" rx="5" />
-        <path className="divider" d="M74 72h252" />
-      </g>
-      {[
-        { y: 106, thumb: 236, color: 'var(--claude)' },
-        { y: 152, thumb: 192, color: 'var(--codex)' },
-        { y: 198, thumb: 266, color: 'var(--grok)' },
-      ].map(({ y, thumb, color }, i) => (
-        <g key={y} className="show" style={at(0.3 + i * 0.22)}>
-          <rect className="line" x="78" y={y - 16} width={[96, 120, 84][i]} height="8" rx="4" />
-          <rect className="chip" x="78" y={y + 2} width="244" height="6" rx="3" />
-          <rect x="78" y={y + 2} width={thumb - 78} height="6" rx="3" fill={color} opacity="0.65" />
-          <circle cx={thumb} cy={y + 5} r="8" fill={color} />
-        </g>
-      ))}
-      <Check cx={312} cy={238} r={12} start={1.25} />
-    </svg>
-  ),
-
   // Labs: three choices for using tools, one of them chosen, and Save below.
   labs: () => (
     <svg viewBox="0 0 400 280" focusable="false">
@@ -485,6 +461,41 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
         <rect className="pill" x="74" y="224" width="64" height="22" rx="11" />
         <rect className="pill-text" x="90" y="231" width="32" height="8" rx="4" />
       </g>
+    </svg>
+  ),
+
+  // Customize settings: tool-library chips above live runtime-limit sliders inside an Advanced Settings card.
+  customize: () => (
+    <svg viewBox="0 0 400 280" focusable="false">
+      <g className="enter">
+        <rect className="tour-art-card" x="54" y="18" width="292" height="244" rx="16" />
+        <rect className="line" x="78" y="38" width="116" height="10" rx="5" />
+        <path className="divider" d="M74 64h252" />
+      </g>
+      <g className="show" style={at(0.22)}>
+        <rect className="chip" x="78" y="76" width="66" height="24" rx="12" />
+        <circle cx="92" cy="88" r="4" fill="var(--claude)" />
+        <rect className="line" x="102" y="85" width="30" height="6" rx="3" />
+        <rect className="chip" x="154" y="76" width="72" height="24" rx="12" />
+        <circle cx="168" cy="88" r="4" fill="var(--codex)" />
+        <rect className="line" x="178" y="85" width="36" height="6" rx="3" />
+        <rect className="chip" x="236" y="76" width="84" height="24" rx="12" />
+        <circle cx="250" cy="88" r="4" fill="var(--grok)" />
+        <rect className="line" x="260" y="85" width="46" height="6" rx="3" />
+      </g>
+      {[
+        { y: 132, thumb: 236, color: 'var(--claude)' },
+        { y: 174, thumb: 192, color: 'var(--codex)' },
+        { y: 216, thumb: 266, color: 'var(--grok)' },
+      ].map(({ y, thumb, color }, i) => (
+        <g key={y} className="show" style={at(0.45 + i * 0.2)}>
+          <rect className="line" x="78" y={y - 14} width={[96, 120, 84][i]} height="7" rx="3.5" />
+          <rect className="chip" x="78" y={y + 2} width="244" height="6" rx="3" />
+          <rect x="78" y={y + 2} width={thumb - 78} height="6" rx="3" fill={color} opacity="0.65" />
+          <circle cx={thumb} cy={y + 5} r="7.5" fill={color} />
+        </g>
+      ))}
+      <Check cx={314} cy={240} r={11} start={1.25} />
     </svg>
   ),
 };

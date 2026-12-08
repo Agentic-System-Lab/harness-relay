@@ -295,7 +295,7 @@ export interface AntigravityRun {
  * Removes the settings folders runs left behind (the server stopped during one), once they are older
  * than a turn may last: another Harness Relay on the same home may be running one.
  */
-function sweep(appDir: string, now = Date.now()): void {
+function sweep(appDir: string, maxAgeMs = TURN_TIMEOUT_MS, now = Date.now()): void {
   let names: string[];
   try {
     names = readdirSync(appDir);
@@ -307,7 +307,7 @@ function sweep(appDir: string, now = Date.now()): void {
     const dir = join(appDir, name);
     if (runsInUse.has(dir)) continue;
     try {
-      if (now - statSync(dir).mtimeMs > TURN_TIMEOUT_MS + 60_000) rmSync(dir, { recursive: true, force: true });
+      if (now - statSync(dir).mtimeMs > maxAgeMs + 60_000) rmSync(dir, { recursive: true, force: true });
     } catch {
       // gone already, or not ours to remove: the next run tries again
     }
@@ -319,11 +319,17 @@ function sweep(appDir: string, now = Date.now()): void {
  * (`antigravityRunSettings`, from the account's own and the Antigravity app's); the account's own
  * settings stay as they are.
  */
-export function prepareAntigravityRun(appDir: string, permission: Permission, apiKey: boolean, keyOnly = false): AntigravityRun {
+export function prepareAntigravityRun(
+  appDir: string,
+  permission: Permission,
+  apiKey: boolean,
+  keyOnly = false,
+  timeoutMs = TURN_TIMEOUT_MS,
+): AntigravityRun {
   const own = readSettings(join(appDir, 'settings.json')); // none yet, or not JSON: agy's defaults
   const shared = antigravitySharedAiCredits(appDir);
   mkdirSync(appDir, { recursive: true, mode: 0o700 });
-  sweep(appDir);
+  sweep(appDir, Math.max(TURN_TIMEOUT_MS, timeoutMs));
   const name = `${ANTIGRAVITY_RUN_PREFIX}${randomBytes(6).toString('hex')}`;
   const dir = join(appDir, name);
   mkdirSync(dir, { mode: 0o700 });
@@ -972,7 +978,13 @@ export const antigravityRunner: AgentRunner = {
     await antigravityProjectGate(o);
     let run: AntigravityRun;
     try {
-      run = prepareAntigravityRun(antigravityAppDir(o.env), o.permission, antigravityHasKey(o.env), antigravityKeyOnly(o.env));
+      run = prepareAntigravityRun(
+        antigravityAppDir(o.env),
+        o.permission,
+        antigravityHasKey(o.env),
+        antigravityKeyOnly(o.env),
+        turnTimeoutMs(o),
+      );
     } catch (err) {
       throw new AgentRunError(t().antigravityConfigFailed((err as Error).message));
     }

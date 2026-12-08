@@ -116,7 +116,6 @@ import {
 import { outboxAnswerText, type Outbox } from './outbox';
 import type { TraceSink } from './agentsview';
 import { approvalKeys, exactLineRule, isAllowed } from './approvals';
-import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';

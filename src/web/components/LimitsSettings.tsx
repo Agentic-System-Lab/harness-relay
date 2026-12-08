@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_LIMITS,
-  SERVER_LIMIT_KEYS,
   SERVER_LIMIT_SPECS,
   type LimitsSettingsPatch,
   type LimitsSettingsView,
@@ -37,13 +36,21 @@ export function LimitsCard() {
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
 
   useEffect(() => {
+    let live = true;
     api.limitsSettings().then(
       (v) => {
+        if (!live) return;
         setView(v);
         setDraft(limitsDraftFrom(v));
+        applyLimits(v.effective);
       },
-      (e: Error) => setNote({ text: e.message, error: true }),
+      (e: Error) => {
+        if (live) setNote({ text: e.message, error: true });
+      },
     );
+    return () => {
+      live = false;
+    };
   }, []);
 
   const evaluation = useMemo(() => (view && draft ? evaluateLimitsDraft(view, draft) : undefined), [view, draft]);
@@ -126,12 +133,18 @@ export function LimitsCard() {
                   const capped =
                     key === 'maxAutoTeamAgents' &&
                     evaluation &&
+                    !evaluation.crossError &&
                     !evaluation.fieldErrors.maxAutoTeamAgents &&
                     !evaluation.fieldErrors.maxTeamAgents &&
                     evaluation.nextEffective.maxAutoTeamAgents > evaluation.nextEffective.maxTeamAgents &&
                     view.saved.maxAutoTeamAgents === undefined &&
-                    evaluation.patch.maxAutoTeamAgents === undefined;
+                    draft.maxAutoTeamAgents.trim() === String(view.effective.maxAutoTeamAgents);
                   const inputId = `runtime-limit-${key}`;
+                  const descId = `${inputId}-desc`;
+                  const metaId = `${inputId}-meta`;
+                  const errId = `${inputId}-err`;
+                  const capId = `${inputId}-cap`;
+                  const describedBy = [descId, metaId, ...(hasError ? [errId] : []), ...(capped ? [capId] : [])].join(' ');
                   return (
                     <li key={key} className="runtime-limit-row" data-limit-key={key}>
                       <div className="runtime-limit-info">
@@ -142,18 +155,24 @@ export function LimitsCard() {
                           <code className="runtime-limit-env">{spec.env}</code>
                           <span className={`runtime-limit-source is-${source}`}>{rl.sources[source]}</span>
                         </div>
-                        <p className="muted small runtime-limit-desc">{item.description}</p>
-                        <p className="muted small runtime-limit-meta">
+                        <p id={descId} className="muted small runtime-limit-desc">
+                          {item.description}
+                        </p>
+                        <p id={metaId} className="muted small runtime-limit-meta">
                           {envVal !== undefined
                             ? rl.rangeWithEnv(spec.min, spec.max, envVal, DEFAULT_LIMITS[key])
                             : rl.rangeDefault(spec.min, spec.max, DEFAULT_LIMITS[key])}
                         </p>
                         {hasError && (
-                          <p className="error-line small" role="alert">
+                          <p id={errId} className="error-line small" role="alert">
                             {rl.errors.range(spec.min, spec.max)}
                           </p>
                         )}
-                        {capped && <p className="muted small">{rl.cappedAtTeam(evaluation.nextEffective.maxTeamAgents)}</p>}
+                        {capped && (
+                          <p id={capId} className="muted small">
+                            {rl.cappedAtTeam(evaluation.nextEffective.maxTeamAgents)}
+                          </p>
+                        )}
                       </div>
                       <div className="runtime-limit-control">
                         <div className="runtime-limit-input-wrap">
@@ -166,6 +185,7 @@ export function LimitsCard() {
                             step={1}
                             value={value}
                             disabled={busy}
+                            aria-describedby={describedBy}
                             aria-invalid={hasError || undefined}
                             onChange={(e) => {
                               setDraft({ ...draft, [key]: e.target.value });
@@ -228,6 +248,3 @@ export function LimitsCard() {
     </section>
   );
 }
-
-// Keep SERVER_LIMIT_KEYS referenced for build checks.
-void SERVER_LIMIT_KEYS;

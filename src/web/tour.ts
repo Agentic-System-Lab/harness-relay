@@ -18,8 +18,8 @@ export const TOUR_STEPS = [
   { id: 'automations', revision: 44 },
   { id: 'apps', revision: 50 }, // common apps and the tool library
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'limits', revision: 62, introduced: 62 }, // Settings → Advanced → Runtime limits: team size, timeouts, auto-fix retries, background jobs
   { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
+  { id: 'customize', revision: 62, introduced: 62 }, // Settings → Advanced: Tool library (MCP, skills, memory, hooks, checks) and Runtime limits
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];

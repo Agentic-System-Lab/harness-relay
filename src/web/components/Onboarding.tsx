@@ -6,11 +6,17 @@ import { CheckIcon, ChevronIcon } from './icons';
 import { TourArt } from './TourArt';
 import { DialogClose } from './DialogShell';
 
+export interface TopicLink {
+  href: string;
+  section?: SettingsSection;
+  item?: SettingsItem;
+}
+
 /**
- * Where a topic's button goes: a page, a card of Settings (scrolled to, as the app's links to it do), or a
+ * Where a topic's button(s) go: a page, a card of Settings (scrolled to, as the app's links to it do), or a
  * row of Apps and tools (opened there).
  */
-export const TOPIC_LINKS: Partial<Record<TopicId, { href: string; section?: SettingsSection; item?: SettingsItem }>> = {
+export const TOPIC_LINKS: Partial<Record<TopicId, TopicLink | readonly TopicLink[]>> = {
   agents: { href: settingsHref('overview'), section: 'overview' },
   chat: { href: hashFor({ page: 'new' }) },
   team: { href: itemHref('jobs'), item: 'jobs' },
@@ -18,8 +24,11 @@ export const TOPIC_LINKS: Partial<Record<TopicId, { href: string; section?: Sett
   automations: { href: hashFor({ page: 'schedule' }) },
   apps: { href: settingsHref('apps'), section: 'apps' },
   computer: { href: itemHref('computer'), item: 'computer' },
-  limits: { href: settingsHref('limits'), section: 'limits' },
   labs: { href: settingsHref('labs'), section: 'labs' },
+  customize: [
+    { href: settingsHref('tools'), section: 'tools' },
+    { href: settingsHref('limits'), section: 'limits' },
+  ],
 };
 
 /**
@@ -65,7 +74,9 @@ export function Onboarding({ onClose }: { onClose: () => void }) {
   const list = useRef<HTMLOListElement>(null);
   const step = TOUR_STEPS[i]!;
   const text = t.tour.steps[i]!;
-  const link = TOPIC_LINKS[step.id];
+  const rawLink = TOPIC_LINKS[step.id];
+  const links: readonly TopicLink[] = rawLink ? (Array.isArray(rawLink) ? rawLink : [rawLink]) : [];
+  const actions: readonly string[] = text.action ? (Array.isArray(text.action) ? text.action : [text.action]) : [];
   const last = i === TOUR_STEPS.length - 1;
   const readCount = TOUR_STEPS.filter((s) => isRead(state, s.id)).length;
 
@@ -180,18 +191,21 @@ export function Onboarding({ onClose }: { onClose: () => void }) {
               <p>{text.body}</p>
             </div>
             <div className={`tour-foot ${scrolls ? 'scrolls' : ''}`}>
-              {link && text.action && (
-                <a
-                  className="ghost small-button tour-go"
-                  href={link.href}
-                  onClick={() => {
-                    if (link.item) revealItem(link.item);
-                    else if (link.section) scrollToSection(link.section);
-                    onClose();
-                  }}
-                >
-                  {text.action}
-                </a>
+              {links.map((link, n) =>
+                actions[n] ? (
+                  <a
+                    key={link.href}
+                    className="ghost small-button tour-go"
+                    href={link.href}
+                    onClick={() => {
+                      if (link.item) revealItem(link.item);
+                      else if (link.section) scrollToSection(link.section);
+                      onClose();
+                    }}
+                  >
+                    {actions[n]}
+                  </a>
+                ) : null,
               )}
               <button ref={primary} type="button" className="primary small-button" onClick={() => (last ? onClose() : show(i + 1))}>
                 {last ? t.tour.done : t.tour.next}

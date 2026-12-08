@@ -4783,16 +4783,16 @@ export const zhTW = {
         action: '安裝 Cua',
       },
       {
-        title: '客製化執行設定',
-        body: '在設定中直接調整團隊人數、自動組隊上限、回合逾時、檢查自動修正次數與背景工作上限。儲存後立即生效，不必重新啟動伺服器，也能隨時還原預設。',
-        action: '開啟執行上限設定',
-      },
-      {
         title: '實驗室',
         body: '可以試用 CodeAct 讓成員寫程式呼叫工具、RLM 分段閱讀長文，或透過 ollaya 一鍵啟用開源 System 1 決策模型（Laya / Winnow）加速路由與審核，不影響回答品質。所有實驗功能預設關閉。',
         action: '開啟實驗室',
       },
-    ] as { title: string; body: string; action?: string }[],
+      {
+        title: '客製化設定',
+        body: '在「設定 → 進階」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查），並即時調整團隊人數、自動組隊、回合逾時、自動修正與背景工作上限，不必重啟伺服器。',
+        action: ['開啟工具庫', '開啟執行上限與環境參數'],
+      },
+    ] as { title: string; body: string; action?: string | readonly string[] }[],
   },
   meeting: {
     headButton: '會議',

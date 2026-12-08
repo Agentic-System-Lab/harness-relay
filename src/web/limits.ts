@@ -27,14 +27,17 @@ const same = (a: ServerLimits, b: ServerLimits) => (Object.keys(DEFAULT_LIMITS) 
 export function limitsStore(load: () => Promise<ServerLimits>): LimitsStore {
   let limits = DEFAULT_LIMITS;
   let asking = false;
+  // Incremented by `set()` so an older in-flight `refresh()` never overwrites freshly saved limits.
+  let version = 0;
   const listeners = new Set<() => void>();
   const refresh = () => {
     if (asking) return;
     asking = true;
+    const seen = version;
     load().then(
       (l) => {
         asking = false;
-        if (same(l, limits)) return;
+        if (seen !== version || same(l, limits)) return;
         limits = l;
         listeners.forEach((f) => f());
       },
@@ -55,6 +58,7 @@ export function limitsStore(load: () => Promise<ServerLimits>): LimitsStore {
       if (listeners.size) refresh();
     },
     set(next: ServerLimits) {
+      version += 1;
       if (same(next, limits)) return;
       limits = next;
       listeners.forEach((f) => f());

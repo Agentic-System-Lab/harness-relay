@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
+import { runners } from '../src/server/agents';
+import { claudeBackgroundHoldMs, claudeFeatureEnv } from '../src/server/agents/claude';
 import { codexConfig } from '../src/server/agents/codex';
-import { turnTimeoutMs } from '../src/server/agents/types';
+import { turnTimeoutMs, type RunOptions } from '../src/server/agents/types';
+import { pushTtlS } from '../src/server/alerts';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { buildChecksPrompt } from '../src/server/checksDraft';
 import { openDatabase } from '../src/server/db';
@@ -60,7 +63,7 @@ function makeApp(opts: { limits?: typeof DEFAULT_LIMITS; envLimits?: Partial<typ
   });
   const signIn = auth.redeem(auth.createCode(60_000).code, 'Runtime limits test')!;
   const cookie = `${SESSION_COOKIE}=${signIn.cookie}`;
-  const req = (method: string, path: string, body?: unknown) =>
+  const req = (method: string, path: string, body?: unknown, lang: 'en' | 'zh-TW' = 'en') =>
     app.request(path, {
       method,
       headers: {
@@ -68,7 +71,7 @@ function makeApp(opts: { limits?: typeof DEFAULT_LIMITS; envLimits?: Partial<typ
         Origin: 'http://127.0.0.1:8787',
         Cookie: cookie,
         'x-relay-key': signIn.key,
-        'X-Relay-Lang': 'en',
+        'X-Relay-Lang': lang,
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -147,6 +150,31 @@ describe('SettingsStore runtime limits', () => {
 
     // Nothing invalid was written before that.
     expect(settings.limitsView().saved).toEqual({ maxTeamAgents: 3 });
+
+    // Lowering maxTeamAgents below a saved maxAutoTeamAgents is rejected.
+    expect('error' in settings.setLimits({ maxTeamAgents: 6, maxAutoTeamAgents: 4 })).toBe(false);
+    withLang('en', () => {
+      expect(settings.setLimits({ maxTeamAgents: 3 })).toEqual({ error: expect.stringContaining('Auto-team member limit (4)') });
+    });
+
+    // Clearing a saved key (null) that would create a cross-limit conflict against env/saved values is rejected without mutating DB.
+    const envWithJobs = { ...DEFAULT_LIMITS, jobsPerChat: 4, jobsRunning: 6 };
+    const envJobsSet = { jobsPerChat: 4, jobsRunning: 6 };
+    expect('error' in settings.setLimits({ jobsPerChat: 1, jobsRunning: 2 }, envWithJobs, envJobsSet)).toBe(false);
+    withLang('en', () => {
+      expect(settings.setLimits({ jobsPerChat: null }, envWithJobs, envJobsSet)).toEqual({
+        error: expect.stringContaining('Background jobs per chat (4)'),
+      });
+    });
+    expect(settings.limitsView(envWithJobs, envJobsSet).saved.jobsPerChat).toBe(1);
+
+    // Malformed or out-of-range JSON already persisted in app_settings ('limits') is gracefully ignored.
+    db.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('limits', ?)`).run('not-json');
+    expect(settings.limitsView().saved).toEqual({});
+    db.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('limits', ?)`).run(
+      JSON.stringify({ maxTeamAgents: 999, checkAutoFixes: 5, bogus: 2 }),
+    );
+    expect(settings.limitsView().saved).toEqual({ checkAutoFixes: 5 });
     db.close();
   });
 });
@@ -194,23 +222,34 @@ describe('HTTP API /api/settings/limits and live enforcement', () => {
         settings: { cwd: dir, permission: 'read-only', mode: 'roundtable', rounds: 1, maxHops: 4 },
       });
       expect(convRes.ok).toBe(true);
+      const createdConv = (await convRes.json()) as Conversation;
+
+      // PATCH /api/conversations/:id also enforces live maxTeamAgents (4 allowed, 5 refused).
+      const four = ['A', 'B', 'C', 'D'].map((name) => ({ name, provider: 'claude', role: '' }));
+      const five = ['A', 'B', 'C', 'D', 'E'].map((name) => ({ name, provider: 'claude', role: '' }));
+      expect((await req('PATCH', `/api/conversations/${createdConv.id}`, { agents: four })).ok).toBe(true);
+      expect((await req('PATCH', `/api/conversations/${createdConv.id}`, { agents: five })).status).toBe(400);
 
       // Adding a 2nd extra account (3 total including default) now succeeds; 4th is refused (409).
       expect((await req('POST', '/api/settings/providers/grok/accounts', { label: 'Work' })).ok).toBe(true);
       expect((await req('POST', '/api/settings/providers/grok/accounts', { label: 'Side' })).ok).toBe(true);
       expect((await req('POST', '/api/settings/providers/grok/accounts', { label: 'Fourth' })).status).toBe(409);
 
-      // Invalid payload returns 400.
+      // Invalid payload returns 400 (and respects X-Relay-Lang: zh-TW).
       expect((await req('PUT', '/api/settings/limits', { jobsPerChat: 10, jobsRunning: 2 })).status).toBe(400);
       expect((await req('PUT', '/api/settings/limits', ['bad'])).status).toBe(400);
+      const zhErr = await req('PUT', '/api/settings/limits', { jobsPerChat: 10, jobsRunning: 2 }, 'zh-TW');
+      expect(zhErr.status).toBe(400);
+      expect(((await zhErr.json()) as { error: string }).error).toContain('每個對話同時執行的背景工作數（10）');
 
-      // Reset maxTeamAgents back to env value (2) -> 3 members refused again immediately.
+      // Reset maxTeamAgents back to env value (2) -> 3 members refused again immediately on presets and PATCH.
       const reset = await req('PUT', '/api/settings/limits', { maxTeamAgents: null, maxAutoTeamAgents: null });
       expect(reset.status).toBe(200);
       const afterReset = (await reset.json()) as LimitsSettingsView;
       expect(afterReset.effective.maxTeamAgents).toBe(2);
       expect(afterReset.sources.maxTeamAgents).toBe('env');
       expect((await req('POST', '/api/presets', { name: 'Too big again', agents: three })).status).toBe(400);
+      expect((await req('PATCH', `/api/conversations/${createdConv.id}`, { agents: three })).status).toBe(400);
     } finally {
       db.close();
     }
@@ -303,6 +342,58 @@ describe('dynamic runtime consumers', () => {
       180_000,
     ) as { mcp_servers?: Record<string, { tool_timeout_sec?: number }> };
     expect(cfg.mcp_servers?.[GATEWAY_SERVER_NAME]?.tool_timeout_sec).toBe(180);
+
+    // Claude workflows feature env & hold time and Web Push TTL honor dynamic turnTimeoutMs.
+    expect(claudeFeatureEnv(['workflows'], 600_000).CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe('480000');
+    expect(claudeBackgroundHoldMs(['workflows'], 600_000)).toBe(480_000);
+    expect(pushTtlS(true, 48 * 3600 * 1000)).toBe(48 * 3600);
+  });
+
+  it('passes live turnTimeoutMinutes from SettingsStore into Orchestrator runner turns', async () => {
+    const { dir, db } = tempDb();
+    const seenTimeouts: Array<number | undefined> = [];
+    const spy = vi.spyOn(runners.claude, 'run').mockImplementation(async (o: RunOptions) => {
+      seenTimeouts.push(o.timeoutMs);
+      o.onEvent({ type: 'text', text: 'Done' });
+      return {};
+    });
+    try {
+      const settings = new SettingsStore(db);
+      const store = new Store(db);
+      const hub = new Hub();
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const conv: Conversation = {
+        id: 'timeout-live-conv',
+        title: 'Timeout live test',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Helper' }],
+        settings: { cwd: dir, permission: 'read-only', mode: 'roundtable', rounds: 1, maxHops: 4 },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      store.create(conv);
+
+      const waitIdle = async () => {
+        for (let i = 0; i < 100 && orchestrator.isRunning(conv.id); i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      };
+
+      settings.setLimits({ turnTimeoutMinutes: 15 });
+      await orchestrator.send(conv.id, 'First turn');
+      await waitIdle();
+
+      settings.setLimits({ turnTimeoutMinutes: 45 });
+      await orchestrator.send(conv.id, 'Second turn');
+      await waitIdle();
+
+      expect(seenTimeouts).toEqual([15 * 60_000, 45 * 60_000]);
+    } finally {
+      spy.mockRestore();
+      db.close();
+    }
   });
 });
 
@@ -361,16 +452,29 @@ describe('UI runtime limits helpers and store push', () => {
     expect(SERVER_LIMIT_KEYS).toHaveLength(Object.keys(SERVER_LIMIT_SPECS).length);
   });
 
-  it('pushes updated limits immediately to useLimits() subscribers via store.set()', () => {
-    const store = limitsStore(async () => DEFAULT_LIMITS);
+  it('pushes updated limits immediately to useLimits() subscribers and ignores stale in-flight refreshes', async () => {
+    let resolveLoad: ((value: typeof DEFAULT_LIMITS) => void) | undefined;
+    const store = limitsStore(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
     const heard = vi.fn();
     const off = store.subscribe(heard);
+    // While the initial GET /api/limits is still in flight, user saves new limits via set().
     store.set({ ...DEFAULT_LIMITS, maxTeamAgents: 20, checkAutoFixes: 8 });
     expect(store.get().maxTeamAgents).toBe(20);
     expect(store.get().checkAutoFixes).toBe(8);
     expect(heard).toHaveBeenCalledTimes(1);
     // Setting identical limits does not fire listeners again.
     store.set({ ...DEFAULT_LIMITS, maxTeamAgents: 20, checkAutoFixes: 8 });
+    expect(heard).toHaveBeenCalledTimes(1);
+    // Stale in-flight refresh resolving later must NOT overwrite the freshly saved limits.
+    resolveLoad!({ ...DEFAULT_LIMITS, maxTeamAgents: 8, checkAutoFixes: 3 });
+    await Promise.resolve();
+    expect(store.get().maxTeamAgents).toBe(20);
+    expect(store.get().checkAutoFixes).toBe(8);
     expect(heard).toHaveBeenCalledTimes(1);
     off();
   });

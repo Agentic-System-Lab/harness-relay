@@ -8,7 +8,6 @@ import {
   parseCliSubModel,
   SUB_MODEL_CLIS,
   type MailServer,
-  type ServerLimitKey,
   type ServerLimits,
 } from '../shared/types';
 
@@ -268,10 +267,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     problems.push('RELAY_RLM needs run_code: leave RELAY_RUN_CODE unset, or set it to on.');
 
   const maxTeamAgents = whole('RELAY_MAX_TEAM_AGENTS', DEFAULT_LIMITS.maxTeamAgents);
+  const autoProblemsBefore = problems.length;
   const maxAutoTeamAgents = whole('RELAY_MAX_AUTO_TEAM_AGENTS', DEFAULT_LIMITS.maxAutoTeamAgents);
-  // Only refuse an auto-team limit above the team limit when RELAY_MAX_AUTO_TEAM_AGENTS was explicitly set:
-  // lowering RELAY_MAX_TEAM_AGENTS alone still lets the lead cap its auto-team at maxTeamAgents.
-  if (env.RELAY_MAX_AUTO_TEAM_AGENTS?.trim() && maxAutoTeamAgents > maxTeamAgents)
+  // Only refuse an auto-team limit above the team limit when RELAY_MAX_AUTO_TEAM_AGENTS was explicitly set
+  // and parsed cleanly: lowering RELAY_MAX_TEAM_AGENTS alone still lets the lead cap its auto-team at maxTeamAgents.
+  if (env.RELAY_MAX_AUTO_TEAM_AGENTS?.trim() && problems.length === autoProblemsBefore && maxAutoTeamAgents > maxTeamAgents)
     problems.push(
       `RELAY_MAX_AUTO_TEAM_AGENTS=${maxAutoTeamAgents} is more than the members a team may have (RELAY_MAX_TEAM_AGENTS=${maxTeamAgents}): raise that too, or lower it.`,
     );
@@ -350,6 +350,3 @@ export const CONFIG: ServerConfig = read.config;
 export const ENV_LIMITS: Partial<ServerLimits> = readEnvLimits();
 /** What in this server's environment is not valid; the server does not start while there is any. */
 export const CONFIG_PROBLEMS: readonly string[] = read.problems;
-
-/** Unused type import guard for future callers. */
-export type { ServerLimitKey };
