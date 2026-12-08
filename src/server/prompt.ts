@@ -6,6 +6,7 @@ import {
   HANDOFF_LIMITS,
   HOOK_PROVIDERS,
   INTERACTIVE_LIMITS,
+  LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
   TEAM_WORKTREE,
   TRACKING_LIMITS,
@@ -722,12 +723,18 @@ export function buildBriefing(
   checkAutoFixes?: number,
 ): string {
   const { settings, agents } = conv;
+  const isLead = agent.id === LEAD_SKILL_AGENT_ID;
   const order = agents.map((a) => `@${a.name}`).join(' → ');
-  const team = agents
+  const members = agents
     .map((a) => `- @${a.name} (${PROVIDER_LABEL[a.provider]})${a.id === agent.id ? ' — this is you' : ''}: ${roleSummary(a.role)}`)
     .join('\n');
+  const leadLine = `- ${agent.name} (${PROVIDER_LABEL[agent.provider]}) — this is you: ${roleSummary(agent.role)}`;
+  const team = isLead ? [leadLine, members].filter(Boolean).join('\n') : members;
+  const who = isLead
+    ? `You are ${agent.name}, the lead member in "Harness Relay"`
+    : `You are @${agent.name}, one of several AI agents in "Harness Relay"`;
 
-  return `You are @${agent.name}, one of several AI agents in "Harness Relay", a task assistant where a human user works together with multiple AI agents (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi) in a group chat. Each agent is a separate program with its own tools and memory; you only learn what others did through the chat. Topics are not limited to programming — answer whatever the user brings, within your role.
+  return `${who}, a task assistant where a human user works together with multiple AI agents (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi) in a group chat. Each agent is a separate program with its own tools and memory; you only learn what others did through the chat. Topics are not limited to programming — answer whatever the user brings, within your role.
 
 # Your role
 ${agent.role.trim() || 'General-purpose assistant.'}
@@ -1004,10 +1011,12 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
     const picked = textPart?.skill;
     // Several: who uses each, so that each member knows which are its own (it is told how to use those).
     const used = textPart?.skills?.filter((u) => u.agentName) ?? [];
+    const skillFor = (agentId: string | undefined, agentName: string) =>
+      agentId === LEAD_SKILL_AGENT_ID ? dataAttr(agentName) : `@${dataAttr(agentName)}`;
     const skill = picked
-      ? ` skill="${dataAttr(picked.name)}" for="@${dataAttr(picked.agentName)}"`
+      ? ` skill="${dataAttr(picked.name)}" for="${skillFor(picked.agentId, picked.agentName)}"`
       : used.length
-        ? ` skills="${dataAttr(used.map((u) => `${u.name} for @${u.agentName}`).join(', '))}"`
+        ? ` skills="${dataAttr(used.map((u) => `${u.name} for ${skillFor(u.agentId, u.agentName!)}`).join(', '))}"`
         : '';
     return `<message from="user"${via}${skill}>\n${[forwardText(m), uiResponse, attachmentList(conv, m), event].filter(Boolean).join('\n\n')}\n</message>`;
   }
@@ -1015,7 +1024,8 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
   const status = m.status === 'error' ? ' status="failed"' : m.status === 'aborted' ? ' status="stopped"' : '';
   // A [PASS] still reports the files its turn changed, and what it saved or did in its task group.
   const body = m.passed ? PASS_TOKEN + changeLog(m) + memorySaved(savedNotes(m)) + taskDone(m) : forwardText(m);
-  return `<message from="@${from}"${via}${status}>\n${body}\n</message>`;
+  const fromAttr = m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID ? from : `@${from}`;
+  return `<message from="${fromAttr}"${via}${status}>\n${body}\n</message>`;
 }
 
 const RULE_NAME: Record<ChecksResult['outcomes'][number]['rule'], string> = {
@@ -1176,25 +1186,26 @@ export function buildTurnPrompt(
   const answered = `You asked the user a question and their reply is among the messages above${
     notTheirs.length ? ` (one marked ${notTheirs.join(' or ')} is not their reply)` : ''
   }: now give your full answer, adjusted to it.`;
+  const address = agent.id === LEAD_SKILL_AGENT_ID ? agent.name : `@${agent.name}`;
   if (turn.followUp !== undefined) {
-    cue = `It's your turn, @${agent.name}. The user is following up on your reply. Answer directly.`;
+    cue = `It's your turn, ${address}. The user is following up on your reply. Answer directly.`;
     if (turn.followUp) cue += `\nExcerpt of your earlier reply: ${JSON.stringify(turn.followUp)}`;
     if (turn.answered) cue += ' ' + answered;
   } else if (turn.direct) {
     // A skill the user picked for this member: it answers alone, and the floor returns to the user.
-    cue = `It's your turn, @${agent.name}. The user asked you alone, with the skill they picked: answer directly; no teammate speaks after you.`;
+    cue = `It's your turn, ${address}. The user asked you alone, with the skill they picked: answer directly; no teammate speaks after you.`;
     if (turn.answered) cue += ' ' + answered;
   } else if (turn.answered) {
-    cue = `It's your turn, @${agent.name}. ${answered}`;
+    cue = `It's your turn, ${address}. ${answered}`;
     if (turn.mode === 'relay') cue += ' Mention a teammate to hand off; otherwise the floor returns to the user.';
   } else if (turn.mode === 'relay') {
     const by = turn.handedBy ? `@${turn.handedBy} handed the floor to you.` : 'The user is addressing you.';
-    cue = `${by} It's your turn, @${agent.name}. Mention a teammate to hand off; otherwise the floor returns to the user.`;
+    cue = `${by} It's your turn, ${address}. Mention a teammate to hand off; otherwise the floor returns to the user.`;
     if (turn.hopsLeft !== undefined && turn.hopsLeft <= 2) cue += ` (Only ${turn.hopsLeft} handoff(s) left — wrap up soon.)`;
   } else {
     const label = turn.mode === 'roundtable' ? 'Roundtable' : 'Parallel';
     const roundText = turn.rounds > 1 ? ` round ${turn.round}/${turn.rounds}` : '';
-    cue = `${label}${roundText}: it's your turn, @${agent.name}.`;
+    cue = `${label}${roundText}: it's your turn, ${address}.`;
     if (turn.round > 1) cue += ` Reply with ${PASS_TOKEN} if you have nothing new to add.`;
   }
   const notes = turn.notes?.length ? `\n\n${turn.notes.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';

@@ -564,19 +564,17 @@ export interface SkillView {
 
 /**
  * Where a skill in the message box's `/` menu comes from: `builtin`, Harness Relay's own (the doctor,
- * for every CLI); `library`, the tool library's (`SkillView`), as the agent gets it; `cli`, one its CLI
- * loads by itself (`NativeSkill`), as Harness Relay's runs leave it.
+ * for the configured lead member only); `library`, the tool library's (`SkillView`), as the agent gets
+ * it; `cli`, one its CLI loads by itself (`NativeSkill`), as Harness Relay's runs leave it.
  */
 export type SkillSource = 'builtin' | 'library' | 'cli';
 
 /** Harness Relay's own skill: it walks the user through leaving out what the agents need not load. */
 export const DOCTOR_SKILL = 'harness-relay-doctor';
 
-/**
- * The menu's limits: a skill's name at most `name` characters (as the tool library reads one), its
- * description sent at most `description` (the menu cuts it shorter, `menuDescription`), at most `perAgent`
- * skills of an agent.
- */
+/** Synthetic agent id for the configured lead member when running a built-in skill outside the team. */
+export const LEAD_SKILL_AGENT_ID = '__lead__';
+
 /**
  * The `/` menu's limits: a skill's name and description, a row's description as the menu shows it, the skills
  * listed for each agent, and the skills one message may be sent with (`perMessage`: one goes to its member
@@ -592,21 +590,24 @@ export interface SkillOption {
 }
 
 /**
- * The skills of one agent the message is for: a member of the team (`agentId`), or, in a chat with no team
- * yet, a CLI the lead agent could choose (no `agentId`: picking one of its skills makes it the chat's member).
- * `unknown`: its CLI could not say what it loads by itself (it did not answer in time, or could not be asked),
- * so only the other skills are listed.
+ * The skills of one agent the message is for: the configured lead member (`lead: true`, for built-in skills
+ * in a chat with a team), a member of the team (`agentId`), or, in a chat with no team yet, a CLI the lead
+ * agent could choose (no `agentId`: picking one of its skills makes it the chat's member, or runs the lead
+ * member directly for a built-in skill). `unknown`: its CLI could not say what it loads by itself (it did not
+ * answer in time, or could not be asked), so only the other skills are listed.
  */
 export interface SkillMenuGroup {
   agentId?: string;
   provider: Provider;
-  /** The member's name, or the CLI's. */
+  /** The member's name, or the CLI's (or the lead member's label for built-in skills). */
   name: string;
   skills: SkillOption[];
   unknown?: 'late' | 'failed';
+  /** True when this group represents the configured lead member (built-in skills), not a team member. */
+  lead?: true;
 }
 
-/** The `/` menu of a conversation: its agents' skills, the built-in one first in each. */
+/** The `/` menu of a conversation: the lead member's built-in skills and each agent's own skills. */
 export interface SkillMenu {
   groups: SkillMenuGroup[];
 }
@@ -2844,7 +2845,7 @@ export type MessagePart =
       type: 'text';
       text: string;
       /** The source reply and the recipient's name at the time this user follow-up was sent. */
-      followUp?: { replyId: string; name: string };
+      followUp?: { replyId: string; name: string; lead?: true };
       /** The skill the user picked for this message (`/name`), and the agent it went to. */
       skill?: SkillInvocation;
       /**

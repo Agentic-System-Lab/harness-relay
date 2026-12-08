@@ -437,7 +437,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text_end' });
         return { costUsd: 0.01, sessionId: 'lead-session', ...('lead' in fake.structured ? { structured: fake.structured.lead } : {}) };
       }
-      const name = /You are @(\w+)/.exec(o.systemPrompt)![1]!;
+      const name = (/You are @(\w+)/.exec(o.systemPrompt) ?? /You are ([^,]+), the lead member/.exec(o.systemPrompt))![1]!;
       calls.push({
         name,
         sessionId: o.sessionId,

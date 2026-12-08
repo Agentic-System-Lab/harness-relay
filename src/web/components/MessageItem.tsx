@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
+  LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
   isFolderAttachment,
   isInlineImage,
@@ -1664,7 +1665,8 @@ function UserMessage({
   onResend: Props['onResend'];
 }) {
   const t = useT();
-  const followUpName = msg.parts.find((p) => p.type === 'text')?.followUp?.name;
+  const followUp = msg.parts.find((p) => p.type === 'text')?.followUp;
+  const followUpName = followUp?.name;
   const skill = msg.parts.find((p) => p.type === 'text')?.skill;
   // Several skills: each with the member that used it (once the team is known), or none on its CLI.
   const skills = msg.parts.find((p) => p.type === 'text')?.skills;
@@ -1701,11 +1703,19 @@ function UserMessage({
               <PencilIcon size={16} />
             </button>
           )}
-          {followUpName && <span className="queued-tag">{t.composer.memberRoute(followUpName)}</span>}
-          {skill && <span className="queued-tag skill-tag">{t.composer.skills.tag(skill.name, `@${skill.agentName}`)}</span>}
+          {followUpName && <span className="queued-tag">{t.composer.memberRoute(followUpName, Boolean(followUp?.lead))}</span>}
+          {skill && (
+            <span className="queued-tag skill-tag">
+              {t.composer.skills.tag(skill.name, skill.agentId === LEAD_SKILL_AGENT_ID ? skill.agentName : `@${skill.agentName}`)}
+            </span>
+          )}
           {skills?.map((u) => (
             <span key={u.name} className="queued-tag skill-tag">
-              {u.unused ? t.composer.skills.unused(u.name) : u.agentName ? t.composer.skills.tag(u.name, `@${u.agentName}`) : `/${u.name}`}
+              {u.unused
+                ? t.composer.skills.unused(u.name)
+                : u.agentName
+                  ? t.composer.skills.tag(u.name, u.agentId === LEAD_SKILL_AGENT_ID ? u.agentName : `@${u.agentName}`)
+                  : `/${u.name}`}
             </span>
           ))}
           {/* Last, so the tag sits at the right edge under the bubble: copy and edit only turn transparent off hover and still take their space. */}
@@ -2035,7 +2045,8 @@ function AgentMessage({
   const marked = marks?.highlights.length ?? 0;
   const m = msg.meta;
   const copyable = !msg.passed && messageText(msg).length > 0;
-  const followUpLabel = onFollowUp && t.message.followUp(agents.find((a) => a.id === agentId)?.name ?? name);
+  const isLead = agentId === LEAD_SKILL_AGENT_ID;
+  const followUpLabel = onFollowUp && t.message.followUp(agents.find((a) => a.id === agentId)?.name ?? name, isLead);
 
   return (
     <div
@@ -2046,7 +2057,7 @@ function AgentMessage({
       <span className="avatar">{initials(name)}</span>
       <div className="msg-body" ref={body}>
         <div className="msg-head">
-          <strong>@{name}</strong>
+          <strong>{isLead ? name : `@${name}`}</strong>
           <span className="provider-tag">{PROVIDER_LABEL[provider]}</span>
           {m?.round && showRound && <span className="round-tag">{t.message.round(m.round)}</span>}
           {live && <span className="live-tag">{t.message.live}</span>}

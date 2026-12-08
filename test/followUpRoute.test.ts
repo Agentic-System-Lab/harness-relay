@@ -34,13 +34,17 @@ describe('who answers a follow-up, before it is sent', () => {
     });
 
   it('goes to the member who answered the last question alone, and says so', () => {
-    expect(route([reply('r1', claude)])).toEqual({ to: 'member', name: 'Claude', send: 'r1' });
+    expect(route([reply('r1', claude)])).toEqual({ to: 'member', name: 'Claude', agentId: 'claude', send: 'r1' });
     // Several replies of the same member: their latest one.
-    expect(route([reply('r1', claude), reply('r2', claude)])).toEqual({ to: 'member', name: 'Claude', send: 'r2' });
+    expect(route([reply('r1', claude), reply('r2', claude)])).toEqual({ to: 'member', name: 'Claude', agentId: 'claude', send: 'r2' });
   });
 
   it('asks the whole team when the user says so, keeping the member to go back to', () => {
-    expect(route([reply('r1', claude)], { choice: 'team' })).toEqual({ to: 'team', send: 'team', back: { id: 'r1', name: 'Claude' } });
+    expect(route([reply('r1', claude)], { choice: 'team' })).toEqual({
+      to: 'team',
+      send: 'team',
+      back: { id: 'r1', name: 'Claude', agentId: 'claude' },
+    });
     // Several members answered: nobody to go back to.
     expect(route([reply('r1', claude), reply('r2', codex)], { choice: 'team' })).toEqual({ to: 'team', send: 'team' });
   });
@@ -57,7 +61,7 @@ describe('who answers a follow-up, before it is sent', () => {
     const both = [reply('r1', claude), reply('r2', codex)];
     expect(route(both)).toEqual({ to: 'team' });
     // Inferred: shown, and left to the server, which infers the same from the same replies.
-    expect(route(both, { inferred: both[1] })).toEqual({ to: 'member', name: 'Codex' });
+    expect(route(both, { inferred: both[1] })).toEqual({ to: 'member', name: 'Codex', agentId: 'codex' });
   });
 
   it('goes to the team when the words ask the whole team or start a new task, though one member answered alone', () => {
@@ -72,7 +76,7 @@ describe('who answers a follow-up, before it is sent', () => {
     }
     for (const text of ['What about the second point?', '剛才說的那個錯誤是什麼？', 'Why?']) expect(asksTeam(text), text).toBe(false);
     // Left to the server, which decides the same from the same words; the member stays one click away.
-    expect(route([reply('r1', claude)], { team: true })).toEqual({ to: 'team', back: { id: 'r1', name: 'Claude' } });
+    expect(route([reply('r1', claude)], { team: true })).toEqual({ to: 'team', back: { id: 'r1', name: 'Claude', agentId: 'claude' } });
     // A reply the user picked still wins.
     expect(route([reply('r1', claude)], { team: true, choice: 'r1', choiceName: 'Claude' })).toEqual({
       to: 'member',

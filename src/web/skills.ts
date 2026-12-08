@@ -86,14 +86,20 @@ export function truncate(text: string, max: number = SKILL_MENU_LIMITS.menuDescr
 }
 
 /**
- * The groups a message is for: the members it @mentions, else the member a follow-up goes to, else all of them.
- * (A chat with no team has no member to name: all of its CLIs.)
+ * The groups a message is for: the members it @mentions (their skills alone), else the member a follow-up goes
+ * to alongside the lead member's built-in group, else all of them. (A chat with no team has no member to name:
+ * all of its CLIs.)
  */
 export function targetGroups(groups: readonly SkillMenuGroup[], mentioned: readonly string[], routed?: string): SkillMenuGroup[] {
-  const ids = mentioned.length ? mentioned : routed ? [routed] : [];
-  if (!ids.length) return [...groups];
-  const picked = groups.filter((g) => g.agentId && ids.includes(g.agentId));
-  return picked.length ? picked : [...groups];
+  if (mentioned.length) {
+    const picked = groups.filter((g) => g.agentId && !g.lead && mentioned.includes(g.agentId));
+    return picked.length ? picked : [...groups];
+  }
+  if (routed) {
+    const picked = groups.filter((g) => g.lead || (g.agentId && g.agentId === routed));
+    return picked.length ? picked : [...groups];
+  }
+  return [...groups];
 }
 
 /**

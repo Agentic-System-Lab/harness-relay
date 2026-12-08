@@ -969,12 +969,18 @@ Whichever you pick, add to it "skills": [{"skill": "<skill name>", "member": "<t
  * team needs for them. Their names are the user's menu's, kept as data.
  */
 function skillsForLead(skills: readonly SkillUse[]): string {
+  const builtin = skills.filter((s) => s.source === 'builtin');
+  const team = skills.filter((s) => s.source !== 'builtin');
+  const builtinNote = builtin.length
+    ? `Harness Relay's built-in skill${builtin.length > 1 ? 's' : ''} (${builtin.map((s) => dataAttr(s.name)).join(', ')}) always run${builtin.length > 1 ? '' : 's'} on the lead member directly, so the team does not need a member for ${builtin.length > 1 ? 'them' : 'it'} and you do not list ${builtin.length > 1 ? 'them' : 'it'} in "skills".\n\n`
+    : '';
+  if (!team.length) return builtinNote;
   // The member whose list the user picked it from, when it was picked in a chat with a team: a hint, not a rule.
   // Names on one line with no angle bracket: nothing in them can close the block.
-  const lines = skills
+  const lines = team
     .map((s) => `- ${dataAttr(s.name)} (${s.provider})${s.agentName ? ` picked from @${dataAttr(s.agentName)}'s skills` : ''}`)
     .join('\n');
-  return `The user picked these skills for the question with \`/\`, each one of a coding agent:
+  return `${builtinNote}The user picked these skills for the question with \`/\`, each one of a coding agent:
 <skills>
 ${lines}
 </skills>
@@ -984,9 +990,10 @@ Every one of them must be used by a member on its coding agent: keep a team, use
 }
 
 /**
- * Which member uses each skill (`PlanSkill`), from the lead's answer: one entry for each skill the user picked
- * that names a member of the team on the skill's coding agent; a skill it gave none (or one on another agent) is
- * left out, and given to the team's first member on its agent once the team answers (`assignSkills()`). Pure.
+ * Which member uses each skill (`PlanSkill`), from the lead's answer: one entry for each non-builtin skill
+ * the user picked that names a member of the team on the skill's coding agent; a skill it gave none (or one
+ * on another agent) is left out, and given to the team's first member on its agent once the team answers
+ * (`assignSkills()`). Built-in skills always stay on the lead member directly. Pure.
  */
 export function skillsForPlan(
   raw: unknown,
@@ -996,6 +1003,7 @@ export function skillsForPlan(
   if (!Array.isArray(raw)) return [];
   const out: PlanSkill[] = [];
   for (const s of skills) {
+    if (s.source === 'builtin') continue;
     const entry = raw.find(
       (e): e is { skill: string; member: string } =>
         Boolean(e) &&

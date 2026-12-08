@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { doctorReport, doctorSection, skillSection, tokensOf, type DoctorCli } from '../src/server/doctor';
-import { cliSkillOptions, isDoctor, skillGroup } from '../src/server/skillMenu';
-import { DOCTOR_SKILL, SKILL_MENU_LIMITS, type SkillMenuGroup } from '../src/shared/types';
-import { assignSkills, scheduleSkillsDesign, skillOf, skillRequestOf, skillsOf, typedSkills } from '../src/shared/skills';
+import { cliSkillOptions, isDoctor, leadSkillGroup, skillGroup } from '../src/server/skillMenu';
+import { DOCTOR_SKILL, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, type ChatMessage, type SkillMenuGroup } from '../src/shared/types';
+import { assignSkills, leadOnlySkills, scheduleSkillsDesign, skillOf, skillRequestOf, skillsOf, typedSkills } from '../src/shared/skills';
+import { followUpSource, followUpSources } from '../src/shared/followUp';
+import { memberStates } from '../src/web/chat';
 import { skillsForPlan } from '../src/server/planner';
 import { validSkillRequests, validateSchedule } from '../src/server/validate';
 import {
@@ -121,12 +123,16 @@ describe('the / menu (web)', () => {
     expect(skillRows(groups, 'zzz')).toEqual([]);
   });
 
-  it('lists only the skills of the members the message is for', () => {
-    const groups = [group({ agentId: 'a', name: 'Alice' }), group({ agentId: 'b', name: 'Bob' })];
+  it('lists only the skills of the members the message is for, keeping the lead built-in group on follow-up but not on explicit @mention', () => {
+    const lead = group({ agentId: LEAD_SKILL_AGENT_ID, name: 'Lead member', lead: true });
+    const groups = [lead, group({ agentId: 'a', name: 'Alice' }), group({ agentId: 'b', name: 'Bob' })];
+    // Explicit @mention: only that member's skills (lead built-in group excluded).
     expect(targetGroups(groups, ['b']).map((g) => g.name)).toEqual(['Bob']);
-    expect(targetGroups(groups, [], 'a').map((g) => g.name)).toEqual(['Alice']);
     expect(targetGroups(groups, ['b'], 'a').map((g) => g.name)).toEqual(['Bob']);
-    expect(targetGroups(groups, []).map((g) => g.name)).toEqual(['Alice', 'Bob']);
+    // Default follow-up route: keeps the lead built-in group alongside the routed member.
+    expect(targetGroups(groups, [], 'a').map((g) => g.name)).toEqual(['Lead member', 'Alice']);
+    expect(targetGroups(groups, [], LEAD_SKILL_AGENT_ID).map((g) => g.name)).toEqual(['Lead member']);
+    expect(targetGroups(groups, []).map((g) => g.name)).toEqual(['Lead member', 'Alice', 'Bob']);
     // A chat with no team: its CLIs, which no one names.
     expect(targetGroups([group({ name: 'Codex', provider: 'codex' })], ['x']).map((g) => g.name)).toEqual(['Codex']);
   });
@@ -281,6 +287,18 @@ describe('several skills in one message', () => {
     expect(assignSkills([{ ...use('delta', 'grok'), unused: true }], [...team, { id: 'g', name: 'Gus', provider: 'grok' }])).toEqual([
       { ...use('delta', 'grok'), agentId: 'g', agentName: 'Gus' },
     ]);
+    // A built-in skill always stays on the configured lead member, never reassigned or marked unused.
+    const builtin = {
+      name: DOCTOR_SKILL,
+      source: 'builtin' as const,
+      provider: 'grok' as const,
+      agentId: LEAD_SKILL_AGENT_ID,
+      agentName: 'Lead member',
+    };
+    expect(assignSkills([builtin], team, [{ name: DOCTOR_SKILL, member: 'Alice' }])).toEqual([builtin]);
+    expect(leadOnlySkills([builtin])).toBe(true);
+    expect(leadOnlySkills([builtin, { ...use('alpha', 'claude'), agentId: 'a' }])).toBe(false);
+    expect(leadOnlySkills(undefined)).toBe(false);
   });
 
   it('has an automation saved with several skills it did not have designed for, never one, nor the same set again', () => {
@@ -320,6 +338,12 @@ describe('several skills in one message', () => {
       ),
     ).toEqual([{ name: 'alpha', member: 'Bob' }]);
     expect(skillsForPlan(undefined, team, skills)).toEqual([]);
+    // Built-in skills always stay on the configured lead member directly, never mapped to a team member.
+    expect(
+      skillsForPlan([{ skill: DOCTOR_SKILL, member: 'Alice' }], team, [
+        { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude', agentId: LEAD_SKILL_AGENT_ID },
+      ]),
+    ).toEqual([]);
   });
 
   it('takes one skill or several (each name once, at most a message’s), and refuses anything else', () => {
@@ -370,7 +394,59 @@ describe('the / menu (server)', () => {
       { name: 'pdf', description: 'Library PDF', source: 'library' },
       { name: 'review', description: 'Review code', source: 'cli' },
     ]);
+    // Without `doctor` (non-lead member / non-lead CLI): no built-in skill is listed.
+    const noBuiltin = skillGroup({
+      agentId: 'b',
+      provider: 'codex',
+      name: 'Bob',
+      library: [{ name: 'pdf', description: 'Library PDF' }],
+      cli: [{ name: 'review', description: 'Review', source: 'cli' }],
+    });
+    expect(noBuiltin.skills).toEqual([
+      { name: 'pdf', description: 'Library PDF', source: 'library' },
+      { name: 'review', description: 'Review', source: 'cli' },
+    ]);
+    expect(leadSkillGroup('antigravity', 'Lead member', 'Doctor')).toEqual({
+      agentId: LEAD_SKILL_AGENT_ID,
+      provider: 'antigravity',
+      name: 'Lead member',
+      lead: true,
+      skills: [{ name: DOCTOR_SKILL, description: 'Doctor', source: 'builtin' }],
+    });
     expect(isDoctor('Harness-Relay-Doctor')).toBe(true);
+  });
+
+  it('supports follow-up sources and live member status for the configured lead member outside conv.agents', () => {
+    const user: ChatMessage = {
+      id: 'u1',
+      author: { kind: 'user' },
+      createdAt: 0,
+      status: 'done',
+      parts: [{ type: 'text', text: `/${DOCTOR_SKILL}` }],
+    };
+    const reply: ChatMessage = {
+      id: 'a1',
+      author: { kind: 'agent', agentId: LEAD_SKILL_AGENT_ID },
+      agentName: 'Lead member',
+      provider: 'antigravity',
+      createdAt: 1,
+      status: 'done',
+      parts: [{ type: 'text', text: 'Let us trim your MCP servers.' }],
+    };
+    expect(followUpSource(reply, [])).toMatchObject({
+      id: 'a1',
+      agent: { id: LEAD_SKILL_AGENT_ID, name: 'Lead member', provider: 'antigravity' },
+    });
+    const customLead = { id: LEAD_SKILL_AGENT_ID, name: '首席成員', provider: 'codex' as const, role: 'Lead' };
+    expect(followUpSources({ agents: [], messages: [user, reply] }, customLead)).toEqual([
+      { id: 'a1', agent: customLead, text: 'Let us trim your MCP servers.' },
+    ]);
+    expect(memberStates([user, reply], [], [LEAD_SKILL_AGENT_ID])).toEqual([
+      {
+        agent: { id: LEAD_SKILL_AGENT_ID, name: 'Lead member', provider: 'antigravity', role: '' },
+        state: 'work',
+      },
+    ]);
   });
 
   it("takes the CLI's own skills as Harness Relay's runs leave them", () => {

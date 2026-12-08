@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { pendingPlan, permissionLevel, type Conversation, type FixedCommand } from '../../shared/types';
+import { leadOnlySkills } from '../../shared/skills';
 import { api } from '../api';
 import { savedCommandsKey } from '../chat';
 import { useI18n } from '../i18n';
@@ -93,7 +94,7 @@ export function ScheduleDrawer({
   const changed = draftChanged(draft, saved);
   // Scheduled messages go to the current team (the lead agent designs none when one comes due).
   const waitingPlan = Boolean(pendingPlan(conv.messages));
-  const teamReady = conv.agents.length > 0 && !waitingPlan;
+  const teamReady = (conv.agents.length > 0 || leadOnlySkills(saved?.skills)) && !waitingPlan;
   // One that only runs its fixed command never goes to the team: it needs none (the server agrees).
   const onlyCommand = (s?: { command?: string; commandOnly?: boolean; kind?: string }) =>
     Boolean(s?.command && s.commandOnly && s.kind !== 'event');
@@ -363,7 +364,7 @@ export function ScheduleDrawer({
             // the team for them once it is saved (the server does: `designForSchedule()`); its saved ones go to the
             // chat's team, each with its member.
             skillMenu={
-              conv.agents.length
+              conv.agents.length || leadOnlySkills(saved?.skills)
                 ? {
                     load: (signal) => api.skills(conv.id, signal),
                     loadKey: conv.agents.map((a) => `${a.id}:${a.name}`).join('\0'),

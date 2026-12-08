@@ -56,16 +56,17 @@ const skillTurns = (relay: RelayServer, name: string) =>
   relay.fakeLog().filter((e) => e.prompt?.includes(`The user picked the skill "${name}"`));
 
 test.describe('skills picked with /', () => {
-  test('lists the built-in doctor first with its description cut, filters by @mention, and sends to that member alone', async ({
+  test('lists the built-in doctor once for the lead member, filters by @mention, and sends doctor + follow-up to the lead alone', async ({
     page,
     relay,
   }) => {
+    await librarySkills(relay);
     const id = await openTeamChat(
       page,
       relay,
       [
-        { name: 'Alice', provider: 'claude' },
-        { name: 'Bob', provider: 'claude' },
+        { name: 'Alice', provider: 'codex' },
+        { name: 'Bob', provider: 'codex' },
       ],
       { mode: 'roundtable', rounds: 1, permission: 'read-only' },
     );
@@ -74,10 +75,11 @@ test.describe('skills picked with /', () => {
     await composer(page).fill('/');
     await expect(menu).toBeVisible();
     const rows = menu.getByRole('option');
+    // Built-in doctor appears ONCE, for the configured lead member (even though the team has only codex members).
+    await expect(rows.filter({ has: page.locator('.skill-name', { hasText: `/${DOCTOR}` }) })).toHaveCount(1);
     await expect(rows.first().locator('.skill-name')).toHaveText(`/${DOCTOR}`);
     await expect(rows.first().locator('.skill-source')).toHaveText('Built-in');
-    await expect(rows.first().locator('.skill-agent')).toHaveText('@Alice');
-    await expect(rows.nth(1).locator('.skill-agent')).toHaveText('@Bob');
+    await expect(rows.first().locator('.skill-agent')).toHaveText('Lead member');
     // The description follows the name, cut with "…" past the menu's length; the whole of it is the row's title.
     const desc = rows.first().locator('.skill-desc');
     await expect(desc).toHaveText(/…$/);
@@ -95,24 +97,44 @@ test.describe('skills picked with /', () => {
     await composer(page).fill('@Bob look at /d');
     await expect(menu).toHaveCount(0);
 
-    // A message for Bob lists Bob's skills alone.
+    // A message explicitly @mentioning Bob lists Bob's skills alone (never the lead's built-in doctor).
     await composer(page).fill('@Bob /har');
+    await expect(menu).toHaveCount(0);
+    await composer(page).fill('@Bob /al');
     await expect(rows).toHaveCount(1);
     await expect(rows.first().locator('.skill-agent')).toHaveText('@Bob');
+
+    // Picking /harness-relay-doctor sends straight to the configured lead member without touching the team.
+    await composer(page).fill('/har');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first().locator('.skill-agent')).toHaveText('Lead member');
     await composer(page).press('Enter');
-    await expect(composer(page)).toHaveValue(`@Bob /${DOCTOR} `);
-    await expect(page.locator('.follow-up-route')).toContainText(`/${DOCTOR} goes straight to Bob, with no team designed`);
+    await expect(composer(page)).toHaveValue(`/${DOCTOR} `);
+    await expect(page.locator('.follow-up-route')).toContainText(`/${DOCTOR} goes straight to Lead member, with no team designed`);
 
     await composer(page).pressSequentially('trim my setup');
     await composer(page).press('Enter');
     const sent = page.locator('.msg-user').filter({ hasText: 'trim my setup' });
-    await expect(sent.locator('.skill-tag')).toHaveText(`/${DOCTOR} · @Bob`);
-    await finishedReply(page, 'Bob');
+    await expect(sent.locator('.skill-tag')).toHaveText(`/${DOCTOR} · Lead member`);
+    const leadReply = page.locator('.msg-agent').filter({ has: page.locator('.msg-head strong', { hasText: /^Lead member$/ }) });
+    await expect(leadReply).toHaveCount(1);
+    await expect(leadReply.locator('.live-tag')).toHaveCount(0);
     await settled(relay, id);
     await expect(replies(page, 'Alice')).toHaveCount(0);
+    await expect(replies(page, 'Bob')).toHaveCount(0);
+
+    // Follow-up after the lead member answered alone routes back to the lead member (with no @).
+    await expect(page.locator('.follow-up-route')).toContainText('Lead member answers next');
+    await composer(page).fill('Tell me more about MCP');
+    await composer(page).press('Enter');
+    await expect(leadReply).toHaveCount(2);
+    await expect(leadReply.last().locator('.live-tag')).toHaveCount(0);
+    await settled(relay, id);
+    await expect(replies(page, 'Alice')).toHaveCount(0);
+    await expect(replies(page, 'Bob')).toHaveCount(0);
 
     // Cancelling a picked skill takes its name out of the box.
-    await composer(page).fill('/');
+    await composer(page).fill('/har');
     await rows.first().click();
     await page.getByRole('button', { name: 'Cancel the skill' }).click();
     await expect(composer(page)).toHaveValue('');
@@ -261,8 +283,9 @@ test.describe('skills picked with /', () => {
     await page.getByRole('radio', { name: 'Start answering right away' }).check();
     const question = page.locator('#first-question');
     const menu = page.getByRole('listbox', { name: 'Skills' });
-    // The built-in doctor first, for the CLI a member would be on (the chat has no team yet).
+    // The built-in doctor appears once, for the lead CLI only (never duplicated for other CLIs).
     await question.pressSequentially('/');
+    await expect(menu.getByRole('option').filter({ has: page.locator('.skill-name', { hasText: `/${DOCTOR}` }) })).toHaveCount(1);
     await expect(menu.getByRole('option').first().locator('.skill-name')).toHaveText(`/${DOCTOR}`);
     await expect(menu.getByRole('option').first().locator('.skill-agent')).toHaveText('Claude Code');
     // In the page below the box, never over the fields around it.
@@ -366,6 +389,7 @@ test.describe('skills picked with / on a phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const row = menu.getByRole('option').first();
     await expect(row.locator('.skill-source')).toHaveText('內建');
+    await expect(row.locator('.skill-agent')).toHaveText('首席成員');
     // Shorter than the menu's length, the description shows whole, on a line of its own below the name.
     const desc = row.locator('.skill-desc');
     await expect(desc).toBeVisible();
@@ -375,7 +399,7 @@ test.describe('skills picked with / on a phone', () => {
     // A tap picks it.
     await row.tap();
     await expect(composer(page)).toHaveValue(`/${DOCTOR} `);
-    await expect(page.locator('.follow-up-route')).toContainText(`/${DOCTOR} 直接交給 Claude`);
+    await expect(page.locator('.follow-up-route')).toContainText(`/${DOCTOR} 直接交給 首席成員`);
 
     // New chat's question box: the menu in the page below it, as wide as the box, nothing past the screen.
     await page.evaluate(() => (window.location.hash = '#/new'));

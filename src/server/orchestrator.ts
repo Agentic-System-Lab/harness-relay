@@ -79,6 +79,7 @@ import {
   CHECK_RESULT_LIMITS,
   GIT_MISSING,
   HOOK_PROVIDERS,
+  LEAD_SKILL_AGENT_ID,
   MEMORY_LIMITS,
   TASK_LIMITS,
   OPEN_PROVIDERS,
@@ -132,8 +133,8 @@ import { AdjustmentReviews } from './adjustmentReviews';
 import { needsPlanOpening } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
-import { cliSkillOptions, isDoctor, skillGroup } from './skillMenu';
-import { assignSkills, skillOf, skillRequestOf, skillsOf, skillTyped, typedSkills } from '../shared/skills';
+import { cliSkillOptions, isDoctor, leadSkillGroup, skillGroup } from './skillMenu';
+import { assignSkills, leadOnlySkills, skillOf, skillRequestOf, skillsOf, skillTyped, typedSkills } from '../shared/skills';
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
@@ -3583,9 +3584,9 @@ export class Orchestrator {
     ) {
       if (pinned) {
         const at = found.messages.findIndex((m) => m.id === followUp);
-        if (at > topicCutoff(found)) source = followUpSource(found.messages[at]!, found.agents);
+        if (at > topicCutoff(found)) source = followUpSource(found.messages[at]!, found.agents, this.leadSkillMember());
         if (!source) throw new HttpError(409, t().followUpUnavailable);
-      } else if (!uploads?.length) source = inferFollowUp(text, followUpSources(found));
+      } else if (!uploads?.length) source = inferFollowUp(text, followUpSources(found, this.leadSkillMember()));
     }
     // An answer to one agent alone (a steps card) is never queued nor steered into running turns: a
     // message taken from the queue answers every agent that waits then.
@@ -3698,7 +3699,7 @@ export class Orchestrator {
       if (!steer) return []; // in parallel mode, all of the round or none
       targets.push([id, steer]);
     }
-    const recipients = ids.flatMap((id) => conv.agents.find((a) => a.id === id) ?? []);
+    const recipients = ids.flatMap((id) => this.agentById(conv, id) ?? []);
     // In parallel mode the round sees the same message: one that names some of its members only is for
     // them, so it waits for the next round rather than going into every turn.
     if (parallel && parseMentions(textOf(msg), conv.agents).length) return [];
@@ -3782,7 +3783,7 @@ export class Orchestrator {
     const s = conv?.schedule;
     if (!conv || !s) return undefined;
     if (this.closing) return t().shuttingDown;
-    if (conv.agents.length === 0 || pendingPlan(conv.messages)) return t().scheduleNoTeam;
+    if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) return t().scheduleNoTeam;
     // Another conversation writing in its folders holds nothing up: the team works in a worktree of its own.
     if (s.newChat) return this.newChatHeld(conv)?.reason;
     const replying = this.runs.has(convId) || this.starting.has(convId);
@@ -3837,7 +3838,7 @@ export class Orchestrator {
     if (s.command && s.commandOnly) return this.runCommandOnly(conv, s);
     // The current team takes it (a schedule never has the lead agent design a team: nobody may be
     // there to confirm it), so there must be one.
-    if (conv.agents.length === 0 || pendingPlan(conv.messages)) {
+    if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) {
       // Its first team is being designed, or waits for the user: tried again for a while, not lost.
       const coming = conv.agents.length === 0 && (this.designing.has(convId) || Boolean(pendingPlan(conv.messages)));
       return { result: coming ? 'busy' : 'skipped', reason: t().scheduleNoTeam };
@@ -3893,6 +3894,10 @@ export class Orchestrator {
   private async scheduledSkills(conv: Conversation, s: ConversationSchedule): Promise<ScheduledSkills | ScheduledSend> {
     const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
     const uses = (s.skills ?? []).map((u) => {
+      if (u.source === 'builtin' && u.agentId === LEAD_SKILL_AGENT_ID) {
+        const lead = this.leadSkillMember();
+        return lead.name !== u.agentName || lead.provider !== u.provider ? { ...u, agentName: lead.name, provider: lead.provider } : u;
+      }
       if (!u.agentId) return assignSkills([u], conv.agents, plan?.skills)[0]!;
       // Its member renamed, or moved to another CLI (`TeamEditor` keeps its id): still that member's, checked on its CLI now.
       const member = conv.agents.find((a) => a.id === u.agentId);
@@ -3900,7 +3905,7 @@ export class Orchestrator {
         ? { ...u, agentName: member.name, provider: member.provider }
         : u;
     });
-    const members = uses.map((u) => (u.unused ? undefined : conv.agents.find((a) => a.id === u.agentId)));
+    const members = uses.map((u) => (u.unused || !u.agentId ? undefined : this.agentById(conv, u.agentId)));
     const offered = await Promise.all(uses.map((u, i) => (members[i] ? this.offers(conv.settings, members[i], u) : false)));
     const lacking = uses.filter((_, i) => !offered[i]).map((u) => `/${u.name}`);
     if (lacking.length) return { result: 'failed', reason: t().scheduleSkillGone(lacking.join(', ')) };
@@ -3917,18 +3922,22 @@ export class Orchestrator {
 
   /**
    * The skills a new automation sends its message with (`POST /api/schedules`), each checked as a pick in New chat
-   * is: one makes its member the chat's team of one (`sole`: no team designed for it); several are the lead
-   * member's to give, in the team it designs for the automation (`designForSchedule()`). Refused (409) when one is
-   * not in the menu now.
+   * is: one makes its member the chat's team of one (`sole`: no team designed for it), or runs on the configured
+   * lead member directly for a built-in skill (`direct: true`); several are the lead member's to give, in the team
+   * it designs for the automation (`designForSchedule()`). Refused (409) when one is not in the menu now.
    */
-  async newScheduleSkills(conv: Conversation, reqs: readonly SkillRequest[]): Promise<{ skills: SkillUse[]; sole?: AgentConfig }> {
+  async newScheduleSkills(
+    conv: Conversation,
+    reqs: readonly SkillRequest[],
+  ): Promise<{ skills: SkillUse[]; sole?: AgentConfig; direct?: boolean }> {
     if (reqs.length === 1) {
       const picked = await this.resolveSkill(conv, reqs[0]!);
-      if (!picked?.sole) throw new HttpError(409, t().skillUnavailable);
-      const { agent, skill } = picked;
+      if (!picked || (!picked.sole && picked.agent.id !== LEAD_SKILL_AGENT_ID)) throw new HttpError(409, t().skillUnavailable);
+      const { agent, sole, skill } = picked;
       return {
         skills: [{ name: skill.name, source: skill.source, provider: agent.provider, agentId: agent.id, agentName: agent.name }],
-        sole: agent,
+        ...(sole ? { sole: agent } : {}),
+        direct: true,
       };
     }
     const skills = await this.resolveSkills(conv, reqs);
@@ -3938,9 +3947,9 @@ export class Orchestrator {
 
   /**
    * The skills an automation of this chat sends its message with (the schedule form's, `PUT …/schedule`): for the
-   * team's members (one saved for a CLI, for the member on it that uses it), each checked as a pick is
-   * (`resolveSkill()`, `resolveSkills()`); with no team yet, the ones saved for a CLI as they were. Refused (400) when
-   * one has no member, and (409) when one is not in its member's menu now.
+   * team's members (one saved for a CLI, for the member on it that uses it; a built-in skill for the configured
+   * lead member), each checked as a pick is (`resolveSkill()`, `resolveSkills()`); with no team yet, the ones saved
+   * for a CLI as they were. Refused (400) when one has no member, and (409) when one is not in its member's menu now.
    */
   async scheduleSkills(conv: Conversation, requested: readonly SkillRequest[]): Promise<SkillUse[]> {
     // A skill saved before its member was known (a new automation's several, given in the lead member's design) is
@@ -3948,6 +3957,9 @@ export class Orchestrator {
     const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
     const reqs = requested.map((r): SkillRequest => {
       if (r.agentId || !r.provider) return r;
+      if (r.source === 'builtin' && r.provider === this.settings.lead.provider) {
+        return { name: r.name, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID };
+      }
       const [use] = assignSkills([{ name: r.name, source: r.source, provider: r.provider }], conv.agents, plan?.skills);
       return use?.agentId ? { name: r.name, source: r.source, agentId: use.agentId } : r;
     });
@@ -5236,7 +5248,7 @@ export class Orchestrator {
         text,
         conv.agents.map((a) => a.name),
       )
-        ? followUpSource(original, conv.agents)
+        ? followUpSource(original, conv.agents, this.leadSkillMember())
         : undefined;
     await this.start(conv, text, {
       ...(source ? { followUp: source } : {}),
@@ -5260,7 +5272,7 @@ export class Orchestrator {
     if (target?.author.kind !== 'agent') throw new HttpError(404, t().messageNotFound);
     const agentOf = (m: ChatMessage) => {
       const author = m.author;
-      return author.kind === 'agent' ? conv.agents.find((a) => a.id === author.agentId) : undefined;
+      return author.kind === 'agent' ? this.agentById(conv, author.agentId) : undefined;
     };
     const first = agentOf(target);
     if (!first) throw new HttpError(400, t().retryAgentGone(target.agentName ?? 'agent'));
@@ -5281,7 +5293,7 @@ export class Orchestrator {
     }
     const sourceId = followUpId(conv.messages.find((m) => m.id === target.usageQuestionId));
     const sourceMessage = sourceId && conv.messages.find((m) => m.id === sourceId);
-    const source = sourceMessage ? followUpSource(sourceMessage, conv.agents) : undefined;
+    const source = sourceMessage ? followUpSource(sourceMessage, conv.agents, this.leadSkillMember()) : undefined;
     // A reply of a tracking schedule's run: answered again, it reports on the goal too.
     const tracking = target.tracked && { ...target.tracked, due: this.clock(), attempt: 0, retries: false };
     await this.start(conv, '', {
@@ -5522,11 +5534,35 @@ export class Orchestrator {
     // Several skills picked for the message: the lead agent arranges the team for them, whoever set the team.
     if (opts.skillsDesign) return true;
     if (!conv.settings.autoTeam) return false;
-    if (opts.designSchedule || conv.agents.length === 0) return true;
+    if (opts.designSchedule) return true;
+    // Answering or skipping a pause (including a built-in skill's lead-member pause in a teamless chat) resumes it.
+    if (conv.pause && opts.question !== 'edited') return false;
+    if (conv.agents.length === 0) return true;
     if (opts.keepTeam) return false;
-    if (opts.question === 'new' && conv.pause) return false;
     if (opts.question) return parseMentions(text, conv.agents).length === 0;
     return designOwed(conv.messages);
+  }
+
+  /**
+   * The configured lead member (`settings.lead`) as an agent for Harness Relay's built-in skills:
+   * always uses the lead's CLI, account, model and effort, even in a chat whose team has no member on it.
+   */
+  private leadSkillMember(): AgentConfig {
+    const lead = this.settings.lead;
+    return {
+      id: LEAD_SKILL_AGENT_ID,
+      name: t().leadSkillName,
+      provider: lead.provider,
+      role: t().leadSkillRole,
+      ...(lead.model ? { model: lead.model } : {}),
+      ...(lead.effort ? { effort: lead.effort } : {}),
+      ...(lead.account ? { account: lead.account } : {}),
+    };
+  }
+
+  /** A member of `conv`, or the configured lead member when `id` is `LEAD_SKILL_AGENT_ID`. */
+  private agentById(conv: Pick<Conversation, 'agents'>, id: string): AgentConfig | undefined {
+    return id === LEAD_SKILL_AGENT_ID ? this.leadSkillMember() : conv.agents.find((a) => a.id === id);
   }
 
   /**
@@ -5615,8 +5651,9 @@ export class Orchestrator {
   /**
    * One member's skills for the `/` menu (`skillGroup()`), in the chat's folders and permission. Without a
    * folder (New chat's, not made yet) no CLI is asked, and none of its own skills is listed.
+   * Built-in skills (`builtin: true`) are included only for the lead member.
    */
-  private async memberSkills(settings: SkillSettings, agent: AgentConfig): Promise<SkillMenuGroup> {
+  private async memberSkills(settings: SkillSettings, agent: AgentConfig, builtin = false): Promise<SkillMenuGroup> {
     const { cwd, extraCwds = [] } = settings;
     const native = cwd
       ? await this.nativeFor(agent.provider, cwd, this.settings.resolveAccount(agent.provider, agent.account), extraCwds)
@@ -5625,7 +5662,7 @@ export class Orchestrator {
       agentId: agent.id,
       provider: agent.provider,
       name: agent.name,
-      doctor: t().doctorDescription,
+      ...(builtin ? { doctor: t().doctorDescription } : {}),
       library: this.librarySkills(settings, agent),
       cli: cliSkillOptions(native.probe),
       ...(native.unknown ? { unknown: native.unknown } : {}),
@@ -5633,15 +5670,19 @@ export class Orchestrator {
   }
 
   /**
-   * The message box's `/` menu: each member's skills, or in a chat with no team yet (auto team) each CLI the
-   * lead agent could choose, the lead agent's first, with what the member a skill picked there would get
-   * (`skillMember()`, which `resolveSkill()` checks against: the same account, the same skills). Asks no CLI
-   * that answered before, not even in the background (`known()`); one never asked is asked once.
+   * The message box's `/` menu: in a chat with a team, the configured lead member's built-in skills first
+   * followed by each team member's own skills (library + CLI); in a chat with no team yet (auto team),
+   * each CLI the lead agent could choose, the lead agent's first (with built-in skills on the lead's CLI only).
+   * Asks no CLI that answered before, not even in the background (`known()`); one never asked is asked once.
    */
   async skillMenu(convId: string): Promise<SkillMenu> {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
-    if (conv.agents.length) return { groups: await Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a))) };
+    if (conv.agents.length) {
+      const lead = this.leadSkillMember();
+      const members = await Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a, false)));
+      return { groups: [leadSkillGroup(lead.provider, lead.name, t().doctorDescription), ...members] };
+    }
     if (!conv.settings.autoTeam) return { groups: [] };
     return this.teamlessMenu(conv.settings);
   }
@@ -5656,8 +5697,9 @@ export class Orchestrator {
   }
 
   /**
-   * The `/` menu of a chat with no team yet: each CLI the lead agent could choose, the lead agent's first,
-   * with what the member a skill picked there would get (`newMemberOn()`), named after its CLI.
+   * The `/` menu of a chat with no team yet: each CLI the lead agent could choose, the lead agent's first
+   * (the only one given Harness Relay's built-in skills), with what the member a skill picked there would
+   * get (`newMemberOn()`), named after its CLI.
    */
   private async teamlessMenu(settings: SkillSettings): Promise<SkillMenu> {
     // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
@@ -5667,7 +5709,7 @@ export class Orchestrator {
     const groups = await Promise.all(
       order.map(async (p) => {
         const member = this.newMemberOn(ctx, p);
-        const group = await this.memberSkills(settings, member);
+        const group = await this.memberSkills(settings, member, p === lead);
         const { agentId: _none, ...rest } = group;
         return { ...rest, name: PROVIDER_LABEL[p] };
       }),
@@ -5676,14 +5718,27 @@ export class Orchestrator {
   }
 
   /**
-   * The member a skill the user picked goes to, and the skill as the message keeps it: one of the chat's
-   * members, or in a chat with no team yet a member made for the CLI (`skillMember()`), which becomes the
-   * chat's team of one. Refused when the skill is not in that member's menu now.
+   * The member a skill the user picked goes to, and the skill as the message keeps it: for a built-in skill,
+   * always the configured lead member (`LEAD_SKILL_AGENT_ID`, leaving `conv.agents` untouched); otherwise one
+   * of the chat's members, or in a chat with no team yet a member made for the CLI (`skillMember()`), which
+   * becomes the chat's team of one. Refused when the skill is not in that member's menu now.
    */
   private async resolveSkill(
     conv: Conversation,
     req: SkillRequest,
   ): Promise<{ agent: AgentConfig; sole: boolean; skill: SkillInvocation } | undefined> {
+    if (req.source === 'builtin') {
+      if (!isDoctor(req.name)) return undefined;
+      if (req.agentId) {
+        if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
+      } else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
+        if (req.provider !== this.settings.lead.provider || !(await this.skillMember(req.provider))) return undefined;
+      } else {
+        return undefined;
+      }
+      const agent = this.leadSkillMember();
+      return { agent, sole: false, skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: agent.id, agentName: agent.name } };
+    }
     let agent: AgentConfig | undefined;
     let sole = false;
     if (req.agentId) agent = conv.agents.find((a) => a.id === req.agentId);
@@ -5692,43 +5747,62 @@ export class Orchestrator {
       sole = true;
     }
     if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
-    const name = req.source === 'builtin' ? DOCTOR_SKILL : req.name;
-    return { agent, sole, skill: { name, source: req.source, agentId: agent.id, agentName: agent.name } };
+    return { agent, sole, skill: { name: req.name, source: req.source, agentId: agent.id, agentName: agent.name } };
   }
 
   /**
-   * One of a message's several skills asked for again (an edit): left `alone` (the only one still typed), for the
-   * member that used it; with others, for that member in a team set by hand, else for its CLI (the lead member
-   * designs the team again). For its CLI when that member is gone.
+   * One of a message's several skills asked for again (an edit): built-in skills always go to the configured
+   * lead member; left `alone` (the only one still typed), for the member that used it; with others, for that
+   * member in a team set by hand, else for its CLI (the lead member designs the team again). For its CLI when
+   * that member is gone.
    */
   private againRequest(conv: Conversation, u: SkillUse, alone = false): SkillRequest {
+    if (u.source === 'builtin') return { name: u.name, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID };
     const member = (alone || !conv.settings.autoTeam) && conv.agents.find((a) => a.id === u.agentId);
     return { name: u.name, source: u.source, ...(member ? { agentId: member.id } : { provider: u.provider }) };
   }
 
   /** Whether a member has the skill in its `/` menu now (`memberSkills()`), in these settings. */
   private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
-    if (req.source === 'builtin') return isDoctor(req.name);
+    if (req.source === 'builtin') return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID;
+    if (agent.id === LEAD_SKILL_AGENT_ID) return false;
     if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
-    return (await this.memberSkills(settings, agent)).skills.some((k) => k.source === 'cli' && k.name === req.name);
+    return (await this.memberSkills(settings, agent, false)).skills.some((k) => k.source === 'cli' && k.name === req.name);
   }
 
   /**
-   * A message's several skills (`SkillUse`), each checked as one pick is (`resolveSkill()`): one picked for a
-   * member of the team is that member's, one picked for a CLI (in a chat with auto team) is for the member the
-   * lead member's design gives it. None when one is not in its menu now, two share a name, there are more than
-   * `SKILL_MENU_LIMITS.perMessage`, or one is for a CLI in a chat whose team is set by hand.
+   * A message's several skills (`SkillUse`), each checked as one pick is (`resolveSkill()`): built-in skills
+   * always stay on the configured lead member; one picked for a member of the team is that member's, one picked
+   * for a CLI (in a chat with auto team) is for the member the lead member's design gives it. None when one is
+   * not in its menu now, two share a name, there are more than `SKILL_MENU_LIMITS.perMessage`, or one is for a
+   * CLI in a chat whose team is set by hand.
    */
   async resolveSkills(conv: Pick<Conversation, 'agents' | 'settings'>, reqs: readonly SkillRequest[]): Promise<SkillUse[] | undefined> {
     if (reqs.length > SKILL_MENU_LIMITS.perMessage || new Set(reqs.map((r) => r.name)).size !== reqs.length) return undefined;
     // Each checked at once, not in turn: a CLI's own may take a while to answer (`SKILL_NATIVE_WAIT_MS`).
     const uses = await Promise.all(
       reqs.map(async (req): Promise<SkillUse | undefined> => {
+        if (req.source === 'builtin') {
+          if (!isDoctor(req.name)) return undefined;
+          if (req.agentId) {
+            if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
+          } else if (req.provider && conv.settings.autoTeam) {
+            if (req.provider !== this.settings.lead.provider || !(await this.skillMember(req.provider))) return undefined;
+          } else {
+            return undefined;
+          }
+          const lead = this.leadSkillMember();
+          return { name: DOCTOR_SKILL, source: 'builtin', provider: lead.provider, agentId: lead.id, agentName: lead.name };
+        }
         const member = req.agentId ? conv.agents.find((a) => a.id === req.agentId) : undefined;
         const agent = member ?? (req.provider && !req.agentId && conv.settings.autoTeam ? await this.skillMember(req.provider) : undefined);
         if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
-        const name = req.source === 'builtin' ? DOCTOR_SKILL : req.name;
-        return { name, source: req.source, provider: agent.provider, ...(member ? { agentId: member.id, agentName: member.name } : {}) };
+        return {
+          name: req.name,
+          source: req.source,
+          provider: agent.provider,
+          ...(member ? { agentId: member.id, agentName: member.name } : {}),
+        };
       }),
     );
     return uses.every((u): u is SkillUse => Boolean(u)) ? uses : undefined;
@@ -5783,7 +5857,11 @@ export class Orchestrator {
         m.usageQuestionId === asked.id && m.author.kind === 'agent' && m.status === 'done' ? [m.author.agentId] : [],
       ),
     );
-    return conv.agents.filter((a) => !answered.has(a.id) && uses.some((u) => !u.unused && u.agentId === a.id));
+    const list = conv.agents.filter((a) => !answered.has(a.id) && uses.some((u) => !u.unused && u.agentId === a.id));
+    if (!answered.has(LEAD_SKILL_AGENT_ID) && uses.some((u) => !u.unused && u.agentId === LEAD_SKILL_AGENT_ID)) {
+      list.unshift(this.leadSkillMember());
+    }
+    return list;
   }
 
   /**
@@ -6281,7 +6359,15 @@ export class Orchestrator {
                 {
                   type: 'text' as const,
                   text,
-                  ...(source ? { followUp: { replyId: source.id, name: source.agent.name } } : {}),
+                  ...(source
+                    ? {
+                        followUp: {
+                          replyId: source.id,
+                          name: source.agent.name,
+                          ...(source.agent.id === LEAD_SKILL_AGENT_ID ? { lead: true as const } : {}),
+                        },
+                      }
+                    : {}),
                   ...(skill ? { skill } : {}),
                   ...(skills?.length ? { skills } : {}),
                 },
@@ -6619,7 +6705,7 @@ export class Orchestrator {
       // A folder of its own for each repository (an earlier one, of the agent's id alone, is kept).
       await this.ownWorktrees(conv, a.id, roots, bases, (hash) => ({
         path: join(DATA_DIR, 'worktrees', conv.id, `${a.id}-${hash}`),
-        branch: `relay/${conv.id.slice(0, 8)}/${a.name}`,
+        branch: `relay/${conv.id.slice(0, 8)}/${a.id === LEAD_SKILL_AGENT_ID ? LEAD_SKILL_AGENT_ID : a.name}`,
       }));
     }
     this.emitConversation(conv);
@@ -8953,10 +9039,12 @@ export class Orchestrator {
    */
   private schedule(conv: Conversation, posted: ChatMessage[], only?: AgentConfig[], skilled: AgentConfig[] = []): Schedule {
     const mentioned = only ?? mentionsOf(posted, conv.agents);
-    const named = only ?? (mentioned.length ? relayStarters(conv.agents, mentioned, skilled) : []);
-    const participants = named.length ? named : conv.agents;
+    const extra = !only ? skilled.filter((a) => !conv.agents.some((m) => m.id === a.id)) : [];
+    const pool = extra.length ? [...extra, ...conv.agents] : conv.agents;
+    const named = only ?? (mentioned.length ? relayStarters(pool, mentioned, skilled) : []);
+    const participants = named.length ? named : pool;
     const relay = conv.settings.mode === 'relay';
-    const first = !relay ? participants : only ? mentioned.slice(0, 1) : relayStarters(conv.agents, mentioned, skilled);
+    const first = !relay ? participants : only ? mentioned.slice(0, 1) : relayStarters(pool, mentioned, skilled);
     return {
       participants,
       round: 1,
@@ -9002,7 +9090,7 @@ export class Orchestrator {
     if (only || planning || pause.mode !== conv.settings.mode) return undefined;
     const replies = posted.filter(byUser);
     if (replies.some((m) => parseMentions(textOf(m), conv.agents).some((a) => !pause.askers.includes(a.id)))) return undefined;
-    const byId = (id: string) => conv.agents.find((a) => a.id === id);
+    const byId = (id: string) => this.agentById(conv, id);
     // An answer to one of several agents that wait (a steps card): it alone goes on, in the round it
     // asked in, and the team keeps waiting for the others.
     const alone = answers && replies.length && pause.mode !== 'relay' && pause.askers.length > 1 ? byId(answers) : undefined;

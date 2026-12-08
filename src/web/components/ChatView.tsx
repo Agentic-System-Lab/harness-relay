@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from 'react';
 import {
+  LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
   TEAM_WORKTREE,
   cwdsOf,
@@ -1250,7 +1251,13 @@ export function ChatView({
   const isPinned = summary !== undefined && pinnedAt(summary, pins) !== undefined;
   const pinLabel = isPinned ? t.chat.unpin : t.chat.pin;
   const askIds = new Set(questions.map((m) => m.id));
-  const askers = questions.map((m) => `@${m.agentName ?? 'agent'}`).join(t.common.listSeparator);
+  const askers = questions
+    .map((m) =>
+      m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID
+        ? (m.agentName ?? t.settings.lead)
+        : `@${m.agentName ?? 'agent'}`,
+    )
+    .join(t.common.listSeparator);
   /** The agents besides this reply's that wait for an answer too ('' when none). */
   const othersWaiting = (id: string) =>
     questions
@@ -1278,8 +1285,15 @@ export function ChatView({
     return names.length ? { answeredBy: names.map((n) => `@${n}`).join(t.common.listSeparator), answering: live } : {};
   };
 
-  const selectedAuthor = followUpChoice && conv.messages.find((m) => m.id === followUpChoice.id)?.author;
-  const selectedMember = selectedAuthor?.kind === 'agent' ? conv.agents.find((a) => a.id === selectedAuthor.agentId) : undefined;
+  const selectedMessage = followUpChoice ? conv.messages.find((m) => m.id === followUpChoice.id) : undefined;
+  const selectedAuthor = selectedMessage?.author;
+  const selectedMember =
+    selectedAuthor?.kind === 'agent'
+      ? (conv.agents.find((a) => a.id === selectedAuthor.agentId) ??
+        (selectedAuthor.agentId === LEAD_SKILL_AGENT_ID
+          ? { id: LEAD_SKILL_AGENT_ID, name: selectedMessage?.agentName ?? t.settings.lead }
+          : undefined))
+      : undefined;
 
   const send = async (text: string, attachments: AttachmentUpload[], interrupt = false, followUp?: string, skills?: SkillRequest[]) => {
     setError('');
@@ -1754,7 +1768,12 @@ export function ChatView({
         {/* Who works now, while the team answers (not while the lead agent designs or reviews). */}
         {(() => {
           // While the team answers (not while the lead member designs or reviews); after it, while a member failed.
-          const states = conv.agents.length ? memberStates(conv.messages, conv.agents, active) : [];
+          const states = memberStates(
+            conv.messages,
+            conv.agents,
+            active,
+            lead ? { provider: lead.provider, name: t.settings.lead } : undefined,
+          );
           if (running && !designing && !reviewing && states.length)
             return <TeamStatus states={states} running onRetry={(id) => void onRetry(id)} />;
           if (!running && !designing && failedRound(states))
@@ -1777,9 +1796,11 @@ export function ChatView({
           sources={sources}
           followUpChoice={followUpChoice}
           selectedName={selectedMember?.name}
+          selectedAgentId={selectedMember?.id}
           onChooseFollowUp={chooseFollowUp}
           autoFocus={focusComposer}
           agents={conv.agents}
+          leadKey={lead ? `${lead.provider}:${lead.account ?? ''}` : ''}
           running={running}
           commandRunning={command}
           held={held}

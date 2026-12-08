@@ -177,7 +177,9 @@ export function useSkillMenu({ box, text, caret, blocked = false, target, apply 
             >
               <strong className="skill-name">/{row.skill.name}</strong>
               <span className={`skill-source ${row.skill.source}`}>{t.composer.skills.sources[row.skill.source]}</span>
-              <span className="skill-agent muted small">{row.group.agentId ? `@${row.group.name}` : row.group.name}</span>
+              <span className="skill-agent muted small">
+                {row.group.agentId && !row.group.lead ? `@${row.group.name}` : row.group.name}
+              </span>
               {row.description && <span className="skill-desc muted small">{row.description}</span>}
             </li>
           ))
