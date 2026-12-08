@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   FILE_LIMITS,
   LEAD_SKILL_AGENT_ID,
@@ -15,6 +15,7 @@ import { useT } from '../i18n';
 import { SHOW_LOADING_MS, STILL_WORKING_MS } from '../dialogs';
 import { canEdit } from '../fileEdit';
 import {
+  copyPlace,
   copyableText,
   crumbs,
   fileTouches,
@@ -26,6 +27,7 @@ import {
   previewReadsAsPage,
   touchInside,
   zipChoice,
+  type CopyPlace,
   type FileTouch,
 } from '../files';
 import { readNotebook } from '../notebook';
@@ -545,6 +547,62 @@ function Failure({ sentence, reason, onRetry }: { sentence: string; reason: stri
   );
 }
 
+/**
+ * Where a file's Copy contents goes in its actions (`copyPlace()` in files.ts): measured on a copy of the
+ * actions, out of sight and out of the page's flow (so that a scrolled pane never moves), at their width
+ * on one line with it named and as an icon, against the room the head gives them. Again after each render
+ * (another file, editing, the language), when the head's width changes, and once the fonts have loaded.
+ */
+function useCopyPlace(
+  head: RefObject<HTMLDivElement | null>,
+  row: RefObject<HTMLDivElement | null>,
+  active: boolean,
+  /** Its name: measured with it, not with the shorter Copied it says for a moment after a click. */
+  name: string,
+): CopyPlace {
+  const [place, setPlace] = useState<CopyPlace>('label');
+  const measure = useCallback(() => {
+    const box = head.current;
+    const actions = row.current;
+    if (!box || !actions) return;
+    const probe = actions.cloneNode(true) as HTMLElement;
+    probe.className = 'preview-actions copy-measure';
+    probe.setAttribute('aria-hidden', 'true');
+    for (const el of probe.querySelectorAll('[id]')) el.removeAttribute('id');
+    const label = probe.querySelector('.file-copy-button .action-label');
+    if (label) label.textContent = name;
+    box.appendChild(probe);
+    const named = probe.getBoundingClientRect().width;
+    probe.classList.add('copy-icon');
+    const icon = probe.getBoundingClientRect().width;
+    probe.remove();
+    const style = getComputedStyle(box);
+    const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    setPlace(copyPlace(room, { label: named, icon }));
+  }, [head, row, name]);
+  useLayoutEffect(() => {
+    if (active) measure();
+  });
+  useEffect(() => {
+    const box = head.current;
+    if (!active || !box) return;
+    let width = box.clientWidth;
+    const resized = new ResizeObserver(() => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      measure();
+    });
+    resized.observe(box);
+    let live = true;
+    void document.fonts?.ready.then(() => live && measure());
+    return () => {
+      live = false;
+      resized.disconnect();
+    };
+  }, [active, head, measure]);
+  return place;
+}
+
 /** ⋯: the actions that need no room of their own (the whole path, to copy). Escape or a click elsewhere closes it. */
 function MoreMenu({ children }: { children: ReactNode }) {
   const t = useT();
@@ -690,12 +748,17 @@ function Preview({
 
   // In one column, the file's name, actions and notes scroll away with what it holds (files.ts).
   const page = previewReadsAsPage(preview?.kind, { editing: inEditor, pdf: isPdf });
-  // A text file held whole, as it came; none for media, what cannot be shown, an empty or truncated file, a PDF, or while editing.
-  const copyable = copyableText(preview, { editing: inEditor, pdf: isPdf });
+  // A text file read whole and without loss, as it came (files.ts): none for media, what cannot be shown,
+  // an empty, truncated or not UTF-8 file, a PDF, after a failed reload, or while editing.
+  const copyable = copyableText(preview, { editing: inEditor, pdf: isPdf, failed: Boolean(error) });
   const sourceToggle = !inEditor && preview?.kind === 'text' && Boolean(isMarkdown(name) || notebook);
+  // Named, an icon, or under ⋯: whatever keeps the actions on one line.
+  const head = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const copyAt = useCopyPlace(head, actions, copyable !== undefined, t.files.copyContents);
   const copyContents = (where: 'row' | 'menu') => (
     <CopyButton
-      className={`ghost small-button ${where === 'row' ? 'file-copy-button' : 'file-copy-menu'}${sourceToggle ? ' beside-toggle' : ''}`}
+      className={`ghost small-button ${where === 'row' ? 'file-copy-button' : 'file-copy-menu'}`}
       label={t.files.copyContents}
       labelClassName={where === 'row' ? 'action-label' : undefined}
       title={t.files.copyContentsHint(name)}
@@ -706,7 +769,7 @@ function Preview({
 
   return (
     <div className={`preview ${page ? 'reads-as-page' : ''}`}>
-      <div className="preview-head">
+      <div className="preview-head" ref={head}>
         <div className="preview-title">
           <strong title={path}>{name}</strong>
           {preview && (
@@ -725,7 +788,7 @@ function Preview({
             </span>
           )}
         </div>
-        <div className="preview-actions">
+        <div className={copyable === undefined ? 'preview-actions' : `preview-actions copy-${copyAt}`} ref={actions}>
           {editable && !inEditor && (
             <button className="ghost small-button file-edit-button" onClick={() => setEditing(true)} title={t.filesEdit.editHint(name)}>
               <PencilIcon size={14} />
@@ -763,8 +826,8 @@ function Preview({
             </button>
           )}
           <MoreMenu>
-            {/* On a narrow phone, beside Rendered / Source, Copy contents is here instead (styles.css). */}
-            {copyable !== undefined && sourceToggle && copyContents('menu')}
+            {/* Shown only where the actions have no room for Copy contents (`copy-menu`, styles.css). */}
+            {copyable !== undefined && copyContents('menu')}
             <CopyButton className="ghost small-button" label={t.files.copyPath} icon={<CopyIcon size={14} />} text={() => fullPath} />
           </MoreMenu>
         </div>

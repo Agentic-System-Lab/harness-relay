@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   codeLanguage,
+  copyPlace,
   copyableText,
   crumbs,
   fileTouches,
@@ -80,30 +81,49 @@ describe('file browser listing and preview', () => {
 });
 
 describe("a file's Copy contents", () => {
-  const reading = { editing: false, pdf: false };
-  const file = (preview: Partial<FilePreview>): FilePreview => ({ path: 'a', size: 1, mtime: 0, kind: 'text', ...preview });
+  const reading = { editing: false, pdf: false, failed: false };
+  const file = (preview: Partial<FilePreview>): FilePreview => ({ path: 'a', size: 1, mtime: 0, kind: 'text', whole: true, ...preview });
 
-  it('copies a text file the preview holds whole, as it came', () => {
+  it('copies a text file the server read whole and without loss, as it came', () => {
     // Code, Markdown or a notebook (their source, also while shown rendered), CRLF line breaks kept.
     expect(copyableText(file({ text: 'export const a = 1;\n' }), reading)).toBe('export const a = 1;\n');
     expect(copyableText(file({ text: '# Plan\r\n\r\n- one\r\n' }), reading)).toBe('# Plan\r\n\r\n- one\r\n');
-    // One the Files panel cannot edit (no version: through a link, or not valid UTF-8) is still whole.
-    expect(copyableText(file({ text: 'café', version: undefined }), reading)).toBe('café');
+    // One the Files panel cannot edit (no version: reached through a link) is still whole.
+    expect(copyableText(file({ text: '中文', version: undefined }), reading)).toBe('中文');
     expect(copyableText(file({ text: ' ' }), reading)).toBe(' ');
   });
 
-  it('offers none for what has no text, an empty or truncated file, a PDF, or while editing', () => {
+  it('offers none for what has no text, an empty, truncated or lossy file, a PDF, a failed reload, or while editing', () => {
     expect(copyableText(null, reading)).toBeUndefined(); // still loading
     expect(copyableText(undefined, reading)).toBeUndefined();
     for (const kind of ['image', 'video', 'audio', 'binary'] as const) expect(copyableText(file({ kind }), reading)).toBeUndefined();
     expect(copyableText(file({ text: '' }), reading)).toBeUndefined();
     expect(copyableText(file({}), reading)).toBeUndefined();
     // Only its beginning came: a part would pass for the whole.
+    expect(copyableText(file({ text: 'the beginning', truncated: true, whole: undefined }), reading)).toBeUndefined();
     expect(copyableText(file({ text: 'the beginning', truncated: true }), reading)).toBeUndefined();
+    // Not valid UTF-8 (Latin-1's é shown as U+FFFD), or a NUL past what told it from binary: not the file.
+    expect(copyableText(file({ text: 'caf\uFFFD', whole: undefined }), reading)).toBeUndefined();
+    expect(copyableText(file({ text: 'a\u0000b', whole: undefined }), reading)).toBeUndefined();
     // A small PDF the server read as text is drawn, not text.
-    expect(copyableText(file({ text: '%PDF-1.7' }), { editing: false, pdf: true })).toBeUndefined();
+    expect(copyableText(file({ text: '%PDF-1.7' }), { ...reading, pdf: true })).toBeUndefined();
+    // A reload that failed (the file gone, say): what is held is no longer what the file holds.
+    expect(copyableText(file({ text: 'soon gone\n' }), { ...reading, failed: true })).toBeUndefined();
     // Its text box is there to select.
-    expect(copyableText(file({ text: 'typed', version: 'v1' }), { editing: true, pdf: false })).toBeUndefined();
+    expect(copyableText(file({ text: 'typed', version: 'v1' }), { ...reading, editing: true })).toBeUndefined();
+  });
+
+  it('goes named where that fits on one line, an icon where only that does, else under ⋯', () => {
+    const widths = { label: 420, icon: 330 };
+    expect(copyPlace(600, widths)).toBe('label');
+    expect(copyPlace(420, widths)).toBe('label');
+    expect(copyPlace(419.6, widths)).toBe('label'); // rounding
+    expect(copyPlace(419, widths)).toBe('icon');
+    expect(copyPlace(330, widths)).toBe('icon');
+    expect(copyPlace(329, widths)).toBe('menu');
+    // Where the label is hidden anyway (a phone), both are the same width.
+    expect(copyPlace(300, { label: 296, icon: 296 })).toBe('label');
+    expect(copyPlace(290, { label: 296, icon: 296 })).toBe('menu');
   });
 });
 

@@ -10053,22 +10053,43 @@ summary + .checks-editor-body {
   gap: 6px;
 }
 
-/* Copy contents is a file's own action (files.ts, copyableText); its copy under ⋯ shows only where the row
-   has no room for it beside Rendered / Source (below). */
+/* Copy contents (FileBrowser's useCopyPlace, files.ts copyPlace): named where the actions have room for it on
+   one line, an icon where only that fits, else under ⋯, whose copy of it shows only then (design §10.3). */
 .preview-actions .more-menu-list .file-copy-menu {
   display: none;
 }
 
-/* A narrow phone (under 360): Edit, Rendered / Source, Copy contents, Download, refresh and ⋯ do not fit one
-   row with Rendered / Source whole, so beside them Copy contents goes under ⋯ (design §10.3). */
-@media (max-width: 359px) {
-  .preview-actions > .file-copy-button.beside-toggle {
-    display: none;
-  }
+.preview-actions.copy-menu .more-menu-list .file-copy-menu {
+  display: inline-flex;
+}
 
-  .preview-actions .more-menu-list .file-copy-menu {
-    display: inline-flex;
-  }
+.preview-actions.copy-menu > .file-copy-button {
+  display: none;
+}
+
+/* As an icon: its name kept for screen readers and in its title, as a phone's actions are. */
+.preview-actions.copy-icon > .file-copy-button {
+  justify-content: center;
+  min-width: 36px;
+}
+
+.preview-actions.copy-icon > .file-copy-button .action-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* What useCopyPlace measures: the actions on one line at their own width, out of sight and out of the flow. */
+.preview-actions.copy-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  width: max-content;
+  max-width: none;
+  flex-wrap: nowrap;
 }
 
 /* A phone: the file's actions on one line (design language 4: one row), so that ⋯ stays at its end and its

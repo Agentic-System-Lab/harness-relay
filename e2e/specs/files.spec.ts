@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import type { Download, Locator, Page } from '@playwright/test';
@@ -451,6 +451,8 @@ test.describe('files and changes', () => {
     writeFileSync(join(relay.workDir, 'src', 'dot.png'), Buffer.from(png, 'base64'));
     writeFileSync(join(relay.workDir, 'src', 'table.csv'), 'date,text\r\n2026-12-08,Hello\r\n');
     writeFileSync(join(relay.workDir, 'src', 'empty.txt'), '');
+    writeFileSync(join(relay.workDir, 'src', 'latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])); // café in Latin-1
+    writeFileSync(join(relay.workDir, 'src', 'gone.txt'), 'soon gone\n');
     writeFileSync(
       join(relay.workDir, 'src', 'long.ts'),
       Array.from(
@@ -502,6 +504,17 @@ test.describe('files and changes', () => {
     await expect(copyButton).toHaveCount(0);
     await list.getByText('empty.txt', { exact: true }).click();
     await expect(browser.locator('.preview-empty')).toHaveText('This file is empty.');
+    await expect(copyButton).toHaveCount(0);
+    // Text that is not UTF-8 shows U+FFFD for what could not be read: copying that would not be the file.
+    await list.getByText('latin1.txt', { exact: true }).click();
+    await expect(browser.locator('.code-text')).toContainText('caf\uFFFD');
+    await expect(copyButton).toHaveCount(0);
+    // A file that failed to load again (gone): what the panel still holds is no longer the file.
+    await list.getByText('gone.txt', { exact: true }).click();
+    await expect(copyContents).toBeVisible();
+    unlinkSync(join(relay.workDir, 'src', 'gone.txt'));
+    await browser.locator('.preview').getByRole('button', { name: 'Refresh' }).click();
+    await expect(browser.locator('.preview')).toContainText("Couldn't open this file.");
     await expect(copyButton).toHaveCount(0);
 
     await list.getByText('baseline.ipynb', { exact: true }).click();
@@ -573,6 +586,64 @@ test.describe('files and changes', () => {
     await page.keyboard.press('Escape');
     await expect(browser).toBeHidden();
   });
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test.describe(lang, () => {
+      test.use({ lang });
+      test(`a file's Copy contents keeps its actions on one line at any width: named, as an icon, or under ⋯ (${lang})`, async ({
+        page,
+        relay,
+      }) => {
+        test.setTimeout(90_000);
+        writeFileSync(join(relay.workDir, 'notes.md'), '# Notes\n\nSome text.\n');
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+        const files = lang === 'en' ? 'Files' : '檔案';
+        const name = lang === 'en' ? 'Copy contents' : '複製內容';
+        await chooseChatAction(page, files);
+        const browser = page.getByRole('dialog', { name: files });
+        // A Markdown file has the most actions: Edit, Preview / Source, Copy contents, Download, refresh and ⋯.
+        await browser.locator('.file-list').getByTitle('notes.md', { exact: true }).click();
+        const actions = browser.locator('.preview-actions');
+        await expect(actions.locator('.segmented')).toBeVisible();
+        const row = actions.locator('.file-copy-button');
+        const menu = actions.locator('.more-menu-list');
+        // Where the panel has one column or two, from a desktop to a phone held sideways and back.
+        const places = new Set<string | undefined>();
+        for (const width of [1280, 1024, 960, 940, 900, 880, 860, 850, 840, 834, 827, 821, 820, 768, 700, 640, 600, 595, 575, 561]) {
+          await page.setViewportSize({ width, height: 800 });
+          await expect(actions).toBeInViewport();
+          const r = await actions.evaluate((el) => {
+            const kids = [...el.children].filter((c) => (c as HTMLElement).offsetParent);
+            const box = el.getBoundingClientRect();
+            return {
+              lines: new Set(kids.map((c) => Math.round((c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2) / 4))).size,
+              fits: Math.round(Math.max(...kids.map((c) => c.getBoundingClientRect().right))) <= Math.round(box.right),
+              cut: [...el.querySelectorAll('.segmented button')].some((b) => b.scrollWidth > b.clientWidth),
+              label: (el.querySelector('.file-copy-button .action-label') as HTMLElement | null)?.getBoundingClientRect().width ?? 0,
+            };
+          });
+          expect(r, `${width}px`).toMatchObject({ lines: 1, fits: true, cut: false });
+          places.add((await actions.getAttribute('class'))?.match(/copy-(label|icon|menu)/)?.[1]);
+          // Exactly one Copy contents: in the row (named or an icon, named for a screen reader and in its title either way), or under ⋯.
+          const inRow = await row.isVisible();
+          if (inRow) await expect(row, `${width}px`).toHaveAccessibleName(name);
+          if (width === 1280) expect(r.label, 'named on a wide screen').toBeGreaterThan(1);
+          await actions.locator('.more-menu-button').click();
+          await expect(menu).toBeVisible();
+          const box = (await menu.boundingBox())!;
+          expect(box.x, `${width}px: ⋯'s menu on the screen`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `${width}px: ⋯'s menu on the screen`).toBeLessThanOrEqual(width);
+          await expect(menu.getByRole('button', { name, exact: true }), `${width}px`).toHaveCount(inRow ? 0 : 1);
+          await actions.locator('.more-menu-button').click();
+          await expect(menu).toBeHidden();
+        }
+        // Beside a conversation, the panel has too little room for it named at some of these widths (on main, 21px
+        // to spare at 827px): it moved, it did not stay named and push the row onto two lines.
+        expect(places.has(undefined), 'always placed').toBe(false);
+        expect(places.size, [...places].join(', ')).toBeGreaterThan(1);
+      });
+    });
 
   test('a text file is edited and saved in Files, and a save over a newer version offers to reload', async ({ page, relay }) => {
     writeFileSync(join(relay.workDir, 'queue.csv'), 'date,text\r\n2026-11-23,Hello\r\n');

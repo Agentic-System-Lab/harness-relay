@@ -193,7 +193,8 @@ export function listFolder(root: string, rel: string): { path: string; entries: 
 
 /**
  * What the UI shows for a file: its text (the beginning of a long one), or that it is an image, a video
- * or binary. A file reached through a link has no `version`: the Files panel edits none (fileEdit.ts).
+ * or binary. A file reached through a link has no `version`: the Files panel edits none (fileEdit.ts);
+ * it is still `whole`, which Copy contents needs, as it reads what the link leads to.
  */
 export function previewFile(root: string, rel: string): FilePreview {
   const preview = readPreview(resolveInRoot(root, rel).real, askedPath(rel));
@@ -269,9 +270,18 @@ export function readPreview(real: string, path: string, notFound = t().fileNotFo
   let text = new TextDecoder('utf-8').decode(buf);
   const truncated = size > length;
   if (truncated) text = text.replace(/�+$/, ''); // a character cut in half at the end
+  // All of it, decoded without loss (valid UTF-8, no NUL): what Copy contents copies.
+  const whole = !truncated && editableText(buf);
   // The version of the very bytes shown, so that a save compares it with the file as it was read.
-  const version = !truncated && editableText(buf) ? fileVersion(buf) : undefined;
-  return { ...base, kind: 'text', text, ...(truncated ? { truncated: true } : {}), ...(version ? { version } : {}) };
+  const version = whole ? fileVersion(buf) : undefined;
+  return {
+    ...base,
+    kind: 'text',
+    text,
+    ...(truncated ? { truncated: true } : {}),
+    ...(whole ? { whole: true } : {}),
+    ...(version ? { version } : {}),
+  };
 }
 
 /** The real path of a file inside `root`, for downloading it; 404 for a folder or anything outside. */

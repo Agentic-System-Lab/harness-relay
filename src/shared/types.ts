@@ -1485,6 +1485,12 @@ export interface FilePreview {
   text?: string;
   truncated?: boolean;
   /**
+   * For text: `text` is the whole file, decoded without loss: valid UTF-8 without NUL, at most
+   * `FILE_LIMITS.maxPreviewBytes` (a UTF-8 byte order mark left out). What the Files panel's Copy
+   * contents copies; also through a link, where the preview has no `version`.
+   */
+  whole?: boolean;
+  /**
    * The file's version (a hash of its bytes), when the Files panel can edit it: whole, valid UTF-8 text
    * of at most `FILE_EDIT_LIMITS.maxEditBytes`, reached through no link. A save names it (`FileSaveRequest`).
    */

@@ -815,9 +815,12 @@ test.describe('on a phone', () => {
           await expect(actions.getByRole('link', { name: lang === 'en' ? 'Download' : '下載', exact: true })).toBeVisible();
           const rowCopy = actions.locator('.file-copy-button');
           const menuCopy = actions.locator('.more-menu-list').getByRole('button', { name: copyName, exact: true });
-          if (width >= 360) {
+          // Copy contents where the row has room for it, measured (whatever the language and font), else under ⋯:
+          // one or the other, never both, never neither. A phone's usual width has room.
+          const inRow = await rowCopy.isVisible();
+          if (width === 412) expect(inRow, `${width}px`).toBe(true);
+          if (inRow) {
             // An icon alone in the row, its name kept for a screen reader and its title; 36px at the least, as Download.
-            await expect(rowCopy).toBeVisible();
             await expect(rowCopy).toHaveAccessibleName(copyName);
             const label = await rowCopy.locator('.action-label').evaluate((el) => el.getBoundingClientRect().width);
             expect(label, `${width}px`).toBeLessThanOrEqual(1);
@@ -827,9 +830,6 @@ test.describe('on a phone', () => {
             );
             const b = (await rowCopy.boundingBox())!;
             expect(Math.min(b.width, b.height), `${width}px`).toBeGreaterThanOrEqual(36);
-          } else {
-            // A narrow phone has no room for it beside Rendered / Source whole: it is under ⋯ instead.
-            await expect(rowCopy).toBeHidden();
           }
           // ⋯ at the line's end: its menu opens inside the screen.
           await actions.locator('.more-menu-button').tap();
@@ -838,17 +838,25 @@ test.describe('on a phone', () => {
           const box = (await actions.locator('.more-menu-list').boundingBox())!;
           expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
-          if (width >= 360) await expect(menuCopy).toBeHidden();
-          else {
-            // There, named in full, and copying the file as it is.
-            await expect(menuCopy).toBeVisible();
-            await menuCopy.tap();
-            await expect
-              .poll(() => page.evaluate(() => (window as unknown as { e2eCopied: string[] }).e2eCopied))
-              .toEqual(['# E1b review\n\nPassed.\n']);
-          }
+          if (inRow) await expect(menuCopy).toBeHidden();
+          else await expect(menuCopy).toBeVisible();
           await actions.locator('.more-menu-button').tap();
+          await expect(copy).toBeHidden();
         }
+        // Narrower than any phone's row has room for: under ⋯, named in full, copying the file as it is.
+        await page.setViewportSize({ width: 300, height: 844 });
+        await expect(actions.locator('.file-copy-button')).toBeHidden();
+        await actions.locator('.more-menu-button').tap();
+        const menuCopy = actions.locator('.more-menu-list').getByRole('button', { name: copyName, exact: true });
+        await expect(menuCopy).toBeVisible();
+        await expect(menuCopy).toContainText(copyName);
+        const menu = (await actions.locator('.more-menu-list').boundingBox())!;
+        expect(menu.x).toBeGreaterThanOrEqual(0);
+        expect(menu.x + menu.width).toBeLessThanOrEqual(300);
+        await menuCopy.tap();
+        await expect
+          .poll(() => page.evaluate(() => (window as unknown as { e2eCopied: string[] }).e2eCopied))
+          .toEqual(['# E1b review\n\nPassed.\n']);
       });
     });
 
