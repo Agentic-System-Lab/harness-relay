@@ -38,7 +38,7 @@ import { agentConfigPath, antigravityProjectFingerprint } from './antigravity';
 import { copilotHooksListed, copilotTeamHooks, type CopilotTeamHooks } from './copilotHooks';
 import {
   AgentRunError,
-  TURN_TIMEOUT_MS,
+  turnTimeoutMs,
   clip,
   clipPath,
   summarizeInput,
@@ -1881,7 +1881,7 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
     cwd: o.cwd, // Copilot reads its instruction files (AGENTS.md, .github/…) from the folder it starts in up to the repository's root
     env,
     signal: stop.signal,
-    timeoutMs: TURN_TIMEOUT_MS,
+    timeoutMs: turnTimeoutMs(o),
     keepStdinOpen: true,
     onSpawn: (c) => (child = c),
     onLine: conn.handleLine,

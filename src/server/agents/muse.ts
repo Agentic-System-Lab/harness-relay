@@ -51,6 +51,7 @@ import { agentConfigPath } from './antigravity';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
+  turnTimeoutMs,
   clip,
   clipPath,
   summarizeInput,
@@ -1226,7 +1227,7 @@ async function museTurn(o: RunOptions, runDir: string, protectedPaths: readonly 
     cwd: o.cwd,
     env: museEnv(o.env, runDir),
     signal: stop.signal,
-    timeoutMs: TURN_TIMEOUT_MS,
+    timeoutMs: turnTimeoutMs(o),
     keepStdinOpen: true,
     onSpawn: (c) => (child = c),
     onLine: conn.handleLine,

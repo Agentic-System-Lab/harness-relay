@@ -18,6 +18,7 @@ export const TOPIC_LINKS: Partial<Record<TopicId, { href: string; section?: Sett
   automations: { href: hashFor({ page: 'schedule' }) },
   apps: { href: settingsHref('apps'), section: 'apps' },
   computer: { href: itemHref('computer'), item: 'computer' },
+  limits: { href: settingsHref('limits'), section: 'limits' },
   labs: { href: settingsHref('labs'), section: 'labs' },
 };
 

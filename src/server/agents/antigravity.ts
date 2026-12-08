@@ -25,6 +25,7 @@ import {
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
+  turnTimeoutMs,
   clip,
   clipPath,
   summarizeInput,
@@ -1168,7 +1169,7 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
     cwd: o.cwd, // agy reads its rules (GEMINI.md, AGENTS.md, .agents/) from the folder it starts in up to the repository's root
     env,
     signal: stop.signal,
-    timeoutMs: TURN_TIMEOUT_MS,
+    timeoutMs: turnTimeoutMs(o),
     keepStdinOpen: true,
     onSpawn: (c) => (child = c),
     onLine: conn.handleLine,

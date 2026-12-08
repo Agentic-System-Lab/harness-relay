@@ -434,6 +434,30 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
+  // Runtime limits: three slider rows inside a Settings card, applied immediately with a check.
+  limits: () => (
+    <svg viewBox="0 0 400 280" focusable="false">
+      <g className="enter">
+        <rect className="tour-art-card" x="54" y="18" width="292" height="244" rx="16" />
+        <rect className="line" x="78" y="42" width="112" height="10" rx="5" />
+        <path className="divider" d="M74 72h252" />
+      </g>
+      {[
+        { y: 106, thumb: 236, color: 'var(--claude)' },
+        { y: 152, thumb: 192, color: 'var(--codex)' },
+        { y: 198, thumb: 266, color: 'var(--grok)' },
+      ].map(({ y, thumb, color }, i) => (
+        <g key={y} className="show" style={at(0.3 + i * 0.22)}>
+          <rect className="line" x="78" y={y - 16} width={[96, 120, 84][i]} height="8" rx="4" />
+          <rect className="chip" x="78" y={y + 2} width="244" height="6" rx="3" />
+          <rect x="78" y={y + 2} width={thumb - 78} height="6" rx="3" fill={color} opacity="0.65" />
+          <circle cx={thumb} cy={y + 5} r="8" fill={color} />
+        </g>
+      ))}
+      <Check cx={312} cy={238} r={12} start={1.25} />
+    </svg>
+  ),
+
   // Labs: three choices for using tools, one of them chosen, and Save below.
   labs: () => (
     <svg viewBox="0 0 400 280" focusable="false">

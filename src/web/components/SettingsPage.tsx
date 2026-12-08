@@ -64,6 +64,7 @@ import { PROVIDER_COLOR, accountName, accountOf, accountState, inheritModelLabel
 import { AccountPicker } from './AccountPicker';
 import { BackendsCard } from './BackendsSettings';
 import { LabsCard } from './LabsSettings';
+import { LimitsCard } from './LimitsSettings';
 import { LongTermMemorySection } from './LongTermMemory';
 import { CliInstall } from './CliInstall';
 import { CwdInput } from './CwdInput';
@@ -589,6 +590,7 @@ export function SettingsPage({
               <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               <SandboxSetupCard />
               {settings && <EnvCard settings={settings} onSettings={setSettings} />}
+              <LimitsCard />
               <HandoffsCard />
               {settings && <SessionsCard settings={settings} onSettings={setSettings} onHomeChanged={() => void refreshProviders(true)} />}
               <PublishCard />

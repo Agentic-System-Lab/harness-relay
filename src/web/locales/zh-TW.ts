@@ -4217,6 +4217,8 @@ export const zhTW = {
         checks: '團隊檢查, 檢查, 受保護路徑, 提交格式, 測試, commit, lint, test',
         sandboxes: '沙箱, 沙盒, 隔離, 安全, 權限, sandbox, bubblewrap, AppArmor',
         env: '環境變數, 變數, 金鑰, env, API key, PATH',
+        limits:
+          '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW',
         handoffs: '密鑰, 密碼, 秘密, 固定指令, 指令, secret, token, password',
         sessions: '工作紀錄, 紀錄, 歷史, CLI 資料夾, 家目錄, session, AgentsView, home',
         publish: '發布, 部署, 上線, 雲端, 資料庫, Render, Neon, PostgreSQL, deploy',
@@ -4613,6 +4615,82 @@ export const zhTW = {
     },
   },
 
+  runtimeLimits: {
+    title: '執行上限與環境參數',
+    hint: '動態調整影響團隊規模、回合逾時、自動修正與背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
+    groups: {
+      team: '團隊與問答',
+      jobs: '背景工作',
+    },
+    sources: {
+      saved: '已自訂',
+      env: '來自環境變數',
+      default: '預設值',
+    },
+    items: {
+      maxTeamAgents: {
+        label: '團隊人數上限',
+        description: '單一團隊最多可加入的成員人數（包含手動調整與首席成員修改）。',
+        unit: '位',
+      },
+      maxAutoTeamAgents: {
+        label: '首席成員自動組隊上限',
+        description: '首席成員自動設計新團隊時最多安排的人數（不會超過團隊人數上限）。',
+        unit: '位',
+      },
+      turnTimeoutMinutes: {
+        label: '單回合安全逾時',
+        description: '每個 agent 回合最多可執行的時間（包含等待你回答或核准的時間）。',
+        unit: '分鐘',
+      },
+      checkAutoFixes: {
+        label: '團隊檢查連續自動修正上限',
+        description: '開啟自動修正時，檢查未通過後最多連續自動交回團隊修正幾次。',
+        unit: '次',
+      },
+      maxAccounts: {
+        label: '每個 CLI 的帳號上限',
+        description: '每個 CLI 最多可設定的帳號數（含預設帳號），方便混用多個訂閱或金鑰。',
+        unit: '個',
+      },
+      jobsPerChat: {
+        label: '單一對話同時執行的背景工作',
+        description: '同一個對話中最多可同時執行幾個背景工作（不能超過整台伺服器上限）。',
+        unit: '個',
+      },
+      jobsRunning: {
+        label: '整台伺服器同時執行的背景工作',
+        description: '所有對話加起來最多可同時執行幾個背景工作。',
+        unit: '個',
+      },
+      jobMaxHours: {
+        label: '背景工作最長時限',
+        description: '成員啟動背景工作時最多可設定的執行時間。',
+        unit: '小時',
+      },
+      jobWakesInARow: {
+        label: '背景工作連續自動喚醒次數',
+        description: '中間沒有你或自動任務的訊息時，背景工作結束後最多連續喚醒團隊幾次。',
+        unit: '次',
+      },
+    },
+    rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,
+    rangeWithEnv: (min: number, max: number, envVal: number, def: number) => `範圍 ${min}–${max} · 啟動環境變數 ${envVal}（預設 ${def}）`,
+    cappedAtTeam: (teamMax: number) => `目前受團隊人數上限限制，實際最多 ${teamMax} 位。`,
+    resetOne: '還原',
+    resetOneLabel: (name: string) => `還原「${name}」為預設或環境變數值`,
+    resetAll: '全部還原預設',
+    saved: '已儲存，立即生效。',
+    resetOneDone: (env: string) => `已還原 ${env}，立即生效。`,
+    resetAllDone: '已全部還原為環境變數或預設值，立即生效。',
+    errors: {
+      range: (min: number, max: number) => `請輸入 ${min} 到 ${max} 之間的整數。`,
+      jobsPerChatExceedsRunning: (perChat: number, running: number) =>
+        `單一對話同時執行的背景工作數（${perChat}）不能大於整台伺服器上限（${running}）。`,
+      autoTeamExceedsTeam: (autoMax: number, teamMax: number) => `首席成員自動組隊上限（${autoMax}）不能大於團隊人數上限（${teamMax}）。`,
+    },
+  },
+
   update: {
     // Offered before it is downloaded (the app downloads it once the user confirms): "out", not "downloaded".
     title: '新版本已經推出',
@@ -4703,6 +4781,11 @@ export const zhTW = {
         title: '電腦',
         body: '每個資料夾可以有一台 Linux 桌面電腦（Cua），同一個資料夾的對話共用，成員能截圖、點擊、打字。你在「⋯ → 電腦」旁觀，隨時可以接手，用完再交還。',
         action: '安裝 Cua',
+      },
+      {
+        title: '客製化執行設定',
+        body: '在設定中直接調整團隊人數、自動組隊上限、回合逾時、檢查自動修正次數與背景工作上限。儲存後立即生效，不必重新啟動伺服器，也能隨時還原預設。',
+        action: '開啟執行上限設定',
       },
       {
         title: '實驗室',

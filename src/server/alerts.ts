@@ -51,6 +51,8 @@ export interface AlertWatcherDeps {
    */
   busy?: () => boolean;
   now?: () => number;
+  /** Live turn timeout in milliseconds (`RELAY_TURN_TIMEOUT_MIN` / Settings); defaults to `CONFIG.turnTimeoutMs`. */
+  turnTimeoutMs?: () => number;
 }
 
 /** The key of a browser's session (none without sign-in). */
@@ -223,7 +225,7 @@ export class AlertWatcher {
     const needs = isNeeds(h.kind);
     return this.deps.push.push(h.sub, h.payload, {
       urgency: needs ? 'high' : 'normal',
-      ttl: pushTtlS(needs),
+      ttl: pushTtlS(needs, this.deps.turnTimeoutMs?.()),
       topic: pushTopic(h.convId),
     });
   }

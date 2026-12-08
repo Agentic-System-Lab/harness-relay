@@ -392,6 +392,7 @@
                     </ol>
                   </details>
                 </li>
+                <li><a href="#runtime-limits">Runtime limits</a></li>
               </ol>
             </details>
           </li>
@@ -1041,6 +1042,79 @@
               <figcaption>Cloud model mode with one-click access to Model connections and automatic API format detection.</figcaption>
             </figure>
             <p>Coding-agent CLI subscriptions (Claude Pro/Max, ChatGPT Plus/Pro for Codex, Cursor, GitHub Copilot) do not include speech-to-text API access; cloud transcription uses the API key or endpoint you configure in <b>Model connections</b>, and meeting notes update their participant notice automatically to name that service.</p>
+          </section>
+
+          <section id="runtime-limits" aria-labelledby="runtime-limits-title">
+            <h2 id="runtime-limits-title">Runtime limits</h2>
+            <p>
+              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI and background jobs. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
+            </p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">Setting</th>
+                  <th scope="col">Environment variable</th>
+                  <th scope="col">Default (range)</th>
+                  <th scope="col">What it controls</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Max team members</th>
+                  <td><code>RELAY_MAX_TEAM_AGENTS</code></td>
+                  <td>8 (1–32)</td>
+                  <td>Most members a team may have, set manually or revised by the lead member.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Max auto-designed team members</th>
+                  <td><code>RELAY_MAX_AUTO_TEAM_AGENTS</code></td>
+                  <td>5 (1–32)</td>
+                  <td>Most members the lead member picks when designing a new team by itself (capped at Max team members).</td>
+                </tr>
+                <tr>
+                  <th scope="row">Per-turn safety timeout</th>
+                  <td><code>RELAY_TURN_TIMEOUT_MIN</code></td>
+                  <td>1440 min / 1 day (1–10080)</td>
+                  <td>Longest time one agent turn may run, including waiting for your answer or approval.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Team check auto-fix retries</th>
+                  <td><code>RELAY_CHECK_AUTO_FIXES</code></td>
+                  <td>3 (1–20)</td>
+                  <td>Consecutive times failed team checks are sent back to the team automatically before waiting for you.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Max accounts per CLI</th>
+                  <td><code>RELAY_MAX_ACCOUNTS</code></td>
+                  <td>10 (1–100)</td>
+                  <td>Accounts each CLI may hold (including the default account).</td>
+                </tr>
+                <tr>
+                  <th scope="row">Background jobs per chat</th>
+                  <td><code>RELAY_JOBS_PER_CHAT</code></td>
+                  <td>2 (1–16)</td>
+                  <td>Background jobs running at once in one chat (cannot exceed the server-wide limit).</td>
+                </tr>
+                <tr>
+                  <th scope="row">Background jobs on this server</th>
+                  <td><code>RELAY_JOBS_RUNNING</code></td>
+                  <td>4 (1–64)</td>
+                  <td>Background jobs running at once across all chats combined.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Max background job duration</th>
+                  <td><code>RELAY_JOB_MAX_HOURS</code></td>
+                  <td>24 h (1–168)</td>
+                  <td>Longest time limit a member may request for a background job.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Consecutive job wake-ups</th>
+                  <td><code>RELAY_JOB_WAKES_IN_A_ROW</code></td>
+                  <td>10 (1–100)</td>
+                  <td>Finished background jobs that may wake the team in a row without a message from you or a schedule.</td>
+                </tr>
+              </tbody>
+            </table>
           </section>
         </details>
 

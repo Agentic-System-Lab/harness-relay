@@ -33,7 +33,9 @@ test.describe('limits the environment sets', () => {
     expect(await relay.api('/api/limits')).toEqual({
       maxAccounts: 2,
       maxTeamAgents: 2,
+      maxAutoTeamAgents: 5,
       turnTimeoutMinutes: 90,
+      checkAutoFixes: 3,
       jobsPerChat: 1,
       jobsRunning: 3,
       jobMaxHours: 48,
@@ -101,5 +103,80 @@ test.describe('limits the environment sets', () => {
     const jobs = page.locator('#settings-tools-jobs');
     await expect(jobs).toContainText('at most 1 at once per chat and 3 on this computer; each runs 48 hours at most');
     await expect(jobs).toContainText('after 5 in a row without a message from you');
+  });
+
+  test('Settings → Advanced → Runtime limits overrides env limits live without restarting, validates conflicts, and resets', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/limits`);
+    const card = page.locator('#settings-limits');
+    await expect(card).toBeVisible();
+    await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('From env');
+    await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Default');
+
+    // Cross-field validation blocks saving jobsPerChat > jobsRunning.
+    const jobsPerChat = card.locator('#runtime-limit-jobsPerChat');
+    const save = card.getByRole('button', { name: 'Save' });
+    await jobsPerChat.fill('5');
+    await expect(card).toContainText('Background jobs per chat (5) cannot exceed the server-wide limit (3).');
+    await expect(save).toBeDisabled();
+    await jobsPerChat.fill('1');
+
+    // Raise team size, auto-team cap, turn timeout and check auto-fixes live.
+    await card.locator('#runtime-limit-maxTeamAgents').fill('4');
+    await card.locator('#runtime-limit-maxAutoTeamAgents').fill('3');
+    await card.locator('#runtime-limit-turnTimeoutMinutes').fill('120');
+    await card.locator('#runtime-limit-checkAutoFixes').fill('5');
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(card).toContainText('Saved — takes effect immediately.');
+    await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('Custom');
+    await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Custom');
+
+    expect(await relay.api('/api/limits')).toEqual({
+      maxAccounts: 2,
+      maxTeamAgents: 4,
+      maxAutoTeamAgents: 3,
+      turnTimeoutMinutes: 120,
+      checkAutoFixes: 5,
+      jobsPerChat: 1,
+      jobsRunning: 3,
+      jobMaxHours: 48,
+      jobWakesInARow: 5,
+    });
+
+    // Live effect: a 3-member preset is now accepted immediately without restarting the server.
+    const three = ['A', 'B', 'C'].map((name) => ({ name, provider: 'claude', role: '' }));
+    await relay.api('/api/presets', { body: { name: 'Now allowed', agents: three } });
+
+    // Live effect in UI: New automation shows the updated 2 hours timeout right away.
+    await openNewAutomation(page);
+    await page.getByRole('textbox', { name: 'What should the team do?' }).fill('Check build');
+    await flowNext(page).click();
+    await flowNext(page).click();
+    await openMoreSettings(page);
+    await page.getByRole('radiogroup', { name: 'Actions outside the permission' }).getByRole('radio', { name: 'Ask me' }).click();
+    await expect(page.getByText('while you are away the member waits (up to 2 hours per turn)')).toBeVisible();
+
+    // Return and reset a single field (back to env), then Reset all.
+    await page.goto(`${relay.base}/#/settings/limits`);
+    await card.locator('[data-limit-key="maxAutoTeamAgents"] button', { hasText: 'Reset' }).click();
+    await expect(card.locator('[data-limit-key="maxAutoTeamAgents"]')).toContainText('Default');
+    await card.getByRole('button', { name: 'Reset all' }).click();
+    await expect(card).toContainText('Reset all limits to environment or default values');
+    await expect(card.locator('#runtime-limit-maxTeamAgents')).toHaveValue('2');
+    await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('From env');
+    expect(await relay.api('/api/limits')).toEqual({
+      maxAccounts: 2,
+      maxTeamAgents: 2,
+      maxAutoTeamAgents: 5,
+      turnTimeoutMinutes: 90,
+      checkAutoFixes: 3,
+      jobsPerChat: 1,
+      jobsRunning: 3,
+      jobMaxHours: 48,
+      jobWakesInARow: 5,
+    });
   });
 });

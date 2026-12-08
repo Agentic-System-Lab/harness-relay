@@ -411,13 +411,15 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_UPDATES` | — | 由桌面 app 讀取，不是伺服器：設為 `off` 時，app 不會向 GitHub 查詢新版本 |
 | `RELAY_UPDATES_REPO` | `Agentic-System-Lab/harness-relay-updates` | 建置桌面 app 時讀取（`desktop/scripts/build.ts`），執行時絕不讀取：app 從哪個 GitHub repository（`owner/name`）下載更新，也就是安裝檔的更新用副本；絕不能是這個 repository（版本與檢查碼仍來自這個 repository 的 release）。[發佈 workflow](#發佈) 用它的 `UPDATES_REPO` 變數設定 |
 | `RELAY_UPDATES_TOKEN` | — | 建置桌面 app 時讀取，執行時絕不讀取：app 在 GitHub 的 API 上下載那些副本用的 fine-grained personal access token（`github_pat_…`，不接受其他種類），給 private 的 repository 用。它會放進 app 裡，任何拿到一份 app 的人都讀得到：只讓它能讀那個 repository 的內容，其他什麼都不行。發佈 workflow 用它的 `UPDATES_READ_TOKEN` secret 設定 |
-| `RELAY_MAX_ACCOUNTS` | `10` | 每個 CLI 的帳號數，含預設帳號（1–100） |
-| `RELAY_MAX_TEAM_AGENTS` | `8` | 一個隊伍最多幾位成員，不論是自己設定或由首席 agent 修改（1–32）。首席 agent 自己組新隊伍時最多 5 位，這個值更小時則以它為準 |
-| `RELAY_TURN_TIMEOUT_MIN` | `1440`（1 天） | 每個 agent 回合的安全逾時（分鐘），等待使用者回答的時間也算在內（1–10080：1 分鐘到 7 天）；也是推播服務為離線的瀏覽器保留「需要你」通知的時間，至少一天 |
-| `RELAY_JOBS_PER_CHAT` | `2` | 每個對話同時執行的[背景工作](user-guide.zh-TW.md#背景工作)數（1–16，不能超過 `RELAY_JOBS_RUNNING`：超過時伺服器拒絕啟動）。成員再啟動一個時，會被告知等一個結束或停止一個 |
-| `RELAY_JOBS_RUNNING` | `4` | 這個伺服器同時執行的背景工作數，所有對話加起來（1–64） |
-| `RELAY_JOB_MAX_HOURS` | `24` | 成員能給背景工作的最長時間上限，以小時計（1–168：1 小時到 7 天）；沒指定時仍是 1 小時後停止 |
-| `RELAY_JOB_WAKES_IN_A_ROW` | `10` | 在使用者或他的自動任務沒有傳訊息的情況下，背景工作結束時最多連續叫醒團隊幾次（1–100）；超過後，工作結束只更新它的卡片，對話裡會有一則說明 |
+| `RELAY_MAX_ACCOUNTS` | `10` | 每個 CLI 的帳號數，含預設帳號（1–100）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_MAX_TEAM_AGENTS` | `8` | 一個隊伍最多幾位成員，不論是自己設定或由首席 agent 修改（1–32）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_MAX_AUTO_TEAM_AGENTS` | `5` | 首席 agent 自己組新隊伍時最多安排的成員數（1–32；不會超過 `RELAY_MAX_TEAM_AGENTS`，啟動時明確設得更高會拒絕啟動）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_TURN_TIMEOUT_MIN` | `1440`（1 天） | 每個 agent 回合的安全逾時（分鐘），等待使用者回答的時間也算在內（1–10080：1 分鐘到 7 天）；也是推播服務為離線的瀏覽器保留「需要你」通知的時間，至少一天。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_CHECK_AUTO_FIXES` | `3` | 團隊檢查未通過時，最多連續自動交回團隊修正幾次（1–20）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_JOBS_PER_CHAT` | `2` | 每個對話同時執行的[背景工作](user-guide.zh-TW.md#背景工作)數（1–16，不能超過 `RELAY_JOBS_RUNNING`：超過時伺服器拒絕啟動）。成員再啟動一個時，會被告知等一個結束或停止一個。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_JOBS_RUNNING` | `4` | 這個伺服器同時執行的背景工作數，所有對話加起來（1–64）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_JOB_MAX_HOURS` | `24` | 成員能給背景工作的最長時間上限，以小時計（1–168：1 小時到 7 天）；沒指定時仍是 1 小時後停止。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_JOB_WAKES_IN_A_ROW` | `10` | 在使用者或他的自動任務沒有傳訊息的情況下，背景工作結束時最多連續叫醒團隊幾次（1–100）；超過後，工作結束只更新它的卡片，對話裡會有一則說明。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
 | `RELAY_VOICE_MODEL_BASE_URL` | Hugging Face，固定在一個 commit | 語音輸入下載模型的 http(s) 資料夾（`<url>/ggml-<model>.bin`），例如鏡像站。每個檔案仍會比對固定的大小與 SHA-256 |
 | `RELAY_VOICE_ENGINE_BASE_URL` | GitHub 上 whisper.cpp 的 release | 語音輸入在 Linux 與 Windows 上下載引擎的 http(s) 資料夾（`<url>/<壓縮檔>`，檔名見 `ENGINE_BUILDS`），同樣會檢查 |
 | `RELAY_VOICE_DIR` | `<資料資料夾>/voice` | 語音輸入存放模型與引擎的地方：絕對路徑，或以 `~/` 開頭的路徑。不能在暫存資料夾裡（伺服器會拒絕啟動）；工作目錄包含它或在它裡面時，可編輯模式會被拒絕，因為那裡的引擎在沙箱外執行（預設的資料夾也一樣）。引擎提供靜態檔案的空資料夾仍放在資料資料夾裡（`voice-public`）。在這裡移除語音輸入時，會依檔名刪掉 Harness Relay 下載的檔案（模型、這個版本的引擎），以及它建立、已經變空的資料夾；其他的都不會動 |
@@ -738,7 +740,9 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `POST /api/suggestions/read` | `{ ids }`（最多 500 個字串）或 `{ all: true }` → `{ read }`：把這些提議（或全部）標為看過，和收件匣顯示它們時一樣，並回報原本有幾則沒看過；其他內容回 400 |
 | `GET /api/providers[?refresh=1]` | → `ProviderStatus[]`，每個都有 `accounts`：每個帳號的登入狀態，預設帳號在最前面；`checkedAt`：它的檢查何時開始（從快取拿的回答保留原本那次檢查的時間） |
 | `GET /api/providers/:provider/usage[?account=<id>][&refresh=1]` | → `AccountUsage`：帳號的方案用了多少（沒有 `account` 時是預設帳號；CLI 沒有的帳號回 404），由它的 CLI 不送 prompt、在那個帳號的家目錄回報：方案、每個額度（`span` 或 `minutes`；Copilot 計算的東西用 `kind`，模型自己的額度或 CLI 自己的名稱用 `scope`；`usedPercent`、`resetsAt`；請求次數的額度有 `used` 與 `total`；它的 `payer` 會在用完後付費的額度有 `paidPast`）、CLI 說方案內含額度被禁止時的 `planUsageBlocked`（Codex 的 `ordinaryUsageAllowed: false`）、當下還能付費、讓它在方案額度用完後繼續執行並另外計費的 `payer`（`credits`、`usageCredits`、`additionalUsage`、`payAsYouGo`）、剩下的 `credits`（Codex 的、Antigravity 的）；或 `none` 與原因（`apiKey`：用供應商按用量計費的金鑰執行的帳號，除了 Claude Code 與 Codex 會自己說明外，都不問 CLI；`signedOut`；`noAllowance`；`unlimited`；`noData`；`unavailable`：Claude Code 的這種登入方式拿不到方案額度（`claude setup-token` 產生的 token、Bedrock、Vertex）；`notReported`：Cursor 只在它自己的終端畫面顯示用量，方案取自 `about`（用金鑰執行的帳號與其他帳號不問，因為 `about` 說的不是它們的方案），以及開源 agent）；或用 CLI 自己的話說明的 `error`，或用 Harness Relay 的話說明的 `problem`（`timedOut`、`noAnswer`、`cliMissing`：由介面說明的代碼，因為回答會保留下來給每個瀏覽器，不論它的語言）。每個 CLI 都在同一個空資料夾詢問，每次都一樣（`data/tmp/usage-probe`）。Claude Code 回答 `get_usage` control request（在空資料夾、不載入設定檔、hook 與 MCP 伺服器），Codex 回答 `codex app-server` 上的 `account/read` 與 `account/rateLimits/read`，Grok 回答 ACP 的 `_x.ai/billing`（不開 session，不載入它自己的設定），Muse Code 回答 `muse usage --json`，Copilot 回答它 headless 伺服器（`copilot --headless --stdio`，`Content-Length` 分框）上的 `account.getQuota` 與 `account.getCurrentAuth`（在詢問專用的家目錄，帶著帳號登入狀態的副本，以及全新的快取資料夾），Antigravity 在 print 模式依序回答 `/usage` 與 `/credits`（`agy -p /usage --output-format json`；它在 stderr 要求登入時立刻停止）。每個帳號保留兩分鐘；CLI 的快取被丟掉時（在這裡改了登入、金鑰或設定）、狀態檢查發現帳號的登入和上次不同時，以及帳號被移除時，會丟掉並停止正在進行的詢問；`refresh=1` 重新查詢，除非正在查詢 |
-| `GET /api/limits` | → `ServerLimits` `{ maxAccounts, maxTeamAgents, turnTimeoutMinutes, jobsPerChat, jobsRunning, jobMaxHours, jobWakesInARow }`：環境變數設定、UI 需要遵守或顯示的上限（`RELAY_MAX_ACCOUNTS`、`RELAY_MAX_TEAM_AGENTS`、`RELAY_TURN_TIMEOUT_MIN`，以及背景工作的 `RELAY_JOBS_PER_CHAT`、`RELAY_JOBS_RUNNING`、`RELAY_JOB_MAX_HOURS`、`RELAY_JOB_WAKES_IN_A_ROW`） |
+| `GET /api/limits` | → `ServerLimits` `{ maxAccounts, maxTeamAgents, maxAutoTeamAgents, turnTimeoutMinutes, checkAutoFixes, jobsPerChat, jobsRunning, jobMaxHours, jobWakesInARow }`：目前生效、UI 需要遵守或顯示的執行上限（設定頁儲存值優先於啟動環境變數與預設值） |
+| `GET /api/settings/limits` | → `LimitsSettingsView` `{ effective, saved, env, sources }`：目前生效的執行上限、儲存在 `app_settings`（`limits`）的自訂值、啟動環境變數值，以及各項來源（`saved`、`env`、`default`） |
+| `PUT /api/settings/limits` | `Partial<Record<ServerLimitKey, number \| null>>` → `LimitsSettingsView`：驗證數值範圍與跨欄位規則（`jobsPerChat <= jobsRunning`、已自訂的 `maxAutoTeamAgents <= maxTeamAgents`），儲存覆寫值（`null` 代表還原回環境變數或預設值）並立即生效、不需重啟伺服器；不合法回 400 |
 | `GET /api/about` | → `AboutInfo` `{ version, desktop, os, node }`：這是哪個 Harness Relay（桌面 app 建置時的版本，否則是 `source (<commit>)`）、跑在什麼系統上，給回報問題用；不含路徑與名稱 |
 | `GET /api/update` | → `UpdateStatus` `{ current, updates, available?, progress?, checking?, checkedAt?, checkFailed? }`：這個版本，以及桌面 app 最後說的更新狀態（`npm start` 時是 `updates: false`，沒有其他欄位） |
 | `POST /api/update/check` | 讓桌面 app 立刻查詢 GitHub（最多每 5 分鐘一次；否則給已知的狀態）→ app 依編號回答這次檢查後（或 35 秒後，比 app 等 GitHub 的時間長）的 `UpdateStatus` |

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CONFIG, CONFIG_PROBLEMS, limitsOf, readConfig } from '../src/server/config';
+import { CONFIG, CONFIG_PROBLEMS, ENV_LIMITS, limitsOf, readConfig, readEnvLimits } from '../src/server/config';
 import { DEFAULT_LIMITS } from '../src/shared/types';
 
 describe('server configuration from the environment', () => {
@@ -11,8 +11,10 @@ describe('server configuration from the environment', () => {
     expect(config).toEqual({
       maxAccounts: 10,
       maxTeamAgents: 8,
+      maxAutoTeamAgents: 5,
       turnTimeoutMinutes: 24 * 60,
       turnTimeoutMs: 24 * 60 * 60_000,
+      checkAutoFixes: 3,
       jobsPerChat: 2,
       jobsRunning: 4,
       jobMaxHours: 24,
@@ -32,7 +34,9 @@ describe('server configuration from the environment', () => {
     const blank = readConfig({
       RELAY_MAX_ACCOUNTS: ' ',
       RELAY_MAX_TEAM_AGENTS: '',
+      RELAY_MAX_AUTO_TEAM_AGENTS: ' ',
       RELAY_TURN_TIMEOUT_MIN: '',
+      RELAY_CHECK_AUTO_FIXES: ' ',
       RELAY_JOBS_PER_CHAT: ' ',
       RELAY_JOBS_RUNNING: '',
       RELAY_JOB_MAX_HOURS: ' ',
@@ -219,6 +223,22 @@ describe('server configuration from the environment', () => {
       turnTimeoutMinutes: 10080,
     });
     expect(readConfig({ RELAY_TURN_TIMEOUT_MIN: '1' }).config.turnTimeoutMs).toBe(60_000);
+    // New runtime limits: RELAY_MAX_AUTO_TEAM_AGENTS and RELAY_CHECK_AUTO_FIXES.
+    const extra = readConfig({ RELAY_MAX_TEAM_AGENTS: '10', RELAY_MAX_AUTO_TEAM_AGENTS: '7', RELAY_CHECK_AUTO_FIXES: '5' });
+    expect(extra.problems).toEqual([]);
+    expect(limitsOf(extra.config)).toEqual({ ...DEFAULT_LIMITS, maxTeamAgents: 10, maxAutoTeamAgents: 7, checkAutoFixes: 5 });
+    // Lowering RELAY_MAX_TEAM_AGENTS alone below default 5 is allowed (planner caps at maxTeamAgents).
+    expect(readConfig({ RELAY_MAX_TEAM_AGENTS: '2' }).problems).toEqual([]);
+    // Explicitly setting RELAY_MAX_AUTO_TEAM_AGENTS above RELAY_MAX_TEAM_AGENTS is refused.
+    expect(readConfig({ RELAY_MAX_AUTO_TEAM_AGENTS: '10' }).problems).toEqual([
+      'RELAY_MAX_AUTO_TEAM_AGENTS=10 is more than the members a team may have (RELAY_MAX_TEAM_AGENTS=8): raise that too, or lower it.',
+    ]);
+    expect(readConfig({ RELAY_MAX_TEAM_AGENTS: '4', RELAY_MAX_AUTO_TEAM_AGENTS: '5' }).problems).toHaveLength(1);
+    expect(readEnvLimits({ RELAY_MAX_TEAM_AGENTS: '8', RELAY_CHECK_AUTO_FIXES: '6', RELAY_MAX_ACCOUNTS: 'bad' })).toEqual({
+      maxTeamAgents: 8,
+      checkAutoFixes: 6,
+    });
+    expect(ENV_LIMITS).toEqual({});
   });
 
   it("reads background jobs' limits as whole numbers in their ranges, a chat's no more than the server's", () => {
@@ -255,9 +275,13 @@ describe('server configuration from the environment', () => {
       ['RELAY_MAX_TEAM_AGENTS', 'twelve'],
       ['RELAY_MAX_TEAM_AGENTS', '33'],
       ['RELAY_MAX_TEAM_AGENTS', '-1'],
+      ['RELAY_MAX_AUTO_TEAM_AGENTS', '0'],
+      ['RELAY_MAX_AUTO_TEAM_AGENTS', '33'],
       ['RELAY_TURN_TIMEOUT_MIN', '1.5'],
       ['RELAY_TURN_TIMEOUT_MIN', '10081'],
       ['RELAY_TURN_TIMEOUT_MIN', '1e3'],
+      ['RELAY_CHECK_AUTO_FIXES', '0'],
+      ['RELAY_CHECK_AUTO_FIXES', '21'],
       ['RELAY_JOBS_PER_CHAT', '0'],
       ['RELAY_JOBS_PER_CHAT', '17'],
       ['RELAY_JOBS_RUNNING', '65'],

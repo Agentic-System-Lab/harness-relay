@@ -160,6 +160,7 @@ const orchestrator = new Orchestrator(
           presets: () => store.listPresets(),
           library: () => settings.tools.view(),
           native: (p, dir, account, dirs) => native.recent(p, dir, account || undefined, dirs),
+          limits: () => settings.limits(),
         },
         cwd,
         undefined,
@@ -196,6 +197,7 @@ const browser = new BrowserService({
       ? 'server'
       : handoverWindowAt({ desktop: Boolean(parent), platform: process.platform, env: process.env, macGui: macGuiSession }),
   windowHeadless: CONFIG.headlessWindows,
+  turnTimeoutMs: () => settings.limits().turnTimeoutMinutes * 60_000,
 });
 // The chat's computer: a Cua desktop the agents and the user share (`computer/`), through `cua mcp`.
 const computer = new ComputerService({
@@ -234,7 +236,7 @@ gateway.register([
   outboxTool((id) => outbox.list(id)),
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
-  ...jobTools(),
+  ...jobTools(() => settings.limits().jobMaxHours),
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),
   ...messagingTools(settings.slackPosting, teams),
@@ -320,6 +322,7 @@ const alerts = new AlertWatcher({
   get: (id) => store.get(id),
   push,
   busy: () => orchestrator.busy() > 0,
+  turnTimeoutMs: () => settings.limits().turnTimeoutMinutes * 60_000,
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
 const inbox = new Inbox({

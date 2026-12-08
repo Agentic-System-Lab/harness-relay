@@ -485,6 +485,7 @@ export class Suggestions {
         ...(toolless ? { toolless: true } : { outputSchema: SUGGEST_SCHEMA }),
         cwd: own.cwd,
         permission: 'read-only',
+        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
         stateKey: stateKeys.suggestions(),
         // Each pass starts from the chats as they are: nothing of an earlier one is read again.
         freshState: true,

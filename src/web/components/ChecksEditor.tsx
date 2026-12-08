@@ -11,6 +11,7 @@ import {
   type Permission,
 } from '../../shared/types';
 import { api } from '../api';
+import { useLimits } from '../limits';
 import {
   badCommitPattern,
   badPath,
@@ -81,6 +82,7 @@ const newId = () => Math.random().toString(36).slice(2, 10);
  */
 export function ChecksEditor({ value, onChange, permission, convId, cwds, env, variant, onDrafting }: Props) {
   const t = useT();
+  const { checkAutoFixes } = useLimits();
   const f = t.checks.flow;
   const pathsId = useId();
   const pathsHint = useId();
@@ -451,7 +453,7 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
       label={f.whoLabel}
       value={retry ? 'retry' : 'ask'}
       options={[
-        { value: 'retry', label: f.retry, hint: f.retryHint(CHECK_LIMITS.autoFixes) },
+        { value: 'retry', label: f.retry, hint: f.retryHint(checkAutoFixes) },
         { value: 'ask', label: f.askMe, hint: f.askMeHint },
       ]}
       onChange={(v) => update({ retry: v === 'retry' })}

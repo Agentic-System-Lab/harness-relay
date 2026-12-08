@@ -389,6 +389,7 @@
                     </ol>
                   </details>
                 </li>
+                <li><a href="#runtime-limits">執行上限與環境參數</a></li>
               </ol>
             </details>
           </li>
@@ -919,6 +920,79 @@
               <figcaption>雲端模型模式：可一鍵前往模型連線設定，並自動偵測 Whisper 或多模態對話介面格式。</figcaption>
             </figure>
             <p>雲端 coding-agent 訂閱制（如 Claude Pro/Max、Codex 的 ChatGPT Plus/Pro、Cursor、GitHub Copilot）不包含語音轉文字 API；雲端轉寫需使用你在 <b>模型連線</b> 中設定的 API Key 或相容端點。切換至雲端模式後，會議筆記的隱私提示與「告知其他與會者」範本也會自動更新為該雲端服務名稱。</p>
+          </section>
+
+          <section id="runtime-limits" aria-labelledby="runtime-limits-title">
+            <h2 id="runtime-limits-title">執行上限與環境參數</h2>
+            <p>
+              打開 <b>設定 → 進階 → 執行上限與環境參數</b>，可以直接客製化影響團隊人數、自動組隊規模、單回合逾時、團隊檢查自動修正次數、各 CLI 帳號數與背景工作的上限。儲存後立即生效，不需要重新啟動伺服器，而且這裡儲存的值會優先於啟動時的環境變數。每一列都會標示目前生效值的來源（<b>已自訂</b>、<b>來自環境變數</b>或<b>預設值</b>），也可以單獨還原任一項或一次全部還原。
+            </p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">設定項目</th>
+                  <th scope="col">對應環境變數</th>
+                  <th scope="col">預設值（範圍）</th>
+                  <th scope="col">影響範圍</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">團隊人數上限</th>
+                  <td><code>RELAY_MAX_TEAM_AGENTS</code></td>
+                  <td>8（1–32）</td>
+                  <td>單一團隊最多可加入的成員人數（含手動調整與首席成員修改）。</td>
+                </tr>
+                <tr>
+                  <th scope="row">首席成員自動組隊上限</th>
+                  <td><code>RELAY_MAX_AUTO_TEAM_AGENTS</code></td>
+                  <td>5（1–32）</td>
+                  <td>首席成員自動設計新團隊時最多安排的人數（不會超過團隊人數上限）。</td>
+                </tr>
+                <tr>
+                  <th scope="row">單回合安全逾時</th>
+                  <td><code>RELAY_TURN_TIMEOUT_MIN</code></td>
+                  <td>1440 分鐘／1 天（1–10080）</td>
+                  <td>每個 agent 回合最多可執行的時間（包含等待你回答或核准的時間）。</td>
+                </tr>
+                <tr>
+                  <th scope="row">團隊檢查連續自動修正上限</th>
+                  <td><code>RELAY_CHECK_AUTO_FIXES</code></td>
+                  <td>3（1–20）</td>
+                  <td>開啟自動修正時，檢查未通過後最多連續自動交回團隊修正幾次。</td>
+                </tr>
+                <tr>
+                  <th scope="row">每個 CLI 的帳號上限</th>
+                  <td><code>RELAY_MAX_ACCOUNTS</code></td>
+                  <td>10（1–100）</td>
+                  <td>每個 CLI 最多可設定的帳號數（含預設帳號）。</td>
+                </tr>
+                <tr>
+                  <th scope="row">單一對話同時執行的背景工作</th>
+                  <td><code>RELAY_JOBS_PER_CHAT</code></td>
+                  <td>2（1–16）</td>
+                  <td>同一個對話同時執行的背景工作上限（不能超過整台伺服器上限）。</td>
+                </tr>
+                <tr>
+                  <th scope="row">整台伺服器同時執行的背景工作</th>
+                  <td><code>RELAY_JOBS_RUNNING</code></td>
+                  <td>4（1–64）</td>
+                  <td>所有對話合計同時執行的背景工作上限。</td>
+                </tr>
+                <tr>
+                  <th scope="row">背景工作最長時限</th>
+                  <td><code>RELAY_JOB_MAX_HOURS</code></td>
+                  <td>24 小時（1–168）</td>
+                  <td>成員啟動背景工作時最多可設定的執行時限。</td>
+                </tr>
+                <tr>
+                  <th scope="row">背景工作連續自動喚醒次數</th>
+                  <td><code>RELAY_JOB_WAKES_IN_A_ROW</code></td>
+                  <td>10（1–100）</td>
+                  <td>中間沒有你或自動任務的訊息時，背景工作結束後最多連續喚醒團隊幾次。</td>
+                </tr>
+              </tbody>
+            </table>
           </section>
         </details>
 

@@ -45,6 +45,7 @@ export function buildChecksPrompt(
   place: ChecksPlace | undefined,
   variant: ChecksVariant,
   platform: NodeJS.Platform = process.platform,
+  autoFixes: number = CHECK_LIMITS.autoFixes,
 ): string {
   const where = place
     ? `The team works in ${
@@ -72,7 +73,7 @@ What each rule does (Harness Relay checks them itself once the team has answered
 - "commands": commands that must succeed after a run that changed something, such as a test suite or a linter: "run" is a shell command line (sh -c), "cwd" a folder relative to the first working directory ("" for that directory), "timeoutMin" minutes before it is stopped (1-${CHECK_LIMITS.maxTimeoutMin}, ${CHECK_LIMITS.timeoutMin} by default). Below full access they run in Harness Relay's own sandbox, with no network: never a command that needs the network, such as installing packages or downloading anything. "localPorts" (macOS) lets one listen on and connect to local ports, which a test with a server of its own needs; "unixSockets" (Linux) lets one open Unix sockets; both off unless the command needs them. At most ${CHECK_LIMITS.commands}, each at most ${CHECK_LIMITS.command} characters.${windows ? ' Commands do not run on Windows yet, and Harness Relay runs on Windows here: propose none unless the user asks for them.' : ''}
 - "hooks": commands run around the members' own tool calls, as they happen: "when" is "before" (a non-zero exit refuses the call, its output the reason the agent gets) or "after" (a non-zero exit sends its output back to the agent); "tools" is "command" (shell commands), "edit" (file changes) or "any"; the call is in the environment (RELAY_HOOK_TOOL, RELAY_HOOK_COMMAND, RELAY_HOOK_FILES); "timeoutSec" 1-${CHECK_LIMITS.maxHookTimeoutSec}, ${CHECK_LIMITS.hookTimeoutSec} by default. At most ${CHECK_LIMITS.hooks}.${windows ? ' Hooks do not run on Windows yet either.' : ''}
 - "previewApp": the app the team builds must open in Harness Relay's app preview.
-- "autoFix": a result that did not pass goes back to the team by itself, to be fixed (at most ${CHECK_LIMITS.autoFixes} times in a row).
+- "autoFix": a result that did not pass goes back to the team by itself, to be fixed (at most ${autoFixes} times in a row).
 
 How to write the list:
 - Return the whole list. Change only what the user asks for, and keep every other rule exactly as it is.

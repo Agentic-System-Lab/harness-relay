@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
-import { CHECK_LIMITS, TEAM_WORKTREE, type AgentConfig, type ChatMessage, type CheckFinding, type CheckOutcome } from '../../shared/types';
+import { TEAM_WORKTREE, type AgentConfig, type ChatMessage, type CheckFinding, type CheckOutcome } from '../../shared/types';
 import { checksFailed } from '../../shared/checks';
 import { applyAnyway, cardActions, fixCandidates, gatedFiles } from '../checks';
 import { useT } from '../i18n';
+import { useLimits } from '../limits';
 import { formatDuration } from '../util';
 
 interface Props {
@@ -81,6 +82,7 @@ export function CommandOutcome({ o }: { o: CheckOutcome }) {
  */
 export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, onFix, onApplyAnyway }: Props) {
   const t = useT();
+  const { checkAutoFixes } = useLimits();
   const c = msg.checks!;
   const actions = cardActions(msg, latest, running);
   const heldFor = applyAnyway(msg, latest, running);
@@ -145,12 +147,12 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
       {c.skippedAt ? (
         <p className="small muted checks-note">{t.checks.skipped}</p>
       ) : c.fixBy && c.fixAuto ? (
-        <p className="small muted checks-note">{t.checks.autoFixing(c.fixBy, (c.autoFixes ?? 0) + 1, CHECK_LIMITS.autoFixes)}</p>
+        <p className="small muted checks-note">{t.checks.autoFixing(c.fixBy, (c.autoFixes ?? 0) + 1, checkAutoFixes)}</p>
       ) : (
         c.fixBy && <p className="small muted checks-note">{t.checks.fixBy(c.fixBy)}</p>
       )}
-      {!c.skippedAt && checksFailed(c) && (c.autoFixes ?? 0) >= CHECK_LIMITS.autoFixes && (
-        <p className="small warn-text checks-note">{t.checks.autoFixGaveUp(CHECK_LIMITS.autoFixes)}</p>
+      {!c.skippedAt && checksFailed(c) && (c.autoFixes ?? 0) >= checkAutoFixes && (
+        <p className="small warn-text checks-note">{t.checks.autoFixGaveUp(checkAutoFixes)}</p>
       )}
       <div className="plan-actions">
         {actions.recheck && !actions.confirm && (
