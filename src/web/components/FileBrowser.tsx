@@ -22,6 +22,7 @@ import {
   joinPath,
   lineCount,
   parentPath,
+  previewReadsAsPage,
   touchInside,
   zipChoice,
   type FileTouch,
@@ -123,6 +124,15 @@ export function FileBrowser({
     } else if (path !== file) leaving(() => setFile(path));
   };
 
+  /** The file just closed with Back to the list, whose row takes the focus once the list shows again. */
+  const closed = useRef<string | undefined>(undefined);
+  /** Back to the list, where the panel has one column (a phone, a tablet standing up): its button is in the head. */
+  const back = () =>
+    leaving(() => {
+      closed.current = file;
+      setFile(undefined);
+    });
+
   /** A folder's name in the list: with several working directories, each also by its folder's name. */
   const rootName = (id: string) => {
     const r = roots.find((x) => x.id === id);
@@ -220,11 +230,33 @@ export function FileBrowser({
   const showLoading = useAfter(loading && !listError, SHOW_LOADING_MS);
   const stillLoading = useAfter(loading && !listError, STILL_WORKING_MS);
 
+  // Back in the list, the row of the file just closed takes the focus (its button in the head is gone), and
+  // the list scrolls to show it; the dialog itself, when the file is in another folder now.
+  useEffect(() => {
+    const path = closed.current;
+    if (file !== undefined || path === undefined || loading) return;
+    closed.current = undefined;
+    const name = parentPath(path) === dir ? path.split('/').pop() : undefined;
+    const row = [...(dialog.current?.querySelectorAll<HTMLButtonElement>('.file-item') ?? [])].find(
+      (b) => name !== undefined && b.getAttribute('aria-label') === name,
+    );
+    (row ?? dialog.current)?.focus();
+  }, [file, loading, dir]);
+
+  // Where the file is read as one page, the pane scrolls: each file opens at its top, and a line under the
+  // head shows once it has scrolled (the pane hidden with the list loses its place without telling).
+  const pane = useRef<HTMLElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    pane.current?.scrollTo({ top: 0 });
+    setScrolled(false);
+  }, [root, file]);
+
   return (
     <div className="modal-scrim" onClick={() => leaving(onClose)}>
       <div
         ref={dialog}
-        className={`modal file-browser ${file ? 'has-file' : ''}`}
+        className={`modal file-browser ${file ? 'has-file' : ''} ${scrolled ? 'scrolled' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={t.files.title}
@@ -232,6 +264,12 @@ export function FileBrowser({
         onClick={(e) => e.stopPropagation()}
       >
         <header className="drawer-head file-browser-head">
+          {/* Shown where the list and the file take turns (one column), in place of the title. */}
+          {file && (
+            <button className="ghost small-button file-browser-back" onClick={back}>
+              ← {t.files.back}
+            </button>
+          )}
           <h2>
             <FolderIcon size={18} /> {t.files.title}
           </h2>
@@ -434,7 +472,7 @@ export function FileBrowser({
             )}
           </section>
 
-          <section className="preview-pane">
+          <section className="preview-pane" ref={pane} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
             {file ? (
               <Preview
                 key={`${root}:${file}`}
@@ -446,7 +484,6 @@ export function FileBrowser({
                 readOnly={loading ? undefined : listing.readOnly}
                 startEditing={editOnOpen === file}
                 onPreview={onPreview ? previewApp : undefined}
-                onBack={() => leaving(() => setFile(undefined))}
                 onDirty={(dirty) => {
                   unsaved.current = dirty;
                 }}
@@ -559,7 +596,6 @@ function Preview({
   writable,
   readOnly,
   startEditing,
-  onBack,
   onPreview,
   onDirty,
   onSaved,
@@ -574,7 +610,6 @@ function Preview({
   readOnly?: string;
   /** Open in the editor once loaded (a file just made). */
   startEditing: boolean;
-  onBack: () => void;
   onPreview?: (target: NonNullable<ReturnType<typeof filePreviewTarget>>) => void;
   onDirty: (dirty: boolean) => void;
   /** The file was saved: the list shows its new size. */
@@ -634,12 +669,12 @@ function Preview({
     </a>
   );
 
+  // In one column, the file's name, actions and notes scroll away with what it holds (files.ts).
+  const page = previewReadsAsPage(preview?.kind, { editing: inEditor, pdf: isPdf });
+
   return (
-    <div className="preview">
+    <div className={`preview ${page ? 'reads-as-page' : ''}`}>
       <div className="preview-head">
-        <button className="ghost small-button preview-back" onClick={onBack}>
-          ← {t.files.back}
-        </button>
         <div className="preview-title">
           <strong title={path}>{name}</strong>
           {preview && (

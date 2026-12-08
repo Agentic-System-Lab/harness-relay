@@ -8,6 +8,7 @@ import {
   joinPath,
   lineCount,
   parentPath,
+  previewReadsAsPage,
   touchInside,
   zipChoice,
 } from '../src/web/files';
@@ -60,6 +61,20 @@ describe('file browser listing and preview', () => {
     expect(lineCount('a')).toBe(1);
     expect(lineCount('a\n')).toBe(1);
     expect(lineCount('a\nb')).toBe(2);
+  });
+
+  it('reads text, a notebook, a PDF and what cannot be shown as one page in one column, but not an editor or media', () => {
+    const reading = { editing: false, pdf: false };
+    // Text (Markdown, code, a notebook), a file shown as unshowable, and one still loading: the pane scrolls.
+    expect(previewReadsAsPage('text', reading)).toBe(true);
+    expect(previewReadsAsPage('binary', reading)).toBe(true);
+    expect(previewReadsAsPage(undefined, reading)).toBe(true);
+    // A PDF, whatever the server took it for (a small one reads as text, a large one as binary).
+    expect(previewReadsAsPage('binary', { editing: false, pdf: true })).toBe(true);
+    expect(previewReadsAsPage('text', { editing: false, pdf: true })).toBe(true);
+    // An image, a video or audio fits the panel; the editor's text box fills it.
+    for (const kind of ['image', 'video', 'audio'] as const) expect(previewReadsAsPage(kind, reading)).toBe(false);
+    expect(previewReadsAsPage('text', { editing: true, pdf: false })).toBe(false);
   });
 });
 

@@ -9719,7 +9719,8 @@ summary + .checks-editor-body {
   flex-wrap: wrap;
 }
 
-.preview-back {
+/* Back to the list: only where the list and the file take turns (one column, below). */
+.file-browser-back {
   display: none;
 }
 
@@ -9918,19 +9919,84 @@ summary + .checks-editor-body {
     display: none;
   }
 
-  .preview-back {
+  /* A file open: Back to the list in the head, in the title's place (the dialog keeps its name), so that
+     the head stays one line: Back, the folder picker, Close. */
+  .file-browser.has-file .file-browser-back {
     display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    margin-right: auto;
   }
 
-  .preview-title {
-    flex-basis: 100%;
-    order: 2;
+  .file-browser.has-file .file-browser-head h2 {
+    display: none;
+  }
+
+  /* Its name first, its actions beside it while they fit (a tablet), else on a line of their own. */
+  .file-browser .preview-title {
+    flex: 1 1 240px;
+  }
+
+  /* A file read as a page (previewReadsAsPage in files.ts): the pane scrolls, its name, actions and notes
+     going up with what it holds, which then has the whole panel under the head. What it holds does not
+     scroll on its own, but a code file still does sideways, under its line numbers. */
+  .file-browser .preview-pane {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* A line under the head once it has scrolled (design language 10.6), where what goes up is cut. */
+    border-top: 1px solid transparent;
+  }
+
+  .file-browser.scrolled .preview-pane {
+    border-top-color: var(--border);
+  }
+
+  .preview.reads-as-page {
+    flex: 1 0 auto;
+  }
+
+  .preview.reads-as-page > .preview-markdown,
+  .preview.reads-as-page > .notebook-preview,
+  .preview.reads-as-page > .pdf-preview {
+    flex: none;
+    overflow: visible;
+  }
+
+  /* A document's text runs from edge to edge of the panel, under a line: a frame of its own, there to
+     hold what scrolled inside it, would be cut open at the top as the pane scrolls. */
+  .preview.reads-as-page > .preview-markdown,
+  .preview.reads-as-page > .notebook-preview {
+    border: none;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    padding: 14px 0 0;
+  }
+
+  .preview.reads-as-page > .code-view {
+    flex: none;
+    overflow-y: hidden;
   }
 }
 
+/* A phone: the panel takes the whole screen (design language 10.3), clear of a notch and the home
+   indicator. */
 @media (max-width: 560px) {
   .modal-scrim:has(.file-browser) {
-    padding: 8px;
+    padding: 0;
+  }
+
+  .modal.file-browser {
+    border-radius: 0;
+    box-shadow: none;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  }
+
+  /* A file read as a page scrolls to the screen's foot, under the home indicator; its end, the list's and
+     an editor's stay above it. */
+  .file-browser .file-pane,
+  .file-browser .preview {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }
 
@@ -10842,6 +10908,20 @@ a.settings-member-row:hover {
 
 .reported-file .preview-title code {
   overflow-wrap: anywhere;
+}
+
+/* In one column (a phone, a tablet standing up): Rendered / Source and Close on the head's first line,
+   the file's name and path whole on a line of their own under them. */
+@media (max-width: 820px) {
+  .reported-file .drawer-head {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .reported-file .preview-title {
+    order: 2;
+    flex-basis: 100%;
+  }
 }
 
 .native-file {

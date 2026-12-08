@@ -744,7 +744,7 @@ test.describe('on a phone', () => {
       test.use({ lang });
       test(`a file's actions in Files stay on one line, and ⋯'s Copy path opens on the screen (${lang})`, async ({ page, relay }) => {
         writeFileSync(join(relay.workDir, 'critic-final.md'), '# E1b review\n\nPassed.\n');
-        // Two working folders: the head has the folder picker too, beside its title and Close.
+        // Two working folders: the head has the folder picker too, beside Back to the list (a file open) and Close.
         await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {
           extraCwds: [relay.addProject('website-redesign-assets')],
         });
@@ -759,19 +759,24 @@ test.describe('on a phone', () => {
         const actions = panel.locator('.preview-actions');
         // Edit, Rendered / Source, Download, refresh and ⋯: the most a file has.
         await expect(actions.locator('.segmented')).toBeVisible();
-        for (const width of [412, 360]) {
+        for (const width of [412, 360, 320]) {
           await page.setViewportSize({ width, height: 844 });
-          // The head: title, folder picker and Close on one line, Close inside the screen.
+          // The head: Back to the list in the title's place, the folder picker and Close on one line, Close inside the screen.
           const head = await panel.locator('.file-browser-head').evaluate((h) => {
-            const kids = [...h.children].map((c) => c.getBoundingClientRect());
+            const kids = [...h.children].filter((c) => (c as HTMLElement).offsetParent).map((c) => c.getBoundingClientRect());
             return {
               lines: new Set(kids.map((b) => Math.round((b.top + b.height / 2) / 4))).size,
+              shown: kids.length,
               right: Math.max(...kids.map((b) => b.right)),
               picker: h.querySelector('select') !== null,
             };
           });
-          expect(head, `${width}px`).toMatchObject({ lines: 1, picker: true });
+          expect(head, `${width}px`).toMatchObject({ lines: 1, shown: 3, picker: true });
           expect(head.right, `${width}px`).toBeLessThanOrEqual(width);
+          await expect(
+            panel.locator('.file-browser-head').getByRole('button', { name: lang === 'en' ? 'Back to the list' : '返回列表' }),
+          ).toBeVisible();
+          await expect(panel.getByRole('heading', { name: files })).toBeHidden();
           await expect(panel.getByRole('button', { name: lang === 'en' ? 'Close' : '關閉', exact: true })).toBeInViewport({ ratio: 1 });
           const r = await actions.evaluate((row) => {
             const kids = [...row.children].filter((c) => (c as HTMLElement).offsetParent);
@@ -808,6 +813,151 @@ test.describe('on a phone', () => {
         }
       });
     });
+
+  test("a file in Files has the whole screen: Back beside Close in the head, its name and actions going up with its text, which runs edge to edge; a tablet's panel stays on the page", async ({
+    page,
+    relay,
+  }) => {
+    const near = (a: number, b: number, what: string) => expect(Math.abs(a - b), `${what}: ${a} vs ${b}`).toBeLessThanOrEqual(1);
+    const paragraphs = Array.from(
+      { length: 40 },
+      (_, i) => `Paragraph ${i + 1}: what the team decided this week, and why, long enough to wrap.`,
+    );
+    writeFileSync(join(relay.workDir, 'summary.md'), `# Weekly summary\n\n${paragraphs.join('\n\n')}\n`);
+    writeFileSync(
+      join(relay.workDir, 'route.ts'),
+      Array.from(
+        { length: 60 },
+        (_, i) => `export const line${i + 1} = compute(${i + 1}, { label: 'a value that runs past the edge of a phone' });`,
+      ).join('\n'),
+    );
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
+    await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
+    const panel = page.getByRole('dialog', { name: 'Files' });
+    // The whole screen, its corners square (design language 10.3).
+    expect(await panel.boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+    expect(await panel.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe('0px');
+
+    await panel.getByTitle('summary.md', { exact: true }).tap();
+    const head = panel.locator('.file-browser-head');
+    const back = head.getByRole('button', { name: 'Back to the list' });
+    // Back to the list in the head, in the title's place, on the line of Close.
+    await expect(back).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Files' })).toBeHidden();
+    const close = panel.getByRole('button', { name: 'Close', exact: true });
+    const [backBox, closeBox] = [(await back.boundingBox())!, (await close.boundingBox())!];
+    near(backBox.y + backBox.height / 2, closeBox.y + closeBox.height / 2, 'Back and Close on one line');
+    const text = panel.locator('.preview-markdown');
+    const title = text.getByRole('heading', { name: 'Weekly summary' });
+    await expect(title).toBeVisible();
+    // Its text from edge to edge of the panel, 12 from the screen's sides, not in a frame of its own.
+    const textBox = (await text.boundingBox())!;
+    near(textBox.x, 12, 'text from the left');
+    near(textBox.x + textBox.width, viewport.width - 12, 'text to the right');
+    near((await title.boundingBox())!.x, 12, 'its words from the left');
+    expect(await text.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('0px');
+    // It does not scroll on its own: the pane does, from under the head to the foot of the screen.
+    const pane = panel.locator('.preview-pane');
+    expect(await text.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    expect(await pane.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    const paneBox = (await pane.boundingBox())!;
+    const headBox = (await head.boundingBox())!;
+    expect(paneBox.y - (headBox.y + headBox.height)).toBeLessThanOrEqual(10);
+    near(paneBox.y + paneBox.height, viewport.height, 'the pane to the foot of the screen');
+    expect(paneBox.height / viewport.height).toBeGreaterThan(0.88);
+    await expect(panel).not.toHaveClass(/\bscrolled\b/);
+    expect(await pane.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
+    await pane.evaluate((el) => el.scrollBy(0, 400));
+    // Its name and actions went up with it; Back and Close stay, with a line under them.
+    await expect(panel.locator('.preview-title')).not.toBeInViewport();
+    await expect(panel.locator('.preview-actions')).not.toBeInViewport();
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await expect(panel).toHaveClass(/\bscrolled\b/);
+    expect(await pane.evaluate((el) => getComputedStyle(el).borderTopColor)).not.toBe('rgba(0, 0, 0, 0)');
+
+    // Back in the list, the file's row takes the focus, and the head shows the title again.
+    await back.tap();
+    await expect(panel.getByRole('button', { name: 'summary.md', exact: true })).toBeFocused();
+    await expect(panel.getByRole('heading', { name: 'Files' })).toBeVisible();
+    await expect(back).toHaveCount(0);
+    // A code file opens at its top: sideways in its own box, under its line numbers, down with the pane.
+    await panel.getByTitle('route.ts', { exact: true }).tap();
+    const code = panel.locator('.code-view');
+    await expect(code).toBeVisible();
+    expect(await pane.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(panel).not.toHaveClass(/\bscrolled\b/);
+    expect(
+      await code.evaluate((el) => ({ sideways: el.scrollWidth > el.clientWidth, down: el.scrollHeight - el.clientHeight <= 1 })),
+    ).toEqual({
+      sideways: true,
+      down: true,
+    });
+    expect(await pane.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await pane.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    // Editing: its text box fills the pane down to the foot, and the pane has nothing to scroll.
+    await panel.getByRole('button', { name: 'Edit', exact: true }).tap();
+    const editor = panel.getByRole('textbox', { name: 'Contents of route.ts' });
+    await expect(editor).toBeVisible();
+    expect(await pane.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    const editorBox = (await editor.boundingBox())!;
+    near(editorBox.y + editorBox.height, viewport.height - 12, 'the editor to the foot');
+    await panel.getByRole('button', { name: 'Cancel', exact: true }).tap();
+
+    // A tablet standing up: one column too, the file read as a page alike, its text from edge to edge of
+    // the pane, but the panel stays on the page, and the file's name and actions share a line.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await back.tap();
+    await panel.getByTitle('summary.md', { exact: true }).tap();
+    await expect(title).toBeVisible();
+    expect((await panel.boundingBox())!.x).toBeGreaterThan(0);
+    const [nameBox, actionsBox] = [
+      (await panel.locator('.preview-title').boundingBox())!,
+      (await panel.locator('.preview-actions').boundingBox())!,
+    ];
+    near(nameBox.y + nameBox.height / 2, actionsBox.y + actionsBox.height / 2, "the file's name and actions on one line");
+    const [tabletText, tabletPane] = [(await text.boundingBox())!, (await pane.boundingBox())!];
+    near(tabletText.x, tabletPane.x, 'text from the left of the pane');
+    near(tabletText.x + tabletText.width, tabletPane.x + tabletPane.width, 'text to the right of the pane');
+    expect(await text.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    await pane.evaluate((el) => el.scrollBy(0, 400));
+    await expect(panel.locator('.preview-actions')).not.toBeInViewport();
+    await expect(back).toBeInViewport({ ratio: 1 });
+  });
+
+  test('an instruction file a CLI reads opens with Rendered / Source and Close on one line, its name and path whole under them', async ({
+    page,
+    relay,
+  }) => {
+    mkdirSync(join(relay.home, '.claude'), { recursive: true });
+    writeFileSync(join(relay.home, '.claude', 'CLAUDE.md'), '# Project rules\n\n- Keep the change small.\n');
+    await page.goto(`${relay.base}/#/settings/claude`);
+    const box = page.locator('#settings-claude details.native-setup');
+    await box.locator('summary').tap();
+    await box.getByRole('button', { name: 'Ask', exact: true }).tap();
+    await box.getByRole('tab', { name: /^Instructions/ }).tap();
+    await box.locator('.native-file').tap();
+    const dialog = page.getByRole('dialog', { name: 'CLAUDE.md' });
+    await expect(dialog.getByRole('heading', { name: 'Project rules' })).toBeVisible();
+    const middle = async (l: Locator) => {
+      const b = (await l.boundingBox())!;
+      return { mid: b.y + b.height / 2, top: b.y, bottom: b.y + b.height, x: b.x, right: b.x + b.width };
+    };
+    const [toggle, close, title, head] = await Promise.all([
+      middle(dialog.locator('.drawer-head .segmented')),
+      middle(dialog.getByRole('button', { name: 'Close', exact: true })),
+      middle(dialog.locator('.preview-title')),
+      middle(dialog.locator('.drawer-head')),
+    ]);
+    expect(Math.abs(toggle.mid - close.mid)).toBeLessThanOrEqual(1);
+    // Under them, from the head's left to its right, the name not cut.
+    expect(title.top).toBeGreaterThanOrEqual(Math.max(toggle.bottom, close.bottom));
+    expect(Math.abs(title.x - head.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(title.right - head.right)).toBeLessThanOrEqual(1);
+    expect(await dialog.getByRole('heading', { name: 'CLAUDE.md' }).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
 
   test("Settings' categories stay at the top as the page scrolls, beside the menu button, and a card a link opens comes out below them", async ({
     page,

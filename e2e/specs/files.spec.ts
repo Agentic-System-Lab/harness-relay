@@ -478,6 +478,13 @@ test.describe('files and changes', () => {
     await expect(lastCell).toHaveCount(0);
     await browser.getByRole('button', { name: 'Show 2 more cells' }).click();
     await expect(lastCell).toBeVisible();
+    // On a wide screen the list stays beside the file, under the title, with no Back to the list; the
+    // notebook scrolls in its own box under the file's name and actions, which stay.
+    await expect(browser.getByRole('heading', { name: 'Files' })).toBeVisible();
+    await expect(browser.getByRole('button', { name: 'Back to the list' })).toBeHidden();
+    await expect(list).toBeVisible();
+    expect(await browser.locator('.notebook-preview').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await browser.locator('.preview-pane').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
     await expect(browser.locator('.notebook-prompt')).toHaveText('[2]:');
     await expect(browser.locator('.code-text .hljs-built_in')).toHaveText('print');
     await expect(browser.locator('.notebook-output pre')).toHaveText('42');
