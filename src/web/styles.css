@@ -5326,11 +5326,17 @@ video.chat-media {
   background: var(--surface);
 }
 
-/* The `/` menu: a skill per row, on one line: its name, its kind (built-in first), whose it is, and its
-   description cut with "…" (the text is already cut to 90 characters; the row cuts what still does not fit). */
+/* The `/` menu: a skill per row, on one line (but a name too long for it): its name, its kind (built-in first),
+   whose it is, and its description cut with "…" (the text is already cut to 90 characters; the row cuts what still
+   does not fit). It scrolls up and down only: nothing in it is wider than it, so it never scrolls sideways. A name
+   too long for its row (up to 100 characters, `SKILL_MENU_LIMITS.name`) wraps within it rather than pushing the
+   row wider: after a `-`, `_`, `:` or `.` first (the `<wbr>`s `nameParts()` puts there), within a part only when
+   one still does not fit. The description takes only the room the name, its kind and whose it is leave
+   (`flex-basis: 0`), so an ordinary name never wraps for a long description. */
 .skill-menu {
   width: min(620px, calc(100% - 24px));
   max-height: min(340px, 45vh);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -5340,8 +5346,9 @@ video.chat-media {
 }
 
 .skill-menu .skill-name {
-  flex: none;
-  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .skill-menu .skill-source {
@@ -5369,7 +5376,7 @@ video.chat-media {
 }
 
 .skill-menu .skill-desc {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5379,6 +5386,7 @@ video.chat-media {
 .skill-menu .skill-menu-note {
   cursor: default;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (pointer: coarse) {
