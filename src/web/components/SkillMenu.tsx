@@ -247,9 +247,9 @@ export function SkillLine({
                 : s.design(route.skills)
               : s.members(route.skills, route.who.join(t.common.listSeparator))}
       </span>
-      <span aria-hidden>·</span>
-      <button type="button" className="route-choice" disabled={disabled} onClick={onCancel}>
-        {picks.length > 1 ? s.cancelAll : s.cancel}
+      {/* A secondary small button, as the forms' other buttons are: it takes the picks out, the words stay. */}
+      <button type="button" className="ghost small-button skill-cancel" disabled={disabled} onClick={onCancel}>
+        <span>{picks.length > 1 ? s.cancelAll : s.cancel}</span>
       </button>
     </div>
   );

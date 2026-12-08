@@ -288,9 +288,10 @@ describe('several skills in one message', () => {
     expect(scheduleSkillsDesign(undefined, names('alpha', 'beta'))).toBe(true);
     expect(scheduleSkillsDesign(names('alpha'), names('alpha', 'beta'))).toBe(true);
     expect(scheduleSkillsDesign(names('alpha', 'beta'), names('alpha', 'gamma'))).toBe(true);
-    expect(scheduleSkillsDesign(names('alpha', 'beta', 'gamma'), names('alpha', 'beta'))).toBe(true);
-    // The same set, in another order: an edit of its message or times designs nothing again.
+    // The same set, in another order: an edit of its message or times designs nothing again; nor one taken out,
+    // whose members keep the others.
     expect(scheduleSkillsDesign(names('alpha', 'beta'), names('beta', 'alpha'))).toBe(false);
+    expect(scheduleSkillsDesign(names('alpha', 'beta', 'gamma'), names('alpha', 'beta'))).toBe(false);
     expect(scheduleSkillsDesign(names('alpha', 'beta'), names('alpha'))).toBe(false);
     expect(scheduleSkillsDesign(undefined, undefined)).toBe(false);
   });

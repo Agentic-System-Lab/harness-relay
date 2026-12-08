@@ -69,16 +69,46 @@ def scheduled_skill_send(replying: Bool, queued: Bool, paused: Bool) -> Schedule
         case False{} False{}:
           SchedSent{}
 
+# An automation that opens a new chat each time (`newChatSkillSend()` in orchestrator.ts, `deliverScheduled()`): its
+# chat copies the team as it is now, so with several skills it waits while the lead member designs the team for them
+# (busy, tried again), whose members they go to; otherwise it always goes, as its own chat's run, queue or pause hold
+# nothing up there. Never queued.
+def new_chat_skill_send(several: Bool, designing: Bool) -> ScheduleOutcome:
+  match several designing:
+    case True{} True{}:
+      SchedBusy{}
+    case _ _:
+      SchedSent{}
+
 # Whether saving an automation has the lead member design the team for its skills (`scheduleSkillsDesign()` in
-# src/shared/skills.ts, `PUT …/schedule`, `designForSchedule()`): several, as a message's several always are, and not
-# the set it was saved with, whoever set the team. Its runs never design (nobody may be there to confirm it):
-# `schedule_send_decision` sends to the team there is.
-def schedule_save_designs(several: Bool, same_set: Bool) -> Bool:
+# src/shared/skills.ts, `PUT …/schedule`, `designForSchedule()`): several, as a message's several always are, one of
+# them new to it (`adds_skill`; the same set again, or one taken out, keeps its members), whoever set the team. Its
+# runs never design (nobody may be there to confirm it): `schedule_send_decision` sends to the team there is.
+def schedule_save_designs(several: Bool, adds_skill: Bool) -> Bool:
   match several:
     case True{}:
-      Bool.not(same_set)
+      adds_skill
     case False{}:
       False{}
+
+# What saving an automation does (`saveSchedule()` in src/server/app.ts): saved; saved, then the lead member's
+# design for its skills started; or, when it designs and the lead member may not now (`lead_may_design_on_save` in
+# orchestrator.bend), refused before anything is written.
+type ScheduleSave is Data:
+  ScheduleSaved{}
+  ScheduleSavedDesigning{}
+  ScheduleSaveRefused{}
+
+def schedule_save(designs: Bool, lead_may_design: Bool) -> ScheduleSave:
+  match designs:
+    case False{}:
+      ScheduleSaved{}
+    case True{}:
+      match lead_may_design:
+        case True{}:
+          ScheduleSavedDesigning{}
+        case False{}:
+          ScheduleSaveRefused{}
 
 # Whether an outcome queued the message.
 def is_queued(o: ScheduleOutcome) -> Bool:

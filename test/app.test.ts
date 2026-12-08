@@ -283,6 +283,68 @@ describe('skills picked in New chat, New automation and New project', () => {
     }
   });
 
+  it('refuses saving an automation with several new skills while the lead member could not design now, keeping the one saved before; and one whose design waits, until it is answered', async () => {
+    const conv = await createConversation({ permission: 'read-only' });
+    const [a] = conv.agents;
+    const uses = [
+      { ...alpha, agentId: a!.id, agentName: a!.name },
+      { ...alpha, name: 'beta', agentId: a!.id, agentName: a!.name },
+    ];
+    const put = (text: string, skills: unknown[]) =>
+      app.request(`/api/conversations/${conv.id}/schedule`, json('PUT', { text, repeat: { kind: 'manual' }, timeZone: 'UTC', skills }));
+    const check = vi.spyOn(orchestrator, 'scheduleSkills').mockResolvedValue(uses as never);
+    const design = vi.spyOn(orchestrator, 'designForSchedule').mockResolvedValue();
+    const runs = (orchestrator as unknown as { runs: Map<string, unknown> }).runs;
+    try {
+      // One skill first: saved, nothing designed.
+      check.mockResolvedValueOnce([uses[0]] as never);
+      expect((await put('/alpha weekly', [alpha])).status).toBe(200);
+      const before = JSON.stringify(store.get(conv.id)!.schedule);
+      const live = store.get(conv.id)!;
+      // While a member waits for the user's answer, messages wait, or the team replies: 409, the saved one as it was.
+      const holds: [string, () => void, () => void][] = [
+        [
+          'pause',
+          () => (live.pause = { mode: 'roundtable', askers: [a!.id], rest: [], participants: [a!.id], round: 1, rounds: 1 }),
+          () => delete live.pause,
+        ],
+        ['queue', () => (live.queue = [{ ...live.messages[0]!, id: 'waiting' }]), () => delete live.queue],
+        ['busy', () => runs.set(conv.id, {}), () => runs.delete(conv.id)],
+      ];
+      for (const [hold, on, off] of holds) {
+        on();
+        try {
+          const res = await put('/alpha /beta weekly', [alpha, { ...alpha, name: 'beta' }]);
+          expect(res.status, hold).toBe(409);
+        } finally {
+          off();
+        }
+        expect(JSON.stringify(store.get(conv.id)!.schedule), hold).toBe(before);
+      }
+      expect(design).not.toHaveBeenCalled();
+      // Nothing holds it: saved, then designed for.
+      expect((await put('/alpha /beta weekly', [alpha, { ...alpha, name: 'beta' }])).status).toBe(200);
+      expect(design).toHaveBeenCalledTimes(1);
+      // Its design waits for the user: the automation is saved again only once it is answered, as any design's.
+      live.messages.push({
+        id: 'plan',
+        author: { kind: 'system' },
+        parts: [],
+        createdAt: Date.now(),
+        status: 'done',
+        plan: { status: 'ready', awaitingConfirmation: true, forSchedule: true, agents: [] },
+      } as unknown as Conversation['messages'][number]);
+      const waiting = JSON.stringify(store.get(conv.id)!.schedule);
+      const res = await put('/alpha /beta every Monday', [alpha, { ...alpha, name: 'beta' }]);
+      expect(res.status).toBe(409);
+      expect(JSON.stringify(store.get(conv.id)!.schedule)).toBe(waiting);
+      expect(design).toHaveBeenCalledTimes(1);
+    } finally {
+      check.mockRestore();
+      design.mockRestore();
+    }
+  });
+
   it("checks a new automation's skills in its folders that are there, then makes the missing one and keeps them all", async () => {
     const fresh = join(project, 'fresh');
     let asked: Conversation['settings'] | undefined;

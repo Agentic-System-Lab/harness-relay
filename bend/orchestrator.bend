@@ -203,9 +203,9 @@ def relay_hands_off(spoke: Bool, follow_up: Bool, direct: Bool) -> Bool:
 
 # Whether a member starts a relay run (`relayStarters()`, `Orchestrator.schedule()`): one the message @mentions, or
 # one its several skills are for that has not answered it yet (`skilledToStart()`), as an @mentioned one does; else,
-# when nobody is named either way, the leader alone. A member given a skill always gets a turn: the run has a
-# handoff for each starter at least (`schedule()`'s `hopsLeft`), and outside relay mode it takes part beside the
-# members the message @mentions (`schedule()`'s `participants`).
+# when nobody is named either way, the leader alone. A member given a skill always gets a turn: the run has
+# handoffs enough (`relay_hops`), and outside relay mode it takes part beside the members the message @mentions
+# (`run_takes_part`).
 def relay_member_starts(mentioned: Bool, skilled: Bool, anyone_named: Bool, leader: Bool) -> Bool:
   match mentioned:
     case True{}:
@@ -220,6 +220,38 @@ def relay_member_starts(mentioned: Bool, skilled: Bool, anyone_named: Bool, lead
               False{}
             case False{}:
               leader
+
+# Whether a member takes part in a run outside relay mode (`Orchestrator.schedule()`'s `participants`): when the
+# message @mentions somebody, one it @mentions or one its several skills are for that has not answered it yet (never
+# left out for an @mention); when it @mentions nobody, the whole team, each member with its skills.
+def run_takes_part(mentioned: Bool, skilled: Bool, anyone_mentioned: Bool) -> Bool:
+  relay_member_starts(mentioned, skilled, anyone_mentioned, True{})
+
+# A relay run's handoffs (`relayHops()`, `Orchestrator.schedule()`'s `hopsLeft`): the team's `max_hops`, or, when
+# the last of its starters given one of the question's skills starts at turn `last_skilled` (counted from 1; 0 when
+# none is), that many: each member given a skill gets its turn however few the team's handoffs are.
+def relay_hops(max_hops: Nat, last_skilled: Nat) -> Nat:
+  match max_hops:
+    case 0n:
+      last_skilled
+    case 1n+m:
+      match last_skilled:
+        case 0n:
+          1n+m
+        case 1n+k:
+          1n+relay_hops(m, k)
+
+# Whether a member given one of a question's several skills is still to answer it (`skilledToStart()`): given one
+# the lead member did not leave unused, and no finished reply of its to that question; a reply stopped or failed is
+# no answer, so Continue starts it again.
+def skilled_still_to_answer(given: Bool, unused: Bool, finished_reply: Bool) -> Bool:
+  Bool.and(given, Bool.and(Bool.not(unused), Bool.not(finished_reply)))
+
+# Whether saving an automation may start the lead member's design for its several skills now
+# (`Orchestrator.checkSkillsDesign()`): not while the team replies, a design waits for confirmation, a member
+# waits for the user's answer, or messages wait in the queue. Refused, the save is too, before anything is written.
+def lead_may_design_on_save(busy: Bool, plan_waits: Bool, paused: Bool, queued: Bool) -> Bool:
+  Bool.not(Bool.or(busy, Bool.or(plan_waits, Bool.or(paused, queued))))
 
 # Whether a run is direct (`Run.direct`): a picked skill's, or the run that resumes one after the member asked
 # the user (`RunPause.direct`), so its answer stays that member's alone.

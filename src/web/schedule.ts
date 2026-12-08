@@ -23,6 +23,7 @@ import {
   watchOf,
 } from '../shared/schedule';
 import { proposalUpdate } from '../shared/scheduleProposal';
+import { scheduleSkillsDesign } from '../shared/skills';
 import type { PendingFile } from './components/MessageFiles';
 import type { Messages } from './i18n';
 import { pickOfUse, skillRequests, type SkillPick } from './skills';
@@ -272,6 +273,15 @@ export function toUpdate(d: ScheduleDraft): ScheduleUpdate {
     // Its skills, those still typed; none when only its command runs.
     ...(skills && !(d.command && d.commandOnly && d.kind !== 'event') ? { skills } : {}),
   };
+}
+
+/**
+ * Whether saving the form has the lead member design the team for its skills, as the server decides
+ * (`scheduleSkillsDesign()`): several still typed, one of them new to the automation (`saved`), and saved with it,
+ * which they are not when it only runs its fixed command (`toUpdate()`). The Automation window's line says so.
+ */
+export function skillsDesignOnSave(d: ScheduleDraft, saved: Pick<ConversationSchedule, 'skills'> | undefined): boolean {
+  return scheduleSkillsDesign(saved?.skills, toUpdate(d).skills);
 }
 
 /**

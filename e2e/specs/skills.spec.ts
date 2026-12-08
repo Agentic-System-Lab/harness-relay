@@ -231,6 +231,15 @@ test.describe('skills picked with /', () => {
     expect(after.messages.filter((m) => m.plan)).toHaveLength(1);
     expect(skillTurns(relay, 'alpha')).toHaveLength(1);
     expect(skillTurns(relay, 'beta')).toHaveLength(1);
+
+    // The window says so, and designs again on request (a design that failed or was stopped, or one wanted afresh).
+    await chooseChatAction(page, 'Automation');
+    const again = drawer.locator('.schedule-skills-design');
+    await expect(again).toContainText('/alpha, /beta: the lead member designs the team for them when it is saved, and each run keeps it.');
+    await again.getByRole('button', { name: 'Design the team again' }).click();
+    await expect(drawer).toBeHidden();
+    await expect((await proposedTeam(page)).locator('.plan-skill')).toHaveText(['/alpha', '/beta']);
+    expect((await relay.api<Conversation>('/api/conversations/' + encodeURIComponent(id))).messages.filter((m) => m.plan)).toHaveLength(2);
   });
 
   test("New chat's question picks several skills: the lead member designs the team and gives each to the member it names", async ({

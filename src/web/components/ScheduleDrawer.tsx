@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { scheduleSkillsDesign, typedSkills } from '../../shared/skills';
 import { pendingPlan, permissionLevel, type Conversation, type FixedCommand } from '../../shared/types';
 import { api } from '../api';
 import { savedCommandsKey } from '../chat';
@@ -14,6 +13,7 @@ import {
   scheduleStatus,
   scheduleTrouble,
   shownZone,
+  skillsDesignOnSave,
   toUpdate,
   withCommand,
   type ScheduleDraft,
@@ -332,6 +332,17 @@ export function ScheduleDrawer({
           </p>
         )}
 
+        {/* Its several skills: the lead member designs the team for them when it is saved with a new one; a design that
+            failed or was stopped, or one wanted afresh, starts again here (`designForSchedule()`). */}
+        {saved && (saved.skills?.length ?? 0) > 1 && teamReady && !running && (
+          <p className="small muted schedule-skills-design">
+            <span>{t.schedule.skillsDesigned(saved.skills!.map((u) => `/${u.name}`).join(t.common.listSeparator))}</span>
+            <button type="button" className="ghost small-button" disabled={designing} onClick={design}>
+              {t.schedule.designAgain}
+            </button>
+          </p>
+        )}
+
         <div className="schedule-form">
           <ScheduleForm
             disabled={saving}
@@ -349,7 +360,7 @@ export function ScheduleDrawer({
                 ? {
                     load: (signal) => api.skills(conv.id, signal),
                     loadKey: conv.agents.map((a) => `${a.id}:${a.name}`).join('\0'),
-                    design: scheduleSkillsDesign(saved?.skills, typedSkills(draft.text, draft.skills ?? [])) ? 'save' : false,
+                    design: skillsDesignOnSave(draft, saved) ? 'save' : false,
                   }
                 : undefined
             }

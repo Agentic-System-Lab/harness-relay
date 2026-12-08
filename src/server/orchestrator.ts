@@ -701,6 +701,16 @@ export function relayStarters<T extends { id: string }>(team: readonly T[], ment
 }
 
 /**
+ * A relay run's handoffs (`Schedule.hopsLeft`): the team's `maxHops`, or, when its starters (`first`, in their order)
+ * include members given one of the question's skills (`skilled`), as many as it takes for the last of them to get its
+ * turn however few the team's are. Pure: `relay_hops`.
+ */
+export function relayHops<T extends { id: string }>(maxHops: number, first: readonly T[], skilled: readonly T[]): number {
+  const last = first.findLastIndex((a) => skilled.some((k) => k.id === a.id));
+  return Math.max(maxHops, last + 1);
+}
+
+/**
  * Whether a run is direct (`Run.direct`): a picked skill's, or the run that resumes one after its member asked
  * the user (`RunPause.direct`), so that the answer stays that member's alone. Pure: `run_direct`.
  */
@@ -718,6 +728,14 @@ export function scheduledSkillSend(replying: boolean, queued: boolean, paused: b
   if (replying || queued) return 'busy';
   return 'send';
 }
+
+/**
+ * Whether an automation that opens a new chat each time goes now (`deliverScheduled()`): its chat copies the team as
+ * it is, so with several skills it waits (`busy`, tried again) while the lead member designs the team for them, whose
+ * members they go to; otherwise it always goes, as its own chat's run, queue or pause hold nothing up there. Never
+ * queued. Mirrors `new_chat_skill_send` in `bend/automations.bend`.
+ */
+export const newChatSkillSend = (skills: number, designing: boolean): 'send' | 'busy' => (skills > 1 && designing ? 'busy' : 'send');
 
 /**
  * Whether the members that asked the user go on when the run resumes (`takePause`): always once answered;
@@ -3766,7 +3784,7 @@ export class Orchestrator {
     if (this.closing) return t().shuttingDown;
     if (conv.agents.length === 0 || pendingPlan(conv.messages)) return t().scheduleNoTeam;
     // Another conversation writing in its folders holds nothing up: the team works in a worktree of its own.
-    if (s.newChat) return undefined;
+    if (s.newChat) return this.newChatHeld(conv)?.reason;
     const replying = this.runs.has(convId) || this.starting.has(convId);
     if (conv.pause && !replying) return t().scheduleWaitsForAnswer;
     if (replying && conv.queue?.some((m) => m.scheduled)) return t().scheduleStillQueued;
@@ -3835,7 +3853,7 @@ export class Orchestrator {
       const held = this.heldCommandEvents.get(convId);
       if (held?.command === s.command) found = { event: held.event, eventSource: held.eventSource };
       if (!found) {
-        const blocked = s.newChat ? undefined : this.scheduleBlocked(conv);
+        const blocked = s.newChat ? this.newChatHeld(conv) : this.scheduleBlocked(conv);
         if (blocked) return blocked;
         const ran = await this.runScheduledCommand(conv, s.command);
         if ('result' in ran) {
@@ -3951,8 +3969,19 @@ export class Orchestrator {
   }
 
   /**
+   * Why an automation that opens a new chat each time waits now, or undefined: only while the lead member designs the
+   * team for its several skills, which its chat would copy as it was before (`newChatSkillSend()`).
+   */
+  private newChatHeld(conv: Conversation): { result: 'busy'; reason: string } | undefined {
+    const several = conv.schedule?.skills?.length ?? 0;
+    return newChatSkillSend(several, this.designing.has(conv.id)) === 'busy'
+      ? { result: 'busy', reason: t().scheduleDesigning }
+      : undefined;
+  }
+
+  /**
    * Why a schedule's message could not go to this conversation's team now (its own chat's: a new chat
-   * each time always can), or undefined when it could: the checks `deliverScheduled()` makes, asked
+   * each time can but while its skills' team is designed, `newChatHeld()`), or undefined when it could: the checks `deliverScheduled()` makes, asked
    * before a fixed command runs for it.
    */
   private scheduleBlocked(conv: Conversation): ScheduledSend | undefined {
@@ -3986,7 +4015,7 @@ export class Orchestrator {
     // Its skills: to whom it goes (checked first: a member may have left, or lost the skill).
     const skilled = s.skills?.length ? await this.scheduledSkills(conv, s) : undefined;
     if (skilled && 'result' in skilled) return skilled;
-    if (s.newChat) return this.sendInNewChat(conv, s, at, event, tracking, skilled);
+    if (s.newChat) return this.newChatHeld(conv) ?? this.sendInNewChat(conv, s, at, event, tracking, skilled);
     const replying = this.runs.has(convId) || this.starting.has(convId);
     if (skilled) {
       const go = scheduledSkillSend(replying, Boolean(conv.queue?.length), Boolean(conv.pause));
@@ -8758,7 +8787,8 @@ export class Orchestrator {
       let hopsLeft = s.hopsLeft;
       while (queue.length && !aborted()) {
         if (hopsLeft <= 0) {
-          this.systemNote(conv, t().relayLimit(maxHops));
+          // The run's own limit: the team's, or more for the members given a skill (`relayHops()`).
+          this.systemNote(conv, t().relayLimit(Math.max(maxHops, s.hopsLeft)));
           break;
         }
         const { agent, handedBy } = queue.shift()!;
@@ -8885,8 +8915,8 @@ export class Orchestrator {
    * question's several skills are for that has not answered it yet (`skilled`, `skilledToStart()`) takes part as an
    * @mentioned one does: with the members a message @mentions (an automation's text may), never left out
    * (`relayStarters()`). In relay mode those start, else the leader; of `only`, the first (a retry). A relay run whose
-   * starters include such members has a handoff for each of them at least, so that each gets its turn however few
-   * the team's `maxHops` are.
+   * starters include such members has handoffs enough for each of them to get its turn however few the team's
+   * `maxHops` are (`relayHops()`).
    */
   private schedule(conv: Conversation, posted: ChatMessage[], only?: AgentConfig[], skilled: AgentConfig[] = []): Schedule {
     const mentioned = only ?? mentionsOf(posted, conv.agents);
@@ -8899,7 +8929,7 @@ export class Orchestrator {
       round: 1,
       rounds: only ? 1 : conv.settings.rounds,
       first: first.map((agent) => ({ agent })),
-      hopsLeft: relay && !only && skilled.length ? Math.max(conv.settings.maxHops, first.length) : conv.settings.maxHops,
+      hopsLeft: relay && !only ? relayHops(conv.settings.maxHops, first, skilled) : conv.settings.maxHops,
       answering: new Set(),
     };
   }

@@ -849,13 +849,62 @@ describe('skills picked with /', () => {
     expect(conv.pause).toBeTruthy();
     calls.length = 0;
     await expect(orchestrator.designForSchedule(conv.id)).rejects.toMatchObject({ status: 409 });
-    expect(() => orchestrator.checkSkillsDesign(conv)).toThrow();
+    expect(() => orchestrator.checkSkillsDesign(conv)).toThrow(expect.objectContaining({ status: 409 }));
     expect(calls).toHaveLength(0);
     // One skill: no design for it, in a chat whose team was set by hand.
     await orchestrator.send(conv.id, 'The first.');
     await finish(conv.id);
     automation(conv, '/alpha weekly', [{ name: 'alpha', source: 'library', provider: 'claude', agentId: 'a', agentName: 'Alice' }]);
     await expect(orchestrator.designForSchedule(conv.id)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('an automation that opens a new chat each time waits while the lead member designs the team for its several skills', async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    automation(conv, '/alpha /beta weekly', [
+      { name: 'alpha', source: 'library', provider: 'claude', agentId: 'a', agentName: 'Alice' },
+      { name: 'beta', source: 'library', provider: 'claude', agentId: 'b', agentName: 'Bob' },
+    ]);
+    conv.schedule!.newChat = true;
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      agents: [
+        { name: 'Alice', provider: 'claude', role: 'Writer.' },
+        { name: 'Bob', provider: 'claude', role: 'Checker.' },
+      ],
+      skills: [
+        { skill: 'alpha', member: 'Bob' },
+        { skill: 'beta', member: 'Alice' },
+      ],
+    });
+    let open!: () => void;
+    fake.leadGate = new Promise((r) => (open = r));
+    const chats = () => store.list(() => false).length;
+    const before = chats();
+    await orchestrator.designForSchedule(conv.id);
+    // The design under way: a new chat would copy the team before it, the skills with the members they had. Tried
+    // again a little later instead, as the chat itself is, and a watch's source is not checked meanwhile.
+    const held = await orchestrator.sendScheduled(conv.id);
+    expect(held).toMatchObject({ result: 'busy', reason: expect.any(String) });
+    expect(orchestrator.scheduledHold(conv.id)).toBe((held as { reason: string }).reason);
+    expect(chats()).toBe(before);
+    open();
+    fake.leadGate = undefined;
+    await finish(conv.id);
+    // Waiting for confirmation: skipped. Confirmed: its new chat has the design's team, each skill with its member.
+    expect(await orchestrator.sendScheduled(conv.id)).toMatchObject({ result: 'skipped' });
+    const plan = conv.messages.findLast((m) => m.plan)!;
+    orchestrator.confirmPlan(conv.id, plan.id);
+    await finish(conv.id);
+    calls.length = 0;
+    const sent = await orchestrator.sendScheduled(conv.id);
+    expect(sent).toMatchObject({ result: 'sent', chatId: expect.any(String) });
+    const chat = store.get((sent as { chatId: string }).chatId)!;
+    await finish(chat.id);
+    expect(chat.agents.map((a) => a.name)).toEqual(['Alice', 'Bob']);
+    expect(told(calls.find((c) => c.name === 'Bob')!.prompt, 'alpha')).toBe(true);
+    expect(told(calls.find((c) => c.name === 'Alice')!.prompt, 'beta')).toBe(true);
   });
 
   it("in relay mode, every member the lead member's design gives one of several skills starts, not the first alone", async () => {

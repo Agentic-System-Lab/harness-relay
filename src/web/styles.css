@@ -5261,6 +5261,27 @@ video.chat-media {
   cursor: help;
 }
 
+/* A chip's words in its middle as the eye sees them, whatever the font (design language, section 3): its line
+   trimmed to the capitals' top and the baseline, the padding even around them, about as tall as before (20px).
+   Left alone, the line keeps room for descenders under the words, which sat 2px high in it. The tags with a clock
+   (a flex row) and a browser without `text-box` keep the line's own height and the 1px padding. */
+@supports (text-box: trim-both cap alphabetic) {
+  .provider-tag,
+  .round-tag,
+  .live-tag,
+  .queued-tag:not(.scheduled-tag, .job-tag) {
+    display: inline-block;
+    text-box: trim-both cap alphabetic;
+    padding-block: 6px;
+  }
+
+  /* Their 1px border counts in the 20px. */
+  .live-tag,
+  .queued-tag:not(.scheduled-tag, .job-tag) {
+    padding-block: 5px;
+  }
+}
+
 .composer-hint,
 .cwd-line {
   text-align: center;
@@ -13510,6 +13531,40 @@ summary:focus-visible,
   text-decoration-color: currentColor;
 }
 
+/* The Automation window's line about its several skills, with Design the team again after its words. */
+.schedule-skills-design {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+/* Cancel the skills: a secondary small button after the line's words, 28px (in the 32px line over the box too;
+   44px to tap in a form), its words in its middle. */
+.skill-cancel {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding-block: 0;
+}
+
+/* Its words trimmed to the capitals' top and the baseline, as a chip's are (`text-box`, with the queued tag), so
+   that the flex centring puts the words, not their line, in the button's middle. */
+@supports (text-box: trim-both cap alphabetic) {
+  .skill-cancel > span {
+    display: block;
+    text-box: trim-both cap alphabetic;
+  }
+
+  /* Its words already in its middle, it takes back the 1px the line over the box lifts its words by (below):
+     the button is then in the 32px line's middle, its words with the line's other words. */
+  .composer-context .skill-cancel {
+    translate: 0 1px;
+  }
+}
+
 /* "1 thing needs your decision ›": back to the card. Neutral while the card shows (it has the colour). */
 .decision-reminder {
   display: inline-flex;
@@ -13586,11 +13641,13 @@ summary:focus-visible,
   /* A finger's size (44px) to tap, past the 24px line over the box without taking room in it: up over
      the messages' last lines rather than down into the box. */
   .composer-context .route-choice,
+  .composer-context .skill-cancel,
   .decision-reminder {
     position: relative;
   }
 
   .composer-context .route-choice::after,
+  .composer-context .skill-cancel::after,
   .decision-reminder::after {
     content: '';
     position: absolute;
@@ -13602,7 +13659,9 @@ summary:focus-visible,
   }
 
   /* Elsewhere (a folded team design's View team) the button is itself a finger's height. */
-  .route-choice:not(.composer-context .route-choice) {
+  .route-choice:not(.composer-context .route-choice),
+  .skill-cancel:not(.composer-context .skill-cancel),
+  .schedule-skills-design .small-button {
     min-height: 44px;
   }
 

@@ -36,6 +36,7 @@ import {
   shownZone,
   sidebarScheduleTitle,
   toUpdate,
+  skillsDesignOnSave,
   withCommand,
 } from '../src/web/schedule';
 
@@ -379,6 +380,23 @@ describe('the schedule form', () => {
     expect(draftFrom({ ...saved, newChat: true }, MON).newChat).toBe(true);
     // Switching kinds keeps the other kinds' fields.
     expect(toUpdate({ ...draft, kind: 'interval' }).repeat).toEqual({ kind: 'interval', hours: 6 });
+  });
+
+  it('says the lead member designs the team on saving for a new set of several skills, not when only its command runs', () => {
+    const pick = (name: string) => ({ name, source: 'library' as const, provider: 'claude' as const, who: 'Claude' });
+    const draft = { ...draftFrom(saved, MON), text: '/alpha /beta check', skills: [pick('alpha'), pick('beta')] };
+    const was = (...names: string[]) => ({
+      skills: names.map((name) => ({ name, source: 'library' as const, provider: 'claude' as const })),
+    });
+    expect(skillsDesignOnSave(draft, undefined)).toBe(true);
+    expect(skillsDesignOnSave(draft, was('alpha'))).toBe(true);
+    // The same set, or one of them taken out of the text: nothing designed again.
+    expect(skillsDesignOnSave(draft, was('beta', 'alpha'))).toBe(false);
+    expect(skillsDesignOnSave({ ...draft, text: '/alpha check' }, undefined)).toBe(false);
+    // Only its fixed command runs: its skills are not saved, nothing to design for.
+    expect(skillsDesignOnSave({ ...draft, kind: 'daily', command: 'cmd-1', commandOnly: true }, undefined)).toBe(false);
+    // For what it waits for, its command never runs: the team gets the message with its skills.
+    expect(skillsDesignOnSave({ ...draft, kind: 'event', command: 'cmd-1', commandOnly: true }, undefined)).toBe(true);
   });
 
   it('reads a goal back, saves it trimmed, leaves out an empty one, and says when it is too long', () => {
