@@ -127,12 +127,13 @@ export type CopyPlace = 'label' | 'icon' | 'menu';
 /**
  * Where Copy contents goes, given the room the file's actions have and their width on one line with it
  * named and with it as an icon: named where that fits, an icon where only that does, else under ⋯, so
- * that the actions stay on one line, whatever the language, the font, the file's other actions and the
- * panel's width (a phone's, a tablet's, a narrow window's). Half a pixel is rounding.
+ * that the actions stay on one line, whatever the language, the font, the file's other actions, the
+ * panel's width (a phone's, a tablet's, a narrow window's) and the page's zoom. Compared as measured, to
+ * the fraction of a pixel: no slack, as a fraction too wide already wraps the row.
  */
 export function copyPlace(room: number, { label, icon }: { label: number; icon: number }): CopyPlace {
-  if (label <= room + 0.5) return 'label';
-  return icon <= room + 0.5 ? 'icon' : 'menu';
+  if (label <= room) return 'label';
+  return icon <= room ? 'icon' : 'menu';
 }
 
 /**

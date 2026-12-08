@@ -476,7 +476,7 @@ test.describe('files and changes', () => {
     // Whatever it says (Copied for a moment after a click), so that its absence is not that moment's.
     const copyButton = browser.locator('.preview-actions .file-copy-button');
     await expect(list.locator('.file-name', { hasText: /^README\.md$/ })).toBeVisible();
-    // Up one level: a bent arrow (↰) drawn as an icon, not a ↑ that reads as Upload; off at the working directory itself.
+    // Up one level: a bent arrow turning up, drawn as an icon, not a ↑ that reads as Upload; off at the working directory itself.
     const up = browser.getByRole('button', { name: 'Up one level' });
     await expect(up).toHaveAttribute('title', 'Up one level');
     await expect(up.locator('svg')).toBeVisible();
@@ -519,10 +519,13 @@ test.describe('files and changes', () => {
     // A file that failed to load again (gone): what the panel still holds is no longer the file.
     await list.getByText('gone.txt', { exact: true }).click();
     await expect(copyContents).toBeVisible();
+    await expect(browser.locator('.preview-actions .file-edit-button')).toBeVisible();
     unlinkSync(join(relay.workDir, 'src', 'gone.txt'));
     await browser.locator('.preview').getByRole('button', { name: 'Refresh' }).click();
     await expect(browser.locator('.preview')).toContainText("Couldn't open this file.");
     await expect(copyButton).toHaveCount(0);
+    // Nor Edit, whose editor would not open on what is no longer the file.
+    await expect(browser.locator('.preview-actions .file-edit-button')).toHaveCount(0);
 
     await list.getByText('baseline.ipynb', { exact: true }).click();
     await expect(browser.getByRole('heading', { name: 'Baseline' })).toBeVisible();
@@ -653,6 +656,52 @@ test.describe('files and changes', () => {
         // to spare at 827px): it moved, it did not stay named and push the row onto two lines.
         expect(places.has(undefined), 'always placed').toBe(false);
         expect(places.size, [...places].join(', ')).toBeGreaterThan(1);
+
+        // To the fraction of a pixel, as a zoomed page's widths are: the head given exactly the width of the actions
+        // with Copy contents named, then a quarter of a pixel less. One line either way.
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await expect(actions).toHaveClass(/copy-label/);
+        const head = browser.locator('.preview-head');
+        const need = await actions.evaluate((el) => el.getBoundingClientRect().width);
+        const narrow = (width: number) =>
+          head.evaluate((h, w) => {
+            h.style.boxSizing = 'content-box';
+            h.style.paddingInline = '0';
+            h.style.width = `${w}px`;
+            h.style.maxWidth = 'none';
+          }, width);
+        const oneLine = () =>
+          actions.evaluate((el) => {
+            const kids = [...el.children].filter((c) => (c as HTMLElement).offsetParent);
+            return new Set(kids.map((c) => Math.round((c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2) / 4))).size;
+          });
+        await narrow(need - 0.25);
+        await expect(actions).toHaveClass(/copy-(icon|menu)/);
+        expect(await oneLine(), 'a quarter of a pixel short').toBe(1);
+        await narrow(need);
+        await expect(actions).toHaveClass(/copy-label/);
+        expect(await oneLine(), 'exactly its width').toBe(1);
+        // Copied, with its check, measured as it is at rest: still named after the panel renders again.
+        await page.evaluate(() => {
+          navigator.clipboard.writeText = async () => undefined;
+        });
+        await row.click();
+        await expect(row).toHaveClass(/copy-done/);
+        await browser.getByRole('searchbox', { name: lang === 'en' ? 'Filter this folder' : '篩選這個資料夾' }).fill('n');
+        // Read at once, not waited for: it would be named again once Copied is over anyway.
+        expect(await row.getAttribute('class'), 'still Copied').toMatch(/copy-done/);
+        expect(await actions.getAttribute('class'), 'named while Copied shows').toMatch(/copy-label/);
+        await expect(row).not.toHaveClass(/copy-done/);
+        await expect(actions).toHaveClass(/copy-label/);
+        // As an icon beside named Edit and Download, as tall as they are.
+        await narrow(need - 0.25);
+        await expect(actions).toHaveClass(/copy-(icon|menu)/);
+        if (await row.isVisible()) {
+          const heights = await actions.evaluate((el) =>
+            ['.file-edit-button', '.file-copy-button'].map((s) => el.querySelector(s)!.getBoundingClientRect().height),
+          );
+          expect(Math.abs(heights[0] - heights[1]), `Edit ${heights[0]}px, Copy contents ${heights[1]}px`).toBeLessThanOrEqual(0.5);
+        }
       });
     });
 

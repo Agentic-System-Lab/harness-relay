@@ -142,7 +142,7 @@ export function TrashIcon({ size }: { size?: number }) {
 }
 
 /**
- * A bent arrow up and to the left (↰): out of this folder, to the one it is in (the Files panel's Up one
+ * An arrow that comes from the right and turns up, its tip at the top (Lucide's corner-left-up): out of this folder, to the one it is in (the Files panel's Up one
  * level). Not a plain ↑, which reads as Upload (an arrow on a bar) beside it, or as the message box's Send.
  */
 export function ParentFolderIcon({ size }: { size?: number }) {

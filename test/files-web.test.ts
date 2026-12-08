@@ -117,10 +117,11 @@ describe("a file's Copy contents", () => {
     const widths = { label: 420, icon: 330 };
     expect(copyPlace(600, widths)).toBe('label');
     expect(copyPlace(420, widths)).toBe('label');
-    expect(copyPlace(419.6, widths)).toBe('label'); // rounding
-    expect(copyPlace(419, widths)).toBe('icon');
+    // To the fraction of a pixel, as a zoomed page's widths are: a fraction short does not fit, or the row wraps.
+    expect(copyPlace(419.75, widths)).toBe('icon');
     expect(copyPlace(330, widths)).toBe('icon');
-    expect(copyPlace(329, widths)).toBe('menu');
+    expect(copyPlace(329.98, widths)).toBe('menu');
+    expect(copyPlace(518.7, { label: 518.703, icon: 470 })).toBe('icon');
     // Where the label is hidden anyway (a phone), both are the same width.
     expect(copyPlace(300, { label: 296, icon: 296 })).toBe('label');
     expect(copyPlace(290, { label: 296, icon: 296 })).toBe('menu');

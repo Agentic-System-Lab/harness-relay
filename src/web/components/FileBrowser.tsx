@@ -560,8 +560,9 @@ function Failure({ sentence, reason, onRetry }: { sentence: string; reason: stri
 /**
  * Where a file's Copy contents goes in its actions (`copyPlace()` in files.ts): measured on a copy of the
  * actions, out of sight and out of the page's flow (so that a scrolled pane never moves), at their width
- * on one line with it named and as an icon, against the room the head gives them. Again after each render
- * (another file, editing, the language), when the head's width changes, and once the fonts have loaded.
+ * on one line with it named and as an icon, against the room the head gives them, to the fraction of a
+ * pixel (a zoomed page's widths have fractions). Again when what the actions hold changed (another view,
+ * editing, the language), when the head's width changes, and once the fonts have loaded.
  */
 function useCopyPlace(
   head: RefObject<HTMLDivElement | null>,
@@ -579,28 +580,50 @@ function useCopyPlace(
     probe.className = 'preview-actions copy-measure';
     probe.setAttribute('aria-hidden', 'true');
     for (const el of probe.querySelectorAll('[id]')) el.removeAttribute('id');
-    const label = probe.querySelector('.file-copy-button .action-label');
+    // As it is at rest: its name, and its own icon's size, not the larger check it shows for a moment after a click.
+    const copy = probe.querySelector('.file-copy-button');
+    copy?.classList.remove('copy-done', 'copy-failed');
+    const label = copy?.querySelector('.action-label');
     if (label) label.textContent = name;
+    const mark = copy?.querySelector('svg');
+    mark?.setAttribute('width', String(COPY_ICON_SIZE));
+    mark?.setAttribute('height', String(COPY_ICON_SIZE));
     box.appendChild(probe);
     const named = probe.getBoundingClientRect().width;
     probe.classList.add('copy-icon');
     const icon = probe.getBoundingClientRect().width;
     probe.remove();
     const style = getComputedStyle(box);
-    const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const room =
+      box.getBoundingClientRect().width -
+      ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce(
+        (sum, side) => sum + (parseFloat(style[side as 'paddingLeft']) || 0),
+        0,
+      );
     setPlace(copyPlace(room, { label: named, icon }));
   }, [head, row, name]);
+  // Measured again only when what the actions hold changed (their markup), not at every render of the chat beside.
+  const measured = useRef('');
   useLayoutEffect(() => {
-    if (active) measure();
+    if (!active) {
+      measured.current = '';
+      return;
+    }
+    const now = row.current?.innerHTML ?? '';
+    if (now === measured.current) return;
+    measured.current = now;
+    measure();
   });
   useEffect(() => {
     const box = head.current;
     if (!active || !box) return;
-    let width = box.clientWidth;
-    const resized = new ResizeObserver(() => {
-      if (box.clientWidth === width) return;
-      width = box.clientWidth;
-      measure();
+    let width = -1;
+    const resized = new ResizeObserver(([entry]) => {
+      const now = entry?.contentRect.width ?? -1;
+      if (now === width) return;
+      const first = width < 0;
+      width = now;
+      if (!first) measure();
     });
     resized.observe(box);
     let live = true;
@@ -612,6 +635,9 @@ function useCopyPlace(
   }, [active, head, measure]);
   return place;
 }
+
+/** The size of Copy contents' icon, which its measure gives the check it shows for a moment after a click. */
+const COPY_ICON_SIZE = 14;
 
 /** ⋯: the actions that need no room of their own (the whole path, to copy). Escape or a click elsewhere closes it. */
 function MoreMenu({ children }: { children: ReactNode }) {
@@ -724,7 +750,8 @@ function Preview({
   const isPdf = /\.pdf$/i.test(name);
   const [pdfPages, setPdfPages] = useState<number>();
   useEffect(() => setPdfPages(undefined), [conv.id, root, path]);
-  const editable = !isPdf && canEdit({ writable }, preview);
+  // Not once the file failed to load again: what is held is no longer the file, and its editor would not open.
+  const editable = !isPdf && !error && canEdit({ writable }, preview);
   // A text file it could edit in a folder where it may write: here it may not (design §11.3, no permission).
   const lockedHere = !isPdf && !writable && canEdit({ writable: true }, preview);
   const showLoading = useAfter(!preview && !error, SHOW_LOADING_MS);
@@ -772,7 +799,7 @@ function Preview({
       label={t.files.copyContents}
       labelClassName={where === 'row' ? 'action-label' : undefined}
       title={t.files.copyContentsHint(name)}
-      icon={<CopyIcon size={14} />}
+      icon={<CopyIcon size={COPY_ICON_SIZE} />}
       text={() => copyable ?? ''}
     />
   );

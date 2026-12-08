@@ -10080,13 +10080,16 @@ summary + .checks-editor-body {
   min-width: 36px;
 }
 
-.preview-actions.copy-icon > .file-copy-button .action-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/* Beside named Edit and Download, as tall as they are: its name stays in its line, 0 wide (and the gap before
+   it taken back). A phone hides every action's name its own way, all of them 36px tall (below). */
+@media (min-width: 561px) {
+  .preview-actions.copy-icon > .file-copy-button .action-label {
+    display: inline-block;
+    width: 0;
+    margin-left: -6px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
 }
 
 /* What useCopyPlace measures: the actions on one line at their own width, out of sight and out of the flow. */
