@@ -200,7 +200,8 @@ export function Composer({
     );
   const menuOpen = options.length > 0;
   const skillMenu = useSkillMenu({
-    box: { picks: picked, onPicks: setPicked, load: loadSkills, loadKey: agentsKey, enabled: skillsOpen, design: autoTeam },
+    // Several skills always go to the team the lead member designs for them, whoever set the team.
+    box: { picks: picked, onPicks: setPicked, load: loadSkills, loadKey: agentsKey, enabled: skillsOpen, design: true },
     text,
     caret,
     blocked: dismissed || menuOpen,
@@ -360,7 +361,7 @@ export function Composer({
       {(route || reminder || chosen) && (
         <div className="composer-context">
           {chosen && reminder !== 'full' ? (
-            <SkillLine picks={skillMenu.picks} design={autoTeam} waits={skillWaits} disabled={preparing} onCancel={skillMenu.drop} />
+            <SkillLine picks={skillMenu.picks} design waits={skillWaits} disabled={preparing} onCancel={skillMenu.drop} />
           ) : null}
           {/* Idle and empty, the reminder takes the line in full; in use, who answers and its count share it. */}
           {route && !chosen && reminder !== 'full' && (

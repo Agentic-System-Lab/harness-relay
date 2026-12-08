@@ -303,12 +303,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 用 / 挑技能
 
-[`skills.spec.ts`](specs/skills.spec.ts)：輸入框與新對話、新自動任務、新專案的 `/` 選單，列出訊息可能交給的成員的技能（對話還沒有團隊時，則是每個 CLI 的），Harness Relay 內建的 harness-relay-doctor 排第一；挑一個技能就只交給該成員，不組隊；挑多個則交給選取時對應的成員，或交給首席成員組隊。假的 Claude Code 表示自己沒有載入技能，所以選單為每位成員列出 doctor；多個技能的測試會在工具庫加入兩個技能 `alpha` 與 `beta`，假的首席 agent 會把組隊提示詞列出的技能依序分給團隊的成員（`e2e/fake-cli/lib/plan.cjs`）。
+[`skills.spec.ts`](specs/skills.spec.ts)：輸入框與新對話、新自動任務、新專案的 `/` 選單，列出訊息可能交給的成員的技能（對話還沒有團隊時，則是每個 CLI 的），Harness Relay 內建的 harness-relay-doctor 排第一；挑一個技能就只交給該成員，不組隊；挑多個則交給首席成員組隊，自己設定的團隊也一樣。假的 Claude Code 表示自己沒有載入技能，所以選單為每位成員列出 doctor；多個技能的測試會在工具庫加入兩個技能 `alpha` 與 `beta`，假的首席 agent 會把組隊提示詞列出的技能依序分給團隊的成員（`e2e/fake-cli/lib/plan.cjs`）。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | doctor 排第一、說明被截斷；給 Bob 的訊息只列 Bob 的技能，技能只交給 Bob | Claude Code | 在 Alice 與 Bob 的圓桌中，`/` 開啟 **Skills**：第一列是 `/harness-relay-doctor`、**Built-in**、**@Alice**，接著是 Bob 的；說明以「…」結尾、不超過 90 個字，該列的 title 是完整說明；選單裡沒有東西比選單寬；**Escape** 會關閉它。`@Bob /har` 只列一列，是 Bob 的；**Enter** 把 `@Bob /harness-relay-doctor ` 放進輸入框，上方那一行寫著 **/harness-relay-doctor goes straight to Bob, with no team designed**。送出後訊息帶有標籤 **/harness-relay-doctor · @Bob**，Bob 回答、Alice 不回答。再挑一次技能並按 **Cancel the skill**，輸入框就清空。 |
-| 自己設定的團隊挑多個技能，只交給它們的成員 | Claude Code | Alice、Bob、Carol 的圓桌，工具庫有 `alpha` 與 `beta`，挑 Alice 的 `/alpha`；`/` 再開選單，不再列 `/alpha`；挑 Bob 的 `/beta` 後，輸入框是 `/alpha /beta `，那一行寫著 **/alpha、/beta 交給 Alice、Bob，各用各的技能**。送出後訊息的標籤是 **/alpha · @Alice** 與 **/beta · @Bob**；Alice 與 Bob 回答，Carol 不回答，每位只在自己的一個回合被告知自己的技能一次。 |
+| 自己設定的團隊挑多個技能也經首席成員組隊；拒絕後每個技能交給選取時對應的成員 | Claude Code | Alice、Bob、Carol 的圓桌，工具庫有 `alpha` 與 `beta`，挑 Alice 的 `/alpha`；`/` 再開選單，不再列 `/alpha`；挑 Bob 的 `/beta` 後，輸入框是 `/alpha /beta `，那一行寫著 **/alpha, /beta go to the lead member, who designs the team and gives each to a member**。送出後訊息的標籤是 **/alpha · @Alice** 與 **/beta · @Bob**；首席 agent 的提示詞寫明 `alpha` 是從 @Alice 的技能挑的、`beta` 是從 @Bob 的，它的設計等待確認，卡片上它提議的成員旁列出 **/alpha** 與 **/beta**。按 **No, keep the current team**：卡片寫著由目前的團隊回答，團隊仍是 Alice、Bob、Carol，標籤不變，三位都回答，Alice 與 Bob 各只在自己的一個回合被告知自己的技能一次。 |
 | 新對話的問題挑多個技能，交給首席成員組隊 | Claude Code | 在新對話（立刻開始回答），`/` 第一列是給 **Claude Code** 的 `/harness-relay-doctor`，選單在輸入框下方的頁面裡；挑 `/alpha` 寫著 **直接交給 Claude Code，不經首席成員組隊**，再挑 `/beta` 寫著 **交給首席成員組隊，由它分配給成員**。帶著 `e2e:team=claude,claude` 送出後，訊息的標籤是 **/alpha · @Claude** 與 **/beta · @Claude2**，設計的 `skills` 指定的就是這兩位，每位被告知自己的技能一次。 |
 | 新自動任務記住一個技能，它的成員就是團隊；新專案挑一個就開始一個任務 | Claude Code | 新自動任務的訊息挑 `/alpha`，寫著直接交給 Claude Code；以「沒有固定時間」建立後，對話的團隊是一位 Claude Code 成員、沒有組隊，自動任務為它保存 `alpha`。新專案的目標裡打 `/` 會開選單，**Escape** 只關選單、不關對話框；挑了 `/alpha` 後，**怎麼開始** 換成一段說明，說專案會從一個用這些技能的任務開始；按 **建立專案** 會打開那個任務的對話，訊息有 **/alpha · @…** 標籤，專案的目標存成 `ship the site`，它的成員被告知技能一次。 |
 | 在手機上、繁體中文，選單在螢幕內，每列有 44 px 可以點 | Claude Code | 在 Pixel 7 的螢幕上，選單（**技能**）與頁面都不比螢幕寬；第一列的類別是 **內建**，說明（比選單的長度短）完整顯示在名稱下方自己那一行；該列至少 44 px 高，點一下就把 `/harness-relay-doctor ` 放進輸入框，上方那一行寫著 **直接交給 Claude**。新對話的問題輸入框把選單放在它下方的頁面裡，不超出螢幕、不會左右捲動；點一下選取 doctor，下方那一行寫著 **直接交給 Claude Code**，它的 **取消技能** 至少 44 px 高，點了會清空輸入框。 |
@@ -1055,7 +1055,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 追問線索或選取回覆，改問全隊 | ✓ | ✓ | — | — | — | — | — |
 | 用 `/` 挑技能，只交給一位成員 | ✓ | — | — | — | — | — | — |
-| 用 `/` 挑多個技能，交給選取的成員或首席成員組隊 | ✓ | — | — | — | — | — | — |
+| 用 `/` 挑多個技能，經首席成員組隊（沿用團隊時交給選取的成員） | ✓ | — | — | — | — | — | — |
 | 回覆送出專案的區塊，另一個對話下一回合收到訊息 | ✓ | — | — | — | — | — | — |
 | 專案裡的對話以「替我核准」在專案資料夾工作，把團隊的 worktree 分享到專案資料夾 | ✓ | — | — | — | — | — | — |
 | 思考、工具呼叫與待辦清單 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -1199,7 +1199,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - **主動提議探索的大部分。** 端對端測試檢查新安裝時就是開啟的、關掉再開啟它、立即找、附原因標為沒興趣、從收件匣探索、不先問就探索，以及讀取使用者自己的一段 Claude Code 對話。以下在離線測試中涵蓋（`test/suggestions.test.ts`、`test/outside-history.test.ts`、`test/orchestrator-suggestions.test.ts`、`test/suggestions-web.test.ts`、`test/alerts.test.ts`、`test/cli-version.test.ts`）：自己執行的查看（累積足夠的新內容、一天最多一次）、關閉時停止進行中的查看、查看失敗、等待中提議的上限、其他每個 CLI 的讀取器（Codex、Grok、Cursor、Antigravity、Copilot、Muse Code 與開源 agent：各自把對話放在哪裡、讀什麼、略過什麼）、依執行回報的 session id（`cli_sessions`）略過 Harness Relay 自己的執行，以及什麼都不標記的 CLI 依對話的時間略過、CLI 的資料庫旁邊不留下 `-wal` 或 `-shm`、遮掉的密鑰、探索對話使用的資料夾、推播通知，以及頁面自己的提示音與通知。真正的首席 agent 提議的主題值不值得探索，這裡沒有測試。
 - **密鑰與固定指令的大部分。** 端對端測試只用 Claude Code 的 fake 提供密鑰、儲存試跑並分享固定指令、從待送出匣送出一次執行、從卡片和待送出匣核准改過的程式碼、確認會發布的指令的試跑、在卡片上停止執行中的指令（目前為止的輸出收起來），以及建立只執行指令的提議自動任務（自動任務到時間執行指令的部分，連同它的說明與核准，在離線測試裡）：區塊是伺服器讀的純文字，所以每個 CLI 的回覆讀法都一樣。只有回覆漏掉、再問 agent 一次補上的卡片，是用每個 CLI 在完整權限下測（Windows 上不測，那裡不會要卡片）；補問後仍缺的部分（Harness Relay 自己的密鑰卡片、沒有指令的腳本的提示，以及只告訴 agent 一次）、pass 記號、補問那次執行被停止，以及不補問的自動化執行，由離線測試涵蓋（`test/orchestrator-handoffs.test.ts`），哪些檔案算這種腳本也是（`test/handoff-gaps.test.ts`）。離線測試涵蓋：區塊的各種寫法與哪些留作文字、遮蔽、儲存區（`test/handoffs.test.ts`），執行的沙箱、環境、密鑰檔與續期的值、執行中回報的內容、以 0 結束的執行被擋下的主機（以及卡片上的警告），以及在真的儲存庫上的鎖定（`test/fixed-commands.test.ts`），鎖定失效、自動任務的固定指令和它的各種結果（`test/orchestrator-handoffs.test.ts`），以及路由（`test/handoffs-api.test.ts`）。任何 agent 自己的沙箱都讀不到執行中的密鑰檔，靠的是轉接器（`agentProtectedReads()`），沒有在端對端測試裡試過。
 - **步驟卡片的大部分。**端對端測試只用 Claude Code 的假 CLI 給步驟：區塊是伺服器讀取的純文字，所以每個 CLI 的回覆都以同樣的方式讀取。離線測試涵蓋：區塊的各種寫法與留作文字的情況（`test/steps.test.ts`）、平行與接力模式、只有步驟的回覆、旁邊的提問標記、重新啟動後的勾選與送不出去的回答（`test/orchestrator-steps.test.ts`）、路由拒絕的請求（`test/steps-api.test.ts`），以及分享頁面、複製與對話紀錄中的步驟（`test/steps-web.test.ts`）與 AgentsView 中的步驟（`test/agentsview.test.ts`）。
-- **用 `/` 挑技能的大部分。**[`skills.spec.ts`](specs/skills.spec.ts) 在有團隊的對話裡挑內建的 doctor，桌面與手機各一次，在自己設定的團隊與新對話裡挑兩個工具庫的技能，在新自動任務與新專案裡各挑一個。CLI 自帶的技能（假 CLI 一個都不列）、還沒有團隊的對話、接力模式或自動任務執行時的多個技能、首席成員沒分配或沒有成員在該 CLI 上的技能、既有對話帶技能的自動任務、佇列有訊息或有成員在等回答時選單不開、團隊忙起來時已選的技能等著、編輯或重試帶技能的訊息，以及它提問時的略過問題，改由離線測試涵蓋（`test/skills.test.ts`、`test/orchestrator-skills.test.ts`）。
+- **用 `/` 挑技能的大部分。**[`skills.spec.ts`](specs/skills.spec.ts) 在有團隊的對話裡挑內建的 doctor，桌面與手機各一次，在自己設定的團隊與新對話裡挑兩個工具庫的技能，在新自動任務與新專案裡各挑一個。CLI 自帶的技能（假 CLI 一個都不列）、還沒有團隊的對話、接力模式或自動任務執行時的多個技能、確認為自己設定的團隊做的設計（端對端測試是拒絕它）、首席成員沒分配或沒有成員在該 CLI 上的技能、既有對話帶技能的自動任務、佇列有訊息或有成員在等回答時選單不開、團隊忙起來時已選的技能等著、編輯或重試帶技能的訊息，以及它提問時的略過問題，改由離線測試涵蓋（`test/skills.test.ts`、`test/orchestrator-skills.test.ts`）。
 - **實機手機與正式網域。** 訊息複製測試在桌面瀏覽器使用 iPhone 的瀏覽器識別字串。要確認原生 App 貼上時選擇哪種剪貼簿格式，需要 iPhone 或 iPad 實機。遠端模式則用手機寬度與測試用 HTTPS 設定驗證。手機本身、DNS、憑證與代理仍需在部署環境中確認。真實 Docker 另有獨立檢查 `npx tsx scripts/preview-runtime-check.ts`，也在 Linux CI 執行。
 - **完全存取下團隊做出的容器自動開始。** spec 試了自動開始的網頁，以及在完全存取以外會等待的 Dockerfile；完全存取下哪些模式會自動開始，由 `test/webPreview.test.ts` 測試。
 - **Windows 與 macOS CI 上的容器預覽。** 它們的真實 Docker 測試在 Linux CI 與手動（macOS 上用 OrbStack）執行；經 Windows 具名管道的 Engine API 尚未試過。其他地方用模擬的串流測試面板的終端機。

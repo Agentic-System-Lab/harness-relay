@@ -6979,6 +6979,12 @@ details.sub summary {
   min-width: 0;
 }
 
+/* A skill the lead member gave the member, as the message's skill tags show it: nothing to hover for. */
+.plan-skill {
+  cursor: default;
+  overflow-wrap: anywhere;
+}
+
 /* Under the name: the small avatar (20px) plus the gap (8px) */
 .plan-member-role {
   padding-left: 28px;

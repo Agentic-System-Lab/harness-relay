@@ -32,7 +32,7 @@ export interface SkillBox {
   loadKey: string;
   /** A skill can be picked now (`skillsAllowed()` in a chat; a form always). */
   enabled: boolean;
-  /** Several picks go to the team the lead member designs for them (else to the members they are for). */
+  /** Several picks go to the team the lead member designs for them (else, in an existing chat's automation, which keeps its team, to the members they are for). */
   design: boolean;
 }
 

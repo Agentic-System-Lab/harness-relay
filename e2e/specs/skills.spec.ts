@@ -15,6 +15,7 @@ import {
   openNewAutomation,
   openNewChat,
   openTeamChat,
+  proposedTeam,
   replies,
   settled,
 } from '../support/app';
@@ -115,7 +116,7 @@ test.describe('skills picked with /', () => {
     await expect(composer(page)).toHaveValue('');
   });
 
-  test('several skills in one message go each to its member of a team set by hand, the name once, not to the others', async ({
+  test("several skills for a team set by hand go through the lead member's design too; declined, each goes to the member it was picked for, the name once", async ({
     page,
     relay,
   }) => {
@@ -140,17 +141,31 @@ test.describe('skills picked with /', () => {
     await composer(page).press('Backspace');
     await pickSkill(page, composer(page), 'beta', '@Bob');
     await expect(composer(page)).toHaveValue('/alpha /beta ');
-    await expect(page.locator('.follow-up-route')).toContainText('/alpha, /beta go to Alice, Bob, each with its skill');
+    // Several skills: the lead member arranges the team for them, also a team set by hand.
+    await expect(page.locator('.follow-up-route')).toContainText(
+      '/alpha, /beta go to the lead member, who designs the team and gives each to a member',
+    );
 
     await composer(page).pressSequentially('check the change');
     await composer(page).press('Enter');
     const sent = page.locator('.msg-user').filter({ hasText: 'check the change' });
     await expect(sent.locator('.skill-tag')).toHaveText(['/alpha · @Alice', '/beta · @Bob']);
+    // The lead member was told whose skills they were; its design waits for the user, who keeps the team.
+    const card = await proposedTeam(page);
+    // The card names the skills each member it proposes would use (the fake gives both to its one member).
+    await expect(card.locator('.plan-members li').filter({ hasText: '@Claude' }).locator('.plan-skill')).toHaveText(['/alpha', '/beta']);
+    const lead = relay.fakeLog().find((e) => e.prompt?.includes('<skills>'));
+    expect(lead?.prompt).toContain("- alpha (claude) picked from @Alice's skills");
+    expect(lead?.prompt).toContain("- beta (claude) picked from @Bob's skills");
+    await card.getByRole('button', { name: 'No, keep the current team' }).click();
+    await expect(page.locator('.plan-card').last()).toContainText('Not used; the current team answered');
     await finishedReply(page, 'Alice');
     await finishedReply(page, 'Bob');
-    await settled(relay, id);
-    // A team set by hand: only the members the skills are for answer, each told its own skill once.
-    await expect(replies(page, 'Carol')).toHaveCount(0);
+    await finishedReply(page, 'Carol');
+    const conv = await settled(relay, id);
+    expect(conv.agents.map((a) => a.name)).toEqual(['Alice', 'Bob', 'Carol']);
+    await expect(sent.locator('.skill-tag')).toHaveText(['/alpha · @Alice', '/beta · @Bob']);
+    // Each told its own skill once; Carol, who has none here, answers without one.
     expect(skillTurns(relay, 'alpha')).toHaveLength(1);
     expect(skillTurns(relay, 'beta')).toHaveLength(1);
     expect(skillTurns(relay, 'alpha')[0]!.proc).not.toBe(skillTurns(relay, 'beta')[0]!.proc);

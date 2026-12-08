@@ -526,14 +526,13 @@ law several_skills_design_with_auto_team:
   for ment: Bool
   {Orch.run_designs(False{}, True{}, True{}, has_t, keep, sch, ans, ment) == True{} : Bool}
 
-law several_skills_never_design_a_team_set_by_hand:
-  for one: Bool
+law several_skills_design_a_team_set_by_hand_too:
   for has_t: Bool
   for keep: Bool
   for sch: Bool
   for ans: Bool
   for ment: Bool
-  {Orch.run_designs(one, True{}, False{}, has_t, keep, sch, ans, ment) == False{} : Bool}
+  {Orch.run_designs(False{}, True{}, False{}, has_t, keep, sch, ans, ment) == True{} : Bool}
 
 law one_member_run_has_one_round:
   for n: Nat

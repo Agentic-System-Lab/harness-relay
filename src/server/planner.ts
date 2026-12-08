@@ -964,12 +964,16 @@ Whichever you pick, add to it "skills": [{"skill": "<skill name>", "member": "<t
  * team needs for them. Their names are the user's menu's, kept as data.
  */
 function skillsForLead(skills: readonly SkillUse[]): string {
-  const lines = skills.map((s) => `- ${dataLine(s.name)} (${s.provider})`).join('\n');
+  // The member whose list the user picked it from, when it was picked in a chat with a team: a hint, not a rule.
+  // Names on one line with no angle bracket: nothing in them can close the block.
+  const lines = skills
+    .map((s) => `- ${dataAttr(s.name)} (${s.provider})${s.agentName ? ` picked from @${dataAttr(s.agentName)}'s skills` : ''}`)
+    .join('\n');
   return `The user picked these skills for the question with \`/\`, each one of a coding agent:
 <skills>
 ${lines}
 </skills>
-Every one of them must be used by a member on its coding agent: keep a team, use a template or adapt one only when it has a member on each of these coding agents, else add the members it lacks. Give each skill to the member whose role it suits (a member may use several), and say which in "skills" (below). That member is told how to use it on its turn; the others work with it as the team's roles say.
+Every one of them must be used by a member on its coding agent: keep a team, use a template or adapt one only when it has a member on each of these coding agents, else add the members it lacks. Give each skill to the member whose role it suits (a member may use several; one the user picked it from, when the team keeps that member and the role fits), and say which in "skills" (below). That member is told how to use it on its turn; the others work with it as the team's roles say.
 
 `;
 }

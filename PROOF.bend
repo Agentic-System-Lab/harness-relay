@@ -572,12 +572,8 @@ def Laws.one_member_run_never_designs(sev, auto_t, has_t, keep, sch, ans, ment):
 def Laws.several_skills_design_with_auto_team(has_t, keep, sch, ans, ment):
   {==}
 
-def Laws.several_skills_never_design_a_team_set_by_hand(one, has_t, keep, sch, ans, ment):
-  match one:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
+def Laws.several_skills_design_a_team_set_by_hand_too(has_t, keep, sch, ans, ment):
+  {==}
 
 def Laws.one_member_run_has_one_round(n):
   {==}

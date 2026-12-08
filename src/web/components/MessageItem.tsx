@@ -1288,6 +1288,14 @@ function PlanCard({
               <span className="avatar sm">{initials(a.name)}</span>
               <strong>@{a.name}</strong>
               <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
+              {/* The skills the user picked for the question that the lead member gave this member. */}
+              {plan.skills
+                ?.filter((k) => k.member === a.name)
+                .map((k) => (
+                  <span key={k.name} className="queued-tag plan-skill">
+                    /{k.name}
+                  </span>
+                ))}
             </div>
             {a.role.trim() && <RoleText text={a.role.trim()} className="plan-member-role" />}
           </li>

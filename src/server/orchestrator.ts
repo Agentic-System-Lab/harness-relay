@@ -3498,9 +3498,8 @@ export class Orchestrator {
       /** A skill the user picked (`/name`): the message goes to that member alone, now, with no team designed. */
       skill?: SkillRequest;
       /**
-       * The skills the user picked: one goes as `skill`; several go to the team, now, each to a member on its CLI
-       * (in a chat with auto team the lead member designs the team for them and says which; with a team set by
-       * hand, to the members they were picked for, `only`).
+       * The skills the user picked: one goes as `skill`; several go to the team, now, each to a member on its CLI:
+       * the lead member designs the team for them and says which (`severalSkills()`), also with a team set by hand.
        */
       skills?: SkillRequest[];
     } = {},
@@ -3597,7 +3596,7 @@ export class Orchestrator {
           ...(soleMember ? { soleMember } : {}),
           ...(picked ? (picked.sole ? { soleMember: picked.agent } : { only: [picked.agent] }) : {}),
           ...(picked ? { skill: picked.skill } : {}),
-          ...(uses ? this.severalSkills(conv, uses) : {}),
+          ...(uses ? this.severalSkills(uses) : {}),
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(uiReply ? { uiReply } : {}),
@@ -5165,7 +5164,7 @@ export class Orchestrator {
     await this.start(conv, text, {
       ...(source ? { followUp: source } : {}),
       ...(kept ? { only: [kept.agent], skill: kept.skill } : {}),
-      ...(uses ? this.severalSkills(conv, uses) : {}),
+      ...(uses ? this.severalSkills(uses) : {}),
       beforePost: () => this.truncateFrom(conv, messageId, files),
       question: 'edited',
       files,
@@ -5442,8 +5441,11 @@ export class Orchestrator {
    * run of their own after it) keep the current team.
    */
   private designs(conv: Conversation, text: string, opts: StartOptions): boolean {
-    if (!conv.settings.autoTeam || opts.only || opts.followUp) return false;
-    if (opts.designSchedule || conv.agents.length === 0 || opts.skillsDesign) return true;
+    if (opts.only || opts.followUp) return false;
+    // Several skills picked for the message: the lead agent arranges the team for them, whoever set the team.
+    if (opts.skillsDesign) return true;
+    if (!conv.settings.autoTeam) return false;
+    if (opts.designSchedule || conv.agents.length === 0) return true;
     if (opts.keepTeam) return false;
     if (opts.question === 'new' && conv.pause) return false;
     if (opts.question) return parseMentions(text, conv.agents).length === 0;
@@ -5654,13 +5656,12 @@ export class Orchestrator {
   }
 
   /**
-   * How a message with several skills goes (`StartOptions`): in a chat with auto team, to the team the lead
-   * member designs for it; with a team set by hand, to the members they were picked for, in the chat's mode.
+   * How a message with several skills goes (`StartOptions`): always to the team the lead member designs for it, in
+   * a chat with auto team and with a team set by hand alike (its design waits for the user's confirmation unless
+   * the chat uses one at once; declined, the team set by hand answers, each skill with the member it was picked for).
    */
-  private severalSkills(conv: Conversation, uses: SkillUse[]): Pick<StartOptions, 'skills' | 'skillsDesign' | 'only'> {
-    if (conv.settings.autoTeam) return { skills: uses, skillsDesign: true };
-    const only = conv.agents.filter((a) => uses.some((u) => u.agentId === a.id));
-    return { skills: uses, only };
+  private severalSkills(uses: SkillUse[]): Pick<StartOptions, 'skills' | 'skillsDesign'> {
+    return { skills: uses, skillsDesign: true };
   }
 
   /**
@@ -8805,8 +8806,9 @@ export class Orchestrator {
 
   /**
    * Who speaks in a run the user's `posted` messages (or Continue, or a retry of `only`) start. In relay mode the
-   * mentioned agents start, or the leader; of `only`, the first (a retry), but each member a message's several
-   * skills were picked for (a team set by hand), as each would were it @mentioned.
+   * mentioned agents start, or the leader; of `only`, the first (a retry), but each member an automation's several
+   * skills are for (a chat whose team was set by hand, which keeps its team at each run), as each would were it
+   * @mentioned.
    */
   private schedule(conv: Conversation, posted: ChatMessage[], only?: AgentConfig[]): Schedule {
     const mentioned = only ?? mentionsOf(posted, conv.agents);

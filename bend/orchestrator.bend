@@ -163,9 +163,10 @@ def skill_starts_now(
                       Bool.and(has_content, member_has_skill)
 
 # Whether a run designs the team first (`Orchestrator.designs()` and `start()`): never for a run that is one
-# member's (a picked skill's `only`, a directed follow-up, a chat's team of one); always, with auto team, for a
-# message the user sent with several skills (`StartOptions.skillsDesign`: the lead member gives each to a member,
-# whatever team there is, @mentions included); otherwise as `should_design_team`.
+# member's (a picked skill's `only`, a directed follow-up, a chat's team of one); always for a message the user
+# sent with several skills (`StartOptions.skillsDesign`: the lead member arranges the team and gives each to a
+# member, with auto team or a team set by hand, whatever team there is, @mentions included); otherwise as
+# `should_design_team`.
 def run_designs(
   one_member: Bool,
   several_skills: Bool,
@@ -182,7 +183,7 @@ def run_designs(
     case False{}:
       match several_skills:
         case True{}:
-          auto_team
+          True{}
         case False{}:
           should_design_team(auto_team, has_team, keep_team, is_scheduled, answers_pause, has_mentions)
 

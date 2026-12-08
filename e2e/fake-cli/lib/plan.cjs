@@ -150,9 +150,12 @@ function planReply(prompt) {
   return { text: planText(d, skillsAsked(prompt)), slow: slowMs(d.slowplan) };
 }
 
-/** The skills the user picked with `/` for the question, as the lead agent's prompt lists them (`- <name> (<cli>)`). */
+/**
+ * The skills the user picked with `/` for the question, as the lead agent's prompt lists them (`- <name> (<cli>)`,
+ * and the member they were picked from after it, in a chat with a team).
+ */
 function skillsAsked(prompt) {
-  return [...tag(prompt, 'skills').matchAll(/^- (.+) \(([a-z-]+)\)$/gm)].map((m) => ({ name: m[1], provider: m[2] }));
+  return [...tag(prompt, 'skills').matchAll(/^- (.+?) \(([a-z-]+)\)(?: picked from .*)?$/gm)].map((m) => ({ name: m[1], provider: m[2] }));
 }
 
 /**

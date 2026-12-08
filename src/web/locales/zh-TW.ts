@@ -2418,9 +2418,9 @@ export const zhTW = {
       sources: { builtin: '內建', library: '技能庫', cli: 'CLI 自帶' } as Record<'builtin' | 'library' | 'cli', string>,
       /** Above the box once a skill is picked: who answers it, with no team designed. */
       route: (skill: string, name: string) => `/${skill} 直接交給 ${name}，不經首席成員組隊`,
-      /** Several skills picked where the lead member designs the team (an auto-team chat, a new chat, a new automation). */
+      /** Several skills picked for a message (any chat's, a new chat's, a new automation's): the lead member designs the team for them. */
       design: (skills: string) => `${skills} 交給首席成員組隊，由它分配給成員`,
-      /** Several skills picked for a team that is there (set by hand, or an automation's): each to its member. */
+      /** Several skills picked for an existing chat's automation, which keeps its team: each to its member. */
       members: (skills: string, names: string) => `${skills} 交給 ${names}，各用各的技能`,
       /** The team got busy meanwhile (an automation, another browser, a question): the picked skills wait, unsent. */
       waits: (skills: string) => `${skills} 要等團隊閒下來才能送出（回覆完、沒有在等你回答、佇列已送出）`,
