@@ -162,8 +162,9 @@ test.describe('assistant setup on a fresh installation', () => {
     } finally {
       release();
     }
-    // None ready: the members to add are listed at once, each with what it needs and Connect.
+    // None ready: the members to add are listed at once, each with what it needs and Connect; Lead member stays hidden.
     await expect(overview.getByRole('status')).toHaveText('還沒有成員。');
+    await expect(page.locator('#settings-lead')).toHaveCount(0);
     await expect(overview.getByRole('button', { name: '＋ 加入成員' })).toHaveAttribute('aria-expanded', 'true');
     await expect(overview.getByRole('listitem').filter({ hasText: 'Codex' })).toContainText(/需要安裝|查看安裝需求/);
     const setup = overview.getByRole('link', { name: '連接 Codex' });
@@ -173,6 +174,32 @@ test.describe('assistant setup on a fresh installation', () => {
     await page.keyboard.press('Tab');
     await expect(page.locator('#settings-codex :focus')).toHaveCount(1);
     await expect(page.locator('#settings-codex')).toBeInViewport();
+    // Navigating directly to #/settings/lead still reveals the Lead member card.
+    await page.goto(`${relay.base}/#/settings/lead`);
+    await expect(page.locator('#settings-lead')).toBeVisible();
+  });
+});
+
+test.describe('first ready member becomes lead automatically', () => {
+  test.use({ openBackend: false, missingClis: PROVIDERS.filter((p) => p !== 'opencode') });
+
+  test('hides Lead member while none are ready, then reveals it with the first ready member selected', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/settings`);
+    await expect(page.locator('#settings-overview').getByRole('status')).toHaveText('No members yet.');
+    await expect(page.locator('#settings-lead')).toHaveCount(0);
+
+    // Connect a model backend so OpenCode becomes the first ready member.
+    const backends = page.locator('#settings-backends');
+    await backends.locator('.backend-keys > summary').click();
+    await backends.getByLabel('OpenAI API keys').fill('sk-test-lead-first-member');
+    await backends.locator('.backend-keys').getByRole('button', { name: 'Save', exact: true }).first().click();
+
+    // Lead member card appears automatically with OpenCode already selected and no warning.
+    const lead = page.locator('#settings-lead');
+    await expect(lead).toBeVisible();
+    await expect(lead.getByRole('radio', { name: 'OpenCode', exact: true })).toBeChecked();
+    await expect(lead.locator('.warn-line')).toHaveCount(0);
+    expect((await relay.api<{ lead: { provider: string } }>('/api/settings')).lead.provider).toBe('opencode');
   });
 });
 
