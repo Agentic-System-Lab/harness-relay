@@ -1,6 +1,24 @@
-import { devices } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { devices, type Page } from '@playwright/test';
+import type { Conversation, ConversationGroup } from '../../src/shared/types';
+import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { composer, finishedReply, openTeamChat, replies, settled } from '../support/app';
+import {
+  chatId,
+  chooseToCreate,
+  chooseWhen,
+  composer,
+  finishedReply,
+  flowNext,
+  openMoreSettings,
+  openNewAutomation,
+  openNewChat,
+  openTeamChat,
+  replies,
+  settled,
+} from '../support/app';
+import type { RelayServer } from '../support/relay';
 
 /*
  * The message box's `/` menu: the skills of the agents a message can be for, Harness Relay's built-in
@@ -8,6 +26,31 @@ import { composer, finishedReply, openTeamChat, replies, settled } from '../supp
  * skills of a member the message @mentions; and a skill picked goes to its member alone, with no team.
  */
 const DOCTOR = 'harness-relay-doctor';
+
+/** Two skills in the tool library, `alpha` and `beta`, for every CLI: a message can pick both. */
+async function librarySkills(relay: RelayServer): Promise<void> {
+  const dir = join(relay.root, 'library-skills');
+  for (const name of ['alpha', 'beta']) {
+    mkdirSync(join(dir, name), { recursive: true });
+    writeFileSync(join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: The ${name} steps.\n---\n\nDo ${name}.\n`);
+  }
+  await relay.api('/api/tools', { method: 'PUT', body: { skills: [{ path: dir }] } });
+}
+
+/** Picks the menu's row for `/name` (of `who`, when given) by typing its start and clicking it. */
+async function pickSkill(page: Page, box: ReturnType<Page['locator']>, name: string, who?: string): Promise<void> {
+  await box.pressSequentially(`/${name.slice(0, 2)}`);
+  const rows = page.getByRole('listbox', { name: 'Skills' }).getByRole('option');
+  const row = who ? rows.filter({ has: page.locator('.skill-agent', { hasText: who }) }) : rows;
+  await row
+    .filter({ has: page.locator('.skill-name', { hasText: `/${name}` }) })
+    .first()
+    .click();
+}
+
+/** The turns whose prompt told the member to use a library skill, by its name. */
+const skillTurns = (relay: RelayServer, name: string) =>
+  relay.fakeLog().filter((e) => e.prompt?.includes(`The user picked the skill "${name}"`));
 
 test.describe('skills picked with /', () => {
   test('lists the built-in doctor first with its description cut, filters by @mention, and sends to that member alone', async ({
@@ -71,6 +114,144 @@ test.describe('skills picked with /', () => {
     await page.getByRole('button', { name: 'Cancel the skill' }).click();
     await expect(composer(page)).toHaveValue('');
   });
+
+  test('several skills in one message go each to its member of a team set by hand, the name once, not to the others', async ({
+    page,
+    relay,
+  }) => {
+    await librarySkills(relay);
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Alice', provider: 'claude' },
+        { name: 'Bob', provider: 'claude' },
+        { name: 'Carol', provider: 'claude' },
+      ],
+      { mode: 'roundtable', rounds: 1, permission: 'read-only' },
+    );
+    const menu = page.getByRole('listbox', { name: 'Skills' });
+    await pickSkill(page, composer(page), 'alpha', '@Alice');
+    await expect(composer(page)).toHaveValue('/alpha ');
+    // The menu opens again after a skill picked, without the name already picked.
+    await composer(page).pressSequentially('/');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('.skill-name', { hasText: '/alpha' })).toHaveCount(0);
+    await composer(page).press('Backspace');
+    await pickSkill(page, composer(page), 'beta', '@Bob');
+    await expect(composer(page)).toHaveValue('/alpha /beta ');
+    await expect(page.locator('.follow-up-route')).toContainText('/alpha, /beta go to Alice, Bob, each with its skill');
+
+    await composer(page).pressSequentially('check the change');
+    await composer(page).press('Enter');
+    const sent = page.locator('.msg-user').filter({ hasText: 'check the change' });
+    await expect(sent.locator('.skill-tag')).toHaveText(['/alpha · @Alice', '/beta · @Bob']);
+    await finishedReply(page, 'Alice');
+    await finishedReply(page, 'Bob');
+    await settled(relay, id);
+    // A team set by hand: only the members the skills are for answer, each told its own skill once.
+    await expect(replies(page, 'Carol')).toHaveCount(0);
+    expect(skillTurns(relay, 'alpha')).toHaveLength(1);
+    expect(skillTurns(relay, 'beta')).toHaveLength(1);
+    expect(skillTurns(relay, 'alpha')[0]!.proc).not.toBe(skillTurns(relay, 'beta')[0]!.proc);
+  });
+
+  test("New chat's question picks several skills: the lead member designs the team and gives each to the member it names", async ({
+    page,
+    relay,
+  }) => {
+    await librarySkills(relay);
+    await openNewChat(page);
+    await openMoreSettings(page);
+    await page.getByRole('radio', { name: 'Start answering right away' }).check();
+    const question = page.locator('#first-question');
+    const menu = page.getByRole('listbox', { name: 'Skills' });
+    // The built-in doctor first, for the CLI a member would be on (the chat has no team yet).
+    await question.pressSequentially('/');
+    await expect(menu.getByRole('option').first().locator('.skill-name')).toHaveText(`/${DOCTOR}`);
+    await expect(menu.getByRole('option').first().locator('.skill-agent')).toHaveText('Claude Code');
+    // In the page below the box, never over the fields around it.
+    const [field, list] = await Promise.all([question.boundingBox(), menu.boundingBox()]);
+    expect(list!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
+    await question.press('Backspace');
+    await pickSkill(page, question, 'alpha');
+    await expect(page.locator('.skill-line')).toContainText('/alpha goes straight to Claude Code, with no team designed');
+    await pickSkill(page, question, 'beta');
+    await expect(page.locator('.skill-line')).toContainText(
+      '/alpha, /beta go to the lead member, who designs the team and gives each to a member',
+    );
+    await question.pressSequentially('compare the two e2e:team=claude,claude');
+    await page.getByRole('button', { name: 'Send question' }).click();
+    await page.waitForURL(/#\/c\//);
+    const id = chatId(page);
+    // The fake lead agent gives the first skill to its first member, the next to the next.
+    const sent = page.locator('.msg-user').filter({ hasText: 'compare the two' });
+    await expect(sent.locator('.skill-tag')).toHaveText(['/alpha · @Claude', '/beta · @Claude2']);
+    await finishedReply(page, 'Claude');
+    await finishedReply(page, 'Claude2');
+    const conv = await settled(relay, id);
+    expect(conv.messages.find((m) => m.plan)?.plan?.skills).toEqual([
+      { name: 'alpha', member: 'Claude' },
+      { name: 'beta', member: 'Claude2' },
+    ]);
+    expect(skillTurns(relay, 'alpha')).toHaveLength(1);
+    expect(skillTurns(relay, 'beta')).toHaveLength(1);
+  });
+
+  test('New automation keeps a skill picked in its message, its member the team; New project starts with a task that uses one', async ({
+    page,
+    relay,
+  }) => {
+    await librarySkills(relay);
+    await openNewAutomation(page);
+    const task = page.getByRole('textbox', { name: en.newSchedule.task });
+    await pickSkill(page, task, 'alpha');
+    await task.pressSequentially('check the build');
+    await expect(page.locator('.skill-line')).toContainText('/alpha goes straight to Claude Code, with no team designed');
+    await flowNext(page).click();
+    await chooseWhen(page, 'No set times');
+    await flowNext(page).click();
+    await page.getByRole('button', { name: en.newSchedule.create, exact: true }).click();
+    await page.waitForURL(/#\/c\//);
+    const automation = await relay.api<Conversation>('/api/conversations/' + encodeURIComponent(chatId(page)));
+    // One skill: its member is the chat's team, and no team is designed for it.
+    expect(automation.agents).toHaveLength(1);
+    expect(automation.agents[0]!.provider).toBe('claude');
+    expect(automation.schedule?.skills).toEqual([
+      { name: 'alpha', source: 'library', provider: 'claude', agentId: automation.agents[0]!.id, agentName: automation.agents[0]!.name },
+    ]);
+    expect(automation.messages.some((m) => m.plan)).toBe(false);
+
+    await chooseToCreate(page, 'New project');
+    const dialog = page.getByRole('dialog', { name: en.sidebar.newProject });
+    await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Skilled');
+    const goal = dialog.getByRole('textbox', { name: en.taskGroup.goalLabel });
+    await expect(dialog.getByRole('group', { name: en.taskGroup.start.legend })).toBeVisible();
+    // Escape closes the menu, not the dialog.
+    await goal.pressSequentially('/');
+    await expect(page.getByRole('listbox', { name: 'Skills' })).toBeVisible();
+    await goal.press('Escape');
+    await expect(page.getByRole('listbox', { name: 'Skills' })).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await goal.press('Backspace');
+    await pickSkill(page, goal, 'alpha');
+    await goal.pressSequentially('ship the site');
+    // In place of how it starts: one task that sends the goal with the skill.
+    await expect(dialog.getByRole('group', { name: en.taskGroup.start.legend })).toHaveCount(0);
+    await expect(dialog.getByRole('note').filter({ hasText: en.taskGroup.start.skills })).toBeVisible();
+    await dialog.getByRole('button', { name: en.taskGroup.create }).click();
+    await page.waitForURL(/#\/c\//);
+    const sent = page.locator('.msg-user').filter({ hasText: 'ship the site' });
+    await expect(sent.locator('.skill-tag')).toHaveText(/^\/alpha · @/);
+    const id = chatId(page);
+    const chat = await settled(relay, id);
+    const groups = await relay.api<ConversationGroup[]>('/api/groups');
+    const project = groups.find((g) => g.name === 'Skilled');
+    // The goal is kept without the skill's name; the task is the project's.
+    expect(project?.task?.goal).toBe('ship the site');
+    expect(chat.agents).toHaveLength(1);
+    expect(skillTurns(relay, 'alpha')).toHaveLength(1);
+  });
 });
 
 // A phone's touch screen, in Traditional Chinese: the menu fits, rows are 44px to tap, the kind reads 內建, and a short description shows whole.
@@ -100,5 +281,23 @@ test.describe('skills picked with / on a phone', () => {
     await row.tap();
     await expect(composer(page)).toHaveValue(`/${DOCTOR} `);
     await expect(page.locator('.follow-up-route')).toContainText(`/${DOCTOR} 直接交給 Claude`);
+
+    // New chat's question box: the menu in the page below it, as wide as the box, nothing past the screen.
+    await page.evaluate(() => (window.location.hash = '#/new'));
+    const question = page.locator('#first-question');
+    await question.pressSequentially('/');
+    await expect(menu).toBeVisible();
+    const [field, list] = await Promise.all([question.boundingBox(), menu.boundingBox()]);
+    expect(list!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
+    expect(list!.x + list!.width).toBeLessThanOrEqual(viewport.width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await menu.getByRole('option').first().tap();
+    await expect(question).toHaveValue(`/${DOCTOR} `);
+    await expect(page.locator('.skill-line')).toContainText(`/${DOCTOR} 直接交給 Claude Code`);
+    // Its Cancel a finger's size.
+    const cancel = page.locator('.skill-line').getByRole('button', { name: '取消技能' });
+    expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await cancel.tap();
+    await expect(question).toHaveValue('');
   });
 });

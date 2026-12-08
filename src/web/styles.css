@@ -5366,6 +5366,24 @@ video.chat-media {
   }
 }
 
+/* In a form's box (New chat, New automation, New project) the menu sits in the page below the box, never over the
+   fields around it nor cut off by a dialog; the line below it says where the skills picked go. */
+.first-input .skill-menu {
+  position: static;
+  width: 100%;
+  margin: 6px 0 0;
+  box-shadow: none;
+}
+
+.first-input .skill-line {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
+.first-input .skill-line [role='status'] {
+  color: var(--text);
+}
+
 /* On a phone the description goes on a line of its own below the name, its kind and whose it is, so more of it shows. */
 @media (max-width: 480px) {
   .skill-menu li[role='option'] {

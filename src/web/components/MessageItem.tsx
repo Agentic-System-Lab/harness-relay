@@ -1658,6 +1658,8 @@ function UserMessage({
   const t = useT();
   const followUpName = msg.parts.find((p) => p.type === 'text')?.followUp?.name;
   const skill = msg.parts.find((p) => p.type === 'text')?.skill;
+  // Several skills: each with the member that used it (once the team is known), or none on its CLI.
+  const skills = msg.parts.find((p) => p.type === 'text')?.skills;
   const text = messageText(msg);
   const [draft, setDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -1693,6 +1695,11 @@ function UserMessage({
           )}
           {followUpName && <span className="queued-tag">{t.composer.memberRoute(followUpName)}</span>}
           {skill && <span className="queued-tag skill-tag">{t.composer.skills.tag(skill.name, `@${skill.agentName}`)}</span>}
+          {skills?.map((u) => (
+            <span key={u.name} className="queued-tag skill-tag">
+              {u.unused ? t.composer.skills.unused(u.name) : u.agentName ? t.composer.skills.tag(u.name, `@${u.agentName}`) : `/${u.name}`}
+            </span>
+          ))}
           {/* Last, so the tag sits at the right edge under the bubble: copy and edit only turn transparent off hover and still take their space. */}
           {msg.scheduled ? (
             <span className="queued-tag scheduled-tag" title={t.schedule.tagTitle}>

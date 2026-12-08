@@ -18,6 +18,7 @@ import { useI18n } from '../i18n';
 import { useLimits } from '../limits';
 import { itemHref } from '../route';
 import { TaskInput } from './TaskInput';
+import type { SkillBox } from './SkillMenu';
 import { revealChosen } from './CliPicker';
 import { LeadAsk } from './LeadAsk';
 import { FlowChoices, FlowFill, FlowHead, FlowMore, FlowPills, FlowSummary } from './Flow';
@@ -62,6 +63,7 @@ export function ScheduleForm({
   onStep,
   assist,
   onAssist,
+  skillMenu,
 }: {
   draft: ScheduleDraft;
   onEdit: (patch: Partial<ScheduleDraft>) => void;
@@ -92,6 +94,11 @@ export function ScheduleForm({
   /** "Fill it in for me" is open: the lead member's draft above the step. */
   assist: boolean;
   onAssist: (open: boolean) => void;
+  /**
+   * The message's `/` menu: the chat's members' skills (the drawer), or a new chat's, for CLIs (New automation, where
+   * several go to the team the lead member designs). None: no menu.
+   */
+  skillMenu?: Pick<SkillBox, 'load' | 'loadKey' | 'design'>;
 }) {
   const { t, lang } = useI18n();
   const w = t.schedule.watch;
@@ -308,6 +315,15 @@ export function ScheduleForm({
         <TaskInput
           creation={Boolean(creation)}
           apps={creation?.apps}
+          skills={
+            skillMenu && {
+              ...skillMenu,
+              picks: draft.skills ?? [],
+              onPicks: (skills) => onEdit({ skills }),
+              // Only its fixed command runs, never the team: no skill.
+              enabled: !(draft.command && draft.commandOnly && draft.kind !== 'event'),
+            }
+          }
           id={messageId}
           text={draft.text}
           onText={(text) => onEdit({ text })}

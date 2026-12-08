@@ -56,8 +56,16 @@ import type {
   StepsPart,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
-import { DOCTOR_SKILL, FIXED_COMMAND_NEWS, HANDOFF_LIMITS, INTERACTIVE_LIMITS, attachmentLabel, levelSettings } from '../shared/types';
-import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest } from '../shared/types';
+import {
+  DOCTOR_SKILL,
+  SKILL_MENU_LIMITS,
+  FIXED_COMMAND_NEWS,
+  HANDOFF_LIMITS,
+  INTERACTIVE_LIMITS,
+  attachmentLabel,
+  levelSettings,
+} from '../shared/types';
+import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type { GatewayGroup, JobPart, JobWake } from '../shared/types';
 import { JobManager, JobRefused, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
@@ -126,7 +134,7 @@ import { needsPlanOpening } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
 import { cliSkillOptions, isDoctor, skillGroup } from './skillMenu';
-import { skillOf, skillRequestOf, skillTyped } from '../shared/skills';
+import { assignSkills, skillOf, skillRequestOf, skillsOf, skillTyped, typedSkills } from '../shared/skills';
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
@@ -174,6 +182,7 @@ import {
   memberAvailable,
   planFollowsTeam,
   leadReply,
+  skillsForPlan,
   PLAN_SCHEMA,
   REVISION_SCHEMA,
   teamSettings,
@@ -556,6 +565,13 @@ interface StartOptions {
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
   skill?: SkillInvocation;
+  /**
+   * The skills the user picked for this message when they picked several, kept on it (`MessagePart.skills`): it
+   * goes to the team, each skill to the member that uses it once the team is known (`assignSkillsFor()`).
+   */
+  skills?: SkillUse[];
+  /** Several skills in a chat with auto team: the lead member designs the team for them, whatever else holds. */
+  skillsDesign?: boolean;
   /** The original question when confirming a plan or retrying one of its replies. */
   usageQuestionId?: string;
   request?: TaskRequest;
@@ -681,11 +697,32 @@ export const runDirect = (pickedSkill: boolean, resumed: boolean, pausedDirect: 
   pickedSkill || (resumed && pausedDirect);
 
 /**
+ * Whether an automation's message with skills goes now (`deliverScheduled()`): never queued, as a skill is for its
+ * member now (`skillMayStart()`); while the team replies or messages wait it is tried again later (`busy`), and while
+ * a member waits for the user's answer it is skipped, as any scheduled message is. Mirrors `scheduled_skill_send` in
+ * `bend/automations.bend`.
+ */
+export function scheduledSkillSend(replying: boolean, queued: boolean, paused: boolean): 'send' | 'busy' | 'skipped' {
+  if (paused && !replying) return 'skipped';
+  if (replying || queued) return 'busy';
+  return 'send';
+}
+
+/**
  * Whether the members that asked the user go on when the run resumes (`takePause`): always once answered;
  * skipped (Continue), the others go on without them, but a direct run has no others, so its member goes on
  * alone. Mirrors `askers_go_on` in `bend/orchestrator.bend`.
  */
 export const askersGoOn = (skipped: boolean, direct: boolean): boolean => !skipped || direct;
+
+/**
+ * The settings a `/` menu is made for: a chat's folders and permission, or New chat's before its chat is made,
+ * whose folder may be one it will create (none then: no CLI is asked).
+ */
+export type SkillSettings = Pick<ConversationSettings, 'permission' | 'extraCwds'> & { cwd?: string };
+
+/** To whom an automation's message with skills goes (`Orchestrator.scheduledSkills()`). */
+type ScheduledSkills = Pick<StartOptions, 'only' | 'skill' | 'skills'>;
 
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
 function sendFailure(err: unknown): ScheduledSend {
@@ -3449,7 +3486,8 @@ export class Orchestrator {
       only,
       soleMember,
       uiReply,
-      skill: skillRequest,
+      skill: oneRequest,
+      skills: requests,
     }: {
       answers?: string;
       followUp?: string;
@@ -3459,6 +3497,12 @@ export class Orchestrator {
       uiReply?: ChatMessage['uiReply'];
       /** A skill the user picked (`/name`): the message goes to that member alone, now, with no team designed. */
       skill?: SkillRequest;
+      /**
+       * The skills the user picked: one goes as `skill`; several go to the team, now, each to a member on its CLI
+       * (in a chat with auto team the lead member designs the team for them and says which; with a team set by
+       * hand, to the members they were picked for, `only`).
+       */
+      skills?: SkillRequest[];
     } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
@@ -3487,14 +3531,20 @@ export class Orchestrator {
         content,
         memberHas,
       });
-    if (skillRequest && !skillGate(true)) throw new HttpError(409, t().skillUnavailable);
+    const pickedRequests = requests ?? (oneRequest ? [oneRequest] : []);
+    const skillRequest = pickedRequests.length === 1 ? pickedRequests[0] : undefined;
+    const several = pickedRequests.length > 1 ? pickedRequests : undefined;
+    if (pickedRequests.length && !skillGate(true)) throw new HttpError(409, t().skillUnavailable);
     const picked = skillRequest ? await this.resolveSkill(found, skillRequest) : undefined;
     if (skillRequest && !skillGate(Boolean(picked) && !(picked!.sole && found.agents.length)))
       throw new HttpError(409, t().skillUnavailable);
+    const uses = several ? await this.resolveSkills(found, several) : undefined;
+    if (several && !skillGate(Boolean(uses))) throw new HttpError(409, t().skillUnavailable);
     let source: FollowUpSource | undefined;
     if (
       eligible &&
       !picked &&
+      !uses &&
       !only?.length &&
       !soleMember &&
       followUp !== 'team' &&
@@ -3547,6 +3597,7 @@ export class Orchestrator {
           ...(soleMember ? { soleMember } : {}),
           ...(picked ? (picked.sole ? { soleMember: picked.agent } : { only: [picked.agent] }) : {}),
           ...(picked ? { skill: picked.skill } : {}),
+          ...(uses ? this.severalSkills(conv, uses) : {}),
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(uiReply ? { uiReply } : {}),
@@ -3798,6 +3849,82 @@ export class Orchestrator {
   }
 
   /**
+   * To whom an automation's message with skills goes (`ConversationSchedule.skills`), as its team is now: one skill
+   * to its member alone (`only`, `skill`: a direct run); several to the team, each to the member that uses it
+   * (`assignSkills()`, as the lead member's design for the automation said), a team set by hand only to those
+   * members. Who uses each is kept with the automation when it changed. Failed when a skill has no member on its
+   * CLI now, or its member no longer has it (the user picks again).
+   */
+  private async scheduledSkills(conv: Conversation, s: ConversationSchedule): Promise<ScheduledSkills | ScheduledSend> {
+    const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
+    const uses = assignSkills(s.skills ?? [], conv.agents, plan?.skills);
+    const members = uses.map((u) => conv.agents.find((a) => a.id === u.agentId));
+    const lacking: string[] = [];
+    for (const [i, u] of uses.entries()) {
+      if (!members[i] || !(await this.offers(conv.settings, members[i], u))) lacking.push(`/${u.name}`);
+    }
+    if (lacking.length) return { result: 'failed', reason: t().scheduleSkillGone(lacking.join(', ')) };
+    if (!isDeepStrictEqual(uses, s.skills)) {
+      s.skills = uses;
+      this.store.saveSchedule(conv);
+    }
+    if (uses.length === 1) {
+      const [u] = uses as [SkillUse];
+      return { only: [members[0]!], skill: { name: u.name, source: u.source, agentId: u.agentId!, agentName: u.agentName! } };
+    }
+    if (conv.settings.autoTeam) return { skills: uses };
+    return { skills: uses, only: conv.agents.filter((a) => uses.some((u) => u.agentId === a.id)) };
+  }
+
+  /**
+   * The skills a new automation sends its message with (`POST /api/schedules`), each checked as a pick in New chat
+   * is: one makes its member the chat's team of one (`sole`: no team designed for it); several are the lead
+   * member's to give, in the team it designs for the automation (`designForSchedule()`). Refused (409) when one is
+   * not in the menu now.
+   */
+  async newScheduleSkills(conv: Conversation, reqs: readonly SkillRequest[]): Promise<{ skills: SkillUse[]; sole?: AgentConfig }> {
+    if (reqs.length === 1) {
+      const picked = await this.resolveSkill(conv, reqs[0]!);
+      if (!picked?.sole) throw new HttpError(409, t().skillUnavailable);
+      const { agent, skill } = picked;
+      return {
+        skills: [{ name: skill.name, source: skill.source, provider: agent.provider, agentId: agent.id, agentName: agent.name }],
+        sole: agent,
+      };
+    }
+    const skills = await this.resolveSkills(conv, reqs);
+    if (!skills) throw new HttpError(409, t().skillUnavailable);
+    return { skills };
+  }
+
+  /**
+   * The skills an automation of this chat sends its message with (the schedule form's, `PUT …/schedule`): for the
+   * team's members (one saved for a CLI, for the member on it that uses it), each checked as a pick is
+   * (`resolveSkill()`, `resolveSkills()`). Refused (400) when one has no member, and (409) when one is not in its
+   * member's menu now.
+   */
+  async scheduleSkills(conv: Conversation, requested: readonly SkillRequest[]): Promise<SkillUse[]> {
+    // A skill saved before its member was known (a new automation's several, given in the lead member's design) is
+    // for the member that uses it now (`assignSkills()`).
+    const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
+    const reqs = requested.map((r): SkillRequest => {
+      if (r.agentId || !r.provider) return r;
+      const [use] = assignSkills([{ name: r.name, source: r.source, provider: r.provider }], conv.agents, plan?.skills);
+      return use?.agentId ? { name: r.name, source: r.source, agentId: use.agentId } : r;
+    });
+    if (reqs.some((r) => !r.agentId)) throw new HttpError(400, t().scheduleSkillsNeedMembers);
+    if (reqs.length > 1) {
+      const skills = await this.resolveSkills(conv, reqs);
+      if (!skills) throw new HttpError(409, t().skillUnavailable);
+      return skills;
+    }
+    const picked = await this.resolveSkill(conv, reqs[0]!);
+    if (!picked) throw new HttpError(409, t().skillUnavailable);
+    const { agent, skill } = picked;
+    return [{ name: skill.name, source: skill.source, provider: agent.provider, agentId: agent.id, agentName: agent.name }];
+  }
+
+  /**
    * Why a schedule's message could not go to this conversation's team now (its own chat's: a new chat
    * each time always can), or undefined when it could: the checks `deliverScheduled()` makes, asked
    * before a fixed command runs for it.
@@ -3805,6 +3932,9 @@ export class Orchestrator {
   private scheduleBlocked(conv: Conversation): ScheduledSend | undefined {
     const replying = this.runs.has(conv.id) || this.starting.has(conv.id);
     if (conv.pause && !replying) return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
+    if (conv.schedule?.skills?.length && scheduledSkillSend(replying, Boolean(conv.queue?.length), false) === 'busy') {
+      return { result: 'busy', reason: t().scheduleSkillBusy };
+    }
     if (Boolean(conv.queue?.some((m) => m.scheduled)) && replying) return { result: 'skipped', reason: t().scheduleStillQueued };
     if (this.designing.has(conv.id) && !conv.settings.autoConfirm) return { result: 'busy', reason: t().scheduleDesigning };
     if (replying && (conv.queue?.length ?? 0) >= MAX_QUEUE) return { result: 'skipped', reason: t().scheduleQueueFull };
@@ -3827,8 +3957,16 @@ export class Orchestrator {
       : opts.event !== undefined
         ? { event: opts.event, ...(opts.eventSource ? { eventSource: opts.eventSource } : {}) }
         : {};
-    if (s.newChat) return this.sendInNewChat(conv, s, at, event, tracking);
+    // Its skills: to whom it goes (checked first: a member may have left, or lost the skill).
+    const skilled = s.skills?.length ? await this.scheduledSkills(conv, s) : undefined;
+    if (skilled && 'result' in skilled) return skilled;
+    if (s.newChat) return this.sendInNewChat(conv, s, at, event, tracking, skilled);
     const replying = this.runs.has(convId) || this.starting.has(convId);
+    if (skilled) {
+      const go = scheduledSkillSend(replying, Boolean(conv.queue?.length), Boolean(conv.pause));
+      if (go === 'skipped') return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
+      if (go === 'busy') return { result: 'busy', reason: t().scheduleSkillBusy };
+    }
     // A run being set up may be the user's answer: the message then waits for its next turn instead.
     if (conv.pause && !replying) return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
     const waiting = Boolean(conv.queue?.some((m) => m.scheduled));
@@ -3857,6 +3995,7 @@ export class Orchestrator {
         ...(own ? event : {}),
         refuseApprovals: s.approvals !== 'ask',
         ...(tracking ? { tracking } : {}),
+        ...skilled,
       });
       this.markInFlight(conv, tracking, conv.id);
       return { result: 'sent' };
@@ -4613,6 +4752,7 @@ export class Orchestrator {
     at: number,
     event: ScheduledEvent,
     tracking?: TrackedRun,
+    skilled?: ScheduledSkills,
   ): Promise<ScheduledSend> {
     const id = randomUUID();
     const now = Date.now();
@@ -4646,6 +4786,10 @@ export class Orchestrator {
         ...event,
         refuseApprovals: s.approvals !== 'ask',
         ...(tracking ? { tracking } : {}),
+        // The same members, as the new chat has them (copies, with the same ids).
+        ...(skilled
+          ? { ...skilled, ...(skilled.only ? { only: chat.agents.filter((a) => skilled.only!.some((o) => o.id === a.id)) } : {}) }
+          : {}),
       });
       this.markInFlight(conv, tracking, id);
       return { result: 'sent', chatId: id };
@@ -4988,16 +5132,30 @@ export class Orchestrator {
     if (!text && !files.length) throw new HttpError(400, t().emptyMessage);
     // A message sent with a skill keeps it while its `/name` stays in the edited text (`skillTyped()`): to its
     // member alone again, checked again as a new pick is (`resolveSkill()`); taken out, it is an ordinary message.
+    // Sent with several, those still typed: two or more go as several again, one alone as one (to the member that
+    // used it), none as an ordinary message.
+    const typed = typedSkills(text, skillsOf(target) ?? []);
     const was = skillOf(target);
-    const kept = was && skillTyped(text, was.name) ? await this.resolveSkill(conv, skillRequestOf(was)) : undefined;
-    if (was && skillTyped(text, was.name) && !kept) throw new HttpError(409, t().skillUnavailable);
+    const one =
+      was && skillTyped(text, was.name) ? skillRequestOf(was) : typed.length === 1 ? this.againRequest(conv, typed[0]!, true) : undefined;
+    const kept = one ? await this.resolveSkill(conv, one) : undefined;
+    if (one && !kept) throw new HttpError(409, t().skillUnavailable);
+    const uses =
+      typed.length > 1
+        ? await this.resolveSkills(
+            conv,
+            typed.map((u) => this.againRequest(conv, u)),
+          )
+        : undefined;
+    if (typed.length > 1 && !uses) throw new HttpError(409, t().skillUnavailable);
     // Checking it may have asked a CLI: still idle (the team may have started meanwhile)?
-    if (kept) this.getIdle(convId);
+    if (kept || uses) this.getIdle(convId);
     const sourceId = followUpId(target);
     const original = sourceId && conv.messages.find((m) => m.id === sourceId);
     const source =
       original &&
       !kept &&
+      !uses &&
       !addressedFollowUp(
         text,
         conv.agents.map((a) => a.name),
@@ -5007,6 +5165,7 @@ export class Orchestrator {
     await this.start(conv, text, {
       ...(source ? { followUp: source } : {}),
       ...(kept ? { only: [kept.agent], skill: kept.skill } : {}),
+      ...(uses ? this.severalSkills(conv, uses) : {}),
       beforePost: () => this.truncateFrom(conv, messageId, files),
       question: 'edited',
       files,
@@ -5284,7 +5443,7 @@ export class Orchestrator {
    */
   private designs(conv: Conversation, text: string, opts: StartOptions): boolean {
     if (!conv.settings.autoTeam || opts.only || opts.followUp) return false;
-    if (opts.designSchedule || conv.agents.length === 0) return true;
+    if (opts.designSchedule || conv.agents.length === 0 || opts.skillsDesign) return true;
     if (opts.keepTeam) return false;
     if (opts.question === 'new' && conv.pause) return false;
     if (opts.question) return parseMentions(text, conv.agents).length === 0;
@@ -5366,21 +5525,29 @@ export class Orchestrator {
   }
 
   /** The tool library's skills a member gets, when it can read them (they are read from their SKILL.md). */
-  private librarySkills(conv: Conversation, agent: Pick<AgentConfig, 'provider' | 'tools' | 'account'>): SkillInfo[] {
-    const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, conv.settings.permission);
+  private librarySkills(
+    settings: Pick<ConversationSettings, 'permission'>,
+    agent: Pick<AgentConfig, 'provider' | 'tools' | 'account'>,
+  ): SkillInfo[] {
+    const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, settings.permission);
     return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent).skills : [];
   }
 
-  /** One member's skills for the `/` menu (`skillGroup()`). */
-  private async memberSkills(conv: Conversation, agent: AgentConfig): Promise<SkillMenuGroup> {
-    const { cwd, extraCwds = [] } = conv.settings;
-    const native = await this.nativeFor(agent.provider, cwd, this.settings.resolveAccount(agent.provider, agent.account), extraCwds);
+  /**
+   * One member's skills for the `/` menu (`skillGroup()`), in the chat's folders and permission. Without a
+   * folder (New chat's, not made yet) no CLI is asked, and none of its own skills is listed.
+   */
+  private async memberSkills(settings: SkillSettings, agent: AgentConfig): Promise<SkillMenuGroup> {
+    const { cwd, extraCwds = [] } = settings;
+    const native = cwd
+      ? await this.nativeFor(agent.provider, cwd, this.settings.resolveAccount(agent.provider, agent.account), extraCwds)
+      : {};
     return skillGroup({
       agentId: agent.id,
       provider: agent.provider,
       name: agent.name,
       doctor: t().doctorDescription,
-      library: this.librarySkills(conv, agent),
+      library: this.librarySkills(settings, agent),
       cli: cliSkillOptions(native.probe),
       ...(native.unknown ? { unknown: native.unknown } : {}),
     });
@@ -5395,8 +5562,25 @@ export class Orchestrator {
   async skillMenu(convId: string): Promise<SkillMenu> {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
-    if (conv.agents.length) return { groups: await Promise.all(conv.agents.map((a) => this.memberSkills(conv, a))) };
+    if (conv.agents.length) return { groups: await Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a))) };
     if (!conv.settings.autoTeam) return { groups: [] };
+    return this.teamlessMenu(conv.settings);
+  }
+
+  /**
+   * New chat's `/` menu, before the chat is made: what a chat with no team yet in these folders and with this
+   * permission lists (`teamlessMenu()`), which is what a skill picked there is checked against once the chat
+   * is made with it (`resolveSkill()`). Without a folder (one New chat will create) no CLI is asked.
+   */
+  async newChatSkillMenu(settings: SkillSettings): Promise<SkillMenu> {
+    return this.teamlessMenu(settings);
+  }
+
+  /**
+   * The `/` menu of a chat with no team yet: each CLI the lead agent could choose, the lead agent's first,
+   * with what the member a skill picked there would get (`newMemberOn()`), named after its CLI.
+   */
+  private async teamlessMenu(settings: SkillSettings): Promise<SkillMenu> {
     // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
     const ctx = await this.planner.context();
     const lead = this.settings.lead.provider;
@@ -5404,7 +5588,7 @@ export class Orchestrator {
     const groups = await Promise.all(
       order.map(async (p) => {
         const member = this.newMemberOn(ctx, p);
-        const group = await this.memberSkills(conv, member);
+        const group = await this.memberSkills(settings, member);
         const { agentId: _none, ...rest } = group;
         return { ...rest, name: PROVIDER_LABEL[p] };
       }),
@@ -5428,16 +5612,92 @@ export class Orchestrator {
       agent = await this.skillMember(req.provider);
       sole = true;
     }
-    if (!agent) return undefined;
-    const offered =
-      req.source === 'builtin'
-        ? isDoctor(req.name)
-        : req.source === 'library'
-          ? this.librarySkills(conv, agent).some((k) => k.name === req.name)
-          : (await this.memberSkills(conv, agent)).skills.some((k) => k.source === 'cli' && k.name === req.name);
-    if (!offered) return undefined;
+    if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
     const name = req.source === 'builtin' ? DOCTOR_SKILL : req.name;
     return { agent, sole, skill: { name, source: req.source, agentId: agent.id, agentName: agent.name } };
+  }
+
+  /**
+   * One of a message's several skills asked for again (an edit): left `alone` (the only one still typed), for the
+   * member that used it; with others, for that member in a team set by hand, else for its CLI (the lead member
+   * designs the team again). For its CLI when that member is gone.
+   */
+  private againRequest(conv: Conversation, u: SkillUse, alone = false): SkillRequest {
+    const member = (alone || !conv.settings.autoTeam) && conv.agents.find((a) => a.id === u.agentId);
+    return { name: u.name, source: u.source, ...(member ? { agentId: member.id } : { provider: u.provider }) };
+  }
+
+  /** Whether a member has the skill in its `/` menu now (`memberSkills()`), in these settings. */
+  private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
+    if (req.source === 'builtin') return isDoctor(req.name);
+    if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
+    return (await this.memberSkills(settings, agent)).skills.some((k) => k.source === 'cli' && k.name === req.name);
+  }
+
+  /**
+   * A message's several skills (`SkillUse`), each checked as one pick is (`resolveSkill()`): one picked for a
+   * member of the team is that member's, one picked for a CLI (in a chat with auto team) is for the member the
+   * lead member's design gives it. None when one is not in its menu now, two share a name, there are more than
+   * `SKILL_MENU_LIMITS.perMessage`, or one is for a CLI in a chat whose team is set by hand.
+   */
+  async resolveSkills(conv: Pick<Conversation, 'agents' | 'settings'>, reqs: readonly SkillRequest[]): Promise<SkillUse[] | undefined> {
+    if (reqs.length > SKILL_MENU_LIMITS.perMessage || new Set(reqs.map((r) => r.name)).size !== reqs.length) return undefined;
+    const uses: SkillUse[] = [];
+    for (const req of reqs) {
+      const member = req.agentId ? conv.agents.find((a) => a.id === req.agentId) : undefined;
+      const agent = member ?? (req.provider && !req.agentId && conv.settings.autoTeam ? await this.skillMember(req.provider) : undefined);
+      if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
+      const name = req.source === 'builtin' ? DOCTOR_SKILL : req.name;
+      uses.push({ name, source: req.source, provider: agent.provider, ...(member ? { agentId: member.id, agentName: member.name } : {}) });
+    }
+    return uses;
+  }
+
+  /**
+   * How a message with several skills goes (`StartOptions`): in a chat with auto team, to the team the lead
+   * member designs for it; with a team set by hand, to the members they were picked for, in the chat's mode.
+   */
+  private severalSkills(conv: Conversation, uses: SkillUse[]): Pick<StartOptions, 'skills' | 'skillsDesign' | 'only'> {
+    if (conv.settings.autoTeam) return { skills: uses, skillsDesign: true };
+    const only = conv.agents.filter((a) => uses.some((u) => u.agentId === a.id));
+    return { skills: uses, only };
+  }
+
+  /**
+   * A message sent with several skills, now that the team that answers it is known (the lead member's design
+   * confirmed, or declined and the team kept): who uses each (`assignSkills()`), kept on the message; a note
+   * says which no member could use (none on their CLI), once.
+   */
+  private assignSkillsFor(conv: Conversation, run: Pick<Run, 'usageQuestionId'>): void {
+    const asked = conv.messages.find((m) => m.id === run.usageQuestionId);
+    const part = asked?.parts.find((p) => p.type === 'text');
+    if (!asked || part?.type !== 'text' || !part.skills?.length) return;
+    const plan = conv.messages.findLast((m) => m.plan?.status === 'ready' && m.usageQuestionId === asked.id && m.plan.confirmedAt)?.plan;
+    const before = part.skills;
+    const next = assignSkills(before, conv.agents, plan?.skills);
+    if (isDeepStrictEqual(next, before)) return;
+    part.skills = next;
+    this.store.saveMessage(conv.id, asked, true);
+    this.hub.emit(conv.id, { type: 'message', message: asked });
+    const unused = next.filter((u, i) => u.unused && !before[i]?.unused);
+    if (unused.length) {
+      const clis = [...new Set(unused.map((u) => PROVIDER_LABEL[u.provider]))].join(', ');
+      this.systemNote(conv, t().skillsUnused(unused.map((u) => `/${u.name}`).join(', '), clis));
+    }
+  }
+
+  /**
+   * The several skills a member uses for the message its run answers (`run.usageQuestionId`), and the key that
+   * marks them told (`skill:<message id>`): told once, on the first of its turns that run gives it (not in a
+   * later run's fresh session that reads that message again, whose question is another).
+   */
+  private skillsForTurn(conv: Conversation, run: Pick<Run, 'usageQuestionId' | 'direct'>, agent: AgentConfig, seen: Set<string>) {
+    if (run.direct) return undefined;
+    const asked = conv.messages.find((m) => m.id === run.usageQuestionId);
+    const key = asked && `skill:${asked.id}`;
+    if (!key || seen.has(key)) return undefined;
+    const uses = (skillsOf(asked) ?? []).filter((u) => u.agentId === agent.id);
+    return uses.length ? { uses, key } : undefined;
   }
 
   /**
@@ -5472,10 +5732,10 @@ export class Orchestrator {
   }
 
   /** What a member's turn is told of the skill the user picked for it (`doctorSection()`, `skillSection()`). */
-  private async skillNote(conv: Conversation, agent: AgentConfig, skill: SkillInvocation): Promise<string> {
+  private async skillNote(conv: Conversation, agent: AgentConfig, skill: Pick<SkillInvocation, 'name' | 'source'>): Promise<string> {
     if (skill.source === 'builtin') return doctorSection(await this.doctorClis(conv));
     if (skill.source === 'library')
-      return skillSection(skill.name, 'library', this.librarySkills(conv, agent).find((k) => k.name === skill.name)?.file);
+      return skillSection(skill.name, 'library', this.librarySkills(conv.settings, agent).find((k) => k.name === skill.name)?.file);
     return skillSection(skill.name, 'cli');
   }
 
@@ -5513,7 +5773,7 @@ export class Orchestrator {
         // What the library gives them: each member's own tools, all of it; a CLI with no member here, its defaults.
         const given = (members.length ? members : [{ provider, account: account || undefined }]).map((m) => ({
           tools: this.settings.tools.forAgent(m),
-          skills: this.librarySkills(conv, m).map((k) => k.name),
+          skills: this.librarySkills(conv.settings, m).map((k) => k.name),
         }));
         const union = <T>(lists: T[][]): T[] => [...new Set(lists.flat())];
         const fileBytes: Record<string, number> = {};
@@ -5641,7 +5901,7 @@ export class Orchestrator {
     try {
       const decCfg = this.settings.decisionModel();
       let preDecision: DecisionUsage | undefined;
-      if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && conv.agents.length > 0 && text.trim()) {
+      if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
         const keepDecision = await decideKeepTeam(
           decCfg,
           {
@@ -5661,7 +5921,16 @@ export class Orchestrator {
         }
         if (this.closing) throw new HttpError(503, t().shuttingDown);
         if (keepDecision === 'keep') planning = false;
-      } else if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !sole && conv.agents.length === 0 && text.trim()) {
+      } else if (
+        decCfg &&
+        planning &&
+        !opts.checkPlan &&
+        !opts.designSchedule &&
+        !opts.skillsDesign &&
+        !sole &&
+        conv.agents.length === 0 &&
+        text.trim()
+      ) {
         const examples = selectFirstQuestionExamples(text, this.recentTeamExamples(convId));
         const firstDecision = await decideFirstQuestionSolo(decCfg, { question: text, examples }, undefined, undefined, (trace) => {
           preDecision = trace;
@@ -5749,6 +6018,7 @@ export class Orchestrator {
         },
         opts.followUp,
         opts.skill,
+        opts.skills,
       );
       if (own) posted.push(own);
       else if (opts.request) this.store.recordTask(opts.request, convId, false);
@@ -5897,6 +6167,7 @@ export class Orchestrator {
     marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply'> = {},
     source?: FollowUpSource,
     skill?: SkillInvocation,
+    skills?: SkillUse[],
   ): ChatMessage | undefined {
     let msg: ChatMessage | undefined;
     if (text || files.length) {
@@ -5905,13 +6176,14 @@ export class Orchestrator {
         author: { kind: 'user' },
         createdAt: Date.now(),
         parts: [
-          ...(text || source || skill
+          ...(text || source || skill || skills?.length
             ? [
                 {
                   type: 'text' as const,
                   text,
                   ...(source ? { followUp: { replyId: source.id, name: source.agent.name } } : {}),
                   ...(skill ? { skill } : {}),
+                  ...(skills?.length ? { skills } : {}),
                 },
               ]
             : []),
@@ -6835,6 +7107,8 @@ export class Orchestrator {
     const question =
       (run.designFor ?? asked.map(textOf).filter(Boolean).join('\n\n')) +
       (fileNames.length ? `\n\n(Attached files: ${fileNames.join(', ')})` : '');
+    // The skills the user picked when they picked several (or the schedule's): the team needs a member for each.
+    const skills = run.designFor !== undefined ? conv.schedule?.skills : asked.flatMap((m) => skillsOf(m) ?? []);
     const current: PlanConversation['current'] = conv.agents.length
       ? { agents: conv.agents, settings: { mode: conv.settings.mode, rounds: conv.settings.rounds, maxHops: conv.settings.maxHops } }
       : undefined;
@@ -6846,6 +7120,8 @@ export class Orchestrator {
     let failure: string | undefined;
     let decision: PlanDecision | undefined;
     let result: RunResult | undefined;
+    /** Which member uses each skill, as the lead answered (`skillsForPlan()`). */
+    let rawSkills: unknown;
     const discovery = randomUUID();
     this.activity(conv.id, msg, { type: 'tool_start', id: discovery, name: t().planCheckAccounts });
     try {
@@ -6868,6 +7144,7 @@ export class Orchestrator {
           current,
           ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
           ...(project ? { project } : {}),
+          ...(skills?.length ? { skills } : {}),
         }),
         systemPrompt: PLANNER_BRIEFING,
         outputSchema: PLAN_SCHEMA,
@@ -6891,7 +7168,9 @@ export class Orchestrator {
       // The lead agent's session belongs to this conversation too.
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
       Object.assign(planning, reportedUsage(result));
-      decision = decidePlan(leadReply(reply, result.structured), ctx, lead, current);
+      const answer = leadReply(reply, result.structured);
+      decision = decidePlan(answer, ctx, lead, current);
+      rawSkills = answer.skills;
     } catch (err) {
       if (!run.abort.signal.aborted) {
         console.warn('[orchestrator] team design failed:', (err as Error).message);
@@ -6930,11 +7209,13 @@ export class Orchestrator {
       const proposed = checkOnConfirm && ctx ? this.pinPlanModels(ctx, decision.agents) : decision.agents;
       const agents = keepMemberIds(proposed, conv.agents, !ctx?.staffing);
       const now = Boolean(conv.settings.autoConfirm);
+      const planSkills = skills?.length ? skillsForPlan(rawSkills, agents, skills) : [];
       msg.plan = {
         ...msg.plan!,
         status: 'ready',
         ...decision,
         agents,
+        ...(planSkills.length ? { skills: planSkills } : {}),
         ...(now ? { confirmedAt: Date.now(), autoConfirmed: true } : { awaitingConfirmation: true }),
         ...(checkOnConfirm ? { checkOnConfirm: true } : {}),
       };
@@ -8329,6 +8610,8 @@ export class Orchestrator {
         console.warn("[orchestrator] could not remove the team's worktrees:", (err as Error).message),
       );
     }
+    // A message with several skills: who uses each, now that the team that answers it is known.
+    this.assignSkillsFor(conv, run);
     await this.startChecks(conv, run);
     await this.teamTurns(conv, posted, run, only, resume);
     // Before the review, and while the folders are still locked: the review reads the result too.
@@ -8520,13 +8803,21 @@ export class Orchestrator {
     }
   }
 
-  /** Who speaks in a run the user's `posted` messages (or Continue, or a retry of `only`) start. */
+  /**
+   * Who speaks in a run the user's `posted` messages (or Continue, or a retry of `only`) start. In relay mode the
+   * mentioned agents start, or the leader; of `only`, the first (a retry), but each member a message's several
+   * skills were picked for (a team set by hand), as each would were it @mentioned.
+   */
   private schedule(conv: Conversation, posted: ChatMessage[], only?: AgentConfig[]): Schedule {
     const mentioned = only ?? mentionsOf(posted, conv.agents);
     const participants = mentioned.length ? mentioned : conv.agents;
-    // Relay: the mentioned agents start (a retry: just the one), or the leader.
+    const skilled = only && posted.some((m) => (skillsOf(m)?.length ?? 0) > 1);
     const first =
-      conv.settings.mode === 'relay' ? (mentioned.length ? mentioned.slice(0, only ? 1 : undefined) : [conv.agents[0]!]) : participants;
+      conv.settings.mode === 'relay'
+        ? mentioned.length
+          ? mentioned.slice(0, only && !skilled ? 1 : undefined)
+          : [conv.agents[0]!]
+        : participants;
     return {
       participants,
       round: 1,
@@ -9146,7 +9437,14 @@ export class Orchestrator {
         const pickedSkill = run.direct
           ? delta.findLast((m) => m.author.kind === 'user')?.parts.find((p) => p.type === 'text')?.skill
           : undefined;
-        const skillNote = pickedSkill?.agentId === agent.id ? await this.skillNote(conv, agent, pickedSkill) : undefined;
+        // Several skills: the ones this member uses for the message its run answers, told once (`skillsForTurn()`).
+        const several = this.skillsForTurn(conv, run, agent, seen);
+        const skillNote =
+          pickedSkill?.agentId === agent.id
+            ? await this.skillNote(conv, agent, pickedSkill)
+            : several
+              ? (await Promise.all(several.uses.map((u) => this.skillNote(conv, agent, u)))).join('\n\n')
+              : undefined;
         prompt = buildTurnPrompt(
           conv,
           agent,
@@ -9180,6 +9478,7 @@ export class Orchestrator {
           ...(handoffs ? [handoffs.key] : []),
           ...(scheduled ? [scheduled.key] : []),
           ...(tasked ? tasked.keys : []),
+          ...(several ? [several.key] : []),
         ];
       }
       // Read on every turn, so library changes reach agents at their next turn. Its MCP servers that

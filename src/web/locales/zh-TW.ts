@@ -820,7 +820,10 @@ export const zhTW = {
       review: { label: '首席成員規劃任務，我先看過', hint: '它提出方向和各項任務，你看過、勾選後再開始。' },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
       manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
-    } as Record<'review' | 'auto' | 'manual', { label: string; hint: string }> & { legend: string },
+      /** In place of the choice once the goal picks skills with `/`: the project starts with one task that uses them. */
+      skills:
+        '選了技能，專案就從一個任務開始：用這些技能送出目標（一個技能直接交給它的成員，多個由首席成員組隊）。目標存下時不含技能名稱；之後的任務可在專案頁用「新任務」開始。',
+    } as Record<'review' | 'auto' | 'manual', { label: string; hint: string }> & { legend: string; skills: string },
     plan: {
       title: '首席成員的規劃',
       planning: '首席成員正在規劃這個專案需要哪些任務…',
@@ -864,6 +867,8 @@ export const zhTW = {
     },
     goalPlaceholder: '例如：本週把會議筆記整理成一頁摘要，寄給團隊',
     makeFailed: (message: string) => `無法轉成專案：${message}`,
+    /** The project was made, but its first task (the skills picked in its goal) could not start. */
+    startFailed: (message: string) => `專案已建立，但第一個任務沒能開始：${message}`,
     moveIntoTitle: (title: string, name: string) => `把「${title}」移進專案「${name}」？`,
     moveOutTitle: (title: string, name: string) => `把「${title}」移出專案「${name}」？`,
     moveAcrossTitle: (title: string, from: string, to: string) => `把「${title}」從專案「${from}」移到「${to}」？`,
@@ -2413,11 +2418,20 @@ export const zhTW = {
       sources: { builtin: '內建', library: '技能庫', cli: 'CLI 自帶' } as Record<'builtin' | 'library' | 'cli', string>,
       /** Above the box once a skill is picked: who answers it, with no team designed. */
       route: (skill: string, name: string) => `/${skill} 直接交給 ${name}，不經首席成員組隊`,
-      /** The team got busy meanwhile (an automation, another browser, a question): the picked skill waits, unsent. */
-      waits: (skill: string) => `/${skill} 要等團隊閒下來才能送出（回覆完、沒有在等你回答、佇列已送出）`,
+      /** Several skills picked where the lead member designs the team (an auto-team chat, a new chat, a new automation). */
+      design: (skills: string) => `${skills} 交給首席成員組隊，由它分配給成員`,
+      /** Several skills picked for a team that is there (set by hand, or an automation's): each to its member. */
+      members: (skills: string, names: string) => `${skills} 交給 ${names}，各用各的技能`,
+      /** The team got busy meanwhile (an automation, another browser, a question): the picked skills wait, unsent. */
+      waits: (skills: string) => `${skills} 要等團隊閒下來才能送出（回覆完、沒有在等你回答、佇列已送出）`,
       cancel: '取消技能',
+      cancelAll: '取消這些技能',
+      /** The menu once as many skills as a message takes are picked. */
+      most: (n: number) => `一則訊息最多 ${n} 個技能`,
       /** Under a sent message that picked a skill. */
       tag: (skill: string, name: string) => `/${skill} · ${name}`,
+      /** Under a sent message that picked several, for a skill no member was on its CLI for. */
+      unused: (skill: string) => `/${skill} · 沒有成員使用`,
     },
     memberRoute: (name: string) => `由 @${name} 回答`,
     askTeam: '改問全隊',
@@ -4678,7 +4692,7 @@ export const zhTW = {
       },
       {
         title: '收到回覆後',
-        body: '回覆可附上互動卡片、試算器與視覺畫布。下一題預設由剛才單獨回答的成員接手，可改問全隊或點追問圖示換人；打 / 可直接交給一位成員某個技能，例如精簡設定的 harness-relay-doctor。可從回覆分享對話，或在提問下方展開「問題用量明細」比較 token 與費用。',
+        body: '回覆可附上互動卡片、試算器與視覺畫布。下一題預設由剛才單獨回答的成員接手，可改問全隊或點追問圖示換人；打 / 可挑技能交給成員，例如精簡設定的 harness-relay-doctor。可從回覆分享對話，或在提問下方展開「問題用量明細」比較 token 與費用。',
       },
       {
         title: '專案',

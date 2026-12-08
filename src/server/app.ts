@@ -83,6 +83,7 @@ import {
   type WorkingDirectories,
   type ZipCheck,
   PERMISSION_ORDER,
+  CWD_MISSING,
   type Permission,
   type GenerativeUiSettingsView,
   type JobsSettingsView,
@@ -201,6 +202,7 @@ import {
   validateCalendarAccount,
   validateVoiceUpdate,
   validSkillPath,
+  validSkillRequests,
 } from './validate';
 import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
@@ -2245,10 +2247,15 @@ export function createApp({
     }
   }
 
-  /** Save a new conversation and set up its working directory; one that cannot be set up is not kept. */
+  /**
+   * Save a new conversation and set up its working directory; one that cannot be set up is not kept. Its first
+   * message may carry skills picked in New chat (`first.skills`): one goes to its member alone, now, the chat's
+   * team of one, with no team designed; several to the team the lead member designs for them. Refused (409), the
+   * chat is not kept either.
+   */
   async function newConversation(
     conv: Conversation,
-    first?: { text: string; attachments?: AttachmentUpload[] },
+    first?: { text: string; attachments?: AttachmentUpload[]; skills?: SkillRequest[] },
     request?: TaskRequest,
     resume = false,
     groupId?: string,
@@ -2279,7 +2286,8 @@ export function createApp({
     // Agents that may write need a git repository; set it up now so problems surface immediately.
     try {
       // Sending the first question prepares the same workspace as opening an empty chat.
-      if (first) await orchestrator.send(conv.id, first.text, first.attachments, false, request);
+      if (first)
+        await orchestrator.send(conv.id, first.text, first.attachments, false, request, first.skills ? { skills: first.skills } : {});
       else {
         await orchestrator.prepareWorkspace(conv);
         if (request) store.recordTask(request, conv.id, false);
@@ -2299,9 +2307,17 @@ export function createApp({
         attachments?: AttachmentUpload[];
         groupId?: unknown;
         dependsOn?: unknown;
+        skills?: unknown;
       }
     >(c);
     if (b.firstMessage !== undefined && typeof b.firstMessage !== 'string') throw new HttpError(400, t().invalidField('firstMessage'));
+    // Skills picked in New chat (`POST /api/new-chat/skills`' menu), each for a CLI, with a first message to send
+    // (auto team): one's member becomes the chat's team of one, with no team designed; several go to the team the
+    // lead member designs for them.
+    const skills = validSkillRequests(b.skills);
+    if (skills && (skills.some((k) => !k.provider) || b.settings?.autoTeam !== true || !b.firstMessage?.trim())) {
+      throw new HttpError(400, t().skillUnavailable);
+    }
     const groupId = b.groupId === undefined || b.groupId === null || b.groupId === '' ? undefined : String(b.groupId);
     if (groupId !== undefined && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
     // A task of a project: the project's tasks it depends on (none in another group, nor in none).
@@ -2310,7 +2326,7 @@ export function createApp({
     if (b.attachments !== undefined && (!Array.isArray(b.attachments) || (b.attachments.length && !firstMessage))) {
       throw new HttpError(400, t().invalidField('attachments'));
     }
-    const first = firstMessage ? { text: firstMessage, attachments: b.attachments } : undefined;
+    const first = firstMessage ? { text: firstMessage, attachments: b.attachments, ...(skills ? { skills } : {}) } : undefined;
     const created = await submitTask('new', requestId, { ...b, createCwd: undefined }, async (request, receipt) => {
       if (receipt) {
         const previous = getConv(receipt.conversationId);
@@ -2369,9 +2385,11 @@ export function createApp({
     );
     const now = Date.now();
     // The schedule first: creating a missing working directory is a side effect.
-    const update = validateSchedule(b.schedule, now);
+    const { skills: picked, ...update } = validateSchedule(b.schedule, now);
     // A new chat has no fixed command of its own yet, and its lead agent designs a team for the message.
     if (update.command) throw new HttpError(400, t().invalidField('command'));
+    // Its skills are for CLIs (the chat has no team yet: `POST /api/new-chat/skills`' menu).
+    if (picked?.some((k) => !k.provider)) throw new HttpError(400, t().skillUnavailable);
     const files = scheduleFileChanges(b.schedule);
     // A new automation names an account that is there, on or off.
     refuseMissingTrigger(update, true);
@@ -2394,14 +2412,23 @@ export function createApp({
       worktrees: {},
     };
     refuseForeignCommand(conv, update);
-    const schedule: ConversationSchedule = { ...update, lang: currentLang(), updatedAt: now };
+    // One skill: its member is the chat's team of one, and no team is designed. Several: the lead member designs the
+    // team for the message, and says who uses each.
+    const skilled = picked ? await orchestrator.newScheduleSkills(conv, picked) : undefined;
+    if (skilled?.sole) conv.agents = [skilled.sole];
+    const schedule: ConversationSchedule = {
+      ...update,
+      lang: currentLang(),
+      updatedAt: now,
+      ...(skilled ? { skills: skilled.skills } : {}),
+    };
     const next = update.enabled ? nextRun(schedule, now) : undefined;
     if (next !== undefined) schedule.nextRunAt = next;
     await newConversation(conv);
     try {
       store.setSchedule(conv, schedule, files.add, files.remove);
       orchestrator.systemNote(conv, t().scheduleCreatedNote);
-      await orchestrator.designForSchedule(conv.id);
+      if (!skilled?.sole) await orchestrator.designForSchedule(conv.id);
     } catch (err) {
       await orchestrator.deleteConversation(conv.id);
       throw err;
@@ -2566,7 +2593,7 @@ export function createApp({
     const from = (input as { fromProposal?: unknown } | null)?.fromProposal;
     if (from !== undefined && (typeof from !== 'string' || !from)) throw new HttpError(400, t().invalidField('fromProposal'));
     if (from) orchestrator.proposalOf(conv.id, from);
-    const saved = saveSchedule(conv, input);
+    const saved = await saveSchedule(conv, input);
     if (from) orchestrator.markProposal(conv.id, from, 'created');
     return c.json(saved);
   });
@@ -2587,7 +2614,7 @@ export function createApp({
     // The fixed command it names: one saved for this chat's working directory, by its name.
     const command = proposal.command ? settings.handoffs.commandByName(orchestrator.handoffFolder(conv), proposal.command) : undefined;
     if (proposal.command && !command) throw new HttpError(409, t().handoffs.proposalCommandMissing(proposal.command));
-    const saved = saveSchedule(conv, proposalUpdate(proposal, tz, command?.id));
+    const saved = await saveSchedule(conv, proposalUpdate(proposal, tz, command?.id));
     orchestrator.markProposal(conv.id, messageId, 'created');
     return c.json(saved);
   });
@@ -2596,9 +2623,9 @@ export function createApp({
    * Saves `input` as the conversation's schedule, checked as the schedule form's is (it replaces the one
    * there was), and answers it as the browser sees it.
    */
-  const saveSchedule = (conv: Conversation, input: unknown) => {
+  const saveSchedule = async (conv: Conversation, input: unknown) => {
     const now = Date.now();
-    const update = validateSchedule(input, now);
+    const { skills: picked, ...update } = validateSchedule(input, now);
     const files = scheduleFileChanges(input);
     refuseMissingTrigger(update);
     refuseForeignCommand(conv, update);
@@ -2607,6 +2634,8 @@ export function createApp({
     if (update.enabled && !update.commandOnly && (conv.agents.length === 0 || pendingPlan(conv.messages))) {
       throw new HttpError(409, t().scheduleNeedsTeam);
     }
+    // Its skills: for the team's members, each checked as a pick is.
+    const skills = picked ? await orchestrator.scheduleSkills(conv, picked) : undefined;
     const prev = conv.schedule;
     // Changing the message or the other choices keeps an interval's cadence; changing the times restarts it.
     const sameTimes = prev && JSON.stringify(prev.repeat) === JSON.stringify(update.repeat) && prev.timeZone === update.timeZone;
@@ -2620,6 +2649,7 @@ export function createApp({
       ...(prev?.lastChatId ? { lastChatId: prev.lastChatId } : {}),
       ...(prev?.hook ? { hook: prev.hook } : {}),
       ...keptWatches(prev, update),
+      ...(skills ? { skills } : {}),
     };
     // The same goal keeps what the agents said of it (and a run still in flight); a reached goal is worked on
     // again once the schedule is on. A new goal starts afresh, and none drops the notes.
@@ -2945,16 +2975,18 @@ export function createApp({
       interrupt?: boolean;
       followUp?: string;
       skill?: unknown;
+      skills?: unknown;
       requestId?: unknown;
     }>(c);
     const id = c.req.param('id');
     const { queued } = await submitTask('send/' + id, requestId, b, async (request, receipt) => {
       if (receipt) return { queued: Boolean(receipt.queued) };
       if (b.followUp !== undefined && (typeof b.followUp !== 'string' || !b.followUp)) throw new HttpError(400, t().followUpUnavailable);
-      const skill = b.skill === undefined ? undefined : skillRequestOf(b.skill);
+      // One skill or several (`skill` alone, as a page from before several could be picked sends it).
+      const skills = validSkillRequests(b.skills, b.skill);
       return orchestrator.send(id, String(b.text ?? ''), b.attachments, b.interrupt === true, request, {
         followUp: b.followUp,
-        ...(skill ? { skill } : {}),
+        ...(skills ? { skills } : {}),
       });
     });
     return c.json({ ok: true, queued }, 202);
@@ -2962,6 +2994,25 @@ export function createApp({
 
   // The message box's `/` menu: the skills of the agents a message can be for (`Orchestrator.skillMenu()`).
   app.get('/api/conversations/:id/skills', async (c) => c.json(await orchestrator.skillMenu(getConv(c.req.param('id')).id)));
+
+  // The `/` menu of a chat not made yet (New chat, New automation, New project): what a chat with no team in these
+  // folders and with this permission lists (`Orchestrator.newChatSkillMenu()`). A POST with a JSON body, as it may
+  // ask a CLI what it loads in those folders, so no other site can send it. Folders the form will create (missing
+  // now) are asked about by no CLI: the menu then lists the built-in and the tool library's skills alone.
+  app.post('/api/new-chat/skills', async (c) => {
+    const b = await body<{ cwd?: unknown; extraCwds?: unknown; permission?: unknown }>(c);
+    if (b.permission !== undefined && !PERMISSION_ORDER.includes(b.permission as Permission)) {
+      throw new HttpError(400, t().invalidField('permission'));
+    }
+    const permission = (b.permission as Permission | undefined) ?? 'read-only';
+    let folders: { cwd?: string; extraCwds?: string[] } = {};
+    try {
+      folders = validDirectories(b.cwd === undefined || b.cwd === '' ? settings.defaultCwd : b.cwd, b.extraCwds);
+    } catch (err) {
+      if (!(err instanceof HttpError && err.code === CWD_MISSING)) throw err;
+    }
+    return c.json(await orchestrator.newChatSkillMenu({ ...folders, permission }));
+  });
 
   // Take back a message still waiting in the queue; it is returned so the user can edit it.
   app.delete('/api/conversations/:id/queue/:messageId', (c) => c.json(orchestrator.withdraw(c.req.param('id'), c.req.param('messageId'))));
@@ -4087,22 +4138,4 @@ function ownChecks(list: CheckList | undefined): { checks?: CheckList } {
   if (!list) return {};
   const { fromDefault: _copied, ...own } = list;
   return { checks: own };
-}
-
-/** The skill a message is sent with (`SkillRequest`), as the message box sends it; refused when it is not one. */
-function skillRequestOf(v: unknown): SkillRequest {
-  const bad = () => new HttpError(400, t().skillUnavailable);
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad();
-  const s = v as Record<string, unknown>;
-  if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > SKILL_MENU_LIMITS.name) throw bad();
-  if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') throw bad();
-  if (s.agentId !== undefined && (typeof s.agentId !== 'string' || !s.agentId)) throw bad();
-  if (s.provider !== undefined && !(PROVIDERS as readonly unknown[]).includes(s.provider)) throw bad();
-  if ((s.agentId === undefined) === (s.provider === undefined)) throw bad();
-  return {
-    name: s.name,
-    source: s.source,
-    ...(typeof s.agentId === 'string' ? { agentId: s.agentId } : {}),
-    ...(s.provider !== undefined ? { provider: s.provider as Provider } : {}),
-  };
 }

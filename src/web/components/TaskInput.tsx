@@ -7,6 +7,7 @@ import { insertTranscript } from '../voice';
 import { AttachmentPicker, AttachmentTray, useMessageFiles, type PendingFile, type SavedFiles } from './MessageFiles';
 import { AppsIcon } from './icons';
 import { VoiceButton } from './VoiceInput';
+import { SkillLine, useSkillMenu, type SkillBox } from './SkillMenu';
 
 interface Props {
   id: string;
@@ -23,6 +24,11 @@ interface Props {
   apps?: DraftAppSelection;
   placeholder?: string;
   maxLength?: number;
+  /**
+   * The `/` menu: skills picked at the start of the text (one goes straight to its member; several through the lead
+   * member's design), shown below the box with the line saying where they go.
+   */
+  skills?: SkillBox;
 }
 
 /** The first question, project goal or message an automation will send. */
@@ -37,6 +43,7 @@ export function TaskInput({
   creation,
   settingsInNewTab,
   apps,
+  skills,
   rows = 4,
   ...textarea
 }: Props) {
@@ -46,6 +53,24 @@ export function TaskInput({
   const toggle = useRef<HTMLButtonElement>(null);
   const [choosingApps, setChoosingApps] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const [caret, setCaret] = useState(0);
+  const skillMenu = useSkillMenu({
+    box: skills,
+    text,
+    caret,
+    apply: (next, at) => {
+      onText(next);
+      requestAnimationFrame(() => {
+        const field = ref.current;
+        if (!field) return;
+        field.focus();
+        // Only while nothing was typed since: a letter typed meanwhile keeps its place.
+        if (field.value !== next) return;
+        field.setSelectionRange(at, at);
+        setCaret(at);
+      });
+    },
+  });
   const [notice, setNotice] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, onFiles, setNotice, saved?.files);
   const insertVoice = (piece: string) => {
@@ -93,9 +118,30 @@ export function TaskInput({
         required
         rows={rows}
         value={text}
-        onChange={(e) => onText(e.target.value)}
+        aria-autocomplete={skills?.load ? 'list' : undefined}
+        onChange={(e) => {
+          onText(e.target.value);
+          setCaret(e.target.selectionStart);
+          skillMenu.onInput();
+        }}
+        onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return; // IME (注音/拼音) candidate selection
+          skillMenu.onKeyDown(e);
+        }}
         onPaste={onPaste}
       />
+      {skillMenu.list}
+      {skills && (
+        <SkillLine
+          className="follow-up-route skill-line"
+          picks={skillMenu.picks}
+          design={skills.design}
+          waits={false}
+          disabled={disabled}
+          onCancel={skillMenu.drop}
+        />
+      )}
       {!creation && tray}
       <div className="first-input-tools">
         {apps && (

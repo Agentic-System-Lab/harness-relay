@@ -191,12 +191,77 @@ describe('creating a chat with its first question', () => {
     const send = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new HttpError(409, 'busy'));
     try {
       expect((await create('  My first task  ')).status).toBe(409);
-      expect(send).toHaveBeenCalledWith(expect.any(String), 'My first task', undefined, false, undefined);
+      expect(send).toHaveBeenCalledWith(expect.any(String), 'My first task', undefined, false, undefined, {});
       expect(await (await get('/api/conversations')).json()).toEqual([]);
       expect((await create('  ')).status).toBe(200);
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
       send.mockRestore();
+    }
+  });
+});
+
+describe('skills picked in New chat, New automation and New project', () => {
+  const create = (b: Record<string, unknown>) =>
+    app.request(
+      '/api/conversations',
+      json('POST', { agents: [], settings: { autoTeam: true, permission: 'read-only', cwd: project }, ...b }),
+    );
+  const alpha = { name: 'alpha', source: 'library', provider: 'claude' };
+
+  it("lists a new chat's menu for its folders and permission, refusing a permission that is none", async () => {
+    const menu = await app.request('/api/new-chat/skills', json('POST', { cwd: project, permission: 'read-only' }));
+    expect(menu.status).toBe(200);
+    expect(Array.isArray(((await menu.json()) as { groups: unknown }).groups)).toBe(true);
+    // A folder the form will create is asked about by no CLI: the menu is still there.
+    const missing = await app.request('/api/new-chat/skills', json('POST', { cwd: join(project, 'not-yet') }));
+    expect(missing.status).toBe(200);
+    expect((await app.request('/api/new-chat/skills', json('POST', { permission: 'root' }))).status).toBe(400);
+  });
+
+  it('sends the first question with its skills, each for a CLI, only in a chat whose lead member designs the team', async () => {
+    for (const bad of [
+      { firstMessage: '/alpha go', skills: [{ ...alpha, provider: undefined, agentId: 'a' }] },
+      { firstMessage: '/alpha go', skills: [alpha], settings: { autoTeam: false, permission: 'read-only', cwd: project } },
+      { skills: [alpha] },
+      { firstMessage: '/alpha /alpha', skills: [alpha, alpha] },
+    ]) {
+      expect((await create(bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(await (await get('/api/conversations')).json()).toEqual([]);
+    const send = vi.spyOn(orchestrator, 'send').mockResolvedValueOnce({ queued: false });
+    try {
+      expect((await create({ firstMessage: '/alpha go', skills: [alpha] })).status).toBe(200);
+      expect(send).toHaveBeenCalledWith(expect.any(String), '/alpha go', undefined, false, undefined, { skills: [alpha] });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  it("refuses an automation's skills with no CLI or member, or with only its fixed command", async () => {
+    const schedule = { text: '/alpha go', repeat: { kind: 'manual' }, timeZone: 'UTC' };
+    const newOne = (skills: unknown) =>
+      app.request(
+        '/api/schedules',
+        json('POST', { settings: { cwd: project }, schedule: { ...schedule, skills } }, { 'x-relay-lang': 'en' }),
+      );
+    expect((await newOne([{ name: 'alpha', source: 'library', agentId: 'a' }])).status).toBe(400);
+    expect((await newOne([])).status).toBe(400);
+    const conv = await createConversation({ permission: 'read-only' });
+    const put = (b: unknown) => app.request(`/api/conversations/${conv.id}/schedule`, json('PUT', b, { 'x-relay-lang': 'en' }));
+    expect(
+      (await put({ ...schedule, repeat: { kind: 'daily', time: '09:00' }, command: 'c1', commandOnly: true, skills: [alpha] })).status,
+    ).toBe(400);
+    // Each checked for the team's members, and kept as they are given.
+    const given = [{ ...alpha, agentId: conv.agents[0]!.id, agentName: conv.agents[0]!.name }];
+    const check = vi.spyOn(orchestrator, 'scheduleSkills').mockResolvedValueOnce(given as never);
+    try {
+      const saved = await put({ ...schedule, skills: [alpha] });
+      expect(saved.status).toBe(200);
+      expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: conv.id }), [alpha]);
+      expect(((await saved.json()) as ConversationSchedule).skills).toEqual(given);
+    } finally {
+      check.mockRestore();
     }
   });
 });

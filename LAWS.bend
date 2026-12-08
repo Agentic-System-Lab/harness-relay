@@ -509,13 +509,31 @@ law idle_member_with_skill_starts_now:
   {Orch.skill_starts_now(False{}, False{}, True{}, False{}, False{}, True{}, True{}) == True{} : Bool}
 
 law one_member_run_never_designs:
+  for sev: Bool
   for auto_t: Bool
   for has_t: Bool
   for keep: Bool
   for sch: Bool
   for ans: Bool
   for ment: Bool
-  {Orch.run_designs(True{}, auto_t, has_t, keep, sch, ans, ment) == False{} : Bool}
+  {Orch.run_designs(True{}, sev, auto_t, has_t, keep, sch, ans, ment) == False{} : Bool}
+
+law several_skills_design_with_auto_team:
+  for has_t: Bool
+  for keep: Bool
+  for sch: Bool
+  for ans: Bool
+  for ment: Bool
+  {Orch.run_designs(False{}, True{}, True{}, has_t, keep, sch, ans, ment) == True{} : Bool}
+
+law several_skills_never_design_a_team_set_by_hand:
+  for one: Bool
+  for has_t: Bool
+  for keep: Bool
+  for sch: Bool
+  for ans: Bool
+  for ment: Bool
+  {Orch.run_designs(one, True{}, False{}, has_t, keep, sch, ans, ment) == False{} : Bool}
 
 law one_member_run_has_one_round:
   for n: Nat
@@ -706,6 +724,23 @@ law schedule_without_team_skips:
   for r: Bool
   for b: Bool
   {Auto.schedule_send_decision(Auto.NoConfirmedTeam{}, p, q, d, f, r, b) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
+
+law scheduled_skill_never_queued:
+  for r: Bool
+  for q: Bool
+  for p: Bool
+  {Auto.is_queued(Auto.scheduled_skill_send(r, q, p)) == False{} : Bool}
+
+law replying_team_holds_scheduled_skill:
+  for q: Bool
+  for p: Bool
+  {Auto.scheduled_skill_send(True{}, q, p) == Auto.SchedBusy{} : Auto.ScheduleOutcome}
+
+law queued_messages_hold_scheduled_skill:
+  {Auto.scheduled_skill_send(False{}, True{}, False{}) == Auto.SchedBusy{} : Auto.ScheduleOutcome}
+
+law idle_team_takes_scheduled_skill:
+  {Auto.scheduled_skill_send(False{}, False{}, False{}) == Auto.SchedSent{} : Auto.ScheduleOutcome}
 
 law paused_idle_chat_skips_schedule:
   for q: Bool

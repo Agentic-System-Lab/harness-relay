@@ -280,7 +280,7 @@
                 <li><a href="#lead-review">The lead member's review</a></li>
                 <li><a href="#app-preview">Try a page from a reply</a></li>
                 <li><a href="#follow-up">Ask one member a follow-up question</a></li>
-                <li><a href="#pick-skill">Give one member a skill with /</a></li>
+                <li><a href="#pick-skill">Pick skills with /</a></li>
               </ol>
             </details>
           </li>
@@ -624,7 +624,7 @@
             </a>
             <figcaption>QA and Dev both answered, but the question about the timeout goes to QA, who reported it.</figcaption>
           </figure>
-          <h3 id="pick-skill">Give one member a skill with /</h3>
+          <h3 id="pick-skill">Pick skills with /</h3>
           <p>
             Type <code>/</code> at the start of your message, or right after the <code>@</code> names it starts with, to list the skills your members can use.
             <b>harness-relay-doctor</b> is always first, marked <b>Built-in</b>; then come the skills from the tool library
@@ -633,6 +633,17 @@
             member's skills are listed. Pick one, finish your message and send it: the line above the box says it
             <b>goes straight to</b> that member <b>with no team designed</b>, and only that member answers. <b>Cancel the skill</b> takes it out.
             A <code>/</code> anywhere else, like a path, is just text.
+          </p>
+          <p>
+            Pick up to five, one after another at the start (<code>/review /test fix the login</code>), for one member or several.
+            In a chat where the lead member designs the team, they <b>go to the lead member, who designs the team and gives each to a member</b>;
+            with a team you set yourself, they go to the members you picked them for, and only those members answer. The message shows
+            each skill with the member that used it.
+          </p>
+          <p>
+            The question box of <b>New chat</b> has the same list, as do <b>New automation</b> and <b>New project</b>: one skill makes that
+            program the chat's only member, several go to the lead member's team. An automation sends its message with its skills every
+            time. A project whose goal picks skills starts with one task that uses them.
           </p>
           <p>
             Pick <b>harness-relay-doctor</b> to make every turn lighter. The member reads what each program loads by itself (MCP servers,

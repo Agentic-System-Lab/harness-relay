@@ -566,8 +566,18 @@ def Laws.skill_the_member_lacks_is_refused(b, p, q, ai, o, c):
 def Laws.idle_member_with_skill_starts_now():
   {==}
 
-def Laws.one_member_run_never_designs(auto_t, has_t, keep, sch, ans, ment):
+def Laws.one_member_run_never_designs(sev, auto_t, has_t, keep, sch, ans, ment):
   {==}
+
+def Laws.several_skills_design_with_auto_team(has_t, keep, sch, ans, ment):
+  {==}
+
+def Laws.several_skills_never_design_a_team_set_by_hand(one, has_t, keep, sch, ans, ment):
+  match one:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 def Laws.one_member_run_has_one_round(n):
   {==}
@@ -771,6 +781,26 @@ def Laws.outside_root_never_served(nul, dg, wh, reg):
 # --- 6. Automations, Watchers, Tracked Goals & Background Jobs --------------
 
 def Laws.schedule_without_team_skips(p, q, d, f, r, b):
+  {==}
+
+def Laws.scheduled_skill_never_queued(r, q, p):
+  match r q p:
+    case True{} _ _:
+      {==}
+    case False{} _ True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.replying_team_holds_scheduled_skill(q, p):
+  {==}
+
+def Laws.queued_messages_hold_scheduled_skill():
+  {==}
+
+def Laws.idle_team_takes_scheduled_skill():
   {==}
 
 def Laws.paused_idle_chat_skips_schedule(q, d, f, b):

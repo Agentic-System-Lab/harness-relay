@@ -28,6 +28,8 @@ import { CreationChecks, CreationOptions, CreationTeamOptions } from './Creation
 import { teamProblems, type Team } from './TeamEditor';
 import { Loading } from './Loading';
 import { DependsPicker } from './TaskDepends';
+import { newChatSkills } from './SkillMenu';
+import { skillRequests, type SkillPick } from '../skills';
 
 /** Kept by the signed-in application while the user visits settings or another chat. */
 export interface NewChatDraft {
@@ -39,6 +41,8 @@ export interface NewChatDraft {
   teamFor?: string;
   /** New task in a project: the project's tasks it depends on (used only in that project). */
   dependsOn?: { project: string; ids: string[] };
+  /** Skills picked with `/` in the question (those still typed are sent with it). */
+  skills?: SkillPick[];
 }
 export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
@@ -141,6 +145,7 @@ export function NewChat({
         async (createCwd) => {
           await appChoices.verify();
           // No title: the first question names it, then the lead member (Settings → Lead member).
+          const skills = skillRequests(firstMessage, draft.skills ?? []);
           return api.createConversation({
             firstMessage,
             ...(attachments.length ? { attachments } : {}),
@@ -149,6 +154,7 @@ export function NewChat({
             createCwd,
             ...(project ? { groupId: project.id } : {}),
             ...(dependsOn.length ? { dependsOn } : {}),
+            ...(skills ? { skills } : {}),
           });
         },
         (missing) => confirm(t.newChat.confirmCreateCwd(missing)),
@@ -188,10 +194,11 @@ export function NewChat({
         creation
         apps={appChoices.selection}
         text={draft.question}
-        onText={(question) => onDraft({ ...draft, question })}
+        onText={(question) => update({ question })}
         files={draft.files}
         onFiles={(files) => onDraft({ ...draft, files })}
         disabled={busy}
+        skills={newChatSkills(team.settings, draft.skills ?? [], (skills) => update({ skills }))}
       />
       {/* Examples while the box is empty: one click puts the whole sentence in it, to change or send; none in a
           project, whose chat is about its work. */}

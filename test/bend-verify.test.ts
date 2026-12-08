@@ -19,7 +19,16 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { askersGoOn, byUser, exploresSuggestion, Orchestrator, relayHandsOff, runDirect, skillMayStart } from '../src/server/orchestrator';
+import {
+  askersGoOn,
+  byUser,
+  exploresSuggestion,
+  Orchestrator,
+  relayHandsOff,
+  runDirect,
+  scheduledSkillSend,
+  skillMayStart,
+} from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
 import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
@@ -717,15 +726,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   // A fresh question of the user's, or (scheduled) one that is not: a schedule's, a retry, Continue.
                   const opts = { keepTeam, ...(scheduled ? {} : { question: 'new' as const }) };
                   const label = JSON.stringify({ autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions });
-                  // Not one member's: as `should_design_team`.
-                  expect(inner.designs(conv, text, opts), label).toBe(
-                    orchMod.run_designs!(false, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
-                  );
-                  // One member's (a picked skill's `only`, a directed follow-up): never.
-                  for (const one of [{ only: [alice] }, { followUp }])
-                    expect(inner.designs(conv, text, { ...opts, ...one }), label).toBe(
-                      orchMod.run_designs!(true, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
+                  for (const several of bools) {
+                    // A message sent with several skills (`skillsDesign`): with auto team, always designed.
+                    const asked = { ...opts, ...(several ? { skillsDesign: true } : {}) };
+                    // Not one member's: as `should_design_team`.
+                    expect(inner.designs(conv, text, asked), label).toBe(
+                      orchMod.run_designs!(false, several, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
                     );
+                    // One member's (a picked skill's `only`, a directed follow-up): never.
+                    for (const one of [{ only: [alice] }, { followUp }])
+                      expect(inner.designs(conv, text, { ...asked, ...one }), label).toBe(
+                        orchMod.run_designs!(true, several, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
+                      );
+                  }
                 }
       for (const rounds of [1, 3])
         for (const mode of ['roundtable', 'parallel', 'relay'] as const) {
@@ -857,6 +870,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(projMod.wakes_in_a_row!(alternatingBend)).toBe(2);
     expect(jobWakesInARow(alternatingTs)).toBe(2);
     expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
+  });
+
+  it('never queues an automation message sent with skills', async () => {
+    const model = await load('automations');
+    const bools = [false, true];
+    for (const replying of bools)
+      for (const queued of bools)
+        for (const paused of bools) {
+          const outcome = model.scheduled_skill_send!(replying, queued, paused) as { $: string };
+          const expected = { send: 'SchedSent', busy: 'SchedBusy', skipped: 'SchedSkipped' }[scheduledSkillSend(replying, queued, paused)];
+          expect(outcome.$, JSON.stringify({ replying, queued, paused })).toBe(expected);
+          expect(model.is_queued!(outcome)).toBe(false);
+        }
   });
 
   it('retries tracked scheduler ticks after dispatch, including a queued or one-time run', async () => {

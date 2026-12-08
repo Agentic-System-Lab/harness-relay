@@ -9,7 +9,10 @@ import {
 } from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
 import { api, orCreateCwd } from '../api';
-import { startingPermission } from '../autoTeam';
+import { autoTeam, startingPermission } from '../autoTeam';
+import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
+import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
+import { newChatSkills } from './SkillMenu';
 import type { DraftAppStatus } from '../draftAppStatus';
 import { taskWithApps } from '../draftApps';
 import { useDraftApps } from '../useDraftApps';
@@ -60,6 +63,14 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
   );
   const fullGoal = taskWithApps(goal, apps, t);
   const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
+  /**
+   * A new project's skills, picked with `/` in its goal: it then starts with one task sending the goal with them (one
+   * skill straight to its member; several to the team the lead member designs), instead of a plan; the goal is kept
+   * without them.
+   */
+  const [picks, setPicks] = useState<SkillPick[]>([]);
+  const skilled = !group && typedPicks(goal, picks).length > 0;
+  const keptGoal = skilled ? withoutPicks(fullGoal, typedPicks(goal, picks)).trim() : fullGoal;
   const [busy, setBusy] = useState(false);
   /**
    * How a new project starts: the lead member plans its chats (for the user's review, or started at once), or
@@ -94,7 +105,7 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
   const folder = chosen ? root[0] : (root[0] ?? suggestion);
   /** A new project's group, once made: a second try (the goal refused) does not make another. */
   const made = useRef<string | undefined>(undefined);
-  const ready = Boolean(fullGoal && !overLimit && !appChoices.checkingSelection && (group || name.trim()) && folder);
+  const ready = Boolean(keptGoal && !overLimit && !appChoices.checkingSelection && (group || name.trim()) && folder);
 
   const make = async () => {
     if (busy || !ready) return;
@@ -110,7 +121,7 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
             id = (await api.createGroup(name.trim())).id;
             made.current = id;
           }
-          return api.setTaskGroup(id, true, fullGoal, folder, create || !chosen, attachments);
+          return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments);
         },
         (missing) => confirm(k.confirmCreateRoot(missing)),
       );
@@ -119,6 +130,30 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
       setError(k.makeFailed((e as Error).message));
       setBusy(false);
       if (made.current) onDone();
+      return;
+    }
+    if (!group && skilled && folder) {
+      // Its first task, in its folder as New task starts one there, the goal sent with the skills picked.
+      try {
+        const settings = await api.getSettings();
+        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false);
+        const skills = skillRequests(fullGoal, picks);
+        const chat = await api.createConversation({
+          firstMessage: fullGoal,
+          agents: [],
+          settings: team.settings,
+          groupId: id,
+          ...(skills ? { skills } : {}),
+        });
+        rememberAutoConfirm(team.settings.autoConfirm);
+        onDone();
+        onClose();
+        navigate({ page: 'chat', id: chat.id });
+      } catch (e) {
+        setError(k.startFailed((e as Error).message));
+        setBusy(false);
+        onDone();
+      }
       return;
     }
     if (!group) {
@@ -202,6 +237,11 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
             setError('');
           }}
           apps={appChoices.selection}
+          skills={
+            group
+              ? undefined
+              : newChatSkills({ cwd: folder || undefined, extraCwds: [], permission: startingPermission() }, picks, setPicks)
+          }
         />
         {overLimit && (
           <p className="group-error" role="alert" id={goalId + '-limit'}>
@@ -218,7 +258,12 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
           setError('');
         }}
       />
-      {!group && (
+      {!group && skilled && (
+        <p className="muted small task-start-skills" role="note">
+          {k.start.skills}
+        </p>
+      )}
+      {!group && !skilled && (
         <fieldset className="task-start-choice">
           <legend className="task-dialog-label">{k.start.legend}</legend>
           {PROJECT_STARTS.map((s) => (

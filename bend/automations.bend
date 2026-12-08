@@ -53,6 +53,30 @@ def schedule_send_decision(
                     case False{}:
                       SchedQueued{}
 
+# An automation's message with skills (`scheduledSkillSend()` in orchestrator.ts, `deliverScheduled()`): a skill
+# is for its member now, so the message is never queued: while the team replies or messages wait in the queue it
+# is tried again later (busy); while a member waits for the user's answer it is skipped, as any scheduled message.
+def scheduled_skill_send(replying: Bool, queued: Bool, paused: Bool) -> ScheduleOutcome:
+  match replying:
+    case True{}:
+      SchedBusy{}
+    case False{}:
+      match queued paused:
+        case _ True{}:
+          SchedSkipped{}
+        case True{} False{}:
+          SchedBusy{}
+        case False{} False{}:
+          SchedSent{}
+
+# Whether an outcome queued the message.
+def is_queued(o: ScheduleOutcome) -> Bool:
+  match o:
+    case SchedQueued{}:
+      True{}
+    case _:
+      False{}
+
 # Retry admission for a completed tracked run, before comparing its next scheduled time.
 # A queued schedule keeps its tracked run identity. A one-time schedule switches off at dispatch.
 def can_retry_tracked(

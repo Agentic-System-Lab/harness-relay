@@ -340,6 +340,16 @@ export function ScheduleDrawer({
             settings={conv.settings}
             team={teamNames}
             convId={conv.id}
+            // Its members' skills (none before the chat has a team): several go to the members they are for.
+            skillMenu={
+              conv.agents.length
+                ? {
+                    load: (signal) => api.skills(conv.id, signal),
+                    loadKey: conv.agents.map((a) => `${a.id}:${a.name}`).join('\0'),
+                    design: false,
+                  }
+                : undefined
+            }
             onDrafting={setDrafting}
             commands={commands}
             step={step}

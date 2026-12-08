@@ -792,6 +792,8 @@ export const en: Messages = {
         label: 'I’ll start the tasks myself',
         hint: 'Start them with New task beside Tasks on the project page, or move existing chats in.',
       },
+      skills:
+        'With skills picked, the project starts with one task that sends the goal with them (one skill straight to its member, several to the team the lead member designs). The goal is kept without the skills’ names; start more tasks with New task on the project page.',
     },
     plan: {
       title: 'The lead member’s plan',
@@ -836,6 +838,7 @@ export const en: Messages = {
     },
     goalPlaceholder: 'e.g. Turn this week’s meeting notes into a one-page summary and send it to the team',
     makeFailed: (message) => `Could not make it a project: ${message}`,
+    startFailed: (message) => `The project was made, but its first task could not start: ${message}`,
     moveIntoTitle: (title, name) => `Move "${title}" into the project "${name}"?`,
     moveOutTitle: (title, name) => `Move "${title}" out of the project "${name}"?`,
     moveAcrossTitle: (title, from, to) => `Move "${title}" from the project "${from}" to "${to}"?`,
@@ -2385,9 +2388,14 @@ export const en: Messages = {
         `${names} did not say which skills ${count > 1 ? 'they load by themselves' : 'it loads by itself'} this time: the others are listed.`,
       sources: { builtin: 'Built-in', library: 'Library', cli: "CLI's own" },
       route: (skill, name) => `/${skill} goes straight to ${name}, with no team designed`,
-      waits: (skill) => `/${skill} can be sent once the team is idle (done replying, no answer awaited, the queue sent)`,
+      design: (skills) => `${skills} go to the lead member, who designs the team and gives each to a member`,
+      members: (skills, names) => `${skills} go to ${names}, each with its skill`,
+      waits: (skills) => `${skills} can be sent once the team is idle (done replying, no answer awaited, the queue sent)`,
       cancel: 'Cancel the skill',
+      cancelAll: 'Cancel the skills',
+      most: (n) => `A message takes at most ${n} skills`,
       tag: (skill, name) => `/${skill} · ${name}`,
+      unused: (skill) => `/${skill} · no member used it`,
     },
     memberRoute: (name: string) => `Answered by @${name}`,
     askTeam: 'Ask the whole team',
@@ -4679,7 +4687,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: "Replies can hold interactive cards and canvases. Whoever answered alone goes next; / picks one member's skill, like harness-relay-doctor. Share a reply, or expand Question usage for cost.",
+        body: 'Replies can hold interactive cards and canvases. Whoever answered alone goes next; / picks skills, like harness-relay-doctor. Share a reply, or expand Question usage for cost.',
       },
       {
         title: 'Projects',

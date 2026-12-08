@@ -147,10 +147,19 @@ const providersIn = (list) =>
  */
 function planReply(prompt) {
   const d = directivesIn(tag(prompt, 'question'));
-  return { text: planText(d), slow: slowMs(d.slowplan) };
+  return { text: planText(d, skillsAsked(prompt)), slow: slowMs(d.slowplan) };
 }
 
-function planText(d) {
+/** The skills the user picked with `/` for the question, as the lead agent's prompt lists them (`- <name> (<cli>)`). */
+function skillsAsked(prompt) {
+  return [...tag(prompt, 'skills').matchAll(/^- (.+) \(([a-z-]+)\)$/gm)].map((m) => ({ name: m[1], provider: m[2] }));
+}
+
+/**
+ * The team's answer (a template, or a team of its own); with skills picked, which member uses each: the members on
+ * its CLI in turn (the first skill to the first, the next to the next).
+ */
+function planText(d, skills = []) {
   if (d.badplan) return 'I would rather not choose a team for this one.';
   if (typeof d.template === 'string') {
     return json({ choice: 'template', templateId: d.template, reason: 'The fake lead agent picked this template, as the question asked.' });
@@ -171,7 +180,20 @@ function planText(d) {
     rounds: Number(d.rounds) || 1,
     maxHops: Number(d.hops) || 8,
     agents,
+    ...(skills.length ? { skills: skillsFor(skills, agents) } : {}),
     reason: 'The fake lead agent picked the members the question asked for.',
+  });
+}
+
+/** Who uses each skill picked: the members on its CLI in turn. */
+function skillsFor(skills, agents) {
+  const used = {};
+  return skills.flatMap((s) => {
+    const on = agents.filter((a) => a.provider === s.provider);
+    if (!on.length) return [];
+    const i = used[s.provider] || 0;
+    used[s.provider] = i + 1;
+    return [{ skill: s.name, member: on[i % on.length].name }];
   });
 }
 

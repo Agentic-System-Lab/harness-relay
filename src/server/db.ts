@@ -849,6 +849,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS task_dependencies_group ON task_dependencies(group_id);`,
   // 65: System 1 decision model evaluations recorded on a message's stage (`ChatMessage.decisions`).
   `ALTER TABLE messages ADD COLUMN decisions TEXT;`,
+  // 66: the skills an automation sends its message with (`ConversationSchedule.skills`, JSON), picked with `/`.
+  `ALTER TABLE schedules ADD COLUMN skills TEXT;`,
 ];
 
 /**

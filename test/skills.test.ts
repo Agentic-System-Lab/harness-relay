@@ -2,19 +2,29 @@ import { describe, expect, it } from 'vitest';
 import { doctorReport, doctorSection, skillSection, tokensOf, type DoctorCli } from '../src/server/doctor';
 import { cliSkillOptions, isDoctor, skillGroup } from '../src/server/skillMenu';
 import { DOCTOR_SKILL, SKILL_MENU_LIMITS, type SkillMenuGroup } from '../src/shared/types';
-import { skillOf, skillRequestOf } from '../src/shared/skills';
+import { assignSkills, skillOf, skillRequestOf, skillsOf, typedSkills } from '../src/shared/skills';
+import { skillsForPlan } from '../src/server/planner';
+import { validSkillRequests, validateSchedule } from '../src/server/validate';
 import {
+  addPick,
   emptyMenu,
   insertSkill,
+  pickOf,
+  pickOfUse,
   skillMatch,
   skillRequest,
+  skillRequests,
+  skillRoute,
   skillRows,
   skillsAllowed,
   skillTyped,
   slashToken,
   targetGroups,
   truncate,
+  typedPicks,
+  withoutPicks,
   withoutSkill,
+  type SkillPick,
 } from '../src/web/skills';
 
 const group = (over: Partial<SkillMenuGroup> & Pick<SkillMenuGroup, 'name'>): SkillMenuGroup => ({
@@ -40,6 +50,14 @@ describe('the / menu (web)', () => {
     expect(slashToken('/pdf form.pdf')).toBeUndefined();
     expect(slashToken('/usr/bin')).toBeUndefined();
     expect(slashToken('https://example.com/a')).toBeUndefined();
+  });
+
+  it('opens the menu again after the skills already picked at the start', () => {
+    expect(slashToken('/review /')).toEqual({ start: 8, query: '' });
+    expect(slashToken('/review @Bob /pd')).toEqual({ start: 13, query: 'pd' });
+    expect(slashToken('@Bob /review\n/a')).toEqual({ start: 13, query: 'a' });
+    expect(slashToken('/usr/bin /')).toBeUndefined();
+    expect(slashToken('/review look /')).toBeUndefined();
   });
 
   it('matches what is typed against the start of a skill name or of one of its parts', () => {
@@ -147,13 +165,174 @@ describe('the / menu (web)', () => {
 
   it("sends the member's id, or in a chat with no team the CLI", () => {
     const skill = { name: 'pdf', description: '', source: 'cli' as const };
-    expect(skillRequest({ skill, group: group({ agentId: 'a', name: 'Alice' }) })).toEqual({ name: 'pdf', source: 'cli', agentId: 'a' });
-    expect(skillRequest({ skill, group: group({ name: 'Codex', provider: 'codex' }) })).toEqual({
+    expect(skillRequest(pickOf({ skill, group: group({ agentId: 'a', name: 'Alice' }) }))).toEqual({
+      name: 'pdf',
+      source: 'cli',
+      agentId: 'a',
+    });
+    expect(skillRequest(pickOf({ skill, group: group({ name: 'Codex', provider: 'codex' }) }))).toEqual({
       name: 'pdf',
       source: 'cli',
       provider: 'codex',
     });
     expect(emptyMenu({ groups: [group({ name: 'x' })] })).toBe(true);
+  });
+
+  const pick = (name: string, over: Partial<SkillPick> = {}): SkillPick => ({
+    name,
+    source: 'library',
+    provider: 'claude',
+    who: 'Claude Code',
+    ...over,
+  });
+
+  it('keeps several picks while their /names stay, each name once, at most a message’s', () => {
+    const a = pick('review', { agentId: 'a', who: 'Alice' });
+    const b = pick('pdf', { provider: 'codex', who: 'Codex' });
+    expect(typedPicks('/review /pdf look', [a, b])).toEqual([a, b]);
+    expect(typedPicks('/review look', [a, b])).toEqual([a]);
+    expect(skillRequests('/review /pdf', [a, b])).toEqual([
+      { name: 'review', source: 'library', agentId: 'a' },
+      { name: 'pdf', source: 'library', provider: 'codex' },
+    ]);
+    expect(skillRequests('nothing here', [a, b])).toBeUndefined();
+    expect(withoutPicks('/review /pdf look at /pdfs', [a, b])).toBe('look at /pdfs');
+    // The same name again replaces the earlier pick.
+    expect(addPick([a, b], pick('review', { agentId: 'c', who: 'Carol' }))).toEqual([b, pick('review', { agentId: 'c', who: 'Carol' })]);
+    const full = Array.from({ length: SKILL_MENU_LIMITS.perMessage }, (_, i) => pick(`s${i}`));
+    expect(addPick(full, pick('more'))).toHaveLength(SKILL_MENU_LIMITS.perMessage);
+    expect(addPick(full, pick('more')).some((p) => p.name === 'more')).toBe(false);
+  });
+
+  it('offers no skill already picked', () => {
+    const groups = [
+      group({
+        name: 'Alice',
+        agentId: 'a',
+        skills: [
+          { name: 'review', description: '', source: 'library' },
+          { name: 'pdf', description: '', source: 'library' },
+        ],
+      }),
+    ];
+    expect(skillRows(groups, '', [{ name: 'review' }]).map((r) => r.skill.name)).toEqual(['pdf']);
+  });
+
+  it('makes a pick of a row, or of an automation’s saved skill', () => {
+    const skill = { name: 'pdf', description: '', source: 'cli' as const };
+    expect(pickOf({ skill, group: group({ agentId: 'a', name: 'Alice' }) })).toEqual({
+      name: 'pdf',
+      source: 'cli',
+      provider: 'claude',
+      agentId: 'a',
+      who: 'Alice',
+    });
+    expect(pickOfUse({ name: 'pdf', source: 'cli', provider: 'codex', agentId: 'b', agentName: 'Bob' })).toEqual({
+      name: 'pdf',
+      source: 'cli',
+      provider: 'codex',
+      agentId: 'b',
+      who: 'Bob',
+    });
+    // Not given to a member yet (several, the lead member's to give): its CLI.
+    expect(pickOfUse({ name: 'pdf', source: 'cli', provider: 'codex' })).toEqual({
+      name: 'pdf',
+      source: 'cli',
+      provider: 'codex',
+      who: 'Codex',
+    });
+  });
+
+  it('says where the picks go: one straight to its member, several through the lead member’s design or to their members', () => {
+    expect(skillRoute([], true)).toBeUndefined();
+    expect(skillRoute([pick('review', { who: 'Alice' })], true)).toEqual({ kind: 'one', skill: 'review', who: 'Alice' });
+    const two = [pick('review', { who: 'Alice' }), pick('pdf', { who: 'Bob' }), pick('lint', { who: 'Alice' })];
+    expect(skillRoute(two, true)).toEqual({ kind: 'design', skills: '/review, /pdf, /lint' });
+    expect(skillRoute(two, false, '、')).toEqual({ kind: 'members', skills: '/review、/pdf、/lint', who: ['Alice', 'Bob'] });
+  });
+});
+
+describe('several skills in one message', () => {
+  const team = [
+    { id: 'a', name: 'Alice', provider: 'claude' as const },
+    { id: 'b', name: 'Bob', provider: 'claude' as const },
+    { id: 'c', name: 'Cody', provider: 'codex' as const },
+  ];
+  const use = (name: string, provider: 'claude' | 'codex' | 'grok', agentId?: string) => ({
+    name,
+    source: 'library' as const,
+    provider,
+    ...(agentId ? { agentId } : {}),
+  });
+
+  it('gives each to the member the design named, else the one it had, else the first on its CLI; none there, unused', () => {
+    const uses = [use('alpha', 'claude'), use('beta', 'claude', 'b'), use('gamma', 'codex'), use('delta', 'grok')];
+    expect(assignSkills(uses, team, [{ name: 'alpha', member: 'Bob' }])).toEqual([
+      { ...use('alpha', 'claude'), agentId: 'b', agentName: 'Bob' },
+      { ...use('beta', 'claude'), agentId: 'b', agentName: 'Bob' },
+      { ...use('gamma', 'codex'), agentId: 'c', agentName: 'Cody' },
+      { ...use('delta', 'grok'), unused: true },
+    ]);
+    // A design that names a member on another CLI is not followed; a member who left is replaced.
+    expect(assignSkills([use('alpha', 'claude', 'gone')], team, [{ name: 'alpha', member: 'Cody' }])).toEqual([
+      { ...use('alpha', 'claude'), agentId: 'a', agentName: 'Alice' },
+    ]);
+    // Assigned again, an unused one is tried afresh.
+    expect(assignSkills([{ ...use('delta', 'grok'), unused: true }], [...team, { id: 'g', name: 'Gus', provider: 'grok' }])).toEqual([
+      { ...use('delta', 'grok'), agentId: 'g', agentName: 'Gus' },
+    ]);
+  });
+
+  it('keeps the skills still typed in an edited text, and reads a message’s', () => {
+    expect(typedSkills('/beta only', [{ name: 'alpha' }, { name: 'beta' }])).toEqual([{ name: 'beta' }]);
+    const skills = [{ ...use('alpha', 'claude'), agentId: 'a', agentName: 'Alice' }];
+    expect(
+      skillsOf({ id: 'm', author: { kind: 'user' }, createdAt: 0, status: 'done', parts: [{ type: 'text', text: '/alpha', skills }] }),
+    ).toEqual(skills);
+  });
+
+  it("reads which member uses each skill from the lead member's answer, only members on its CLI", () => {
+    const skills = [use('alpha', 'claude'), use('gamma', 'codex')];
+    expect(
+      skillsForPlan(
+        [
+          { skill: 'alpha', member: 'Bob' },
+          { skill: 'alpha', member: 'Alice' },
+          { skill: 'gamma', member: 'Alice' },
+          { skill: 'other', member: 'Bob' },
+          'nonsense',
+        ],
+        team,
+        skills,
+      ),
+    ).toEqual([{ name: 'alpha', member: 'Bob' }]);
+    expect(skillsForPlan(undefined, team, skills)).toEqual([]);
+  });
+
+  it('takes one skill or several (each name once, at most a message’s), and refuses anything else', () => {
+    const one = { name: 'alpha', source: 'library', agentId: 'a' };
+    expect(validSkillRequests(undefined)).toBeUndefined();
+    expect(validSkillRequests(undefined, one)).toEqual([one]);
+    expect(validSkillRequests([one, { name: 'beta', source: 'cli', provider: 'codex' }])).toEqual([
+      one,
+      { name: 'beta', source: 'cli', provider: 'codex' },
+    ]);
+    expect(() => validSkillRequests([])).toThrow();
+    expect(() => validSkillRequests([one, one])).toThrow();
+    expect(() =>
+      validSkillRequests(Array.from({ length: SKILL_MENU_LIMITS.perMessage + 1 }, (_, i) => ({ ...one, name: `s${i}` }))),
+    ).toThrow();
+    expect(() => validSkillRequests([{ name: 'alpha', source: 'library' }])).toThrow();
+    expect(() => validSkillRequests([{ ...one, provider: 'claude' }])).toThrow();
+  });
+
+  it("keeps an automation's skills, never with only its fixed command", () => {
+    const base = { text: '/alpha go', repeat: { kind: 'manual' }, timeZone: 'UTC' };
+    const skills = [{ name: 'alpha', source: 'library', provider: 'claude' }];
+    expect(validateSchedule({ ...base, skills }, 0).skills).toEqual(skills);
+    expect(() =>
+      validateSchedule({ ...base, repeat: { kind: 'daily', time: '09:00' }, command: 'c1', commandOnly: true, skills }, 0),
+    ).toThrow();
   });
 });
 

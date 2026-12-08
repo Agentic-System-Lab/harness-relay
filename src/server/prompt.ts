@@ -998,8 +998,15 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
       ? `<ui_response part="${dataAttr(m.uiReply.partId)}">\n${dataBody(JSON.stringify(m.uiReply.values), [...PROMPT_BLOCKS, 'ui_response'])}\n</ui_response>`
       : '';
     // A skill the user picked for one member (`/name`): who it was for, so the others read it as theirs to leave.
-    const picked = m.parts.find((p) => p.type === 'text')?.skill;
-    const skill = picked ? ` skill="${dataAttr(picked.name)}" for="@${dataAttr(picked.agentName)}"` : '';
+    const textPart = m.parts.find((p) => p.type === 'text');
+    const picked = textPart?.skill;
+    // Several: who uses each, so that each member knows which are its own (it is told how to use those).
+    const used = textPart?.skills?.filter((u) => u.agentName) ?? [];
+    const skill = picked
+      ? ` skill="${dataAttr(picked.name)}" for="@${dataAttr(picked.agentName)}"`
+      : used.length
+        ? ` skills="${dataAttr(used.map((u) => `${u.name} for @${u.agentName}`).join(', '))}"`
+        : '';
     return `<message from="user"${via}${skill}>\n${[forwardText(m), uiResponse, attachmentList(conv, m), event].filter(Boolean).join('\n\n')}\n</message>`;
   }
   const via = m.provider ? ` via="${PROVIDER_LABEL[m.provider]}"` : '';

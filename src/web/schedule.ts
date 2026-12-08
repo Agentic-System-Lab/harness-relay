@@ -25,6 +25,7 @@ import {
 import { proposalUpdate } from '../shared/scheduleProposal';
 import type { PendingFile } from './components/MessageFiles';
 import type { Messages } from './i18n';
+import { pickOfUse, skillRequests, type SkillPick } from './skills';
 
 /** The schedule drawer's form: every kind's fields are kept, so switching kinds and back loses nothing. */
 export interface ScheduleDraft {
@@ -64,6 +65,11 @@ export interface ScheduleDraft {
    * watch there and the branch of CI runs; a file pattern.
    */
   triggers: TriggerDraft[];
+  /**
+   * The skills picked with `/` in its message (those whose `/name` is still typed are saved): for the chat's members,
+   * or in a new automation for CLIs (one skill's member is its team; several, the lead member's to give).
+   */
+  skills?: SkillPick[];
 }
 
 export interface TriggerDraft {
@@ -207,6 +213,7 @@ export function draftFrom(s: ConversationSchedule | undefined, now: number, time
     goal: s.goal ?? '',
     command: s.command ?? '',
     commandOnly: Boolean(s.command && s.commandOnly),
+    ...(s.skills?.length ? { skills: s.skills.map(pickOfUse) } : {}),
   };
 }
 
@@ -248,6 +255,7 @@ export function editTriggers(d: Pick<ScheduleDraft, 'triggers'>, change: { add: 
 
 /** What the form saves. */
 export function toUpdate(d: ScheduleDraft): ScheduleUpdate {
+  const skills = skillRequests(d.text.trim(), d.skills ?? []);
   return {
     text: d.text.trim(),
     repeat: repeatOf(d),
@@ -261,6 +269,8 @@ export function toUpdate(d: ScheduleDraft): ScheduleUpdate {
     ...(d.goal.trim() && !(d.command && d.commandOnly) ? { goal: d.goal.trim() } : {}),
     // A fixed command runs only on the schedule's own times, never for a webhook's or a trigger's event.
     ...(d.command && d.kind !== 'event' ? { command: d.command, ...(d.commandOnly ? { commandOnly: true } : {}) } : {}),
+    // Its skills, those still typed; none when only its command runs.
+    ...(skills && !(d.command && d.commandOnly && d.kind !== 'event') ? { skills } : {}),
   };
 }
 
@@ -592,7 +602,9 @@ export function draftKey(d: ScheduleDraft): string {
  * neither reads nor changes them). A trigger whose account the user is to pick keeps its source's fields.
  */
 export function draftedForm(d: ScheduleDraft, update: ScheduleUpdate, now: number): ScheduleDraft {
-  const next = draftFrom({ ...update, lang: 'en', updatedAt: now }, now, update.timeZone);
+  // The lead agent drafts no skills: those picked stay while their `/name` stays in the text.
+  const { skills: _skills, ...drafted } = update;
+  const next = draftFrom({ ...drafted, lang: 'en', updatedAt: now }, now, update.timeZone);
   // Every kind's fields are kept (switching kinds and back loses nothing): only the kind drafted changes.
   return {
     ...d,
