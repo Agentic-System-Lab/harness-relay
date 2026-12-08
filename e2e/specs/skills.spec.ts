@@ -133,6 +133,19 @@ test.describe('skills picked with /', () => {
     await expect(replies(page, 'Alice')).toHaveCount(0);
     await expect(replies(page, 'Bob')).toHaveCount(0);
 
+    // Explicit follow-up button on a Lead member reply also selects Lead member (after switching to whole team).
+    await page.getByRole('button', { name: 'Ask the whole team' }).click();
+    await expect(page.locator('.follow-up-route')).not.toContainText('Lead member answers next');
+    await leadReply.first().getByRole('button', { name: 'Ask Lead member a follow-up question' }).click();
+    await expect(page.locator('.follow-up-route')).toContainText('Lead member answers next');
+    await composer(page).fill('One more detail about hooks');
+    await composer(page).press('Enter');
+    await expect(leadReply).toHaveCount(3);
+    await expect(leadReply.last().locator('.live-tag')).toHaveCount(0);
+    await settled(relay, id);
+    await expect(replies(page, 'Alice')).toHaveCount(0);
+    await expect(replies(page, 'Bob')).toHaveCount(0);
+
     // Cancelling a picked skill takes its name out of the box.
     await composer(page).fill('/har');
     await rows.first().click();

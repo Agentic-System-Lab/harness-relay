@@ -41,6 +41,7 @@ const formOf = (saved: Conversation['schedule'], now: number) =>
 export function ScheduleDrawer({
   conv,
   running,
+  leadKey = '',
   onClose,
   onEditTeam,
   proposal,
@@ -48,6 +49,8 @@ export function ScheduleDrawer({
   conv: Conversation;
   /** The team (or the lead agent designing it) is at work. */
   running: boolean;
+  /** Changes when the configured lead member changes, so the `/` menu reloads its built-in group. */
+  leadKey?: string;
   onClose: () => void;
   onEditTeam: () => void;
   /** A schedule a reply proposed, opened to be changed before saving it: the form starts with it. */
@@ -92,9 +95,11 @@ export function ScheduleDrawer({
   const stepProblems = scheduleStepProblems(draft, step, Date.now(), t);
   const status = saved && scheduleStatus(saved, t, lang);
   const changed = draftChanged(draft, saved);
-  // Scheduled messages go to the current team (the lead agent designs none when one comes due).
+  // Scheduled messages go to the current team (the lead agent designs none when one comes due),
+  // unless every picked/saved skill runs directly on the configured lead member (`leadOnlySkills`).
   const waitingPlan = Boolean(pendingPlan(conv.messages));
-  const teamReady = (conv.agents.length > 0 || leadOnlySkills(saved?.skills)) && !waitingPlan;
+  const leadOnlyDraft = leadOnlySkills(draft.skills);
+  const teamReady = (conv.agents.length > 0 || leadOnlyDraft) && !waitingPlan;
   // One that only runs its fixed command never goes to the team: it needs none (the server agrees).
   const onlyCommand = (s?: { command?: string; commandOnly?: boolean; kind?: string }) =>
     Boolean(s?.command && s.commandOnly && s.kind !== 'event');
@@ -364,13 +369,26 @@ export function ScheduleDrawer({
             // the team for them once it is saved (the server does: `designForSchedule()`); its saved ones go to the
             // chat's team, each with its member.
             skillMenu={
-              conv.agents.length || leadOnlySkills(saved?.skills)
+              conv.agents.length
                 ? {
                     load: (signal) => api.skills(conv.id, signal),
-                    loadKey: conv.agents.map((a) => `${a.id}:${a.name}`).join('\0'),
+                    loadKey: `${leadKey}\0${conv.agents.map((a) => `${a.id}:${a.name}`).join('\0')}`,
                     design: skillsDesignOnSave(draft, saved) ? 'save' : false,
                   }
-                : undefined
+                : leadOnlySkills(saved?.skills) || leadOnlyDraft
+                  ? {
+                      load: async (signal) => {
+                        const menu = await api.skills(conv.id, signal);
+                        return {
+                          groups: menu.groups
+                            .map((g) => ({ ...g, skills: g.skills.filter((s) => s.source === 'builtin') }))
+                            .filter((g) => g.skills.length),
+                        };
+                      },
+                      loadKey: `lead-only\0${leadKey}`,
+                      design: false,
+                    }
+                  : undefined
             }
             onDrafting={setDrafting}
             commands={commands}

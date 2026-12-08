@@ -1068,7 +1068,8 @@ export function branchPause(conv: Conversation, index: number): RunPause | undef
   }
   // A skill the user picked for it: the answer is its own alone, as in the run (`Run.direct`).
   const skillQuestion = reply.usageQuestionId ? conv.messages.find((m) => m.id === reply.usageQuestionId) : undefined;
-  if (skillOf(skillQuestion)?.agentId === askerId) {
+  const multiUses = skillsOf(skillQuestion);
+  if (skillOf(skillQuestion)?.agentId === askerId || (askerId === LEAD_SKILL_AGENT_ID && !multiUses?.length)) {
     return { mode, direct: true, askers: [askerId], rest: [], participants: [askerId], round: 1, rounds: 1 };
   }
   if (mode === 'relay') {
@@ -1080,7 +1081,8 @@ export function branchPause(conv: Conversation, index: number): RunPause | undef
   const asked = conv.messages.slice(0, index).findLastIndex((m) => m.author.kind === 'user');
   const question = conv.messages[asked];
   const mentioned = question ? mentionsOf([question], conv.agents) : [];
-  const participants = mentioned.length ? mentioned : conv.agents;
+  const hasLeadSkill = askerId === LEAD_SKILL_AGENT_ID || Boolean(multiUses?.some((u) => !u.unused && u.agentId === LEAD_SKILL_AGENT_ID));
+  const participantIds = [...(hasLeadSkill ? [LEAD_SKILL_AGENT_ID] : []), ...(mentioned.length ? mentioned : conv.agents).map((a) => a.id)];
   const round = reply.meta?.round ?? 1;
   const askers =
     mode === 'parallel'
@@ -1092,9 +1094,9 @@ export function branchPause(conv: Conversation, index: number): RunPause | undef
           ),
         ]
       : [askerId];
-  const at = participants.findIndex((a) => a.id === askerId);
-  const rest = mode === 'roundtable' && at >= 0 ? participants.slice(at + 1).map((a) => ({ agentId: a.id })) : [];
-  return { mode, askers, rest, participants: participants.map((a) => a.id), round, rounds };
+  const at = participantIds.indexOf(askerId);
+  const rest = mode === 'roundtable' && at >= 0 ? participantIds.slice(at + 1).map((agentId) => ({ agentId })) : [];
+  return { mode, askers, rest, participants: participantIds, round, rounds };
 }
 
 /** What a user message asks: its text, and the names of the files attached to it. */
@@ -1433,14 +1435,19 @@ export class Orchestrator {
   /** New suggestions to explore (waiting, or explored without asking): the push notifications. */
   onSuggestions?: (made: Suggestion[]) => void;
 
+  private readonly planner: PlannerSource;
+  private readonly hasPlanner: boolean;
+
   constructor(
     private store: Store,
     private hub: Hub,
     private settings: SettingsStore,
-    private planner: PlannerSource = { context: async () => ({ available: [], catalog: [], presets: store.listPresets() }) },
+    planner?: PlannerSource,
     /** Told after each turn and run, to send the conversation to AgentsView. */
     private traces?: TraceSink,
   ) {
+    this.hasPlanner = Boolean(planner);
+    this.planner = planner ?? { context: async () => ({ available: [], catalog: [], presets: store.listPresets() }) };
     this.grouper = new AutoGrouper(
       store,
       settings,
@@ -1452,7 +1459,7 @@ export class Orchestrator {
         this.trace(conv);
       },
     );
-    this.drafts = new LeadDrafts(store, settings, planner, (p, chosen, account) => this.modelFor(p, chosen, account));
+    this.drafts = new LeadDrafts(store, settings, this.planner, (p, chosen, account) => this.modelFor(p, chosen, account));
     this.adjustments = new AdjustmentReviews(store, this.drafts, {
       unavailable: (id) => {
         if (this.closing) return new HttpError(503, t().shuttingDown);
@@ -3227,8 +3234,12 @@ export class Orchestrator {
     });
     part.answer = { at: Date.now(), ...(stuckAt !== undefined ? { stuckAt } : {}), ...(note ? { note } : {}) };
     const agentId = msg.author.kind === 'agent' ? msg.author.agentId : '';
-    const name = conv.agents.find((a) => a.id === agentId)?.name ?? msg.agentName ?? 'agent';
-    const text = stepsAnswerText({ agent: `@${name}`, items: part.items, stuckAt, note, names: conv.agents.map((a) => a.name) }, t().steps);
+    const isLead = agentId === LEAD_SKILL_AGENT_ID;
+    const name = this.agentById(conv, agentId)?.name ?? msg.agentName ?? 'agent';
+    const text = stepsAnswerText(
+      { agent: isLead ? name : `@${name}`, items: part.items, stuckAt, note, names: conv.agents.map((a) => a.name) },
+      t().steps,
+    );
     // Answered on the card at once, so that a second click (here or in another browser) finds it so.
     this.saveSteps(conv, msg);
     try {
@@ -3969,7 +3980,15 @@ export class Orchestrator {
       const saved = conv.schedule?.skills ?? [];
       const kept = conv.agents.length
         ? []
-        : requested.map((r) => saved.find((u) => !u.agentId && u.name === r.name && u.source === r.source && u.provider === r.provider));
+        : requested.map((r) =>
+            saved.find((u) =>
+              u.source === 'builtin' && u.agentId === LEAD_SKILL_AGENT_ID
+                ? r.source === 'builtin' &&
+                  r.name === u.name &&
+                  (r.agentId === LEAD_SKILL_AGENT_ID || (!r.agentId && r.provider === u.provider))
+                : !u.agentId && u.name === r.name && u.source === r.source && u.provider === r.provider,
+            ),
+          );
       if (kept.length && kept.every((u): u is SkillUse => Boolean(u))) return kept;
       throw new HttpError(400, t().scheduleSkillsNeedMembers);
     }
@@ -4857,9 +4876,9 @@ export class Orchestrator {
         ...event,
         refuseApprovals: s.approvals !== 'ask',
         ...(tracking ? { tracking } : {}),
-        // The same members, as the new chat has them (copies, with the same ids).
+        // The same members, as the new chat has them (copies, with the same ids), plus the lead member for built-in skills.
         ...(skilled
-          ? { ...skilled, ...(skilled.only ? { only: chat.agents.filter((a) => skilled.only!.some((o) => o.id === a.id)) } : {}) }
+          ? { ...skilled, ...(skilled.only ? { only: skilled.only.flatMap((o) => this.agentById(chat, o.id) ?? []) } : {}) }
           : {}),
       });
       this.markInFlight(conv, tracking, id);
@@ -5288,7 +5307,7 @@ export class Orchestrator {
       for (const m of conv.messages.slice(index + 1)) {
         if (m.author.kind === 'user') break; // a later message started another run
         const a = agentOf(m);
-        if (a && m.meta?.round === target.meta?.round && !again.includes(a)) again.push(a);
+        if (a && m.meta?.round === target.meta?.round && !again.some((x) => x.id === a.id)) again.push(a);
       }
     }
     const sourceId = followUpId(conv.messages.find((m) => m.id === target.usageQuestionId));
@@ -5535,8 +5554,8 @@ export class Orchestrator {
     if (opts.skillsDesign) return true;
     if (!conv.settings.autoTeam) return false;
     if (opts.designSchedule) return true;
-    // Answering or skipping a pause (including a built-in skill's lead-member pause in a teamless chat) resumes it.
-    if (conv.pause && opts.question !== 'edited') return false;
+    // Answering or skipping a resumable pause (matching mode, including a built-in skill's lead-member pause in a teamless chat) resumes it.
+    if (conv.pause && conv.pause.mode === conv.settings.mode && opts.question !== 'edited') return false;
     if (conv.agents.length === 0) return true;
     if (opts.keepTeam) return false;
     if (opts.question) return parseMentions(text, conv.agents).length === 0;
@@ -5669,6 +5688,17 @@ export class Orchestrator {
     });
   }
 
+  /** Whether the configured lead member's CLI is currently available to run built-in skills. */
+  private async leadSkillAvailable(): Promise<boolean> {
+    if (!this.hasPlanner) return true;
+    try {
+      const ctx = await this.planner.context();
+      return ctx.available.includes(this.settings.lead.provider);
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * The message box's `/` menu: in a chat with a team, the configured lead member's built-in skills first
    * followed by each team member's own skills (library + CLI); in a chat with no team yet (auto team),
@@ -5680,8 +5710,11 @@ export class Orchestrator {
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     if (conv.agents.length) {
       const lead = this.leadSkillMember();
-      const members = await Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a, false)));
-      return { groups: [leadSkillGroup(lead.provider, lead.name, t().doctorDescription), ...members] };
+      const [leadOk, members] = await Promise.all([
+        this.leadSkillAvailable(),
+        Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a, false))),
+      ]);
+      return { groups: [...(leadOk ? [leadSkillGroup(lead.provider, lead.name, t().doctorDescription)] : []), ...members] };
     }
     if (!conv.settings.autoTeam) return { groups: [] };
     return this.teamlessMenu(conv.settings);
@@ -5732,10 +5765,11 @@ export class Orchestrator {
       if (req.agentId) {
         if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
       } else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
-        if (req.provider !== this.settings.lead.provider || !(await this.skillMember(req.provider))) return undefined;
+        if (req.provider !== this.settings.lead.provider) return undefined;
       } else {
         return undefined;
       }
+      if (!(await this.leadSkillAvailable())) return undefined;
       const agent = this.leadSkillMember();
       return { agent, sole: false, skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: agent.id, agentName: agent.name } };
     }
@@ -5764,7 +5798,7 @@ export class Orchestrator {
 
   /** Whether a member has the skill in its `/` menu now (`memberSkills()`), in these settings. */
   private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
-    if (req.source === 'builtin') return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID;
+    if (req.source === 'builtin') return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable());
     if (agent.id === LEAD_SKILL_AGENT_ID) return false;
     if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
     return (await this.memberSkills(settings, agent, false)).skills.some((k) => k.source === 'cli' && k.name === req.name);
@@ -5787,10 +5821,11 @@ export class Orchestrator {
           if (req.agentId) {
             if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
           } else if (req.provider && conv.settings.autoTeam) {
-            if (req.provider !== this.settings.lead.provider || !(await this.skillMember(req.provider))) return undefined;
+            if (req.provider !== this.settings.lead.provider) return undefined;
           } else {
             return undefined;
           }
+          if (!(await this.leadSkillAvailable())) return undefined;
           const lead = this.leadSkillMember();
           return { name: DOCTOR_SKILL, source: 'builtin', provider: lead.provider, agentId: lead.id, agentName: lead.name };
         }
@@ -5938,6 +5973,13 @@ export class Orchestrator {
       const pair = pairs.get(key) ?? { provider: a.provider, account, members: [] };
       pair.members.push(a);
       pairs.set(key, pair);
+    }
+    // Always include the configured lead's own (provider, account) pair even if team members use another account.
+    const lead = this.settings.lead;
+    const leadAccount = this.settings.resolveAccount(lead.provider, lead.account);
+    const leadKey = `${lead.provider}\0${leadAccount}`;
+    if (!pairs.has(leadKey) && (!ctx || ctx.available.includes(lead.provider))) {
+      pairs.set(leadKey, { provider: lead.provider, account: leadAccount, members: [] });
     }
     for (const p of ctx?.available ?? []) {
       if ([...pairs.values()].some((x) => x.provider === p)) continue;
@@ -6848,7 +6890,7 @@ export class Orchestrator {
           span.set(wt.root, { base: wt.base, head, files: new Set(patch.files.map((f) => f.path)) });
         }
         if (!checked.length) throw new HttpError(400, t().nothingToApply);
-        const name = team ? t().teamName : (conv.agents.find((a) => a.id === agentId)?.name ?? agentId);
+        const name = team ? t().teamName : (this.agentById(conv, agentId)?.name ?? agentId);
         const of = { agentId, name, heads: heads.join(' ') };
         let card: ChatMessage | undefined;
         // Applied anyway, or its commands confirmed: only for the result the latest card held back (this
@@ -7526,7 +7568,10 @@ export class Orchestrator {
    */
   private reviewWorktrees(conv: Conversation, run: Run, replies: ChatMessage[]): { name: string; dirs: string[] }[] {
     const out: { name: string; dirs: string[] }[] = [];
-    for (const agent of conv.agents) {
+    const members = replies.some((m) => m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID)
+      ? [this.leadSkillMember(), ...conv.agents]
+      : conv.agents;
+    for (const agent of members) {
       if (!replies.some((m) => m.author.kind === 'agent' && m.author.agentId === agent.id)) continue;
       const own = conv.worktrees[agent.id] ?? [];
       const dirs = (run.ws.folders ?? []).flatMap((f) => {
@@ -7577,7 +7622,7 @@ export class Orchestrator {
     for (const agentId of Object.keys(conv.worktrees)) {
       // The team's own are checked where they are (`teamDirs`), when it works there.
       if (agentId === TEAM_WORKTREE) continue;
-      const by = conv.agents.find((a) => a.id === agentId)?.name ?? agentId;
+      const by = this.agentById(conv, agentId)?.name ?? agentId;
       for (const wt of await this.currentWorktrees(conv, agentId)) {
         if (wt.needsReset) continue;
         const files = await diffFiles(wt.root, wt.base, await worktreeHead(wt.root, wt.branch));
@@ -8836,7 +8881,7 @@ export class Orchestrator {
         replies: reviewMat.replies.map((m) => {
           const author = m.author;
           return {
-            author: author.kind === 'agent' ? (conv.agents.find((a) => a.id === author.agentId)?.name ?? author.agentId) : author.kind,
+            author: author.kind === 'agent' ? (this.agentById(conv, author.agentId)?.name ?? m.agentName ?? author.agentId) : author.kind,
             text: textOf(m),
             changedFiles: (m.changes ?? []).flatMap((c) => c.files.map((f) => f.path)),
           };
@@ -8950,7 +8995,7 @@ export class Orchestrator {
             lastRoundReplies: prevRoundMsgs.filter(spoke).map((m) => {
               const author = m.author;
               return {
-                name: author.kind === 'agent' ? (conv.agents.find((a) => a.id === author.agentId)?.name ?? author.agentId) : author.kind,
+                name: author.kind === 'agent' ? (this.agentById(conv, author.agentId)?.name ?? m.agentName ?? author.agentId) : author.kind,
                 text: textOf(m),
               };
             }),

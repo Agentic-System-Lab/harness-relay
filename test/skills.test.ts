@@ -4,7 +4,7 @@ import { cliSkillOptions, isDoctor, leadSkillGroup, skillGroup } from '../src/se
 import { DOCTOR_SKILL, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, type ChatMessage, type SkillMenuGroup } from '../src/shared/types';
 import { assignSkills, leadOnlySkills, scheduleSkillsDesign, skillOf, skillRequestOf, skillsOf, typedSkills } from '../src/shared/skills';
 import { followUpSource, followUpSources } from '../src/shared/followUp';
-import { memberStates } from '../src/web/chat';
+import { memberStates, steeredNames } from '../src/web/chat';
 import { skillsForPlan } from '../src/server/planner';
 import { validSkillRequests, validateSchedule } from '../src/server/validate';
 import {
@@ -447,6 +447,18 @@ describe('the / menu (server)', () => {
         state: 'work',
       },
     ]);
+    // Steered names format LEAD_SKILL_AGENT_ID without '@' alongside regular team members.
+    const steeredMsg: ChatMessage = {
+      id: 'u2',
+      author: { kind: 'user' },
+      parts: [{ type: 'text', text: 'also check MCP' }],
+      steered: [LEAD_SKILL_AGENT_ID, 'a1'],
+      createdAt: 3,
+      status: 'done',
+    };
+    const agents = [{ id: 'a1', name: 'Alice', provider: 'codex' as const, role: 'Dev' }];
+    expect(steeredNames(steeredMsg, agents, '首席成員')).toBe('首席成員, @Alice');
+    expect(steeredNames(steeredMsg, [], 'Lead member')).toBe('Lead member');
   });
 
   it("takes the CLI's own skills as Harness Relay's runs leave them", () => {

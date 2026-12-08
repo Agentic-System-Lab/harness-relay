@@ -176,12 +176,15 @@ export function cannotSteer(agents: readonly AgentConfig[]): AgentConfig[] {
 
 /**
  * The names of the members a user message went into the running turn of (`ChatMessage.steered`), as the
- * team has them now ("@Alice, @Bob"); a member who left since is left out.
+ * team has them now ("@Alice, @Bob", or the lead member without "@"); a member who left since is left out.
  */
-export function steeredNames(msg: Pick<ChatMessage, 'steered'>, agents: readonly AgentConfig[]): string {
+export function steeredNames(msg: Pick<ChatMessage, 'steered'>, agents: readonly AgentConfig[], leadName = 'Lead member'): string {
   return (msg.steered ?? [])
-    .flatMap((id) => agents.find((a) => a.id === id) ?? [])
-    .map((a) => `@${a.name}`)
+    .flatMap((id) => {
+      if (id === LEAD_SKILL_AGENT_ID) return [leadName];
+      const member = agents.find((a) => a.id === id);
+      return member ? [`@${member.name}`] : [];
+    })
     .join(', ');
 }
 

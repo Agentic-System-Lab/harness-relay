@@ -3476,7 +3476,8 @@ export function createApp({
     const found = fileRoots(conv).find((r) => r.id === root);
     if (!found?.agentId) return undefined;
     const agent = conv.agents.find((a) => a.id === found.agentId);
-    const owner = found.agentId === TEAM_WORKTREE ? 'team' : (agent?.name ?? found.agentId);
+    const owner =
+      found.agentId === TEAM_WORKTREE ? 'team' : found.agentId === LEAD_SKILL_AGENT_ID ? 'lead' : (agent?.name ?? found.agentId);
     return `${basename(cwdsOf(conv.settings)[found.cwd ?? 0] ?? conv.settings.cwd)}-${owner}`;
   };
 

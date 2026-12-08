@@ -17,6 +17,7 @@ import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:
 import {
   FILE_EDIT_LIMITS,
   FILE_LIMITS,
+  LEAD_SKILL_AGENT_ID,
   TEAM_WORKTREE,
   cwdsOf,
   type Conversation,
@@ -48,7 +49,12 @@ export function fileRoots(conv: Conversation): FileRoot[] {
   const cwds = cwdsOf(conv.settings);
   const key = (base: string, i: number) => (i ? `${base}:${i}` : base);
   const roots: FileRoot[] = cwds.map((path, i) => ({ id: key('cwd', i), path, ...(i ? { cwd: i } : {}) }));
-  for (const id of [TEAM_WORKTREE, ...conv.agents.map((a) => a.id)]) {
+  const owners = [
+    TEAM_WORKTREE,
+    ...(conv.worktrees[LEAD_SKILL_AGENT_ID]?.length ? [LEAD_SKILL_AGENT_ID] : []),
+    ...conv.agents.map((a) => a.id),
+  ];
+  for (const id of owners) {
     cwds.forEach((cwd, i) => {
       // The worktree of the repository the folder is in: the innermost, when one is inside another.
       const wt = (conv.worktrees[id] ?? []).filter((w) => inRepo(w.root, cwd)).sort((x, y) => y.root.length - x.root.length)[0];

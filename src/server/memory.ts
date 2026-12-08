@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
+  LEAD_SKILL_AGENT_ID,
   MEMORY_BASES,
   MEMORY_LIMITS,
   PROVIDER_LABEL,
@@ -524,7 +525,9 @@ export class LongTermMemory {
     const name = (m: ChatMessage) =>
       m.author.kind === 'user'
         ? 'user'
-        : `@${conv.agents.find((a) => m.author.kind === 'agent' && a.id === m.author.agentId)?.name ?? m.agentName ?? 'agent'}`;
+        : m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID
+          ? (m.agentName ?? 'Lead member')
+          : `@${conv.agents.find((a) => m.author.kind === 'agent' && a.id === m.author.agentId)?.name ?? m.agentName ?? 'agent'}`;
     let room = MEMORY_LIMITS.tidySourceChars;
     const take = (m: ChatMessage) => {
       const text = forwardText(m).trim();

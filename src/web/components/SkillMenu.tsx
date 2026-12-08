@@ -267,13 +267,14 @@ export function newChatSkills(
   picks: SkillPick[],
   onPicks: (picks: SkillPick[]) => void,
   enabled = true,
+  leadKey = '',
 ): SkillBox {
   const where = { cwd: settings.cwd, extraCwds: settings.extraCwds ?? [], permission: settings.permission };
   return {
     picks,
     onPicks,
     load: (signal) => api.newChatSkills(where, signal),
-    loadKey: JSON.stringify(where),
+    loadKey: JSON.stringify({ where, leadKey }),
     enabled,
     design: true,
   };

@@ -1038,7 +1038,14 @@ export function ChatView({
   const canFollowUp = Boolean(
     state.conv && !state.running && !state.held && !state.conv.pause && !state.conv.queue?.length && !pendingPlan(state.conv.messages),
   );
-  const sources = useMemo(() => (canFollowUp && state.conv ? followUpSources(state.conv) : []), [canFollowUp, state.conv]);
+  const leadSource = useMemo(
+    () => (lead ? { id: LEAD_SKILL_AGENT_ID, name: t.settings.lead, provider: lead.provider, role: '' } : undefined),
+    [lead, t.settings.lead],
+  );
+  const sources = useMemo(
+    () => (canFollowUp && state.conv ? followUpSources(state.conv, leadSource) : []),
+    [canFollowUp, state.conv, leadSource],
+  );
   const memberIds = useMemo(() => new Set(agents?.map((a) => a.id)), [agents]);
   const cutoff = state.conv?.branch?.independent ? topicCutoff(state.conv) : -1;
   const mentionNames = useMemo(() => (agents ?? []).map((a) => a.name), [agents]);
@@ -1251,18 +1258,14 @@ export function ChatView({
   const isPinned = summary !== undefined && pinnedAt(summary, pins) !== undefined;
   const pinLabel = isPinned ? t.chat.unpin : t.chat.pin;
   const askIds = new Set(questions.map((m) => m.id));
-  const askers = questions
-    .map((m) =>
-      m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID
-        ? (m.agentName ?? t.settings.lead)
-        : `@${m.agentName ?? 'agent'}`,
-    )
-    .join(t.common.listSeparator);
+  const askerLabel = (m: ChatMessage) =>
+    m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID ? (m.agentName ?? t.settings.lead) : `@${m.agentName ?? 'agent'}`;
+  const askers = questions.map(askerLabel).join(t.common.listSeparator);
   /** The agents besides this reply's that wait for an answer too ('' when none). */
   const othersWaiting = (id: string) =>
     questions
       .filter((m) => m.id !== id)
-      .map((m) => `@${m.agentName ?? 'agent'}`)
+      .map(askerLabel)
       .join(t.common.listSeparator);
 
   // An earlier card is history as soon as the next question or design arrives.
@@ -1282,7 +1285,14 @@ export function ChatView({
   const planAnswer = (m: ChatMessage, i: number) => {
     if (m.plan?.status !== 'ready') return {};
     const { names, live } = answeredAfter(conv.messages, i);
-    return names.length ? { answeredBy: names.map((n) => `@${n}`).join(t.common.listSeparator), answering: live } : {};
+    const leadNames = new Set<string>();
+    for (const r of conv.messages.slice(i + 1)) {
+      if (r.author.kind === 'user') break;
+      if (r.author.kind === 'agent' && r.author.agentId === LEAD_SKILL_AGENT_ID) leadNames.add(r.agentName ?? 'agent');
+    }
+    return names.length
+      ? { answeredBy: names.map((n) => (leadNames.has(n) ? n : `@${n}`)).join(t.common.listSeparator), answering: live }
+      : {};
   };
 
   const selectedMessage = followUpChoice ? conv.messages.find((m) => m.id === followUpChoice.id) : undefined;
@@ -1652,7 +1662,7 @@ export function ChatView({
                   canFollowUp &&
                   i > cutoff &&
                   m.author.kind === 'agent' &&
-                  memberIds.has(m.author.agentId) &&
+                  (memberIds.has(m.author.agentId) || m.author.agentId === LEAD_SKILL_AGENT_ID) &&
                   m.parts.some((p) => p.type === 'text' && p.text.trim())
                     ? chooseFollowUp
                     : undefined
@@ -1865,6 +1875,7 @@ export function ChatView({
             key={proposalForm?.messageId ?? 'schedule'}
             conv={conv}
             running={running}
+            leadKey={lead ? `${lead.provider}:${lead.account ?? ''}` : ''}
             proposal={proposalForm}
             onClose={() => {
               setScheduleOpen(false);

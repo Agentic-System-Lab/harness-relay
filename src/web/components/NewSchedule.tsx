@@ -254,7 +254,7 @@ export function NewSchedule({
         assist={assist}
         onAssist={setAssist}
         // A new chat's skills, each for a CLI: one's member is the chat's team; several, the lead member's to give.
-        skillMenu={newChatSkills(team.settings, [], () => undefined)}
+        skillMenu={newChatSkills(team.settings, [], () => undefined, true, lead ? `${lead.provider}:${lead.account ?? ''}` : '')}
         creation={{
           apps: appChoices.selection,
           withHook,

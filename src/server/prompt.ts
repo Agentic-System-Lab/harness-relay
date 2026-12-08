@@ -1199,7 +1199,9 @@ export function buildTurnPrompt(
     cue = `It's your turn, ${address}. ${answered}`;
     if (turn.mode === 'relay') cue += ' Mention a teammate to hand off; otherwise the floor returns to the user.';
   } else if (turn.mode === 'relay') {
-    const by = turn.handedBy ? `@${turn.handedBy} handed the floor to you.` : 'The user is addressing you.';
+    const by = turn.handedBy
+      ? `${conv.agents.some((a) => a.name === turn.handedBy) ? `@${turn.handedBy}` : turn.handedBy} handed the floor to you.`
+      : 'The user is addressing you.';
     cue = `${by} It's your turn, ${address}. Mention a teammate to hand off; otherwise the floor returns to the user.`;
     if (turn.hopsLeft !== undefined && turn.hopsLeft <= 2) cue += ` (Only ${turn.hopsLeft} handoff(s) left — wrap up soon.)`;
   } else {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   FILE_LIMITS,
+  LEAD_SKILL_AGENT_ID,
   TEAM_WORKTREE,
   cwdsOf,
   type Conversation,
@@ -130,6 +131,7 @@ export function FileBrowser({
     const folder = dir ? ` · ${dir.split(/[\\/]/).filter(Boolean).pop() ?? dir}` : '';
     if (!r?.agentId) return `${t.files.workingDir}${folder}`;
     if (r.agentId === TEAM_WORKTREE) return `${t.files.teamWorktree}${folder}`;
+    if (r.agentId === LEAD_SKILL_AGENT_ID) return `${t.files.worktree(t.settings.lead)}${folder}`;
     const agent = conv.agents.find((a) => a.id === r.agentId);
     return `${t.files.worktree(agent?.name ?? r.agentId)}${folder}`;
   };

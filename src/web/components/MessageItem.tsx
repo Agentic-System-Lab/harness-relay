@@ -1739,7 +1739,7 @@ function UserMessage({
             </span>
           ) : msg.steered?.length ? (
             <span className="queued-tag steered-tag" title={t.message.steeredTitle}>
-              {t.message.steeredTag(steeredNames(msg, agents))}
+              {t.message.steeredTag(steeredNames(msg, agents, t.settings.lead))}
             </span>
           ) : (
             msg.queued && (
